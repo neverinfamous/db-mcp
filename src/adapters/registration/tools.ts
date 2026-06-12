@@ -123,9 +123,6 @@ export function registerToolImpl(
               ],
               structuredContent: result as Record<string, unknown>,
             };
-            if ((result as Record<string, unknown>)["success"] === false) {
-              response.isError = true;
-            }
             return response;
           }
 
@@ -143,9 +140,6 @@ export function registerToolImpl(
             const response: ToolResponse = {
               content: [{ type: "text" as const, text: finalText }],
             };
-            if ((result as Record<string, unknown>)["success"] === false) {
-              response.isError = true;
-            }
             return response;
           }
 
