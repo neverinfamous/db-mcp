@@ -13,7 +13,7 @@ Production-ready SQLite MCP server with 170+ tools, audit logging, OAuth 2.1, an
 [![TypeScript](https://img.shields.io/badge/TypeScript-Strict-blue.svg)](https://github.com/neverinfamous/db-mcp)
 [![E2E](https://github.com/neverinfamous/db-mcp/actions/workflows/e2e.yml/badge.svg)](https://github.com/neverinfamous/db-mcp/actions/workflows/e2e.yml)
 [![Tests](https://img.shields.io/badge/Tests-1911%20passed-brightgreen.svg)](https://github.com/neverinfamous/db-mcp)
-[![Coverage](https://img.shields.io/badge/Coverage-90.04%25-green.svg)](https://github.com/neverinfamous/db-mcp)
+[![Coverage](https://img.shields.io/badge/Coverage-90.07%25-green.svg)](https://github.com/neverinfamous/db-mcp)
 
 **[GitHub](https://github.com/neverinfamous/db-mcp)** • **[Wiki](https://github.com/neverinfamous/db-mcp/wiki)** • **[Changelog](https://github.com/neverinfamous/db-mcp/blob/main/CHANGELOG.md)**
 
@@ -111,9 +111,9 @@ Restart Cursor or your MCP client and start querying SQLite databases!
 
 The Quick Start above uses **Code Mode** (`--tool-filter codemode`) — the recommended default. If you prefer individual tool calls instead:
 
-#### Starter (core + json + text)
+#### Starter (core + json)
 
-`starter` provides Core + JSON + Text:
+`starter` provides Core + JSON:
 
 ```json
 {
@@ -135,8 +135,8 @@ Specify exactly the groups you need:
 
 | Shortcut     | WASM   | Native | + Built-in | What's Included                |
 | ------------ | ------ | ------ | ---------- | ------------------------------ |
-| `starter`    | **65** | **70** | +4         | Core, JSON, Text               |
-| `analytics`  | 67     | 73     | +4         | Core, JSON, Stats              |
+| `starter`    | **50** | **50** | +4         | Core, JSON                     |
+| `analytics`  | 42     | 48     | +4         | Core, Stats                    |
 | `search`     | 51     | 56     | +4         | Core, Text, Vector             |
 | `spatial`    | 40     | 47     | +4         | Core, Geo, Vector              |
 | `dev-schema` | 41     | 41     | +4         | Core, Introspection, Migration |

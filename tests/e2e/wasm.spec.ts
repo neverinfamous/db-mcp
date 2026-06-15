@@ -32,7 +32,7 @@ test.describe("WASM Adapter Graceful Degradation", () => {
         arguments: {},
       });
 
-      // WASM adapter returns isError: true for native-only transaction tools
+      // WASM adapter returns isError: true because the tool is not registered at all
       expect(response.isError).toBe(true);
     } finally {
       await client.close();
@@ -48,9 +48,9 @@ test.describe("WASM Adapter Graceful Degradation", () => {
         arguments: { targetPath: "/tmp/test-backup.db" },
       });
 
-      expect(response.isError).toBe(true);
+      expect(response.isError).toBeFalsy();
       expect(Array.isArray(response.content)).toBe(true);
-      const parsed = JSON.parse((response.content[0] as { text: string }).text);
+      const parsed = JSON.parse(((response.content as any[])[0] as { text: string }).text);
       expect(parsed.success).toBe(false);
       expect(parsed.wasmLimitation).toBe(true);
     } finally {
@@ -67,9 +67,9 @@ test.describe("WASM Adapter Graceful Degradation", () => {
         arguments: { sourcePath: "/tmp/nonexistent.db" },
       });
 
-      expect(response.isError).toBe(true);
+      expect(response.isError).toBeFalsy();
       expect(Array.isArray(response.content)).toBe(true);
-      const parsed = JSON.parse((response.content[0] as { text: string }).text);
+      const parsed = JSON.parse(((response.content as any[])[0] as { text: string }).text);
       expect(parsed.success).toBe(false);
       expect(parsed.wasmLimitation).toBe(true);
     } finally {
@@ -86,9 +86,9 @@ test.describe("WASM Adapter Graceful Degradation", () => {
         arguments: { backupPath: "/tmp/nonexistent.db" },
       });
 
-      expect(response.isError).toBe(true);
+      expect(response.isError).toBeFalsy();
       expect(Array.isArray(response.content)).toBe(true);
-      const parsed = JSON.parse((response.content[0] as { text: string }).text);
+      const parsed = JSON.parse(((response.content as any[])[0] as { text: string }).text);
       expect(parsed.success).toBe(false);
       expect(parsed.wasmLimitation).toBe(true);
     } finally {

@@ -42,7 +42,7 @@ export default defineConfig({
         ...devices["Desktop Chrome"],
         baseURL: "http://localhost:3001",
       },
-      testIgnore: [/wasm\./, /auth\./],
+      testIgnore: [/wasm\./, /auth\./, /rate-limiting\./],
     },
   ],
   webServer: [

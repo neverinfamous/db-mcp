@@ -269,11 +269,11 @@ export const TOOL_GROUPS: Record<ToolGroup, string[]> = {
  * These provide shortcuts for common use cases.
  */
 export const META_GROUPS: Record<MetaGroup, ToolGroup[]> = {
-  // General development - Core + JSON + Text (65 WASM / 70 Native)
-  starter: ["core", "json", "text", "codemode"],
+  // General development - Core + JSON (50 WASM / 50 Native)
+  starter: ["core", "json", "codemode"],
 
-  // Data analysis - Core + JSON + Stats (67 WASM / 73 Native)
-  analytics: ["core", "json", "stats", "codemode"],
+  // Data analysis - Core + Stats (42 WASM / 48 Native)
+  analytics: ["core", "stats", "codemode"],
 
   // Search workloads - Core + Text + Vector (51 WASM / 56 Native)
   search: ["core", "text", "vector", "codemode"],

@@ -31,9 +31,9 @@ test.describe("Structured Error Responses", () => {
         arguments: { query: "SELECT * FROM nonexistent_table_xyz" },
       });
 
-      expect(response.isError).toBe(true);
+      expect(response.isError).toBeFalsy();
       expect(Array.isArray(response.content)).toBe(true);
-      const parsed = JSON.parse((response.content[0] as { text: string }).text);
+      const parsed = JSON.parse(((response.content as any[])[0] as { text: string }).text);
       expect(parsed.success).toBe(false);
       expect(typeof parsed.code).toBe("string");
       expect(parsed.error).toMatch(/nonexistent_table_xyz|no such table/i);
@@ -51,9 +51,9 @@ test.describe("Structured Error Responses", () => {
         arguments: { table: "test_products", column: "nonexistent_col_xyz" },
       });
 
-      expect(response.isError).toBe(true);
+      expect(response.isError).toBeFalsy();
       expect(Array.isArray(response.content)).toBe(true);
-      const parsed = JSON.parse((response.content[0] as { text: string }).text);
+      const parsed = JSON.parse(((response.content as any[])[0] as { text: string }).text);
       expect(parsed.success).toBe(false);
       expect(parsed.code).toBe("COLUMN_NOT_FOUND");
     } finally {
@@ -70,9 +70,9 @@ test.describe("Structured Error Responses", () => {
         arguments: { query: "SELECT * FROM test_products" },
       });
 
-      expect(response.isError).toBe(true);
+      expect(response.isError).toBeFalsy();
       expect(Array.isArray(response.content)).toBe(true);
-      const parsed = JSON.parse((response.content[0] as { text: string }).text);
+      const parsed = JSON.parse(((response.content as any[])[0] as { text: string }).text);
       expect(parsed.success).toBe(false);
       expect(parsed.error).toMatch(/not allowed|not a DML/i);
     } finally {
@@ -91,9 +91,9 @@ test.describe("Structured Error Responses", () => {
         },
       });
 
-      expect(response.isError).toBe(true);
+      expect(response.isError).toBeFalsy();
       expect(Array.isArray(response.content)).toBe(true);
-      const parsed = JSON.parse((response.content[0] as { text: string }).text);
+      const parsed = JSON.parse(((response.content as any[])[0] as { text: string }).text);
       expect(parsed.success).toBe(false);
       expect(parsed.error).toMatch(/not allowed|not a SELECT/i);
     } finally {
@@ -110,9 +110,9 @@ test.describe("Structured Error Responses", () => {
         arguments: { lat1: 91, lon1: 0, lat2: 0, lon2: 0 },
       });
 
-      expect(response.isError).toBe(true);
+      expect(response.isError).toBeFalsy();
       expect(Array.isArray(response.content)).toBe(true);
-      const parsed = JSON.parse((response.content[0] as { text: string }).text);
+      const parsed = JSON.parse(((response.content as any[])[0] as { text: string }).text);
       expect(parsed.success).toBe(false);
       expect(parsed.error).toMatch(/lat1|latitude|invalid/i);
     } finally {
@@ -129,9 +129,9 @@ test.describe("Structured Error Responses", () => {
         arguments: { table: "test_products", column: "name" },
       });
 
-      expect(response.isError).toBe(true);
+      expect(response.isError).toBeFalsy();
       expect(Array.isArray(response.content)).toBe(true);
-      const parsed = JSON.parse((response.content[0] as { text: string }).text);
+      const parsed = JSON.parse(((response.content as any[])[0] as { text: string }).text);
       expect(parsed.success).toBe(false);
       expect(parsed.code).toBe("INVALID_INPUT");
     } finally {

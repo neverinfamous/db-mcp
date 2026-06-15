@@ -29,8 +29,8 @@ export type ToolGroup =
  * These are shortcuts that expand to multiple ToolGroups.
  */
 export type MetaGroup =
-  | "starter" // Core + JSON + Text (47 tools)
-  | "analytics" // Core + JSON + Stats (44 WASM / 50 Native)
+  | "starter" // Core + JSON (50 tools)
+  | "analytics" // Core + Stats (48 Native tools)
   | "search" // Core + Text + Vector (35 tools)
   | "spatial" // Core + Geo + Vector (23 WASM / 30 Native)
   | "dev-schema" // Core + Introspection + Migration (22 tools)

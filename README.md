@@ -15,7 +15,7 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-Strict-blue.svg)](https://github.com/neverinfamous/db-mcp)
 [![E2E](https://github.com/neverinfamous/db-mcp/actions/workflows/e2e.yml/badge.svg)](https://github.com/neverinfamous/db-mcp/actions/workflows/e2e.yml)
 [![Tests](https://img.shields.io/badge/Tests-1911%20passed-brightgreen.svg)](https://github.com/neverinfamous/db-mcp)
-[![Coverage](https://img.shields.io/badge/Coverage-90.04%25-green.svg)](https://github.com/neverinfamous/db-mcp)
+[![Coverage](https://img.shields.io/badge/Coverage-90.07%25-green.svg)](https://github.com/neverinfamous/db-mcp)
 
 **[Wiki](https://github.com/neverinfamous/db-mcp/wiki)** • **[Changelog](CHANGELOG.md)**
 
@@ -183,9 +183,9 @@ This exposes just `sqlite_execute_code` plus built-in tools. The agent writes Ja
 
 ### Quick Start: Recommended Configurations
 
-#### Starter (core + json + text)
+#### Starter (core + json)
 
-If you prefer individual tool calls, `starter` provides Core + JSON + Text:
+If you prefer individual tool calls, `starter` provides Core + JSON:
 
 ```json
 {
@@ -209,8 +209,8 @@ Specify exactly the groups you need:
 
 | Shortcut     | WASM   | Native | + Built-in | What's Included                |
 | ------------ | ------ | ------ | ---------- | ------------------------------ |
-| `starter`    | **65** | **70** | +4         | Core, JSON, Text               |
-| `analytics`  | 67     | 73     | +4         | Core, JSON, Stats              |
+| `starter`    | **50** | **50** | +4         | Core, JSON                     |
+| `analytics`  | 42     | 48     | +4         | Core, Stats                    |
 | `search`     | 51     | 56     | +4         | Core, Text, Vector             |
 | `spatial`    | 40     | 47     | +4         | Core, Geo, Vector              |
 | `dev-schema` | 41     | 41     | +4         | Core, Introspection, Migration |

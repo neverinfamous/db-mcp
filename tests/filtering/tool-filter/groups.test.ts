@@ -52,10 +52,9 @@ describe("isMetaGroup", () => {
 describe("getMetaGroupGroups", () => {
   it("should return groups for starter", () => {
     const groups = getMetaGroupGroups("starter");
-
+    expect(groups.length).toBeGreaterThan(0);
     expect(groups).toContain("core");
     expect(groups).toContain("json");
-    expect(groups).toContain("text");
   });
 
   it("should return groups for full", () => {
