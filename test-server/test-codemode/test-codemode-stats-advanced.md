@@ -142,26 +142,14 @@ All tools should return errors as strongly-typed structured objects instead of t
 - `sqlite.core.createTable`
 - `sqlite.core.dropTable`
 
-## Phase 1: Core Stats — Happy Paths (batched)
+## Phase 1: Advanced Stats
 
-> Bundle items 1-14 into 1-2 `sqlite_execute_code` calls.
-
-1. `sqlite.stats.statsBasic({table: "test_measurements", column: "temperature"})` → `count: 200`, `min`, `max`, `avg` present inside `stats` object
-2. `sqlite.stats.statsCount({table: "test_products"})` → `{count: 16}`
-3. `sqlite.stats.statsCount({table: "test_products", column: "category", distinct: true})` → 3 (electronics, accessories, office)
-4. `sqlite.stats.statsGroupBy({table: "test_measurements", groupByColumn: "sensor_id", valueColumn: "temperature", stat: "avg"})` → 5 results in `results` array
-5. `sqlite.stats.statsHistogram({table: "test_measurements", column: "temperature", buckets: 5})` → 5 buckets
-6. `sqlite.stats.statsPercentile({table: "test_measurements", column: "temperature", percentiles: [25, 50, 75, 90]})` → 4 values
-7. `sqlite.stats.statsCorrelation({table: "test_measurements", column1: "temperature", column2: "humidity"})` → value between -1 and 1
-8. `sqlite.stats.statsTopN({table: "test_products", column: "price", n: 3, orderDirection: "desc"})` → top 3 in `rows` array, `Laptop Pro 15` at 1299.99 first
-9. `sqlite.stats.statsDistinct({table: "test_locations", column: "city"})` → 6 cities
-10. `sqlite.stats.statsSummary({table: "test_measurements", columns: ["temperature", "humidity", "pressure"]})` → 3 summaries
-11. `sqlite.stats.statsFrequency({table: "test_events", column: "event_type"})` → 5 event types in `distribution` array, ~20 each
-12. `sqlite.stats.statsOutliers({table: "test_measurements", column: "temperature"})` → outlier detection result
-13. `sqlite.stats.statsRegression({table: "test_measurements", xColumn: "temperature", yColumn: "humidity", degree: 1})` → regression coefficients
-14. `sqlite.stats.statsHypothesis({table: "test_measurements", column: "temperature", testType: "ttest_one", expectedMean: 25})` → `statistic` and `pValue` present
-15. `sqlite.stats.statsSample({table: "test_measurements", sampleSize: 10})` → `sampleSize: 10`, `totalRows: 200`, `rows` array with ≤ 10 rows
-16. `sqlite.stats.statsSample({table: "test_products", sampleSize: 5, selectColumns: ["name", "price"]})` → rows contain only `name` and `price` columns
+1. `sqlite.stats.statsDistinct({table: "test_locations", column: "city"})` → 6 cities
+2. `sqlite.stats.statsSummary({table: "test_measurements", columns: ["temperature", "humidity", "pressure"]})` → 3 summaries
+3. `sqlite.stats.statsFrequency({table: "test_events", column: "event_type"})` → 5 event types in `distribution` array, ~20 each
+4. `sqlite.stats.statsOutliers({table: "test_measurements", column: "temperature"})` → outlier detection result
+5. `sqlite.stats.statsRegression({table: "test_measurements", xColumn: "temperature", yColumn: "humidity", degree: 1})` → regression coefficients
+6. `sqlite.stats.statsHypothesis({table: "test_measurements", column: "temperature", testType: "ttest_one", expectedMean: 25})` → `statistic` and `pValue` present
 
 ## Phase 2: Anomaly Detection Suite — Happy Paths (batched)
 
@@ -180,22 +168,15 @@ All tools should return errors as strongly-typed structured objects instead of t
 
 ## Phase 4: Stats Domain Errors (batched)
 
-🔴 26. `sqlite.stats.statsBasic({table: "nonexistent_xyz", column: "x"})` → `{success: false}`
-🔴 27. `sqlite.stats.statsBasic({table: "test_products", column: "nonexistent_col"})` → report behavior
-🔴 28. `sqlite.stats.statsCorrelation({table: "test_products", column1: "name", column2: "description"})` → error about non-numeric
 🔴 29. `sqlite.stats.statsDetectAnomalies({table: "nonexistent_xyz", column: "x"})` → `{success: false}`
-🔴 30. `sqlite.stats.statsSample({table: "nonexistent_xyz", sampleSize: 5})` → `{success: false}`
 🔴 31. `sqlite.stats.windowRowNumber({table: "nonexistent_xyz", orderBy: "x"})` `[NATIVE ONLY]` → `{success: false}`
 
 ## Phase 5: Wrong-Type Numeric Coercion (batched)
 
-🔴 32. `sqlite.stats.statsHistogram({table: "test_measurements", column: "temperature", buckets: "abc"})` → coerced default (success) or handler error, NOT raw MCP
 🔴 33. `sqlite.stats.windowMovingAvg({table: "test_measurements", valueColumn: "temperature", windowSize: "abc", orderBy: "measured_at"})` `[NATIVE ONLY]` → coerced default (success) or handler error
 
 ## Phase 6: Gotcha Edge Cases (batched)
 
-34. `sqlite.stats.statsTopN({table: "test_articles", column: "title", n: 3})` → verify auto-exclusion of long-content columns (`body`, `description`, `notes`, etc.) from output when `selectColumns` is omitted (gotcha #12)
-35. `sqlite.stats.statsTopN({table: "test_articles", column: "title", n: 3, selectColumns: ["title", "body"]})` → explicit `selectColumns` overrides auto-exclusion — `body` should appear in results (gotcha #12)
 36. `sqlite.stats.statsDetectBloat({includeZeroRisk: true})` → includes zero-risk tables in output (verify param is accepted and changes result set)
 37. `sqlite.stats.statsDetectSchemaRisks({includeZeroRisk: true})` → includes zero-risk tables in output (verify param is accepted and changes result set)
 
@@ -212,10 +193,7 @@ const basic = await sqlite.stats.statsBasic({
 if (!basic || basic.stats.count !== 200)
   failures.push("basic stats: count mismatch");
 
-const pct = await sqlite.stats.statsPercentile({
-  table: "test_measurements",
-  column: "temperature",
-  percentiles: [50],
+
 });
 const corr = await sqlite.stats.statsCorrelation({
   table: "test_measurements",
@@ -267,13 +245,6 @@ return { failures, success: failures.length === 0, basicResult: basic };
 
 ## Phase 8: Zod Validation Sweep
 
-🔴 38. `sqlite.stats.statsBasic({})` → `{success: false}`
-🔴 39. `sqlite.stats.statsCount({})` → `{success: false}`
-🔴 40. `sqlite.stats.statsGroupBy({})` → `{success: false}`
-🔴 41. `sqlite.stats.statsHistogram({})` → `{success: false}`
-🔴 42. `sqlite.stats.statsPercentile({})` → `{success: false}`
-🔴 43. `sqlite.stats.statsCorrelation({})` → `{success: false}`
-🔴 44. `sqlite.stats.statsTopN({})` → `{success: false}`
 🔴 45. `sqlite.stats.statsDistinct({})` → `{success: false}`
 🔴 46. `sqlite.stats.statsSummary({})` → `{success: false}`
 🔴 47. `sqlite.stats.statsFrequency({})` → `{success: false}`
@@ -283,7 +254,6 @@ return { failures, success: failures.length === 0, basicResult: basic };
 🔴 51. `sqlite.stats.statsDetectAnomalies({})` → `{success: false}`
 🔴 52. `sqlite.stats.statsDetectBloat({})` → `{success: false}` or success (no required params)
 🔴 53. `sqlite.stats.statsDetectSchemaRisks({})` → `{success: false}` or success (no required params)
-🔴 54. `sqlite.stats.statsSample({})` → `{success: false}`
 🔴 55. `sqlite.stats.windowRowNumber({})` `[NATIVE ONLY]` → `{success: false}`
 🔴 56. `sqlite.stats.windowRank({})` `[NATIVE ONLY]` → `{success: false}`
 🔴 57. `sqlite.stats.windowLagLead({})` `[NATIVE ONLY]` → `{success: false}`

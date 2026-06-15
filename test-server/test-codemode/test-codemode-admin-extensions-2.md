@@ -1,4 +1,4 @@
-# db-mcp Tool Group Testing: [core-data]
+# db-mcp Code Mode Testing: [admin-extensions-2]
 
 > [!IMPORTANT]
 > **Do not track progress in this file.** Track your test progress, coverage matrix, and findings in your internal task tracking system (artifact). However, you SHOULD edit this file to fix any factual errors, broken code, or incorrect assertions in the test prompts.
@@ -24,7 +24,9 @@
 
 ### Test Schema Reference
 
-> _No specific table schema required for this test group._
+> See [`code-map.md`](file:///C:/Users/chris/Desktop/db-mcp/test-server/code-map.md) for the complete test database schema (`test_*` tables).
+
+> **CSV testing**: Use `C:\Users\chris\Desktop\db-mcp\test-server\sample.csv` (columns: id, name, category, price, quantity, created_at). **Absolute paths only** — relative paths resolve from IDE CWD.
 
 ## Reporting Format
 
@@ -109,120 +111,47 @@ All tools should return errors as strongly-typed structured objects instead of t
 
 ---
 
-## Group Focus: core-data
+## Group Focus: admin-extensions (Part 2)
 
-> **Instructions**: Execute every numbered checklist item with the exact inputs shown. Compare responses against the expected results. Report any deviation.
+## Phase 5: Gotcha Edge Cases (batched)
 
-### Built-in Tools (3)
+15. \`sqlite.admin.generateSeries({start: 1, stop: 10, step: 2})\` → 5 values: 1, 3, 5, 7, 9 (non-default step value)
+16. \`sqlite.admin.createSeriesTable({tableName: "temp_cm_series_regular", start: 1, stop: 5})\` → creates a REGULAR table (not virtual). Verify with \`sqlite.core.describeTable({table: "temp_cm_series_regular"})\` → success, then \`sqlite.core.dropTable({table: "temp_cm_series_regular"})\` → success (gotcha #15: use \`dropTable\`, not \`dropVirtualTable\`)
+17. \`sqlite.admin.dropVirtualTable({tableName: "test_products"})\` → \`{success: false}\` — test_products is a regular table, not a virtual table (domain error)
 
-- `server_info`
-- `server_health`
-- `list_adapters`
+## Phase 6: Multi-Step Workflow
 
-### Group Tools (13)
+### 6.1 — View lifecycle
 
-- `sqlite_read_query`
-- `sqlite_write_query`
-- `sqlite_upsert`
-- `sqlite_batch_insert`
-- `sqlite_count`
-- `sqlite_exists`
-- `sqlite_truncate`
-- `sqlite_date_add`
-- `sqlite_date_diff`
-- `sqlite_enable_versioning`
-- `sqlite_disable_versioning`
-- `sqlite_check_version`
-- `sqlite_conditional_update`
+\`\`\`javascript
+const failures = [];
+await sqlite.admin.createView({
+  viewName: "temp_view_cm_test",
+  selectQuery: "SELECT COUNT(*) as n FROM test_products",
+});
+const views = await sqlite.admin.listViews();
+const found = views.views?.some((v) => v.name === "temp_view_cm_test");
+if (!found) failures.push("view not found after creation");
+await sqlite.admin.dropView({ viewName: "temp_view_cm_test" });
+return { failures, success: failures.length === 0 };
+\`\`\`
 
-## Phase 1: Core Check (batched)
+## Phase 7: Zod Validation Sweep
 
-1. `server_info` → verify server name, version, adapter info present
-2. `server_health` → verify healthy status
-3. `list_adapters` → verify at least one adapter listed
-4. `sqlite_read_query({query: "SELECT COUNT(*) AS n FROM test_products"})` → `{rows: [{n: 16}]}`
-5. `sqlite_read_query({query: "SELECT name, price FROM test_products WHERE price > ?", params: [500]})` → 1 result: `Laptop Pro 15` (1299.99) (Note: Parameter binding test)
-6. `sqlite_read_query({query: "SELECT COUNT(*) AS n FROM test_orders WHERE status = 'completed'"})` → `{rows: [{n: 8}]}`
-7. `sqlite_read_query({query: "SELECT * FROM test_measurements"})` → return 50 rows (automatic limit) and `nextCursor` populated
-8. `sqlite_read_query({query: "SELECT * FROM test_measurements", cursor: "<nextCursor>"})` → return next batch of rows via opaque pagination
-9. `sqlite_read_query({query: "SELECT * FROM test_measurements", cursor: "invalid_cursor_string_123"})` → structured error indicating invalid or corrupted cursor format
-10. `sqlite_create_table({table: "temp_core_test2", columns: [{name: "id", type: "INTEGER", primaryKey: true}, {name: "val", type: "TEXT"}]})` → success
-11. `sqlite_batch_insert({table: "temp_core_test2", rows: [{id: 1, val: "a"}, {id: 2, val: "b"}], returning: true})` → `{rowsAffected: 2}` and returns inserted rows (Note: Test `returning` parameter)
-12. `sqlite_upsert({table: "temp_core_test2", data: {id: 1, val: "c"}, conflictColumns: ["id"], updateColumns: ["val"], returning: true})` → `{rowsAffected: 1}` and returns updated row
-13. `sqlite_count({table: "test_products"})` → `{count: 16}`
-14. `sqlite_exists({table: "test_products", where: "id = 1"})` → `{exists: true}`
-15. `sqlite_truncate({table: "temp_core_test2"})` → `{rowsAffected: 2}`
-16. `sqlite_write_query({query: "INSERT INTO temp_core_test2 (id, val) VALUES (99, 'returning_test') RETURNING *"})` → verify `rows` array contains the inserted row with `id: 99` (Note: SQL RETURNING clause passed through directly)
-17. `sqlite_batch_insert({table: "temp_core_test2", rows: [{id: 100, val: "no_return"}], returning: false})` → verify `rowsAffected: 1` WITHOUT a `rows` array (negative test for returning parameter)
-18. `sqlite_drop_table({table: "temp_core_test2"})` → success
-19. `sqlite_date_add({table: "test_orders", column: "order_date", amount: 7, unit: "days", whereClause: "id = 1"})` → return result with `date_add_result` column showing date + 7 days
-20. `sqlite_date_diff({table: "test_orders", column1: "order_date", column2: "'2025-01-01'", unit: "days", whereClause: "id = 1"})` → return result with `date_diff_result` showing difference in days
-21. `sqlite_read_query({query: "SELECT * FROM test_products", stream: true, chunkSize: 5})` → returns rows successfully (verifies that `stream: true` gracefully degrades to full buffering without error when the testing client does not provide a `_meta.progressToken`)
+🔴 18. \`sqlite.admin.createView({})\` → \`{success: false}\`
+🔴 19. \`sqlite.admin.dropView({})\` → \`{success: false}\`
+🔴 20. \`sqlite.admin.virtualTableInfo({})\` → \`{success: false}\`
+🔴 21. \`sqlite.admin.dropVirtualTable({})\` → \`{success: false}\`
+🔴 22. \`sqlite.admin.createCsvTable({})\` → \`{success: false}\`
+🔴 23. \`sqlite.admin.analyzeCsvSchema({})\` → \`{success: false}\`
+🔴 24. \`sqlite.admin.createRtreeTable({})\` → \`{success: false}\`
+🔴 25. \`sqlite.admin.createSeriesTable({})\` → \`{success: false}\`
+🔴 26. \`sqlite.admin.generateSeries({})\` → \`{success: false}\`
 
-**OCC testing (batched on a new table):**
+## Phase 8: Wrong-Type Numeric Coercion
 
-22. `sqlite_create_table({table: "temp_core_occ", columns: [{name: "id", type: "INTEGER", primaryKey: true}, {name: "val", type: "TEXT"}]})` → success
-23. `sqlite_write_query({query: "INSERT INTO temp_core_occ (id, val) VALUES (1, 'initial')"})` → success
-24. `sqlite_enable_versioning({table: "temp_core_occ"})` → success
-25. `sqlite_check_version({table: "temp_core_occ", rowId: 1})` → `{version: 1}`
-26. `sqlite_write_query({query: "UPDATE temp_core_occ SET val = 'updated' WHERE id = 1", expectedVersion: 1})` → success
-27. `sqlite_check_version({table: "temp_core_occ", rowId: 1})` → `{version: 2}`
-28. `sqlite_conditional_update({table: "temp_core_occ", conditions: [{column: "id", operator: "=", value: 1}], data: {val: "conditional"}, expectedVersion: 2})` → `{rowsAffected: 1}`
-29. `sqlite_disable_versioning({table: "temp_core_occ"})` → success
-30. `sqlite_drop_table({table: "temp_core_occ"})` → success
-
-**Error path testing:**
-
-🔴 31. `sqlite_read_query({query: "SELECT * FROM nonexistent_table_xyz"})` → structured error mentioning table name
-🔴 32. `sqlite_write_query({query: "INSERT INTO nonexistent_table_xyz VALUES (1)"})` → `{success: false}` — structured error
-🔴 33. `sqlite_upsert({table: "nonexistent_table_xyz", data: {id: 1}, conflictColumns: ["id"]})` → `{success: false}`
-🔴 34. `sqlite_batch_insert({table: "nonexistent_table_xyz", rows: [{id: 1}]})` → `{success: false}`
-🔴 35. `sqlite_count({table: "nonexistent_table_xyz"})` → `{success: false}`
-🔴 36. `sqlite_exists({table: "nonexistent_table_xyz"})` → `{success: false}`
-🔴 37. `sqlite_truncate({table: "nonexistent_table_xyz"})` → `{success: false}`
-🔴 38. `sqlite_date_add({table: "nonexistent_table_xyz", column: "created", amount: 1, unit: "days"})` → `{success: false}`
-🔴 39. `sqlite_date_diff({table: "nonexistent_table_xyz", column1: "created", column2: "updated", unit: "days"})` → `{success: false}`
-🔴 40. `sqlite_enable_versioning({table: "nonexistent_table_xyz"})` → `{success: false}`
-🔴 41. `sqlite_disable_versioning({table: "nonexistent_table_xyz"})` → `{success: false}`
-🔴 42. `sqlite_check_version({table: "nonexistent_table_xyz", rowId: 1})` → `{success: false}`
-🔴 43. `sqlite_conditional_update({table: "nonexistent_table_xyz", conditions: [{column: "id", operator: "=", value: 1}], data: {val: "x"}, expectedVersion: 1})` → `{success: false}`
-
-**OCC Error Paths (requires versioned table):** 44. `sqlite_create_table({table: "temp_core_occ_err", columns: [{name: "id", type: "INTEGER", primaryKey: true}, {name: "val", type: "TEXT"}]})` → setup 45. `sqlite_write_query({query: "INSERT INTO temp_core_occ_err (id, val) VALUES (1, 'initial')"})` → setup 46. `sqlite_enable_versioning({table: "temp_core_occ_err"})` → setup
-🔴 47. `sqlite_write_query({query: "UPDATE temp_core_occ_err SET val = 'bad' WHERE id = 1"})` → `{success: false}` (ConflictError: missing expectedVersion)
-🔴 48. `sqlite_upsert({table: "temp_core_occ_err", data: {id: 1, val: "bad"}, conflictColumns: ["id"]})` → `{success: false}` (ConflictError: missing expectedVersion)
-🔴 49. `sqlite_conditional_update({table: "temp_core_occ_err", conditions: [{column: "id", operator: "=", value: 1}], data: {val: "bad"}, expectedVersion: 99})` → `{success: false}` (ConflictError: expectedVersion mismatch) 50. `sqlite_drop_table({table: "temp_core_occ_err"})` → cleanup
-
-## Phase 2: Zod Validation Sweep
-
-**Zod validation sweep** — call each tool with `{}` (empty params). Must return handler error (`{success: false, error: "Validation error: ..."}`), NOT raw MCP error:
-
-🔴 51. `sqlite_read_query({})` → handler error
-🔴 52. `sqlite_write_query({})` → handler error
-🔴 53. `sqlite_upsert({})` → handler error
-🔴 54. `sqlite_batch_insert({})` → handler error
-🔴 55. `sqlite_count({})` → handler error
-🔴 56. `sqlite_exists({})` → handler error
-🔴 57. `sqlite_truncate({})` → handler error
-🔴 58. `sqlite_date_add({})` → handler error
-🔴 59. `sqlite_date_diff({})` → handler error
-🔴 60. `sqlite_enable_versioning({})` → handler error
-🔴 61. `sqlite_disable_versioning({})` → handler error
-🔴 62. `sqlite_check_version({})` → handler error
-🔴 63. `sqlite_conditional_update({})` → handler error
-
-**Built-in tools** — these take no required params, so `{}` should return a successful response (confirming graceful handling):
-
-🔴 64. `server_info({})` → should succeed (no required params)
-🔴 65. `server_health({})` → should succeed (no required params)
-🔴 66. `list_adapters({})` → should succeed (no required params)
-
-## Phase 3: Wrong-Type Numeric Coercion
-
-> For every tool with optional numeric parameters, pass `"abc"` instead of a number. Must return a handler error, NOT a raw MCP `-32602` error.
-
-🔴 67. `sqlite_date_add({table: "test_orders", column: "order_date", amount: "abc", unit: "days"})` → handler error
-🔴 68. `sqlite_check_version({table: "test_orders", rowId: "abc"})` → handler error
-🔴 69. `sqlite_conditional_update({table: "test_orders", conditions: [{column: "id", operator: "=", value: 1}], data: {val: "x"}, expectedVersion: "abc"})` → handler error
+🔴 27. \`sqlite.admin.generateSeries({start: "abc", stop: 5, step: 1})\` → handler error, NOT raw MCP \`-32602\`
+🔴 28. \`sqlite.admin.createSeriesTable({tableName: "temp_cm_coerce", start: "abc", stop: 5})\` → handler error, NOT raw MCP
 
 ---
 

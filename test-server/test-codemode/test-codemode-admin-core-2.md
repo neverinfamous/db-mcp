@@ -1,4 +1,4 @@
-# db-mcp Code Mode Testing: [text]
+# db-mcp Code Mode Testing: [admin-core-2]
 
 > [!IMPORTANT]
 > **Do not track progress in this file.** Track your test progress, coverage matrix, and findings in your internal task tracking system (artifact). However, you SHOULD edit this file to fix any factual errors, broken code, or incorrect assertions in the test prompts.
@@ -7,7 +7,7 @@
 
 ## WASM Mode
 
-> When testing against a **WASM backend** (`sqlite-wasm` / sql.js): Tools marked `[NATIVE ONLY]` in the checklist are unavailable and should be skipped. All unmarked tools are fully WASM-compatible.
+> When testing against a **WASM backend** (`sqlite-wasm` / sql.js): All tools are fully WASM-compatible.
 
 ## Setup & Pre-requisites
 
@@ -24,7 +24,9 @@
 
 ### Test Schema Reference
 
-> See `code-map.md` in the `test-server/` directory for the complete test database schema (`test_*` tables).
+> See [`code-map.md`](file:///C:/Users/chris/Desktop/db-mcp/test-server/code-map.md) for the complete test database schema (`test_*` tables).
+
+> **CSV testing**: Use `C:\Users\chris\Desktop\db-mcp\test-server\sample.csv` (columns: id, name, category, price, quantity, created_at). **Absolute paths only** — relative paths resolve from IDE CWD.
 
 ## Reporting Format
 
@@ -109,195 +111,67 @@ All tools should return errors as strongly-typed structured objects instead of t
 
 ---
 
-## Group Focus: text
+## Group Focus: admin-core (Part 2)
 
-> **Instructions**: Execute every numbered checklist item with the exact inputs shown. Compare responses against the expected results. Report any deviation.
+## Phase 6: Admin Domain Errors (batched)
 
-### Code Mode Methods
+🔴 28. \`sqlite.admin.pragmaTableInfo({table: "nonexistent_xyz"})\` → \`{success: false}\` with \`TABLE_NOT_FOUND\` error
+🔴 29. \`sqlite.admin.verifyBackup({backupPath: "nonexistent_file.db"})\` → \`{success: false}\`
+🔴 30. \`sqlite.admin.attachDatabase({filepath: "nonexistent_file.db", alias: "bad_db"})\` → \`{success: false}\`
+🔴 31. \`sqlite.admin.attachDatabase({filepath: "../../../etc/passwd", alias: "evil"})\` → \`{success: false}\` (path traversal rejection)
+🔴 32. \`sqlite.admin.detachDatabase({alias: "main"})\` → \`{success: false}\` (cannot detach main)
+🔴 33. \`sqlite.admin.detachDatabase({alias: "nonexistent_alias"})\` → \`{success: false}\`
+🔴 34. \`sqlite.admin.vacuumInto({outputPath: "../../../tmp/evil.db"})\` → \`{success: false}\` (path traversal rejection)
+🔴 35. \`sqlite.admin.dump({outputPath: "../../../tmp/evil.sql"})\` → \`{success: false}\` (path traversal rejection)
+🔴 36. \`sqlite.admin.reindex({target: "nonexistent_xyz"})\` → \`{success: false}\` (no such index or table)
+🔴 37. \`sqlite.admin.reindex({target: "../../etc/passwd"})\` → \`{success: false}\` (identifier validation)
+🔴 38. \`sqlite.admin.attachDatabase({filepath: "C:\\\\Windows\\\\System32\\\\calc.exe", alias: "evil"})\` → \`{success: false}\` (ALLOWED_IO_ROOTS boundary rejection)
+🔴 39. \`sqlite.admin.dump({outputPath: "C:\\\\Windows\\\\System32\\\\dump.sql"})\` → \`{success: false}\` (ALLOWED_IO_ROOTS boundary rejection)
+🔴 40. \`sqlite.admin.vacuumInto({outputPath: "C:\\\\Windows\\\\System32\\\\vacuum.db"})\` → \`{success: false}\` (ALLOWED_IO_ROOTS boundary rejection)
 
-- `sqlite.text.regexMatch`
-- `sqlite.text.regexExtract`
-- `sqlite.text.fuzzyMatch`
-- `sqlite.text.phoneticMatch`
-- `sqlite.text.validate`
-- `sqlite.text.case`
-- `sqlite.text.normalize`
-- `sqlite.text.split`
-- `sqlite.text.concat`
-- `sqlite.text.trim`
-- `sqlite.text.substring`
-- `sqlite.text.sentiment`
-- `sqlite.text.advancedSearch`
-- `sqlite.text.ftsCreate`
-- `sqlite.text.ftsRebuild`
-- `sqlite.text.ftsSearch`
-- `sqlite.text.ftsMatchInfo`
-- `sqlite.text.ftsHeadline`
-- `sqlite.text.hybridSearch`
-- `sqlite.text.replace`
-- _(cross-group helpers used in test procedures)_
-- `sqlite.core.dropTable`
+## Phase 7: Gotcha Edge Cases (batched)
 
-## Phase 1: Text Tools — Happy Paths (batched)
+41. \`sqlite.admin.pragmaSettings({pragma: "cache_size", value: "2000"})\` → set cache_size, then \`sqlite.admin.pragmaSettings({pragma: "cache_size"})\` → verify read-back returns the set value
 
-> Bundle items 1-14 into 1-2 `sqlite_execute_code` calls.
+## Phase 8: Multi-Step Workflow
 
-1. `sqlite.text.regexMatch({table: "test_users", column: "email", pattern: "@gmail\\.com$"})` → at least 1 result
-2. `sqlite.text.regexExtract({table: "test_users", column: "email", pattern: "@([^.]+)\\.", groupIndex: 1})` → domain parts
-3. `sqlite.text.fuzzyMatch({table: "test_products", column: "name", search: "Laptp", maxDistance: 3})` → `Laptop Pro 15`
-4. `sqlite.text.phoneticMatch({table: "test_products", column: "name", search: "Labtop"})` → `Laptop Pro 15`
-5. `sqlite.text.validate({table: "test_users", column: "email", pattern: "email"})` → all 9 valid
-6. `sqlite.text.validate({table: "test_users", column: "phone", pattern: "phone"})` → valid/invalid counts
-7. `sqlite.text.case({table: "test_users", column: "username", mode: "upper"})` → uppercased
-8. `sqlite.text.normalize({table: "test_products", column: "name", mode: "strip_accents"})` → `Café Décor Light` → `Cafe Decor Light`
-9. `sqlite.text.split({table: "test_users", column: "email", delimiter: "@"})` → local + domain parts
-10. `sqlite.text.concat({table: "test_users", columns: ["username", "email"], separator: " - "})` → concatenated
-11. `sqlite.text.trim({table: "test_users", column: "bio"})` → trimmed
-12. `sqlite.text.substring({table: "test_users", column: "username", start: 1, length: 4})` → first 4 chars
-13. `sqlite.text.sentiment({text: "I love this product"})` → sentiment scores
-14. `sqlite.text.advancedSearch({table: "test_products", column: "name", searchTerm: "keyboard", techniques: ["exact", "fuzzy", "phonetic"], includeFacets: true})` → finds `Mechanical Keyboard` and includes faceted breakdown
+### 8.1 — Database health check pipeline
 
-## Phase 2: FTS5 Tools `[NATIVE ONLY]` — Happy Paths (batched)
-
-15. `sqlite.text.ftsCreate({sourceTable: "test_users", columns: ["username", "bio"], tableName: "temp_cm_fts"})` → created
-16. `sqlite.text.ftsRebuild({table: "temp_cm_fts"})` → rebuilt
-17. `sqlite.text.ftsSearch({table: "temp_cm_fts", query: "test*"})` → results
-18. `sqlite.text.ftsMatchInfo({table: "temp_cm_fts", query: "test*"})` → match info with scoring
-19. `sqlite.text.ftsHeadline({table: "test_articles_fts", query: "SQLite"})` → highlighted results
-20. Cleanup: drop `temp_cm_fts` (automatically drops associated sync triggers)
-21. `sqlite.text.ftsSearch({table: "test_articles_fts", query: "SQLite"})` → at least 1 result
-22. `sqlite.text.ftsSearch({table: "test_articles_fts", query: "MCP protocol", includeFacets: true})` → article 3 and facets block
-23. `sqlite.text.ftsSearch({table: "test_articles_fts", query: "*", limit: 1})` → return exactly 1 result and `nextCursor` populated
-24. `sqlite.text.ftsSearch({table: "test_articles_fts", query: "*", limit: 1, cursor: "<nextCursor>"})` → return next result via opaque pagination
-25. `sqlite.text.ftsSearch({table: "test_articles_fts", query: "nonexistent_term_xyz"})` → 0 results
-26. Create FTS table for embeddings: `sqlite.text.ftsCreate({sourceTable: "test_embeddings", columns: ["content", "category"], tableName: "test_embeddings_fts"})`
-27. `sqlite.text.hybridSearch({table: "test_embeddings", query: "future of interfaces", queryVector: [0.1, 0.2, -0.1, 0.5, -0.3, 0.8, -0.2, 0.4], vectorColumn: "embedding", ftsTable: "test_embeddings_fts", rrfK: 60})` → results combining vector distance and FTS rank via Reciprocal Rank Fusion
-28. Cleanup: drop `test_embeddings_fts`
-
-## Phase 3: Text Write Tool (temp table)
-
-29. `sqlite.text.replace({table: "test_users", column: "email", searchPattern: "@example.com", replaceWith: "@test.org", whereClause: "email LIKE '%@example.com'"})` → 1 row affected
-30. Revert: `sqlite.text.replace({table: "test_users", column: "email", searchPattern: "@test.org", replaceWith: "@example.com", whereClause: "email LIKE '%@test.org'"})` → 1 row reverted
-
-## Phase 4: Text Domain Errors (batched)
-
-🔴 31. `sqlite.text.regexMatch({table: "nonexistent_xyz", column: "x", pattern: "."})` → `{success: false}`
-🔴 32. `sqlite.text.fuzzyMatch({table: "test_users", column: "nonexistent_col", search: "test"})` → `{success: false}`
-🔴 33. `sqlite.text.ftsSearch({table: "nonexistent_fts_xyz", query: "test"})` `[NATIVE ONLY]` → `{success: false}`
-🔴 34. `sqlite.text.ftsSearch({table: "test_articles_fts", query: '"unbalanced AND OR NOT quote'})` `[NATIVE ONLY]` → should gracefully handle malformed FTS syntax without crashing the parser (via `sanitizeFtsQuery`)
-
-## Phase 5: Gotcha Edge Cases (batched)
-
-35. `sqlite.text.fuzzyMatch({table: "test_products", column: "name", search: "Laptop Pro 15", tokenize: false, maxDistance: 3})` → full-string matching (default tokenizes into words and matches per-token, gotcha #10)
-36. `sqlite.text.phoneticMatch({table: "test_products", column: "name", search: "Labtop", algorithm: "metaphone"})` → test Metaphone algorithm variant (default is Soundex)
-37. `sqlite.text.advancedSearch({table: "test_products", column: "name", searchTerm: "keyboard", techniques: ["phonetic"]})` → single technique instead of all 3 — verify it works in isolation
-
-## Phase 6: Multi-Step Workflow
-
-### 6.1 — Text analysis pipeline
-
-```javascript
+\`\`\`javascript
 const failures = [];
-// Validate emails, extract domains, search fuzzy, combine results
-const validation = await sqlite.text.validate({
-  table: "test_users",
-  column: "email",
-  pattern: "email",
-});
-const domains = await sqlite.text.regexExtract({
-  table: "test_users",
-  column: "email",
-  pattern: "@([^.]+)\\.",
-  groupIndex: 1,
-});
-const fuzzy = await sqlite.text.fuzzyMatch({
-  table: "test_products",
-  column: "name",
-  search: "keybord",
-  maxDistance: 3,
-});
-if (!validation.success) failures.push("validation failed");
-if (!domains.success) failures.push("domain extraction failed");
-if (!fuzzy.success) failures.push("fuzzy search failed");
+const integrity = await sqlite.admin.integrityCheck();
+if (integrity.integrity !== "ok") failures.push("integrity check failed");
+
+const journal = await sqlite.admin.pragmaSettings({ pragma: "journal_mode" });
+if (journal.value !== "wal")
+  failures.push(\`expected WAL, got \${journal.value}\`);
+
+const storage = await sqlite.admin.dbstat({ summarize: true });
+
 return {
   failures,
   success: failures.length === 0,
   summary: {
-    validEmails: validation?.validCount,
-    domainCount: domains?.matches?.length,
-    fuzzyHits: fuzzy?.matches?.length,
+    integrity: "ok",
+    journalMode: journal.value
   },
 };
-```
+\`\`\`
 
-### 6.2 — FTS5 rebuild requirement verification `[NATIVE ONLY]`
+## Phase 9: Zod Validation Sweep
 
-```javascript
-const failures = [];
-// Create FTS5 table
-await sqlite.text.ftsCreate({
-  sourceTable: "test_users",
-  columns: ["username", "bio"],
-  tableName: "temp_cm_fts_rebuild",
-});
-// Search BEFORE rebuild — should return >0 results since ftsCreate now auto-populates
-const before = await sqlite.text.ftsSearch({
-  table: "temp_cm_fts_rebuild",
-  query: "developer",
-});
-if (!before.results || before.results.length === 0)
-  failures.push(
-    "FTS5 search returned 0 results before rebuild — ftsCreate did not auto-populate the index",
-  );
-// Rebuild to ensure the tool itself works without error
-await sqlite.text.ftsRebuild({ table: "temp_cm_fts_rebuild" });
-// Search AFTER rebuild — should return results
-const after = await sqlite.text.ftsSearch({
-  table: "temp_cm_fts_rebuild",
-  query: "developer",
-});
-if (!after.results || after.results.length === 0)
-  failures.push("FTS5 search returned 0 results after rebuild");
-// Cleanup
-await sqlite.core.dropTable({ table: "temp_cm_fts_rebuild" });
-return {
-  failures,
-  success: failures.length === 0,
-  beforeCount: before.results?.length || 0,
-  afterCount: after.results?.length || 0,
-};
-```
-
-Expected: `beforeCount: > 0`, `afterCount: > 0` — validates that `ftsCreate` automatically populates the index (bypassing old gotcha expectations), and that `ftsRebuild` executes successfully.
-
-## Phase 7: Zod Validation Sweep
-
-🔴 38. `sqlite.text.regexExtract({})` → `{success: false}`
-🔴 39. `sqlite.text.regexMatch({})` → `{success: false}`
-🔴 40. `sqlite.text.split({})` → `{success: false}`
-🔴 41. `sqlite.text.concat({})` → `{success: false}`
-🔴 42. `sqlite.text.replace({})` → `{success: false}`
-🔴 43. `sqlite.text.trim({})` → `{success: false}`
-🔴 44. `sqlite.text.case({})` → `{success: false}`
-🔴 45. `sqlite.text.substring({})` → `{success: false}`
-🔴 46. `sqlite.text.fuzzyMatch({})` → `{success: false}`
-🔴 47. `sqlite.text.phoneticMatch({})` → `{success: false}`
-🔴 48. `sqlite.text.normalize({})` → `{success: false}`
-🔴 49. `sqlite.text.validate({})` → `{success: false}`
-🔴 50. `sqlite.text.advancedSearch({})` → `{success: false}`
-🔴 51. `sqlite.text.sentiment({})` → `{success: false}`
-🔴 52. `sqlite.text.ftsCreate({})` `[NATIVE ONLY]` → `{success: false}`
-🔴 53. `sqlite.text.ftsSearch({})` `[NATIVE ONLY]` → `{success: false}`
-🔴 54. `sqlite.text.ftsRebuild({})` `[NATIVE ONLY]` → `{success: false}`
-🔴 55. `sqlite.text.ftsMatchInfo({})` `[NATIVE ONLY]` → `{success: false}`
-🔴 56. `sqlite.text.ftsHeadline({})` `[NATIVE ONLY]` → `{success: false}`
-🔴 57. `sqlite.text.hybridSearch({})` → `{success: false}`
-
-## Phase 8: Wrong-Type Numeric Coercion
-
-🔴 58. `sqlite.text.fuzzyMatch({table: "test_users", column: "username", search: "test", maxDistance: "abc"})` → handler error, NOT raw MCP `-32602`
-🔴 59. `sqlite.text.substring({table: "test_users", column: "username", start: "abc", length: 5})` → handler error, NOT raw MCP
-🔴 60. `sqlite.text.ftsSearch({table: "test_articles_fts", query: "SQLite", limit: "abc"})` `[NATIVE ONLY]` → handler error, NOT raw MCP
+🔴 42. \`sqlite.admin.backup({})\` → \`{success: false}\`
+🔴 43. \`sqlite.admin.restore({})\` → \`{success: false}\`
+🔴 44. \`sqlite.admin.verifyBackup({})\` → \`{success: false}\`
+🔴 45. \`sqlite.admin.pragmaTableInfo({})\` → \`{success: false}\`
+🔴 46. \`sqlite.admin.pragmaSettings({})\` → \`{success: false}\`
+🔴 47. \`sqlite.admin.dbstat({})\` → \`{success: false}\` or success (no required params)
+🔴 48. \`sqlite.admin.attachDatabase({})\` → \`{success: false}\` handler error
+🔴 49. \`sqlite.admin.detachDatabase({})\` → \`{success: false}\` handler error
+🔴 50. \`sqlite.admin.vacuumInto({})\` → \`{success: false}\` handler error
+🔴 51. \`sqlite.admin.dump({})\` → \`{success: false}\` handler error
+🔴 52. \`sqlite.admin.reindex({})\` → success (target is optional — reindexes entire database)
+🔴 53. \`sqlite.admin.wal({})\` → \`{success: false}\` handler error (action is required)
 
 ---
 

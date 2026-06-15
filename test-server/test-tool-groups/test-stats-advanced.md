@@ -113,8 +113,17 @@ All tools should return errors as strongly-typed structured objects instead of t
 
 > **Instructions**: Execute every numbered checklist item with the exact inputs shown. Compare responses against the expected results. Report any deviation.
 
-### Group Tools (6N/0W)
+### Group Tools (6N/9W)
 
+- `sqlite_stats_distinct`
+- `sqlite_stats_summary`
+- `sqlite_stats_frequency`
+- `sqlite_stats_outliers`
+- `sqlite_stats_regression`
+- `sqlite_stats_hypothesis`
+- `sqlite_stats_detect_anomalies`
+- `sqlite_stats_detect_bloat`
+- `sqlite_stats_detect_schema_risks`
 - `sqlite_window_row_number [NATIVE ONLY]`
 - `sqlite_window_rank [NATIVE ONLY]`
 - `sqlite_window_lag_lead [NATIVE ONLY]`
@@ -124,32 +133,53 @@ All tools should return errors as strongly-typed structured objects instead of t
 
 ## Phase 1: Core Check (batched)
 
+**Advanced & Anomaly `[WASM Compatible]`:**
+
+1. `sqlite_stats_distinct({table: "test_locations", column: "city"})` → distinct city count (6)
+2. `sqlite_stats_summary({table: "test_measurements", columns: ["temperature", "humidity", "pressure"]})` → summaries array with 3 entries
+3. `sqlite_stats_frequency({table: "test_events", column: "event_type"})` → distribution
+4. `sqlite_stats_outliers({table: "test_measurements", column: "temperature"})` → outlier detection result
+5. `sqlite_stats_regression({table: "test_measurements", xColumn: "temperature", yColumn: "humidity", degree: 1})` → regression coefficients
+6. `sqlite_stats_hypothesis({table: "test_measurements", column: "temperature", testType: "ttest_one", expectedMean: 25})` → verify `statistic` and `pValue` present
+7. `sqlite_stats_detect_anomalies({table: "test_measurements", column: "temperature"})` → verify `anomalies` array and `summary`
+8. `sqlite_stats_detect_bloat({})` → verify `tables` array and `summary`
+9. `sqlite_stats_detect_schema_risks({})` → verify `tables` array and `summary`
+
 **Window functions `[NATIVE ONLY]`:**
 
-1. `sqlite_window_row_number({table: "test_products", orderBy: "price DESC"})` → products ranked by price
-2. `sqlite_window_rank({table: "test_products", orderBy: "price DESC"})` → rank with ties
-3. `sqlite_window_running_total({table: "test_orders", column: "total_price", orderBy: "order_date"})` → cumulative totals
-4. `sqlite_window_moving_avg({table: "test_measurements", column: "temperature", windowSize: 5, orderBy: "measured_at"})` → moving averages
-5. `sqlite_window_lag_lead({table: "test_orders", column: "total_price", direction: "lag", orderBy: "order_date"})` → lag/lead values
-6. `sqlite_window_ntile({table: "test_products", buckets: 4, orderBy: "price"})` → quartile assignments
+10. `sqlite_window_row_number({table: "test_products", orderBy: "price DESC"})` → products ranked by price
+11. `sqlite_window_rank({table: "test_products", orderBy: "price DESC"})` → rank with ties
+12. `sqlite_window_running_total({table: "test_orders", column: "total_price", orderBy: "order_date"})` → cumulative totals
+13. `sqlite_window_moving_avg({table: "test_measurements", column: "temperature", windowSize: 5, orderBy: "measured_at"})` → moving averages
+14. `sqlite_window_lag_lead({table: "test_orders", column: "total_price", direction: "lag", orderBy: "order_date"})` → lag/lead values
+15. `sqlite_window_ntile({table: "test_products", buckets: 4, orderBy: "price"})` → quartile assignments
 
 ## Phase 2: Zod Validation Sweep
 
 **Zod validation sweep** — call each tool with `{}` (empty params). Must return handler error (`{success: false, error: "Validation error: ..."}`), NOT raw MCP error:
 
-🔴 7. `sqlite_window_row_number({})` `[NATIVE ONLY]` → handler error
-🔴 8. `sqlite_window_rank({})` `[NATIVE ONLY]` → handler error
-🔴 9. `sqlite_window_lag_lead({})` `[NATIVE ONLY]` → handler error
-🔴 10. `sqlite_window_running_total({})` `[NATIVE ONLY]` → handler error
-🔴 11. `sqlite_window_moving_avg({})` `[NATIVE ONLY]` → handler error
-🔴 12. `sqlite_window_ntile({})` `[NATIVE ONLY]` → handler error
+🔴 1. `sqlite_stats_distinct({})` → handler error
+🔴 2. `sqlite_stats_summary({})` → handler error
+🔴 3. `sqlite_stats_frequency({})` → handler error
+🔴 4. `sqlite_stats_outliers({})` → handler error
+🔴 5. `sqlite_stats_regression({})` → handler error
+🔴 6. `sqlite_stats_hypothesis({})` → handler error
+🔴 7. `sqlite_stats_detect_anomalies({})` → handler error
+🔴 8. `sqlite_stats_detect_bloat({})` → success (no required params)
+🔴 9. `sqlite_stats_detect_schema_risks({})` → success (no required params)
+🔴 10. `sqlite_window_row_number({})` `[NATIVE ONLY]` → handler error
+🔴 11. `sqlite_window_rank({})` `[NATIVE ONLY]` → handler error
+🔴 12. `sqlite_window_lag_lead({})` `[NATIVE ONLY]` → handler error
+🔴 13. `sqlite_window_running_total({})` `[NATIVE ONLY]` → handler error
+🔴 14. `sqlite_window_moving_avg({})` `[NATIVE ONLY]` → handler error
+🔴 15. `sqlite_window_ntile({})` `[NATIVE ONLY]` → handler error
 
 ## Phase 3: Wrong-Type Numeric Coercion
 
 > For every tool with optional numeric parameters, pass `"abc"` instead of a number. Must return a handler error, NOT a raw MCP `-32602` error.
 
-🔴 13. `sqlite_window_moving_avg({table: "test_measurements", column: "temperature", windowSize: "abc", orderBy: "measured_at"})` `[NATIVE ONLY]` → handler error
-🔴 14. `sqlite_window_ntile({table: "test_products", buckets: "abc", orderBy: "price"})` `[NATIVE ONLY]` → handler error
+🔴 1. `sqlite_window_moving_avg({table: "test_measurements", column: "temperature", windowSize: "abc", orderBy: "measured_at"})` `[NATIVE ONLY]` → handler error
+🔴 2. `sqlite_window_ntile({table: "test_products", buckets: "abc", orderBy: "price"})` `[NATIVE ONLY]` → handler error
 
 ---
 

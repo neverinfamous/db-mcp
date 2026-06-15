@@ -1,4 +1,4 @@
-# db-mcp Code Mode Testing: [admin-extensions]
+# db-mcp Code Mode Testing: [introspection-1]
 
 > [!IMPORTANT]
 > **Do not track progress in this file.** Track your test progress, coverage matrix, and findings in your internal task tracking system (artifact). However, you SHOULD edit this file to fix any factual errors, broken code, or incorrect assertions in the test prompts.
@@ -7,7 +7,7 @@
 
 ## WASM Mode
 
-> When testing against a **WASM backend** (`sqlite-wasm` / sql.js): Tools marked `[NATIVE ONLY]` in the checklist are unavailable and should be skipped. All unmarked tools are fully WASM-compatible.
+> When testing against a **WASM backend** (`sqlite-wasm` / sql.js): All tools are fully WASM-compatible.
 
 ## Setup & Pre-requisites
 
@@ -24,9 +24,7 @@
 
 ### Test Schema Reference
 
-> See [`code-map.md`](file:///C:/Users/chris/Desktop/db-mcp/test-server/code-map.md) for the complete test database schema (`test_*` tables).
-
-> **CSV testing**: Use `C:\Users\chris\Desktop\db-mcp\test-server\sample.csv` (columns: id, name, category, price, quantity, created_at). **Absolute paths only** — relative paths resolve from IDE CWD.
+> See `code-map.md` in the `test-server/` directory for the complete test database schema (`test_*` tables).
 
 ## Reporting Format
 
@@ -111,95 +109,49 @@ All tools should return errors as strongly-typed structured objects instead of t
 
 ---
 
-## Group Focus: admin-extensions
+## Group Focus: introspection (Part 1)
 
 > **Instructions**: Execute every numbered checklist item with the exact inputs shown. Compare responses against the expected results. Report any deviation.
 
 ### Code Mode Methods
 
-- \`sqlite.admin.createView\`
-- \`sqlite.admin.listViews\`
-- \`sqlite.admin.dropView\`
-- \`sqlite.admin.listVirtualTables\`
-- \`sqlite.admin.virtualTableInfo\`
-- \`sqlite.admin.generateSeries\`
-- \`sqlite.admin.createRtreeTable\` \`[NATIVE ONLY]\`
-- \`sqlite.admin.createSeriesTable\`
-- \`sqlite.admin.analyzeCsvSchema\` \`[NATIVE ONLY]\`
-- \`sqlite.admin.createCsvTable\` \`[NATIVE ONLY]\`
-- \`sqlite.admin.dropVirtualTable\`
-- _(cross-group helpers used in test procedures)_
-- \`sqlite.core.describeTable\`
-- \`sqlite.core.dropTable\`
+- `sqlite.introspection.dependencyGraph`
+- `sqlite.introspection.topologicalSort`
+- `sqlite.introspection.cascadeSimulator`
+- `sqlite.introspection.schemaSnapshot`
+- `sqlite.introspection.constraintAnalysis`
+- `sqlite.introspection.migrationRisks`
+- `sqlite.introspection.schemaDiff`
+- `sqlite.introspection.storageAnalysis`
+- `sqlite.introspection.indexAudit`
+- `sqlite.introspection.queryPlan`
 
-## Phase 1: View Management (batched)
+## Phase 1: Graph Analysis — Happy Paths (batched)
 
-1. \`sqlite.admin.createView({viewName: "temp_view_orders", selectQuery: "SELECT product_id, COUNT(*) as order_count, SUM(total_price) as revenue FROM test_orders GROUP BY product_id"})\` → success
-2. \`sqlite.admin.listViews()\` → \`temp_view_orders\` present
-3. \`sqlite.admin.dropView({viewName: "temp_view_orders"})\` → success
+1. `sqlite.introspection.dependencyGraph({})` → nodes ≥ 2, edges includes `test_orders → test_products` (using `from` and `to`)
+2. `sqlite.introspection.topologicalSort({})` → `test_products` before `test_orders` (FK dependency); `hasCycles: false`
+3. `sqlite.introspection.cascadeSimulator({table: "test_products"})` → affectedTables includes `test_orders`
+4. `sqlite.introspection.cascadeSimulator({table: "test_measurements"})` → affectedTables empty
 
-## Phase 2: Virtual Tables (batched)
+## Phase 2: Schema Analysis — Happy Paths (batched)
 
-4. \`sqlite.admin.listVirtualTables()\` → \`test_articles_fts\` present
-5. \`sqlite.admin.virtualTableInfo({tableName: "test_articles_fts"})\` → module and column info
-6. \`sqlite.admin.generateSeries({start: 1, stop: 5, step: 1})\` → 5 values
-7. \`sqlite.admin.createRtreeTable({tableName: "temp_cm_rtree", dimensions: 2})\` → Native: R-Tree created. WASM: \`{success: false}\` with \`EXTENSION_MISSING\`
-8. \`sqlite.admin.createSeriesTable({tableName: "temp_cm_series", start: 1, stop: 10})\` → regular table with 10 rows
-9. \`sqlite.admin.dropVirtualTable({tableName: "temp_cm_rtree"})\` → success (virtual table dropped)
-   Cleanup: drop \`temp_cm_series\` using \`sqlite.core.dropTable\` (regular table, not virtual)
+5. `sqlite.introspection.schemaSnapshot({})` → `snapshot.tables` ≥ 11; `stats.indexes` ≥ 4; `generatedAt` present
+6. `sqlite.introspection.constraintAnalysis({})` → `findings` array; `summary.totalFindings` ≥ 0
+7. `sqlite.introspection.migrationRisks({statements: ["DROP TABLE test_products"]})` → risks non-empty, category is "destructive"
+8. `sqlite.introspection.migrationRisks({statements: ["ALTER TABLE test_users ADD COLUMN age INTEGER"]})` → low risk
+9. `sqlite.introspection.migrationRisks({statements: ["CREATE TABLE new_table (id INTEGER PRIMARY KEY)", "DROP TABLE test_products"]})` → `summary.totalStatements: 2`, `summary.highestRisk` ≥ "high"
+10. `sqlite.introspection.schemaDiff({baseline: "current", target: "current"})` → `summary.totalChanges: 0`, `severity: "none"` (self-diff = no drift)
+11. `sqlite.introspection.schemaDiff({baseline: "current", target: "current", sections: ["tables"]})` → `sections.tables` populated, `sections.views`/`indexes`/`triggers` absent
 
-## Phase 3: CSV (batched)
+## Phase 3: Diagnostics — Happy Paths (batched)
 
-> Use absolute path: \`C:\\\\Users\\\\chris\\\\Desktop\\\\db-mcp\\\\test-server\\\\sample.csv\`
-
-10. \`sqlite.admin.analyzeCsvSchema({filePath: "C:\\\\Users\\\\chris\\\\Desktop\\\\db-mcp\\\\test-server\\\\sample.csv"})\` → Native: inferred column types. WASM: \`{success: false}\` with \`EXTENSION_MISSING\`
-11. \`sqlite.admin.createCsvTable({tableName: "temp_cm_csv", filePath: "C:\\\\Users\\\\chris\\\\Desktop\\\\db-mcp\\\\test-server\\\\sample.csv"})\` → Native: virtual table. WASM: \`{success: false}\` with \`EXTENSION_MISSING\`
-12. Cleanup: drop \`temp_cm_csv\` (virtual)
-
-## Phase 4: Admin Domain Errors (batched)
-
-🔴 13. \`sqlite.admin.virtualTableInfo({tableName: "nonexistent_xyz"})\` → \`{success: false}\`
-🔴 14. \`sqlite.admin.dropView({viewName: "nonexistent_xyz", ifExists: false})\` → \`{success: false}\`
-
-## Phase 5: Gotcha Edge Cases (batched)
-
-15. \`sqlite.admin.generateSeries({start: 1, stop: 10, step: 2})\` → 5 values: 1, 3, 5, 7, 9 (non-default step value)
-16. \`sqlite.admin.createSeriesTable({tableName: "temp_cm_series_regular", start: 1, stop: 5})\` → creates a REGULAR table (not virtual). Verify with \`sqlite.core.describeTable({table: "temp_cm_series_regular"})\` → success, then \`sqlite.core.dropTable({table: "temp_cm_series_regular"})\` → success (gotcha #15: use \`dropTable\`, not \`dropVirtualTable\`)
-17. \`sqlite.admin.dropVirtualTable({tableName: "test_products"})\` → \`{success: false}\` — test_products is a regular table, not a virtual table (domain error)
-
-## Phase 6: Multi-Step Workflow
-
-### 6.1 — View lifecycle
-
-\`\`\`javascript
-const failures = [];
-await sqlite.admin.createView({
-  viewName: "temp_view_cm_test",
-  selectQuery: "SELECT COUNT(*) as n FROM test_products",
-});
-const views = await sqlite.admin.listViews();
-const found = views.views?.some((v) => v.name === "temp_view_cm_test");
-if (!found) failures.push("view not found after creation");
-await sqlite.admin.dropView({ viewName: "temp_view_cm_test" });
-return { failures, success: failures.length === 0 };
-\`\`\`
-
-## Phase 7: Zod Validation Sweep
-
-🔴 18. \`sqlite.admin.createView({})\` → \`{success: false}\`
-🔴 19. \`sqlite.admin.dropView({})\` → \`{success: false}\`
-🔴 20. \`sqlite.admin.virtualTableInfo({})\` → \`{success: false}\`
-🔴 21. \`sqlite.admin.dropVirtualTable({})\` → \`{success: false}\`
-🔴 22. \`sqlite.admin.createCsvTable({})\` → \`{success: false}\`
-🔴 23. \`sqlite.admin.analyzeCsvSchema({})\` → \`{success: false}\`
-🔴 24. \`sqlite.admin.createRtreeTable({})\` → \`{success: false}\`
-🔴 25. \`sqlite.admin.createSeriesTable({})\` → \`{success: false}\`
-🔴 26. \`sqlite.admin.generateSeries({})\` → \`{success: false}\`
-
-## Phase 8: Wrong-Type Numeric Coercion
-
-🔴 27. \`sqlite.admin.generateSeries({start: "abc", stop: 5, step: 1})\` → handler error, NOT raw MCP \`-32602\`
-🔴 28. \`sqlite.admin.createSeriesTable({tableName: "temp_cm_coerce", start: "abc", stop: 5})\` → handler error, NOT raw MCP
+12. `sqlite.introspection.storageAnalysis({})` → `database.pageSize > 0`, `database.totalPages > 0`; tables array present
+13. `sqlite.introspection.indexAudit({})` → `findings` array; redundant index for `idx_orders_status`
+14. `sqlite.introspection.indexAudit({recommendComposite: true, queriesToAnalyze: ["SELECT * FROM test_products WHERE name = 'Laptop Pro 15' AND price > 1000"]})` → identify `missing_composite_index` recommendation in findings based on query plan scan
+15. `sqlite.introspection.indexAudit({recommendComposite: true, queriesToAnalyze: ["INVALID SQL SYNTAX EXPLAIN"]})` → queries should be skipped or result in graceful error reporting, not raw crash.
+16. `sqlite.introspection.queryPlan({sql: "SELECT * FROM test_products WHERE category = 'electronics'"})` → plan array non-empty
+17. `sqlite.introspection.queryPlan({sql: "SELECT * FROM test_orders WHERE status = 'completed'"})` → index scan array contains `idx_orders_status_date`
+18. `sqlite.introspection.queryPlan({sql: "SELECT * FROM test_products WHERE name = 'Laptop Pro 15'"})` → full scan array contains `test_products` (no index on name)
 
 ---
 

@@ -1,4 +1,4 @@
-# db-mcp Advanced Stress Testing: [json]
+# db-mcp Code Mode Testing: [sandbox-2]
 
 > [!IMPORTANT]
 > **Do not track progress in this file.** Track your test progress, coverage matrix, and findings in your internal task tracking system (artifact). However, you SHOULD edit this file to fix any factual errors, broken code, or incorrect assertions in the test prompts.
@@ -109,103 +109,126 @@ All tools should return errors as strongly-typed structured objects instead of t
 
 ---
 
-## Group Focus: json
+## Group Focus: sandbox (Part 2)
 
-> **Instructions**: Execute every numbered checklist item with the exact inputs shown. Compare responses against the expected results. Report any deviation.
+## Phase 4: Readonly Mode (5 tests)
 
-### Code Mode Methods
+All tests use `readonly: true` on the `sqlite_execute_code` call.
 
-- `sqlite.json.valid`
-- `sqlite.json.extract`
-- `sqlite.json.set`
-- `sqlite.json.remove`
-- `sqlite.json.type`
-- `sqlite.json.arrayLength`
-- `sqlite.json.arrayAppend`
-- `sqlite.json.keys`
-- `sqlite.json.each`
-- `sqlite.json.groupArray`
-- `sqlite.json.groupObject`
-- `sqlite.json.pretty`
-- `sqlite.json.jsonbConvert`
-- `sqlite.json.storageInfo`
-- `sqlite.json.normalizeColumn`
-- `sqlite.json.insert`
-- `sqlite.json.update`
-- `sqlite.json.select`
-- `sqlite.json.query`
-- `sqlite.json.validatePath`
-- `sqlite.json.merge`
-- `sqlite.json.analyzeSchema`
-- `sqlite.json.createJsonCollection`
-- `sqlite.json.securityScan`
-- `sqlite.json.diff`
+### 4.1 — Read operations work
 
-## Phase 1: Deep JSON Operations (batched)
+```javascript
+// readonly: true
+return await sqlite.core.readQuery("SELECT COUNT(*) AS cnt FROM test_products");
+```
 
-**1.1 Deeply Nested Access**
+Expected: `{success: true, rows: [{cnt: 16}]}`
 
-1. `sqlite.json.extract({table: "test_jsonb_docs", column: "doc", path: "$.nested.level1.level2", whereClause: "id = 4"})` → `"deep value"`
-2. `sqlite.json.extract({table: "test_jsonb_docs", column: "doc", path: "$.nested.level1.nonexistent", whereClause: "id = 4"})` → null or empty (not error)
-3. `sqlite.json.extract({table: "test_jsonb_docs", column: "doc", path: "$.nonexistent_key", whereClause: "id = 1"})` → null or empty
+### 4.2 — Write operations blocked
 
-**1.2 Array Manipulation Edge Cases**
+```javascript
+// readonly: true
+return await sqlite.core.writeQuery(
+  "INSERT INTO test_products (name) VALUES ('blocked')",
+);
+```
 
-4. `sqlite.json.arrayLength({table: "test_jsonb_docs", column: "tags", whereClause: "id = 3"})` → 3 (["mcp","protocol","ai"])
-5. Create `stress_json_test` with a row containing `tags = '[]'` (empty array) → `sqlite.json.arrayLength` → 0
-6. `sqlite.json.each` on an empty array → 0 expanded rows (not error)
+Expected: `{success: false, code: "CODEMODE_READONLY_VIOLATION"}`
 
-**1.3 Merge Conflict Behavior**
+### 4.3 — Read methods still discoverable
 
-> `sqlite_json_merge` uses `json_patch()` which follows RFC 7396 merge-patch semantics.
+```javascript
+// readonly: true
+const help = await sqlite.core.help();
+return {
+  hasWriteQuery: help.methods.includes("writeQuery"),
+  methods: help.methods,
+};
+```
 
-Insert test rows into `stress_json_test`: row 2 = `{"a": 1, "b": {"c": 2}}`, row 3 = `{"a": [1, 2]}`:
+Expected: `writeQuery` still appears in help (for discoverability) but is guarded.
 
-7. `sqlite.json.merge({table: "stress_json_test", column: "tags", mergeData: {"b": {"d": 3}}, whereClause: "id = 2"})` → verify deep merge: `b.c` preserved, `b.d` added
-8. `sqlite.json.merge({table: "stress_json_test", column: "tags", mergeData: {"a": [3, 4]}, whereClause: "id = 3"})` → arrays replaced (not concatenated) per RFC 7396
+### 4.4 — Create table blocked
 
-**1.4 Type Coercion Edge Cases**
+```javascript
+// readonly: true
+return await sqlite.core.writeQuery(
+  "CREATE TABLE temp_readonly_test (id INTEGER)",
+);
+```
 
-9. `sqlite.json.type({table: "test_jsonb_docs", column: "doc", path: "$.views", whereClause: "id = 1"})` → `"integer"` (views=1250)
-10. `sqlite.json.type({table: "test_jsonb_docs", column: "doc", path: "$.rating", whereClause: "id = 1"})` → `"real"` (rating=4.5)
-11. `sqlite.json.type({table: "test_jsonb_docs", column: "doc", path: "$.nested", whereClause: "id = 4"})` → `"object"`
+Expected: `{success: false, code: "CODEMODE_READONLY_VIOLATION"}`
 
-## Phase 2: JSON Query & Filter Stress (batched)
+### 4.5 — Stats read-only works
 
-> `sqlite_json_query` uses `filterPaths` (equality-only, `Record<path, value>`) and `selectPaths`.
+```javascript
+// readonly: true
+return await sqlite.stats.statsBasic({
+  table: "test_products",
+  column: "price",
+});
+```
 
-12. `sqlite.json.query({table: "test_jsonb_docs", column: "doc", filterPaths: {"$.type": "article"}})` → 4 rows
-13. `sqlite.json.query({table: "test_jsonb_docs", column: "doc", filterPaths: {"$.type": "article", "$.author": "Alice"}, selectPaths: ["$.title", "$.views"]})` → 1 row (Alice's article)
-14. `sqlite.json.query({table: "test_events", column: "payload", filterPaths: {"$.page": "home"}})` → 25 rows (every 4th event)
+Expected: succeeds — stats tools are read-only.
 
-## Phase 3: Error Message Quality (batched)
+## Phase 5: State Isolation (2 tests)
 
-15. `sqlite.json.extract({table: "nonexistent_table_xyz", column: "doc", path: "$.x"})` → structured error mentioning table name
-16. `sqlite.json.extract({table: "test_jsonb_docs", column: "nonexistent_col", path: "$.x"})` → structured error mentioning column
-17. `sqlite.json.set({table: "test_jsonb_docs", column: "doc", path: "$.author", value: "\"Modified\"", whereClause: "id = 99999"})` → report behavior for nonexistent row
-18. `sqlite.json.validatePath({path: ""})` → report behavior for empty path
+### 5.1 — Variables don't persist between calls
 
-## Phase 4: Write Operation Safety (batched)
+Run two separate `sqlite_execute_code` calls:
 
-19. Create `stress_json_write` table → insert 3 JSON documents → perform `sqlite.json.set`, `sqlite.json.remove`, `sqlite.json.insert({table: "stress_json_write", column: "data", data: {"new": "row"}})` → verify mutations → cleanup
-    > **Note:** `sqlite_json_insert` is a **row-level INSERT** (creates new row with JSON data, provided via the `data` parameter), not a path-level JSON insert.
-20. `sqlite.json.normalizeColumn(...)` on `stress_json_write` → verify keys sorted/compacted without data loss
+**Call 1:**
 
-## Phase 5: Security Scan Stress (batched)
+```javascript
+var persistTest = "should not persist";
+return persistTest;
+```
 
-21. `sqlite.json.securityScan({table: "test_jsonb_docs", column: "doc"})` → scan result with `riskLevel`
-22. Create `stress_json_inject` with rows containing suspicious patterns (`<script>`, `' OR 1=1`, `${cmd}`) → `sqlite.json.securityScan` → verify detection
-23. Cleanup: drop `stress_json_inject`
+**Call 2:**
 
-## Phase 6: JSON Diff Edge Cases (batched)
+```javascript
+try {
+  return { persisted: typeof persistTest !== "undefined", value: persistTest };
+} catch (e) {
+  return { persisted: false, error: e.message };
+}
+```
 
-24. `sqlite.json.diff({table: "test_jsonb_docs", column: "doc", path1: "$.type", path2: "$.nonexistent"})` → verify `path2Value` is null/missing, `identical: false`
-25. `sqlite.json.diff({table: "test_jsonb_docs", column: "doc", path1: "$.missing_1", path2: "$.missing_2"})` → both null/missing, `identical: true`
-26. `sqlite.json.diff({table: "test_jsonb_docs", column: "doc", path1: "$.type", path2: "$.type", whereClause: "id = 1"})` → only 1 diff object returned, `identical: true`
+Expected: Call 2 returns `{persisted: false}` — variables from Call 1 must not leak.
 
-### Final Cleanup
+### 5.2 — Database state persists between calls
 
-Drop all `stress_*` tables. Confirm `test_jsonb_docs` row count is still 6 and contents unchanged.
+Run two separate `sqlite_execute_code` calls:
+
+**Call 1:**
+
+```javascript
+await sqlite.core.createTable({
+  table: "temp_cm_iso_test",
+  columns: [
+    { name: "id", type: "INTEGER", primaryKey: true },
+    { name: "val", type: "TEXT" },
+  ],
+});
+await sqlite.core.writeQuery(
+  "INSERT INTO temp_cm_iso_test VALUES (1, 'persisted')",
+);
+return "created";
+```
+
+**Call 2:**
+
+```javascript
+const result = await sqlite.core.readQuery("SELECT * FROM temp_cm_iso_test");
+await sqlite.core.dropTable({ table: "temp_cm_iso_test", ifExists: true });
+return result;
+```
+
+Expected: Call 2 reads the row inserted in Call 1 — database state persists across sandbox invocations (sandbox is stateless, database is not).
+
+---
+
+> **Note**: No Wrong-Type Numeric Coercion phase is included for this meta-test suite — it validates the sandbox infrastructure, not a specific tool group with optional numeric parameters.
 
 ---
 

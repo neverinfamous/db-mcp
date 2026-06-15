@@ -1,4 +1,4 @@
-# db-mcp Code Mode Testing: [geo]
+# db-mcp Tool Group Testing: [core-data-1]
 
 > [!IMPORTANT]
 > **Do not track progress in this file.** Track your test progress, coverage matrix, and findings in your internal task tracking system (artifact). However, you SHOULD edit this file to fix any factual errors, broken code, or incorrect assertions in the test prompts.
@@ -7,7 +7,7 @@
 
 ## WASM Mode
 
-> When testing against a **WASM backend** (`sqlite-wasm` / sql.js): Tools marked `[NATIVE ONLY]` in the checklist are unavailable and should be skipped. All unmarked tools are fully WASM-compatible.
+> When testing against a **WASM backend** (`sqlite-wasm` / sql.js): All tools are fully WASM-compatible.
 
 ## Setup & Pre-requisites
 
@@ -24,7 +24,7 @@
 
 ### Test Schema Reference
 
-> See `code-map.md` in the `test-server/` directory for the complete test database schema (`test_*` tables).
+> _No specific table schema required for this test group._
 
 ## Reporting Format
 
@@ -109,109 +109,55 @@ All tools should return errors as strongly-typed structured objects instead of t
 
 ---
 
-## Group Focus: geo
+## Group Focus: core-data
 
 > **Instructions**: Execute every numbered checklist item with the exact inputs shown. Compare responses against the expected results. Report any deviation.
 
-### Code Mode Methods
+### Built-in Tools (3)
 
-- `sqlite.geo.distance`
-- `sqlite.geo.nearby`
-- `sqlite.geo.boundingBox`
-- `sqlite.geo.cluster`
-- `sqlite.geo.spatialiteLoad`
-- `sqlite.geo.spatialiteCreateTable`
-- `sqlite.geo.spatialiteImport`
-- `sqlite.geo.spatialiteQuery`
-- `sqlite.geo.spatialiteTransform`
-- `sqlite.geo.spatialiteIndex`
-- `sqlite.geo.spatialiteAnalyze`
+- `server_info`
+- `server_health`
+- `list_adapters`
 
-## Phase 1: Haversine Tools — Happy Paths (batched)
+### Group Tools (13)
 
-> These 4 tools work in both Native and WASM modes.
+- `sqlite_read_query`
+- `sqlite_write_query`
+- `sqlite_upsert`
+- `sqlite_batch_insert`
+- `sqlite_count`
+- `sqlite_exists`
+- `sqlite_truncate`
+- `sqlite_date_add`
+- `sqlite_date_diff`
+- `sqlite_enable_versioning`
+- `sqlite_disable_versioning`
+- `sqlite_check_version`
+- `sqlite_conditional_update`
 
-1. `sqlite.geo.distance({lat1: 40.7829, lon1: -73.9654, lat2: 48.8584, lon2: 2.2945})` → NYC to Paris ≈ 5,837 km (±50 km)
-2. `sqlite.geo.distance({lat1: 40.7829, lon1: -73.9654, lat2: 37.8199, lon2: -122.4783})` → NYC to SF ≈ 4,130 km
-3. `sqlite.geo.nearby({table: "test_locations", latColumn: "latitude", lonColumn: "longitude", centerLat: 40.758, centerLon: -73.9855, radius: 10})` → 3 NYC locations
-4. `sqlite.geo.nearby({table: "test_locations", latColumn: "latitude", lonColumn: "longitude", centerLat: 48.8584, centerLon: 2.2945, radius: 10})` → 3 Paris locations
-5. `sqlite.geo.boundingBox({table: "test_locations", latColumn: "latitude", lonColumn: "longitude", minLat: 35, maxLat: 55, minLon: -130, maxLon: -70})` → US locations (4 results)
-6. `sqlite.geo.cluster({table: "test_locations", latColumn: "latitude", lonColumn: "longitude", gridSize: 5})` → ~5 clusters
+## Phase 1: Core Check (batched)
 
-## Phase 2: SpatiaLite Tools `[NATIVE ONLY]` — Happy Paths (sequential)
-
-7. `sqlite.geo.spatialiteLoad()` → load extension, verify version
-8. `sqlite.geo.spatialiteCreateTable({tableName: "temp_cm_spatial", geometryColumn: "geom", geometryType: "POINT", srid: 4326, additionalColumns: [{name: "name", type: "TEXT"}]})` → success
-9. `sqlite.geo.spatialiteImport({tableName: "temp_cm_spatial", format: "wkt", data: "POINT(-73.9654 40.7829)", additionalData: {name: "Test Point"}})` → success
-10. `sqlite.geo.spatialiteQuery({query: "SELECT name, AsText(geom) as geom_text FROM temp_cm_spatial"})` → WKT geometry
-11. `sqlite.geo.spatialiteTransform({operation: "buffer", geometry1: "POINT(-73.9654 40.7829)", distance: 0.01, srid: 4326})` → buffered polygon
-12. `sqlite.geo.spatialiteIndex({tableName: "temp_cm_spatial", geometryColumn: "geom", action: "create"})` → R-Tree index
-13. `sqlite.geo.spatialiteAnalyze({analysisType: "spatial_extent", sourceTable: "temp_cm_spatial", geometryColumn: "geom"})` → spatial extent
-14. Cleanup: drop `temp_cm_spatial`
-
-## Phase 3: Geo Domain Errors (batched)
-
-🔴 15. `sqlite.geo.nearby({table: "nonexistent_xyz", latColumn: "lat", lonColumn: "lng", centerLat: 0, centerLon: 0, radius: 100})` → `{success: false}`
-🔴 16. `sqlite.geo.distance({lat1: 91, lon1: 0, lat2: 0, lon2: 0})` → `{success: false, error: "Invalid lat1: 91..."}` — handler error, NOT raw MCP `-32602` (Zod refinement leak test)
-🔴 17. `sqlite.geo.distance({lat1: 0, lon1: 181, lat2: 0, lon2: 0})` → `{success: false}` — invalid longitude
-
-## Phase 4: Wrong-Type Numeric Coercion
-
-🔴 18. `sqlite.geo.nearby({table: "test_locations", latColumn: "latitude", lonColumn: "longitude", centerLat: 40.758, centerLon: -73.9855, radius: "abc"})` → handler error, NOT raw MCP
-
-## Phase 5: Multi-Step Workflow
-
-### 5.1 — Proximity analysis pipeline
-
-```javascript
-const failures = [];
-// NYC to major cities
-const pairs = [
-  { name: "Paris", lat: 48.8584, lon: 2.2945 },
-  { name: "London", lat: 51.5007, lon: -0.1246 },
-  { name: "Tokyo", lat: 35.6586, lon: 139.7454 },
-];
-const distances = {};
-for (const p of pairs) {
-  const d = await sqlite.geo.distance({
-    lat1: 40.7829,
-    lon1: -73.9654,
-    lat2: p.lat,
-    lon2: p.lon,
-  });
-  distances[p.name] = d.distance;
-}
-
-// Nearby search
-const nearby = await sqlite.geo.nearby({
-  table: "test_locations",
-  latColumn: "latitude",
-  lonColumn: "longitude",
-  centerLat: 40.758,
-  centerLon: -73.9855,
-  radius: 50,
-});
-
-return {
-  failures,
-  success: failures.length === 0,
-  distances,
-  nearbyCount: nearby?.rowCount || nearby?.results?.length,
-};
-```
-
-## Phase 6: Zod Validation Sweep
-
-🔴 19. `sqlite.geo.distance({})` → `{success: false}`
-🔴 20. `sqlite.geo.nearby({})` → `{success: false}`
-🔴 21. `sqlite.geo.boundingBox({})` → `{success: false}`
-🔴 22. `sqlite.geo.cluster({})` → `{success: false}`
-🔴 23. `sqlite.geo.spatialiteCreateTable({})` `[NATIVE ONLY]` → `{success: false}`
-🔴 24. `sqlite.geo.spatialiteQuery({})` `[NATIVE ONLY]` → `{success: false}`
-🔴 25. `sqlite.geo.spatialiteAnalyze({})` `[NATIVE ONLY]` → `{success: false}`
-🔴 26. `sqlite.geo.spatialiteIndex({})` `[NATIVE ONLY]` → `{success: false}`
-🔴 27. `sqlite.geo.spatialiteTransform({})` `[NATIVE ONLY]` → `{success: false}`
-🔴 28. `sqlite.geo.spatialiteImport({})` `[NATIVE ONLY]` → `{success: false}`
+1. `server_info` → verify server name, version, adapter info present
+2. `server_health` → verify healthy status
+3. `list_adapters` → verify at least one adapter listed
+4. `sqlite_read_query({query: "SELECT COUNT(*) AS n FROM test_products"})` → `{rows: [{n: 16}]}`
+5. `sqlite_read_query({query: "SELECT name, price FROM test_products WHERE price > ?", params: [500]})` → 1 result: `Laptop Pro 15` (1299.99) (Note: Parameter binding test)
+6. `sqlite_read_query({query: "SELECT COUNT(*) AS n FROM test_orders WHERE status = 'completed'"})` → `{rows: [{n: 8}]}`
+7. `sqlite_read_query({query: "SELECT * FROM test_measurements"})` → return 50 rows (automatic limit) and `nextCursor` populated
+8. `sqlite_read_query({query: "SELECT * FROM test_measurements", cursor: "<nextCursor>"})` → return next batch of rows via opaque pagination
+9. `sqlite_read_query({query: "SELECT * FROM test_measurements", cursor: "invalid_cursor_string_123"})` → structured error indicating invalid or corrupted cursor format
+10. `sqlite_create_table({table: "temp_core_test2", columns: [{name: "id", type: "INTEGER", primaryKey: true}, {name: "val", type: "TEXT"}]})` → success
+11. `sqlite_batch_insert({table: "temp_core_test2", rows: [{id: 1, val: "a"}, {id: 2, val: "b"}], returning: true})` → `{rowsAffected: 2}` and returns inserted rows (Note: Test `returning` parameter)
+12. `sqlite_upsert({table: "temp_core_test2", data: {id: 1, val: "c"}, conflictColumns: ["id"], updateColumns: ["val"], returning: true})` → `{rowsAffected: 1}` and returns updated row
+13. `sqlite_count({table: "test_products"})` → `{count: 16}`
+14. `sqlite_exists({table: "test_products", where: "id = 1"})` → `{exists: true}`
+15. `sqlite_truncate({table: "temp_core_test2"})` → `{rowsAffected: 2}`
+16. `sqlite_write_query({query: "INSERT INTO temp_core_test2 (id, val) VALUES (99, 'returning_test') RETURNING *"})` → verify `rows` array contains the inserted row with `id: 99` (Note: SQL RETURNING clause passed through directly)
+17. `sqlite_batch_insert({table: "temp_core_test2", rows: [{id: 100, val: "no_return"}], returning: false})` → verify `rowsAffected: 1` WITHOUT a `rows` array (negative test for returning parameter)
+18. `sqlite_drop_table({table: "temp_core_test2"})` → success
+19. `sqlite_date_add({table: "test_orders", column: "order_date", amount: 7, unit: "days", whereClause: "id = 1"})` → return result with `date_add_result` column showing date + 7 days
+20. `sqlite_date_diff({table: "test_orders", column1: "order_date", column2: "'2025-01-01'", unit: "days", whereClause: "id = 1"})` → return result with `date_diff_result` showing difference in days
+21. `sqlite_read_query({query: "SELECT * FROM test_products", stream: true, chunkSize: 5})` → returns rows successfully (verifies that `stream: true` gracefully degrades to full buffering without error when the testing client does not provide a `_meta.progressToken`)
 
 ---
 

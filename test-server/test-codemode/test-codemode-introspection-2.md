@@ -1,4 +1,4 @@
-# db-mcp Advanced Stress Testing: [introspection]
+# db-mcp Code Mode Testing: [introspection-2]
 
 > [!IMPORTANT]
 > **Do not track progress in this file.** Track your test progress, coverage matrix, and findings in your internal task tracking system (artifact). However, you SHOULD edit this file to fix any factual errors, broken code, or incorrect assertions in the test prompts.
@@ -109,152 +109,94 @@ All tools should return errors as strongly-typed structured objects instead of t
 
 ---
 
-## Group Focus: introspection
+## Group Focus: introspection (Part 2)
 
-> **Instructions**: Execute every numbered checklist item with the exact inputs shown. Compare responses against the expected results. Report any deviation.
+## Phase 4: Advanced Optional Parameters (batched)
 
-### Code Mode Methods
+> Test these granular optional parameters. Note: While previously thought to be Code Mode-only, these parameters are actually available in both Code Mode and direct tool calls.
 
-- `sqlite.introspection.dependencyGraph`
-- `sqlite.introspection.topologicalSort`
-- `sqlite.introspection.cascadeSimulator`
-- `sqlite.introspection.schemaSnapshot`
-- `sqlite.introspection.schemaDiff`
-- `sqlite.introspection.constraintAnalysis`
-- `sqlite.introspection.migrationRisks`
-- `sqlite.introspection.storageAnalysis`
-- `sqlite.introspection.indexAudit`
-- `sqlite.introspection.queryPlan`
+19. `sqlite.introspection.schemaSnapshot({sections: ["tables"]})` → only tables section (no views/indexes)
+20. `sqlite.introspection.schemaSnapshot({compact: true})` → compact mode omits columns from table entries
+21. `sqlite.introspection.constraintAnalysis({table: "test_orders"})` → filtered to test_orders only
+22. `sqlite.introspection.constraintAnalysis({checks: ["unindexed_fk"]})` → filtered to unindexed FK findings
+23. `sqlite.introspection.storageAnalysis({includeTableDetails: false})` → database summary only (no tables array)
+24. `sqlite.introspection.indexAudit({table: "test_orders"})` → filtered to test_orders indexes only
+25. `sqlite.introspection.topologicalSort({direction: "drop"})` → drop order: test_orders before test_products
 
-## Phase 1: Graph Analysis Edge Cases (batched)
+## Phase 5: Multi-Step Workflow
 
-**1.1 Full Dependency Graph**
+### 5.1 — Full database audit pipeline
 
-1. `sqlite.introspection.dependencyGraph({})` → full graph. Verify edge `test_orders → test_products` present.
-2. `sqlite.introspection.dependencyGraph({includeRowCounts: false})` → verify rowCount omitted.
-3. Verify `stats.rootTables` and `stats.leafTables` are populated and disjoint.
+```javascript
+const failures = [];
+// Step 1: Get dependency graph
+const graph = await sqlite.introspection.dependencyGraph({});
+if (!graph.nodes || graph.nodes.length < 2)
+  failures.push("graph has too few nodes");
 
-**1.2 Topological Sort Direction Stress**
+// Step 2: Schema snapshot
+const snapshot = await sqlite.introspection.schemaSnapshot({ compact: true });
+if (!snapshot.snapshot?.tables) failures.push("snapshot missing tables");
 
-4. `sqlite.introspection.topologicalSort({direction: "create"})` → `test_products` BEFORE `test_orders`
-5. `sqlite.introspection.topologicalSort({direction: "drop"})` → `test_orders` BEFORE `test_products`
-6. Verify both directions list the same set of tables (just reordered)
+// Step 3: Index audit
+const audit = await sqlite.introspection.indexAudit({});
+const redundant = audit.findings?.filter((f) => f.type === "redundant");
 
-**1.3 Cascade Chains**
+// Step 4: Storage analysis
+const storage = await sqlite.introspection.storageAnalysis({});
 
-7. `sqlite.introspection.cascadeSimulator({table: "test_products"})` → affectedTables includes `test_orders` with FK action
-8. `sqlite.introspection.cascadeSimulator({table: "test_measurements"})` → affectedTables empty (leaf table)
-9. `sqlite.introspection.cascadeSimulator({table: "test_orders"})` → affectedTables empty (nothing references test_orders via FK)
+// Step 5: Constraint analysis
+const constraints = await sqlite.introspection.constraintAnalysis({});
 
-## Phase 2: Schema Snapshot Completeness (batched)
+return {
+  failures,
+  success: failures.length === 0,
+  summary: {
+    tableCount: snapshot.snapshot?.tables?.length,
+    fkRelationships: graph.stats?.totalRelationships,
+    redundantIndexes: redundant?.length,
+    storageSizeBytes: storage.database?.totalSizeBytes,
+    constraintFindings: constraints.summary?.totalFindings,
+  },
+};
+```
 
-10. `sqlite.introspection.schemaSnapshot({})` → full snapshot:
-    - tables ≥ 11 (10 regular + FTS virtual)
-    - indexes ≥ 4 (`idx_orders_status`, `idx_orders_date`, `idx_products_category`, `idx_orders_status_date`)
-    - generatedAt is valid ISO timestamp
-11. `sqlite.introspection.schemaSnapshot({sections: ["indexes"]})` → only indexes section. Tables absent.
-12. `sqlite.introspection.schemaSnapshot({sections: ["tables", "indexes"]})` → both sections present
-13. `sqlite.introspection.schemaSnapshot({compact: true})` → tables present but columns arrays absent
-14. `sqlite.introspection.schemaSnapshot({compact: false})` → column details (name, type, nullable, pk) present
+### 5.2 — Query optimization analysis
 
-## Phase 3: Constraint Analysis Stress (batched)
+```javascript
+const queries = [
+  "SELECT * FROM test_products WHERE category = 'electronics'",
+  "SELECT * FROM test_orders WHERE status = 'completed'",
+  "SELECT * FROM test_products WHERE name = 'Laptop Pro 15'",
+];
+const plans = [];
+for (const sql of queries) {
+  const plan = await sqlite.introspection.queryPlan({ sql });
+  plans.push({
+    sql: sql.substring(0, 50),
+    fullScans: plan.analysis?.fullScans?.length,
+    indexScans: plan.analysis?.indexScans?.length,
+  });
+}
+return plans;
+```
 
-15. `sqlite.introspection.constraintAnalysis({})` → all tables analyzed. Verify summary.byType and summary.bySeverity keys.
-16. `sqlite.introspection.constraintAnalysis({checks: ["unindexed_fk"]})` → only unindexed FK findings.
-17. `sqlite.introspection.constraintAnalysis({table: "test_users"})` → only test_users findings. No other tables referenced.
-18. `sqlite.introspection.constraintAnalysis({table: "nonexistent_table_xyz"})` → report behavior: empty findings or structured error?
+## Phase 6: Zod Validation Sweep
 
-## Phase 4: Storage Analysis & Index Audit Depth (batched)
+🔴 26. `sqlite.introspection.dependencyGraph({})` → success or handler error (no required params)
+🔴 27. `sqlite.introspection.topologicalSort({})` → success or handler error (no required params)
+🔴 28. `sqlite.introspection.cascadeSimulator({})` → `{success: false}` (missing `table`)
+🔴 29. `sqlite.introspection.schemaSnapshot({})` → success or handler error (no required params)
+🔴 30. `sqlite.introspection.schemaDiff({})` → `{success: false}` (missing `baseline` and `target`)
+🔴 31. `sqlite.introspection.constraintAnalysis({})` → success or handler error (no required params)
+🔴 32. `sqlite.introspection.migrationRisks({})` → `{success: false}` (missing `statements`)
+🔴 33. `sqlite.introspection.storageAnalysis({})` → success or handler error (no required params)
+🔴 34. `sqlite.introspection.indexAudit({})` → success or handler error (no required params)
+🔴 35. `sqlite.introspection.queryPlan({})` → `{success: false}` (missing `sql`)
 
-**4.1 Storage Analysis Verification**
+---
 
-19. `sqlite.introspection.storageAnalysis({})` → verify database.totalSizeBytes = pageSize × totalPages (arithmetic check)
-20. `sqlite.introspection.storageAnalysis({})` → verify tables sorted by size descending
-21. `sqlite.introspection.storageAnalysis({includeTableDetails: false})` → tables absent. Database-level metrics present.
-22. `sqlite.introspection.storageAnalysis({limit: 3})` → only top 3 tables (if supported)
-23. `sqlite.introspection.storageAnalysis({})` → verify fragmentationPct 0-100, journalMode and autoVacuum non-empty
-
-**4.2 Index Audit Cross-Validation**
-
-24. `sqlite.introspection.indexAudit({})` → flag `idx_orders_status` as `type: "redundant"` (prefix of `idx_orders_status_date`). Field name is `index`.
-25. `sqlite.introspection.indexAudit({})` → verify `redundantOf` points to `idx_orders_status_date`
-26. `sqlite.introspection.indexAudit({})` → check for `missing_fk_index` on `test_orders.product_id`
-27. `sqlite.introspection.indexAudit({recommendComposite: true, queriesToAnalyze: ["SELECT * FROM test_users WHERE email = 'test@example.com' AND created_at > '2023-01-01'"]})` → output includes `missing_composite_index` indicating a suggested composite index scan.
-28. `sqlite.introspection.indexAudit({recommendComposite: true, queriesToAnalyze: ["INVALID SQL SYNTAX EXPLAIN"]})` → queries should be skipped or result in graceful error reporting, not raw crash.
-29. `sqlite.introspection.indexAudit({table: "test_products"})` → only test_products findings. `idx_products_category` NOT redundant.
-30. `sqlite.introspection.indexAudit({table: "test_measurements"})` → 200 rows, no secondary indexes. `unindexed_large_table` threshold is 1000 → no finding expected.
-
-## Phase 5: Query Plan Deep Analysis (batched)
-
-31. `sqlite.introspection.queryPlan({sql: "SELECT * FROM test_orders WHERE status = 'completed'"})` → use `idx_orders_status_date` (SQLite prefers the multi-column index)
-32. `sqlite.introspection.queryPlan({sql: "SELECT * FROM test_products WHERE name = 'Laptop Pro 15'"})` → full scan (no index on name). Verify `analysis.fullScans` includes `test_products`, `suggestions` array exists.
-33. `sqlite.introspection.queryPlan({sql: "SELECT p.name, o.quantity FROM test_products p JOIN test_orders o ON o.product_id = p.id WHERE o.status = 'completed'"})` → join plan with multiple entries.
-34. `sqlite.introspection.queryPlan({sql: "SELECT * FROM test_orders WHERE status = 'completed' AND order_date > '2026-01-20'"})` → compound WHERE. Verify index choice.
-35. `sqlite.introspection.queryPlan({sql: "SELECT COUNT(*) FROM test_measurements GROUP BY sensor_id"})` → GROUP BY without dedicated index. Expect full scan.
-36. `sqlite.introspection.queryPlan({sql: "WITH top_orders AS (SELECT * FROM test_orders ORDER BY total_price DESC LIMIT 5) SELECT t.*, p.name FROM top_orders t JOIN test_products p ON p.id = t.product_id"})` → CTE + JOIN plan.
-
-## Phase 6: Migration Risk Assessment Depth (batched)
-
-37. `sqlite.introspection.migrationRisks({statements: ["DROP TABLE test_products"]})` → critical/high risk. Mentions FK dependents.
-38. `sqlite.introspection.migrationRisks({statements: ["ALTER TABLE test_products ADD COLUMN temp_col TEXT"]})` → low risk (additive)
-39. `sqlite.introspection.migrationRisks({statements: ["CREATE INDEX idx_temp ON test_products(name)"]})` → low risk
-40. `sqlite.introspection.migrationRisks({statements: ["DROP INDEX idx_orders_status"]})` → medium risk. Verify `riskLevel: "medium"`, `category: "index_removal"`.
-41. `sqlite.introspection.migrationRisks({statements: ["ALTER TABLE test_products ADD COLUMN temp1 TEXT", "DROP TABLE test_orders", "CREATE TABLE new_orders (id INTEGER PRIMARY KEY)"]})` → 3 statements, mixed risk. `summary.totalStatements = 3`, `summary.highestRisk ≥ "high"`.
-
-## Phase 7: Schema Diff Stress (batched)
-
-42. `sqlite.introspection.schemaDiff({baseline: "current", target: "current"})` → self-diff: `summary.totalChanges: 0`, `severity: "none"`, all sections empty
-43. Mutation-diff workflow:
-    ```javascript
-    // Take baseline snapshot
-    const baseline = (
-      await sqlite.introspection.schemaSnapshot({ compact: false })
-    ).snapshot;
-    // Create temp table to introduce drift
-    await sqlite.core.createTable({
-      table: "stress_diff_temp",
-      columns: [
-        { name: "id", type: "INTEGER", primaryKey: true },
-        { name: "val", type: "TEXT" },
-      ],
-    });
-    // Diff baseline against current (which now has the extra table)
-    const diff = await sqlite.introspection.schemaDiff({
-      baseline,
-      target: "current",
-    });
-    // Cleanup
-    await sqlite.core.dropTable({ table: "stress_diff_temp" });
-    const failures = [];
-    if (diff.summary?.totalChanges !== 1)
-      failures.push(`expected 1 change, got ${diff.summary?.totalChanges}`);
-    if (
-      !diff.sections?.tables?.added?.some((t) => t.name === "stress_diff_temp")
-    )
-      failures.push("stress_diff_temp not in added tables");
-    if (diff.summary?.severity !== "low")
-      failures.push(
-        `expected severity 'low' for add-only, got '${diff.summary?.severity}'`,
-      );
-    return { failures, success: failures.length === 0, diff: diff.summary };
-    ```
-44. `sqlite.introspection.schemaDiff({baseline: "current", target: "current", sections: ["indexes"]})` → only `sections.indexes` populated; `sections.tables`/`views`/`triggers` absent
-45. `sqlite.introspection.schemaDiff({baseline: "current"})` → Zod error for missing `target` — must be handler error, NOT raw MCP
-46. `sqlite.introspection.schemaDiff({})` → Zod error for missing both `baseline` and `target`
-
-## Phase 8: Error Message Quality (batched)
-
-47. `sqlite.introspection.queryPlan({sql: "DELETE FROM test_products WHERE id = 1"})` → structured error rejecting non-SELECT
-48. `sqlite.introspection.queryPlan({sql: "SELECT * FROM nonexistent_table_xyz"})` → structured error mentioning table
-49. `sqlite.introspection.queryPlan({})` → Zod error for missing `sql` — must be handler error, NOT raw MCP
-50. `sqlite.introspection.cascadeSimulator({})` → Zod error for missing `table`
-51. `sqlite.introspection.migrationRisks({})` → Zod error for missing `statements`
-52. `sqlite.introspection.storageAnalysis({limit: 0})` → Zod error (min: 1)
-53. `sqlite.introspection.storageAnalysis({limit: -5})` → Zod error
-
-### Final Cleanup
-
-All tools read-only — no cleanup needed. Confirm `test_products` (16), `test_orders` (20), `test_measurements` (200) unchanged.
+> **Note**: No Wrong-Type Numeric Coercion phase is included for this group — none of the introspection tools have optional numeric parameters.
 
 ---
 

@@ -1,4 +1,4 @@
-# db-mcp Advanced Stress Testing: [core]
+# db-mcp Code Mode Testing: [geo-1]
 
 > [!IMPORTANT]
 > **Do not track progress in this file.** Track your test progress, coverage matrix, and findings in your internal task tracking system (artifact). However, you SHOULD edit this file to fix any factual errors, broken code, or incorrect assertions in the test prompts.
@@ -7,7 +7,7 @@
 
 ## WASM Mode
 
-> When testing against a **WASM backend** (`sqlite-wasm` / sql.js): All tools are fully WASM-compatible.
+> When testing against a **WASM backend** (`sqlite-wasm` / sql.js): Tools marked `[NATIVE ONLY]` in the checklist are unavailable and should be skipped. All unmarked tools are fully WASM-compatible.
 
 ## Setup & Pre-requisites
 
@@ -109,174 +109,51 @@ All tools should return errors as strongly-typed structured objects instead of t
 
 ---
 
-## Group Focus: core
+## Group Focus: geo (Part 1)
 
 > **Instructions**: Execute every numbered checklist item with the exact inputs shown. Compare responses against the expected results. Report any deviation.
 
 ### Code Mode Methods
 
-- `sqlite.core.readQuery`
-- `sqlite.core.writeQuery`
-- `sqlite.core.createTable`
-- `sqlite.core.listTables`
-- `sqlite.core.describeTable`
-- `sqlite.core.dropTable`
-- `sqlite.core.getIndexes`
-- `sqlite.core.createIndex`
-- `sqlite.core.dropIndex`
-- `sqlite.core.count`
-- `sqlite.core.exists`
-- `sqlite.core.upsert`
-- `sqlite.core.batchInsert`
-- `sqlite.core.truncate`
-- `sqlite.core.dateAdd`
-- `sqlite.core.dateDiff`
-- `sqlite.core.listTriggers`
-- `sqlite.core.listConstraints`
-- `sqlite.core.alterTable`
-- `sqlite.core.createTrigger`
-- `sqlite.core.dropTrigger`
+- `sqlite.geo.distance`
+- `sqlite.geo.nearby`
+- `sqlite.geo.boundingBox`
+- `sqlite.geo.cluster`
+- `sqlite.geo.spatialiteLoad`
+- `sqlite.geo.spatialiteCreateTable`
+- `sqlite.geo.spatialiteImport`
+- `sqlite.geo.spatialiteQuery`
+- `sqlite.geo.spatialiteTransform`
+- `sqlite.geo.spatialiteIndex`
+- `sqlite.geo.spatialiteAnalyze`
 
-## Phase 1: Boundary Values & Empty States (batched)
+## Phase 1: Haversine Tools — Happy Paths (batched)
 
-**1.1 Empty Table Operations**
+> These 4 tools work in both Native and WASM modes.
 
-Create `stress_empty_table (id INTEGER PRIMARY KEY, name TEXT, value REAL)`, then test:
+1. `sqlite.geo.distance({lat1: 40.7829, lon1: -73.9654, lat2: 48.8584, lon2: 2.2945})` → NYC to Paris ≈ 5,837 km (±50 km)
+2. `sqlite.geo.distance({lat1: 40.7829, lon1: -73.9654, lat2: 37.8199, lon2: -122.4783})` → NYC to SF ≈ 4,130 km
+3. `sqlite.geo.nearby({table: "test_locations", latColumn: "latitude", lonColumn: "longitude", centerLat: 40.758, centerLon: -73.9855, radius: 10})` → 3 NYC locations
+4. `sqlite.geo.nearby({table: "test_locations", latColumn: "latitude", lonColumn: "longitude", centerLat: 48.8584, centerLon: 2.2945, radius: 10})` → 3 Paris locations
+5. `sqlite.geo.boundingBox({table: "test_locations", latColumn: "latitude", lonColumn: "longitude", minLat: 35, maxLat: 55, minLon: -130, maxLon: -70})` → US locations (4 results)
+6. `sqlite.geo.cluster({table: "test_locations", latColumn: "latitude", lonColumn: "longitude", gridSize: 5})` → ~5 clusters
 
-1. `sqlite.core.readQuery({query: "SELECT COUNT(*) AS n FROM stress_empty_table"})` → `{rows: [{n: 0}]}`
-2. `sqlite.core.describeTable("stress_empty_table")` → valid schema with 3 columns
-3. `sqlite.core.getIndexes({table: "stress_empty_table"})` → empty or primary key only
-4. `sqlite.core.count({table: "stress_empty_table"})` → `{count: 0}`
-5. `sqlite.core.exists({table: "stress_empty_table"})` → `{exists: false}` (no rows)
+## Phase 2: SpatiaLite Tools `[NATIVE ONLY]` — Happy Paths (sequential)
 
-**1.2 Single-Row Table**
+7. `sqlite.geo.spatialiteLoad()` → load extension, verify version
+8. `sqlite.geo.spatialiteCreateTable({tableName: "temp_cm_spatial", geometryColumn: "geom", geometryType: "POINT", srid: 4326, additionalColumns: [{name: "name", type: "TEXT"}]})` → success
+9. `sqlite.geo.spatialiteImport({tableName: "temp_cm_spatial", format: "wkt", data: "POINT(-73.9654 40.7829)", additionalData: {name: "Test Point"}})` → success
+10. `sqlite.geo.spatialiteQuery({query: "SELECT name, AsText(geom) as geom_text FROM temp_cm_spatial"})` → WKT geometry
+11. `sqlite.geo.spatialiteTransform({operation: "buffer", geometry1: "POINT(-73.9654 40.7829)", distance: 0.01, srid: 4326})` → buffered polygon
+12. `sqlite.geo.spatialiteIndex({tableName: "temp_cm_spatial", geometryColumn: "geom", action: "create"})` → R-Tree index
+13. `sqlite.geo.spatialiteAnalyze({analysisType: "spatial_extent", sourceTable: "temp_cm_spatial", geometryColumn: "geom"})` → spatial extent
+14. Cleanup: drop `temp_cm_spatial`
 
-Insert one row: `(1, 'solo', 42.0)`, then:
+## Phase 3: Geo Domain Errors (batched)
 
-6. `sqlite.core.readQuery({query: "SELECT * FROM stress_empty_table"})` → exactly 1 row
-7. `sqlite.core.exists({table: "stress_empty_table"})` → `{exists: true}`
-8. `sqlite.core.count({table: "stress_empty_table"})` → `{count: 1}`
-
-**1.3 NULL-Heavy Data**
-
-Insert 4 more rows: 3 with `name IS NULL AND value IS NULL`, 1 with actual values:
-
-9. `sqlite.core.readQuery({query: "SELECT COUNT(*) AS n FROM stress_empty_table WHERE value IS NULL"})` → `{rows: [{n: 3}]}`
-10. `sqlite.core.readQuery({query: "SELECT COUNT(value) AS n FROM stress_empty_table"})` → `{rows: [{n: 2}]}` (COUNT of non-null)
-11. `sqlite.core.count({table: "stress_empty_table", column: "value"})` → 2 (non-null count)
-
-**1.4 Extreme Numeric Values**
-
-Insert: `(value: 99999999.99)`, `(value: -99999999.99)`, `(value: 0.0)`, `(value: 0.01)`:
-
-12. `sqlite.stats.statsBasic({table: "stress_empty_table", column: "value"})` → verify min/max/avg handle extreme values
-
-## Phase 2: State Pollution & Idempotency (batched)
-
-**2.1 Create-Drop-Recreate Cycles**
-
-13. `sqlite.core.createTable(...)` → create `stress_cycle_table (id INTEGER PRIMARY KEY, data TEXT)`
-14. `sqlite.core.createIndex({table: "stress_cycle_table", columns: ["data"], indexName: "stress_idx_cycle"})` → success
-15. `sqlite.core.dropTable({table: "stress_cycle_table"})` → success
-16. `sqlite.core.dropTable({table: "stress_cycle_table"})` → success with "does not exist" message (not raw crash)
-17. `sqlite.core.createTable(...)` → recreate `stress_cycle_table` → success (no orphaned metadata)
-18. Cleanup: drop `stress_cycle_table`
-
-**2.2 Duplicate Object Detection**
-
-19. `sqlite.core.createTable(...)` with table name `test_products` → expect error or "already exists"
-20. `sqlite.core.createIndex(...)` on existing `idx_orders_status` → expect error or "already exists"
-
-## Phase 3: Error Message Quality (batched)
-
-For each test, verify **structured response** (`{success: false, error: "..."}`). Rate each error message 1-5.
-
-**3.1 Nonexistent Objects**
-
-21. `sqlite.core.describeTable("nonexistent_table_xyz")` → error should mention table name
-22. `sqlite.core.readQuery({query: "SELECT * FROM nonexistent_table_xyz"})` → error should mention table name
-23. `sqlite.core.getIndexes({table: "nonexistent_table_xyz"})` → report behavior
-24. `sqlite.core.writeQuery("INSERT INTO nonexistent_table_xyz VALUES (1)")` → structured error
-
-**3.2 Invalid SQL**
-
-25. `sqlite.core.readQuery({query: "SELEKT * FROM test_products"})` → structured error with SQL syntax context
-26. `sqlite.core.writeQuery("INSERT INTO test_products (nonexistent_col) VALUES (1)")` → structured error mentioning column
-
-**3.3 Type/Constraint Violations**
-
-27. `sqlite.core.writeQuery("INSERT INTO test_products (id, name, price, category) VALUES (1, 'dup', 10.0, 'cat')")` → duplicate primary key error (id=1 exists)
-
-## Phase 4: Large Payload & Truncation Verification (batched)
-
-28. `sqlite.core.readQuery({query: "SELECT * FROM test_measurements"})` → exactly 50 rows (default limit applied), `nextCursor` string provided — verify response size
-29. `sqlite.core.readQuery({query: "SELECT * FROM test_measurements", cursor: "<nextCursor>"})` → return exactly 50 rows, correctly paginated payload
-30. `sqlite.core.readQuery({query: "SELECT * FROM test_measurements LIMIT 5"})` → exactly 5 rows
-31. `sqlite.core.readQuery({query: "SELECT * FROM test_measurements", cursor: "invalid_cursor_string_123"})` → structured error indicating invalid or corrupted cursor format
-32. `sqlite.core.readQuery({query: "SELECT * FROM test_events LIMIT 100"})` → 100 rows — check payload size (✅ 15KB payload. Noted optimization opportunity: agents should avoid `SELECT *` on wide tables like `test_events`.)
-33. `sqlite.core.readQuery({query: "SELECT * FROM test_events LIMIT 100", stream: true, chunkSize: 10})` → returns rows successfully (verifies that `stream: true` gracefully degrades to full buffering in Code Mode)
-
-## Phase 5: Trigger & Constraint Edge Cases (batched)
-
-**5.1 — Trigger lifecycle stress**
-
-34. `sqlite.core.createTable({table: "stress_trigger_table", columns: [{name: "id", type: "INTEGER", primaryKey: true}, {name: "val", type: "INTEGER"}]})` → success
-35. `sqlite.core.createTrigger({name: "stress_trg_b_ins", table: "stress_trigger_table", event: "INSERT", timing: "BEFORE", body: "SELECT 1;"})` → success
-36. `sqlite.core.createTrigger({name: "stress_trg_a_del", table: "stress_trigger_table", event: "DELETE", timing: "AFTER", body: "SELECT 1;"})` → success
-37. `sqlite.core.listTriggers()` → verify both triggers appear
-38. `sqlite.core.listTriggers({table: "stress_trigger_table"})` → verify both appear and are filtered to 2
-39. `sqlite.core.dropTable({table: "stress_trigger_table"})` → success (drops table and triggers)
-40. `sqlite.core.listTriggers({table: "stress_trigger_table"})` → report behavior (table gone, triggers should be gone)
-
-**5.2 — Constraint introspection on complex schema**
-
-41. `sqlite.core.createTable({table: "stress_constraints_table", columns: [{name: "id", type: "INTEGER", primaryKey: true}, {name: "pid", type: "INTEGER"}, {name: "name", type: "TEXT"}], foreignKeys: [{column: "pid", targetTable: "test_products", targetColumn: "id"}]})` → success
-42. `sqlite.core.writeQuery("ALTER TABLE stress_constraints_table ADD CONSTRAINT fk_pid FOREIGN KEY (pid) REFERENCES test_products(id)")` → failure (by design, `sqlite_write_query` strictly rejects DDL to prevent accidental schema changes)
-43. `sqlite.core.createIndex({table: "stress_constraints_table", columns: ["name"], indexName: "stress_idx_name_uniq", unique: true})` → success
-44. `sqlite.core.listConstraints({table: "stress_constraints_table"})` → verify PK, FK (if added), and UNIQUE index detected
-45. `sqlite.core.listConstraints({table: "stress_constraints_table"})` → call twice to verify idempotency/caching
-46. Cleanup: drop `stress_constraints_table`
-
-## Phase 6: Date Math Edge Cases (batched)
-
-47. `sqlite.core.dateAdd({table: "test_events", column: "event_date", amount: -9999, unit: "years"})` → should handle extreme negative dates
-48. `sqlite.core.dateDiff({table: "test_events", column1: "event_date", column2: "invalid_date_col", unit: "days"})` → should return a structured error about invalid column
-49. `sqlite.core.dateAdd({table: "test_events", column: "event_date", amount: 0, unit: "days"})` → valid delta 0, returns only the computed column to save payload size
-
-## Phase 7: ALTER TABLE Edge Cases (batched)
-
-50. Create `stress_alter_table (id INTEGER PRIMARY KEY, name TEXT, value REAL)`, then:
-51. `sqlite.core.alterTable({table: "stress_alter_table", operation: "add_column", column: "ts", type: "TEXT", nullable: true, defaultValue: "CURRENT_TIMESTAMP"})` → success (SQL expression default)
-52. `sqlite.core.alterTable({table: "stress_alter_table", operation: "add_column", column: "empty", type: "TEXT", nullable: true, defaultValue: ""})` → success (empty string default)
-53. `sqlite.core.alterTable({table: "stress_alter_table", operation: "add_column", column: "bad_pk", type: "INTEGER PRIMARY KEY"})` → structured error (SQLITE_LIMITATION — cannot add PRIMARY KEY)
-54. `sqlite.core.alterTable({table: "stress_alter_table", operation: "add_column", column: "bad_uq", type: "TEXT UNIQUE"})` → structured error (SQLITE_LIMITATION — cannot add UNIQUE)
-55. `sqlite.core.alterTable({table: "stress_alter_table", operation: "rename_column", column: "nonexistent", newName: "x"})` → structured error (COLUMN_NOT_FOUND)
-56. Add 2 more columns, then drop all non-PK columns one by one until only `id` remains:
-    - `sqlite.core.alterTable({table: "stress_alter_table", operation: "drop_column", column: "name"})` → success
-    - Continue dropping until 1 column left
-    - `sqlite.core.alterTable({table: "stress_alter_table", operation: "drop_column", column: "id"})` → structured error (SQLITE_LIMITATION — cannot drop last column)
-57. `sqlite.core.alterTable({table: "stress_alter_table", operation: "rename_table", newName: "test_products"})` → structured error (TABLE_EXISTS)
-58. Full lifecycle: rename table → verify with listTables → rename back → verify → cleanup
-
-## Phase 8: Trigger Stress (batched)
-
-59. Create `stress_trg_table (id INTEGER PRIMARY KEY, val TEXT, updated_at TEXT)`, then:
-60. `sqlite.core.createTrigger({name: "stress_trg_insert", table: "stress_trg_table", event: "INSERT", timing: "AFTER", body: "SELECT 1;", forEachRow: true})` → success
-61. `sqlite.core.createTrigger({name: "stress_trg_update_cols", table: "stress_trg_table", event: "UPDATE", timing: "BEFORE", columns: ["val"], body: "SELECT 1;"})` → success (column-specific UPDATE trigger)
-62. `sqlite.core.createTrigger({name: "stress_trg_when", table: "stress_trg_table", event: "DELETE", timing: "AFTER", body: "SELECT 1;", whenClause: "OLD.val IS NOT NULL"})` → success (WHEN clause)
-63. `sqlite.core.listTriggers({table: "stress_trg_table"})` → 3 triggers with correct event/timing
-64. `sqlite.core.createTrigger({name: "stress_trg_insert", table: "stress_trg_table", event: "INSERT", timing: "AFTER", body: "SELECT 1;", ifNotExists: true})` → success (no-op, trigger already exists)
-65. `sqlite.core.createTrigger({name: "stress_trg_instead", table: "stress_trg_table", event: "INSERT", timing: "INSTEAD OF", body: "SELECT 1;"})` → structured error (INSTEAD OF only on views)
-66. `sqlite.core.createTrigger({name: "stress_trg_bad_cols", table: "stress_trg_table", event: "INSERT", timing: "AFTER", columns: ["val"], body: "SELECT 1;"})` → structured error (columns only for UPDATE)
-67. `sqlite.core.createTrigger({name: "stress_trg_empty", table: "stress_trg_table", event: "INSERT", timing: "AFTER", body: "   "})` → structured error (empty body)
-68. `sqlite.core.dropTrigger({name: "stress_trg_nonexist", ifExists: true})` → `{success: true}` (no-op)
-69. `sqlite.core.dropTrigger({name: "stress_trg_nonexist"})` → structured error (TRIGGER_NOT_FOUND)
-70. Drop `stress_trg_table` → success (cascade-deletes triggers)
-71. `sqlite.core.listTriggers({table: "stress_trg_table"})` → verify triggers are gone (table dropped)
-
-### Final Cleanup
-
-Drop all `stress_*` tables. Confirm `test_products` row count is still 16 (no pollution).
+🔴 15. `sqlite.geo.nearby({table: "nonexistent_xyz", latColumn: "lat", lonColumn: "lng", centerLat: 0, centerLon: 0, radius: 100})` → `{success: false}`
+🔴 16. `sqlite.geo.distance({lat1: 91, lon1: 0, lat2: 0, lon2: 0})` → `{success: false, error: "Invalid lat1: 91..."}` — handler error, NOT raw MCP `-32602` (Zod refinement leak test)
+🔴 17. `sqlite.geo.distance({lat1: 0, lon1: 181, lat2: 0, lon2: 0})` → `{success: false}` — invalid longitude
 
 ---
 

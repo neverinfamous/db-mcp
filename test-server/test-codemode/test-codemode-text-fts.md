@@ -1,4 +1,4 @@
-# db-mcp Tool Group Testing: [admin-core]
+# db-mcp Code Mode Testing: [text]
 
 > [!IMPORTANT]
 > **Do not track progress in this file.** Track your test progress, coverage matrix, and findings in your internal task tracking system (artifact). However, you SHOULD edit this file to fix any factual errors, broken code, or incorrect assertions in the test prompts.
@@ -24,7 +24,7 @@
 
 ### Test Schema Reference
 
-> _No specific table schema required for this test group._
+> See `code-map.md` in the `test-server/` directory for the complete test database schema (`test_*` tables).
 
 ## Reporting Format
 
@@ -105,151 +105,113 @@ All tools should return errors as strongly-typed structured objects instead of t
 - **Temporary tables**: `temp_*` (or `stress_*`) prefix
 - **Temporary views**: `temp_view_*` (or `stress_view_*`) prefix
 - Drop at the end of the script. If DROP fails due to lock, note and move on.
-  - **Temporary files**: Delete the following test artifacts after testing:
-  - `C:\\Users\\chris\\Desktop\\db-mcp\\test-server\\test-dump.sql`
-  - `C:\\Users\\chris\\Desktop\\db-mcp\\test-server\\test-backup.db`
-  - `C:\\Users\\chris\\Desktop\\db-mcp\\test-server\\test-vacuum-copy.db`
+  
 
 ---
 
-## Group Focus: admin-core
+## Group Focus: text-fts
 
 > **Instructions**: Execute every numbered checklist item with the exact inputs shown. Compare responses against the expected results. Report any deviation.
 
-### Group Tools (23N/22W) + Code Mode
+### Code Mode Methods
 
-- `sqlite_create_view`
-- `sqlite_list_views`
-- `sqlite_drop_view`
-- `sqlite_dbstat`
-- `sqlite_vacuum`
-- `sqlite_backup` [NATIVE ONLY]
-- `sqlite_analyze`
-- `sqlite_integrity_check`
-- `sqlite_optimize`
-- `sqlite_restore` [NATIVE ONLY]
-- `sqlite_verify_backup` [NATIVE ONLY]
-- `sqlite_index_stats`
-- `sqlite_pragma_compile_options`
-- `sqlite_pragma_database_list`
-- `sqlite_pragma_optimize`
-- `sqlite_pragma_settings`
-- `sqlite_pragma_table_info`
+- `sqlite.text.regexMatch`
+- `sqlite.text.regexExtract`
+- `sqlite.text.fuzzyMatch`
+- `sqlite.text.phoneticMatch`
+- `sqlite.text.validate`
+- `sqlite.text.case`
+- `sqlite.text.normalize`
+- `sqlite.text.split`
+- `sqlite.text.concat`
+- `sqlite.text.trim`
+- `sqlite.text.substring`
+- `sqlite.text.sentiment`
+- `sqlite.text.advancedSearch`
+- `sqlite.text.ftsCreate`
+- `sqlite.text.ftsRebuild`
+- `sqlite.text.ftsSearch`
+- `sqlite.text.ftsMatchInfo`
+- `sqlite.text.ftsHeadline`
+- `sqlite.text.hybridSearch`
+- `sqlite.text.replace`
+- _(cross-group helpers used in test procedures)_
+- `sqlite.core.dropTable`
 
-- `sqlite_attach_database`
-- `sqlite_detach_database`
-- `sqlite_vacuum_into` [NATIVE ONLY]
-- `sqlite_dump` [NATIVE ONLY]
-- `sqlite_reindex`
-- `sqlite_wal`
-- _(Code Mode executor)_
-- `sqlite_execute_code`
+## Phase 2: FTS5 Tools `[NATIVE ONLY]` — Happy Paths (batched)
 
-## Phase 1: PRAGMA Diagnostics (batched)
+15. `sqlite.text.ftsCreate({sourceTable: "test_users", columns: ["username", "bio"], tableName: "temp_cm_fts"})` → created
+16. `sqlite.text.ftsRebuild({table: "temp_cm_fts"})` → rebuilt
+17. `sqlite.text.ftsSearch({table: "temp_cm_fts", query: "test*"})` → results
+18. `sqlite.text.ftsMatchInfo({table: "temp_cm_fts", query: "test*"})` → match info with scoring
+19. `sqlite.text.ftsHeadline({table: "test_articles_fts", query: "SQLite"})` → highlighted results
+20. Cleanup: drop `temp_cm_fts` (automatically drops associated sync triggers)
+21. `sqlite.text.ftsSearch({table: "test_articles_fts", query: "SQLite"})` → at least 1 result
+22. `sqlite.text.ftsSearch({table: "test_articles_fts", query: "MCP protocol", includeFacets: true})` → article 3 and facets block
+23. `sqlite.text.ftsSearch({table: "test_articles_fts", query: "*", limit: 1})` → return exactly 1 result and `nextCursor` populated
+24. `sqlite.text.ftsSearch({table: "test_articles_fts", query: "*", limit: 1, cursor: "<nextCursor>"})` → return next result via opaque pagination
+25. `sqlite.text.ftsSearch({table: "test_articles_fts", query: "nonexistent_term_xyz"})` → 0 results
+26. Create FTS table for embeddings: `sqlite.text.ftsCreate({sourceTable: "test_embeddings", columns: ["content", "category"], tableName: "test_embeddings_fts"})`
+27. `sqlite.text.hybridSearch({table: "test_embeddings", query: "future of interfaces", queryVector: [0.1, 0.2, -0.1, 0.5, -0.3, 0.8, -0.2, 0.4], vectorColumn: "embedding", ftsTable: "test_embeddings_fts", rrfK: 60})` → results combining vector distance and FTS rank via Reciprocal Rank Fusion
+28. Cleanup: drop `test_embeddings_fts`
 
-1. `sqlite_pragma_database_list` → verify database path matches `test-encrypted.db` (or a virtual WASM path)
-2. `sqlite_index_stats` → verify index statistics for test database
-3. `sqlite_dbstat({summarize: true})` → per-table storage metrics
-4. `sqlite_integrity_check` → `ok` result
-5. `sqlite_analyze` → success
-6. `sqlite_vacuum` → success
-7. `sqlite_optimize` → success with optimization details
-8. `sqlite_pragma_optimize` → success (note: distinct from `sqlite_optimize` — this runs `PRAGMA optimize`)
-9. `sqlite_pragma_compile_options` → verify list of compile options returned
-10. `sqlite_pragma_compile_options({filter: "FTS"})` → filtered subset containing FTS-related options (`ENABLE_FTS3`, `ENABLE_FTS4`, `ENABLE_FTS5`)
-11. `sqlite_pragma_settings({pragma: "journal_mode"})` → `{value: "wal"}`
-12. `sqlite_pragma_table_info({table: "test_products"})` → verify columns: id, name, description, price, category, created_at
+## Phase 4: Text Domain Errors (batched)
 
-## Phase 2: Backup/Restore (batched)
+🔴 33. `sqlite.text.ftsSearch({table: "nonexistent_fts_xyz", query: "test"})` `[NATIVE ONLY]` → `{success: false}`
+🔴 34. `sqlite.text.ftsSearch({table: "test_articles_fts", query: '"unbalanced AND OR NOT quote'})` `[NATIVE ONLY]` → should gracefully handle malformed FTS syntax without crashing the parser (via `sanitizeFtsQuery`)
 
-13. `sqlite_backup({targetPath: "<absolute-path>/test-server/test-backup.db"})` → success with backup file info (⚠️ use absolute path — relative paths resolve from IDE CWD) [NATIVE ONLY]
-14. `sqlite_verify_backup({backupPath: "<absolute-path>/test-server/test-backup.db"})` → integrity verified [NATIVE ONLY]
-15. `sqlite_restore({sourcePath: "<absolute-path>/test-server/test-backup.db"})` → restore from backup, verify success [NATIVE ONLY]
-16. `sqlite_dump({outputPath: "<absolute-path>/test-server/test-dump.sql"})` → success with `path` and `durationMs` [NATIVE ONLY]
-17. Cleanup: note backup file location for manual removal if desired
+### 6.2 — FTS5 rebuild requirement verification `[NATIVE ONLY]`
 
-## Phase 3: Database Management (batched)
+```javascript
+const failures = [];
+// Create FTS5 table
+await sqlite.text.ftsCreate({
+  sourceTable: "test_users",
+  columns: ["username", "bio"],
+  tableName: "temp_cm_fts_rebuild",
+});
+// Search BEFORE rebuild — should return >0 results since ftsCreate now auto-populates
+const before = await sqlite.text.ftsSearch({
+  table: "temp_cm_fts_rebuild",
+  query: "developer",
+});
+if (!before.results || before.results.length === 0)
+  failures.push(
+    "FTS5 search returned 0 results before rebuild — ftsCreate did not auto-populate the index",
+  );
+// Rebuild to ensure the tool itself works without error
+await sqlite.text.ftsRebuild({ table: "temp_cm_fts_rebuild" });
+// Search AFTER rebuild — should return results
+const after = await sqlite.text.ftsSearch({
+  table: "temp_cm_fts_rebuild",
+  query: "developer",
+});
+if (!after.results || after.results.length === 0)
+  failures.push("FTS5 search returned 0 results after rebuild");
+// Cleanup
+await sqlite.core.dropTable({ table: "temp_cm_fts_rebuild" });
+return {
+  failures,
+  success: failures.length === 0,
+  beforeCount: before.results?.length || 0,
+  afterCount: after.results?.length || 0,
+};
+```
 
-18. `sqlite_attach_database({filepath: "C:\\Users\\chris\\Desktop\\db-mcp\\test-server\\test-backup.db", alias: "temp_attached"})` → Expect structured success with `alias` and `filepath`. (Requires test-backup.db from step 13)
-19. `sqlite_pragma_database_list()` → verify `temp_attached` appears in attached databases list
-20. `sqlite_detach_database({alias: "temp_attached"})` → success with `message`
-21. `sqlite_vacuum_into({outputPath: "C:\\Users\\chris\\Desktop\\db-mcp\\test-server\\test-vacuum-copy.db"})` → success with `outputPath` and `sizeBytes` [NATIVE ONLY]
-
-## Phase 4: View Management (batched)
-
-22. `sqlite_create_view({viewName: "temp_view_orders", selectQuery: "SELECT product_id, COUNT(*) as order_count, SUM(total_price) as revenue FROM test_orders GROUP BY product_id"})` → success
-23. `sqlite_list_views` → verify `temp_view_orders` present
-24. `sqlite_drop_view({viewName: "temp_view_orders"})` → success
-
-## Phase 5: REINDEX (batched)
-
-25. `sqlite_reindex({})` → reindex entire database, success with `durationMs`
-26. `sqlite_reindex({target: "test_products"})` → reindex all indexes on specific table, success
-27. `sqlite_reindex({target: "idx_orders_status"})` → reindex specific index, success
-
-## Phase 6: WAL Management (batched)
-
-28. `sqlite_wal({action: "status"})` → `{success: true, journalMode: "wal"}` (test.db uses WAL mode)
-29. `sqlite_wal({action: "disable"})` → `{success: false, error: "Write query failed: database is locked"}` (expected domain error since MCP server holds active connections to WAL DB in native; in WASM this succeeds), then `sqlite_wal({action: "enable"})` → `{success: true}` (verifies WAL is still enabled, or re-enabled in WASM)
-30. `sqlite_wal({action: "enable"})` → `{success: true, message: "WAL mode is already enabled"}` (already in WAL)
-31. `sqlite_wal({action: "checkpoint"})` → success with `walPages` and `checkpointedPages`, then `sqlite_wal({action: "checkpoint", checkpointMode: "FULL"})` → success
-
-**Code mode testing:**
-
-32. `sqlite_execute_code({code: "const result = await sqlite.admin.integrityCheck(); return result;"})` → `ok` result
-33. `sqlite_execute_code({code: "const result = await sqlite.admin.pragmaSettings({pragma: 'journal_mode'}); return result;"})` → `{pragma: "journal_mode", value: "wal"}`
-
-**Error path testing:**
-
-🔴 34. `sqlite_pragma_table_info({table: "nonexistent_table_xyz"})` → report behavior
-🔴 35. `sqlite_verify_backup({backupPath: "nonexistent_file.db"})` → structured error
-🔴 36. `sqlite_attach_database({filepath: "nonexistent_file.db", alias: "bad_db"})` → `{success: false}`
-🔴 37. `sqlite_attach_database({filepath: "../../../etc/passwd", alias: "evil"})` → `{success: false}` (path traversal rejection)
-🔴 38. `sqlite_detach_database({alias: "main"})` → `{success: false}` (cannot detach main)
-🔴 39. `sqlite_detach_database({alias: "nonexistent_alias"})` → `{success: false}`
-🔴 40. `sqlite_dump({outputPath: "../../../etc/passwd"})` → `{success: false}` (path traversal rejection)
-🔴 41. `sqlite_reindex({target: "nonexistent_xyz"})` → `{success: false}` (no such index or table)
-🔴 42. `sqlite_reindex({target: "../../etc/passwd"})` → `{success: false}` (identifier validation)
-🔴 43. `sqlite_backup({targetPath: "../../../etc/evil.db"})` → `{success: false}` (path traversal rejection)
-🔴 44. `sqlite_restore({sourcePath: "nonexistent_backup_xyz.db"})` → `{success: false}`
-🔴 45. `sqlite_create_view({viewName: "temp_bad_view", selectQuery: "SELEKT * FROM nowhere"})` → `{success: false}` (invalid SQL)
-🔴 46. `sqlite_drop_view({viewName: "nonexistent_view_xyz"})` → `{success: false}`
-🔴 47. `sqlite_vacuum_into({outputPath: "../../../etc/evil.db"})` → `{success: false}` (path traversal rejection)
-🔴 48. `sqlite_wal({action: "invalid_action_xyz"})` → `{success: false}` (invalid action value)
-🔴 49. `sqlite_attach_database({filepath: "C:\\Windows\\System32\\calc.exe", alias: "evil"})` → `{success: false}` (ALLOWED_IO_ROOTS boundary rejection)
-🔴 50. `sqlite_dump({outputPath: "C:\\Windows\\System32\\dump.sql"})` → `{success: false}` (ALLOWED_IO_ROOTS boundary rejection)
-🔴 51. `sqlite_vacuum_into({outputPath: "C:\\Windows\\System32\\vacuum.db"})` → `{success: false}` (ALLOWED_IO_ROOTS boundary rejection)
-🔴 52. `sqlite_backup({targetPath: "C:\\Windows\\System32\\backup.db"})` → `{success: false}` (ALLOWED_IO_ROOTS boundary rejection)
-🔴 53. `sqlite_restore({sourcePath: "C:\\Windows\\System32\\backup.db"})` → `{success: false}` (ALLOWED_IO_ROOTS boundary rejection)
+Expected: `beforeCount: > 0`, `afterCount: > 0` — validates that `ftsCreate` automatically populates the index (bypassing old gotcha expectations), and that `ftsRebuild` executes successfully.
 
 ## Phase 7: Zod Validation Sweep
 
-**Zod validation sweep** — call each tool with `{}` (empty params). Must return handler error (`{success: false, error: "Validation error: ..."}`), NOT raw MCP error:
+🔴 52. `sqlite.text.ftsCreate({})` `[NATIVE ONLY]` → `{success: false}`
+🔴 53. `sqlite.text.ftsSearch({})` `[NATIVE ONLY]` → `{success: false}`
+🔴 54. `sqlite.text.ftsRebuild({})` `[NATIVE ONLY]` → `{success: false}`
+🔴 55. `sqlite.text.ftsMatchInfo({})` `[NATIVE ONLY]` → `{success: false}`
+🔴 56. `sqlite.text.ftsHeadline({})` `[NATIVE ONLY]` → `{success: false}`
+🔴 57. `sqlite.text.hybridSearch({})` → `{success: false}`
 
-🔴 54. `sqlite_backup({})` → handler error
-🔴 55. `sqlite_restore({})` → handler error
-🔴 56. `sqlite_verify_backup({})` → handler error
-🔴 57. `sqlite_pragma_table_info({})` → handler error
-🔴 58. `sqlite_pragma_settings({})` → handler error (has required `pragma` param)
+## Phase 8: Wrong-Type Numeric Coercion
 
-🔴 59. `sqlite_create_view({})` → handler error
-🔴 60. `sqlite_drop_view({})` → handler error
-🔴 61. `sqlite_dbstat({})` → handler error (or success if no required params)
-🔴 62. `sqlite_attach_database({})` → handler error
-🔴 63. `sqlite_detach_database({})` → handler error
-🔴 64. `sqlite_vacuum_into({})` → handler error
-🔴 65. `sqlite_dump({})` → handler error
-🔴 66. `sqlite_reindex({})` → success (target is optional — reindexes entire database)
-🔴 67. `sqlite_wal({})` → handler error (action is required)
-🔴 68. `sqlite_analyze({})` → success (no required params)
-🔴 69. `sqlite_integrity_check({})` → success (no required params)
-🔴 70. `sqlite_optimize({})` → success (no required params)
-🔴 71. `sqlite_pragma_optimize({})` → success (no required params)
-🔴 72. `sqlite_vacuum({})` → success (no required params)
-🔴 73. `sqlite_pragma_compile_options({})` → success (no required params)
-🔴 74. `sqlite_pragma_database_list({})` → success (no required params)
-🔴 75. `sqlite_list_views({})` → success (no required params)
-🔴 76. `sqlite_index_stats({})` → success (no required params)
+🔴 60. `sqlite.text.ftsSearch({table: "test_articles_fts", query: "SQLite", limit: "abc"})` `[NATIVE ONLY]` → handler error, NOT raw MCP
 
 ---
 

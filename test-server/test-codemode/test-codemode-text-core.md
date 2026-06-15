@@ -1,4 +1,4 @@
-# db-mcp Tool Group Testing: [core-schema]
+# db-mcp Code Mode Testing: [text]
 
 > [!IMPORTANT]
 > **Do not track progress in this file.** Track your test progress, coverage matrix, and findings in your internal task tracking system (artifact). However, you SHOULD edit this file to fix any factual errors, broken code, or incorrect assertions in the test prompts.
@@ -24,7 +24,7 @@
 
 ### Test Schema Reference
 
-> _No specific table schema required for this test group._
+> See `code-map.md` in the `test-server/` directory for the complete test database schema (`test_*` tables).
 
 ## Reporting Format
 
@@ -109,115 +109,129 @@ All tools should return errors as strongly-typed structured objects instead of t
 
 ---
 
-## Group Focus: core-schema
+## Group Focus: text
 
 > **Instructions**: Execute every numbered checklist item with the exact inputs shown. Compare responses against the expected results. Report any deviation.
 
-### Group Tools (12) + Code Mode
+### Code Mode Methods
 
-- `sqlite_list_tables`
-- `sqlite_describe_table`
-- `sqlite_create_table`
-- `sqlite_drop_table`
-- `sqlite_get_indexes`
-- `sqlite_create_index`
-- `sqlite_drop_index`
-- `sqlite_list_triggers`
-- `sqlite_list_constraints`
-- `sqlite_alter_table`
-- `sqlite_create_trigger`
-- `sqlite_drop_trigger`
-- _(Code Mode executor)_
-- `sqlite_execute_code`
+- `sqlite.text.regexMatch`
+- `sqlite.text.regexExtract`
+- `sqlite.text.fuzzyMatch`
+- `sqlite.text.phoneticMatch`
+- `sqlite.text.validate`
+- `sqlite.text.case`
+- `sqlite.text.normalize`
+- `sqlite.text.split`
+- `sqlite.text.concat`
+- `sqlite.text.trim`
+- `sqlite.text.substring`
+- `sqlite.text.sentiment`
+- `sqlite.text.advancedSearch`
+- `sqlite.text.ftsCreate`
+- `sqlite.text.ftsRebuild`
+- `sqlite.text.ftsSearch`
+- `sqlite.text.ftsMatchInfo`
+- `sqlite.text.ftsHeadline`
+- `sqlite.text.hybridSearch`
+- `sqlite.text.replace`
+- _(cross-group helpers used in test procedures)_
+- `sqlite.core.dropTable`
 
-## Phase 1: Read & Introspection (batched)
+## Phase 1: Text Tools — Happy Paths (batched)
 
-1. `sqlite_list_tables({excludeSystemTables: true})` → verify `test_products`, `test_orders`, etc. all present, but `sqlite_master` or `sqlite_sequence` absent
-2. `sqlite_describe_table({table: "test_products"})` → verify columns include `id` (INTEGER), `name` (TEXT), `price` (REAL), `category` (TEXT)
-3. `sqlite_get_indexes({table: "test_orders", excludeSystemIndexes: true})` → verify `idx_orders_status` and `idx_orders_date` present
+> Bundle items 1-14 into 1-2 `sqlite_execute_code` calls.
 
-## Phase 2: Table & Index Lifecycle (batched)
+1. `sqlite.text.regexMatch({table: "test_users", column: "email", pattern: "@gmail\\.com$"})` → at least 1 result
+2. `sqlite.text.regexExtract({table: "test_users", column: "email", pattern: "@([^.]+)\\.", groupIndex: 1})` → domain parts
+3. `sqlite.text.fuzzyMatch({table: "test_products", column: "name", search: "Laptp", maxDistance: 3})` → `Laptop Pro 15`
+4. `sqlite.text.phoneticMatch({table: "test_products", column: "name", search: "Labtop"})` → `Laptop Pro 15`
+5. `sqlite.text.validate({table: "test_users", column: "email", pattern: "email"})` → all 9 valid
+6. `sqlite.text.validate({table: "test_users", column: "phone", pattern: "phone"})` → valid/invalid counts
+7. `sqlite.text.case({table: "test_users", column: "username", mode: "upper"})` → uppercased
+8. `sqlite.text.normalize({table: "test_products", column: "name", mode: "strip_accents"})` → `Café Décor Light` → `Cafe Decor Light`
+9. `sqlite.text.split({table: "test_users", column: "email", delimiter: "@"})` → local + domain parts
+10. `sqlite.text.concat({table: "test_users", columns: ["username", "email"], separator: " - "})` → concatenated
+11. `sqlite.text.trim({table: "test_users", column: "bio"})` → trimmed
+12. `sqlite.text.substring({table: "test_users", column: "username", start: 1, length: 4})` → first 4 chars
+13. `sqlite.text.sentiment({text: "I love this product"})` → sentiment scores
+14. `sqlite.text.advancedSearch({table: "test_products", column: "name", searchTerm: "keyboard", techniques: ["exact", "fuzzy", "phonetic"], includeFacets: true})` → finds `Mechanical Keyboard` and includes faceted breakdown
 
-4. `sqlite_create_table({table: "temp_core_test", columns: [{name: "id", type: "INTEGER", primaryKey: true}, {name: "name", type: "TEXT"}, {name: "value", type: "REAL"}], ifNotExists: true})` → success
-5. `sqlite_create_table({table: "temp_core_test", columns: [{name: "id", type: "INTEGER", primaryKey: true}], ifNotExists: true})` → success (should not fail if table already exists due to ifNotExists)
-6. `sqlite_create_index({table: "temp_core_test", columns: ["name"], indexName: "idx_temp_core_name", unique: false, ifNotExists: true})` → success
-7. `sqlite_drop_index({indexName: "idx_temp_core_name", ifExists: true})` → success
-8. `sqlite_drop_table({table: "temp_core_test", ifExists: true})` → success
+## Phase 3: Text Write Tool (temp table)
 
-## Phase 3: Triggers & Constraints (batched)
+29. `sqlite.text.replace({table: "test_users", column: "email", searchPattern: "@example.com", replaceWith: "@test.org", whereClause: "email LIKE '%@example.com'"})` → 1 row affected
+30. Revert: `sqlite.text.replace({table: "test_users", column: "email", searchPattern: "@test.org", replaceWith: "@example.com", whereClause: "email LIKE '%@test.org'"})` → 1 row reverted
 
-9. `sqlite_list_triggers({})` → list of triggers (may be empty in test DB), verify `{triggers: [], count: 0}` structure
-10. `sqlite_list_triggers({table: "test_orders"})` → filtered results
-11. `sqlite_list_constraints({table: "test_orders"})` → verify `primaryKey`, `foreignKeys` (FK to test_products), `uniqueIndexes`
-12. `sqlite_list_constraints({table: "test_products"})` → verify PK on `id`
+## Phase 4: Text Domain Errors (batched)
 
-## Phase 4: ALTER TABLE Lifecycle (batched)
+🔴 31. `sqlite.text.regexMatch({table: "nonexistent_xyz", column: "x", pattern: "."})` → `{success: false}`
+🔴 32. `sqlite.text.fuzzyMatch({table: "test_users", column: "nonexistent_col", search: "test"})` → `{success: false}`
 
-13. `sqlite_create_table({table: "temp_core_alter", columns: [{name: "id", type: "INTEGER", primaryKey: true}, {name: "name", type: "TEXT"}], ifNotExists: true})` → success (setup)
-14. `sqlite_alter_table({table: "temp_core_alter", operation: "add_column", column: "status", type: "TEXT", nullable: true})` → success, message confirms column added
-15. `sqlite_alter_table({table: "temp_core_alter", operation: "add_column", column: "score", type: "INTEGER", nullable: false, defaultValue: 0})` → success (NOT NULL with default)
-16. `sqlite_describe_table({table: "temp_core_alter"})` → verify `status` (TEXT) and `score` (INTEGER) columns present
-17. `sqlite_alter_table({table: "temp_core_alter", operation: "rename_column", column: "status", newName: "state"})` → success
-18. `sqlite_alter_table({table: "temp_core_alter", operation: "drop_column", column: "state"})` → success
-19. `sqlite_alter_table({table: "temp_core_alter", operation: "rename_table", newName: "temp_core_renamed"})` → success
-20. `sqlite_alter_table({table: "temp_core_renamed", operation: "rename_table", newName: "temp_core_alter"})` → rename back
-21. `sqlite_drop_table({table: "temp_core_alter", ifExists: true})` → cleanup
+## Phase 5: Gotcha Edge Cases (batched)
 
-## Phase 5: Trigger Lifecycle (batched)
+35. `sqlite.text.fuzzyMatch({table: "test_products", column: "name", search: "Laptop Pro 15", tokenize: false, maxDistance: 3})` → full-string matching (default tokenizes into words and matches per-token, gotcha #10)
+36. `sqlite.text.phoneticMatch({table: "test_products", column: "name", search: "Labtop", algorithm: "metaphone"})` → test Metaphone algorithm variant (default is Soundex)
+37. `sqlite.text.advancedSearch({table: "test_products", column: "name", searchTerm: "keyboard", techniques: ["phonetic"]})` → single technique instead of all 3 — verify it works in isolation
 
-22. `sqlite_create_table({table: "temp_core_triggers", columns: [{name: "id", type: "INTEGER", primaryKey: true}, {name: "val", type: "TEXT"}], ifNotExists: true})` → setup
-23. `sqlite_create_trigger({name: "temp_trg_audit", table: "temp_core_triggers", event: "INSERT", timing: "AFTER", body: "SELECT 1;"})` → success, `sql` returned
-24. `sqlite_list_triggers({table: "temp_core_triggers"})` → 1 trigger with `name: "temp_trg_audit"`, `event: "INSERT"`, `timing: "AFTER"`
-25. `sqlite_create_trigger({name: "temp_trg_del", table: "temp_core_triggers", event: "DELETE", timing: "BEFORE", body: "SELECT 1;"})` → success
-26. `sqlite_list_triggers({table: "temp_core_triggers"})` → 2 triggers
-27. `sqlite_drop_trigger({name: "temp_trg_audit"})` → success
-28. `sqlite_drop_trigger({name: "temp_trg_del", ifExists: true})` → success
-29. `sqlite_list_triggers({table: "temp_core_triggers"})` → 0 triggers
-30. `sqlite_drop_table({table: "temp_core_triggers", ifExists: true})` → cleanup
+## Phase 6: Multi-Step Workflow
 
-## Phase 6: STRICT Table & Generated Column Enhancements (batched)
+### 6.1 — Text analysis pipeline
 
-31. `sqlite_create_table({table: "temp_strict_test", columns: [{name: "id", type: "INTEGER", primaryKey: true}, {name: "name", type: "TEXT"}], strict: true})` → success
-32. `sqlite_describe_table({table: "temp_strict_test"})` → verify structure (STRICT enforcement is at insert-time, schema looks normal)
-33. `sqlite_drop_table({table: "temp_strict_test", ifExists: true})` → cleanup
-
-**Code mode testing:**
-
-34. `sqlite_execute_code({code: "const tables = await sqlite.core.listTables(); return tables;"})` → returns list of tables including `test_products`, `test_orders`, etc.
-35. `sqlite_execute_code({code: "const result = await sqlite.core.writeQuery('INSERT INTO test_products VALUES (999, \"x\", \"x\", 0, \"x\", \"x\")'); return result;", readonly: true})` → `result` contains `{success: false, code: "CODEMODE_READONLY_VIOLATION"}` (code mode returns errors as values, not thrown exceptions)
-36. `sqlite_execute_code({code: "const r = await sqlite.core.listConstraints({table: 'test_orders'}); return r;"})` → structured constraint data
-
-**Error path testing:**
-
-🔴 37. `sqlite_describe_table({table: "nonexistent_table_xyz"})` → structured error response, NOT a raw MCP exception
-🔴 38. `sqlite_drop_table({table: "nonexistent_table_xyz"})` → structured error or `{existed: false}` style response
-🔴 39. `sqlite_list_constraints({table: "nonexistent_xyz"})` → structured error
-🔴 40. `sqlite_alter_table({table: "nonexistent_xyz", operation: "add_column", column: "x", type: "TEXT", nullable: true})` → `{success: false}` (TABLE_NOT_FOUND)
-🔴 41. `sqlite_alter_table({table: "test_products", operation: "add_column", column: "name", type: "TEXT", nullable: true})` → `{success: false}` (COLUMN_EXISTS)
-🔴 42. `sqlite_alter_table({table: "test_products", operation: "add_column", column: "x", type: "TEXT", nullable: false})` → `{success: false}` (NOT NULL without default)
-🔴 43. `sqlite_alter_table({table: "test_products", operation: "rename_column", column: "nonexistent_col", newName: "x"})` → `{success: false}` (COLUMN_NOT_FOUND)
-🔴 44. `sqlite_alter_table({table: "test_products", operation: "rename_table", newName: "test_orders"})` → `{success: false}` (TABLE_EXISTS)
-🔴 45. `sqlite_create_trigger({name: "bad_trg", table: "nonexistent_xyz", event: "INSERT", timing: "AFTER", body: "SELECT 1;"})` → `{success: false}` (TABLE_NOT_FOUND)
-🔴 46. `sqlite_create_trigger({name: "bad_trg", table: "test_products", event: "INSERT", timing: "INSTEAD OF", body: "SELECT 1;"})` → `{success: false}` (INSTEAD OF only on views)
-🔴 47. `sqlite_drop_trigger({name: "nonexistent_trigger_xyz"})` → `{success: false}` (TRIGGER_NOT_FOUND)
-🔴 48. `sqlite_drop_trigger({name: "nonexistent_trigger_xyz", ifExists: true})` → `{success: true}` (no-op, no error)
+```javascript
+const failures = [];
+// Validate emails, extract domains, search fuzzy, combine results
+const validation = await sqlite.text.validate({
+  table: "test_users",
+  column: "email",
+  pattern: "email",
+});
+const domains = await sqlite.text.regexExtract({
+  table: "test_users",
+  column: "email",
+  pattern: "@([^.]+)\\.",
+  groupIndex: 1,
+});
+const fuzzy = await sqlite.text.fuzzyMatch({
+  table: "test_products",
+  column: "name",
+  search: "keybord",
+  maxDistance: 3,
+});
+if (!validation.success) failures.push("validation failed");
+if (!domains.success) failures.push("domain extraction failed");
+if (!fuzzy.success) failures.push("fuzzy search failed");
+return {
+  failures,
+  success: failures.length === 0,
+  summary: {
+    validEmails: validation?.validCount,
+    domainCount: domains?.matches?.length,
+    fuzzyHits: fuzzy?.matches?.length,
+  },
+};
+```
 
 ## Phase 7: Zod Validation Sweep
 
-**Zod validation sweep** — call each tool with `{}` (empty params). Must return handler error (`{success: false, error: "Validation error: ..."}`), NOT raw MCP error:
+🔴 38. `sqlite.text.regexExtract({})` → `{success: false}`
+🔴 39. `sqlite.text.regexMatch({})` → `{success: false}`
+🔴 40. `sqlite.text.split({})` → `{success: false}`
+🔴 41. `sqlite.text.concat({})` → `{success: false}`
+🔴 42. `sqlite.text.replace({})` → `{success: false}`
+🔴 43. `sqlite.text.trim({})` → `{success: false}`
+🔴 44. `sqlite.text.case({})` → `{success: false}`
+🔴 45. `sqlite.text.substring({})` → `{success: false}`
+🔴 46. `sqlite.text.fuzzyMatch({})` → `{success: false}`
+🔴 47. `sqlite.text.phoneticMatch({})` → `{success: false}`
+🔴 48. `sqlite.text.normalize({})` → `{success: false}`
+🔴 49. `sqlite.text.validate({})` → `{success: false}`
+🔴 50. `sqlite.text.advancedSearch({})` → `{success: false}`
+🔴 51. `sqlite.text.sentiment({})` → `{success: false}`
 
-🔴 49. `sqlite_create_table({})` → handler error
-🔴 50. `sqlite_describe_table({})` → handler error
-🔴 51. `sqlite_drop_table({})` → handler error
-🔴 52. `sqlite_get_indexes({})` → success (returns all indexes, table is optional)
-🔴 53. `sqlite_create_index({})` → handler error
-🔴 54. `sqlite_drop_index({})` → handler error
-🔴 55. `sqlite_execute_code({})` → handler error (has required `code` param)
-🔴 56. `sqlite_list_triggers({})` → success (table is optional)
-🔴 57. `sqlite_list_constraints({})` → handler error (table is required)
-🔴 58. `sqlite_alter_table({})` → handler error
-🔴 59. `sqlite_create_trigger({})` → handler error
-🔴 60. `sqlite_drop_trigger({})` → handler error
+## Phase 8: Wrong-Type Numeric Coercion
+
+🔴 58. `sqlite.text.fuzzyMatch({table: "test_users", column: "username", search: "test", maxDistance: "abc"})` → handler error, NOT raw MCP `-32602`
+🔴 59. `sqlite.text.substring({table: "test_users", column: "username", start: "abc", length: 5})` → handler error, NOT raw MCP
 
 ---
 

@@ -1,4 +1,4 @@
-# db-mcp Code Mode Testing: [introspection]
+# db-mcp Code Mode Testing: [vector]
 
 > [!IMPORTANT]
 > **Do not track progress in this file.** Track your test progress, coverage matrix, and findings in your internal task tracking system (artifact). However, you SHOULD edit this file to fix any factual errors, broken code, or incorrect assertions in the test prompts.
@@ -109,138 +109,181 @@ All tools should return errors as strongly-typed structured objects instead of t
 
 ---
 
-## Group Focus: introspection
+## Group Focus: vector-workflow
 
 > **Instructions**: Execute every numbered checklist item with the exact inputs shown. Compare responses against the expected results. Report any deviation.
 
 ### Code Mode Methods
 
-- `sqlite.introspection.dependencyGraph`
-- `sqlite.introspection.topologicalSort`
-- `sqlite.introspection.cascadeSimulator`
-- `sqlite.introspection.schemaSnapshot`
-- `sqlite.introspection.constraintAnalysis`
-- `sqlite.introspection.migrationRisks`
-- `sqlite.introspection.schemaDiff`
-- `sqlite.introspection.storageAnalysis`
-- `sqlite.introspection.indexAudit`
-- `sqlite.introspection.queryPlan`
+- `sqlite.vector.count`
+- `sqlite.vector.dimensions`
+- `sqlite.vector.get`
+- `sqlite.vector.search`
+- `sqlite.vector.distance`
+- `sqlite.vector.normalize`
+- `sqlite.vector.stats`
+- `sqlite.vector.createTable`
+- `sqlite.vector.store`
+- `sqlite.vector.batchStore`
+- `sqlite.vector.delete`
+- _(cross-group helpers used in test procedures)_
+- `sqlite.core.dropTable`
+- `sqlite.core.readQuery`
+- `sqlite.core.writeQuery`
+- `sqlite.json.extract`
 
-## Phase 1: Graph Analysis — Happy Paths (batched)
+## Phase 4: Multi-Step Workflow
 
-1. `sqlite.introspection.dependencyGraph({})` → nodes ≥ 2, edges includes `test_orders → test_products` (using `from` and `to`)
-2. `sqlite.introspection.topologicalSort({})` → `test_products` before `test_orders` (FK dependency); `hasCycles: false`
-3. `sqlite.introspection.cascadeSimulator({table: "test_products"})` → affectedTables includes `test_orders`
-4. `sqlite.introspection.cascadeSimulator({table: "test_measurements"})` → affectedTables empty
-
-## Phase 2: Schema Analysis — Happy Paths (batched)
-
-5. `sqlite.introspection.schemaSnapshot({})` → `snapshot.tables` ≥ 11; `stats.indexes` ≥ 4; `generatedAt` present
-6. `sqlite.introspection.constraintAnalysis({})` → `findings` array; `summary.totalFindings` ≥ 0
-7. `sqlite.introspection.migrationRisks({statements: ["DROP TABLE test_products"]})` → risks non-empty, category is "destructive"
-8. `sqlite.introspection.migrationRisks({statements: ["ALTER TABLE test_users ADD COLUMN age INTEGER"]})` → low risk
-9. `sqlite.introspection.migrationRisks({statements: ["CREATE TABLE new_table (id INTEGER PRIMARY KEY)", "DROP TABLE test_products"]})` → `summary.totalStatements: 2`, `summary.highestRisk` ≥ "high"
-10. `sqlite.introspection.schemaDiff({baseline: "current", target: "current"})` → `summary.totalChanges: 0`, `severity: "none"` (self-diff = no drift)
-11. `sqlite.introspection.schemaDiff({baseline: "current", target: "current", sections: ["tables"]})` → `sections.tables` populated, `sections.views`/`indexes`/`triggers` absent
-
-## Phase 3: Diagnostics — Happy Paths (batched)
-
-12. `sqlite.introspection.storageAnalysis({})` → `database.pageSize > 0`, `database.totalPages > 0`; tables array present
-13. `sqlite.introspection.indexAudit({})` → `findings` array; redundant index for `idx_orders_status`
-14. `sqlite.introspection.indexAudit({recommendComposite: true, queriesToAnalyze: ["SELECT * FROM test_products WHERE name = 'Laptop Pro 15' AND price > 1000"]})` → identify `missing_composite_index` recommendation in findings based on query plan scan
-15. `sqlite.introspection.indexAudit({recommendComposite: true, queriesToAnalyze: ["INVALID SQL SYNTAX EXPLAIN"]})` → queries should be skipped or result in graceful error reporting, not raw crash.
-16. `sqlite.introspection.queryPlan({sql: "SELECT * FROM test_products WHERE category = 'electronics'"})` → plan array non-empty
-17. `sqlite.introspection.queryPlan({sql: "SELECT * FROM test_orders WHERE status = 'completed'"})` → index scan array contains `idx_orders_status_date`
-18. `sqlite.introspection.queryPlan({sql: "SELECT * FROM test_products WHERE name = 'Laptop Pro 15'"})` → full scan array contains `test_products` (no index on name)
-
-## Phase 4: Advanced Optional Parameters (batched)
-
-> Test these granular optional parameters. Note: While previously thought to be Code Mode-only, these parameters are actually available in both Code Mode and direct tool calls.
-
-19. `sqlite.introspection.schemaSnapshot({sections: ["tables"]})` → only tables section (no views/indexes)
-20. `sqlite.introspection.schemaSnapshot({compact: true})` → compact mode omits columns from table entries
-21. `sqlite.introspection.constraintAnalysis({table: "test_orders"})` → filtered to test_orders only
-22. `sqlite.introspection.constraintAnalysis({checks: ["unindexed_fk"]})` → filtered to unindexed FK findings
-23. `sqlite.introspection.storageAnalysis({includeTableDetails: false})` → database summary only (no tables array)
-24. `sqlite.introspection.indexAudit({table: "test_orders"})` → filtered to test_orders indexes only
-25. `sqlite.introspection.topologicalSort({direction: "drop"})` → drop order: test_orders before test_products
-
-## Phase 5: Multi-Step Workflow
-
-### 5.1 — Full database audit pipeline
+### 4.1 — Similarity search pipeline
 
 ```javascript
 const failures = [];
-// Step 1: Get dependency graph
-const graph = await sqlite.introspection.dependencyGraph({});
-if (!graph.nodes || graph.nodes.length < 2)
-  failures.push("graph has too few nodes");
+// Get first embedding
+const row1 = await sqlite.core.readQuery(
+  "SELECT embedding FROM test_embeddings WHERE id = 1",
+);
+const vec = JSON.parse(row1.rows[0].embedding);
 
-// Step 2: Schema snapshot
-const snapshot = await sqlite.introspection.schemaSnapshot({ compact: true });
-if (!snapshot.snapshot?.tables) failures.push("snapshot missing tables");
+// Search for similar
+const similar = await sqlite.vector.search({
+  table: "test_embeddings",
+  vectorColumn: "embedding",
+  queryVector: vec,
+  metric: "cosine",
+  limit: 5,
+});
+if (!similar || !similar.rows || similar.rows.length < 1)
+  failures.push("search returned no results");
 
-// Step 3: Index audit
-const audit = await sqlite.introspection.indexAudit({});
-const redundant = audit.findings?.filter((f) => f.type === "redundant");
+// Get stats
+const vstats = await sqlite.vector.stats({
+  table: "test_embeddings",
+  vectorColumn: "embedding",
+});
+if (!vstats) failures.push("stats failed");
 
-// Step 4: Storage analysis
-const storage = await sqlite.introspection.storageAnalysis({});
-
-// Step 5: Constraint analysis
-const constraints = await sqlite.introspection.constraintAnalysis({});
+// Distance calc
+const dist = await sqlite.vector.distance({
+  vector1: vec,
+  vector2: vec,
+  metric: "cosine",
+});
+// Self-distance should be 0 (or very close)
 
 return {
   failures,
   success: failures.length === 0,
-  summary: {
-    tableCount: snapshot.snapshot?.tables?.length,
-    fkRelationships: graph.stats?.totalRelationships,
-    redundantIndexes: redundant?.length,
-    storageSizeBytes: storage.database?.totalSizeBytes,
-    constraintFindings: constraints.summary?.totalFindings,
-  },
+  resultCount: similar?.rows?.length,
+  selfDistance: dist.distance,
 };
 ```
 
-### 5.2 — Query optimization analysis
+### 4.2 — Create → populate → search → teardown
 
 ```javascript
-const queries = [
-  "SELECT * FROM test_products WHERE category = 'electronics'",
-  "SELECT * FROM test_orders WHERE status = 'completed'",
-  "SELECT * FROM test_products WHERE name = 'Laptop Pro 15'",
-];
-const plans = [];
-for (const sql of queries) {
-  const plan = await sqlite.introspection.queryPlan({ sql });
-  plans.push({
-    sql: sql.substring(0, 50),
-    fullScans: plan.analysis?.fullScans?.length,
-    indexScans: plan.analysis?.indexScans?.length,
-  });
-}
-return plans;
+const failures = [];
+await sqlite.vector.createTable({
+  tableName: "temp_cm_vec_pipe",
+  dimensions: 3,
+});
+await sqlite.vector.batchStore({
+  table: "temp_cm_vec_pipe",
+  idColumn: "id",
+  vectorColumn: "vector",
+  items: [
+    { id: 1, vector: [1, 0, 0] },
+    { id: 2, vector: [0, 1, 0] },
+    { id: 3, vector: [0, 0, 1] },
+  ],
+});
+const results = await sqlite.vector.search({
+  table: "temp_cm_vec_pipe",
+  vectorColumn: "vector",
+  queryVector: [1, 0, 0],
+  metric: "cosine",
+  limit: 3,
+});
+if (results.rows[0].id !== 1) failures.push("expected row 1 as closest match");
+await sqlite.core.dropTable({ table: "temp_cm_vec_pipe" });
+return { failures, success: failures.length === 0 };
 ```
 
-## Phase 6: Zod Validation Sweep
+### 4.3 — Vector + JSON cross-group
 
-🔴 26. `sqlite.introspection.dependencyGraph({})` → success or handler error (no required params)
-🔴 27. `sqlite.introspection.topologicalSort({})` → success or handler error (no required params)
-🔴 28. `sqlite.introspection.cascadeSimulator({})` → `{success: false}` (missing `table`)
-🔴 29. `sqlite.introspection.schemaSnapshot({})` → success or handler error (no required params)
-🔴 30. `sqlite.introspection.schemaDiff({})` → `{success: false}` (missing `baseline` and `target`)
-🔴 31. `sqlite.introspection.constraintAnalysis({})` → success or handler error (no required params)
-🔴 32. `sqlite.introspection.migrationRisks({})` → `{success: false}` (missing `statements`)
-🔴 33. `sqlite.introspection.storageAnalysis({})` → success or handler error (no required params)
-🔴 34. `sqlite.introspection.indexAudit({})` → success or handler error (no required params)
-🔴 35. `sqlite.introspection.queryPlan({})` → `{success: false}` (missing `sql`)
+```javascript
+const failures = [];
+// Create vector table with metadata column
+await sqlite.vector.createTable({
+  tableName: "temp_cm_vec_json",
+  dimensions: 3,
+  additionalColumns: [{ name: "metadata", type: "TEXT" }],
+});
+// Store vector with JSON metadata
+await sqlite.vector.store({
+  table: "temp_cm_vec_json",
+  idColumn: "id",
+  vectorColumn: "vector",
+  id: 1,
+  vector: [1, 0, 0],
+});
+await sqlite.core.writeQuery({
+  query: `UPDATE temp_cm_vec_json SET metadata = '{"category": "test", "score": 0.95}' WHERE id = 1`,
+});
+// Search and extract JSON from results
+const results = await sqlite.vector.search({
+  table: "temp_cm_vec_json",
+  vectorColumn: "vector",
+  queryVector: [1, 0, 0],
+  metric: "cosine",
+  limit: 1,
+});
+if (!results.rows || results.rows.length === 0)
+  failures.push("vector search returned no results");
+const meta = await sqlite.json.extract({
+  table: "temp_cm_vec_json",
+  column: "metadata",
+  path: "$.category",
+  whereClause: "id = 1",
+});
+if (!meta || meta.success === false)
+  failures.push("JSON extract from vector table failed");
+await sqlite.core.dropTable({ table: "temp_cm_vec_json" });
+return {
+  failures,
+  success: failures.length === 0,
+  searchResult: results,
+  jsonMeta: meta,
+};
+```
 
----
+### 4.4 — Multi-metric distance comparison
 
-> **Note**: No Wrong-Type Numeric Coercion phase is included for this group — none of the introspection tools have optional numeric parameters.
+```javascript
+const v1 = [1, 0, 0];
+const v2 = [0, 1, 0];
+const cosine = await sqlite.vector.distance({
+  vector1: v1,
+  vector2: v2,
+  metric: "cosine",
+});
+const euclidean = await sqlite.vector.distance({
+  vector1: v1,
+  vector2: v2,
+  metric: "euclidean",
+});
+const dot = await sqlite.vector.distance({
+  vector1: v1,
+  vector2: v2,
+  metric: "dot",
+});
+return {
+  cosine: cosine.distance,
+  euclidean: euclidean.distance,
+  dot: dot.distance,
+};
+```
 
----
+Expected: Three distinct numeric values. For orthogonal unit vectors: cosine ≈ 1.0, euclidean ≈ 1.414, dot ≈ 0.0.
 
 ## Post-Test Procedures
 

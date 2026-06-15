@@ -1,4 +1,4 @@
-# db-mcp Advanced Stress Testing: [admin]
+# db-mcp Tool Group Testing: [core-data-2]
 
 > [!IMPORTANT]
 > **Do not track progress in this file.** Track your test progress, coverage matrix, and findings in your internal task tracking system (artifact). However, you SHOULD edit this file to fix any factual errors, broken code, or incorrect assertions in the test prompts.
@@ -7,7 +7,7 @@
 
 ## WASM Mode
 
-> When testing against a **WASM backend** (`sqlite-wasm` / sql.js): Tools marked `[NATIVE ONLY]` in the checklist are unavailable and should be skipped. All unmarked tools are fully WASM-compatible.
+> When testing against a **WASM backend** (`sqlite-wasm` / sql.js): All tools are fully WASM-compatible.
 
 ## Setup & Pre-requisites
 
@@ -24,9 +24,7 @@
 
 ### Test Schema Reference
 
-> See [`code-map.md`](file:///C:/Users/chris/Desktop/db-mcp/test-server/code-map.md) for the complete test database schema (`test_*` tables).
-
-> **CSV testing**: Use absolute path `C:\Users\chris\Desktop\db-mcp\test-server\sample.csv`.
+> _No specific table schema required for this test group._
 
 ## Reporting Format
 
@@ -107,132 +105,78 @@ All tools should return errors as strongly-typed structured objects instead of t
 - **Temporary tables**: `temp_*` (or `stress_*`) prefix
 - **Temporary views**: `temp_view_*` (or `stress_view_*`) prefix
 - Drop at the end of the script. If DROP fails due to lock, note and move on.
-  - **Temporary files**: Delete the following test artifacts after testing:
-  - `C:\\Users\\chris\\Desktop\\db-mcp\\test-server\\test-dump.sql`
-  - `C:\\Users\\chris\\Desktop\\db-mcp\\test-server\\test-backup.db`
-  - `C:\\Users\\chris\\Desktop\\db-mcp\\test-server\\test-vacuum-copy.db`
+  
 
 ---
 
-## Group Focus: admin
+## Group Focus: core-data-2
 
 > **Instructions**: Execute every numbered checklist item with the exact inputs shown. Compare responses against the expected results. Report any deviation.
 
-### Code Mode Methods
+**OCC testing (batched on a new table):**
 
-- `sqlite.admin.pragmaDatabaseList`
-- `sqlite.admin.pragmaCompileOptions`
-- `sqlite.admin.pragmaSettings`
-- `sqlite.admin.pragmaTableInfo`
-- `sqlite.admin.pragmaOptimize`
-- `sqlite.admin.indexStats`
-- `sqlite.admin.integrityCheck`
-- `sqlite.admin.analyze`
-- `sqlite.admin.dbstat`
-- `sqlite.admin.vacuum`
-- `sqlite.admin.optimize`
-- `sqlite.admin.createView`
-- `sqlite.admin.listViews`
-- `sqlite.admin.dropView`
-- `sqlite.admin.listVirtualTables`
-- `sqlite.admin.virtualTableInfo`
-- `sqlite.admin.dropVirtualTable`
-- `sqlite.admin.createCsvTable`
-- `sqlite.admin.analyzeCsvSchema`
-- `sqlite.admin.createRtreeTable`
-- `sqlite.admin.createSeriesTable`
-- `sqlite.admin.generateSeries`
-- `sqlite.admin.backup`
-- `sqlite.admin.restore`
-- `sqlite.admin.verifyBackup`
+22. `sqlite_create_table({table: "temp_core_occ", columns: [{name: "id", type: "INTEGER", primaryKey: true}, {name: "val", type: "TEXT"}]})` → success
+23. `sqlite_write_query({query: "INSERT INTO temp_core_occ (id, val) VALUES (1, 'initial')"})` → success
+24. `sqlite_enable_versioning({table: "temp_core_occ"})` → success
+25. `sqlite_check_version({table: "temp_core_occ", rowId: 1})` → `{version: 1}`
+26. `sqlite_write_query({query: "UPDATE temp_core_occ SET val = 'updated' WHERE id = 1", expectedVersion: 1})` → success
+27. `sqlite_check_version({table: "temp_core_occ", rowId: 1})` → `{version: 2}`
+28. `sqlite_conditional_update({table: "temp_core_occ", conditions: [{column: "id", operator: "=", value: 1}], data: {val: "conditional"}, expectedVersion: 2})` → `{rowsAffected: 1}`
+29. `sqlite_disable_versioning({table: "temp_core_occ"})` → success
+30. `sqlite_drop_table({table: "temp_core_occ"})` → success
 
-- `sqlite.admin.dump` `[NATIVE ONLY]`
-- `sqlite.admin.attachDatabase`
-- `sqlite.admin.detachDatabase`
-- `sqlite.admin.vacuumInto`
-- `sqlite.admin.reindex`
-- `sqlite.admin.wal`
+**Error path testing:**
 
-## Phase 1: View Lifecycle Stress (batched)
+🔴 31. `sqlite_read_query({query: "SELECT * FROM nonexistent_table_xyz"})` → structured error mentioning table name
+🔴 32. `sqlite_write_query({query: "INSERT INTO nonexistent_table_xyz VALUES (1)"})` → `{success: false}` — structured error
+🔴 33. `sqlite_upsert({table: "nonexistent_table_xyz", data: {id: 1}, conflictColumns: ["id"]})` → `{success: false}`
+🔴 34. `sqlite_batch_insert({table: "nonexistent_table_xyz", rows: [{id: 1}]})` → `{success: false}`
+🔴 35. `sqlite_count({table: "nonexistent_table_xyz"})` → `{success: false}`
+🔴 36. `sqlite_exists({table: "nonexistent_table_xyz"})` → `{success: false}`
+🔴 37. `sqlite_truncate({table: "nonexistent_table_xyz"})` → `{success: false}`
+🔴 38. `sqlite_date_add({table: "nonexistent_table_xyz", column: "created", amount: 1, unit: "days"})` → `{success: false}`
+🔴 39. `sqlite_date_diff({table: "nonexistent_table_xyz", column1: "created", column2: "updated", unit: "days"})` → `{success: false}`
+🔴 40. `sqlite_enable_versioning({table: "nonexistent_table_xyz"})` → `{success: false}`
+🔴 41. `sqlite_disable_versioning({table: "nonexistent_table_xyz"})` → `{success: false}`
+🔴 42. `sqlite_check_version({table: "nonexistent_table_xyz", rowId: 1})` → `{success: false}`
+🔴 43. `sqlite_conditional_update({table: "nonexistent_table_xyz", conditions: [{column: "id", operator: "=", value: 1}], data: {val: "x"}, expectedVersion: 1})` → `{success: false}`
 
-1. `sqlite.admin.createView({viewName: "stress_view_orders", selectQuery: "SELECT product_id, COUNT(*) as cnt FROM test_orders GROUP BY product_id"})` → success
-2. `sqlite.admin.listViews()` → verify `stress_view_orders` present
-3. `sqlite.admin.dropView({viewName: "stress_view_orders"})` → success
-4. `sqlite.admin.dropView({viewName: "stress_view_orders"})` → structured error or "not found" (not raw crash)
-5. `sqlite.admin.createView({viewName: "stress_view_orders", selectQuery: "SELECT product_id, COUNT(*) as cnt FROM test_orders GROUP BY product_id"})` → recreate success
+**OCC Error Paths (requires versioned table):** 44. `sqlite_create_table({table: "temp_core_occ_err", columns: [{name: "id", type: "INTEGER", primaryKey: true}, {name: "val", type: "TEXT"}]})` → setup 45. `sqlite_write_query({query: "INSERT INTO temp_core_occ_err (id, val) VALUES (1, 'initial')"})` → setup 46. `sqlite_enable_versioning({table: "temp_core_occ_err"})` → setup
+🔴 47. `sqlite_write_query({query: "UPDATE temp_core_occ_err SET val = 'bad' WHERE id = 1"})` → `{success: false}` (ConflictError: missing expectedVersion)
+🔴 48. `sqlite_upsert({table: "temp_core_occ_err", data: {id: 1, val: "bad"}, conflictColumns: ["id"]})` → `{success: false}` (ConflictError: missing expectedVersion)
+🔴 49. `sqlite_conditional_update({table: "temp_core_occ_err", conditions: [{column: "id", operator: "=", value: 1}], data: {val: "bad"}, expectedVersion: 99})` → `{success: false}` (ConflictError: expectedVersion mismatch) 50. `sqlite_drop_table({table: "temp_core_occ_err"})` → cleanup
 
-## Phase 2: Virtual Table Edge Cases (batched)
+## Phase 2: Zod Validation Sweep
 
-6. `sqlite.admin.createRtreeTable({tableName: "stress_rtree_test", dimensions: 2})` → success
-7. `sqlite.admin.listVirtualTables()` → verify `stress_rtree_test` present alongside `test_articles_fts` (Native)
-8. `sqlite.admin.virtualTableInfo({tableName: "stress_rtree_test"})` → correct module and column info
-9. `sqlite.admin.dropVirtualTable({tableName: "stress_rtree_test"})` → success
-10. `sqlite.admin.virtualTableInfo({tableName: "nonexistent_vtable_xyz"})` → structured error
+**Zod validation sweep** — call each tool with `{}` (empty params). Must return handler error (`{success: false, error: "Validation error: ..."}`), NOT raw MCP error:
 
-## Phase 3: Backup/Restore Integrity (batched)
+🔴 51. `sqlite_read_query({})` → handler error
+🔴 52. `sqlite_write_query({})` → handler error
+🔴 53. `sqlite_upsert({})` → handler error
+🔴 54. `sqlite_batch_insert({})` → handler error
+🔴 55. `sqlite_count({})` → handler error
+🔴 56. `sqlite_exists({})` → handler error
+🔴 57. `sqlite_truncate({})` → handler error
+🔴 58. `sqlite_date_add({})` → handler error
+🔴 59. `sqlite_date_diff({})` → handler error
+🔴 60. `sqlite_enable_versioning({})` → handler error
+🔴 61. `sqlite_disable_versioning({})` → handler error
+🔴 62. `sqlite_check_version({})` → handler error
+🔴 63. `sqlite_conditional_update({})` → handler error
 
-> Use absolute path: `C:\Users\chris\Desktop\db-mcp\test-server\stress-backup.db`
+**Built-in tools** — these take no required params, so `{}` should return a successful response (confirming graceful handling):
 
-11. `sqlite.admin.backup({targetPath: "C:\\Users\\chris\\Desktop\\db-mcp\\test-server\\stress-backup.db"})` → success
-12. `sqlite.admin.verifyBackup({backupPath: "C:\\Users\\chris\\Desktop\\db-mcp\\test-server\\stress-backup.db"})` → integrity verified
-13. `sqlite.admin.verifyBackup({backupPath: "C:\\Users\\chris\\Desktop\\db-mcp\\test-server\\nonexistent_file.db"})` → structured error
-14. `sqlite.admin.dump({outputPath: "C:\\Users\\chris\\Desktop\\db-mcp\\test-server\\stress-dump.sql"})` → success
-15. `sqlite.admin.dump({outputPath: "C:\\Windows\\System32\\stress-dump.sql"})` → structured security error
-16. Note backup and dump files for manual removal
+🔴 64. `server_info({})` → should succeed (no required params)
+🔴 65. `server_health({})` → should succeed (no required params)
+🔴 66. `list_adapters({})` → should succeed (no required params)
 
-## Phase 4: Pragma Edge Cases (batched)
+## Phase 3: Wrong-Type Numeric Coercion
 
-17. `sqlite.admin.pragmaCompileOptions({filter: "THREAD"})` → filtered result subset
-18. `sqlite.admin.pragmaCompileOptions({filter: "FTS"})` → filtered to FTS options
-19. `sqlite.admin.pragmaSettings({pragma: "journal_mode"})` → `{value: "wal"}`
-20. `sqlite.admin.pragmaTableInfo({table: "nonexistent_table_xyz"})` → report behavior
+> For every tool with optional numeric parameters, pass `"abc"` instead of a number. Must return a handler error, NOT a raw MCP `-32602` error.
 
-## Phase 5: Series & CSV Edge Cases (batched)
-
-21. `sqlite.admin.generateSeries({start: 1, stop: 100, step: 1})` → 100 values — check payload size
-22. `sqlite.admin.generateSeries({start: 1, stop: 1, step: 1})` → single value
-23. `sqlite.admin.analyzeCsvSchema({filePath: "C:\\Users\\chris\\Desktop\\db-mcp\\test-server\\sample.csv"})` → inferred types
-24. `sqlite.admin.createCsvTable({tableName: "stress_csv", filePath: "nonexistent_file.csv"})` → structured error
-
-## Phase 6: Database Management Edge Cases (batched)
-
-25. `sqlite.admin.attachDatabase({filepath: "C:\\Users\\chris\\Desktop\\db-mcp\\test-server\\stress-backup.db", alias: "stress_attached"})` → success (attaches backup from Category 3)
-26. `sqlite.admin.attachDatabase({filepath: "C:\\Users\\chris\\Desktop\\db-mcp\\test-server\\stress-backup.db", alias: "stress_attached"})` → error (alias in use)
-27. `sqlite.admin.detachDatabase({alias: "stress_attached"})` → success
-28. `sqlite.admin.detachDatabase({alias: "stress_attached"})` → error (already detached)
-29. `sqlite.admin.vacuumInto({outputPath: "C:\\Users\\chris\\Desktop\\db-mcp\\test-server\\stress-vacuum.db"})` → success
-30. `sqlite.admin.vacuumInto({outputPath: "C:\\Users\\chris\\Desktop\\db-mcp\\test-server\\stress-vacuum.db"})` → error (file already exists)
-31. Note vacuum file for manual removal
-
-## Phase 7: Error Message Quality (batched)
-
-32. `sqlite.admin.dropView({viewName: "nonexistent_view_xyz"})` → structured error
-33. `sqlite.admin.verifyBackup({backupPath: "C:\\Users\\chris\\Desktop\\db-mcp\\test-server\\nonexistent_backup.db"})` → structured error
-34. `sqlite.admin.createCsvTable({tableName: "stress_csv", filePath: "C:\\Users\\chris\\Desktop\\db-mcp\\test-server\\nonexistent_file.csv"})` → structured error
-35. `sqlite.admin.attachDatabase({filepath: "../../../etc/passwd", alias: "evil"})` → structured error (path traversal)
-36. `sqlite.admin.createCsvTable({tableName: "stress_csv", filePath: "C:\\Windows\\System32\\system.csv"})` → structured error (ALLOWED_IO_ROOTS boundary rejection)
-37. `sqlite.admin.verifyBackup({backupPath: "C:\\Windows\\System32\\backup.db"})` → structured error (ALLOWED_IO_ROOTS boundary rejection)
-
-## Phase 8: WASM Boundary Verification (batched)
-
-For WASM testing only:
-
-38. Verify that backup/restore/verify, CSV, R-Tree, dump, and vacuumInto tools return `{success: false}` structured errors (not crashes). Confirm all other admin tools produce identical results in WASM and Native.
-
-## Phase 9: REINDEX & WAL Edge Cases (batched)
-
-39. `sqlite.admin.reindex()` → full DB reindex, verify `durationMs > 0`
-40. `sqlite.admin.reindex({target: "test_products"})` → table-specific, verify success
-41. `sqlite.admin.reindex({target: "idx_orders_status"})` → index-specific, verify success
-42. `sqlite.admin.reindex({target: "../../etc/passwd"})` → structured error (identifier validation rejects non-alphanumeric)
-43. `sqlite.admin.wal({action: "status"})` → verify `journalMode` matches expectation (should be "wal")
-44. `sqlite.admin.wal({action: "enable"})` → already WAL → "already enabled" message, not error
-45. `sqlite.admin.wal({action: "checkpoint", checkpointMode: "PASSIVE"})` → success with `walPages` and `checkpointedPages`
-46. `sqlite.admin.wal({action: "checkpoint", checkpointMode: "TRUNCATE"})` → success, verify pages
-
-### Final Cleanup
-
-Drop all `stress_*` tables and views. Confirm `test_products` (16 rows) and `test_orders` (20 rows) unchanged.
+🔴 67. `sqlite_date_add({table: "test_orders", column: "order_date", amount: "abc", unit: "days"})` → handler error
+🔴 68. `sqlite_check_version({table: "test_orders", rowId: "abc"})` → handler error
+🔴 69. `sqlite_conditional_update({table: "test_orders", conditions: [{column: "id", operator: "=", value: 1}], data: {val: "x"}, expectedVersion: "abc"})` → handler error
 
 ---
 

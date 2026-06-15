@@ -1,4 +1,4 @@
-# db-mcp Code Mode Testing: [admin-core]
+# db-mcp Code Mode Testing: [json-2]
 
 > [!IMPORTANT]
 > **Do not track progress in this file.** Track your test progress, coverage matrix, and findings in your internal task tracking system (artifact). However, you SHOULD edit this file to fix any factual errors, broken code, or incorrect assertions in the test prompts.
@@ -7,7 +7,7 @@
 
 ## WASM Mode
 
-> When testing against a **WASM backend** (`sqlite-wasm` / sql.js): Tools marked `[NATIVE ONLY]` in the checklist are unavailable and should be skipped. All unmarked tools are fully WASM-compatible.
+> When testing against a **WASM backend** (`sqlite-wasm` / sql.js): All tools are fully WASM-compatible.
 
 ## Setup & Pre-requisites
 
@@ -24,9 +24,7 @@
 
 ### Test Schema Reference
 
-> See [`code-map.md`](file:///C:/Users/chris/Desktop/db-mcp/test-server/code-map.md) for the complete test database schema (`test_*` tables).
-
-> **CSV testing**: Use `C:\Users\chris\Desktop\db-mcp\test-server\sample.csv` (columns: id, name, category, price, quantity, created_at). **Absolute paths only** — relative paths resolve from IDE CWD.
+> See `code-map.md` in the `test-server/` directory for the complete test database schema (`test_*` tables).
 
 ## Reporting Format
 
@@ -111,141 +109,108 @@ All tools should return errors as strongly-typed structured objects instead of t
 
 ---
 
-## Group Focus: admin-core
+## Group Focus: json (Part 2)
 
-> **Instructions**: Execute every numbered checklist item with the exact inputs shown. Compare responses against the expected results. Report any deviation.
+## Phase 5: Multi-Step Workflow
 
-### Code Mode Methods
+### 5.1 — JSON ETL pipeline
 
-- \`sqlite.admin.pragmaDatabaseList\`
-- \`sqlite.admin.pragmaCompileOptions\`
-- \`sqlite.admin.pragmaSettings\`
-- \`sqlite.admin.pragmaTableInfo\`
-- \`sqlite.admin.indexStats\`
-- \`sqlite.admin.integrityCheck\`
-- \`sqlite.admin.analyze\`
-- \`sqlite.admin.dbstat\`
-- \`sqlite.admin.backup\` \`[NATIVE ONLY]\`
-- \`sqlite.admin.verifyBackup\` \`[NATIVE ONLY]\`
-- \`sqlite.admin.restore\` \`[NATIVE ONLY]\`
-- \`sqlite.admin.dump\` \`[NATIVE ONLY]\`
-- \`sqlite.admin.vacuum\`
-- \`sqlite.admin.optimize\`
-- \`sqlite.admin.pragmaOptimize\`
-- \`sqlite.admin.reindex\`
-- \`sqlite.admin.wal\`
-- \`sqlite.admin.attachDatabase\`
-- \`sqlite.admin.detachDatabase\`
-- \`sqlite.admin.vacuumInto\` \`[NATIVE ONLY]\`
-- _(cross-group helpers used in test procedures)_
-- \`sqlite.core.describeTable\`
-- \`sqlite.core.dropTable\`
-
-## Phase 1: Pragma & Inspection — Happy Paths (batched)
-
-1. \`sqlite.admin.pragmaDatabaseList()\` → verify database path matches \`test-encrypted.db\`
-2. \`sqlite.admin.pragmaCompileOptions()\` → list of compile options
-3. \`sqlite.admin.pragmaCompileOptions({filter: "FTS"})\` → filtered to FTS options
-4. \`sqlite.admin.pragmaSettings({pragma: "journal_mode"})\` → \`{value: "wal"}\`
-5. \`sqlite.admin.pragmaTableInfo({table: "test_products"})\` → columns: id, name, description, price, category, created_at
-6. \`sqlite.admin.indexStats()\` → index statistics
-7. \`sqlite.admin.integrityCheck()\` → \`ok\`
-8. \`sqlite.admin.analyze()\` → success
-9. \`sqlite.admin.dbstat({summarize: true})\` → per-table storage
-
-## Phase 2: Backup/Restore (batched)
-
-> Use absolute path for backup: \`C:\\\\Users\\\\chris\\\\Desktop\\\\db-mcp\\\\test-server\\\\test-backup.db\`
-
-10. \`sqlite.admin.backup({targetPath: "C:\\\\Users\\\\chris\\\\Desktop\\\\db-mcp\\\\test-server\\\\test-backup.db"})\` → Native: success. WASM: \`{success: false}\`
-11. \`sqlite.admin.verifyBackup({backupPath: "C:\\\\Users\\\\chris\\\\Desktop\\\\db-mcp\\\\test-server\\\\test-backup.db"})\` → Native: integrity verified. WASM: \`{success: false}\`
-12. \`sqlite.admin.restore({sourcePath: "C:\\\\Users\\\\chris\\\\Desktop\\\\db-mcp\\\\test-server\\\\test-backup.db"})\` → Native: restore success. WASM: \`{success: false}\`
-13. \`sqlite.admin.dump({outputPath: "C:\\\\Users\\\\chris\\\\Desktop\\\\db-mcp\\\\test-server\\\\test-dump.sql"})\` → success with \`path\` and \`durationMs\`
-
-## Phase 3: Optimization (batched)
-
-14. \`sqlite.admin.vacuum()\` → success
-15. \`sqlite.admin.optimize()\` → optimization details
-16. \`sqlite.admin.pragmaOptimize()\` → distinct from \`optimize\` — runs \`PRAGMA optimize\`
-
-## Phase 4: REINDEX & WAL Management (batched)
-
-17. \`sqlite.admin.reindex()\` → reindex entire database, success with \`durationMs\`
-18. \`sqlite.admin.reindex({target: "test_products"})\` → reindex all indexes on specific table, success
-19. \`sqlite.admin.reindex({target: "idx_orders_status"})\` → reindex specific index, success
-20. \`sqlite.admin.wal({action: "status"})\` → \`{success: true, journalMode: "wal"}\` (test.db uses WAL mode)
-21. \`sqlite.admin.wal({action: "disable"})\` → \`{success: true}\` (Native succeeds if no other connections are holding locks). Then \`sqlite.admin.wal({action: "enable"})\` → \`{success: true}\`
-22. \`sqlite.admin.wal({action: "enable"})\` → \`{success: true}\` with "already enabled" message (already WAL)
-23. \`sqlite.admin.wal({action: "checkpoint"})\` → \`{success: false}\` with \`DB_QUERY_FAILED\` "database table is locked" (due to active Code Mode connection in both Native and WASM). Then \`sqlite.admin.wal({action: "checkpoint", checkpointMode: "FULL"})\` → success
-
-## Phase 5: Database Management (batched)
-
-> Use absolute paths where required
-
-24. \`sqlite.admin.attachDatabase({filepath: "C:\\\\Users\\\\chris\\\\Desktop\\\\db-mcp\\\\test-server\\\\test-backup.db", alias: "temp_attached"})\` → Depends on backup file existing from Phase 2. If not present, note dependency. Expect structured success with \`alias\` and \`filepath\`. (Note: In WASM mode, this succeeds by transparently creating an empty virtual file in the WASM virtual filesystem).
-25. \`sqlite.admin.pragmaDatabaseList()\` → verify \`temp_attached\` appears in attached databases list
-26. \`sqlite.admin.detachDatabase({alias: "temp_attached"})\` → success with \`message\`
-27. \`sqlite.admin.vacuumInto({outputPath: "C:\\\\Users\\\\chris\\\\Desktop\\\\db-mcp\\\\test-server\\\\test-vacuum-copy.db"})\` → Native: success with \`outputPath\` and \`sizeBytes\`. WASM: \`{success: false}\` with \`VALIDATION_ERROR\`
-
-## Phase 6: Admin Domain Errors (batched)
-
-🔴 28. \`sqlite.admin.pragmaTableInfo({table: "nonexistent_xyz"})\` → \`{success: false}\` with \`TABLE_NOT_FOUND\` error
-🔴 29. \`sqlite.admin.verifyBackup({backupPath: "nonexistent_file.db"})\` → \`{success: false}\`
-🔴 30. \`sqlite.admin.attachDatabase({filepath: "nonexistent_file.db", alias: "bad_db"})\` → \`{success: false}\`
-🔴 31. \`sqlite.admin.attachDatabase({filepath: "../../../etc/passwd", alias: "evil"})\` → \`{success: false}\` (path traversal rejection)
-🔴 32. \`sqlite.admin.detachDatabase({alias: "main"})\` → \`{success: false}\` (cannot detach main)
-🔴 33. \`sqlite.admin.detachDatabase({alias: "nonexistent_alias"})\` → \`{success: false}\`
-🔴 34. \`sqlite.admin.vacuumInto({outputPath: "../../../tmp/evil.db"})\` → \`{success: false}\` (path traversal rejection)
-🔴 35. \`sqlite.admin.dump({outputPath: "../../../tmp/evil.sql"})\` → \`{success: false}\` (path traversal rejection)
-🔴 36. \`sqlite.admin.reindex({target: "nonexistent_xyz"})\` → \`{success: false}\` (no such index or table)
-🔴 37. \`sqlite.admin.reindex({target: "../../etc/passwd"})\` → \`{success: false}\` (identifier validation)
-🔴 38. \`sqlite.admin.attachDatabase({filepath: "C:\\\\Windows\\\\System32\\\\calc.exe", alias: "evil"})\` → \`{success: false}\` (ALLOWED_IO_ROOTS boundary rejection)
-🔴 39. \`sqlite.admin.dump({outputPath: "C:\\\\Windows\\\\System32\\\\dump.sql"})\` → \`{success: false}\` (ALLOWED_IO_ROOTS boundary rejection)
-🔴 40. \`sqlite.admin.vacuumInto({outputPath: "C:\\\\Windows\\\\System32\\\\vacuum.db"})\` → \`{success: false}\` (ALLOWED_IO_ROOTS boundary rejection)
-
-## Phase 7: Gotcha Edge Cases (batched)
-
-41. \`sqlite.admin.pragmaSettings({pragma: "cache_size", value: "2000"})\` → set cache_size, then \`sqlite.admin.pragmaSettings({pragma: "cache_size"})\` → verify read-back returns the set value
-
-## Phase 8: Multi-Step Workflow
-
-### 8.1 — Database health check pipeline
-
-\`\`\`javascript
-const failures = [];
-const integrity = await sqlite.admin.integrityCheck();
-if (integrity.integrity !== "ok") failures.push("integrity check failed");
-
-const journal = await sqlite.admin.pragmaSettings({ pragma: "journal_mode" });
-if (journal.value !== "wal")
-  failures.push(\`expected WAL, got \${journal.value}\`);
-
-const storage = await sqlite.admin.dbstat({ summarize: true });
-
+```javascript
+// Create collection, populate, analyze, clean up
+await sqlite.json.createJsonCollection({ tableName: "temp_cm_json_etl" });
+// Insert 3 documents
+for (let i = 1; i <= 3; i++) {
+  await sqlite.core.writeQuery({
+    query: `INSERT INTO temp_cm_json_etl (data) VALUES ('{"index":${i},"label":"item_${i}","tags":["test"]}')`,
+  });
+}
+const schema = await sqlite.json.analyzeSchema({
+  table: "temp_cm_json_etl",
+  column: "data",
+});
+const scan = await sqlite.json.securityScan({
+  table: "temp_cm_json_etl",
+  column: "data",
+});
+await sqlite.core.dropTable({
+  tableName: "temp_cm_json_etl",
+});
 return {
-  failures,
-  success: failures.length === 0,
-  summary: {
-    integrity: "ok",
-    journalMode: journal.value
-  },
+  schemaFields: Object.keys(schema.schema.properties).length > 0,
+  riskLevel: scan.riskLevel,
 };
-\`\`\`
+```
 
-## Phase 9: Zod Validation Sweep
+### 5.2 — Cross-group JSON + stats
 
-🔴 42. \`sqlite.admin.backup({})\` → \`{success: false}\`
-🔴 43. \`sqlite.admin.restore({})\` → \`{success: false}\`
-🔴 44. \`sqlite.admin.verifyBackup({})\` → \`{success: false}\`
-🔴 45. \`sqlite.admin.pragmaTableInfo({})\` → \`{success: false}\`
-🔴 46. \`sqlite.admin.pragmaSettings({})\` → \`{success: false}\`
-🔴 47. \`sqlite.admin.dbstat({})\` → \`{success: false}\` or success (no required params)
-🔴 48. \`sqlite.admin.attachDatabase({})\` → \`{success: false}\` handler error
-🔴 49. \`sqlite.admin.detachDatabase({})\` → \`{success: false}\` handler error
-🔴 50. \`sqlite.admin.vacuumInto({})\` → \`{success: false}\` handler error
-🔴 51. \`sqlite.admin.dump({})\` → \`{success: false}\` handler error
-🔴 52. \`sqlite.admin.reindex({})\` → success (target is optional — reindexes entire database)
-🔴 53. \`sqlite.admin.wal({})\` → \`{success: false}\` handler error (action is required)
+```javascript
+const extract = await sqlite.json.extract({
+  table: "test_jsonb_docs",
+  column: "doc",
+  path: "$.views",
+});
+const stats = await sqlite.stats.statsBasic({
+  table: "test_products",
+  column: "price",
+});
+return { jsonExtract: extract, priceStats: stats };
+```
+
+### 5.3 — Security scan positive detection
+
+```javascript
+const failures = [];
+await sqlite.json.createJsonCollection({ tableName: "temp_cm_json_sec" });
+await sqlite.core.writeQuery({
+  query: `INSERT INTO temp_cm_json_sec (data) VALUES ('{"password": "secret123", "api_key": "sk-abc123", "query": "DROP TABLE users; --", "html": "<script>alert(1)</script>"}')`,
+});
+const scan = await sqlite.json.securityScan({
+  table: "temp_cm_json_sec",
+  column: "data",
+});
+await sqlite.core.dropTable({
+  tableName: "temp_cm_json_sec",
+});
+if (scan.riskLevel === "low")
+  failures.push("expected riskLevel > low for malicious data");
+return { failures, success: failures.length === 0, riskLevel: scan.riskLevel };
+```
+
+Expected: `riskLevel` > "low", findings include PII keys (`password`, `api_key`) and/or injection/XSS patterns.
+
+## Phase 6: Zod Validation Sweep
+
+🔴 40. `sqlite.json.valid({})` → `{success: false}`
+🔴 41. `sqlite.json.extract({})` → `{success: false}`
+🔴 42. `sqlite.json.set({})` → `{success: false}`
+🔴 43. `sqlite.json.remove({})` → `{success: false}`
+🔴 44. `sqlite.json.type({})` → `{success: false}`
+🔴 45. `sqlite.json.arrayLength({})` → `{success: false}`
+🔴 46. `sqlite.json.arrayAppend({})` → `{success: false}`
+🔴 47. `sqlite.json.keys({})` → `{success: false}`
+🔴 48. `sqlite.json.each({})` → `{success: false}`
+🔴 49. `sqlite.json.groupArray({})` → `{success: false}`
+🔴 50. `sqlite.json.groupObject({})` → `{success: false}`
+🔴 51. `sqlite.json.pretty({})` → `{success: false}`
+🔴 52. `sqlite.json.jsonbConvert({})` → `{success: false}`
+🔴 53. `sqlite.json.storageInfo({})` → `{success: false}`
+🔴 54. `sqlite.json.normalizeColumn({})` → `{success: false}`
+🔴 55. `sqlite.json.insert({})` → `{success: false}`
+🔴 56. `sqlite.json.update({})` → `{success: false}`
+🔴 57. `sqlite.json.select({})` → `{success: false}`
+🔴 58. `sqlite.json.query({})` → `{success: false}`
+🔴 59. `sqlite.json.validatePath({})` → `{success: false}`
+🔴 60. `sqlite.json.merge({})` → `{success: false}`
+🔴 61. `sqlite.json.analyzeSchema({})` → `{success: false}`
+🔴 62. `sqlite.json.createJsonCollection({})` → `{success: false}`
+🔴 63. `sqlite.json.securityScan({})` → `{success: false}`
+🔴 64. `sqlite.json.diff({})` → `{success: false}` handler error
+
+## Phase 7: Wrong-Type Numeric Coercion
+
+🔴 65. `sqlite.json.each({table: "test_jsonb_docs", column: "tags", limit: "abc"})` → handler error, NOT raw MCP `-32602`
+🔴 66. `sqlite.json.select({table: "test_jsonb_docs", column: "doc", limit: "abc"})` → handler error, NOT raw MCP
+🔴 67. `sqlite.json.query({table: "test_jsonb_docs", column: "doc", limit: "abc"})` → handler error, NOT raw MCP
 
 ---
 

@@ -1,4 +1,4 @@
-# db-mcp Code Mode Testing: [json]
+# db-mcp Code Mode Testing: [wasm-degradation]
 
 > [!IMPORTANT]
 > **Do not track progress in this file.** Track your test progress, coverage matrix, and findings in your internal task tracking system (artifact). However, you SHOULD edit this file to fix any factual errors, broken code, or incorrect assertions in the test prompts.
@@ -109,196 +109,188 @@ All tools should return errors as strongly-typed structured objects instead of t
 
 ---
 
-## Group Focus: json
+## Group Focus: wasm-degradation
 
 > **Instructions**: Execute every numbered checklist item with the exact inputs shown. Compare responses against the expected results. Report any deviation.
+>
+> **Note**: This is a **meta-test suite** — it validates WASM graceful degradation behavior across multiple tool groups, not a specific tool group. The coverage matrix requirement does not apply; instead, each phase targets a specific WASM degradation scenario.
 
 ### Code Mode Methods
 
-- `sqlite.json.extract`
-- `sqlite.json.keys`
-- `sqlite.json.type`
-- `sqlite.json.arrayLength`
-- `sqlite.json.valid`
-- `sqlite.json.validatePath`
-- `sqlite.json.pretty`
-- `sqlite.json.each`
-- `sqlite.json.analyzeSchema`
-- `sqlite.json.select`
-- `sqlite.json.query`
-- `sqlite.json.storageInfo`
-- `sqlite.json.groupArray`
-- `sqlite.json.groupObject`
-- `sqlite.json.jsonbConvert`
-- `sqlite.json.normalizeColumn`
-- `sqlite.json.securityScan`
-- `sqlite.json.diff`
-- `sqlite.json.createJsonCollection`
-- `sqlite.json.set`
-- `sqlite.json.update`
-- `sqlite.json.insert`
-- `sqlite.json.remove`
-- `sqlite.json.arrayAppend`
-- `sqlite.json.merge`
-- _(cross-group helpers used in test procedures)_
-- `sqlite.core.writeQuery`
-- `sqlite.stats.statsBasic`
+- `sqlite.transactions.help`
+- `sqlite.stats.help`
+- `sqlite.geo.help`
+- `sqlite.text.help`
+- `sqlite.admin.backup`
+- `sqlite.admin.restore`
+- `sqlite.admin.verifyBackup`
+- `sqlite.admin.dump`
+- `sqlite.admin.createCsvTable`
+- `sqlite.admin.analyzeCsvSchema`
+- `sqlite.admin.createRtreeTable`
+- `sqlite.core.readQuery`
+- `sqlite.admin.dbstat`
+- `sqlite.admin.pragmaCompileOptions`
+- `sqlite.core.count`
 
-## Phase 1: JSON Read Tools — Happy Paths (batched)
+## Phase 1: API Surface Verification (5 tests)
 
-> Bundle items 1-19 into 1-2 `sqlite_execute_code` calls.
+> Verify the Code Mode bridge correctly reflects the reduced WASM tool surface.
 
-1. `sqlite.json.extract({table: "test_jsonb_docs", column: "doc", path: "$.author", whereClause: "id = 1"})` → contains `"Alice"`
-2. `sqlite.json.extract({table: "test_jsonb_docs", column: "doc", path: "$.nested.level1.level2", whereClause: "id = 4"})` → `"deep value"`
-3. `sqlite.json.keys({table: "test_jsonb_docs", column: "doc", whereClause: "id = 1"})` → keys include `type`, `title`, `author`, `views`, `rating`
-4. `sqlite.json.type({table: "test_jsonb_docs", column: "tags", whereClause: "id = 1"})` → `"array"`
-5. `sqlite.json.type({table: "test_jsonb_docs", column: "doc", whereClause: "id = 1"})` → `"object"`
-6. `sqlite.json.arrayLength({table: "test_jsonb_docs", column: "tags", whereClause: "id = 1"})` → `3`
-7. `sqlite.json.valid({json: '{"type":"article","author":"Alice"}'})` → `{valid: true}`
-8. `sqlite.json.validatePath({path: "$.author"})` → valid
-9. `sqlite.json.pretty({json: '{"type":"article","author":"Alice","views":1250}'})` → formatted JSON
-10. `sqlite.json.each({table: "test_jsonb_docs", column: "tags", whereClause: "id = 1"})` → 3 rows: database, tutorial, beginner
-11. `sqlite.json.analyzeSchema({table: "test_jsonb_docs", column: "doc"})` → inferred schema
-12. `sqlite.json.select({table: "test_jsonb_docs", column: "doc", paths: ["$.author", "$.views"]})` → rows with author/views
-13. `sqlite.json.query({table: "test_jsonb_docs", column: "doc", filterPaths: {"$.type": "article"}})` → 4 rows
-14. `sqlite.json.storageInfo({table: "test_jsonb_docs", column: "doc"})` → storage analysis
-15. `sqlite.json.groupArray({table: "test_jsonb_docs", valueColumn: "json_extract(doc, '$.author')", allowExpressions: true})` → array of authors
-16. `sqlite.json.groupObject({table: "test_jsonb_docs", keyColumn: "json_extract(doc, '$.author')", valueColumn: "json_extract(doc, '$.views')", allowExpressions: true})` → author→views map
-17. `sqlite.json.jsonbConvert({table: "test_jsonb_docs", column: "doc", whereClause: "id = 1"})` → conversion result
-18. `sqlite.json.normalizeColumn({table: "test_jsonb_docs", column: "doc"})` → normalization report
-19. `sqlite.json.securityScan({table: "test_jsonb_docs", column: "doc"})` → security scan result with riskLevel
-20. `sqlite.json.diff({table: "test_jsonb_docs", column: "doc", path1: "$.type", path2: "$.author"})` → `diffs` array with per-row comparisons showing `path1Value`, `path2Value`, `identical: false`
-21. `sqlite.json.diff({table: "test_jsonb_docs", column: "doc", path1: "$.type", path2: "$.type"})` → all rows `identical: true`
-
-## Phase 2: JSON Write Tools — Happy Paths (temp table)
-
-22. `sqlite.json.createJsonCollection({tableName: "temp_cm_json"})` → creates collection table
-23. Insert a row into temp_cm_json with JSON data, then:
-24. `sqlite.json.set(...)` on temp_cm_json → set a JSON value
-25. `sqlite.json.update(...)` on temp_cm_json → update existing key
-26. `sqlite.json.insert(...)` on temp_cm_json → insert new row with JSON data (Note: db-mcp's json.insert creates a new row via SQL INSERT, it does not wrap json_insert())
-27. `sqlite.json.remove(...)` on temp_cm_json → remove a key
-28. `sqlite.json.arrayAppend(...)` on temp_cm_json → append to array
-29. `sqlite.json.merge({table: "test_jsonb_docs", column: "doc", mergeData: {"featured": true}, whereClause: "id = 999"})` → `{rowsAffected: 0}` (non-destructive)
-30. Cleanup: drop temp_cm_json
-
-## Phase 3: JSON Domain Errors (batched)
-
-🔴 31. `sqlite.json.extract({table: "nonexistent_xyz", column: "doc", path: "$.x"})` → `{success: false}`
-🔴 32. `sqlite.json.extract({table: "test_jsonb_docs", column: "nonexistent_col", path: "$.x"})` → report behavior
-🔴 33. `sqlite.json.validatePath({path: "invalid path !@#"})` → report behavior
-🔴 34. `sqlite.json.securityScan({table: "nonexistent_xyz", column: "doc"})` → `{success: false}`
-🔴 35. `sqlite.json.diff({table: "nonexistent_xyz", column: "doc", path1: "$.x", path2: "$.y"})` → `{success: false}`
-
-## Phase 4: Gotcha Edge Cases (batched)
-
-36. `sqlite.json.each({table: "test_jsonb_docs", column: "tags", whereClause: "id = 1", limit: 2})` → only 2 rows returned (not all array items) — `limit` param prevents row multiplication bloat (gotcha #6)
-37. `sqlite.json.groupObject({table: "test_jsonb_docs", keyColumn: "id", valueColumn: "json_extract(doc, '$.author')", allowExpressions: true})` → 6 key-value pairs with unique keys — verify behavior when keys are guaranteed unique (gotcha #7)
-38. `sqlite.json.normalizeColumn({table: "test_jsonb_docs", column: "doc", outputFormat: "text"})` → verify explicit text output differs from default `preserve` mode (gotcha #9)
-39. `sqlite.json.groupArray({table: "test_jsonb_docs", valueColumn: "COUNT(*)", allowExpressions: true})` → report behavior — `allowExpressions` is designed for column extraction (e.g., `json_extract`), NOT aggregate functions (gotcha #8)
-
-## Phase 5: Multi-Step Workflow
-
-### 5.1 — JSON ETL pipeline
+### 1.1 — Total method count
 
 ```javascript
-// Create collection, populate, analyze, clean up
-await sqlite.json.createJsonCollection({ tableName: "temp_cm_json_etl" });
-// Insert 3 documents
-for (let i = 1; i <= 3; i++) {
-  await sqlite.core.writeQuery({
-    query: `INSERT INTO temp_cm_json_etl (data) VALUES ('{"index":${i},"label":"item_${i}","tags":["test"]}')`,
-  });
-}
-const schema = await sqlite.json.analyzeSchema({
-  table: "temp_cm_json_etl",
-  column: "data",
-});
-const scan = await sqlite.json.securityScan({
-  table: "temp_cm_json_etl",
-  column: "data",
-});
-await sqlite.core.dropTable({
-  tableName: "temp_cm_json_etl",
-});
+const help = await sqlite.help();
+return { groups: help.groups, totalMethods: help.totalMethods };
+```
+
+Expected: `totalMethods` should be significantly less than the Native count. The exact WASM count depends on adapter registration but should be approximately 190.
+
+### 1.2 — Transactions group is completely omitted
+
+```javascript
+const txExists = sqlite.transactions !== undefined;
 return {
-  schemaFields: Object.keys(schema.schema.properties).length > 0,
-  riskLevel: scan.riskLevel,
+  transactionsExists: txExists,
 };
 ```
 
-### 5.2 — Cross-group JSON + stats
+Expected: `transactionsExists: false`. The entire `transactions` group should be omitted from the `sqlite` object in Code Mode under WASM.
+
+### 1.3 — Window functions absent from stats
 
 ```javascript
-const extract = await sqlite.json.extract({
-  table: "test_jsonb_docs",
-  column: "doc",
-  path: "$.views",
-});
-const stats = await sqlite.stats.statsBasic({
-  table: "test_products",
-  column: "price",
-});
-return { jsonExtract: extract, priceStats: stats };
+const statsHelp = await sqlite.stats.help();
+const windowMethods = statsHelp.methods.filter((m) => m.startsWith("window"));
+return { totalStatsMethods: statsHelp.methods.length, windowMethods };
 ```
 
-### 5.3 — Security scan positive detection
+Expected: `windowMethods` is empty (`[]`). The 6 window tools should not appear.
+
+### 1.4 — SpatiaLite absent from geo
+
+```javascript
+const geoHelp = await sqlite.geo.help();
+const spatialMethods = geoHelp.methods.filter((m) =>
+  m.startsWith("spatialite"),
+);
+return {
+  totalGeoMethods: geoHelp.methods.length,
+  spatialMethods,
+  haversineMethods: geoHelp.methods,
+};
+```
+
+Expected: `spatialMethods` is empty. Only 6 Haversine methods remain: `bbox`, `boundingBox`, `cluster`, `distance`, `near`, `nearby`.
+
+### 1.5 — FTS5 absent from text
+
+```javascript
+const textHelp = await sqlite.text.help();
+const ftsMethods = textHelp.methods.filter((m) => m.startsWith("fts"));
+return { totalTextMethods: textHelp.methods.length, ftsMethods };
+```
+
+Expected: `ftsMethods` is empty. The 5 FTS5 tools should not appear.
+
+## Phase 2: Backup/Restore/Verify/Dump — Graceful Errors (batched)
+
+> These 4 tools are registered in WASM but return structured errors because file system access is unavailable.
 
 ```javascript
 const failures = [];
-await sqlite.json.createJsonCollection({ tableName: "temp_cm_json_sec" });
-await sqlite.core.writeQuery({
-  query: `INSERT INTO temp_cm_json_sec (data) VALUES ('{"password": "secret123", "api_key": "sk-abc123", "query": "DROP TABLE users; --", "html": "<script>alert(1)</script>"}')`,
+
+// 2.1 — Backup
+const backup = await sqlite.admin.backup({
+  targetPath:
+    "C:\\Users\\chris\\Desktop\\db-mcp\\test-server\\test-wasm-backup.db",
 });
-const scan = await sqlite.json.securityScan({
-  table: "temp_cm_json_sec",
-  column: "data",
+if (backup.success !== false)
+  failures.push("backup: expected {success: false}");
+if (!backup.error || !backup.error.toLowerCase().includes("wasm")) {
+  failures.push(
+    "backup: error message should mention WASM — got: " + backup.error,
+  );
+}
+
+// 2.2 — Restore
+const restore = await sqlite.admin.restore({
+  sourcePath: "C:\\Users\\chris\\Desktop\\db-mcp\\test-server\\test.db",
 });
-await sqlite.core.dropTable({
-  tableName: "temp_cm_json_sec",
+if (restore.success !== false)
+  failures.push("restore: expected {success: false}");
+if (!restore.error || !restore.error.toLowerCase().includes("wasm")) {
+  failures.push(
+    "restore: error message should mention WASM — got: " + restore.error,
+  );
+}
+
+// 2.3 — Verify Backup
+const verify = await sqlite.admin.verifyBackup({
+  backupPath: "C:\\Users\\chris\\Desktop\\db-mcp\\test-server\\test.db",
 });
-if (scan.riskLevel === "low")
-  failures.push("expected riskLevel > low for malicious data");
-return { failures, success: failures.length === 0, riskLevel: scan.riskLevel };
+if (verify.success !== false)
+  failures.push("verifyBackup: expected {success: false}");
+if (!verify.error || !verify.error.toLowerCase().includes("wasm")) {
+  failures.push(
+    "verifyBackup: error message should mention WASM — got: " + verify.error,
+  );
+}
+
+// 2.4 — Dump
+const dump = await sqlite.admin.dump({
+  outputPath:
+    "C:\\Users\\chris\\Desktop\\db-mcp\\test-server\\test-wasm-dump.sql",
+});
+if (dump.success !== false) failures.push("dump: expected {success: false}");
+if (!dump.error || !dump.error.toLowerCase().includes("wasm")) {
+  failures.push("dump: error message should mention WASM — got: " + dump.error);
+}
+
+return { failures, success: failures.length === 0 };
 ```
 
-Expected: `riskLevel` > "low", findings include PII keys (`password`, `api_key`) and/or injection/XSS patterns.
+## Phase 3: CSV Tools — Graceful Errors (batched)
 
-## Phase 6: Zod Validation Sweep
+> CSV virtual tables require the `csv` extension which is not available in WASM.
 
-🔴 40. `sqlite.json.valid({})` → `{success: false}`
-🔴 41. `sqlite.json.extract({})` → `{success: false}`
-🔴 42. `sqlite.json.set({})` → `{success: false}`
-🔴 43. `sqlite.json.remove({})` → `{success: false}`
-🔴 44. `sqlite.json.type({})` → `{success: false}`
-🔴 45. `sqlite.json.arrayLength({})` → `{success: false}`
-🔴 46. `sqlite.json.arrayAppend({})` → `{success: false}`
-🔴 47. `sqlite.json.keys({})` → `{success: false}`
-🔴 48. `sqlite.json.each({})` → `{success: false}`
-🔴 49. `sqlite.json.groupArray({})` → `{success: false}`
-🔴 50. `sqlite.json.groupObject({})` → `{success: false}`
-🔴 51. `sqlite.json.pretty({})` → `{success: false}`
-🔴 52. `sqlite.json.jsonbConvert({})` → `{success: false}`
-🔴 53. `sqlite.json.storageInfo({})` → `{success: false}`
-🔴 54. `sqlite.json.normalizeColumn({})` → `{success: false}`
-🔴 55. `sqlite.json.insert({})` → `{success: false}`
-🔴 56. `sqlite.json.update({})` → `{success: false}`
-🔴 57. `sqlite.json.select({})` → `{success: false}`
-🔴 58. `sqlite.json.query({})` → `{success: false}`
-🔴 59. `sqlite.json.validatePath({})` → `{success: false}`
-🔴 60. `sqlite.json.merge({})` → `{success: false}`
-🔴 61. `sqlite.json.analyzeSchema({})` → `{success: false}`
-🔴 62. `sqlite.json.createJsonCollection({})` → `{success: false}`
-🔴 63. `sqlite.json.securityScan({})` → `{success: false}`
-🔴 64. `sqlite.json.diff({})` → `{success: false}` handler error
+```javascript
+const failures = [];
 
-## Phase 7: Wrong-Type Numeric Coercion
+// 3.1 — Create CSV Table
+const csvCreate = await sqlite.admin.createCsvTable({
+  tableName: "temp_wasm_csv",
+  filePath: "C:\\Users\\chris\\Desktop\\db-mcp\\test-server\\sample.csv",
+});
+if (csvCreate.success !== false)
+  failures.push("createCsvTable: expected {success: false}");
 
-🔴 65. `sqlite.json.each({table: "test_jsonb_docs", column: "tags", limit: "abc"})` → handler error, NOT raw MCP `-32602`
-🔴 66. `sqlite.json.select({table: "test_jsonb_docs", column: "doc", limit: "abc"})` → handler error, NOT raw MCP
-🔴 67. `sqlite.json.query({table: "test_jsonb_docs", column: "doc", limit: "abc"})` → handler error, NOT raw MCP
+// 3.2 — Analyze CSV Schema
+const csvAnalyze = await sqlite.admin.analyzeCsvSchema({
+  filePath: "C:\\Users\\chris\\Desktop\\db-mcp\\test-server\\sample.csv",
+});
+if (csvAnalyze.success !== false)
+  failures.push("analyzeCsvSchema: expected {success: false}");
 
----
+return { failures, success: failures.length === 0 };
+```
+
+## Phase 4: R-Tree — Graceful Error
+
+> R-Tree spatial indexing requires a module not available in WASM's sql.js.
+
+```javascript
+const failures = [];
+
+const rtree = await sqlite.admin.createRtreeTable({
+  tableName: "temp_wasm_rtree",
+  dimensions: 2,
+});
+if (rtree.success !== false)
+  failures.push("createRtreeTable: expected {success: false}");
+
+return { failures, success: failures.length === 0 };
+```
 
 ## Post-Test Procedures
 

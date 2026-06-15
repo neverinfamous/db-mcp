@@ -1,4 +1,4 @@
-# db-mcp Code Mode Testing: [sandbox]
+# db-mcp Code Mode Testing: [admin-extensions-1]
 
 > [!IMPORTANT]
 > **Do not track progress in this file.** Track your test progress, coverage matrix, and findings in your internal task tracking system (artifact). However, you SHOULD edit this file to fix any factual errors, broken code, or incorrect assertions in the test prompts.
@@ -7,7 +7,7 @@
 
 ## WASM Mode
 
-> When testing against a **WASM backend** (`sqlite-wasm` / sql.js): All tools are fully WASM-compatible.
+> When testing against a **WASM backend** (`sqlite-wasm` / sql.js): Tools marked `[NATIVE ONLY]` in the checklist are unavailable and should be skipped. All unmarked tools are fully WASM-compatible.
 
 ## Setup & Pre-requisites
 
@@ -24,7 +24,9 @@
 
 ### Test Schema Reference
 
-> See `code-map.md` in the `test-server/` directory for the complete test database schema (`test_*` tables).
+> See [`code-map.md`](file:///C:/Users/chris/Desktop/db-mcp/test-server/code-map.md) for the complete test database schema (`test_*` tables).
+
+> **CSV testing**: Use `C:\Users\chris\Desktop\db-mcp\test-server\sample.csv` (columns: id, name, category, price, quantity, created_at). **Absolute paths only** — relative paths resolve from IDE CWD.
 
 ## Reporting Format
 
@@ -109,387 +111,55 @@ All tools should return errors as strongly-typed structured objects instead of t
 
 ---
 
-## Group Focus: sandbox
+## Group Focus: admin-extensions (Part 1)
 
 > **Instructions**: Execute every numbered checklist item with the exact inputs shown. Compare responses against the expected results. Report any deviation.
->
-> **Note**: This is a **meta-test suite** — it validates the Code Mode sandbox infrastructure itself, not a specific tool group. The coverage matrix requirement does not apply; instead, each phase targets a specific sandbox capability.
 
 ### Code Mode Methods
 
-- `sqlite.core.help`
-- `sqlite.core.query`
-- `sqlite.core.readQuery`
-- `sqlite.nonexistent.help`
-- `sqlite.core.writeQuery`
-- `sqlite.stats.statsBasic`
-- `sqlite.core.createTable`
-- `sqlite.core.dropTable`
-
-## Phase 1: Sandbox Basics (9 tests)
-
-> These tests validate the Code Mode sandbox itself — run them first.
-
-### 1.1 — Simple return value
-
-```javascript
-return 42;
-```
-
-Expected: `{success: true, result: 42}`
-
-### 1.2 — Object return
-
-```javascript
-return { name: "test", values: [1, 2, 3] };
-```
-
-### 1.3 — Async/await support
-
-```javascript
-const result = await Promise.resolve("async works");
-return result;
-```
-
-### 1.4 — Runtime error handling
-
-```javascript
-const x = undefinedVariable;
-return x;
-```
-
-Expected: `{success: false, error: "...not defined..."}` — structured, not crash.
-
-### 1.5 — Empty code
-
-Call `sqlite_execute_code` with `code: ""`.
-Expected: `{success: false}` with validation error, not raw MCP error.
-
-### 1.6 — Empty params
-
-Call `sqlite_execute_code` with `{}` (no `code` param).
-Expected: structured handler error, NOT raw MCP `-32602`.
-
-### 1.7 — Return null
-
-```javascript
-return null;
-```
-
-Expected: `{success: true, result: null}` — sandbox must handle null return values.
-
-### 1.8 — Return undefined
-
-```javascript
-return undefined;
-```
-
-Expected: `{success: true}` — sandbox must handle undefined without crashing. `result` may be absent or null.
-
-### 1.9 — Return large nested object
-
-```javascript
-const nested = {};
-let current = nested;
-for (let i = 0; i < 10; i++) {
-  current.level = i;
-  current.child = {};
-  current = current.child;
-}
-current.leaf = "deep value";
-return nested;
-```
-
-Expected: `{success: true}` — sandbox must serialize deeply nested objects.
-
-## Phase 2: API Discoverability (8 tests)
-
-### 2.1 — Top-level help
-
-```javascript
-return await sqlite.help();
-```
-
-Expected: `{groups: [...], totalMethods: <number>, usage: "..."}` with 10 groups listed (including transactions). **WASM**: Fewer groups — `transactions` is absent; `totalMethods` ≈ 187.
-
-### 2.2 — Group help (core)
-
-```javascript
-return await sqlite.core.help();
-```
-
-Expected: `{group: "core", methods: [...]}` with methods including `readQuery`, `writeQuery`, `listTables`, `describeTable`, `upsert`, `batchInsert`, `count`, `exists`, `truncate`.
-
-### 2.3 — All groups exist
-
-```javascript
-const groups = [
-  "core",
-  "json",
-  "text",
-  "stats",
-  "vector",
-  "admin",
-  "transactions",
-  "geo",
-  "introspection",
-  "migration",
-];
-const results = {};
-for (const g of groups) {
-  try {
-    const h = await sqlite[g].help();
-    results[g] = h.methods.length;
-  } catch (e) {
-    results[g] = "error: " + e.message;
-  }
-}
-return results;
-```
-
-Expected: All 10 groups return >0 methods. **WASM**: `transactions` returns an error (`Cannot read properties of undefined (reading 'help')`) — adjust assertion to allow this.
-
-### 2.4 — Method aliases resolve
-
-```javascript
-const r1 = await sqlite.core.query("SELECT 1 AS num");
-const r2 = await sqlite.core.readQuery("SELECT 1 AS num");
-return { aliasResult: r1, canonicalResult: r2 };
-```
-
-Expected: Both return identical results.
-
-### 2.5 — Top-level convenience aliases
-
-```javascript
-const tables = await sqlite.listTables();
-return { success: true, tableCount: tables.tables?.length };
-```
-
-### 2.6 — Positional args
-
-```javascript
-return await sqlite.core.readQuery("SELECT name FROM test_products LIMIT 2");
-```
-
-Expected: Works with string positional arg (not just object).
-
-### 2.7 — Built-in tools not in sandbox
-
-```javascript
-return {
-  serverInfo: typeof sqlite.serverInfo,
-  serverHealth: typeof sqlite.serverHealth,
-  listAdapters: typeof sqlite.listAdapters,
-  server_info: typeof sqlite.server_info,
-  server_health: typeof sqlite.server_health,
-  list_adapters: typeof sqlite.list_adapters,
-};
-```
-
-Expected: All values are `"undefined"`. The 3 built-in tools (`server_info`, `server_health`, `list_adapters`) are always-on MCP tools available outside Code Mode but must NOT be accessible in the `sqlite.*` sandbox namespace — they are server-level tools not scoped to a specific database adapter.
-
-### 2.8 — reportProgress utility
-
-```javascript
-const type = typeof sqlite.reportProgress;
-if (type !== "function")
-  return {
-    success: false,
-    error: "reportProgress not a function, got: " + type,
-  };
-sqlite.reportProgress(1, 3, "Testing progress reporting");
-sqlite.reportProgress(2, 3, "Still working");
-sqlite.reportProgress(3, 3, "Done");
-return { success: true, type };
-```
-
-Expected: `{success: true, type: "function"}`. The `sqlite.reportProgress(current, total, message)` utility must be accessible and callable without errors. Progress notifications are sent to the client but do not affect the return value.
-
-### 2.9 — Metrics Resource (External to Sandbox)
-
-Outside of `sqlite_execute_code`, use your built-in resource reading tool (e.g. `read_resource`) to read `sqlite://metrics`.
-Expected: Returns a JSON string containing `metrics` (with `callCounts`, `latencyMetrics`, etc.). This validates the observability system is active.
-
-## Phase 3: Security & Error Handling (7 tests)
-
-### 3.1 — Blocked pattern (require)
-
-```javascript
-const fs = require("fs");
-return fs.readFileSync("/etc/passwd");
-```
-
-Expected: `{success: false, code: "CODEMODE_VALIDATION_FAILED"}`
-
-### 3.2 — Blocked pattern (process)
-
-```javascript
-return process.env;
-```
-
-Expected: `{success: false}` — blocked pattern or runtime error.
-
-### 3.3 — Blocked pattern (eval)
-
-```javascript
-return eval("1+1");
-```
-
-Expected: `{success: false, code: "CODEMODE_VALIDATION_FAILED"}`
-
-### 3.4 — Timeout enforcement
-
-```javascript
-while (true) {}
-```
-
-Call with `timeout: 2000`. Expected: `{success: false}` with timeout error within ~2s.
-
-### 3.5 — Timeout enforcement (tight tolerance)
-
-```javascript
-const start = Date.now();
-while (Date.now() - start < 1000) {} // busy-wait 1s
-return "completed";
-```
-
-Call with `timeout: 500`. Expected: `{success: false}` with timeout error — the 500ms timeout must fire before the 1s loop completes.
-
-### 3.6 — Invalid tool call via API
-
-```javascript
-return await sqlite.core.readQuery({ query: "SELECT * FROM nonexistent_xyz" });
-```
-
-Expected: Returns a result object containing the handler error (e.g. `{success: true, result: {success: false, error: "..."}}`) — sandbox must not crash.
-
-### 3.7 — Undefined API group
-
-```javascript
-return await sqlite.nonexistent.help();
-```
-
-Expected: runtime error, not crash.
-
-## Phase 4: Readonly Mode (5 tests)
-
-All tests use `readonly: true` on the `sqlite_execute_code` call.
-
-### 4.1 — Read operations work
-
-```javascript
-// readonly: true
-return await sqlite.core.readQuery("SELECT COUNT(*) AS cnt FROM test_products");
-```
-
-Expected: `{success: true, rows: [{cnt: 16}]}`
-
-### 4.2 — Write operations blocked
-
-```javascript
-// readonly: true
-return await sqlite.core.writeQuery(
-  "INSERT INTO test_products (name) VALUES ('blocked')",
-);
-```
-
-Expected: `{success: false, code: "CODEMODE_READONLY_VIOLATION"}`
-
-### 4.3 — Read methods still discoverable
-
-```javascript
-// readonly: true
-const help = await sqlite.core.help();
-return {
-  hasWriteQuery: help.methods.includes("writeQuery"),
-  methods: help.methods,
-};
-```
-
-Expected: `writeQuery` still appears in help (for discoverability) but is guarded.
-
-### 4.4 — Create table blocked
-
-```javascript
-// readonly: true
-return await sqlite.core.writeQuery(
-  "CREATE TABLE temp_readonly_test (id INTEGER)",
-);
-```
-
-Expected: `{success: false, code: "CODEMODE_READONLY_VIOLATION"}`
-
-### 4.5 — Stats read-only works
-
-```javascript
-// readonly: true
-return await sqlite.stats.statsBasic({
-  table: "test_products",
-  column: "price",
-});
-```
-
-Expected: succeeds — stats tools are read-only.
-
-## Phase 5: State Isolation (2 tests)
-
-### 5.1 — Variables don't persist between calls
-
-Run two separate `sqlite_execute_code` calls:
-
-**Call 1:**
-
-```javascript
-var persistTest = "should not persist";
-return persistTest;
-```
-
-**Call 2:**
-
-```javascript
-try {
-  return { persisted: typeof persistTest !== "undefined", value: persistTest };
-} catch (e) {
-  return { persisted: false, error: e.message };
-}
-```
-
-Expected: Call 2 returns `{persisted: false}` — variables from Call 1 must not leak.
-
-### 5.2 — Database state persists between calls
-
-Run two separate `sqlite_execute_code` calls:
-
-**Call 1:**
-
-```javascript
-await sqlite.core.createTable({
-  table: "temp_cm_iso_test",
-  columns: [
-    { name: "id", type: "INTEGER", primaryKey: true },
-    { name: "val", type: "TEXT" },
-  ],
-});
-await sqlite.core.writeQuery(
-  "INSERT INTO temp_cm_iso_test VALUES (1, 'persisted')",
-);
-return "created";
-```
-
-**Call 2:**
-
-```javascript
-const result = await sqlite.core.readQuery("SELECT * FROM temp_cm_iso_test");
-await sqlite.core.dropTable({ table: "temp_cm_iso_test", ifExists: true });
-return result;
-```
-
-Expected: Call 2 reads the row inserted in Call 1 — database state persists across sandbox invocations (sandbox is stateless, database is not).
-
----
-
-> **Note**: No Wrong-Type Numeric Coercion phase is included for this meta-test suite — it validates the sandbox infrastructure, not a specific tool group with optional numeric parameters.
+- \`sqlite.admin.createView\`
+- \`sqlite.admin.listViews\`
+- \`sqlite.admin.dropView\`
+- \`sqlite.admin.listVirtualTables\`
+- \`sqlite.admin.virtualTableInfo\`
+- \`sqlite.admin.generateSeries\`
+- \`sqlite.admin.createRtreeTable\` \`[NATIVE ONLY]\`
+- \`sqlite.admin.createSeriesTable\`
+- \`sqlite.admin.analyzeCsvSchema\` \`[NATIVE ONLY]\`
+- \`sqlite.admin.createCsvTable\` \`[NATIVE ONLY]\`
+- \`sqlite.admin.dropVirtualTable\`
+- _(cross-group helpers used in test procedures)_
+- \`sqlite.core.describeTable\`
+- \`sqlite.core.dropTable\`
+
+## Phase 1: View Management (batched)
+
+1. \`sqlite.admin.createView({viewName: "temp_view_orders", selectQuery: "SELECT product_id, COUNT(*) as order_count, SUM(total_price) as revenue FROM test_orders GROUP BY product_id"})\` → success
+2. \`sqlite.admin.listViews()\` → \`temp_view_orders\` present
+3. \`sqlite.admin.dropView({viewName: "temp_view_orders"})\` → success
+
+## Phase 2: Virtual Tables (batched)
+
+4. \`sqlite.admin.listVirtualTables()\` → \`test_articles_fts\` present
+5. \`sqlite.admin.virtualTableInfo({tableName: "test_articles_fts"})\` → module and column info
+6. \`sqlite.admin.generateSeries({start: 1, stop: 5, step: 1})\` → 5 values
+7. \`sqlite.admin.createRtreeTable({tableName: "temp_cm_rtree", dimensions: 2})\` → Native: R-Tree created. WASM: \`{success: false}\` with \`EXTENSION_MISSING\`
+8. \`sqlite.admin.createSeriesTable({tableName: "temp_cm_series", start: 1, stop: 10})\` → regular table with 10 rows
+9. \`sqlite.admin.dropVirtualTable({tableName: "temp_cm_rtree"})\` → success (virtual table dropped)
+   Cleanup: drop \`temp_cm_series\` using \`sqlite.core.dropTable\` (regular table, not virtual)
+
+## Phase 3: CSV (batched)
+
+> Use absolute path: \`C:\\\\Users\\\\chris\\\\Desktop\\\\db-mcp\\\\test-server\\\\sample.csv\`
+
+10. \`sqlite.admin.analyzeCsvSchema({filePath: "C:\\\\Users\\\\chris\\\\Desktop\\\\db-mcp\\\\test-server\\\\sample.csv"})\` → Native: inferred column types. WASM: \`{success: false}\` with \`EXTENSION_MISSING\`
+11. \`sqlite.admin.createCsvTable({tableName: "temp_cm_csv", filePath: "C:\\\\Users\\\\chris\\\\Desktop\\\\db-mcp\\\\test-server\\\\sample.csv"})\` → Native: virtual table. WASM: \`{success: false}\` with \`EXTENSION_MISSING\`
+12. Cleanup: drop \`temp_cm_csv\` (virtual)
+
+## Phase 4: Admin Domain Errors (batched)
+
+🔴 13. \`sqlite.admin.virtualTableInfo({tableName: "nonexistent_xyz"})\` → \`{success: false}\`
+🔴 14. \`sqlite.admin.dropView({viewName: "nonexistent_xyz", ifExists: false})\` → \`{success: false}\`
 
 ---
 

@@ -124,7 +124,7 @@ All tools should return errors as strongly-typed structured objects instead of t
 - `sqlite_fts_rebuild [NATIVE ONLY]`
 - `sqlite_fts_match_info [NATIVE ONLY]`
 - `sqlite_fts_headline [NATIVE ONLY]`
-- `sqlite_hybrid_search [NATIVE ONLY]`
+- `sqlite_hybrid_search`
 
 ## Phase 1: Core Check (batched)
 
@@ -175,7 +175,7 @@ All tools should return errors as strongly-typed structured objects instead of t
 🔴 34. `sqlite_fts_rebuild({})` `[NATIVE ONLY]` → handler error
 🔴 35. `sqlite_fts_match_info({})` `[NATIVE ONLY]` → handler error
 🔴 36. `sqlite_fts_headline({})` `[NATIVE ONLY]` → handler error
-🔴 37. `sqlite_hybrid_search({})` `[NATIVE ONLY]` → handler error
+🔴 37. `sqlite_hybrid_search({})` → handler error
 
 ## Phase 3: Wrong-Type Numeric Coercion
 

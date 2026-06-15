@@ -113,7 +113,7 @@ All tools should return errors as strongly-typed structured objects instead of t
 
 > **Instructions**: Execute every numbered checklist item with the exact inputs shown. Compare responses against the expected results. Report any deviation.
 
-### Group Tools (17) + Code Mode
+### Group Tools (8) + Code Mode
 
 - `sqlite_stats_basic`
 - `sqlite_stats_count`
@@ -122,15 +122,6 @@ All tools should return errors as strongly-typed structured objects instead of t
 - `sqlite_stats_percentile`
 - `sqlite_stats_correlation`
 - `sqlite_stats_top_n`
-- `sqlite_stats_distinct`
-- `sqlite_stats_summary`
-- `sqlite_stats_frequency`
-- `sqlite_stats_outliers`
-- `sqlite_stats_regression`
-- `sqlite_stats_hypothesis`
-- `sqlite_stats_detect_anomalies`
-- `sqlite_stats_detect_bloat`
-- `sqlite_stats_detect_schema_risks`
 - `sqlite_stats_sample`
 - _(Code Mode executor)_
 - `sqlite_execute_code`
@@ -145,59 +136,41 @@ All tools should return errors as strongly-typed structured objects instead of t
 6. `sqlite_stats_percentile({table: "test_measurements", column: "temperature", percentiles: [25, 50, 75, 90]})` → 4 percentile values
 7. `sqlite_stats_correlation({table: "test_measurements", column1: "temperature", column2: "humidity"})` → correlation value between -1 and 1
 8. `sqlite_stats_top_n({table: "test_products", column: "price", n: 3, orderDirection: "desc"})` → top 3 most expensive products
-9. `sqlite_stats_distinct({table: "test_locations", column: "city"})` → distinct city count (6)
-10. `sqlite_stats_summary({table: "test_measurements", columns: ["temperature", "humidity", "pressure"]})` → summaries array with 3 entries
-11. `sqlite_stats_frequency({table: "test_events", column: "event_type"})` → distribution
-12. `sqlite_stats_outliers({table: "test_measurements", column: "temperature"})` → outlier detection result
-13. `sqlite_stats_regression({table: "test_measurements", xColumn: "temperature", yColumn: "humidity", degree: 1})` → regression coefficients
-14. `sqlite_stats_hypothesis({table: "test_measurements", column: "temperature", testType: "ttest_one", expectedMean: 25})` → verify `statistic` and `pValue` present
-15. `sqlite_stats_detect_anomalies({table: "test_measurements", column: "temperature"})` → verify `anomalies` array and `summary`
-16. `sqlite_stats_detect_bloat({})` → verify `tables` array and `summary`
-17. `sqlite_stats_detect_schema_risks({})` → verify `tables` array and `summary`
-18. `sqlite_stats_sample({table: "test_measurements", sampleSize: 10})` → verify `sampleSize`, `totalRows: 200`, `rows` array with ≤ 10 items
-19. `sqlite_stats_sample({table: "test_products", sampleSize: 5, selectColumns: ["name", "price"]})` → verify column filtering
+9. `sqlite_stats_sample({table: "test_measurements", sampleSize: 10})` → verify `sampleSize`, `totalRows: 200`, `rows` array with ≤ 10 items
+10. `sqlite_stats_sample({table: "test_products", sampleSize: 5, selectColumns: ["name", "price"]})` → verify column filtering
 
 **Code mode testing:**
 
-20. `sqlite_execute_code({code: "const result = await sqlite.stats.statsBasic({table: 'test_measurements', column: 'temperature'}); return result;"})` → verify `count: 200`, `min`, `max`, `avg` present
-21. `sqlite_execute_code({code: "const result = await sqlite.stats.statsPercentile({table: 'test_measurements', column: 'temperature', percentiles: [50]}); return result;"})` → median value
+11. `sqlite_execute_code({code: "const result = await sqlite.stats.statsBasic({table: 'test_measurements', column: 'temperature'}); return result;"})` → verify `count: 200`, `min`, `max`, `avg` present
+12. `sqlite_execute_code({code: "const result = await sqlite.stats.statsPercentile({table: 'test_measurements', column: 'temperature', percentiles: [50]}); return result;"})` → median value
 
 **Error path testing:**
 
-🔴 22. `sqlite_stats_basic({table: "nonexistent_table_xyz", column: "x"})` → structured error
-🔴 23. `sqlite_stats_correlation({table: "test_products", column1: "name", column2: "description"})` → error about non-numeric columns
-🔴 24. `sqlite_stats_sample({table: "nonexistent_xyz", sampleSize: 5})` → structured error
+🔴 13. `sqlite_stats_basic({table: "nonexistent_table_xyz", column: "x"})` → structured error
+🔴 14. `sqlite_stats_correlation({table: "test_products", column1: "name", column2: "description"})` → error about non-numeric columns
+🔴 15. `sqlite_stats_sample({table: "nonexistent_xyz", sampleSize: 5})` → structured error
 
 ## Phase 2: Zod Validation Sweep
 
 **Zod validation sweep** — call each tool with `{}` (empty params). Must return handler error (`{success: false, error: "Validation error: ..."}`), NOT raw MCP error:
 
-🔴 25. `sqlite_stats_basic({})` → handler error
-🔴 26. `sqlite_stats_count({})` → handler error
-🔴 27. `sqlite_stats_group_by({})` → handler error
-🔴 28. `sqlite_stats_histogram({})` → handler error
-🔴 29. `sqlite_stats_percentile({})` → handler error
-🔴 30. `sqlite_stats_correlation({})` → handler error
-🔴 31. `sqlite_stats_top_n({})` → handler error
-🔴 32. `sqlite_stats_distinct({})` → handler error
-🔴 33. `sqlite_stats_summary({})` → handler error
-🔴 34. `sqlite_stats_frequency({})` → handler error
-🔴 35. `sqlite_stats_outliers({})` → handler error
-🔴 36. `sqlite_stats_regression({})` → handler error
-🔴 37. `sqlite_stats_hypothesis({})` → handler error
-🔴 38. `sqlite_stats_detect_anomalies({})` → handler error
-🔴 39. `sqlite_stats_detect_bloat({})` → success (no required params)
-🔴 40. `sqlite_stats_detect_schema_risks({})` → success (no required params)
-🔴 41. `sqlite_stats_sample({})` → handler error
-🔴 42. `sqlite_execute_code({})` → handler error
+🔴 1. `sqlite_stats_basic({})` → handler error
+🔴 2. `sqlite_stats_count({})` → handler error
+🔴 3. `sqlite_stats_group_by({})` → handler error
+🔴 4. `sqlite_stats_histogram({})` → handler error
+🔴 5. `sqlite_stats_percentile({})` → handler error
+🔴 6. `sqlite_stats_correlation({})` → handler error
+🔴 7. `sqlite_stats_top_n({})` → handler error
+🔴 8. `sqlite_stats_sample({})` → handler error
+🔴 9. `sqlite_execute_code({})` → handler error
 
 ## Phase 3: Wrong-Type Numeric Coercion
 
 > For every tool with optional numeric parameters, pass `"abc"` instead of a number. Must return a handler error, NOT a raw MCP `-32602` error.
 
-🔴 43. `sqlite_stats_histogram({table: "test_measurements", column: "temperature", buckets: "abc"})` → handler error
-🔴 44. `sqlite_stats_top_n({table: "test_products", column: "price", n: "abc"})` → handler error
-🔴 45. `sqlite_stats_sample({table: "test_measurements", sampleSize: "abc"})` → handler error
+🔴 1. `sqlite_stats_histogram({table: "test_measurements", column: "temperature", buckets: "abc"})` → handler error
+🔴 2. `sqlite_stats_top_n({table: "test_products", column: "price", n: "abc"})` → handler error
+🔴 3. `sqlite_stats_sample({table: "test_measurements", sampleSize: "abc"})` → handler error
 
 ---
 

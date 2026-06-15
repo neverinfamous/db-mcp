@@ -19,6 +19,7 @@ import {
   parseToolFilter,
   getFilterSummary,
   getToolFilterFromEnv,
+  isToolEnabled,
 } from "../filtering/tool-filter.js";
 import { INSTRUCTIONS } from "../constants/server-instructions.js";
 
@@ -367,6 +368,18 @@ export class DbMcpServer {
       }
     }
     registerToolScopes(scopesMap);
+
+    const enabledToolCount = toolDefs.filter((t) =>
+      isToolEnabled(t, this.toolFilter),
+    ).length;
+
+    if (!this.config.toolFilter && enabledToolCount > 50) {
+      logger.warning(
+        `CONTEXT BLOAT WARNING: ${enabledToolCount} tools are being registered without a tool filter.\n` +
+          `  This may consume excessive context window in the LLM. Consider using '--tool-filter codemode' or '--tool-filter starter' to save tokens.`,
+        { module: "SERVER" },
+      );
+    }
 
     logger.info(`Registered adapter: ${adapter.name} (${adapterId})`, {
       module: "SERVER",
