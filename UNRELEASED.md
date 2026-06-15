@@ -2,6 +2,12 @@
 
 ### Changed
 
+**Dependency Updates**
+- Bump `better-sqlite3` from `12.10.0` to `12.10.1`
+- Bump `acorn` from `8.16.0` to `8.17.0`
+- Bump `eslint` from `10.4.1` to `10.5.0`
+- Bump `github/codeql-action` from `4.35.5` to `4.36.2`
+
 - Performed a comprehensive audit of all `db-mcp` testing prompts (`test-codemode`, `test-advanced`, `test-tool-groups`), splitting oversized files to prevent context window exhaustion for test-runner subagents.
 - Corrected test file misclassifications: moved WASM-compatible advanced stats tools into `test-stats-advanced.md` and removed erroneous `[NATIVE ONLY]` tags (e.g., `sqlite_hybrid_search`).
 - Added missing explicit tool coverage tests for `enableVersioning`, `disableVersioning`, `checkVersion`, `conditionalUpdate`, and 12 JSON tools.
