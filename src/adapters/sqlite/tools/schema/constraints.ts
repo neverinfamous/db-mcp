@@ -19,7 +19,7 @@ import { sanitizeIdentifier } from "../../../../utils/index.js";
 import {
   ListConstraintsSchema,
   ListConstraintsOutputSchema,
-} from "../../schemas/core.js";
+} from "../../schemas/schema.js";
 
 /**
  * Parse CHECK constraints from a CREATE TABLE DDL string.
@@ -45,7 +45,7 @@ export function createListConstraintsTool(
     name: "sqlite_list_constraints",
     description:
       "List all constraints for a table: primary key columns, foreign keys, unique indexes, and CHECK constraints. Provides a unified view of table integrity rules.",
-    group: "core",
+    group: "schema",
     inputSchema: ListConstraintsSchema,
     outputSchema: ListConstraintsOutputSchema,
     requiredScopes: ["read"],

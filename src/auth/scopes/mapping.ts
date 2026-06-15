@@ -18,6 +18,9 @@ export const TOOL_GROUP_SCOPES: Record<ToolGroup, StandardScope> = {
   transactions: SCOPES.WRITE,
   admin: SCOPES.ADMIN,
   codemode: SCOPES.ADMIN,
+  performance: SCOPES.READ,
+  schema: SCOPES.WRITE,
+  monitoring: SCOPES.READ,
 };
 
 /**
@@ -172,9 +175,6 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = withSqlitePrefix([
   "stats_outliers",
   "stats_regression",
   "stats_hypothesis",
-  "stats_detect_anomalies",
-  "stats_detect_bloat",
-  "stats_detect_schema_risks",
   "stats_sample",
   "window_row_number",
   "window_rank",
@@ -206,6 +206,18 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = withSqlitePrefix([
   "storage_analysis",
   "index_audit",
   "query_plan",
+  // Performance (all read-only)
+  "explain_query",
+  "query_cost",
+  "index_hit_rate",
+  "detect_query_anomalies",
+  "detect_bloat_risk",
+  "detect_schema_risks",
+  // Monitoring (all read-only)
+  "active_locks",
+  "wal_size",
+  "memory_usage",
+  "database_stats",
 ]);
 
 /**

@@ -6,12 +6,14 @@ import type { z } from "zod";
 import type {
   ReadQueryOutputSchema,
   WriteQueryOutputSchema,
+} from "./core.js";
+import type {
   CreateTableOutputSchema,
   ListTablesOutputSchema,
   DescribeTableOutputSchema,
   DropTableOutputSchema,
   GetIndexesOutputSchema,
-} from "./core.js";
+} from "./schema.js";
 
 // =============================================================================
 // Export Type Aliases

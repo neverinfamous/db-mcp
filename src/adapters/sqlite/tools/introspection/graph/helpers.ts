@@ -6,7 +6,7 @@
  */
 
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
-import { isSpatialiteSystemTable } from "../../core/tables.js";
+import { isSpatialiteSystemTable } from "../../schema/tables.js";
 
 // =============================================================================
 // Types

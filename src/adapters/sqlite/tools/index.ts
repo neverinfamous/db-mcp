@@ -13,13 +13,16 @@ import { getJsonOperationTools } from "./json-operations/index.js";
 import { getTextTools } from "./text/index.js";
 
 import { getStatsTools } from "./stats/index.js";
+import { getPerformanceTools } from "./performance/index.js";
 import { getVirtualTools } from "./virtual/index.js";
+import { getSchemaTools } from "./schema/index.js";
 import { getVectorTools } from "./vector/index.js";
 import { getGeoTools } from "./geo.js";
 import { getAdminTools } from "./admin/index.js";
 import { getIntrospectionTools } from "./introspection/index.js";
 import { getMigrationTools } from "./migration/index.js";
 import { getCodeModeTools } from "./codemode.js";
+import { getMonitoringTools } from "./monitoring/index.js";
 
 /**
  * Get all tool definitions for the SQLite adapter.
@@ -35,13 +38,16 @@ export function getAllToolDefinitions(
     ...getTextTools(adapter),
 
     ...getStatsTools(adapter),
+    ...getPerformanceTools(adapter),
     ...getVirtualTools(adapter),
+    ...getSchemaTools(adapter),
     ...getVectorTools(adapter),
     ...getGeoTools(adapter),
     ...getAdminTools(adapter),
     ...getIntrospectionTools(adapter),
     ...getMigrationTools(adapter),
     ...getCodeModeTools(adapter),
+    ...getMonitoringTools(adapter),
   ];
 
   // Attach group-level icons to each tool definition
@@ -90,10 +96,13 @@ export { getJsonOperationTools } from "./json-operations/index.js";
 export { getTextTools } from "./text/index.js";
 
 export { getStatsTools } from "./stats/index.js";
+export { getPerformanceTools } from "./performance/index.js";
 export { getVirtualTools } from "./virtual/index.js";
+export { getSchemaTools } from "./schema/index.js";
 export { getVectorTools } from "./vector/index.js";
 export { getGeoTools } from "./geo.js";
 export { getAdminTools } from "./admin/index.js";
 export { getIntrospectionTools } from "./introspection/index.js";
 export { getMigrationTools } from "./migration/index.js";
 export { getCodeModeTools } from "./codemode.js";
+export { getMonitoringTools } from "./monitoring/index.js";

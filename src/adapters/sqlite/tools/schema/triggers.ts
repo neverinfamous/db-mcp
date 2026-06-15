@@ -24,7 +24,7 @@ import {
   CreateTriggerOutputSchema,
   DropTriggerSchema,
   DropTriggerOutputSchema,
-} from "../../schemas/core.js";
+} from "../../schemas/schema.js";
 
 /**
  * Parse trigger timing from DDL (BEFORE, AFTER, INSTEAD OF).
@@ -53,7 +53,7 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
     name: "sqlite_list_triggers",
     description:
       "List database triggers. Optionally filter by associated table name. Shows trigger name, table, event type (INSERT/UPDATE/DELETE), timing (BEFORE/AFTER/INSTEAD OF), and full SQL definition.",
-    group: "core",
+    group: "schema",
     inputSchema: ListTriggersSchema,
     outputSchema: ListTriggersOutputSchema,
     requiredScopes: ["read"],
@@ -136,7 +136,7 @@ export function createCreateTriggerTool(
     name: "sqlite_create_trigger",
     description:
       "Create a database trigger that fires on INSERT, UPDATE, or DELETE events. Supports BEFORE/AFTER/INSTEAD OF timing, column-specific UPDATE triggers, and WHEN conditions. Use for audit trails, updated_at timestamps, FTS5 sync, and data validation.",
-    group: "core",
+    group: "schema",
     inputSchema: CreateTriggerSchema,
     outputSchema: CreateTriggerOutputSchema,
     requiredScopes: ["admin"],
@@ -308,7 +308,7 @@ export function createDropTriggerTool(adapter: SqliteAdapter): ToolDefinition {
   return {
     name: "sqlite_drop_trigger",
     description: "Drop (delete) a database trigger. This is irreversible.",
-    group: "core",
+    group: "schema",
     inputSchema: DropTriggerSchema,
     outputSchema: DropTriggerOutputSchema,
     requiredScopes: ["admin"],

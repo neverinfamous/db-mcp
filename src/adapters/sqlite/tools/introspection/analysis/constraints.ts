@@ -16,7 +16,7 @@ import {
   ConstraintAnalysisOutputSchema,
   ConstraintAnalysisSchema,
 } from "../../../schemas/introspection.js";
-import { isSpatialiteSystemTable } from "../../core/tables.js";
+import { isSpatialiteSystemTable } from "../../schema/tables.js";
 
 // =============================================================================
 // Enum Coercers (prevent raw MCP -32602 from z.enum validation)

@@ -1,0 +1,37 @@
+import type { SqliteAdapter } from "../../sqlite-adapter.js";
+import type { ToolDefinition, RequestContext } from "../../../../types/index.js";
+import { readOnly } from "../../../../utils/annotations.js";
+import { formatHandlerError } from "../../../../utils/errors/index.js";
+import { ActiveLocksSchema, ActiveLocksOutputSchema } from "../../schemas/monitoring.js";
+
+/**
+ * Check active database locks
+ */
+export function createActiveLocksTool(adapter: SqliteAdapter): ToolDefinition {
+  return {
+    name: "sqlite_active_locks",
+    description: "Check for active locks on the database using PRAGMA lock_status.",
+    group: "monitoring",
+    inputSchema: ActiveLocksSchema,
+    outputSchema: ActiveLocksOutputSchema,
+    requiredScopes: ["read"],
+    annotations: readOnly("Active Locks"),
+    handler: async (_params: unknown, _context: RequestContext) => {
+      try {
+        const result = await adapter.executeReadQuery("PRAGMA lock_status");
+        
+        const locks = (result.rows ?? []).map((r) => ({
+          database: r["database"] as string,
+          status: r["status"] as string,
+        }));
+
+        return {
+          success: true,
+          locks,
+        };
+      } catch (error: unknown) {
+        return formatHandlerError(error);
+      }
+    },
+  };
+}

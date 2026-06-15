@@ -18,12 +18,12 @@ import type {
 import { readOnly } from "../../../../utils/annotations.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
 import {
-  StatsDetectSchemaRisksOutputSchema,
+  PerformanceDetectSchemaRisksOutputSchema,
   DetectSchemaRisksSchema,
-} from "../../schemas/stats.js";
+} from "../../schemas/performance.js";
 import { toNum, riskFromScore } from "./anomaly-detection.js";
 import type { RiskLevel } from "./anomaly-detection.js";
-import { isSpatialiteSystemTable } from "../core/tables.js";
+import { isSpatialiteSystemTable } from "../schema/tables.js";
 
 // =============================================================================
 // Schema
@@ -37,15 +37,15 @@ export function createDetectSchemaRisksTool(
   adapter: SqliteAdapter,
 ): ToolDefinition {
   return {
-    name: "sqlite_stats_detect_schema_risks",
+    name: "sqlite_detect_schema_risks",
     description:
       "Scores tables by schema health risk using multiple factors: " +
       "missing indexes on foreign key columns, tables without primary keys, " +
       "wide tables (>20 columns), and large unindexed tables. Returns " +
       "per-table risk scores (0-100) with actionable recommendations.",
-    group: "stats",
+    group: "performance",
     inputSchema: DetectSchemaRisksSchema,
-    outputSchema: StatsDetectSchemaRisksOutputSchema,
+    outputSchema: PerformanceDetectSchemaRisksOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Detect Schema Risks"),
     handler: async (params: unknown, _context: RequestContext) => {

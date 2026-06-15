@@ -2,7 +2,7 @@ import {
   GetIndexesSchema,
   CreateIndexSchema,
   DropIndexSchema,
-} from "../../schemas/core.js";
+} from "../../schemas/schema.js";
 /**
  * Core Index Management Tools
  *
@@ -30,7 +30,7 @@ import {
   GetIndexesOutputSchema,
   CreateIndexOutputSchema,
   DropIndexOutputSchema,
-} from "../../schemas/core.js";
+} from "../../schemas/schema.js";
 import { isSpatialiteSystemIndex } from "./tables.js";
 
 /**
@@ -41,7 +41,7 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
     name: "sqlite_get_indexes",
     description:
       "List all indexes in the database, optionally filtered by table.",
-    group: "core",
+    group: "schema",
     inputSchema: GetIndexesSchema,
     outputSchema: GetIndexesOutputSchema,
     requiredScopes: ["read"],
@@ -133,7 +133,7 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
     name: "sqlite_create_index",
     description:
       "Create an index on one or more columns to improve query performance.",
-    group: "core",
+    group: "schema",
     inputSchema: CreateIndexSchema,
     outputSchema: CreateIndexOutputSchema,
     requiredScopes: ["write"],
@@ -225,7 +225,7 @@ export function createDropIndexTool(adapter: SqliteAdapter): ToolDefinition {
   return {
     name: "sqlite_drop_index",
     description: "Drop (delete) an index from the database.",
-    group: "core",
+    group: "schema",
     inputSchema: DropIndexSchema,
     outputSchema: DropIndexOutputSchema,
     requiredScopes: ["admin"],

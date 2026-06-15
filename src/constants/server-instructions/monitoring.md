@@ -1,0 +1,15 @@
+# Monitoring Group
+
+Tools for observing database runtime metrics, health, and configurations.
+
+## Core Capabilities
+
+- **Metrics**: `sqlite_wal_size`, `sqlite_memory_usage`, `sqlite_database_stats`
+- **Locks**: `sqlite_active_locks`
+- **Configuration**: `sqlite_pragma_compile_options`
+
+## Best Practices
+
+1. **Locks**: Use `sqlite_active_locks` when debugging `SQLITE_BUSY` or locking issues, especially in high-concurrency environments.
+2. **WAL Size**: Use `sqlite_wal_size` to ensure the Write-Ahead Log is not growing unbounded. A continuously growing WAL file may indicate long-running read transactions blocking checkpoints.
+3. **Memory Usage**: Monitor `sqlite_memory_usage` when working with very large datasets or large cache sizes.

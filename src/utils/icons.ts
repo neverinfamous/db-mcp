@@ -45,6 +45,9 @@ const TOOL_GROUP_ICONS: Record<ToolGroup, McpIcon[]> = {
     { src: `${MDI_BASE}/source-branch.svg`, mimeType: "image/svg+xml" },
   ],
   codemode: [{ src: `${MDI_BASE}/code-braces.svg`, mimeType: "image/svg+xml" }],
+  performance: [{ src: `${MDI_BASE}/speedometer.svg`, mimeType: "image/svg+xml" }],
+  schema: [{ src: `${MDI_BASE}/table-cog.svg`, mimeType: "image/svg+xml" }],
+  monitoring: [{ src: `${MDI_BASE}/monitor-dashboard.svg`, mimeType: "image/svg+xml" }],
 };
 
 // =============================================================================

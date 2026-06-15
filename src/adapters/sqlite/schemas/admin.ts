@@ -108,15 +108,6 @@ export const PragmaTableInfoSchema = z.object({
   table: z.string().describe("Table name to get column information for"),
 });
 
-export const PragmaCompileOptionsSchema = z.object({
-  filter: z
-    .string()
-    .optional()
-    .describe(
-      "Optional filter pattern (case-insensitive substring match) to limit returned options",
-    ),
-});
-
 export const PragmaDatabaseListSchema = z.object({}).strict();
 
 export const VacuumSchema = z.object({
@@ -402,13 +393,6 @@ export const IndexStatsOutputSchema = z
   })
   .extend(ErrorResponseFields.shape);
 
-export const PragmaCompileOptionsOutputSchema = z
-  .object({
-    success: z.boolean(),
-    options: z.array(z.string()).optional(),
-  })
-  .extend(ErrorResponseFields.shape);
-
 const DatabaseListEntrySchema = z.object({
   seq: z.number(),
   name: z.string(),
@@ -553,9 +537,6 @@ export type IndexStatsInput = z.infer<typeof IndexStatsSchema>;
 export type PragmaOptimizeInput = z.infer<typeof PragmaOptimizeSchema>;
 export type PragmaSettingsInput = z.infer<typeof PragmaSettingsSchema>;
 export type PragmaTableInfoInput = z.infer<typeof PragmaTableInfoSchema>;
-export type PragmaCompileOptionsInput = z.infer<
-  typeof PragmaCompileOptionsSchema
->;
 export type PragmaDatabaseListInput = z.infer<typeof PragmaDatabaseListSchema>;
 export type VacuumInput = z.infer<typeof VacuumSchema>;
 export type AttachDatabaseInput = z.infer<typeof AttachDatabaseSchema>;

@@ -45,6 +45,9 @@ export const ALL_TOOL_GROUPS: ToolGroup[] = [
   "introspection",
   "migration",
   "codemode",
+  "performance",
+  "schema",
+  "monitoring",
 ];
 
 /**
@@ -55,25 +58,13 @@ export const TOOL_GROUPS: Record<ToolGroup, string[]> = {
   core: [
     "read_query",
     "write_query",
-    "list_tables",
-    "describe_table",
-    "create_table",
-    "drop_table",
-    "get_indexes",
-    "create_index",
-    "drop_index",
     "upsert",
     "batch_insert",
     "count",
     "exists",
     "truncate",
-    "list_triggers",
-    "create_trigger",
-    "drop_trigger",
-    "list_constraints",
     "date_add",
     "date_diff",
-    "alter_table",
     "enable_versioning",
     "disable_versioning",
     "check_version",
@@ -150,10 +141,6 @@ export const TOOL_GROUPS: Record<ToolGroup, string[]> = {
     "stats_outliers",
     "stats_regression",
     "stats_hypothesis",
-    // Anomaly Detection (3 WASM)
-    "stats_detect_anomalies",
-    "stats_detect_bloat",
-    "stats_detect_schema_risks",
     // Window Tools (6 Native-only)
     "window_row_number",
     "window_rank",
@@ -186,16 +173,11 @@ export const TOOL_GROUPS: Record<ToolGroup, string[]> = {
     "restore",
     "verify_backup",
     "index_stats",
-    "pragma_compile_options",
     "pragma_database_list",
     "pragma_optimize",
     "pragma_settings",
     "pragma_table_info",
     // Virtual Table Tools (13: views.ts, vtable.ts, extensions.ts, analysis.ts)
-    "generate_series",
-    "create_view",
-    "list_views",
-    "drop_view",
     "dbstat",
     "vacuum",
     "list_virtual_tables",
@@ -262,6 +244,39 @@ export const TOOL_GROUPS: Record<ToolGroup, string[]> = {
     "migration_status",
   ],
   codemode: ["execute_code"],
+  performance: [
+    "explain_query",
+    "query_cost",
+    "index_hit_rate",
+    "detect_query_anomalies",
+    "detect_bloat_risk",
+    "detect_schema_risks",
+  ],
+  schema: [
+    "create_table",
+    "list_tables",
+    "describe_table",
+    "drop_table",
+    "get_indexes",
+    "create_index",
+    "drop_index",
+    "list_triggers",
+    "create_trigger",
+    "drop_trigger",
+    "list_constraints",
+    "alter_table",
+    "generate_series",
+    "create_view",
+    "list_views",
+    "drop_view",
+  ],
+  monitoring: [
+    "active_locks",
+    "wal_size",
+    "memory_usage",
+    "database_stats",
+    "pragma_compile_options",
+  ],
 };
 
 /**
@@ -270,7 +285,7 @@ export const TOOL_GROUPS: Record<ToolGroup, string[]> = {
  */
 export const META_GROUPS: Record<MetaGroup, ToolGroup[]> = {
   // General development - Core + JSON (50 WASM / 50 Native)
-  starter: ["core", "json", "codemode"],
+  starter: ["core", "schema", "json", "codemode"],
 
   // Data analysis - Core + Stats (42 WASM / 48 Native)
   analytics: ["core", "stats", "codemode"],
@@ -282,7 +297,7 @@ export const META_GROUPS: Record<MetaGroup, ToolGroup[]> = {
   spatial: ["core", "geo", "vector", "codemode"],
 
   // Schema development - Core + Introspection + Migration (41 tools)
-  "dev-schema": ["core", "introspection", "migration", "codemode"],
+  "dev-schema": ["core", "schema", "introspection", "migration", "codemode"],
 
   // Bare minimum - Core (25 tools)
   minimal: ["core", "codemode"],
@@ -300,5 +315,8 @@ export const META_GROUPS: Record<MetaGroup, ToolGroup[]> = {
     "introspection",
     "migration",
     "codemode",
+    "performance",
+    "schema",
+    "monitoring",
   ],
 };

@@ -15,7 +15,6 @@ import {
 } from "./backup/index.js";
 import { createVerifyBackupTool, createIndexStatsTool } from "./verify.js";
 import {
-  createPragmaCompileOptionsTool,
   createPragmaDatabaseListTool,
   createPragmaOptimizeTool,
   createPragmaSettingsTool,
@@ -38,7 +37,6 @@ export function getAdminTools(adapter: SqliteAdapter): ToolDefinition[] {
     createRestoreTool(adapter),
     createVerifyBackupTool(adapter),
     createIndexStatsTool(adapter),
-    createPragmaCompileOptionsTool(adapter),
     createPragmaDatabaseListTool(adapter),
     createPragmaOptimizeTool(adapter),
     createPragmaSettingsTool(adapter),

@@ -1,4 +1,4 @@
-import { CreateTableOutputSchema } from "../../schemas/core.js";
+import { CreateTableOutputSchema } from "../../schemas/schema.js";
 /**
  * Vector Storage Tool Implementations
  *

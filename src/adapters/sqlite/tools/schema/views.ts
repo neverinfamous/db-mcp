@@ -1,7 +1,7 @@
 import {
   CreateTableOutputSchema,
   DropTableOutputSchema,
-} from "../../schemas/core.js";
+} from "../../schemas/schema.js";
 /**
  * View Management Tools
  *
@@ -23,14 +23,14 @@ import { formatHandlerError } from "../../../../utils/errors/index.js";
 import {
   GenerateSeriesOutputSchema,
   ListViewsOutputSchema,
-} from "../../schemas/virtual.js";
-import { isSpatialiteSystemView } from "../core/index.js";
+} from "../../schemas/schema.js";
+import { isSpatialiteSystemView } from "./tables.js";
 import {
   GenerateSeriesSchema,
   CreateViewSchema,
   ListViewsSchema,
   DropViewSchema,
-} from "../../schemas/virtual.js";
+} from "../../schemas/schema.js";
 
 export function createGenerateSeriesTool(
   _adapter: SqliteAdapter,
@@ -39,7 +39,7 @@ export function createGenerateSeriesTool(
     name: "sqlite_generate_series",
     description:
       "Generate a series of numbers using generate_series() virtual table.",
-    group: "admin",
+    group: "schema",
     inputSchema: GenerateSeriesSchema,
     outputSchema: GenerateSeriesOutputSchema,
     requiredScopes: ["read"],
@@ -85,7 +85,7 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
   return {
     name: "sqlite_create_view",
     description: "Create a view based on a SELECT query.",
-    group: "admin",
+    group: "schema",
     inputSchema: CreateViewSchema,
     outputSchema: CreateTableOutputSchema,
     requiredScopes: ["write"],
@@ -140,7 +140,7 @@ export function createListViewsTool(adapter: SqliteAdapter): ToolDefinition {
   return {
     name: "sqlite_list_views",
     description: "List all views in the database.",
-    group: "admin",
+    group: "schema",
     inputSchema: ListViewsSchema,
     outputSchema: ListViewsOutputSchema,
     requiredScopes: ["read"],
@@ -192,7 +192,7 @@ export function createDropViewTool(adapter: SqliteAdapter): ToolDefinition {
   return {
     name: "sqlite_drop_view",
     description: "Drop (delete) a view from the database.",
-    group: "admin",
+    group: "schema",
     inputSchema: DropViewSchema,
     outputSchema: DropTableOutputSchema,
     requiredScopes: ["admin"],

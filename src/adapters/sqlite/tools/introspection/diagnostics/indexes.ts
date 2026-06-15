@@ -16,7 +16,7 @@ import {
   IndexAuditOutputSchema,
   IndexAuditSchema,
 } from "../../../schemas/introspection.js";
-import { isSpatialiteSystemTable } from "../../core/tables.js";
+import { isSpatialiteSystemTable } from "../../schema/tables.js";
 
 // =============================================================================
 // Schemas

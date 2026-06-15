@@ -1,0 +1,251 @@
+import { z } from "zod";
+import { ErrorFieldsMixin } from "./error-mixin.js";
+import { WhereConditionSchema } from "./where.js";
+
+const coerceNumber = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    if (val.trim() === "") return undefined;
+    const num = Number(val);
+    return isNaN(num) ? val : num;
+  }
+  return val;
+};
+
+// =============================================================================
+// Performance Inputs
+// =============================================================================
+
+export const ExplainQuerySchema = z.object({
+  query: z.string().describe("The SQL query to explain"),
+});
+export type ExplainQueryInput = z.infer<typeof ExplainQuerySchema>;
+
+export const QueryCostSchema = z.object({
+  query: z.string().describe("The SQL query to estimate cost for"),
+});
+export type QueryCostInput = z.infer<typeof QueryCostSchema>;
+
+export const IndexHitRateSchema = z.object({
+  table: z.string().optional().describe("Optional table to filter by"),
+});
+export type IndexHitRateInput = z.infer<typeof IndexHitRateSchema>;
+
+export const DetectSchemaRisksSchema = z
+  .object({
+    limit: z.preprocess(
+      coerceNumber,
+      z
+        .number()
+        .optional()
+        .default(50)
+        .describe("Maximum tables to analyze (default: 50)"),
+    ),
+    excludeSystemTables: z
+      .boolean()
+      .optional()
+      .describe("Exclude SpatiaLite system tables (default: true)"),
+    includeZeroRisk: z
+      .boolean()
+      .optional()
+      .default(false)
+      .describe("Include tables with 0 risk score (default: false)"),
+  })
+  .default(() => ({ limit: 50, includeZeroRisk: false }));
+export type DetectSchemaRisksInput = z.infer<typeof DetectSchemaRisksSchema>;
+
+export const DetectAnomaliesSchema = z.object({
+  table: z.string().describe("Table name to analyze"),
+  column: z
+    .string()
+    .optional()
+    .describe("Single numeric column to analyze (alternative to columns)"),
+  columns: z
+    .array(z.string())
+    .optional()
+    .describe("Numeric columns to analyze (default: all numeric columns)"),
+  threshold: z.preprocess(
+    coerceNumber,
+    z
+      .number()
+      .optional()
+      .default(2.0)
+      .describe("Z-score threshold for flagging anomalies (default: 2.0)"),
+  ),
+  limit: z.preprocess(
+    coerceNumber,
+    z
+      .number()
+      .optional()
+      .default(50)
+      .describe("Maximum anomalies to return per column (default: 50)"),
+  ),
+  conditions: z
+    .array(WhereConditionSchema)
+    .optional()
+    .describe("Optional WHERE conditions"),
+  whereClause: z
+    .string()
+    .optional()
+    .describe("Deprecated: Use conditions instead"),
+});
+export type DetectAnomaliesInput = z.infer<typeof DetectAnomaliesSchema>;
+
+export const DetectBloatSchema = z
+  .object({
+    limit: z.preprocess(
+      coerceNumber,
+      z
+        .number()
+        .optional()
+        .default(25)
+        .describe("Maximum tables to analyze (default: 25)"),
+    ),
+    excludeSystemTables: z
+      .boolean()
+      .optional()
+      .describe("Exclude SpatiaLite system tables (default: true)"),
+    includeZeroRisk: z
+      .boolean()
+      .optional()
+      .default(false)
+      .describe("Include tables with 0 risk score (default: false)"),
+  })
+  .default(() => ({ limit: 25, includeZeroRisk: false }));
+export type DetectBloatInput = z.infer<typeof DetectBloatSchema>;
+
+// =============================================================================
+// Performance Outputs
+// =============================================================================
+
+export const PerformanceExplainQueryOutputSchema = z
+  .object({
+    success: z.boolean(),
+    query: z.string().optional(),
+    plan: z.array(z.record(z.string(), z.unknown())).optional(),
+  })
+  .extend(ErrorFieldsMixin.shape);
+
+export const PerformanceQueryCostOutputSchema = z
+  .object({
+    success: z.boolean(),
+    query: z.string().optional(),
+    estimatedRows: z.number().optional(),
+    cost: z.number().optional(),
+    plan: z.array(z.record(z.string(), z.unknown())).optional(),
+  })
+  .extend(ErrorFieldsMixin.shape);
+
+export const PerformanceIndexHitRateOutputSchema = z
+  .object({
+    success: z.boolean(),
+    hitRates: z
+      .array(
+        z.object({
+          table: z.string().optional(),
+          index: z.string().optional(),
+          stat: z.string().optional(),
+        }),
+      )
+      .optional(),
+    message: z.string().optional(),
+  })
+  .extend(ErrorFieldsMixin.shape);
+
+export const PerformanceDetectAnomaliesOutputSchema = z
+  .object({
+    success: z.boolean(),
+    anomalies: z
+      .array(
+        z.object({
+          column: z.string(),
+          mean: z.number(),
+          stddev: z.number(),
+          anomalyCount: z.number(),
+          totalRows: z.number(),
+          topDeviations: z.array(
+            z.object({
+              rowid: z.number(),
+              value: z.number(),
+              zScore: z.number(),
+            }),
+          ),
+        }),
+      )
+      .optional(),
+    riskLevel: z.enum(["low", "moderate", "high", "critical"]).optional(),
+    totalColumnsAnalyzed: z.number().optional(),
+    totalAnomalies: z.number().optional(),
+    summary: z.string().optional(),
+  })
+  .extend(ErrorFieldsMixin.shape);
+
+export const PerformanceDetectBloatOutputSchema = z
+  .object({
+    success: z.boolean(),
+    database: z
+      .object({
+        totalSizeBytes: z.number(),
+        pageSize: z.number(),
+        totalPages: z.number(),
+        freePages: z.number(),
+        fragmentationPct: z.number(),
+        journalMode: z.string(),
+        autoVacuum: z.string(),
+      })
+      .optional(),
+    tables: z
+      .array(
+        z.object({
+          name: z.string(),
+          sizeBytes: z.number(),
+          pageCount: z.number(),
+          rowCount: z.number(),
+          pctOfTotal: z.number(),
+          riskScore: z.number(),
+          riskLevel: z.enum(["low", "moderate", "high", "critical"]),
+          factors: z.object({
+            fragmentation: z.number(),
+            tableSizeImpact: z.number(),
+            autoVacuumStatus: z.number(),
+            journalMode: z.number(),
+          }),
+          recommendations: z.array(z.string()),
+        }),
+      )
+      .optional(),
+    highRiskCount: z.number().optional(),
+    totalAnalyzed: z.number().optional(),
+    summary: z.string().optional(),
+  })
+  .extend(ErrorFieldsMixin.shape);
+
+export const PerformanceDetectSchemaRisksOutputSchema = z
+  .object({
+    success: z.boolean(),
+    tables: z
+      .array(
+        z.object({
+          name: z.string(),
+          rowCount: z.number(),
+          columnCount: z.number(),
+          indexCount: z.number(),
+          hasPrimaryKey: z.boolean(),
+          foreignKeyCount: z.number(),
+          unindexedForeignKeys: z.array(z.string()),
+          riskScore: z.number(),
+          riskLevel: z.enum(["low", "moderate", "high", "critical"]),
+          factors: z.object({
+            missingFkIndexes: z.number(),
+            wideTable: z.number(),
+            noPrimaryKey: z.number(),
+            largeUnindexed: z.number(),
+          }),
+          recommendations: z.array(z.string()),
+        }),
+      )
+      .optional(),
+    highRiskCount: z.number().optional(),
+    totalAnalyzed: z.number().optional(),
+    summary: z.string().optional(),
+  })
+  .extend(ErrorFieldsMixin.shape);

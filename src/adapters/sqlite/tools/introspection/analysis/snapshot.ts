@@ -25,7 +25,7 @@ import {
   isSpatialiteSystemTable,
   isSpatialiteSystemView,
   isSpatialiteSystemIndex,
-} from "../../core/tables.js";
+} from "../../schema/tables.js";
 
 // =============================================================================
 // Types

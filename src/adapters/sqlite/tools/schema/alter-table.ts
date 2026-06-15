@@ -21,7 +21,7 @@ import { resolveAliases } from "../../types.js";
 import {
   AlterTableSchema,
   AlterTableOutputSchema,
-} from "../../schemas/core.js";
+} from "../../schemas/schema.js";
 
 /**
  * Format a default value for SQL.
@@ -47,7 +47,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
     name: "sqlite_alter_table",
     description:
       "Alter a table's structure. Supports: add_column (add a new column), rename_column (rename an existing column), drop_column (remove a column, SQLite 3.35+), rename_table (rename the table). Provides validation and SQLite-specific constraint checking.",
-    group: "core",
+    group: "schema",
     inputSchema: AlterTableSchema,
     outputSchema: AlterTableOutputSchema,
     requiredScopes: ["admin"],

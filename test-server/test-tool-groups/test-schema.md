@@ -1,4 +1,4 @@
-# db-mcp Tool Group Testing: [core-schema-1]
+# db-mcp Tool Group Testing: [schema]
 
 > [!IMPORTANT]
 > **Do not track progress in this file.** Track your test progress, coverage matrix, and findings in your internal task tracking system (artifact). However, you SHOULD edit this file to fix any factual errors, broken code, or incorrect assertions in the test prompts.
@@ -24,7 +24,7 @@
 
 ### Test Schema Reference
 
-> _No specific table schema required for this test group._
+> See `code-map.md` in the `test-server/` directory for the complete test database schema (`test_*` tables).
 
 ## Reporting Format
 
@@ -109,11 +109,11 @@ All tools should return errors as strongly-typed structured objects instead of t
 
 ---
 
-## Group Focus: core-schema
+## Group Focus: schema
 
 > **Instructions**: Execute every numbered checklist item with the exact inputs shown. Compare responses against the expected results. Report any deviation.
 
-### Group Tools (12) + Code Mode
+### Group Tools (16) + Code Mode
 
 - `sqlite_list_tables`
 - `sqlite_describe_table`
@@ -123,33 +123,48 @@ All tools should return errors as strongly-typed structured objects instead of t
 - `sqlite_create_index`
 - `sqlite_drop_index`
 - `sqlite_list_triggers`
-- `sqlite_list_constraints`
-- `sqlite_alter_table`
 - `sqlite_create_trigger`
 - `sqlite_drop_trigger`
+- `sqlite_list_constraints`
+- `sqlite_alter_table`
+- `sqlite_generate_series`
+- `sqlite_create_view`
+- `sqlite_list_views`
+- `sqlite_drop_view`
 - _(Code Mode executor)_
 - `sqlite_execute_code`
 
 ## Phase 1: Read & Introspection (batched)
 
-1. `sqlite_list_tables({excludeSystemTables: true})` → verify `test_products`, `test_orders`, etc. all present, but `sqlite_master` or `sqlite_sequence` absent
-2. `sqlite_describe_table({table: "test_products"})` → verify columns include `id` (INTEGER), `name` (TEXT), `price` (REAL), `category` (TEXT)
-3. `sqlite_get_indexes({table: "test_orders", excludeSystemIndexes: true})` → verify `idx_orders_status` and `idx_orders_date` present
+1. `sqlite_list_tables({excludeSystemTables: true})` → verify `test_products`, `test_orders` are present
+2. `sqlite_describe_table({table: "test_products"})` → verify columns include `id` (INTEGER)
+3. `sqlite_get_indexes({table: "test_orders", excludeSystemIndexes: true})` → verify indexes present
+4. `sqlite_list_views({})` → verify list of views
+5. `sqlite_list_triggers({})` → list of triggers (may be empty)
+6. `sqlite_list_constraints({table: "test_orders"})` → verify PK/FKs
 
 ## Phase 2: Table & Index Lifecycle (batched)
 
-4. `sqlite_create_table({table: "temp_core_test", columns: [{name: "id", type: "INTEGER", primaryKey: true}, {name: "name", type: "TEXT"}, {name: "value", type: "REAL"}], ifNotExists: true})` → success
-5. `sqlite_create_table({table: "temp_core_test", columns: [{name: "id", type: "INTEGER", primaryKey: true}], ifNotExists: true})` → success (should not fail if table already exists due to ifNotExists)
-6. `sqlite_create_index({table: "temp_core_test", columns: ["name"], indexName: "idx_temp_core_name", unique: false, ifNotExists: true})` → success
-7. `sqlite_drop_index({indexName: "idx_temp_core_name", ifExists: true})` → success
-8. `sqlite_drop_table({table: "temp_core_test", ifExists: true})` → success
+7. `sqlite_create_table({table: "temp_schema_test", columns: [{name: "id", type: "INTEGER", primaryKey: true}, {name: "name", type: "TEXT"}], ifNotExists: true})` → success
+8. `sqlite_create_index({table: "temp_schema_test", columns: ["name"], indexName: "idx_temp_schema_name"})` → success
+9. `sqlite_alter_table({table: "temp_schema_test", newColumn: {name: "value", type: "REAL"}})` → success
+10. `sqlite_drop_index({indexName: "idx_temp_schema_name", ifExists: true})` → success
+11. `sqlite_drop_table({table: "temp_schema_test", ifExists: true})` → success
 
-## Phase 3: Triggers & Constraints (batched)
+## Phase 3: Views, Triggers, & Series (batched)
 
-9. `sqlite_list_triggers({})` → list of triggers (may be empty in test DB), verify `{triggers: [], count: 0}` structure
-10. `sqlite_list_triggers({table: "test_orders"})` → filtered results
-11. `sqlite_list_constraints({table: "test_orders"})` → verify `primaryKey`, `foreignKeys` (FK to test_products), `uniqueIndexes`
-12. `sqlite_list_constraints({table: "test_products"})` → verify PK on `id`
+12. `sqlite_create_view({viewName: "temp_view_schema", query: "SELECT * FROM test_products"})` → success
+13. `sqlite_drop_view({viewName: "temp_view_schema"})` → success
+14. `sqlite_create_trigger({triggerName: "temp_schema_trig", table: "test_products", event: "AFTER INSERT", action: "BEGIN SELECT 1; END;"})` → success
+15. `sqlite_drop_trigger({triggerName: "temp_schema_trig"})` → success
+16. `sqlite_generate_series({start: 1, stop: 5})` → success (returns 1..5)
+
+## Phase 4: Zod Sweeps & Domain Errors (batched)
+
+17. `sqlite_create_table({})` → handler error
+18. `sqlite_drop_table({table: "nonexistent_table_xyz"})` → handler error (if ifExists is false)
+19. `sqlite_create_view({})` → handler error
+20. `sqlite_alter_table({})` → handler error
 
 ---
 

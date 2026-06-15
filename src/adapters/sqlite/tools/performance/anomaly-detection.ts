@@ -1,4 +1,4 @@
-import { validateColumnExists, isNumericType } from "./helpers.js";
+import { validateColumnExists, isNumericType } from "../stats/helpers.js";
 /**
  * SQLite Anomaly Detection Tools
  *
@@ -25,13 +25,13 @@ import {
   ResourceNotFoundError,
 } from "../../../../utils/errors/index.js";
 import {
-  StatsDetectAnomaliesOutputSchema,
-  StatsDetectBloatOutputSchema,
+  PerformanceDetectAnomaliesOutputSchema,
+  PerformanceDetectBloatOutputSchema,
   DetectAnomaliesSchema,
   DetectBloatSchema,
-} from "../../schemas/stats.js";
+} from "../../schemas/performance.js";
 import type { WhereCondition } from "../../schemas/where.js";
-import { isSpatialiteSystemTable } from "../core/tables.js";
+import { isSpatialiteSystemTable } from "../schema/tables.js";
 import { buildWhereClause } from "../../../../utils/where-clause.js";
 
 // =============================================================================
@@ -88,19 +88,19 @@ async function getPragmaValue(
 // 1. sqlite_stats_detect_anomalies
 // =============================================================================
 
-export function createDetectAnomaliesTool(
+export function createDetectQueryAnomaliesTool(
   adapter: SqliteAdapter,
 ): ToolDefinition {
   return {
-    name: "sqlite_stats_detect_anomalies",
+    name: "sqlite_detect_query_anomalies",
     description:
       "Detects data distribution anomalies in numeric columns using z-score " +
       "analysis. Flags rows where values deviate beyond a configurable threshold " +
       "from the column mean. Returns per-column anomaly counts, top deviations, " +
       "and an overall risk level.",
-    group: "stats",
+    group: "performance",
     inputSchema: DetectAnomaliesSchema,
-    outputSchema: StatsDetectAnomaliesOutputSchema,
+    outputSchema: PerformanceDetectAnomaliesOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Detect Data Anomalies"),
     handler: async (params: unknown, _context: RequestContext) => {
@@ -290,17 +290,17 @@ async function analyzeColumns(
 // 2. sqlite_stats_detect_bloat
 // =============================================================================
 
-export function createDetectBloatTool(adapter: SqliteAdapter): ToolDefinition {
+export function createDetectBloatRiskTool(adapter: SqliteAdapter): ToolDefinition {
   return {
-    name: "sqlite_stats_detect_bloat",
+    name: "sqlite_detect_bloat_risk",
     description:
       "Scores database and tables by fragmentation/bloat risk using " +
       "multiple factors: free page ratio, per-table size, auto_vacuum status, " +
       "and journal mode. Returns per-table risk scores (0-100), database-level " +
       "metrics, and actionable recommendations.",
-    group: "stats",
+    group: "performance",
     inputSchema: DetectBloatSchema,
-    outputSchema: StatsDetectBloatOutputSchema,
+    outputSchema: PerformanceDetectBloatOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Detect Bloat Risk"),
     handler: async (params: unknown, _context: RequestContext) => {

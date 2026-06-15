@@ -22,7 +22,10 @@ export type ToolGroup =
   | "geo" // Geospatial (4 WASM / 11 Native)
   | "introspection" // Schema analysis, dependency graphs (9 tools)
   | "migration" // Migration tracking (6 tools, opt-in)
-  | "codemode"; // Sandboxed code execution (1 tool)
+  | "codemode" // Sandboxed code execution (1 tool)
+  | "performance" // Performance profiling and optimization tools
+  | "schema" // Schema definition and DDL operations
+  | "monitoring"; // Monitoring operations
 
 /**
  * Meta-group identifiers for common multi-group selections.

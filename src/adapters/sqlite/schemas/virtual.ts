@@ -14,35 +14,7 @@ const coerceNumber = (val: unknown): unknown => {
 };
 import { ErrorFieldsMixin } from "./error-mixin.js";
 
-/**
- * View entry for list_views
- */
-const ViewEntrySchema = z.object({
-  name: z.string(),
-  sql: z.string().nullable(),
-});
 
-/**
- * sqlite_list_views output
- */
-export const ListViewsOutputSchema = z
-  .object({
-    success: z.boolean(),
-    count: z.number().optional(),
-    views: z.array(ViewEntrySchema).optional(),
-  })
-  .extend(ErrorFieldsMixin.shape);
-
-/**
- * sqlite_generate_series output
- */
-export const GenerateSeriesOutputSchema = z
-  .object({
-    success: z.boolean(),
-    count: z.number().optional(),
-    values: z.array(z.number()).optional(),
-  })
-  .extend(ErrorFieldsMixin.shape);
 
 /**
  * sqlite_list_virtual_tables output
@@ -157,47 +129,7 @@ export const CreateSeriesTableOutputSchema = z
 // Input Schemas
 // =============================================================================
 
-export const GenerateSeriesSchema = z.object({
-  start: z.number().describe("Start value"),
-  stop: z.number().describe("Stop value"),
-  step: z.preprocess(
-    coerceNumber,
-    z.number().optional().default(1).describe("Step value"),
-  ),
-  limit: z.preprocess(
-    coerceNumber,
-    z
-      .number()
-      .optional()
-      .default(100)
-      .describe("Maximum number of values to return (default: 100, max: 1000)"),
-  ),
-});
 
-export const CreateViewSchema = z.object({
-  viewName: z.string().describe("Name of the view"),
-  selectQuery: z.string().describe("SELECT query for view definition"),
-  replace: z.boolean().optional().default(false),
-});
-
-export const ListViewsSchema = z.object({
-  pattern: z
-    .string()
-    .optional()
-    .describe("Optional LIKE pattern to filter views"),
-  excludeSystemViews: z
-    .boolean()
-    .optional()
-    .default(true)
-    .describe(
-      "Exclude SpatiaLite system views (default: true). Set to false to include all views.",
-    ),
-});
-
-export const DropViewSchema = z.object({
-  viewName: z.string().describe("Name of the view to drop"),
-  ifExists: z.boolean().optional().default(false),
-});
 
 export const DbStatSchema = z.object({
   table: z.string().optional().describe("Optional table name to filter"),
@@ -304,10 +236,6 @@ export const CreateSeriesTableSchema = z.object({
 // Types
 // =============================================================================
 
-export type GenerateSeriesInput = z.infer<typeof GenerateSeriesSchema>;
-export type CreateViewInput = z.infer<typeof CreateViewSchema>;
-export type ListViewsInput = z.infer<typeof ListViewsSchema>;
-export type DropViewInput = z.infer<typeof DropViewSchema>;
 export type DbStatInput = z.infer<typeof DbStatSchema>;
 export type VacuumIntoInput = z.infer<typeof VacuumIntoSchema>;
 export type ListVirtualTablesInput = z.infer<typeof ListVirtualTablesSchema>;

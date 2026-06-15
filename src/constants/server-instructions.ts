@@ -561,6 +561,55 @@ sqlite_migration_status();
 
 - Rollback requires \`rollbackSql\` to have been provided when the migration was recorded/applied
 - Migration group is **opt-in** — not included by default. Enable via \`--tool-filter\` flag: use \`dev-schema\` (core+introspection+migration+codemode) or \`full\` (all groups)`],
+  ["monitoring", `# Monitoring Group
+
+Tools for observing database runtime metrics, health, and configurations.
+
+## Core Capabilities
+
+- **Metrics**: \`sqlite_wal_size\`, \`sqlite_memory_usage\`, \`sqlite_database_stats\`
+- **Locks**: \`sqlite_active_locks\`
+- **Configuration**: \`sqlite_pragma_compile_options\`
+
+## Best Practices
+
+1. **Locks**: Use \`sqlite_active_locks\` when debugging \`SQLITE_BUSY\` or locking issues, especially in high-concurrency environments.
+2. **WAL Size**: Use \`sqlite_wal_size\` to ensure the Write-Ahead Log is not growing unbounded. A continuously growing WAL file may indicate long-running read transactions blocking checkpoints.
+3. **Memory Usage**: Monitor \`sqlite_memory_usage\` when working with very large datasets or large cache sizes.`],
+  ["performance", `# Performance Group
+
+Tools for analyzing queries, evaluating indexes, and identifying performance anomalies.
+
+## Core Capabilities
+
+- **Query Analysis**: \`sqlite_explain_query\`, \`sqlite_query_cost\`
+- **Indexes**: \`sqlite_index_hit_rate\`
+- **Anomaly Detection**: \`sqlite_detect_query_anomalies\`, \`sqlite_detect_bloat_risk\`, \`sqlite_detect_schema_risks\`
+
+## Best Practices
+
+1. **EXPLAIN QUERY PLAN**: Use \`sqlite_explain_query\` to understand how SQLite executes a statement before running large updates. Look for \`SCAN TABLE\` (full table scans) as candidates for indexing.
+2. **Anomaly Detection**: Run \`sqlite_detect_query_anomalies\` on problematic queries to receive AI-driven tuning suggestions based on database statistics.
+3. **Bloat and Risks**: Use \`sqlite_detect_bloat_risk\` and \`sqlite_detect_schema_risks\` periodically to find optimization opportunities.`],
+  ["schema", `# Schema DDL Group
+
+Tools for managing database schema and structure safely.
+
+## Core Capabilities
+
+- **Tables**: \`sqlite_create_table\`, \`sqlite_list_tables\`, \`sqlite_describe_table\`, \`sqlite_drop_table\`, \`sqlite_alter_table\`
+- **Indexes**: \`sqlite_get_indexes\`, \`sqlite_create_index\`, \`sqlite_drop_index\`
+- **Views**: \`sqlite_create_view\`, \`sqlite_list_views\`, \`sqlite_drop_view\`
+- **Triggers**: \`sqlite_list_triggers\`, \`sqlite_create_trigger\`, \`sqlite_drop_trigger\`
+- **Constraints**: \`sqlite_list_constraints\`
+- **Sequences/Series**: \`sqlite_generate_series\`
+
+## Best Practices
+
+1. **Safety First**: Always verify table existence and contents before dropping tables or views.
+2. **Migrations**: For complex multi-step schema changes, prefer using the \`migration\` group tools if tracking is enabled.
+3. **Indexes**: When adding indexes, verify usage using \`performance\` group tools (\`sqlite_index_hit_rate\`).
+4. **Views**: Use views to encapsulate complex queries rather than hardcoding them into application code.`],
   ["stats", `# db-mcp Help — Statistical Analysis (23N/17W: 17 core + 6 window [NATIVE ONLY])
 
 ## Core Statistics (always available)

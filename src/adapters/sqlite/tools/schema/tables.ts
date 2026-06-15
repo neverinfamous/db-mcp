@@ -3,7 +3,7 @@ import {
   ListTablesSchema,
   DescribeTableSchema,
   DropTableSchema,
-} from "../../schemas/core.js";
+} from "../../schemas/schema.js";
 import { logger } from "../../../../utils/logger/index.js";
 /**
  * Core Table Management Tools
@@ -33,7 +33,7 @@ import {
   ListTablesOutputSchema,
   DescribeTableOutputSchema,
   DropTableOutputSchema,
-} from "../../schemas/core.js";
+} from "../../schemas/schema.js";
 import { validateQuery } from "../../../query-validation.js";
 
 // =============================================================================
@@ -122,7 +122,7 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
     name: "sqlite_create_table",
     description:
       "Create a new table in the database with specified columns and constraints. Idempotent if ifNotExists is set to true.",
-    group: "core",
+    group: "schema",
     inputSchema: CreateTableSchema,
     outputSchema: CreateTableOutputSchema,
     requiredScopes: ["write"],
@@ -277,7 +277,7 @@ export function createListTablesTool(adapter: SqliteAdapter): ToolDefinition {
     name: "sqlite_list_tables",
     description:
       "List all tables and views in the database with their column counts.",
-    group: "core",
+    group: "schema",
     inputSchema: ListTablesSchema,
     outputSchema: ListTablesOutputSchema,
     requiredScopes: ["read"],
@@ -328,7 +328,7 @@ export function createDescribeTableTool(
     name: "sqlite_describe_table",
     description:
       "Get detailed schema information for a table including columns, types, and constraints.",
-    group: "core",
+    group: "schema",
     inputSchema: DescribeTableSchema,
     outputSchema: DescribeTableOutputSchema,
     requiredScopes: ["read"],
@@ -491,7 +491,7 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
     name: "sqlite_drop_table",
     description:
       "Drop (delete) a table from the database. This is irreversible!",
-    group: "core",
+    group: "schema",
     inputSchema: DropTableSchema,
     outputSchema: DropTableOutputSchema,
     requiredScopes: ["admin"],

@@ -1,4 +1,4 @@
-# db-mcp Tool Group Testing: [core-schema-2]
+# db-mcp Tool Group Testing: [monitoring]
 
 > [!IMPORTANT]
 > **Do not track progress in this file.** Track your test progress, coverage matrix, and findings in your internal task tracking system (artifact). However, you SHOULD edit this file to fix any factual errors, broken code, or incorrect assertions in the test prompts.
@@ -24,7 +24,7 @@
 
 ### Test Schema Reference
 
-> _No specific table schema required for this test group._
+> See `code-map.md` in the `test-server/` directory for the complete test database schema (`test_*` tables).
 
 ## Reporting Format
 
@@ -109,77 +109,37 @@ All tools should return errors as strongly-typed structured objects instead of t
 
 ---
 
-## Group Focus: core-schema-2
+## Group Focus: monitoring
 
 > **Instructions**: Execute every numbered checklist item with the exact inputs shown. Compare responses against the expected results. Report any deviation.
 
-## Phase 4: ALTER TABLE Lifecycle (batched)
+### Group Tools (5) + Code Mode
 
-13. `sqlite_create_table({table: "temp_core_alter", columns: [{name: "id", type: "INTEGER", primaryKey: true}, {name: "name", type: "TEXT"}], ifNotExists: true})` → success (setup)
-14. `sqlite_alter_table({table: "temp_core_alter", operation: "add_column", column: "status", type: "TEXT", nullable: true})` → success, message confirms column added
-15. `sqlite_alter_table({table: "temp_core_alter", operation: "add_column", column: "score", type: "INTEGER", nullable: false, defaultValue: 0})` → success (NOT NULL with default)
-16. `sqlite_describe_table({table: "temp_core_alter"})` → verify `status` (TEXT) and `score` (INTEGER) columns present
-17. `sqlite_alter_table({table: "temp_core_alter", operation: "rename_column", column: "status", newName: "state"})` → success
-18. `sqlite_alter_table({table: "temp_core_alter", operation: "drop_column", column: "state"})` → success
-19. `sqlite_alter_table({table: "temp_core_alter", operation: "rename_table", newName: "temp_core_renamed"})` → success
-20. `sqlite_alter_table({table: "temp_core_renamed", operation: "rename_table", newName: "temp_core_alter"})` → rename back
-21. `sqlite_drop_table({table: "temp_core_alter", ifExists: true})` → cleanup
+- `sqlite_active_locks`
+- `sqlite_wal_size`
+- `sqlite_memory_usage`
+- `sqlite_database_stats`
+- `sqlite_pragma_compile_options`
+- _(Code Mode executor)_
+- `sqlite_execute_code`
 
-## Phase 5: Trigger Lifecycle (batched)
+## Phase 1: Metrics & Health (batched)
 
-22. `sqlite_create_table({table: "temp_core_triggers", columns: [{name: "id", type: "INTEGER", primaryKey: true}, {name: "val", type: "TEXT"}], ifNotExists: true})` → setup
-23. `sqlite_create_trigger({name: "temp_trg_audit", table: "temp_core_triggers", event: "INSERT", timing: "AFTER", body: "SELECT 1;"})` → success, `sql` returned
-24. `sqlite_list_triggers({table: "temp_core_triggers"})` → 1 trigger with `name: "temp_trg_audit"`, `event: "INSERT"`, `timing: "AFTER"`
-25. `sqlite_create_trigger({name: "temp_trg_del", table: "temp_core_triggers", event: "DELETE", timing: "BEFORE", body: "SELECT 1;"})` → success
-26. `sqlite_list_triggers({table: "temp_core_triggers"})` → 2 triggers
-27. `sqlite_drop_trigger({name: "temp_trg_audit"})` → success
-28. `sqlite_drop_trigger({name: "temp_trg_del", ifExists: true})` → success
-29. `sqlite_list_triggers({table: "temp_core_triggers"})` → 0 triggers
-30. `sqlite_drop_table({table: "temp_core_triggers", ifExists: true})` → cleanup
+1. `sqlite_active_locks({})` → returns lock status of the database file
+2. `sqlite_wal_size({})` → returns WAL file size and checkpoint status (if journal_mode=WAL)
+3. `sqlite_memory_usage({})` → returns memory footprint estimates
+4. `sqlite_database_stats({})` → returns general DB size and basic stats
+5. `sqlite_pragma_compile_options({})` → returns SQLite compilation options
 
-## Phase 6: STRICT Table & Generated Column Enhancements (batched)
+## Phase 2: Configuration & Validation (batched)
 
-31. `sqlite_create_table({table: "temp_strict_test", columns: [{name: "id", type: "INTEGER", primaryKey: true}, {name: "name", type: "TEXT"}], strict: true})` → success
-32. `sqlite_describe_table({table: "temp_strict_test"})` → verify structure (STRICT enforcement is at insert-time, schema looks normal)
-33. `sqlite_drop_table({table: "temp_strict_test", ifExists: true})` → cleanup
+6. `sqlite_pragma_compile_options({filter: "ENABLE"})` → returns only options matching ENABLE
+7. `sqlite_active_locks({detailed: true})` → returns extended lock diagnostics if supported
 
-**Code mode testing:**
+## Phase 3: Zod Sweeps (batched)
 
-34. `sqlite_execute_code({code: "const tables = await sqlite.core.listTables(); return tables;"})` → returns list of tables including `test_products`, `test_orders`, etc.
-35. `sqlite_execute_code({code: "const result = await sqlite.core.writeQuery('INSERT INTO test_products VALUES (999, \"x\", \"x\", 0, \"x\", \"x\")'); return result;", readonly: true})` → `result` contains `{success: false, code: "CODEMODE_READONLY_VIOLATION"}` (code mode returns errors as values, not thrown exceptions)
-36. `sqlite_execute_code({code: "const r = await sqlite.core.listConstraints({table: 'test_orders'}); return r;"})` → structured constraint data
-
-**Error path testing:**
-
-🔴 37. `sqlite_describe_table({table: "nonexistent_table_xyz"})` → structured error response, NOT a raw MCP exception
-🔴 38. `sqlite_drop_table({table: "nonexistent_table_xyz"})` → structured error or `{existed: false}` style response
-🔴 39. `sqlite_list_constraints({table: "nonexistent_xyz"})` → structured error
-🔴 40. `sqlite_alter_table({table: "nonexistent_xyz", operation: "add_column", column: "x", type: "TEXT", nullable: true})` → `{success: false}` (TABLE_NOT_FOUND)
-🔴 41. `sqlite_alter_table({table: "test_products", operation: "add_column", column: "name", type: "TEXT", nullable: true})` → `{success: false}` (COLUMN_EXISTS)
-🔴 42. `sqlite_alter_table({table: "test_products", operation: "add_column", column: "x", type: "TEXT", nullable: false})` → `{success: false}` (NOT NULL without default)
-🔴 43. `sqlite_alter_table({table: "test_products", operation: "rename_column", column: "nonexistent_col", newName: "x"})` → `{success: false}` (COLUMN_NOT_FOUND)
-🔴 44. `sqlite_alter_table({table: "test_products", operation: "rename_table", newName: "test_orders"})` → `{success: false}` (TABLE_EXISTS)
-🔴 45. `sqlite_create_trigger({name: "bad_trg", table: "nonexistent_xyz", event: "INSERT", timing: "AFTER", body: "SELECT 1;"})` → `{success: false}` (TABLE_NOT_FOUND)
-🔴 46. `sqlite_create_trigger({name: "bad_trg", table: "test_products", event: "INSERT", timing: "INSTEAD OF", body: "SELECT 1;"})` → `{success: false}` (INSTEAD OF only on views)
-🔴 47. `sqlite_drop_trigger({name: "nonexistent_trigger_xyz"})` → `{success: false}` (TRIGGER_NOT_FOUND)
-🔴 48. `sqlite_drop_trigger({name: "nonexistent_trigger_xyz", ifExists: true})` → `{success: true}` (no-op, no error)
-
-## Phase 7: Zod Validation Sweep
-
-**Zod validation sweep** — call each tool with `{}` (empty params). Must return handler error (`{success: false, error: "Validation error: ..."}`), NOT raw MCP error:
-
-🔴 49. `sqlite_create_table({})` → handler error
-🔴 50. `sqlite_describe_table({})` → handler error
-🔴 51. `sqlite_drop_table({})` → handler error
-🔴 52. `sqlite_get_indexes({})` → success (returns all indexes, table is optional)
-🔴 53. `sqlite_create_index({})` → handler error
-🔴 54. `sqlite_drop_index({})` → handler error
-🔴 55. `sqlite_execute_code({})` → handler error (has required `code` param)
-🔴 56. `sqlite_list_triggers({})` → success (table is optional)
-🔴 57. `sqlite_list_constraints({})` → handler error (table is required)
-🔴 58. `sqlite_alter_table({})` → handler error
-🔴 59. `sqlite_create_trigger({})` → handler error
-🔴 60. `sqlite_drop_trigger({})` → handler error
+> *Note*: Most monitoring tools have no required parameters.
+8. Test an invalid param type if applicable, e.g., passing string to a numeric limit if the schema has one.
 
 ---
 

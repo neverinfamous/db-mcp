@@ -18,7 +18,7 @@ import {
   isSpatialiteSystemTable,
   isSpatialiteSystemView,
   isSpatialiteSystemIndex,
-} from "./tools/core/tables.js";
+} from "./tools/schema/tables.js";
 
 /**
  * Get all resource definitions for the SQLite adapter
