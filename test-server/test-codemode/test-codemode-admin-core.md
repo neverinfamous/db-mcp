@@ -1,4 +1,4 @@
-# db-mcp Code Mode Testing: [admin]
+# db-mcp Code Mode Testing: [admin-core]
 
 > [!IMPORTANT]
 > **Do not track progress in this file.** Track your test progress, coverage matrix, and findings in your internal task tracking system (artifact). However, you SHOULD edit this file to fix any factual errors, broken code, or incorrect assertions in the test prompts.
@@ -107,225 +107,145 @@ All tools should return errors as strongly-typed structured objects instead of t
 - **Temporary tables**: `temp_*` (or `stress_*`) prefix
 - **Temporary views**: `temp_view_*` (or `stress_view_*`) prefix
 - Drop at the end of the script. If DROP fails due to lock, note and move on.
-  - **Temporary files**: Delete the following test artifacts after testing:
-  - `C:\\Users\\chris\\Desktop\\db-mcp\\test-server\\test-dump.sql`
-  - `C:\\Users\\chris\\Desktop\\db-mcp\\test-server\\test-backup.db`
-  - `C:\\Users\\chris\\Desktop\\db-mcp\\test-server\\test-vacuum-copy.db`
+  
 
 ---
 
-## Group Focus: admin
+## Group Focus: admin-core
 
 > **Instructions**: Execute every numbered checklist item with the exact inputs shown. Compare responses against the expected results. Report any deviation.
 
 ### Code Mode Methods
 
-- `sqlite.admin.pragmaDatabaseList`
-- `sqlite.admin.pragmaCompileOptions`
-- `sqlite.admin.pragmaSettings`
-- `sqlite.admin.pragmaTableInfo`
-- `sqlite.admin.indexStats`
-- `sqlite.admin.integrityCheck`
-- `sqlite.admin.analyze`
-- `sqlite.admin.dbstat`
-- `sqlite.admin.createView`
-- `sqlite.admin.listViews`
-- `sqlite.admin.dropView`
-- `sqlite.admin.listVirtualTables`
-- `sqlite.admin.virtualTableInfo`
-- `sqlite.admin.generateSeries`
-- `sqlite.admin.createRtreeTable` `[NATIVE ONLY]`
-- `sqlite.admin.createSeriesTable`
-- `sqlite.admin.backup` `[NATIVE ONLY]`
-- `sqlite.admin.verifyBackup` `[NATIVE ONLY]`
-- `sqlite.admin.restore` `[NATIVE ONLY]`
-- `sqlite.admin.dump` `[NATIVE ONLY]`
-- `sqlite.admin.vacuum`
-- `sqlite.admin.optimize`
-- `sqlite.admin.pragmaOptimize`
-- `sqlite.admin.analyzeCsvSchema` `[NATIVE ONLY]`
-- `sqlite.admin.createCsvTable` `[NATIVE ONLY]`
-
-- `sqlite.admin.reindex`
-- `sqlite.admin.wal`
-- `sqlite.admin.attachDatabase`
-- `sqlite.admin.detachDatabase`
-- `sqlite.admin.vacuumInto` `[NATIVE ONLY]`
-- `sqlite.admin.dropVirtualTable`
+- \`sqlite.admin.pragmaDatabaseList\`
+- \`sqlite.admin.pragmaCompileOptions\`
+- \`sqlite.admin.pragmaSettings\`
+- \`sqlite.admin.pragmaTableInfo\`
+- \`sqlite.admin.indexStats\`
+- \`sqlite.admin.integrityCheck\`
+- \`sqlite.admin.analyze\`
+- \`sqlite.admin.dbstat\`
+- \`sqlite.admin.backup\` \`[NATIVE ONLY]\`
+- \`sqlite.admin.verifyBackup\` \`[NATIVE ONLY]\`
+- \`sqlite.admin.restore\` \`[NATIVE ONLY]\`
+- \`sqlite.admin.dump\` \`[NATIVE ONLY]\`
+- \`sqlite.admin.vacuum\`
+- \`sqlite.admin.optimize\`
+- \`sqlite.admin.pragmaOptimize\`
+- \`sqlite.admin.reindex\`
+- \`sqlite.admin.wal\`
+- \`sqlite.admin.attachDatabase\`
+- \`sqlite.admin.detachDatabase\`
+- \`sqlite.admin.vacuumInto\` \`[NATIVE ONLY]\`
 - _(cross-group helpers used in test procedures)_
-- `sqlite.core.describeTable`
-- `sqlite.core.dropTable`
-
-> **Note**: The 7 **Server Audit Tools** (`sqlite_audit_list_backups`, `sqlite_audit_get_backup`, `sqlite_audit_diff_backup`, `sqlite_audit_restore_backup`, `sqlite_audit_cleanup`, `sqlite_audit_search`, `sqlite_server_config`) are not exposed in Code Mode by design. They are tested via direct tool calls in `test-tool-groups/test-admin-audit.md`.
+- \`sqlite.core.describeTable\`
+- \`sqlite.core.dropTable\`
 
 ## Phase 1: Pragma & Inspection — Happy Paths (batched)
 
-1. `sqlite.admin.pragmaDatabaseList()` → verify database path matches `test-encrypted.db`
-2. `sqlite.admin.pragmaCompileOptions()` → list of compile options
-3. `sqlite.admin.pragmaCompileOptions({filter: "FTS"})` → filtered to FTS options
-4. `sqlite.admin.pragmaSettings({pragma: "journal_mode"})` → `{value: "wal"}`
-5. `sqlite.admin.pragmaTableInfo({table: "test_products"})` → columns: id, name, description, price, category, created_at
-6. `sqlite.admin.indexStats()` → index statistics
-7. `sqlite.admin.integrityCheck()` → `ok`
-8. `sqlite.admin.analyze()` → success
-9. `sqlite.admin.dbstat({summarize: true})` → per-table storage
+1. \`sqlite.admin.pragmaDatabaseList()\` → verify database path matches \`test-encrypted.db\`
+2. \`sqlite.admin.pragmaCompileOptions()\` → list of compile options
+3. \`sqlite.admin.pragmaCompileOptions({filter: "FTS"})\` → filtered to FTS options
+4. \`sqlite.admin.pragmaSettings({pragma: "journal_mode"})\` → \`{value: "wal"}\`
+5. \`sqlite.admin.pragmaTableInfo({table: "test_products"})\` → columns: id, name, description, price, category, created_at
+6. \`sqlite.admin.indexStats()\` → index statistics
+7. \`sqlite.admin.integrityCheck()\` → \`ok\`
+8. \`sqlite.admin.analyze()\` → success
+9. \`sqlite.admin.dbstat({summarize: true})\` → per-table storage
 
-## Phase 2: View Management (batched)
+## Phase 2: Backup/Restore (batched)
 
-10. `sqlite.admin.createView({viewName: "temp_view_orders", selectQuery: "SELECT product_id, COUNT(*) as order_count, SUM(total_price) as revenue FROM test_orders GROUP BY product_id"})` → success
-11. `sqlite.admin.listViews()` → `temp_view_orders` present
-12. `sqlite.admin.dropView({viewName: "temp_view_orders"})` → success
+> Use absolute path for backup: \`C:\\\\Users\\\\chris\\\\Desktop\\\\db-mcp\\\\test-server\\\\test-backup.db\`
 
-## Phase 3: Virtual Tables (batched)
+10. \`sqlite.admin.backup({targetPath: "C:\\\\Users\\\\chris\\\\Desktop\\\\db-mcp\\\\test-server\\\\test-backup.db"})\` → Native: success. WASM: \`{success: false}\`
+11. \`sqlite.admin.verifyBackup({backupPath: "C:\\\\Users\\\\chris\\\\Desktop\\\\db-mcp\\\\test-server\\\\test-backup.db"})\` → Native: integrity verified. WASM: \`{success: false}\`
+12. \`sqlite.admin.restore({sourcePath: "C:\\\\Users\\\\chris\\\\Desktop\\\\db-mcp\\\\test-server\\\\test-backup.db"})\` → Native: restore success. WASM: \`{success: false}\`
+13. \`sqlite.admin.dump({outputPath: "C:\\\\Users\\\\chris\\\\Desktop\\\\db-mcp\\\\test-server\\\\test-dump.sql"})\` → success with \`path\` and \`durationMs\`
 
-13. `sqlite.admin.listVirtualTables()` → `test_articles_fts` present
-14. `sqlite.admin.virtualTableInfo({tableName: "test_articles_fts"})` → module and column info
-15. `sqlite.admin.generateSeries({start: 1, stop: 5, step: 1})` → 5 values
-16. `sqlite.admin.createRtreeTable({tableName: "temp_cm_rtree", dimensions: 2})` → Native: R-Tree created. WASM: `{success: false}` with `EXTENSION_MISSING`
-17. `sqlite.admin.createSeriesTable({tableName: "temp_cm_series", start: 1, stop: 10})` → regular table with 10 rows
-18. `sqlite.admin.dropVirtualTable({tableName: "temp_cm_rtree"})` → success (virtual table dropped)
-    Cleanup: drop `temp_cm_series` using `sqlite.core.dropTable` (regular table, not virtual)
+## Phase 3: Optimization (batched)
 
-## Phase 4: Backup/Restore (batched)
+14. \`sqlite.admin.vacuum()\` → success
+15. \`sqlite.admin.optimize()\` → optimization details
+16. \`sqlite.admin.pragmaOptimize()\` → distinct from \`optimize\` — runs \`PRAGMA optimize\`
 
-> Use absolute path for backup: `C:\Users\chris\Desktop\db-mcp\test-server\test-backup.db`
+## Phase 4: REINDEX & WAL Management (batched)
 
-19. `sqlite.admin.backup({targetPath: "C:\\Users\\chris\\Desktop\\db-mcp\\test-server\\test-backup.db"})` → Native: success. WASM: `{success: false}`
-20. `sqlite.admin.verifyBackup({backupPath: "C:\\Users\\chris\\Desktop\\db-mcp\\test-server\\test-backup.db"})` → Native: integrity verified. WASM: `{success: false}`
-21. `sqlite.admin.restore({sourcePath: "C:\\Users\\chris\\Desktop\\db-mcp\\test-server\\test-backup.db"})` → Native: restore success. WASM: `{success: false}`
-22. `sqlite.admin.dump({outputPath: "C:\\Users\\chris\\Desktop\\db-mcp\\test-server\\test-dump.sql"})` → success with `path` and `durationMs`
+17. \`sqlite.admin.reindex()\` → reindex entire database, success with \`durationMs\`
+18. \`sqlite.admin.reindex({target: "test_products"})\` → reindex all indexes on specific table, success
+19. \`sqlite.admin.reindex({target: "idx_orders_status"})\` → reindex specific index, success
+20. \`sqlite.admin.wal({action: "status"})\` → \`{success: true, journalMode: "wal"}\` (test.db uses WAL mode)
+21. \`sqlite.admin.wal({action: "disable"})\` → \`{success: true}\` (Native succeeds if no other connections are holding locks). Then \`sqlite.admin.wal({action: "enable"})\` → \`{success: true}\`
+22. \`sqlite.admin.wal({action: "enable"})\` → \`{success: true}\` with "already enabled" message (already WAL)
+23. \`sqlite.admin.wal({action: "checkpoint"})\` → \`{success: false}\` with \`DB_QUERY_FAILED\` "database table is locked" (due to active Code Mode connection in both Native and WASM). Then \`sqlite.admin.wal({action: "checkpoint", checkpointMode: "FULL"})\` → success
 
-## Phase 5: Optimization (batched)
-
-23. `sqlite.admin.vacuum()` → success
-24. `sqlite.admin.optimize()` → optimization details
-25. `sqlite.admin.pragmaOptimize()` → distinct from `optimize` — runs `PRAGMA optimize`
-
-## Phase 6: CSV (batched)
-
-> Use absolute path: `C:\Users\chris\Desktop\db-mcp\test-server\sample.csv`
-
-26. `sqlite.admin.analyzeCsvSchema({filePath: "C:\\Users\\chris\\Desktop\\db-mcp\\test-server\\sample.csv"})` → Native: inferred column types. WASM: `{success: false}` with `EXTENSION_MISSING`
-27. `sqlite.admin.createCsvTable({tableName: "temp_cm_csv", filePath: "C:\\Users\\chris\\Desktop\\db-mcp\\test-server\\sample.csv"})` → Native: virtual table. WASM: `{success: false}` with `EXTENSION_MISSING`
-28. Cleanup: drop `temp_cm_csv` (virtual)
-
-## Phase 8: REINDEX & WAL Management (batched)
-
-29. `sqlite.admin.reindex()` → reindex entire database, success with `durationMs`
-30. `sqlite.admin.reindex({target: "test_products"})` → reindex all indexes on specific table, success
-31. `sqlite.admin.reindex({target: "idx_orders_status"})` → reindex specific index, success
-32. `sqlite.admin.wal({action: "status"})` → `{success: true, journalMode: "wal"}` (test.db uses WAL mode)
-33. `sqlite.admin.wal({action: "disable"})` → `{success: true}` (Native succeeds if no other connections are holding locks). Then `sqlite.admin.wal({action: "enable"})` → `{success: true}`
-34. `sqlite.admin.wal({action: "enable"})` → `{success: true}` with "already enabled" message (already WAL)
-35. `sqlite.admin.wal({action: "checkpoint"})` → `{success: false}` with `DB_QUERY_FAILED` "database table is locked" (due to active Code Mode connection in both Native and WASM). Then `sqlite.admin.wal({action: "checkpoint", checkpointMode: "FULL"})` → success
-
-## Phase 9: Database Management (batched)
+## Phase 5: Database Management (batched)
 
 > Use absolute paths where required
 
-36. `sqlite.admin.attachDatabase({filepath: "C:\\Users\\chris\\Desktop\\db-mcp\\test-server\\test-backup.db", alias: "temp_attached"})` → Depends on backup file existing from Phase 4. If not present, note dependency. Expect structured success with `alias` and `filepath`. (Note: In WASM mode, this succeeds by transparently creating an empty virtual file in the WASM virtual filesystem).
-37. `sqlite.admin.pragmaDatabaseList()` → verify `temp_attached` appears in attached databases list
-38. `sqlite.admin.detachDatabase({alias: "temp_attached"})` → success with `message`
-39. `sqlite.admin.vacuumInto({outputPath: "C:\\Users\\chris\\Desktop\\db-mcp\\test-server\\test-vacuum-copy.db"})` → Native: success with `outputPath` and `sizeBytes`. WASM: `{success: false}` with `VALIDATION_ERROR`
+24. \`sqlite.admin.attachDatabase({filepath: "C:\\\\Users\\\\chris\\\\Desktop\\\\db-mcp\\\\test-server\\\\test-backup.db", alias: "temp_attached"})\` → Depends on backup file existing from Phase 2. If not present, note dependency. Expect structured success with \`alias\` and \`filepath\`. (Note: In WASM mode, this succeeds by transparently creating an empty virtual file in the WASM virtual filesystem).
+25. \`sqlite.admin.pragmaDatabaseList()\` → verify \`temp_attached\` appears in attached databases list
+26. \`sqlite.admin.detachDatabase({alias: "temp_attached"})\` → success with \`message\`
+27. \`sqlite.admin.vacuumInto({outputPath: "C:\\\\Users\\\\chris\\\\Desktop\\\\db-mcp\\\\test-server\\\\test-vacuum-copy.db"})\` → Native: success with \`outputPath\` and \`sizeBytes\`. WASM: \`{success: false}\` with \`VALIDATION_ERROR\`
 
-## Phase 10: Admin Domain Errors (batched)
+## Phase 6: Admin Domain Errors (batched)
 
-🔴 40. `sqlite.admin.pragmaTableInfo({table: "nonexistent_xyz"})` → `{success: false}` with `TABLE_NOT_FOUND` error
-🔴 41. `sqlite.admin.virtualTableInfo({tableName: "nonexistent_xyz"})` → `{success: false}`
-🔴 42. `sqlite.admin.verifyBackup({backupPath: "nonexistent_file.db"})` → `{success: false}`
-🔴 43. `sqlite.admin.dropView({viewName: "nonexistent_xyz", ifExists: false})` → `{success: false}`
-🔴 44. `sqlite.admin.attachDatabase({filepath: "nonexistent_file.db", alias: "bad_db"})` → `{success: false}`
-🔴 45. `sqlite.admin.attachDatabase({filepath: "../../../etc/passwd", alias: "evil"})` → `{success: false}` (path traversal rejection)
-🔴 46. `sqlite.admin.detachDatabase({alias: "main"})` → `{success: false}` (cannot detach main)
-🔴 47. `sqlite.admin.detachDatabase({alias: "nonexistent_alias"})` → `{success: false}`
-🔴 48. `sqlite.admin.vacuumInto({outputPath: "../../../tmp/evil.db"})` → `{success: false}` (path traversal rejection)
-🔴 49. `sqlite.admin.dump({outputPath: "../../../tmp/evil.sql"})` → `{success: false}` (path traversal rejection)
-🔴 50. `sqlite.admin.reindex({target: "nonexistent_xyz"})` → `{success: false}` (no such index or table)
-🔴 51. `sqlite.admin.reindex({target: "../../etc/passwd"})` → `{success: false}` (identifier validation)
-🔴 52. `sqlite.admin.attachDatabase({filepath: "C:\\Windows\\System32\\calc.exe", alias: "evil"})` → `{success: false}` (ALLOWED_IO_ROOTS boundary rejection)
-🔴 53. `sqlite.admin.dump({outputPath: "C:\\Windows\\System32\\dump.sql"})` → `{success: false}` (ALLOWED_IO_ROOTS boundary rejection)
-🔴 54. `sqlite.admin.vacuumInto({outputPath: "C:\\Windows\\System32\\vacuum.db"})` → `{success: false}` (ALLOWED_IO_ROOTS boundary rejection)
+🔴 28. \`sqlite.admin.pragmaTableInfo({table: "nonexistent_xyz"})\` → \`{success: false}\` with \`TABLE_NOT_FOUND\` error
+🔴 29. \`sqlite.admin.verifyBackup({backupPath: "nonexistent_file.db"})\` → \`{success: false}\`
+🔴 30. \`sqlite.admin.attachDatabase({filepath: "nonexistent_file.db", alias: "bad_db"})\` → \`{success: false}\`
+🔴 31. \`sqlite.admin.attachDatabase({filepath: "../../../etc/passwd", alias: "evil"})\` → \`{success: false}\` (path traversal rejection)
+🔴 32. \`sqlite.admin.detachDatabase({alias: "main"})\` → \`{success: false}\` (cannot detach main)
+🔴 33. \`sqlite.admin.detachDatabase({alias: "nonexistent_alias"})\` → \`{success: false}\`
+🔴 34. \`sqlite.admin.vacuumInto({outputPath: "../../../tmp/evil.db"})\` → \`{success: false}\` (path traversal rejection)
+🔴 35. \`sqlite.admin.dump({outputPath: "../../../tmp/evil.sql"})\` → \`{success: false}\` (path traversal rejection)
+🔴 36. \`sqlite.admin.reindex({target: "nonexistent_xyz"})\` → \`{success: false}\` (no such index or table)
+🔴 37. \`sqlite.admin.reindex({target: "../../etc/passwd"})\` → \`{success: false}\` (identifier validation)
+🔴 38. \`sqlite.admin.attachDatabase({filepath: "C:\\\\Windows\\\\System32\\\\calc.exe", alias: "evil"})\` → \`{success: false}\` (ALLOWED_IO_ROOTS boundary rejection)
+🔴 39. \`sqlite.admin.dump({outputPath: "C:\\\\Windows\\\\System32\\\\dump.sql"})\` → \`{success: false}\` (ALLOWED_IO_ROOTS boundary rejection)
+🔴 40. \`sqlite.admin.vacuumInto({outputPath: "C:\\\\Windows\\\\System32\\\\vacuum.db"})\` → \`{success: false}\` (ALLOWED_IO_ROOTS boundary rejection)
 
-## Phase 11: Gotcha Edge Cases (batched)
+## Phase 7: Gotcha Edge Cases (batched)
 
-55. `sqlite.admin.generateSeries({start: 1, stop: 10, step: 2})` → 5 values: 1, 3, 5, 7, 9 (non-default step value)
-56. `sqlite.admin.pragmaSettings({pragma: "cache_size", value: "2000"})` → set cache_size, then `sqlite.admin.pragmaSettings({pragma: "cache_size"})` → verify read-back returns the set value
-57. `sqlite.admin.createSeriesTable({tableName: "temp_cm_series_regular", start: 1, stop: 5})` → creates a REGULAR table (not virtual). Verify with `sqlite.core.describeTable({table: "temp_cm_series_regular"})` → success, then `sqlite.core.dropTable({table: "temp_cm_series_regular"})` → success (gotcha #15: use `dropTable`, not `dropVirtualTable`)
-58. `sqlite.admin.dropVirtualTable({tableName: "test_products"})` → `{success: false}` — test_products is a regular table, not a virtual table (domain error)
+41. \`sqlite.admin.pragmaSettings({pragma: "cache_size", value: "2000"})\` → set cache_size, then \`sqlite.admin.pragmaSettings({pragma: "cache_size"})\` → verify read-back returns the set value
 
-## Phase 12: Multi-Step Workflow
+## Phase 8: Multi-Step Workflow
 
-### 12.1 — Database health check pipeline
+### 8.1 — Database health check pipeline
 
-```javascript
+\`\`\`javascript
 const failures = [];
 const integrity = await sqlite.admin.integrityCheck();
 if (integrity.integrity !== "ok") failures.push("integrity check failed");
 
 const journal = await sqlite.admin.pragmaSettings({ pragma: "journal_mode" });
 if (journal.value !== "wal")
-  failures.push(`expected WAL, got ${journal.value}`);
+  failures.push(\`expected WAL, got \${journal.value}\`);
 
 const storage = await sqlite.admin.dbstat({ summarize: true });
-const views = await sqlite.admin.listViews();
-const vtables = await sqlite.admin.listVirtualTables();
 
 return {
   failures,
   success: failures.length === 0,
   summary: {
     integrity: "ok",
-    journalMode: journal.value,
-    viewCount: views?.views?.length,
-    virtualTableCount: vtables?.virtualTables?.length,
+    journalMode: journal.value
   },
 };
-```
+\`\`\`
 
-### 12.2 — View lifecycle
+## Phase 9: Zod Validation Sweep
 
-```javascript
-const failures = [];
-await sqlite.admin.createView({
-  viewName: "temp_view_cm_test",
-  selectQuery: "SELECT COUNT(*) as n FROM test_products",
-});
-const views = await sqlite.admin.listViews();
-const found = views.views?.some((v) => v.name === "temp_view_cm_test");
-if (!found) failures.push("view not found after creation");
-await sqlite.admin.dropView({ viewName: "temp_view_cm_test" });
-return { failures, success: failures.length === 0 };
-```
-
-## Phase 13: Zod Validation Sweep
-
-🔴 59. `sqlite.admin.backup({})` → `{success: false}`
-🔴 60. `sqlite.admin.restore({})` → `{success: false}`
-🔴 61. `sqlite.admin.verifyBackup({})` → `{success: false}`
-🔴 62. `sqlite.admin.pragmaTableInfo({})` → `{success: false}`
-🔴 63. `sqlite.admin.pragmaSettings({})` → `{success: false}`
-
-🔴 64. `sqlite.admin.createView({})` → `{success: false}`
-🔴 65. `sqlite.admin.dropView({})` → `{success: false}`
-🔴 66. `sqlite.admin.virtualTableInfo({})` → `{success: false}`
-🔴 67. `sqlite.admin.dropVirtualTable({})` → `{success: false}`
-🔴 68. `sqlite.admin.createCsvTable({})` → `{success: false}`
-🔴 69. `sqlite.admin.analyzeCsvSchema({})` → `{success: false}`
-🔴 70. `sqlite.admin.createRtreeTable({})` → `{success: false}`
-🔴 71. `sqlite.admin.createSeriesTable({})` → `{success: false}`
-🔴 72. `sqlite.admin.generateSeries({})` → `{success: false}`
-🔴 73. `sqlite.admin.dbstat({})` → `{success: false}` or success (no required params)
-🔴 74. `sqlite.admin.attachDatabase({})` → `{success: false}` handler error
-🔴 75. `sqlite.admin.detachDatabase({})` → `{success: false}` handler error
-🔴 76. `sqlite.admin.vacuumInto({})` → `{success: false}` handler error
-🔴 77. `sqlite.admin.dump({})` → `{success: false}` handler error
-🔴 78. `sqlite.admin.reindex({})` → success (target is optional — reindexes entire database)
-🔴 79. `sqlite.admin.wal({})` → `{success: false}` handler error (action is required)
-
-## Phase 14: Wrong-Type Numeric Coercion
-
-🔴 80. `sqlite.admin.generateSeries({start: "abc", stop: 5, step: 1})` → handler error, NOT raw MCP `-32602`
-🔴 81. `sqlite.admin.createSeriesTable({tableName: "temp_cm_coerce", start: "abc", stop: 5})` → handler error, NOT raw MCP
+🔴 42. \`sqlite.admin.backup({})\` → \`{success: false}\`
+🔴 43. \`sqlite.admin.restore({})\` → \`{success: false}\`
+🔴 44. \`sqlite.admin.verifyBackup({})\` → \`{success: false}\`
+🔴 45. \`sqlite.admin.pragmaTableInfo({})\` → \`{success: false}\`
+🔴 46. \`sqlite.admin.pragmaSettings({})\` → \`{success: false}\`
+🔴 47. \`sqlite.admin.dbstat({})\` → \`{success: false}\` or success (no required params)
+🔴 48. \`sqlite.admin.attachDatabase({})\` → \`{success: false}\` handler error
+🔴 49. \`sqlite.admin.detachDatabase({})\` → \`{success: false}\` handler error
+🔴 50. \`sqlite.admin.vacuumInto({})\` → \`{success: false}\` handler error
+🔴 51. \`sqlite.admin.dump({})\` → \`{success: false}\` handler error
+🔴 52. \`sqlite.admin.reindex({})\` → success (target is optional — reindexes entire database)
+🔴 53. \`sqlite.admin.wal({})\` → \`{success: false}\` handler error (action is required)
 
 ---
 

@@ -427,6 +427,9 @@ return { failures, success: failures.length === 0 };
 🔴 106. `sqlite.core.disableVersioning({})` → `{success: false}` handler error
 🔴 107. `sqlite.core.checkVersion({})` → `{success: false}` handler error
 🔴 108. `sqlite.core.conditionalUpdate({})` → `{success: false}` handler error
+🔴 108.1. `sqlite.core.upsert({})` → `{success: false}` handler error
+🔴 108.2. `sqlite.core.batchInsert({})` → `{success: false}` handler error
+🔴 108.3. `sqlite.core.listTables({})` → success (returns all tables)
 
 ## Phase 5: Wrong-Type Numeric Coercion
 
