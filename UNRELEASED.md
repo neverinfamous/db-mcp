@@ -6,6 +6,7 @@
 - Added `sqlite_active_locks`, `sqlite_wal_size`, `sqlite_memory_usage`, and `sqlite_database_stats` tools to the `monitoring` group.
 
 ### Changed
+- Removed hardcoded `v5.0.1` version strings from `DOCKER_README.md` and `server.json` in favor of `<version>` and `latest` tags respectively to reduce maintenance overhead during releases.
 **Dependency Updates**
 - Bump `better-sqlite3` from `12.10.0` to `12.10.1`
 - Bump `acorn` from `8.16.0` to `8.17.0`

@@ -15,7 +15,7 @@
     },
     {
       "registryType": "oci",
-      "identifier": "docker.io/writenotenow/db-mcp:v5.0.1",
+      "identifier": "docker.io/writenotenow/db-mcp:latest",
       "transport": {
         "type": "stdio"
       }
