@@ -16,7 +16,7 @@ async function generateDocs() {
   const adapter = createNativeSqliteAdapter();
   
   // Try to connect to an in-memory DB to successfully initialize tool lists
-  await adapter.connect({ type: "sqlite", filePath: ":memory:" });
+  await adapter.connect({ type: "sqlite", connectionString: ":memory:" });
   
   const allTools = adapter.getToolDefinitions();
   
