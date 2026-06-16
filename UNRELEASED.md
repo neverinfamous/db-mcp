@@ -6,6 +6,7 @@
 - Added `sqlite_active_locks`, `sqlite_wal_size`, `sqlite_memory_usage`, and `sqlite_database_stats` tools to the `monitoring` group.
 
 ### Changed
+- Updated Playwright E2E configuration to output its audit database to `logs/playwright-audit.db` instead of `test-server/audit.db` to prevent workspace clutter.
 - Removed hardcoded `v5.0.1` version strings from `DOCKER_README.md` and `server.json` in favor of `<version>` and `latest` tags respectively to reduce maintenance overhead during releases.
 - Configured dynamic version injection in `docker-publish.yml` to automatically substitute `<version>` in `DOCKER_README.md` before publishing to Docker Hub.
 **Dependency Updates**
