@@ -36,6 +36,7 @@
     "bench:verbose": "vitest bench --run --reporter=verbose",
     "clean": "rimraf dist",
     "generate:instructions": "node scripts/generate-server-instructions.ts",
+    "generate:docs": "tsx scripts/generate-docs.ts",
     "prepublishOnly": "pnpm run build"
   },
   "keywords": [
