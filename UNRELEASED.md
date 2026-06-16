@@ -7,6 +7,7 @@
 
 ### Changed
 - Removed hardcoded `v5.0.1` version strings from `DOCKER_README.md` and `server.json` in favor of `<version>` and `latest` tags respectively to reduce maintenance overhead during releases.
+- Configured dynamic version injection in `docker-publish.yml` to automatically substitute `<version>` in `DOCKER_README.md` before publishing to Docker Hub.
 **Dependency Updates**
 - Bump `better-sqlite3` from `12.10.0` to `12.10.1`
 - Bump `acorn` from `8.16.0` to `8.17.0`
