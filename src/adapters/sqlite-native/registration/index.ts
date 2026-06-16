@@ -16,13 +16,16 @@ import { getJsonHelperTools } from "../../sqlite/tools/json-helpers/index.js";
 import { getTextTools } from "../../sqlite/tools/text/index.js";
 import { getFtsTools } from "../../sqlite/tools/fts.js";
 import { getStatsTools } from "../../sqlite/tools/stats/index.js";
+import { getPerformanceTools } from "../../sqlite/tools/performance/index.js";
 import { getVirtualTools } from "../../sqlite/tools/virtual/index.js";
+import { getSchemaTools } from "../../sqlite/tools/schema/index.js";
 import { getVectorTools } from "../../sqlite/tools/vector/index.js";
 import { getGeoTools } from "../../sqlite/tools/geo.js";
 import { getAdminTools } from "../../sqlite/tools/admin/index.js";
 import { getIntrospectionTools } from "../../sqlite/tools/introspection/index.js";
 import { getMigrationTools } from "../../sqlite/tools/migration/index.js";
 import { getCodeModeTools } from "../../sqlite/tools/codemode.js";
+import { getMonitoringTools } from "../../sqlite/tools/monitoring/index.js";
 
 // Import native-specific tools
 import { getTransactionTools } from "../tools/transactions.js";
@@ -45,13 +48,16 @@ export function getNativeToolDefinitions(
     ...getTextTools(sharedAdapter),
     ...getFtsTools(sharedAdapter),
     ...getStatsTools(sharedAdapter),
+    ...getPerformanceTools(sharedAdapter),
     ...getVirtualTools(sharedAdapter),
+    ...getSchemaTools(sharedAdapter),
     ...getVectorTools(sharedAdapter),
     ...getGeoTools(sharedAdapter),
     ...getAdminTools(sharedAdapter),
     ...getIntrospectionTools(sharedAdapter),
     ...getMigrationTools(sharedAdapter),
     ...getCodeModeTools(sharedAdapter),
+    ...getMonitoringTools(sharedAdapter),
 
     // Native-only tools
     ...getTransactionTools(adapter),

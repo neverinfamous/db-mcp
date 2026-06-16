@@ -144,6 +144,9 @@ describe("Tool Output Schema Invariants (Native)", () => {
       "json",
       "text",
       "stats",
+      "performance",
+      "schema",
+      "monitoring",
       "vector",
       "admin",
       "transactions",
@@ -254,13 +257,29 @@ describe("Tool Output Schema Invariants (Native)", () => {
       ["sqlite_stats_outliers", "StatsOutliersOutputSchema"],
       ["sqlite_stats_regression", "StatsRegressionOutputSchema"],
       ["sqlite_stats_hypothesis", "StatsHypothesisOutputSchema"],
-      ["sqlite_stats_detect_anomalies", "StatsDetectAnomaliesOutputSchema"],
-      ["sqlite_stats_detect_bloat", "StatsDetectBloatOutputSchema"],
-      [
-        "sqlite_stats_detect_schema_risks",
-        "StatsDetectSchemaRisksOutputSchema",
-      ],
       ["sqlite_stats_sample", "StatsSampleOutputSchema"],
+      // Performance
+      ["sqlite_explain_query", "PerformanceExplainQueryOutputSchema"],
+      ["sqlite_query_cost", "PerformanceQueryCostOutputSchema"],
+      ["sqlite_index_hit_rate", "PerformanceIndexHitRateOutputSchema"],
+      ["sqlite_detect_query_anomalies", "PerformanceDetectAnomaliesOutputSchema"],
+      ["sqlite_detect_bloat_risk", "PerformanceDetectBloatOutputSchema"],
+      ["sqlite_detect_schema_risks", "PerformanceDetectSchemaRisksOutputSchema"],
+      // Monitoring
+      ["sqlite_active_locks", "ActiveLocksOutputSchema"],
+      ["sqlite_wal_size", "WalSizeOutputSchema"],
+      ["sqlite_memory_usage", "MemoryUsageOutputSchema"],
+      ["sqlite_database_stats", "DatabaseStatsOutputSchema"],
+      // View tools
+      ["sqlite_create_view", "CreateTableOutputSchema"], // Reusing schema
+      ["sqlite_list_views", "ListViewsOutputSchema"],
+      ["sqlite_drop_view", "DropTableOutputSchema"], // Reusing schema
+      ["sqlite_generate_series", "GenerateSeriesOutputSchema"],
+      // Additional schema tools
+      ["sqlite_alter_table", "AlterTableOutputSchema"],
+      ["sqlite_create_trigger", "CreateTriggerOutputSchema"],
+      ["sqlite_drop_trigger", "DropTriggerOutputSchema"],
+
 
       // Window function tools
       ["sqlite_window_row_number", "WindowRowNumberOutputSchema"],

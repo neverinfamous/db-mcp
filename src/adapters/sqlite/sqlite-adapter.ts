@@ -336,11 +336,14 @@ export class SqliteAdapter extends DatabaseAdapter {
       "json",
       "text",
       "stats",
+      "performance",
+      "schema",
       "vector",
       "admin",
       "geo",
       "introspection",
       "migration",
+      "monitoring",
     ];
   }
 

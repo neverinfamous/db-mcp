@@ -460,13 +460,13 @@ describe("Statistics Tools", () => {
     });
   });
 
-  describe("sqlite_stats_detect_anomalies", () => {
+  describe("sqlite_detect_query_anomalies", () => {
     it("should detect anomalies in numeric columns", async () => {
       // First, insert an outlier
       await adapter.executeWriteQuery(
         `INSERT INTO sales (id, product, category, price, quantity, date) VALUES (11, 'Golden Apple', 'Fruit', 100.0, 10, '2024-01-11')`,
       );
-      const result = (await tools.get("sqlite_stats_detect_anomalies")?.({
+      const result = (await tools.get("sqlite_detect_query_anomalies")?.({
         table: "sales",
         threshold: 1.0,
       })) as {
@@ -482,7 +482,7 @@ describe("Statistics Tools", () => {
     });
 
     it("should handle single column selection and where clause", async () => {
-      const result = (await tools.get("sqlite_stats_detect_anomalies")?.({
+      const result = (await tools.get("sqlite_detect_query_anomalies")?.({
         table: "sales",
         column: "price",
         threshold: 1.0,
@@ -495,7 +495,7 @@ describe("Statistics Tools", () => {
     });
 
     it("should handle multiple columns selection", async () => {
-      const result = (await tools.get("sqlite_stats_detect_anomalies")?.({
+      const result = (await tools.get("sqlite_detect_query_anomalies")?.({
         table: "sales",
         columns: ["price", "quantity"],
         threshold: 1.0,
@@ -505,9 +505,9 @@ describe("Statistics Tools", () => {
     });
   });
 
-  describe("sqlite_stats_detect_bloat", () => {
+  describe("sqlite_detect_bloat_risk", () => {
     it("should analyze database bloat successfully", async () => {
-      const result = (await tools.get("sqlite_stats_detect_bloat")?.({
+      const result = (await tools.get("sqlite_detect_bloat_risk")?.({
         limit: 10,
         includeZeroRisk: true,
       })) as {
@@ -522,14 +522,14 @@ describe("Statistics Tools", () => {
     });
   });
 
-  describe("sqlite_stats_detect_schema_risks", () => {
+  describe("sqlite_detect_schema_risks", () => {
     it("should analyze schema risks successfully", async () => {
       // Create a table missing a primary key and with many columns to trigger some risk
       await adapter.executeWriteQuery(
         `CREATE TABLE risk_test (col1 TEXT, col2 INTEGER)`,
       );
       // Insert some rows to ensure it might show up in risks if rowCount > threshold, but we're including zero risk
-      const result = (await tools.get("sqlite_stats_detect_schema_risks")?.({
+      const result = (await tools.get("sqlite_detect_schema_risks")?.({
         limit: 10,
         includeZeroRisk: true,
       })) as {
@@ -556,7 +556,7 @@ describe("Statistics Tools", () => {
         `CREATE TABLE fk_test (id INTEGER PRIMARY KEY, parent_id INTEGER, FOREIGN KEY(parent_id) REFERENCES text_pk_test(id))`
       );
       
-      const result = (await tools.get("sqlite_stats_detect_schema_risks")?.({
+      const result = (await tools.get("sqlite_detect_schema_risks")?.({
         limit: 10,
         includeZeroRisk: true,
       })) as {
@@ -580,7 +580,7 @@ describe("Statistics Tools", () => {
       await adapter.executeWriteQuery(
         `CREATE TABLE untyped_test (id INTEGER PRIMARY KEY, untyped_col)`
       );
-      const result = (await tools.get("sqlite_stats_detect_schema_risks")?.({
+      const result = (await tools.get("sqlite_detect_schema_risks")?.({
         includeZeroRisk: true,
       })) as {
         success: boolean;
@@ -818,7 +818,7 @@ describe("Statistics Tools", () => {
     });
 
     it("should return TABLE_NOT_FOUND for nonexistent table (anomalies)", async () => {
-      const result = (await tools.get("sqlite_stats_detect_anomalies")?.({
+      const result = (await tools.get("sqlite_detect_query_anomalies")?.({
         table: "nonexistent_table",
       })) as { success: boolean; code?: string };
 
@@ -827,7 +827,7 @@ describe("Statistics Tools", () => {
     });
 
     it("should return COLUMN_NOT_FOUND for nonexistent column (anomalies)", async () => {
-      const result = (await tools.get("sqlite_stats_detect_anomalies")?.({
+      const result = (await tools.get("sqlite_detect_query_anomalies")?.({
         table: "sales",
         column: "nonexistent_col",
       })) as { success: boolean; code?: string };

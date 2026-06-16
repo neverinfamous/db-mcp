@@ -516,11 +516,14 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
       "json",
       "text",
       "stats",
+      "performance",
+      "schema",
       "vector",
       "admin",
       "geo",
       "introspection",
       "migration",
+      "monitoring",
       "transactions",
     ];
   }

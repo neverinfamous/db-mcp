@@ -94,7 +94,7 @@ describe("getToolGroup", () => {
     // TOOL_GROUPS uses base names without prefix
     const group = getToolGroup("list_tables");
 
-    expect(group).toBe("core");
+    expect(group).toBe("schema");
   });
 
   it("should return undefined for unknown tool", () => {
@@ -109,8 +109,8 @@ describe("getToolGroup", () => {
     // Second call hits the cache (line 66)
     const second = getToolGroup("describe_table");
 
-    expect(first).toBe("core");
-    expect(second).toBe("core");
+    expect(first).toBe("schema");
+    expect(second).toBe("schema");
   });
 });
 

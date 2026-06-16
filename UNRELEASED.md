@@ -24,6 +24,8 @@
 - Re-distributed the `starter` and `analytics` meta-group shortcuts to strictly adhere to the 70-tool maximum limit by removing `text` from `starter` and `json` from `analytics`.
 
 ### Fixed
+- Fixed NativeSqliteAdapter tool registration failing to load the new `schema`, `performance`, and `monitoring` tool groups.
+- Fixed 115 test failures resulting from missing schemas in `toolSchemaMapping` and missing group declarations on the native and WASM adapters.
 - Removed unneeded defensive code checks in stateful HTTP sessions (`js/unneeded-defensive-code`)
 - Removed `isError: true` override for structured error responses (`success: false`) in tool registration, ensuring LLM clients correctly parse P154-style logical errors as structured JSON.
 - Fixed Playwright E2E tests incorrectly asserting `isError: true` for expected structured logic errors.
