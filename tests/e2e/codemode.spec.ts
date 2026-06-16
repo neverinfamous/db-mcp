@@ -127,7 +127,7 @@ test.describe("Code Mode: API Discoverability", () => {
       expectSuccess(p);
       const result = p.result as Record<string, unknown>;
       expect(Array.isArray(result.groups)).toBe(true);
-      expect((result.groups as string[]).length).toBe(isWasm ? 9 : 10);
+      expect((result.groups as string[]).length).toBe(isWasm ? 12 : 13);
     } finally {
       await client.close();
     }
@@ -620,7 +620,7 @@ test.describe("Code Mode: API Discoverability", () => {
       expectSuccess(p);
       const result = p.result as Record<string, unknown>;
       const groups = result.groups as string[];
-      expect(groups.length).toBe(isWasm ? 9 : 10);
+      expect(groups.length).toBe(isWasm ? 12 : 13);
       const expected = isWasm
         ? [
             "core",
@@ -739,7 +739,7 @@ test.describe("Code Mode: API Discoverability", () => {
       const p = await callToolAndParse(client, "sqlite_execute_code", { code });
       expectSuccess(p);
       const result = p.result as Record<string, number>;
-      expect(Object.keys(result).length).toBe(isWasm ? 9 : 10);
+      expect(Object.keys(result).length).toBe(isWasm ? 12 : 13);
       for (const [group, count] of Object.entries(result)) {
         expect(count, `${group} should have >0 methods`).toBeGreaterThan(0);
       }

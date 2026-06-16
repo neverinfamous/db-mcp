@@ -161,7 +161,7 @@ test.describe("Zod Sweep: Stats", () => {
     "sqlite_stats_regression",
     "sqlite_stats_hypothesis",
     // Anomaly Detection (detect_bloat and detect_schema_risks accept {} via .default())
-    "sqlite_stats_detect_anomalies",
+    "sqlite_detect_query_anomalies",
   ];
 
   for (const tool of tools) {

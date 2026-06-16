@@ -117,7 +117,7 @@ test.describe("E2E Tool Execution (via MCP SDK Client)", () => {
       const response = await client.callTool({
         name: "sqlite_execute_code",
         arguments: {
-          code: "const tables = await sqlite.core.listTables(); return tables;",
+          code: "const tables = await sqlite.schema.listTables(); return tables;",
         },
       });
 

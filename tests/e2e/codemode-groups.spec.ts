@@ -65,7 +65,7 @@ test.describe("Code Mode Groups: Core", () => {
     const client = await createClient(getBaseURL(testInfo));
     try {
       const p = await callToolAndParse(client, "sqlite_execute_code", {
-        code: "return await sqlite.core.listTables();",
+        code: "return await sqlite.schema.listTables();",
       });
       expectSuccess(p);
       const result = p.result as Record<string, unknown>;
