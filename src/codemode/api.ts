@@ -265,6 +265,9 @@ export class SqliteApi {
   readonly geo: GroupApiRecord;
   readonly introspection: GroupApiRecord;
   readonly migration: GroupApiRecord;
+    readonly schema: GroupApiRecord;
+    readonly performance: GroupApiRecord;
+    readonly monitoring: GroupApiRecord;
 
   private readonly toolsByGroup: Map<string, ToolDefinition[]>;
   private readonly baseContext: RequestContext | undefined;
@@ -282,7 +285,7 @@ export class SqliteApi {
       this.toolsByGroup.set(tool.group, existing);
     }
 
-    // Create group-specific APIs for all 9 groups
+    // Create group-specific APIs for all groups
     this.core = createGroupApi(
       "core",
       this.toolsByGroup.get("core") ?? [],
@@ -333,6 +336,21 @@ export class SqliteApi {
       this.toolsByGroup.get("migration") ?? [],
       baseContext,
     );
+    this.schema = createGroupApi(
+      "schema",
+      this.toolsByGroup.get("schema") ?? [],
+      baseContext,
+    );
+    this.performance = createGroupApi(
+      "performance",
+      this.toolsByGroup.get("performance") ?? [],
+      baseContext,
+    );
+    this.monitoring = createGroupApi(
+      "monitoring",
+      this.toolsByGroup.get("monitoring") ?? [],
+      baseContext,
+    );
   }
 
   /**
@@ -372,13 +390,16 @@ export class SqliteApi {
       }
     }
 
-    // Top-level convenience aliases (if core group is active)
-    if (activeGroups.includes("core")) {
-      bindings["readQuery"] = this.core["readQuery"];
-      bindings["writeQuery"] = this.core["writeQuery"];
-      bindings["listTables"] = this.core["listTables"];
-      bindings["describeTable"] = this.core["describeTable"];
-    }
+      // Top-level convenience aliases (if core group is active)
+      if (activeGroups.includes("core")) {
+        bindings["readQuery"] = this.core["readQuery"];
+        bindings["writeQuery"] = this.core["writeQuery"];
+      }
+      
+      if (activeGroups.includes("schema")) {
+        bindings["listTables"] = this.schema["listTables"];
+        bindings["describeTable"] = this.schema["describeTable"];
+      }
 
     // Progress notification reporting
     bindings["reportProgress"] = async (

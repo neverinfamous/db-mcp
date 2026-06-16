@@ -80,7 +80,7 @@ test.describe("Code Mode Groups: Core", () => {
     const client = await createClient(getBaseURL(testInfo));
     try {
       const p = await callToolAndParse(client, "sqlite_execute_code", {
-        code: `return await sqlite.core.describeTable("test_products");`,
+        code: `return await sqlite.schema.describeTable("test_products");`,
       });
       expectSuccess(p);
       const result = p.result as Record<string, unknown>;
@@ -94,7 +94,7 @@ test.describe("Code Mode Groups: Core", () => {
     const client = await createClient(getBaseURL(testInfo));
     try {
       const p = await callToolAndParse(client, "sqlite_execute_code", {
-        code: "return await sqlite.core.getIndexes();",
+        code: "return await sqlite.schema.getIndexes();",
       });
       expectSuccess(p);
       const result = p.result as Record<string, unknown>;

@@ -156,7 +156,7 @@ test.describe("Code Mode: API Discoverability", () => {
       // Dynamic filtering removes 'transactions' in WASM
       const code = isWasm
         ? `
-          const groups = ["core","json","text","stats","vector","admin","geo","introspection","migration"];
+          const groups = ["core","json","text","vector","admin","geo","introspection","migration","schema","performance","monitoring"];
           const results = {};
           for (const g of groups) {
             const h = await sqlite[g].help();
@@ -165,7 +165,7 @@ test.describe("Code Mode: API Discoverability", () => {
           return results;
         `
         : `
-          const groups = ["core","json","text","stats","vector","admin","transactions","geo","introspection","migration"];
+          const groups = ["core","json","text","vector","admin","transactions","geo","introspection","migration","schema","performance","monitoring"];
           const results = {};
           for (const g of groups) {
             const h = await sqlite[g].help();
@@ -182,7 +182,7 @@ test.describe("Code Mode: API Discoverability", () => {
             "core",
             "json",
             "text",
-            "stats",
+            
             "vector",
             "admin",
             "geo",
@@ -193,7 +193,7 @@ test.describe("Code Mode: API Discoverability", () => {
             "core",
             "json",
             "text",
-            "stats",
+            
             "vector",
             "admin",
             "transactions",
@@ -252,7 +252,7 @@ test.describe("Code Mode: Readonly", () => {
     const client = await createClient(getBaseURL(testInfo));
     try {
       const p = await callToolAndParse(client, "sqlite_execute_code", {
-        code: `return await sqlite.core.createTable({ table: "_e2e_readonly_test", columns: [{name: "id", type: "INTEGER"}] });`,
+        code: `return await sqlite.schema.createTable({ table: "_e2e_readonly_test", columns: [{name: "id", type: "INTEGER"}] });`,
         readonly: true,
       });
       // Native: success: false with CODEMODE_READONLY_VIOLATION
@@ -261,7 +261,7 @@ test.describe("Code Mode: Readonly", () => {
       // Cleanup in case WASM created it
       if (p.success) {
         await callToolAndParse(client, "sqlite_execute_code", {
-          code: `return await sqlite.core.dropTable({ table: "_e2e_readonly_test" });`,
+          code: `return await sqlite.schema.dropTable({ table: "_e2e_readonly_test" });`,
         });
       }
     } finally {
@@ -504,14 +504,14 @@ test.describe("Code Mode: Workflows", () => {
     try {
       const p = await callToolAndParse(client, "sqlite_execute_code", {
         code: `
-          try { await sqlite.core.dropTable({ table: "_e2e_cm_etl" }); } catch (e) {}
-          await sqlite.core.createTable({ table: "_e2e_cm_etl", columns: [{ name: "id", type: "INTEGER", primaryKey: true }, { name: "raw", type: "TEXT" }, { name: "processed", type: "TEXT" }] });
+          try { await sqlite.schema.dropTable({ table: "_e2e_cm_etl" }); } catch (e) {}
+          await sqlite.schema.createTable({ table: "_e2e_cm_etl", columns: [{ name: "id", type: "INTEGER", primaryKey: true }, { name: "raw", type: "TEXT" }, { name: "processed", type: "TEXT" }] });
           for (let i = 1; i <= 5; i++) {
             await sqlite.core.writeQuery({ query: \`INSERT INTO _e2e_cm_etl (raw) VALUES ('item_\${i}')\` });
           }
           await sqlite.core.writeQuery("UPDATE _e2e_cm_etl SET processed = UPPER(raw)");
           const result = await sqlite.core.readQuery("SELECT * FROM _e2e_cm_etl");
-          await sqlite.core.dropTable({ table: "_e2e_cm_etl" });
+          await sqlite.schema.dropTable({ table: "_e2e_cm_etl" });
           return result;
         `,
       });
@@ -529,7 +529,7 @@ test.describe("Code Mode: Workflows", () => {
       // Cleanup in case DROP TABLE didn't run
       try {
         await callToolAndParse(client, "sqlite_execute_code", {
-          code: `await sqlite.core.dropTable({ table: "_e2e_cm_etl" }); return { cleaned: true };`,
+          code: `await sqlite.schema.dropTable({ table: "_e2e_cm_etl" }); return { cleaned: true };`,
         });
       } catch {
         /* ignore cleanup errors */
@@ -562,9 +562,9 @@ test.describe("Code Mode: Workflows", () => {
     try {
       const p = await callToolAndParse(client, "sqlite_execute_code", {
         code: `
-          const tables = await sqlite.core.listTables();
+          const tables = await sqlite.schema.listTables();
           const first = tables.tables[0].name;
-          const schema = await sqlite.core.describeTable(first);
+          const schema = await sqlite.schema.describeTable(first);
           const sample = await sqlite.core.readQuery({ query: \`SELECT * FROM \${first} LIMIT 3\` });
           return { table: first, columnCount: schema.columns?.length, sampleRows: sample.rows?.length };
         `,
@@ -584,7 +584,7 @@ test.describe("Code Mode: Workflows", () => {
     try {
       const p = await callToolAndParse(client, "sqlite_execute_code", {
         code: `
-          const tables = await sqlite.core.listTables();
+          const tables = await sqlite.schema.listTables();
           const counts = {};
           for (const t of tables.tables.slice(0, 5)) {
             const r = await sqlite.stats.statsCount({ table: t.name });
@@ -626,7 +626,7 @@ test.describe("Code Mode: API Discoverability", () => {
             "core",
             "json",
             "text",
-            "stats",
+            
             "vector",
             "admin",
             "geo",
@@ -637,7 +637,7 @@ test.describe("Code Mode: API Discoverability", () => {
             "core",
             "json",
             "text",
-            "stats",
+            
             "vector",
             "admin",
             "transactions",
@@ -671,7 +671,7 @@ test.describe("Code Mode: API Discoverability", () => {
       expect(methods.length).toBeGreaterThan(0);
       // Core should include these canonical methods
       expect(methods).toContain("readQuery");
-      expect(methods).toContain("listTables");
+      expect(methods).toContain("writeQuery");
     } finally {
       await client.close();
     }
@@ -719,7 +719,7 @@ test.describe("Code Mode: API Discoverability", () => {
     try {
       const code = isWasm
         ? `
-          const groups = ["core","json","text","stats","vector","admin","geo","introspection","migration"];
+          const groups = ["core","json","text","vector","admin","geo","introspection","migration","schema","performance","monitoring"];
           const results = {};
           for (const g of groups) {
             const h = await sqlite[g].help();
@@ -728,7 +728,7 @@ test.describe("Code Mode: API Discoverability", () => {
           return results;
         `
         : `
-          const groups = ["core","json","text","stats","vector","admin","transactions","geo","introspection","migration"];
+          const groups = ["core","json","text","vector","admin","transactions","geo","introspection","migration","schema","performance","monitoring"];
           const results = {};
           for (const g of groups) {
             const h = await sqlite[g].help();
@@ -739,7 +739,7 @@ test.describe("Code Mode: API Discoverability", () => {
       const p = await callToolAndParse(client, "sqlite_execute_code", { code });
       expectSuccess(p);
       const result = p.result as Record<string, number>;
-      expect(Object.keys(result).length).toBe(isWasm ? 12 : 13);
+      expect(Object.keys(result).length).toBe(isWasm ? 11 : 12);
       for (const [group, count] of Object.entries(result)) {
         expect(count, `${group} should have >0 methods`).toBeGreaterThan(0);
       }
