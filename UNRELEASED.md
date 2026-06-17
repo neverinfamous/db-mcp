@@ -1,5 +1,10 @@
 ## [Unreleased]
 
+> **Agent Context**: This file tracks unreleased changes. For historical release context, read [`CHANGELOG.md`](CHANGELOG.md).
+> - **Search**: Entries are prefixed with exact file paths to enable rapid `grep` correlation.
+> - **Tags**: `[BREAKING]`, `[MIGRATION]`, `[SECURITY]`, `[PERFORMANCE]`, `[FEATURE]`, `[BUGFIX]`
+
+
 ### Added
 - Harmonized `db-mcp` with MySQL/Postgres tool grouping by adding `performance`, `schema`, and `monitoring` tool groups.
 - Added `sqlite_explain_query`, `sqlite_query_cost`, and `sqlite_index_hit_rate` tools to the `performance` group.
