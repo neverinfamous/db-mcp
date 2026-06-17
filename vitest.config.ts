@@ -2,6 +2,8 @@ import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   test: {
+    globals: true,
+    isolate: true,
     pool: "forks",
     maxWorkers: 2,
     fileParallelism: true,
@@ -15,10 +17,13 @@ export default defineConfig({
     coverage: {
       provider: "v8",
       exclude: ["**/__tests__/**", "**/node_modules/**"],
-      reporter: ["text", "json", "json-summary"],
+      reporter: ["text", "html", "json-summary", "lcov"],
+      reportsDirectory: ".test-output/coverage",
     },
     benchmark: {
       include: ["tests/benchmarks/**/*.bench.ts"],
     },
+    testTimeout: 10000,
+    hookTimeout: 30000,
   },
 });

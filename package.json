@@ -27,7 +27,7 @@
     "lint:json": "eslint . --format json --output-file eslint-results.json",
     "typecheck": "tsc --noEmit",
     "typecheck:tests": "tsc --noEmit --project tsconfig.test.json",
-    "check": "pnpm run lint && pnpm run typecheck",
+    "check": "pnpm run generate:code-map && pnpm run lint && pnpm run typecheck",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage && tsx scripts/update-badges.ts",
@@ -37,6 +37,7 @@
     "clean": "rimraf dist",
     "generate:instructions": "node scripts/generate-server-instructions.ts",
     "generate:docs": "tsx scripts/generate-docs.ts",
+    "generate:code-map": "tsx scripts/update-code-map.ts",
     "prepublishOnly": "pnpm run build"
   },
   "keywords": [
