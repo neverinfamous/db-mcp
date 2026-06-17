@@ -12,10 +12,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 **Dependency Updates**
-- Bumped `@types/node` from 25.9.1 to 25.9.3
-- Bumped `typescript-eslint` from 8.60.1 to 8.61.0
-- Bumped `github/gh-aw-actions` from 0.64.2 to 0.79.7
-- Bumped `pnpm/action-setup` to `fc06bc1257f339d1d5d8b3a19a8cae5388b55320`
 
 ### Security
 
@@ -45,7 +41,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Surfaced Code Mode errors as structured typed errors instead of generic internals.
 - Returned structured JSON for HTTP rate limit responses.
 - `sqlite_write_query` and `sqlite_upsert` require an `expectedVersion` parameter for version-enabled tables.
-- Bumped `isolated-vm` to `7.0.0` for Node.js 26 compatibility.
 - Migrated package manager from `npm` to `pnpm` (v9.15.4) and updated `Dockerfile`.
 - Simplified `gotchas.md` by moving tool-specific instructions to native tool group URIs.
 - Expanded agent prompts and E2E tests to validate `ALLOWED_IO_ROOTS`, OCC, and chunked streaming.
@@ -89,7 +84,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Optional `table` parameter filtering in `sqlite_dependency_graph`.
 - Descriptive messages in `json-write` output.
 - `findSuggestion` regex pattern for missing column errors.
-- Strict validation in `transactions` tool schemas.
+- **src/adapters/sqlite-native/tools/transactions.ts**: Strict validation in `transactions` tool schemas. (`50c66a4`)
 - `ifExists` default in `DisableVersioningSchema`.
 - Context extraction in `sqlite_fts_headline` when `column` is omitted.
 - Structured error category in `sqlite_analyze_csv_schema` for IO rejections.
@@ -129,7 +124,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - GitHub Actions workflows updated to use `actions/checkout@v6` and `actions/setup-node@v6` via SHA pinning.
 - `sqlite_read_query` instructions updated with token conservation guidance.
-- Dependencies bumped: `@vitest/coverage-v8` to `4.1.8`, `typescript-eslint` to `8.60.1`, and `vitest` to `4.1.8`.
 - Agentic workflows updated to strictly use single quotes in YAML frontmatter and explicitly reference `gh copilot`.
 - `mcp-config-example.json` populated with meaningful placeholder values.
 
@@ -164,7 +158,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- Bumped npm bundled `tar` in Dockerfile to `7.5.16` to apply latest security patches.
 
 ## [3.0.2](https://github.com/neverinfamous/db-mcp/releases/tag/v3.0.2) - 2026-05-31
 
@@ -184,7 +177,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Dependency Updates**: Updated npm dependencies (e.g. `eslint` to `10.4.1`).
 - Rewrote `test-server/scripts/test-tool-annotations.mjs` from a basic `openWorldHint` counter into a comprehensive annotation validation suite. Now validates all 5 annotation fields (`openWorldHint`, `readOnlyHint`, `destructiveHint`, `sensitiveHint`, `idempotentHint`), checks logical consistency (e.g., no `readOnly+destructive` contradiction), enforces an exact allowlist for `openWorldHint=true` tools, and validates `title` presence.
 
 ### Fixed
@@ -206,7 +198,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Migrated Code Mode execution to native `isolated-vm` for V8 memory separation (with `node:vm` fallback).
-- Bumped dependencies, including `@modelcontextprotocol/sdk` to 1.29.0 and `zod` to 4.4.3.
 - Optimized token context-window usage via pagination, result truncation, wide-column validation, and computed date columns.
 - Optimized `sqlite_text_replace` to skip rows without matches, saving DB I/O.
 - Enhanced DDL tools with support for `STRICT` tables, generated columns, and `sqlite_temp_master`.
@@ -297,8 +288,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **BREAKING:** **Migration Tools Hardening**: Standardized the migration SQL payload property to `migrationSql` (from `sql`) across the SQLite handler code, Zod schemas, unit tests, and Playwright E2E tests, ensuring strict symmetry with `rollbackSql`.
 
 - Updated `vitest` and `@vitest/coverage-v8` to `4.1.7`.
-- Updated `@types/node` to 25.9.1, `tsx` to 4.22.3, and `typescript-eslint` to 8.59.4.
-- Updated `typescript` to `^6.0.3`, `zod` to `^4.4.3`, `jose` to `^6.2.3`, `typescript-eslint` to `^8.59.3`, and bumped various packages including `@playwright/test`, `@types/node`, `@modelcontextprotocol/sdk`, `eslint`, `vitest`, `tsx` to `^4.22.1`, and `better-sqlite3`. Updated Dockerfile overrides for `diff` (9.0.0), `tar` (7.5.15), and `minimatch` (10.2.5). Updated GitHub Actions to their latest SHA-pinned versions (`docker/build-push-action`, `actions/upload-artifact`, `docker/login-action`, `github/codeql-action`, `actions/cache`, `actions/setup-node`).
 
 ### Fixed
 
@@ -314,9 +303,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fixed OAuth scope enforcement gap where tools were missing authorization level verification at the HTTP transport layer before being dispatched to the MCP handler.
 - **Code Mode last-expression auto-return** — Bare expressions like `sqlite.help()` now correctly surface their return value from `sqlite_execute_code`. Previously, the async IIFE wrapper silently returned `undefined` for non-`return` statements. New `transformAutoReturn()` utility prepends `return` to the last expression statement, mimicking Node REPL semantics. Applied to both VM and Worker sandbox paths.
 - **Structured Error Parity** — Fixed an issue in `sqlite_generate_series` and `sqlite_create_series_table` where validation errors for missing parameters (due to SDK compatibility constraints) bypassed Zod and returned ad-hoc objects missing `code` (`VALIDATION_ERROR`) and `category` fields.
-- **Schema Strict Validation Leak** — Fixed an issue in `sqlite_count` and `sqlite_exists` where `ZodSchema` definitions lacked `.strict()` and caused unknown parameters (e.g., typos like `whereClause` instead of `where`) to be silently ignored, executing broad queries instead of rejecting the input. Aliased `whereClause` correctly to `where` in `convenience-schemas`.
 - **Code Mode Discovery parity** — `sqlite.help()` within Code Mode worker processes now properly computes and returns `totalMethods` and `usage` instructions to match the top-level API shape.
-- **Audit Logging Silent Failure** — Fixed a bug where audit logs were not writing to the configured JSONL file despite being enabled. Tool names in `toolScopeMap` were missing their `sqlite_` prefix (e.g., `"execute_code"` instead of `"sqlite_execute_code"`), causing them to fall back to the `read` scope and skip logging when `--audit-reads` was false. Added correct prefixing during scope map initialization and fixed `typescript-eslint` typing strictness issues (`no-unsafe-call`, `strict-boolean-expressions`) in the audit interceptor.
 - **Migration Tools Hardening** — Standardized the migration SQL payload property to `migrationSql` (from `sql`) across the SQLite handler code, Zod schemas, unit tests, and Playwright E2E tests, ensuring strict symmetry with `rollbackSql` and resolving validation discrepancies.
 - **Admin Code Mode Prompt**: Fixed a syntax error in the admin code mode test prompt (`test-tool-group-codemode-admin.md`) where `sqlite.core.describeTable("...")` was incorrectly used instead of the object-parameter syntax `sqlite.core.describeTable({table: "..."})`.
 - **Automated Coverage & E2E Badges** — Ported `update-badges.ts` script to automatically update the `README.md` and `DOCKER_README.md` coverage and E2E statistics. Updated `vitest.config.ts` and `playwright.config.ts` to output `json-summary` and `json` results respectively, and hooked the badge updater into the `test:coverage` and `test:e2e` npm scripts.
@@ -326,7 +313,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Gotchas Documentation**: Removed vector schema discrepancy caveats from `gotchas.md` now that the canonical outputs are enforced.
 - **Core Group Stress Testing**: Fixed schema aliases in `CountSchema` and `BasicStatsSchema` to properly accept `tableName` and `columnName` inputs, standardizing parameter names across the `core` and `stats` tool groups and resolving validation errors encountered during Code Mode execution.
 - **Sentiment Tool Parity**: Refactored the `sqlite.text.sentiment` handler and associated schemas to process a pure JS `text` string rather than executing database queries, resolving schema mismatch errors and aligning the SQLite implementation with the `postgres-mcp` parity standard.
-- **Sentiment Tool Types & Linting**: Resolved TypeScript (`no-explicit-any`) and ESLint (`require-await`) errors within the sentiment tool by typing the output with a strict `SentimentResult` interface and correctly handling async handler requirements.
 - **Text Group Test Suite**: Rewrote `tests/adapters/sqlite/tools/text/sentiment.test.ts` to pass literal strings and evaluate the new direct object payload, allowing 100% test coverage to pass cleanly.
 - **RowID Aliasing Bug**: Fixed an issue in `sqlite_text_normalize`, `sqlite_text_validate`, and `sqlite_text_sentiment` where the `rowid` property was missing or returned `0` for tables with `INTEGER PRIMARY KEY`. Properly aliased `rowid as id` in the read queries to ensure consistent row identification.
 - **RowID Aliasing Bug (Part 2)**: Extended the rowid aliasing fix (`SELECT rowid as __rowid`) to `sqlite_text_trim`, `sqlite_text_case`, and `sqlite_text_substring` tools to ensure consistent row identification across the entire text group, preventing `better-sqlite3` from overriding the `rowid` alias with the primary key name.
@@ -366,7 +352,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - **CI/CD Hardening**: Added `--provenance` flag to `npm publish` in `publish-npm.yml` for SLSA Build L3 attestation. Added `id-token: write` permission for OIDC provenance token generation.
-- **CI/CD Harmonization**:
+- **CI/CD Harmonization**: (`1ee12cb`)
   - Added `secrets-scanning.yml` (TruffleHog + Gitleaks on every push/PR)
   - Added `dependabot-auto-merge.yml` (auto-squash patch/minor, manual review for major)
   - Added Trivy container scan + SARIF upload to `docker-publish.yml` security-scan job
@@ -506,7 +492,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Registered in core group with `DropIndexSchema` / `DropIndexOutputSchema`
   - Added to `ToolConstants.ts`, `ServerInstructions.ts`, and positional param map
   - Core tool count: 8 → 9 (minimal meta-group: 9 → 10)
-- **Server Host Binding** — New `--server-host` CLI option and `MCP_HOST` environment variable
+- **src/cli.ts**: **Server Host Binding** — New `--server-host` CLI option and `MCP_HOST` environment variable (`ee05001`)
   - Configures which host/IP the HTTP transport binds to (default: `0.0.0.0`)
   - Use `--server-host 127.0.0.1` to restrict to local connections only
   - Precedence: CLI flag > `MCP_HOST` env var > `HOST` env var > default (`0.0.0.0`)
@@ -535,11 +521,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **MCP Compliance**: Consolidated duplicate `ErrorFieldsMixin` / `ErrorResponseFields` to single source of truth in `src/utils/errors/error-response-fields.ts` with re-export alias.
 - **Help Resource Architecture**: Replaced tiered `--instruction-level` CLI flag and `INSTRUCTION_LEVEL` env var with pull-based `sqlite://help` resources. Removed `instructionLevel` from `McpServerConfig`. Replaced monolithic `server-instructions.md` with per-group `.md` files in `src/constants/server-instructions/`. Generate script updated to produce slim `INSTRUCTIONS` constant + `HELP_CONTENT` map.
 - **HSTS**: Wired `--enable-hsts` CLI flag and `MCP_ENABLE_HSTS` env var to the HTTP transport — previously defined in types but never reachable from the CLI.
-- **Error Handling — Output Schema Migration** — All 10 output schema files (~115 schemas) now include `ErrorFieldsMixin` via `.extend(ErrorFieldsMixin.shape)`
+- **src/adapters/sqlite/output-schemas/admin.ts**: **Error Handling — Output Schema Migration** — All 10 output schema files (~115 schemas) now include `ErrorFieldsMixin` via `.extend(ErrorFieldsMixin.shape)` (`e748620`)
   - New `error-mixin.ts` defines shared mixin with all 6 `ErrorResponse` fields (`error`, `code`, `category`, `suggestion`, `recoverable`, `details`)
   - Replaces inconsistent inline error fields (some schemas had `error`+`code`+`suggestion`, others had none)
   - Ensures every tool's output schema can accommodate structured error responses
-- **Error Handling — Handler Migration to `formatHandlerError`** — ~108 catch blocks across ~25 handler files migrated to use `formatHandlerError()` directly
+- **src/adapters/sqlite/output-schemas/admin.ts**: **Error Handling — Handler Migration to `formatHandlerError`** — ~108 catch blocks across ~25 handler files migrated to use `formatHandlerError()` directly (`e748620`)
   - Eliminates Pattern A re-wrapping (`const structured = formatError(error); return { success: false, message: structured.error }`)
   - Eliminates Pattern B inline error construction
   - All handler catch blocks now use `return formatHandlerError(error)` for consistent structured error responses
@@ -723,23 +709,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Docker HTTP Healthcheck** — Healthcheck now validates `/health` endpoint for HTTP transport
   - Falls back to basic Node.js check for stdio mode
 
-- Bumped `@eslint/js` from 9.39.2 to 10.0.1 (major)
-- Bumped `@modelcontextprotocol/sdk` from 1.25.3 to 1.27.1
-- Bumped `@types/node` from 25.2.0 to 25.5.0
-- Bumped `@vitest/coverage-v8` from 4.0.18 to 4.1.0
-- Bumped `better-sqlite3` from 12.6.2 to 12.8.0
-- Bumped `eslint` from 9.39.2 to 10.0.3 (major)
-- Bumped `globals` from 17.3.0 to 17.4.0
-- Bumped `jose` from 6.1.3 to 6.2.1
-- Bumped `rimraf` from 6.1.2 to 6.1.3
-- Bumped `sql.js` from 1.13.0 to 1.14.1
-- Bumped `typescript-eslint` from 8.54.0 to 8.57.1
-- Bumped `vitest` from 4.0.18 to 4.1.0
 - Removed unused `dotenv` production dependency (never imported in source)
 - Removed unused `pg` and `@types/pg` dependencies (never imported in source)
 - Dockerfile `tar` dependency pinned to 7.5.11 for security compliance
-- Bumped `@types/sql.js` from 1.4.9 to 1.4.10
-- Bumped `jose` from 6.2.1 to 6.2.2
 
 ---
 
@@ -934,7 +906,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Wrapped `Schema.parse(params)` inside try/catch blocks in both `createReadQueryTool` and `createWriteQueryTool` handlers
   - `sqlite_read_query`: Added empty query guard — empty string `""` previously returned `{success: true, rowCount: 0}` instead of a validation error
   - Now returns `{success: false, error: "Query cannot be empty. Provide a valid SELECT, PRAGMA, EXPLAIN, or WITH statement."}`
-- **Text/FTS Tool Zod Validation Error Handling** — All 17 text and FTS tool handlers now catch Zod validation errors as structured `{success: false}` responses
+- **src/adapters/sqlite/output-schemas.ts**: **Text/FTS Tool Zod Validation Error Handling** — All 17 text and FTS tool handlers now catch Zod validation errors as structured `{success: false}` responses (`328735a`, `4085f2f`)
   - 13 text tools (`regex.ts`, `formatting.ts`, `search.ts`): Moved `Schema.parse(params)` inside try/catch blocks with `formatError()`
   - 4 FTS tools (`fts.ts`): Moved `Schema.parse(params)` plus FTS5 availability checks and identifier validation inside try/catch blocks
   - Previously, calling these tools with invalid parameters returned raw MCP error frames instead of structured handler errors
@@ -964,7 +936,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Code Mode `log` Alias Mapping** — Fixed `sqlite.migration.log()` pointing to `migrationRecord` instead of `migrationHistory`
   - `log` semantically means "show the log of migrations", not "record a new migration"
   - Calling `sqlite.migration.log()` previously required `version` and `migrationSql` params (record) — now correctly returns migration history with no required params
-- **JSON Tool Zod Validation Error Handling** — All 23 JSON tool handlers now catch Zod validation errors as structured `{success: false}` responses
+- **src/adapters/sqlite/output-schemas.ts**: **JSON Tool Zod Validation Error Handling** — All 23 JSON tool handlers now catch Zod validation errors as structured `{success: false}` responses (`328735a`, `4085f2f`)
   - Previously, calling any JSON tool with empty or invalid parameters returned raw MCP error `-32602` instead of a structured handler error
   - Root cause: MCP SDK validates `inputSchema` at the transport layer before the handler runs, rejecting required-field violations as `-32602`
   - Fix: `DatabaseAdapter.registerTool()` now wraps inputSchema with `.partial()` so the SDK accepts any param subset; handler-level `Schema.parse()` validates strictly and returns structured errors via `formatError()`
@@ -996,7 +968,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`sqlite_spatialite_analyze` Distance Matrix `targetTable` Support** — Now uses `targetTable` parameter when provided
   - Previously, the `distance_matrix` analysis type always used `sourceTable` for both sides of the cross-join, ignoring `targetTable`
   - Now uses `targetTable` (defaulting to `sourceTable` when omitted) and only applies `a.id < b.id` dedup filter for same-table queries
-- **SpatiaLite Tool Structured Error Responses** — All 7 SpatiaLite handlers now return structured errors instead of throwing raw MCP exceptions
+- **src/adapters/sqlite-native/tools/spatialite.ts**: **SpatiaLite Tool Structured Error Responses** — All 7 SpatiaLite handlers now return structured errors instead of throwing raw MCP exceptions (`cbe8708`)
   - Added `formatError` import and try/catch blocks to all 7 handlers: `sqlite_spatialite_load`, `sqlite_spatialite_create_table`, `sqlite_spatialite_query`, `sqlite_spatialite_analyze`, `sqlite_spatialite_index`, `sqlite_spatialite_transform`, `sqlite_spatialite_import`
   - `sqlite_spatialite_query`: Nonexistent table errors now return `{success: false, error, code, suggestion}` instead of propagating as raw MCP exceptions
   - `sqlite_spatialite_analyze`: Same fix — structured error response for nonexistent tables and invalid table names
@@ -1036,7 +1008,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`sqlite_restore` Nonexistent File Validation** — Now pre-validates source file existence before ATTACH
   - Previously, ATTACH silently created an empty DB for nonexistent files, returning false-positive `{success: true}`
   - Now returns `{success: false, message: "Source file not found: ..."}` when file doesn't exist
-- **Transaction Tool Structured Error Responses** — All 6 transaction handlers now return structured errors instead of throwing raw MCP exceptions
+- **src/utils/errors/suggestions.ts**: **Transaction Tool Structured Error Responses** — All 6 transaction handlers now return structured errors instead of throwing raw MCP exceptions (`257f280`, `8cb5bfe`, `f36d185`)
   - `sqlite_transaction_begin`, `sqlite_transaction_commit`, `sqlite_transaction_rollback`: Errors like double-begin and no-active-transaction now return `{success: false, error, code, suggestion}` instead of propagating as unhandled exceptions
   - `sqlite_transaction_savepoint`, `sqlite_transaction_release`, `sqlite_transaction_rollback_to`: Invalid savepoint names return `{success: false, error: "Invalid savepoint name"}` instead of throwing; nonexistent savepoint errors return structured responses
   - Added `formatError` import to `transactions.ts`
@@ -1071,7 +1043,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Now filters only rows where vector parsing failed (returns `null`), preserving all valid similarity scores
 - **`sqlite_vector_create_table` Dimensions Validation** — Now rejects dimensions < 1 with structured error
   - Previously accepted `dimensions: 0` creating a table with meaningless `DEFAULT 0` dimension column
-- **`sqlite_vector_distance` Cosine Metric** — Now returns cosine distance (`1 - similarity`) instead of raw cosine similarity
+- **src/adapters/sqlite/tools/vector.ts**: **`sqlite_vector_distance` Cosine Metric** — Now returns cosine distance (`1 - similarity`) instead of raw cosine similarity (`8e723f2`)
   - Previously returned cosine similarity (0 for orthogonal, 1 for identical) despite the tool being named "distance"
   - Now returns cosine distance (1.0 for orthogonal, 0 for identical) consistent with euclidean distance semantics
   - Does not affect `sqlite_vector_search` which correctly uses `_similarity` as a ranking score
@@ -1160,7 +1132,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Previously returned `{success: true, correlation: null}` when correlating text columns (e.g., `name`, `description`)
   - Now validates column types via `PRAGMA table_info()` and returns `{success: false, code: "INVALID_INPUT"}` with suggestion to use numeric columns
   - Correlation description says "numeric columns" — behavior now enforces this
-- **Stats Tool Zod Refinement Leak Fixes** — Moved `.min()/.max()` refinements from Zod schemas to handler-level validation for 3 tools
+- **src/adapters/sqlite/tools/stats/basic.ts**: **Stats Tool Zod Refinement Leak Fixes** — Moved `.min()/.max()` refinements from Zod schemas to handler-level validation for 3 tools (`acd3aed`)
   - `sqlite_stats_histogram`: Removed `.min(1)` from `buckets` schema parameter; handler now returns `{success: false, error: "'buckets' must be at least 1"}` for invalid values
   - `sqlite_stats_percentile`: Removed `.min(0).max(100)` from `percentiles` array element schema; handler now validates each percentile value is between 0 and 100
   - `sqlite_stats_regression`: Removed `.min(1).max(3)` from `degree` schema parameter; handler now returns structured error for values outside 1-3 range
@@ -1197,7 +1169,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Now consistent with `sqlite_advanced_search` phonetic behavior which already matched per-word
   - Both Soundex and Metaphone paths updated; native SQLite soundex query replaced with JS-based word splitting
   - Documentation updated from "compares FIRST word only" to "matches against any word in value"
-- **Stats Tool Output Schema Error Responses** — All 13 stats output schemas now accommodate `{success: false}` error responses
+- **src/adapters/sqlite/output-schemas.ts**: **Stats Tool Output Schema Error Responses** — All 13 stats output schemas now accommodate `{success: false}` error responses (`774a21f`)
   - 10 exported schemas in `output-schemas.ts` and 3 inline schemas in `stats.ts` (outliers, regression, hypothesis) updated
   - Success-specific fields made optional; `error`, `code`, `suggestion` fields added
   - Previously, `formatError()` responses failed Zod output validation because required fields like `column`, `stats`, `count` were missing
@@ -1210,7 +1182,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Stats Code Mode Positional Parameters (Round 2)** — Fixed 2 remaining positional parameter mappings in `api.ts`
   - `statsTopN`: Was `["table", "column"]`, missing `n` and `orderDirection` — fixed to `["table", "column", "n", "orderDirection"]`
   - `statsHypothesis`: Had `column` and `testType` swapped — fixed to `["table", "column", "testType"]`
-  - `statsHypothesis`: Added missing `expectedMean` as 4th positional param — enables `sqlite.stats.statsHypothesis("table", "col", "ttest_one", 25)` without object syntax
+  - **src/codemode/api.ts**: `statsHypothesis`: Added missing `expectedMean` as 4th positional param — enables `sqlite.stats.statsHypothesis("table", "col", "ttest_one", 25)` without object syntax (`e26a7af`)
 - **Stats Code Mode Positional Parameters (Round 3)** — Added `whereClause` and `selectColumns` to positional parameter mappings in `api.ts`
   - 12 stats methods (`statsBasic`, `statsCount`, `statsGroupBy`, `statsHistogram`, `statsPercentile`, `statsCorrelation`, `statsRegression`, `statsDistinct`, `statsSummary`, `statsFrequency`, `statsOutliers`, `statsHypothesis`) now accept trailing `whereClause` positional arg
   - `statsTopN`: Added `selectColumns` as 5th positional param — enables `sqlite.stats.statsTopN("table", "col", 3, "desc", ["id", "name"])` without object syntax
@@ -1274,11 +1246,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Removed Backend Options table and Transaction/Window tool listings (reference-level detail for Wiki)
   - Merged standalone Configuration section into OAuth section as a one-liner
   - Promoted Extensions, Resources, and Prompts to top-level sections
-- **ESLint v10 Compatibility** — Fixed 11 new lint errors introduced by the ESLint v10 major upgrade
   - Added `{ cause }` to re-thrown errors in `NativeSqliteAdapter.ts`, `spatialite.ts`, `SqliteAdapter.ts` (`preserve-caught-error`)
   - Removed useless initial assignments in `SchemaManager.ts`, `SqliteAdapter.ts`, `admin.ts`, `stats.ts` (`no-useless-assignment`)
   - Fixed unsafe `express.json()` call in `http.ts` (`no-unsafe-call`)
-- Added `lint:json` npm script for agent-readable ESLint output (`eslint-results.json`)
 - Added `.gitattributes` to normalize line endings to LF on all platforms
 - Added test suite badges (941 tests, 80% coverage) to both READMEs
 - **Query Normalization**: Strip trailing whitespace and semicolons before injecting safety `LIMIT`, preventing invalid SQL like `SELECT ...; LIMIT 1000`
@@ -1332,10 +1302,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **DNS Rebinding**: Added `localhostHostValidation()` middleware from MCP SDK to the HTTP transport to prevent DNS rebinding attacks.
 - **Supply Chain**: SHA-pinned remaining 2 un-pinned CI actions (`actions/checkout`, `actions/setup-node`) in the benchmarks job of `lint-and-test.yml`.
 - **Supply Chain**: Bumped GitHub Actions to latest major versions (Node 24 runtime):
-  - `docker/login-action` v3 → v4
-  - `docker/build-push-action` v6 → v7
-  - `docker/metadata-action` v5 → v6
-  - `docker/setup-buildx-action` v3 → v4
+  - **.github/workflows/docker-publish.yml**: `docker/login-action` v3 → v4 (`1d7544f`)
+  - **.github/workflows/docker-publish.yml**: `docker/build-push-action` v6 → v7 (`ee1312b`)
+  - **.github/workflows/docker-publish.yml**: `docker/metadata-action` v5 → v6 (`f90a5ba`)
+  - **.github/workflows/docker-publish.yml**: `docker/setup-buildx-action` v3 → v4 (`3f8956f`)
   - `actions/upload-artifact` v6 → v7
   - `actions/download-artifact` v7 → v8
 - **Transitive Updates**: Fixed multiple vulnerabilities in transitive dependencies by updating `package-lock.json` via `npm update`:
@@ -1355,7 +1325,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Hardened Docker Scout security gate to fail-fast on non-timeout scan errors instead of silently continuing
 - **NPM Audit Remediation** — Patched high severity vulnerabilities in transitive dependencies
   - `@hono/node-server`: updated to 1.19.11
-  - `hono`: updated to 4.12.5
+  - **UNRELEASED.md**: `hono`: updated to 4.12.5 (`f05b04b`, `1820303`, `e6346a1`)
 - **Docker CVE Remediation** — Patched npm-bundled transitive dependencies in Dockerfile (both stages)
   - `tar`: 7.5.7 → 7.5.8 (CVE-2026-26960: path traversal, HIGH 7.1)
   - `minimatch`: 10.1.2 → 10.2.4 (CVE-2026-26996: ReDoS, HIGH 8.7)
@@ -1396,7 +1366,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Docker Release Infrastructure** — Complete CI/CD pipeline for Docker Hub publishing
-  - `lint-and-test.yml`: CI workflow with Node.js 22/24/25 matrix testing, ESLint, TypeScript checks
   - `docker-publish.yml`: Docker deploy workflow with security scanning, multi-platform builds (amd64/arm64), manifest merge
   - `Dockerfile`: Multi-stage build with better-sqlite3 native compilation, non-root user, security patches
   - `.dockerignore`: Excludes dev files, tests, and databases from image
@@ -1429,7 +1398,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Provides parity with `sqlite_list_tables` and `sqlite_get_indexes` system table filtering
   - Default is `false` to preserve backward compatibility
 
-- **`sqlite_list_tables` Tool Description** — Fixed misleading "row counts" description
+- **src/constants/ServerInstructions.ts**: **`sqlite_list_tables` Tool Description** — Fixed misleading "row counts" description (`dc32bfe`)
   - Changed tool description in `core.ts` from "row counts" to "column counts" to match actual output
   - Tool returns `columnCount` per table, not row counts
 
@@ -1567,7 +1536,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Full `inputSchema`/`outputSchema` passed (not just `.shape`)
   - MCP 2025-11-25 `structuredContent` returned when `outputSchema` is present
   - Progress token extraction from `extra._meta` enables progress notifications
-  - Removed all eslint-disable comments for deprecated API usage
 - **Metadata Caching Pattern** — TTL-based schema caching ported from mysql-mcp
   - New `SchemaManager.ts` module with configurable cache TTL (default: 5s)
   - Schema, tables, and indexes cached to reduce repeated introspection queries
@@ -1606,7 +1574,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `idempotentHint`: Marks safe-to-retry operations (CREATE IF NOT EXISTS)
   - Annotation presets in `src/utils/annotations.ts`: READ_ONLY, WRITE, DESTRUCTIVE, IDEMPOTENT, ADMIN
   - Helper functions: `readOnly()`, `write()`, `destructive()`, `idempotent()`, `admin()`
-- **MCP Resource Annotations (2025-11-25 spec)** — Added metadata hints to all 7 resources
+- **src/adapters/sqlite/resources.ts**: **MCP Resource Annotations (2025-11-25 spec)** — Added metadata hints to all 7 resources (`d6b5bd9`)
   - `audience`: Intended consumer (`user`, `assistant`, or both)
   - `priority`: Display ordering hint (0-1 range)
   - `lastModified`: ISO 8601 timestamp for cache invalidation
@@ -1617,7 +1585,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Mixed mode**: Combine whitelist with exclusions (e.g., `starter,-fts5`)
   - **Backward compatible**: Legacy exclusion syntax (`-vector,-geo`) still works
   - See README "Tool Filtering" section for documentation
-- **ServerInstructions for AI Agents** — Added automated instruction delivery to MCP clients
+- **src/constants/ServerInstructions.ts**: **ServerInstructions for AI Agents** — Added automated instruction delivery to MCP clients (`ee5a162`)
   - New `src/constants/ServerInstructions.ts` with tiered instruction levels (essential/standard/full)
   - Instructions automatically passed to MCP server during initialization
   - Includes usage examples for JSON, Vector, FTS5, Stats, Geo, Window Functions, and Transactions
@@ -1630,7 +1598,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Sensitive data redaction for OAuth 2.1 configuration fields
   - Stack trace inclusion for error-level logs with sanitization
   - Log injection prevention via control character sanitization
-- Initial repository setup
+- Initial repository setup (`f1f1b20`)
 - Project documentation (README, CONTRIBUTING, CODE_OF_CONDUCT, SECURITY)
 - GitHub workflows (CodeQL, Dependabot)
 - Issue and PR templates
@@ -1683,7 +1651,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `sqlite_list_views` is in the admin group, not core; reference was misleading in core tools table
   - Simplified description to: "List tables with column counts (excludeSystemTables hides SpatiaLite tables)"
 
-- **Modern MCP SDK API Migration** — Removed all `eslint-disable` comments
   - `McpServer.ts`: Migrated built-in tools (`server_info`, `server_health`, `list_adapters`) from deprecated `server.tool()` to `server.registerTool()` API
   - `SqliteAdapter.ts` and `NativeSqliteAdapter.ts`: Migrated from deprecated `server.resource()` and `server.prompt()` to modern `server.registerResource()` and `server.registerPrompt()` APIs
   - `middleware.ts`: Replaced global namespace extension with proper Express module augmentation pattern (`declare module "express-serve-static-core"`)
@@ -1707,7 +1674,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Comment now reads: "Note: json_each multiplies output rows—use limit param for large arrays"
   - Example updated to include `limit: 50` parameter to demonstrate payload control
 
-- **ServerInstructions.ts SpatiaLite Analyze Documentation** — Improved tool documentation clarity
+- **src/constants/ServerInstructions.ts**: **ServerInstructions.ts SpatiaLite Analyze Documentation** — Improved tool documentation clarity (`c0e65ce`)
   - Added explicit `analysisType` options: `spatial_extent | point_in_polygon | nearest_neighbor | distance_matrix`
   - Documented `excludeSelf` parameter for same-table nearest_neighbor/distance_matrix queries
   - Added note clarifying that distances are returned in **Cartesian (degrees)**, not geodetic (km/miles)
@@ -1946,7 +1913,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `cors`: 2.8.5 → 2.8.6
   - `globals`: 16.5.0 → 17.2.0 (major version bump)
   - `pg`: 8.16.3 → 8.17.2
-  - `typescript-eslint`: 8.49.0 → 8.54.0
   - `vitest`: 4.0.15 → 4.0.18
   - `zod`: 4.1.13 → 4.3.6
 
@@ -2010,7 +1976,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Added "KNN2" to the SpatiaLite system table exclusion list
   - Previously KNN2 was shown despite `excludeSystemTables=true`
 
-- **`sqlite_json_group_object` Aggregate Function Support** — New `aggregateFunction` parameter for aggregate values
+- **src/adapters/sqlite/tools/json-operations.ts**: **`sqlite_json_group_object` Aggregate Function Support** — New `aggregateFunction` parameter for aggregate values (`21d669a`)
   - Enables `COUNT(*)`, `SUM(amount)`, `AVG(price)`, and other aggregate functions as object values
   - Uses subquery pattern to pre-aggregate results before wrapping in `json_group_object()`
   - Example: `sqlite_json_group_object({ table: "events", keyColumn: "event_type", aggregateFunction: "COUNT(*)" })`
@@ -2103,7 +2069,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `sqlite_restore`: Now skips virtual tables with unavailable modules (FTS5, R-Tree) instead of failing entire restore
   - Added `skippedTables` and `note` fields to `RestoreOutputSchema` for partial restore reporting
 
-- **SpatiaLite Analyze WKT Output** — Fixed `sqlite_spatialite_analyze` binary geometry output
+- **src/adapters/sqlite-native/tools/spatialite.ts**: **SpatiaLite Analyze WKT Output** — Fixed `sqlite_spatialite_analyze` binary geometry output (`2642b35`)
   - `nearest_neighbor` and `point_in_polygon` analysis types now return WKT via `AsText()` instead of raw binary blobs
   - Changed from `s.*` wildcard select to explicit `source_id`, `source_geom`, `target_id`, `target_geom` columns
   - Reduces payload size and improves readability (binary arrays → human-readable WKT strings)
@@ -2119,7 +2085,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Patterns like `.*@.*\.com$` now work correctly as expected
   - Added error message with both original and normalized pattern for debugging invalid regex
 
-- **JSON Each Ambiguous Column Fix** — Fixed `sqlite_json_each` "ambiguous column name: id" error
+- **src/adapters/sqlite/tools/json-operations/query.ts**: **JSON Each Ambiguous Column Fix** — Fixed `sqlite_json_each` "ambiguous column name: id" error (`dd9b250`, `f3573e9`)
   - Added table alias (`t`) and `CROSS JOIN` syntax to prevent column name conflicts with `json_each()` TVF output
   - `json_each()` returns columns: `key`, `value`, `type`, `atom`, `id`, `parent`, `fullkey`, `path`
   - Source table columns (especially `id`) now properly qualified with table alias
@@ -2146,7 +2112,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `sqlite_create_table` message now accurately indicates when table already exists (using IF NOT EXISTS): "Table 'x' already exists (no changes made)"
   - `sqlite_list_tables` now correctly returns `columnCount` for each table (was always returning 0 in native adapter because `PRAGMA table_info()` was not being called)
 
-- **JSON Path Column Naming** — Fixed column naming in `json_select` and `json_query` tools
+- **src/adapters/sqlite/tools/json-helpers.ts**: **JSON Path Column Naming** — Fixed column naming in `json_select` and `json_query` tools (`4a3e4ca`)
   - Columns now use meaningful names extracted from JSONPath expressions (e.g., `$.user.email` → `email`)
   - Was returning generic indexed names (`path_0`, `result_0`)
   - Added `extractColumnNameFromPath()` and `getUniqueColumnNames()` helpers in `json-helpers.ts`
@@ -2197,12 +2163,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Updated `StatsCorrelationOutputSchema` with optional `n` and `message` fields
   - Tools fixed: `sqlite_stats_basic`, `sqlite_stats_count`, `sqlite_stats_group_by`, `sqlite_stats_percentile`, `sqlite_stats_top_n`, `sqlite_stats_distinct`, `sqlite_stats_summary`, `sqlite_stats_frequency`
 
-- **Vector Tool Output Schema Fixes** — Fixed 10 tools with output validation errors
+- **src/adapters/sqlite/output-schemas/vector.ts**: **Vector Tool Output Schema Fixes** — Fixed 10 tools with output validation errors (`adef29b`)
   - Created dedicated output schemas: `VectorStoreOutputSchema`, `VectorBatchStoreOutputSchema`, `VectorGetOutputSchema`, `VectorDeleteOutputSchema`, `VectorCountOutputSchema`, `VectorStatsOutputSchema`, `VectorDimensionsOutputSchema`, `VectorNormalizeOutputSchema`, `VectorDistanceOutputSchema`
   - Updated `VectorSearchOutputSchema` to match handler return structure (`metric`, `count`, `results` with `_similarity`)
   - Tools fixed: `sqlite_vector_store`, `sqlite_vector_batch_store`, `sqlite_vector_get`, `sqlite_vector_search`, `sqlite_vector_delete`, `sqlite_vector_count`, `sqlite_vector_stats`, `sqlite_vector_dimensions`, `sqlite_vector_normalize`, `sqlite_vector_distance`
 
-- **Admin Tool Bug Fixes** — Fixed 4 tools with output schema and logic errors
+- **src/adapters/sqlite/schemas/admin.ts**: **Admin Tool Bug Fixes** — Fixed 4 tools with output schema and logic errors (`b2c4816`, `8d47a58`)
   - `sqlite_create_view`: Fixed syntax error by using DROP+CREATE pattern (SQLite doesn't support `CREATE OR REPLACE VIEW`)
   - `sqlite_list_views`: Created dedicated `ListViewsOutputSchema` (was using `ListTablesOutputSchema` expecting `tables` instead of `views`)
   - `sqlite_optimize`: Added required `message` field to handler return object
