@@ -40,8 +40,9 @@ export async function createClient(baseURL: string): Promise<Client> {
       console.log("Connected!");
       return client;
     } catch (error) {
+      fs.mkdirSync(".test-output", { recursive: true });
       fs.appendFileSync(
-        "test-connect-error.log",
+        ".test-output/test-connect-error.log",
         String(attempt) +
           " : " +
           (error instanceof Error ? error.stack : String(error)) +
