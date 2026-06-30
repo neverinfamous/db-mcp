@@ -104,3 +104,5 @@ tmp/
 temp/
 *.tmp
 .playwright-results.json
+
+.agents/
