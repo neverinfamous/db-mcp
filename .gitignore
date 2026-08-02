@@ -106,3 +106,5 @@ temp/
 .playwright-results.json
 
 .agents/
+
+.agents/
