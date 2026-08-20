@@ -215,7 +215,7 @@ if (!backup.error || !backup.error.toLowerCase().includes("wasm")) {
 
 // 2.2 — Restore
 const restore = await sqlite.admin.restore({
-  sourcePath: "C:\\Users\\chris\\Desktop\\db-mcp\\test-server\\test.db",
+  sourcePath: "C:\\Users\\chris\\Desktop\\db-mcp\\data\\test.db",
 });
 if (restore.success !== false)
   failures.push("restore: expected {success: false}");
@@ -227,7 +227,7 @@ if (!restore.error || !restore.error.toLowerCase().includes("wasm")) {
 
 // 2.3 — Verify Backup
 const verify = await sqlite.admin.verifyBackup({
-  backupPath: "C:\\Users\\chris\\Desktop\\db-mcp\\test-server\\test.db",
+  backupPath: "C:\\Users\\chris\\Desktop\\db-mcp\\data\\test.db",
 });
 if (verify.success !== false)
   failures.push("verifyBackup: expected {success: false}");
@@ -305,7 +305,7 @@ return { failures, success: failures.length === 0 };
 2. **Scope of fixes** includes corrections to any of:
    - Handler code
    - `src/constants/server-instructions/*.md` (per-group help files) — run `npm run generate:instructions` after editing to regenerate `server-instructions.ts`
-   - Test database (`test-server/test.db`)
+   - Test database (`data/test.db`)
    - This prompt
 
 ### After Implementation

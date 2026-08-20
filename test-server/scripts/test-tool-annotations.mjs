@@ -403,7 +403,7 @@ const proc = spawn(
     "--instruction-level",
     "essential",
     "--sqlite-native",
-    "./test-server/test.db",
+    "./data/test.db",
     "--tool-filter",
     "+all",
     "--audit-log",

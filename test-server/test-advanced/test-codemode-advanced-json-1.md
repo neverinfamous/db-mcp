@@ -168,7 +168,7 @@ Drop all `stress_*` tables. Confirm `test_jsonb_docs` row count is still 6 and c
 2. **Scope of fixes** includes corrections to any of:
    - Handler code
    - `src/constants/server-instructions/*.md` (per-group help files) — run `npm run generate:instructions` after editing to regenerate `server-instructions.ts`
-   - Test database (`test-server/test.db`)
+   - Test database (`data/test.db`)
    - This prompt
 
 ### After Implementation

@@ -14,7 +14,7 @@ const proc = spawn(
   [
     "dist/cli.js",
     "--sqlite-native",
-    "./test-server/test.db",
+    "./data/test.db",
     "--log-level",
     "error",
   ],

@@ -45,7 +45,7 @@ for (let i = 0; i < args.length; i++) {
 }
 
 if (!dbPath) {
-    dbPath = join(__dirname, 'test.db');
+    dbPath = join(__dirname, '..', 'data', 'test.db');
 }
 const sqlFile = join(__dirname, 'test-database.sql');
 const totalSteps = skipVerify ? 2 : 3;

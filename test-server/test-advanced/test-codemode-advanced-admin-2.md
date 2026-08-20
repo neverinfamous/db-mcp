@@ -130,7 +130,7 @@ All tools should return errors as strongly-typed structured objects instead of t
 6. `sqlite.admin.reindex({target: "test_products"})` → table-specific reindex
 
 ## Phase 7: Attach / Detach Database (batched)
-7. `sqlite.admin.attachDatabase({filepath: "C:\\Users\\chris\\Desktop\\db-mcp\\test-server\\test.db", alias: "stress_attached"})` → success
+7. `sqlite.admin.attachDatabase({filepath: "C:\\Users\\chris\\Desktop\\db-mcp\\data\\test.db", alias: "stress_attached"})` → success
 8. `sqlite.admin.detachDatabase({alias: "stress_attached"})` → success
 
 ## Phase 8: WAL mode (batched)
@@ -161,7 +161,7 @@ Drop all `stress_*` tables.
 2. **Scope of fixes** includes corrections to any of:
    - Handler code
    - `src/constants/server-instructions/*.md` (per-group help files) — run `npm run generate:instructions` after editing to regenerate `server-instructions.ts`
-   - Test database (`test-server/test.db`)
+   - Test database (`data/test.db`)
    - This prompt
 
 ### After Implementation

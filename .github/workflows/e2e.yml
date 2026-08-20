@@ -45,7 +45,7 @@ jobs:
         run: pnpm run build
 
       - name: Seed test database
-        run: sqlite3 test-server/test.db < test-server/test-database.sql
+        run: sqlite3 data/test.db < test-server/test-database.sql
 
       - name: Run E2E tests
         run: pnpm run test:e2e

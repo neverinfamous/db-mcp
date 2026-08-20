@@ -43,10 +43,10 @@ pnpm run check   # Runs ESLint + TypeScript strict-mode type checking
 
 ```bash
 # Connect to a local SQLite instance via stdio
-node dist/cli.js --transport stdio --sqlite-native ./test.db
+node dist/cli.js --transport stdio --sqlite-native ./data/test.db
 
-# HTTP transport (for testing with an MCP client)
-node dist/cli.js --transport http --port 3000 --sqlite-native ./test.db
+### HTTP Server
+node dist/cli.js --transport http --port 3000 --sqlite-native ./data/test.db
 ```
 
 > **Database path required.** The server requires a valid SQLite database path. For local testing, you can use a `.env` file or pass the string directly.
@@ -137,7 +137,7 @@ Add your local build to `~/.cursor/mcp.json`:
         "--transport",
         "stdio",
         "--sqlite-native",
-        "./test.db"
+        "./data/test.db"
       ]
     }
   }
