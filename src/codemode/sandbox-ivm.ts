@@ -1,0 +1,198 @@
+import type ivm from "isolated-vm";
+import { transformAutoReturn } from "./auto-return.js";
+import type { SandboxResult } from "./types.js";
+import { RateLimitError, InternalError } from "../utils/errors/classes.js";
+
+export async function executeIsolatedVm(ivmLib: typeof ivm, code: string, apiBindings: Record<string, unknown>, effectiveTimeout: number, memoryLimitMb: number): Promise<Omit<SandboxResult, 'logs'> & { logs: string[] }> {
+    const isolate = new ivmLib.Isolate({
+      memoryLimit: memoryLimitMb,
+    });
+
+    let context: ivm.Context | undefined;
+    let logRef: ivm.Reference<unknown> | undefined;
+    let script: ivm.Script | undefined;
+    const refCleanup: ivm.Reference<unknown>[] = [];
+    const logs: string[] = [];
+
+    const startTime = performance.now();
+    let result: unknown;
+    let success = true;
+    let errorMsg: string | undefined;
+
+    try {
+      context = isolate.createContextSync();
+      const jail = context.global;
+      jail.setSync("global", jail.derefInto());
+
+      logRef = new ivmLib.Reference((level: string, ...args: unknown[]) => {
+        const msg = args
+          .map((a) =>
+            typeof a === "object" && a !== null ? JSON.stringify(a) : String(a),
+          )
+          .join(" ");
+        logs.push(level === "LOG" ? msg : `[${level}] ${msg}`);
+      });
+
+      context.global.setSync("logRef", logRef);
+      const setupScript = `
+        globalThis.console = {
+          log: (...args) => logRef.applyIgnored(undefined, ['LOG', ...args], { arguments: { copy: true } }),
+          error: (...args) => logRef.applyIgnored(undefined, ['ERROR', ...args], { arguments: { copy: true } }),
+          warn: (...args) => logRef.applyIgnored(undefined, ['WARN', ...args], { arguments: { copy: true } }),
+          info: (...args) => logRef.applyIgnored(undefined, ['INFO', ...args], { arguments: { copy: true } }),
+          debug: (...args) => logRef.applyIgnored(undefined, ['DEBUG', ...args], { arguments: { copy: true } })
+        };
+        globalThis.sqlite = {};
+      `;
+      context.evalSync(setupScript);
+
+      let rpcCount = 0;
+      // Security (CWE-400): Limit host tool calls per execution to prevent
+      // malicious code from flooding the host via rapid RPC requests.
+      const MAX_RPC_CALLS = 100;
+
+      // Inject apiBindings
+      let batchedScript = "";
+      for (const [groupName, groupValue] of Object.entries(apiBindings)) {
+        if (typeof groupValue === "object" && groupValue !== null) {
+          batchedScript += `globalThis.sqlite[${JSON.stringify(groupName)}] = {};\n`;
+          for (const [methodName, methodFn] of Object.entries(groupValue)) {
+            if (typeof methodFn === "function") {
+              const fnRef = new ivmLib.Reference(async (...args: unknown[]) => {
+                if (++rpcCount > MAX_RPC_CALLS) {
+                  throw new RateLimitError(
+                    `QuotaExceededError: Maximum number of host tool calls (${MAX_RPC_CALLS}) exceeded (attempted call ${rpcCount}).`,
+                  );
+                }
+                try {
+                  return await (
+                    methodFn as (...args: unknown[]) => Promise<unknown>
+                  )(...args);
+                } catch (e) {
+                  throw new InternalError(
+                    e instanceof Error ? e.message : String(e),
+                    "RPC_EXECUTION_ERROR",
+                    {
+                      cause: e instanceof Error ? e : undefined,
+                    },
+                  );
+                }
+              });
+              refCleanup.push(fnRef);
+              const refName = `fnRef_${groupName}_${methodName}`;
+              context.global.setSync(refName, fnRef);
+              batchedScript += `globalThis.sqlite[${JSON.stringify(groupName)}][${JSON.stringify(methodName)}] = async (...args) => {
+                  return await globalThis[${JSON.stringify(refName)}].apply(undefined, args, { arguments: { copy: true }, result: { promise: true, copy: true } });
+                };\n`;
+            }
+          }
+        } else if (typeof groupValue === "function") {
+          const fnRef = new ivmLib.Reference(async (...args: unknown[]) => {
+            if (++rpcCount > MAX_RPC_CALLS) {
+              throw new RateLimitError(
+                `QuotaExceededError: Maximum number of host tool calls (${MAX_RPC_CALLS}) exceeded (attempted call ${rpcCount}).`,
+              );
+            }
+            try {
+              return await (
+                groupValue as (...args: unknown[]) => Promise<unknown>
+              )(...args);
+            } catch (e) {
+              throw new InternalError(
+                e instanceof Error ? e.message : String(e),
+                "RPC_EXECUTION_ERROR",
+                {
+                  cause: e instanceof Error ? e : undefined,
+                },
+              );
+            }
+          });
+          refCleanup.push(fnRef);
+          const refName = `fnRef_${groupName}`;
+          context.global.setSync(refName, fnRef);
+          batchedScript += `globalThis.sqlite[${JSON.stringify(groupName)}] = async (...args) => {
+              return await globalThis[${JSON.stringify(refName)}].apply(undefined, args, { arguments: { copy: true }, result: { promise: true, copy: true } });
+            };\n`;
+        }
+      }
+      
+      if (batchedScript.length > 0) {
+        context.evalSync(batchedScript);
+      }
+
+      context.evalSync(`
+        const proxyHandler = {
+          get(target, prop, receiver) {
+            if (typeof prop === "string" && !(prop in target)) {
+              const camelProp = prop.replace(/_([a-z])/g, (_, letter) => letter.toUpperCase());
+              if (camelProp in target) {
+                return Reflect.get(target, camelProp, receiver);
+              }
+            }
+            return Reflect.get(target, prop, receiver);
+          }
+        };
+        globalThis.sqlite = new Proxy(globalThis.sqlite, proxyHandler);
+        for (const key of Object.keys(globalThis.sqlite)) {
+          if (typeof globalThis.sqlite[key] === "object" && globalThis.sqlite[key] !== null) {
+            globalThis.sqlite[key] = new Proxy(globalThis.sqlite[key], proxyHandler);
+          }
+        }
+      `);
+
+      const wrappedCode = `(async () => { ${transformAutoReturn(code)} })()`;
+      script = isolate.compileScriptSync(wrappedCode, {
+        filename: `code-mode.js`,
+      });
+      result = await script.run(context, {
+        timeout: effectiveTimeout,
+        promise: true,
+        copy: true,
+      });
+    } catch (error: unknown) {
+      success = false;
+      errorMsg = error instanceof Error ? error.message : String(error);
+    } finally {
+      // Cleanup references and isolate robustly
+      for (const ref of refCleanup) {
+        try {
+          ref.release();
+        } catch {
+          /* ignore */
+        }
+      }
+      try {
+        logRef?.release();
+      } catch {
+        /* ignore */
+      }
+      try {
+        script?.release();
+      } catch {
+        /* ignore */
+      }
+      try {
+        context?.release();
+      } catch {
+        /* ignore */
+      }
+      try {
+        isolate.dispose();
+      } catch {
+        /* ignore */
+      }
+    }
+
+    const endTime = performance.now();
+
+    return {
+      success,
+      ...(success ? { result } : { error: errorMsg }),
+      logs,
+      metrics: {
+        wallTimeMs: Math.round(endTime - startTime),
+        cpuTimeMs: Math.round(endTime - startTime), // ivm doesn't easily expose this per run without cpuTime
+        memoryUsedMb: 0, // ivm doesn't easily expose this per run
+      },
+    };
+}

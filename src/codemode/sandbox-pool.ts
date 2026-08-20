@@ -1,0 +1,97 @@
+import type ivm from "isolated-vm";
+import { DEFAULT_POOL_OPTIONS, DEFAULT_SANDBOX_OPTIONS } from "./types.js";
+import type { SandboxOptions, PoolOptions, SandboxResult } from "./types.js";
+import { InternalError } from "../utils/errors/classes.js";
+import { CodeModeSandbox } from "./sandbox.js";
+
+export class SandboxPool {
+    private readonly options: Required<PoolOptions>;
+    private readonly sandboxOptions: Required<SandboxOptions>;
+    private inUseCount = 0;
+    private readonly idlePool: CodeModeSandbox[] = [];
+    private static ivmPromise: Promise<typeof ivm> | null = null;
+    private static cachedIvmLib: typeof ivm | null = null;
+
+    constructor(poolOptions?: PoolOptions, sandboxOptions?: SandboxOptions) {
+        this.options = { ...DEFAULT_POOL_OPTIONS, ...poolOptions };
+        this.sandboxOptions = { ...DEFAULT_SANDBOX_OPTIONS, ...sandboxOptions };
+    }
+
+    static getIvmLib(): typeof ivm {
+        if (!SandboxPool.cachedIvmLib) {
+          throw new InternalError(
+            "ivmLib not initialized",
+            "IVMLIB_NOT_INITIALIZED",
+          );
+        }
+
+        return SandboxPool.cachedIvmLib;
+    }
+
+    static async initialize(): Promise<void> {
+        SandboxPool.ivmPromise ??= import("isolated-vm")
+        .then((m) => m.default)
+        .catch(() => null as unknown as typeof ivm);
+        const lib = await SandboxPool.ivmPromise;
+        if (lib !== null) {
+          SandboxPool.cachedIvmLib = lib;
+        }
+    }
+
+    async initialize(): Promise<void> {
+        await SandboxPool.initialize();
+    }
+
+    async execute(code: string, apiBindings: Record<string, unknown>, timeoutMs?: number): Promise<SandboxResult> {
+        if (!SandboxPool.cachedIvmLib) {
+          await SandboxPool.initialize();
+        }
+
+        if (this.inUseCount >= this.options.maxInstances) {
+          throw new InternalError(
+            `Sandbox pool exhausted (max ${this.options.maxInstances})`,
+            "POOL_EXHAUSTED",
+          );
+        }
+
+        this.inUseCount++;
+        let sandbox = this.idlePool.pop();
+        if (sandbox === undefined) {
+          sandbox = CodeModeSandbox.create(this.sandboxOptions);
+        } else {
+          sandbox.clearConsoleOutput();
+        }
+
+        try {
+          return await sandbox.execute(code, apiBindings, timeoutMs);
+        } finally {
+          this.inUseCount--;
+          if (this.idlePool.length < 4 && sandbox.isHealthy()) {
+            this.idlePool.push(sandbox);
+          } else {
+            sandbox.dispose();
+          }
+        }
+    }
+
+    cleanup(): void {
+        for (const sandbox of this.idlePool) {
+          sandbox.dispose();
+        }
+
+        this.idlePool.length = 0;
+    }
+
+    getStats(): { available: number; inUse: number; max: number; idle: number } {
+        return {
+          available: Math.max(0, this.options.maxInstances - this.inUseCount),
+          inUse: this.inUseCount,
+          max: this.options.maxInstances,
+          idle: this.idlePool.length,
+        };
+    }
+
+    dispose(): void {
+        this.cleanup();
+    }
+}
