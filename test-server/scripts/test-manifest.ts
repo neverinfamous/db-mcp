@@ -2733,7 +2733,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_read_query",
       "sqlite_write_query"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-core-part2.md",
@@ -2743,7 +2743,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_upsert",
       "sqlite_batch_insert"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-core-part3.md",
@@ -2753,7 +2753,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_count",
       "sqlite_exists"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-core-part4.md",
@@ -2763,7 +2763,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_truncate",
       "sqlite_date_add"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-core-part5.md",
@@ -2773,7 +2773,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_date_diff",
       "sqlite_enable_versioning"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-core-part6.md",
@@ -2783,7 +2783,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_disable_versioning",
       "sqlite_check_version"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-core-part7.md",
@@ -2792,7 +2792,7 @@ export const TEST_FILES: TestFileEntry[] = [
     "tools": [
       "sqlite_conditional_update"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-json-part1.md",
@@ -2802,7 +2802,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_json_insert",
       "sqlite_json_update"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-json-part2.md",
@@ -2812,7 +2812,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_json_select",
       "sqlite_json_query"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-json-part3.md",
@@ -2822,7 +2822,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_json_validate_path",
       "sqlite_json_merge"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-json-part4.md",
@@ -2832,7 +2832,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_json_analyze_schema",
       "sqlite_create_json_collection"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-json-part5.md",
@@ -2842,7 +2842,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_json_valid",
       "sqlite_json_extract"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-json-part6.md",
@@ -2852,7 +2852,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_json_set",
       "sqlite_json_remove"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-json-part7.md",
@@ -2862,7 +2862,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_json_type",
       "sqlite_json_array_length"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-json-part8.md",
@@ -2872,7 +2872,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_json_array_append",
       "sqlite_json_keys"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-json-part9.md",
@@ -2882,7 +2882,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_json_each",
       "sqlite_json_group_array"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-json-part10.md",
@@ -2892,7 +2892,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_json_group_object",
       "sqlite_json_pretty"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-json-part11.md",
@@ -2902,7 +2902,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_jsonb_convert",
       "sqlite_json_storage_info"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-json-part12.md",
@@ -2912,7 +2912,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_json_normalize_column",
       "sqlite_json_security_scan"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-json-part13.md",
@@ -2921,7 +2921,7 @@ export const TEST_FILES: TestFileEntry[] = [
     "tools": [
       "sqlite_json_diff"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-text-part1.md",
@@ -2931,7 +2931,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_regex_extract",
       "sqlite_regex_match"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-text-part2.md",
@@ -2941,7 +2941,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_text_split",
       "sqlite_text_concat"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-text-part3.md",
@@ -2951,7 +2951,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_text_replace",
       "sqlite_text_trim"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-text-part4.md",
@@ -2961,7 +2961,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_text_case",
       "sqlite_text_substring"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-text-part5.md",
@@ -2971,7 +2971,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_fuzzy_match",
       "sqlite_phonetic_match"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-text-part6.md",
@@ -2981,7 +2981,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_text_normalize",
       "sqlite_text_validate"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-text-part7.md",
@@ -2991,7 +2991,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_advanced_search",
       "sqlite_hybrid_search"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-text-part8.md",
@@ -3001,7 +3001,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_text_sentiment",
       "sqlite_fts_create"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-text-part9.md",
@@ -3011,7 +3011,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_fts_search",
       "sqlite_fts_rebuild"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-text-part10.md",
@@ -3021,7 +3021,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_fts_match_info",
       "sqlite_fts_headline"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-stats-part1.md",
@@ -3031,7 +3031,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_stats_basic",
       "sqlite_stats_count"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-stats-part2.md",
@@ -3041,7 +3041,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_stats_group_by",
       "sqlite_stats_histogram"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-stats-part3.md",
@@ -3051,7 +3051,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_stats_percentile",
       "sqlite_stats_correlation"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-stats-part4.md",
@@ -3061,7 +3061,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_stats_top_n",
       "sqlite_stats_distinct"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-stats-part5.md",
@@ -3071,7 +3071,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_stats_summary",
       "sqlite_stats_frequency"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-stats-part6.md",
@@ -3081,7 +3081,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_stats_outliers",
       "sqlite_stats_regression"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-stats-part7.md",
@@ -3091,7 +3091,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_stats_hypothesis",
       "sqlite_window_row_number"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-stats-part8.md",
@@ -3101,7 +3101,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_window_rank",
       "sqlite_window_lag_lead"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-stats-part9.md",
@@ -3111,7 +3111,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_window_running_total",
       "sqlite_window_moving_avg"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-stats-part10.md",
@@ -3121,7 +3121,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_window_ntile",
       "sqlite_stats_sample"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-vector-part1.md",
@@ -3131,7 +3131,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_vector_create_table",
       "sqlite_vector_store"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-vector-part2.md",
@@ -3141,7 +3141,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_vector_batch_store",
       "sqlite_vector_search"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-vector-part3.md",
@@ -3151,7 +3151,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_vector_get",
       "sqlite_vector_delete"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-vector-part4.md",
@@ -3161,7 +3161,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_vector_count",
       "sqlite_vector_stats"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-vector-part5.md",
@@ -3171,7 +3171,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_vector_dimensions",
       "sqlite_vector_normalize"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-vector-part6.md",
@@ -3180,7 +3180,7 @@ export const TEST_FILES: TestFileEntry[] = [
     "tools": [
       "sqlite_vector_distance"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-admin-part1.md",
@@ -3190,7 +3190,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_backup",
       "sqlite_analyze"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-admin-part2.md",
@@ -3200,7 +3200,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_integrity_check",
       "sqlite_optimize"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-admin-part3.md",
@@ -3210,7 +3210,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_restore",
       "sqlite_verify_backup"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-admin-part4.md",
@@ -3220,7 +3220,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_index_stats",
       "sqlite_pragma_database_list"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-admin-part5.md",
@@ -3230,7 +3230,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_pragma_optimize",
       "sqlite_pragma_settings"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-admin-part6.md",
@@ -3240,7 +3240,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_pragma_table_info",
       "sqlite_dbstat"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-admin-part7.md",
@@ -3250,7 +3250,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_vacuum",
       "sqlite_list_virtual_tables"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-admin-part8.md",
@@ -3260,7 +3260,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_virtual_table_info",
       "sqlite_drop_virtual_table"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-admin-part9.md",
@@ -3270,7 +3270,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_create_csv_table",
       "sqlite_analyze_csv_schema"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-admin-part10.md",
@@ -3280,7 +3280,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_create_rtree_table",
       "sqlite_create_series_table"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-admin-part11.md",
@@ -3290,7 +3290,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_attach_database",
       "sqlite_detach_database"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-admin-part12.md",
@@ -3300,7 +3300,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_vacuum_into",
       "sqlite_dump"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-admin-part13.md",
@@ -3310,7 +3310,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_reindex",
       "sqlite_wal"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-transactions-part1.md",
@@ -3320,7 +3320,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_transaction_begin",
       "sqlite_transaction_status"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-transactions-part2.md",
@@ -3330,7 +3330,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_transaction_commit",
       "sqlite_transaction_rollback"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-transactions-part3.md",
@@ -3340,7 +3340,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_transaction_savepoint",
       "sqlite_transaction_release"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-transactions-part4.md",
@@ -3350,7 +3350,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_transaction_rollback_to",
       "sqlite_transaction_execute"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-geo-part1.md",
@@ -3360,7 +3360,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_geo_distance",
       "sqlite_geo_nearby"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-geo-part2.md",
@@ -3370,7 +3370,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_geo_bounding_box",
       "sqlite_geo_cluster"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-geo-part3.md",
@@ -3380,7 +3380,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_spatialite_load",
       "sqlite_spatialite_create_table"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-geo-part4.md",
@@ -3390,7 +3390,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_spatialite_query",
       "sqlite_spatialite_analyze"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-geo-part5.md",
@@ -3400,7 +3400,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_spatialite_index",
       "sqlite_spatialite_transform"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-geo-part6.md",
@@ -3409,7 +3409,7 @@ export const TEST_FILES: TestFileEntry[] = [
     "tools": [
       "sqlite_spatialite_import"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-introspection-part1.md",
@@ -3419,7 +3419,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_dependency_graph",
       "sqlite_topological_sort"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-introspection-part2.md",
@@ -3429,7 +3429,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_cascade_simulator",
       "sqlite_schema_snapshot"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-introspection-part3.md",
@@ -3439,7 +3439,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_schema_diff",
       "sqlite_constraint_analysis"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-introspection-part4.md",
@@ -3449,7 +3449,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_migration_risks",
       "sqlite_storage_analysis"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-introspection-part5.md",
@@ -3459,7 +3459,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_index_audit",
       "sqlite_query_plan"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-migration-part1.md",
@@ -3469,7 +3469,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_migration_init",
       "sqlite_migration_record"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-migration-part2.md",
@@ -3479,7 +3479,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_migration_apply",
       "sqlite_migration_rollback"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-migration-part3.md",
@@ -3489,7 +3489,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_migration_history",
       "sqlite_migration_status"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-performance-part1.md",
@@ -3499,7 +3499,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_explain_query",
       "sqlite_query_cost"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-performance-part2.md",
@@ -3509,7 +3509,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_index_hit_rate",
       "sqlite_detect_query_anomalies"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-performance-part3.md",
@@ -3519,7 +3519,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_detect_bloat_risk",
       "sqlite_detect_schema_risks"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-schema-part1.md",
@@ -3529,7 +3529,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_create_table",
       "sqlite_list_tables"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-schema-part2.md",
@@ -3539,7 +3539,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_describe_table",
       "sqlite_drop_table"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-schema-part3.md",
@@ -3549,7 +3549,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_get_indexes",
       "sqlite_create_index"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-schema-part4.md",
@@ -3559,7 +3559,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_drop_index",
       "sqlite_list_triggers"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-schema-part5.md",
@@ -3569,7 +3569,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_create_trigger",
       "sqlite_drop_trigger"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-schema-part6.md",
@@ -3579,7 +3579,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_list_constraints",
       "sqlite_alter_table"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-schema-part7.md",
@@ -3589,7 +3589,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_generate_series",
       "sqlite_create_view"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-schema-part8.md",
@@ -3599,7 +3599,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_list_views",
       "sqlite_drop_view"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-monitoring-part1.md",
@@ -3609,7 +3609,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_active_locks",
       "sqlite_wal_size"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-monitoring-part2.md",
@@ -3619,7 +3619,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_memory_usage",
       "sqlite_database_stats"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   },
   {
     "filename": "test-usability-direct-monitoring-part3.md",
@@ -3628,6 +3628,6 @@ export const TEST_FILES: TestFileEntry[] = [
     "tools": [
       "sqlite_pragma_compile_options"
     ],
-    "contentPartial": "test-usability-fuzzing.content.md"
+    "contentPartial": "test-usability-direct.content.md"
   }
 ];
