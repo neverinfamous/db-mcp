@@ -1,0 +1,135 @@
+/* eslint-disable */
+// @ts-nocheck
+import { WhereConditionSchema } from "../where.js";
+import { z } from "zod";
+import { RowRecordSchema } from "../common.js";
+import { ErrorFieldsMixin } from "../error-mixin.js";
+
+const coerceNumber = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    if (val.trim() === "") return undefined;
+    const num = Number(val);
+    return isNaN(num) ? val : num;
+  }
+  return val;
+};
+
+const JsonPropertySchemaSchema = z.object({
+  type: z.string(),
+  nullable: z.boolean(),
+  count: z.number(),
+  itemType: z.string().optional(),
+});
+
+const JsonDiffEntrySchema = z.object({
+  rowid: z.number().optional(),
+  path1Value: z.unknown(),
+  path2Value: z.unknown(),
+  identical: z.boolean(),
+});
+
+export const JsonInsertOutputSchema = z
+  .object({
+    success: z.boolean(),
+    message: z.string().optional(),
+    rowsAffected: z.number().optional(),
+    warning: z.string().optional(),
+    lastInsertRowid: z.number().optional(),
+  })
+  .extend(ErrorFieldsMixin.shape);
+
+export const JsonUpdateOutputSchema = z
+  .object({
+    success: z.boolean(),
+    message: z.string().optional(),
+    rowsAffected: z.number().optional(),
+    warning: z.string().optional(),
+  })
+  .extend(ErrorFieldsMixin.shape);
+
+export const JsonSelectOutputSchema = z
+  .object({
+    success: z.boolean(),
+    rowCount: z.number().optional(),
+    rows: z.array(RowRecordSchema).optional(),
+  })
+  .extend(ErrorFieldsMixin.shape);
+
+export const JsonQueryOutputSchema = z
+  .object({
+    success: z.boolean(),
+    rowCount: z.number().optional(),
+    rows: z.array(RowRecordSchema).optional(),
+  })
+  .extend(ErrorFieldsMixin.shape);
+
+export const JsonInsertSchema = z.object({
+  table: z.string().describe("Table name"),
+  column: z.string().describe("JSON column name"),
+  data: z.unknown().describe("JSON data to insert as a new row"),
+});
+
+export const JsonUpdateSchema = z.object({
+  table: z.string().describe("Table name"),
+  column: z.string().describe("JSON column name"),
+  path: z.string().describe("JSON path (e.g., $.key.subkey)"),
+  value: z.unknown().describe("New value"),
+  conditions: z
+    .array(WhereConditionSchema)
+    .optional()
+    .describe("Optional WHERE conditions"),
+  whereClause: z
+    .string()
+    .optional()
+    .describe("Deprecated: Use conditions instead"),
+});
+
+export const JsonSelectSchema = z.object({
+  table: z.string().describe("Table name"),
+  column: z.string().describe("JSON column name"),
+  paths: z.array(z.string()).optional().describe("JSON paths to extract"),
+  conditions: z
+    .array(WhereConditionSchema)
+    .optional()
+    .describe("Optional WHERE conditions"),
+  whereClause: z
+    .string()
+    .optional()
+    .describe("Deprecated: Use conditions instead"),
+  limit: z.preprocess(
+    coerceNumber,
+    z.number().max(10000).optional().default(100),
+  ),
+});
+
+export const JsonQuerySchema = z.object({
+  table: z.string().describe("Table name"),
+  column: z.string().describe("JSON column name"),
+  filterPaths: z
+    .union([
+      z.string().transform((val) => {
+        try {
+          return JSON.parse(val) as unknown;
+        } catch {
+          return val;
+        }
+      }),
+      z.record(z.string(), z.unknown()),
+    ])
+    .optional()
+    .describe("Path-value filters"),
+  selectPaths: z.array(z.string()).optional().describe("Paths to select"),
+  limit: z.preprocess(
+    coerceNumber,
+    z.number().max(10000).optional().default(100),
+  ),
+});
+
+export type JsonInsertInput = z.infer<typeof JsonInsertSchema>;
+
+export type JsonUpdateInput = z.infer<typeof JsonUpdateSchema>;
+
+export type JsonSelectInput = z.infer<typeof JsonSelectSchema>;
+
+export type JsonQueryInput = z.infer<typeof JsonQuerySchema>;
+

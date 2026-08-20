@@ -1,0 +1,215 @@
+/* eslint-disable */
+// @ts-nocheck
+import { WhereConditionSchema } from "../where.js";
+import { z } from "zod";
+import { ErrorFieldsMixin } from "../error-mixin.js";
+
+const coerceNumber = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    if (val.trim() === "") return undefined;
+    const num = Number(val);
+    return isNaN(num) ? val : num;
+  }
+  return val;
+};
+
+const coerceEnumValues =
+  (allowed: readonly string[]) =>
+  (val: unknown): unknown =>
+    typeof val === "string" && allowed.includes(val) ? val : undefined;
+
+const StatsRowRecordSchema = z.record(z.string(), z.unknown());
+
+export const StatsBasicOutputSchema = z
+  .object({
+    success: z.boolean(),
+    column: z.string().optional(),
+    stats: z
+      .object({
+        count: z.number(),
+        sum: z.number().nullable(),
+        avg: z.number().nullable(),
+        min: z.number().nullable(),
+        max: z.number().nullable(),
+        range: z.number().nullable(),
+      })
+      .optional(),
+  })
+  .extend(ErrorFieldsMixin.shape);
+
+export const StatsCountOutputSchema = z
+  .object({
+    success: z.boolean(),
+    count: z.number().optional(),
+    distinct: z.boolean().optional(),
+  })
+  .extend(ErrorFieldsMixin.shape);
+
+export const StatsGroupByOutputSchema = z
+  .object({
+    success: z.boolean(),
+    statistic: z.string().optional(),
+    rowCount: z.number().optional(),
+    results: z.array(StatsRowRecordSchema).optional(),
+  })
+  .extend(ErrorFieldsMixin.shape);
+
+export const StatsTopNOutputSchema = z
+  .object({
+    success: z.boolean(),
+    column: z.string().optional(),
+    direction: z.string().optional(),
+    count: z.number().optional(),
+    rows: z.array(StatsRowRecordSchema).optional(),
+    hint: z.string().optional(),
+  })
+  .extend(ErrorFieldsMixin.shape);
+
+export const StatsDistinctOutputSchema = z
+  .object({
+    success: z.boolean(),
+    column: z.string().optional(),
+    distinctCount: z.number().optional(),
+    values: z.array(z.unknown()).optional(),
+  })
+  .extend(ErrorFieldsMixin.shape);
+
+export const StatsSummaryOutputSchema = z
+  .object({
+    success: z.boolean(),
+    table: z.string().optional(),
+    summaries: z
+      .array(
+        z.object({
+          column: z.string(),
+          count: z.number().optional(),
+          avg: z.number().nullable().optional(),
+          min: z.number().nullable().optional(),
+          max: z.number().nullable().optional(),
+          error: z.string().optional(),
+        }),
+      )
+      .optional(),
+  })
+  .extend(ErrorFieldsMixin.shape);
+
+export const BasicStatsSchema = z.object({
+  table: z.string().describe("Table name"),
+  tableName: z.string().optional().describe("Alias for table name"),
+  column: z.string().describe("Numeric column for statistics"),
+  columnName: z.string().optional().describe("Alias for column name"),
+  conditions: z
+    .array(WhereConditionSchema)
+    .optional()
+    .describe("Optional WHERE conditions"),
+  whereClause: z
+    .string()
+    .optional()
+    .describe("Deprecated: Use conditions instead"),
+});
+
+export const StatsCountSchema = z.object({
+  table: z.string().describe("Table name"),
+  tableName: z.string().optional().describe("Alias for table name"),
+  column: z.string().optional().describe("Column to count (default: *)"),
+  columnName: z.string().optional().describe("Alias for column name"),
+  distinct: z.boolean().optional().default(false),
+  conditions: z
+    .array(WhereConditionSchema)
+    .optional()
+    .describe("Optional WHERE conditions"),
+  whereClause: z
+    .string()
+    .optional()
+    .describe("Deprecated: Use conditions instead"),
+});
+
+export const GroupByStatsSchema = z.object({
+  table: z.string().describe("Table name"),
+  valueColumn: z.string().describe("Column for statistical value"),
+  groupByColumn: z.string().describe("Column to group by"),
+  stat: z
+    .string()
+    .describe("Statistic type: 'sum', 'avg', 'min', 'max', or 'count'"),
+  conditions: z
+    .array(WhereConditionSchema)
+    .optional()
+    .describe("Optional WHERE conditions"),
+  whereClause: z
+    .string()
+    .optional()
+    .describe("Deprecated: Use conditions instead"),
+  orderBy: z.preprocess(
+    coerceEnumValues(["value", "group"]),
+    z.enum(["value", "group"]).optional().default("group"),
+  ),
+  limit: z.preprocess(coerceNumber, z.number().optional().default(100)),
+});
+
+export const TopNSchema = z.object({
+  table: z.string().describe("Table name"),
+  column: z.string().describe("Column to rank"),
+  n: z.preprocess(
+    coerceNumber,
+    z.number().optional().default(10).describe("Number of top values"),
+  ),
+  orderDirection: z.preprocess(
+    coerceEnumValues(["asc", "desc"]),
+    z.enum(["asc", "desc"]).optional().default("desc"),
+  ),
+  conditions: z
+    .array(WhereConditionSchema)
+    .optional()
+    .describe("Optional WHERE conditions"),
+  whereClause: z
+    .string()
+    .optional()
+    .describe("Deprecated: Use conditions instead"),
+  selectColumns: z
+    .array(z.string())
+    .optional()
+    .describe("Columns to include in result (default: all columns)"),
+});
+
+export const DistinctValuesSchema = z.object({
+  table: z.string().describe("Table name"),
+  column: z.string().describe("Column to get distinct values"),
+  limit: z.preprocess(coerceNumber, z.number().optional().default(100)),
+  conditions: z
+    .array(WhereConditionSchema)
+    .optional()
+    .describe("Optional WHERE conditions"),
+  whereClause: z
+    .string()
+    .optional()
+    .describe("Deprecated: Use conditions instead"),
+});
+
+export const SummaryStatsSchema = z.object({
+  table: z.string().describe("Table name"),
+  columns: z
+    .array(z.string())
+    .optional()
+    .describe("Columns to summarize (default: all numeric)"),
+  conditions: z
+    .array(WhereConditionSchema)
+    .optional()
+    .describe("Optional WHERE conditions"),
+  whereClause: z
+    .string()
+    .optional()
+    .describe("Deprecated: Use conditions instead"),
+});
+
+export type BasicStatsInput = z.infer<typeof BasicStatsSchema>;
+
+export type StatsCountInput = z.infer<typeof StatsCountSchema>;
+
+export type GroupByStatsInput = z.infer<typeof GroupByStatsSchema>;
+
+export type TopNInput = z.infer<typeof TopNSchema>;
+
+export type DistinctValuesInput = z.infer<typeof DistinctValuesSchema>;
+
+export type SummaryStatsInput = z.infer<typeof SummaryStatsSchema>;
+

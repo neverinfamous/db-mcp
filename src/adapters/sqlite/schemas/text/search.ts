@@ -1,0 +1,263 @@
+/* eslint-disable */
+// @ts-nocheck
+import { WhereConditionSchema } from "../where.js";
+import { z } from "zod";
+import { RowRecordSchema } from "../common.js";
+import { ErrorFieldsMixin } from "../error-mixin.js";
+
+const coerceNumber = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    if (val.trim() === "") return undefined;
+    const num = Number(val);
+    return isNaN(num) ? val : num;
+  }
+  return val;
+};
+
+const FuzzyMatchResultSchema = z.object({
+  value: z.string(),
+  matchedToken: z.string().optional(),
+  tokenDistance: z.number().optional(),
+  distance: z.number(),
+});
+
+const PhoneticMatchResultSchema = z.object({
+  value: z.string(),
+  phoneticCode: z.string(),
+  row: z.record(z.string(), z.unknown()).optional(),
+});
+
+const SentimentResultItemSchema = z.object({
+  rowid: z.number().optional(),
+  sentiment: z.string(),
+  score: z.number(),
+  confidence: z.string(),
+  positiveCount: z.number(),
+  negativeCount: z.number(),
+  matchedPositive: z.array(z.string()).optional(),
+  matchedNegative: z.array(z.string()).optional(),
+});
+
+export const FuzzySearchOutputSchema = z
+  .object({
+    success: z.boolean(),
+    matchCount: z.number().optional(),
+    tokenized: z.boolean().optional(),
+    matches: z.array(FuzzyMatchResultSchema).optional(),
+  })
+  .extend(ErrorFieldsMixin.shape);
+
+export const SoundexOutputSchema = z
+  .object({
+    success: z.boolean(),
+    searchCode: z.string().optional(),
+    matchCount: z.number().optional(),
+    matches: z.array(PhoneticMatchResultSchema).optional(),
+  })
+  .extend(ErrorFieldsMixin.shape);
+
+export const AdvancedSearchOutputSchema = z
+  .object({
+    success: z.boolean(),
+    searchTerm: z.string().optional(),
+    techniques: z.array(z.string()).optional(),
+    matchCount: z.number().optional(),
+    matches: z
+      .array(
+        z.object({
+          rowid: z.number(),
+          text: z.string(),
+          matchTypes: z.array(z.string()),
+          bestScore: z.number(),
+          bestType: z.string(),
+        }),
+      )
+      .optional(),
+    facets: z.record(z.string(), z.number()).optional(),
+  })
+  .extend(ErrorFieldsMixin.shape);
+
+export const HybridSearchOutputSchema = z
+  .object({
+    success: z.boolean(),
+    query: z.string().optional(),
+    matchCount: z.number().optional(),
+    results: z
+      .array(
+        z
+          .object({
+            rowid: z.number().optional(),
+            rrfScore: z.number().optional(),
+            ftsRank: z.number().nullable().optional(),
+            vectorSimilarity: z.number().nullable().optional(),
+          })
+          .loose(),
+      )
+      .optional(),
+  })
+  .extend(ErrorFieldsMixin.shape);
+
+export const TextSentimentOutputSchema = z
+  .object({
+    success: z.boolean(),
+
+    sentiment: z.string().optional(),
+    score: z.number().optional(),
+    confidence: z.string().optional(),
+    positiveCount: z.number().optional(),
+    negativeCount: z.number().optional(),
+    matchedPositive: z.array(z.string()).optional(),
+    matchedNegative: z.array(z.string()).optional(),
+
+    rowCount: z.number().optional(),
+    results: z.array(SentimentResultItemSchema).optional(),
+  })
+  .extend(ErrorFieldsMixin.shape);
+
+export const FuzzyMatchSchema = z.object({
+  table: z.string().describe("Table name"),
+  column: z.string().describe("Column to search"),
+  search: z.string().describe("Search string"),
+  maxDistance: z.preprocess(
+    coerceNumber,
+    z.number().optional().default(3).describe("Maximum Levenshtein distance"),
+  ),
+  tokenize: z
+    .boolean()
+    .optional()
+    .default(true)
+    .describe(
+      "Split column values into words and match against tokens (default: true). Set false to match entire column value.",
+    ),
+  limit: z.preprocess(coerceNumber, z.number().optional().default(10)),
+});
+
+export const PhoneticMatchSchema = z.object({
+  table: z.string().describe("Table name"),
+  column: z.string().describe("Column to search"),
+  search: z.string().describe("Search string"),
+  algorithm: z
+    .string()
+    .optional()
+    .default("soundex")
+    .describe("Phonetic algorithm: 'soundex' or 'metaphone'"),
+  limit: z.preprocess(coerceNumber, z.number().optional().default(100)),
+  includeRowData: z
+    .boolean()
+    .optional()
+    .default(false)
+    .describe("Include full row data in results (default: false)"),
+});
+
+export const AdvancedSearchSchema = z.object({
+  table: z.string().describe("Table name"),
+  column: z.string().describe("Column to search"),
+  searchTerm: z.string().describe("Search term"),
+  techniques: z
+    .array(z.string())
+    .optional()
+    .default(["exact", "fuzzy", "phonetic"])
+    .describe("Search techniques to use"),
+  fuzzyThreshold: z.preprocess(
+    coerceNumber,
+    z
+      .number()
+      .optional()
+      .default(0.6)
+      .describe(
+        "Fuzzy match similarity threshold (0-1). Lower values are more lenient: 0.3-0.4 for loose matching (e.g., 'laptob' matches 'laptop'), 0.6-0.8 for strict matching.",
+      ),
+  ),
+  conditions: z
+    .array(WhereConditionSchema)
+    .optional()
+    .describe("Optional WHERE conditions"),
+  whereClause: z
+    .string()
+    .optional()
+    .describe("Deprecated: Use conditions instead"),
+  limit: z.preprocess(coerceNumber, z.number().optional().default(100)),
+  includeFacets: z
+    .boolean()
+    .optional()
+    .default(false)
+    .describe("Return match counts per type"),
+});
+
+export const HybridSearchSchema = z.object({
+  table: z.string().describe("Table name"),
+  query: z.string().describe("Text search query (FTS5)"),
+  vectorColumn: z.string().describe("Vector column to search"),
+  queryVector: z.array(z.number()).describe("Vector embedding of the query"),
+  limit: z.preprocess(coerceNumber, z.number().optional().default(100)),
+  rrfK: z.preprocess(
+    coerceNumber,
+    z.number().optional().default(60).describe("RRF k constant"),
+  ),
+  metric: z
+    .enum(["cosine", "euclidean", "dot"])
+    .optional()
+    .default("cosine")
+    .describe("Vector similarity metric"),
+});
+
+export const TextSentimentSchema = z.object({
+  table: z.string().optional().describe("Table name"),
+  column: z.string().optional().describe("Column to analyze"),
+  text: z.string().optional().describe("Text to analyze"),
+  returnWords: z
+    .boolean()
+    .optional()
+    .default(false)
+    .describe("Return matched positive/negative words"),
+  conditions: z
+    .array(WhereConditionSchema)
+    .optional()
+    .describe("Optional WHERE conditions"),
+  whereClause: z
+    .string()
+    .optional()
+    .describe("Deprecated: Use conditions instead"),
+  limit: z.preprocess(coerceNumber, z.number().optional().default(100)),
+});
+
+export const FtsHeadlineSchema = z.object({
+  table: z.string().describe("FTS5 table name"),
+  query: z.string().describe("Full-text search query"),
+  column: z
+    .string()
+    .optional()
+    .describe("Specific FTS column to highlight (default: column 0)"),
+  startSel: z
+    .string()
+    .optional()
+    .default("<b>")
+    .describe("Start highlight marker"),
+  stopSel: z
+    .string()
+    .optional()
+    .default("</b>")
+    .describe("Stop highlight marker"),
+  snippetWords: z.preprocess(
+    coerceNumber,
+    z
+      .number()
+      .optional()
+      .default(10)
+      .describe("Number of context words around match for snippet()"),
+  ),
+  limit: z.preprocess(coerceNumber, z.number().optional().default(100)),
+});
+
+export type FuzzyMatchInput = z.infer<typeof FuzzyMatchSchema>;
+
+export type PhoneticMatchInput = z.infer<typeof PhoneticMatchSchema>;
+
+export type AdvancedSearchInput = z.infer<typeof AdvancedSearchSchema>;
+
+export type TextSentimentInput = z.infer<typeof TextSentimentSchema>;
+
+export type FtsHeadlineInput = z.infer<typeof FtsHeadlineSchema>;
+
+export type HybridSearchInput = z.infer<typeof HybridSearchSchema>;
+

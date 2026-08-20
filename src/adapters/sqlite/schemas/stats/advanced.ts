@@ -1,0 +1,233 @@
+/* eslint-disable */
+// @ts-nocheck
+import { WhereConditionSchema } from "../where.js";
+import { z } from "zod";
+import { ErrorFieldsMixin } from "../error-mixin.js";
+
+const coerceNumber = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    if (val.trim() === "") return undefined;
+    const num = Number(val);
+    return isNaN(num) ? val : num;
+  }
+  return val;
+};
+
+const coerceEnumValues =
+  (allowed: readonly string[]) =>
+  (val: unknown): unknown =>
+    typeof val === "string" && allowed.includes(val) ? val : undefined;
+
+const StatsRowRecordSchema = z.record(z.string(), z.unknown());
+
+export const StatsCorrelationOutputSchema = z
+  .object({
+    success: z.boolean(),
+    column1: z.string().optional(),
+    column2: z.string().optional(),
+    n: z.number().optional(),
+    correlation: z.number().nullable().optional(),
+    message: z.string().optional(),
+  })
+  .extend(ErrorFieldsMixin.shape);
+
+export const StatsRegressionOutputSchema = z
+  .object({
+    success: z.boolean(),
+    type: z.string().optional(),
+    sampleSize: z.number().optional(),
+    coefficients: z
+      .object({
+        intercept: z.number(),
+        linear: z.number().optional(),
+        quadratic: z.number().optional(),
+        cubic: z.number().optional(),
+      })
+      .optional(),
+    rSquared: z.number().optional(),
+    equation: z.string().optional(),
+  })
+  .extend(ErrorFieldsMixin.shape);
+
+export const StatsOutliersOutputSchema = z
+  .object({
+    success: z.boolean(),
+    method: z.string().optional(),
+    stats: z
+      .object({
+        mean: z.number().optional(),
+        stdDev: z.number().optional(),
+        q1: z.number().optional(),
+        q3: z.number().optional(),
+        iqr: z.number().optional(),
+        lowerBound: z.number(),
+        upperBound: z.number(),
+      })
+      .optional(),
+    outlierCount: z.number().optional(),
+    totalRows: z.number().optional(),
+    outliers: z
+      .array(
+        z.object({
+          value: z.number(),
+          rowid: z.number().optional(),
+        }),
+      )
+      .optional(),
+    truncated: z.boolean().optional(),
+    totalOutliers: z.number().optional(),
+  })
+  .extend(ErrorFieldsMixin.shape);
+
+export const StatsHypothesisOutputSchema = z
+  .object({
+    success: z.boolean(),
+    testType: z.string().optional(),
+    statistic: z.number().optional(),
+    pValue: z.number().optional(),
+    degreesOfFreedom: z.number().optional(),
+    significant: z.boolean().optional(),
+    details: z.record(z.string(), z.unknown()).optional(),
+  })
+  .extend(ErrorFieldsMixin.shape);
+
+export const CorrelationSchema = z.object({
+  table: z.string().describe("Table name"),
+  column1: z.string().describe("First numeric column"),
+  column2: z.string().describe("Second numeric column"),
+  conditions: z
+    .array(WhereConditionSchema)
+    .optional()
+    .describe("Optional WHERE conditions"),
+  whereClause: z
+    .string()
+    .optional()
+    .describe("Deprecated: Use conditions instead"),
+});
+
+export const OutlierSchema = z.object({
+  table: z.string().describe("Table name"),
+  column: z.string().describe("Numeric column to analyze"),
+  method: z.preprocess(
+    coerceEnumValues(["iqr", "zscore"]),
+    z.enum(["iqr", "zscore"]).optional().default("iqr"),
+  ),
+  threshold: z.preprocess(
+    coerceNumber,
+    z
+      .number()
+      .optional()
+      .describe(
+        "IQR multiplier (default 1.5) or Z-score threshold (default 3)",
+      ),
+  ),
+  conditions: z
+    .array(WhereConditionSchema)
+    .optional()
+    .describe("Optional WHERE conditions"),
+  whereClause: z
+    .string()
+    .optional()
+    .describe("Deprecated: Use conditions instead"),
+  limit: z.preprocess(coerceNumber, z.number().optional().default(100)),
+  maxOutliers: z.preprocess(
+    coerceNumber,
+    z
+      .number()
+      .optional()
+      .default(50)
+      .describe(
+        "Maximum number of outliers to return (default 50). Reduces payload size for large datasets.",
+      ),
+  ),
+});
+
+export const RegressionSchema = z.object({
+  table: z.string().describe("Table name"),
+  xColumn: z.string().describe("Independent variable column"),
+  yColumn: z.string().describe("Dependent variable column"),
+  degree: z.preprocess(
+    coerceNumber,
+    z.number().optional().default(1).describe("Polynomial degree (1=linear)"),
+  ),
+  conditions: z
+    .array(WhereConditionSchema)
+    .optional()
+    .describe("Optional WHERE conditions"),
+  whereClause: z
+    .string()
+    .optional()
+    .describe("Deprecated: Use conditions instead"),
+});
+
+export const HypothesisSchema = z.object({
+  table: z.string().describe("Table name"),
+  testType: z
+    .string()
+    .describe("Test type: 'ttest_one', 'ttest_two', or 'chi_square'"),
+  column: z.string().describe("Primary column for analysis"),
+  column2: z
+    .string()
+    .optional()
+    .describe("Second column for two-sample t-test"),
+  groupColumn: z.string().optional().describe("Group column for chi-square"),
+  expectedMean: z.preprocess(
+    coerceNumber,
+    z.number().optional().describe("Expected mean for one-sample t-test"),
+  ),
+  conditions: z
+    .array(WhereConditionSchema)
+    .optional()
+    .describe("Optional WHERE conditions"),
+  whereClause: z
+    .string()
+    .optional()
+    .describe("Deprecated: Use conditions instead"),
+});
+
+export const StatsSampleSchema = z.object({
+  table: z.string().describe("Table name"),
+  sampleSize: z.preprocess(
+    coerceNumber,
+    z
+      .number()
+      .optional()
+      .default(20)
+      .describe(
+        "Number of random rows to return (default: 20, max: 50). WARNING: Uses ORDER BY RANDOM() which is O(N) — slow on very large tables.",
+      ),
+  ),
+  conditions: z
+    .array(WhereConditionSchema)
+    .optional()
+    .describe("Optional WHERE conditions"),
+  whereClause: z
+    .string()
+    .optional()
+    .describe("Deprecated: Use conditions instead"),
+  selectColumns: z
+    .array(z.string())
+    .optional()
+    .describe("Columns to include in result (default: all columns)"),
+});
+
+export const StatsSampleOutputSchema = z
+  .object({
+    success: z.boolean(),
+    table: z.string().optional(),
+    sampleSize: z.number().optional(),
+    totalRows: z.number().optional(),
+    rows: z.array(StatsRowRecordSchema).optional(),
+  })
+  .extend(ErrorFieldsMixin.shape);
+
+export type CorrelationInput = z.infer<typeof CorrelationSchema>;
+
+export type OutlierInput = z.infer<typeof OutlierSchema>;
+
+export type RegressionInput = z.infer<typeof RegressionSchema>;
+
+export type HypothesisInput = z.infer<typeof HypothesisSchema>;
+
+export type StatsSampleInput = z.infer<typeof StatsSampleSchema>;
+

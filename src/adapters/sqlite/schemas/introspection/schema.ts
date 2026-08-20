@@ -1,0 +1,263 @@
+/* eslint-disable */
+// @ts-nocheck
+import { z } from "zod";
+import { ErrorFieldsMixin } from "../error-mixin.js";
+
+const coerceNumber = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    if (val.trim() === "") return undefined;
+    const num = Number(val);
+    return isNaN(num) ? val : num;
+  }
+  return val;
+};
+
+const ColumnChangeSchema = z.object({
+  type: z.enum([
+    "column_added",
+    "column_removed",
+    "column_type_changed",
+    "column_nullable_changed",
+    "column_pk_changed",
+    "column_default_changed",
+  ]),
+  column: z.string().optional(),
+  baseline: z.string().optional(),
+  target: z.string().optional(),
+});
+
+const SqlBodyChangeSchema = z.object({
+  name: z.string(),
+  table: z.string().optional(),
+  baselineSql: z.string(),
+  targetSql: z.string(),
+});
+
+const NamedWithTableSchema = z.object({
+  name: z.string(),
+  table: z.string(),
+});
+
+export const SchemaSnapshotShape = z.object({
+  tables: z
+    .array(
+      z.object({
+        name: z.string(),
+        columnCount: z.number(),
+        rowCount: z.number().optional(),
+        columns: z
+          .array(
+            z.object({
+              name: z.string(),
+              type: z.string(),
+              nullable: z.boolean(),
+              primaryKey: z.boolean(),
+              defaultValue: z.unknown().optional(),
+            }),
+          )
+          .optional(),
+      }),
+    )
+    .optional(),
+  views: z.array(z.object({ name: z.string(), sql: z.string() })).optional(),
+  indexes: z
+    .array(
+      z.object({
+        name: z.string(),
+        table: z.string(),
+        unique: z.boolean(),
+        sql: z.string(),
+      }),
+    )
+    .optional(),
+  triggers: z
+    .array(
+      z.object({
+        name: z.string(),
+        table: z.string(),
+        sql: z.string(),
+      }),
+    )
+    .optional(),
+});
+
+export const SchemaSnapshotOutputSchema = z
+  .object({
+    success: z.boolean(),
+    snapshot: SchemaSnapshotShape.optional(),
+    stats: z
+      .object({
+        tables: z.number(),
+        views: z.number(),
+        indexes: z.number(),
+        triggers: z.number(),
+      })
+      .optional(),
+    generatedAt: z.string().optional(),
+  })
+  .extend(ErrorFieldsMixin.shape);
+
+export const ConstraintAnalysisOutputSchema = z
+  .object({
+    success: z.boolean(),
+    findings: z
+      .array(
+        z.object({
+          type: z.string(),
+          severity: z.enum(["info", "warning", "error"]),
+          table: z.string(),
+          description: z.string(),
+          suggestion: z.string().optional(),
+        }),
+      )
+      .optional(),
+    summary: z
+      .object({
+        totalFindings: z.number(),
+        byType: z.record(z.string(), z.number()),
+        bySeverity: z.record(z.string(), z.number()),
+      })
+      .optional(),
+  })
+  .extend(ErrorFieldsMixin.shape);
+
+export const SchemaSnapshotSchema = z
+  .object({
+    sections: z
+      .array(z.enum(["tables", "views", "indexes", "triggers"]))
+      .optional()
+      .describe("Specific sections to include (default: all)"),
+    compact: z
+      .boolean()
+      .optional()
+      .default(true)
+      .describe(
+        "Omit column details from tables section for reduced payload (default: true)",
+      ),
+    excludeSystemTables: z
+      .boolean()
+      .optional()
+      .describe(
+        "Exclude SpatiaLite system tables, views, indexes, and triggers (default: true)",
+      ),
+  })
+  .default({ compact: true });
+
+export type SchemaSnapshotInput = z.infer<typeof SchemaSnapshotSchema>;
+
+export const ConstraintAnalysisSchema = z
+  .object({
+    table: z
+      .string()
+      .optional()
+      .describe("Analyze constraints for a specific table only"),
+    checks: z
+      .array(
+        z.enum([
+          "missing_pk",
+          "missing_not_null",
+          "unindexed_fk",
+          "missing_fk",
+        ]),
+      )
+      .optional()
+      .describe("Specific checks to run (default: all)"),
+    excludeSystemTables: z
+      .boolean()
+      .optional()
+      .describe(
+        "Exclude SpatiaLite system tables from constraint analysis (default: true)",
+      ),
+  })
+  .default({});
+
+export type ConstraintAnalysisInput = z.infer<typeof ConstraintAnalysisSchema>;
+
+export const SchemaDiffOutputSchema = z
+  .object({
+    success: z.boolean(),
+    sections: z
+      .object({
+        tables: z
+          .object({
+            added: z.array(z.object({ name: z.string() })),
+            removed: z.array(z.object({ name: z.string() })),
+            modified: z.array(
+              z.object({
+                name: z.string(),
+                changes: z.array(ColumnChangeSchema),
+              }),
+            ),
+          })
+          .optional(),
+        views: z
+          .object({
+            added: z.array(z.object({ name: z.string() })),
+            removed: z.array(z.object({ name: z.string() })),
+            modified: z.array(SqlBodyChangeSchema),
+          })
+          .optional(),
+        indexes: z
+          .object({
+            added: z.array(NamedWithTableSchema),
+            removed: z.array(NamedWithTableSchema),
+            modified: z.array(SqlBodyChangeSchema),
+          })
+          .optional(),
+        triggers: z
+          .object({
+            added: z.array(NamedWithTableSchema),
+            removed: z.array(NamedWithTableSchema),
+            modified: z.array(SqlBodyChangeSchema),
+          })
+          .optional(),
+      })
+      .optional(),
+    summary: z
+      .object({
+        totalChanges: z.number(),
+        added: z.number(),
+        removed: z.number(),
+        modified: z.number(),
+        severity: z.enum(["none", "low", "medium", "high"]),
+      })
+      .optional(),
+    comparedAt: z.string().optional(),
+  })
+  .extend(ErrorFieldsMixin.shape);
+
+export const SchemaDiffSchema = z
+  .object({
+    baseline: z
+      .preprocess(
+        (val) => (Array.isArray(val) ? (val.length === 0 ? {} : { tables: val }) : val),
+        z.union([z.literal("current"), SchemaSnapshotShape])
+      )
+      .optional()
+      .describe(
+        "Baseline schema — 'current' to snapshot live DB, or an inline snapshot object from a previous sqlite_schema_snapshot call",
+      ),
+    target: z
+      .preprocess(
+        (val) => (Array.isArray(val) ? (val.length === 0 ? {} : { tables: val }) : val),
+        z.union([z.literal("current"), SchemaSnapshotShape])
+      )
+      .optional()
+      .describe(
+        "Target schema to compare against baseline — 'current' to snapshot live DB, or an inline snapshot object",
+      ),
+    sections: z
+      .array(z.enum(["tables", "views", "indexes", "triggers"]))
+      .optional()
+      .describe("Sections to compare (default: all)"),
+    excludeSystemTables: z
+      .boolean()
+      .optional()
+      .describe(
+        "Exclude SpatiaLite system tables when capturing live schema (default: true)",
+      ),
+  })
+  .default({});
+
+export type SchemaDiffInput = z.infer<typeof SchemaDiffSchema>;
+
