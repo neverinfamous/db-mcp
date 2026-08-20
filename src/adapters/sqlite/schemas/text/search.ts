@@ -1,8 +1,5 @@
-/* eslint-disable */
-// @ts-nocheck
 import { WhereConditionSchema } from "../where.js";
 import { z } from "zod";
-import { RowRecordSchema } from "../common.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 
 const coerceNumber = (val: unknown): unknown => {

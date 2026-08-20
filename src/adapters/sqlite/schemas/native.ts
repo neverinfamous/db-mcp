@@ -1,7 +1,3 @@
-/**
- * Transaction and Window Function Tool Output Schemas (Native only)
- */
-
 import { z } from "zod";
 import { ErrorFieldsMixin } from "./error-mixin.js";
 

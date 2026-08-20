@@ -1,7 +1,3 @@
-/**
- * SpatiaLite Tool Output Schemas (7 tools — Native only)
- */
-
 import { z } from "zod";
 import { RowRecordSchema } from "./common.js";
 import { ErrorFieldsMixin } from "./error-mixin.js";

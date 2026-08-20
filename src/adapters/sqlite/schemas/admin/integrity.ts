@@ -1,5 +1,3 @@
-/* eslint-disable */
-// @ts-nocheck
 import { z } from "zod";
 import { ErrorResponseFields } from "../../../../utils/errors/error-response-fields.js";
 
@@ -24,22 +22,6 @@ const IndexStatsEntrySchema = z.object({
   partial: z.boolean(),
   columns: z.array(IndexColumnSchema),
 });
-
-const DatabaseListEntrySchema = z.object({
-  seq: z.number(),
-  name: z.string(),
-  file: z.string(),
-});
-
-const PragmaTableInfoColumnSchema = z.object({
-  cid: z.number(),
-  name: z.string(),
-  type: z.string(),
-  notNull: z.boolean(),
-  defaultValue: z.unknown().nullable(),
-  pk: z.number(),
-});
-
 export const IntegrityCheckSchema = z.object({
   maxErrors: z.preprocess(
     coerceNumber,

@@ -1,5 +1,3 @@
-/* eslint-disable */
-// @ts-nocheck
 import { WhereConditionSchema } from "../where.js";
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";

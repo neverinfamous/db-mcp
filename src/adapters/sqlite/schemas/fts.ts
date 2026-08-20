@@ -1,7 +1,3 @@
-/**
- * FTS5 Full-Text Search Tool Output Schemas (4 tools)
- */
-
 import { z } from "zod";
 import { ErrorFieldsMixin } from "./error-mixin.js";
 

@@ -1,7 +1,3 @@
-/**
- * Common Building Blocks for Output Schemas
- */
-
 import { z } from "zod";
 
 /**

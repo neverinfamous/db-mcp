@@ -1,17 +1,5 @@
-/* eslint-disable */
-// @ts-nocheck
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
-
-const coerceNumber = (val: unknown): unknown => {
-  if (typeof val === "string") {
-    if (val.trim() === "") return undefined;
-    const num = Number(val);
-    return isNaN(num) ? val : num;
-  }
-  return val;
-};
-
 const ColumnChangeSchema = z.object({
   type: z.enum([
     "column_added",

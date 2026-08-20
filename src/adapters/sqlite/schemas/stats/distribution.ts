@@ -1,5 +1,3 @@
-/* eslint-disable */
-// @ts-nocheck
 import { WhereConditionSchema } from "../where.js";
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
@@ -12,14 +10,6 @@ const coerceNumber = (val: unknown): unknown => {
   }
   return val;
 };
-
-const coerceEnumValues =
-  (allowed: readonly string[]) =>
-  (val: unknown): unknown =>
-    typeof val === "string" && allowed.includes(val) ? val : undefined;
-
-const StatsRowRecordSchema = z.record(z.string(), z.unknown());
-
 export const StatsFrequencyOutputSchema = z
   .object({
     success: z.boolean(),

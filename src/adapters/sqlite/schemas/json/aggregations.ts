@@ -1,8 +1,5 @@
-/* eslint-disable */
-// @ts-nocheck
 import { WhereConditionSchema } from "../where.js";
 import { z } from "zod";
-import { RowRecordSchema } from "../common.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 
 const coerceNumber = (val: unknown): unknown => {
@@ -13,21 +10,6 @@ const coerceNumber = (val: unknown): unknown => {
   }
   return val;
 };
-
-const JsonPropertySchemaSchema = z.object({
-  type: z.string(),
-  nullable: z.boolean(),
-  count: z.number(),
-  itemType: z.string().optional(),
-});
-
-const JsonDiffEntrySchema = z.object({
-  rowid: z.number().optional(),
-  path1Value: z.unknown(),
-  path2Value: z.unknown(),
-  identical: z.boolean(),
-});
-
 export const JsonGroupArrayOutputSchema = z
   .object({
     success: z.boolean(),

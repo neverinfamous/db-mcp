@@ -1,5 +1,3 @@
-/* eslint-disable */
-// @ts-nocheck
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 
@@ -11,33 +9,6 @@ const coerceNumber = (val: unknown): unknown => {
   }
   return val;
 };
-
-const ColumnChangeSchema = z.object({
-  type: z.enum([
-    "column_added",
-    "column_removed",
-    "column_type_changed",
-    "column_nullable_changed",
-    "column_pk_changed",
-    "column_default_changed",
-  ]),
-  column: z.string().optional(),
-  baseline: z.string().optional(),
-  target: z.string().optional(),
-});
-
-const SqlBodyChangeSchema = z.object({
-  name: z.string(),
-  table: z.string().optional(),
-  baselineSql: z.string(),
-  targetSql: z.string(),
-});
-
-const NamedWithTableSchema = z.object({
-  name: z.string(),
-  table: z.string(),
-});
-
 export const MigrationRisksOutputSchema = z
   .object({
     success: z.boolean(),

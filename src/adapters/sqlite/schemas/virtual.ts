@@ -1,8 +1,5 @@
-/**
- * Virtual Table Tool Output Schemas (9 tools)
- */
-
 import { z } from "zod";
+import { ErrorFieldsMixin } from "./error-mixin.js";
 
 const coerceNumber = (val: unknown): unknown => {
   if (typeof val === "string") {
@@ -12,7 +9,6 @@ const coerceNumber = (val: unknown): unknown => {
   }
   return val;
 };
-import { ErrorFieldsMixin } from "./error-mixin.js";
 
 
 

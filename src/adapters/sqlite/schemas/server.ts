@@ -1,18 +1,14 @@
-/**
- * Built-in Server Tool Export Type Aliases
- */
-
 import type { z } from "zod";
 import type {
-  ReadQueryOutputSchema,
-  WriteQueryOutputSchema,
+    ReadQueryOutputSchema,
+    WriteQueryOutputSchema,
 } from "./core.js";
 import type {
-  CreateTableOutputSchema,
-  ListTablesOutputSchema,
-  DescribeTableOutputSchema,
-  DropTableOutputSchema,
-  GetIndexesOutputSchema,
+    CreateTableOutputSchema,
+    DescribeTableOutputSchema,
+    DropTableOutputSchema,
+    GetIndexesOutputSchema,
+    ListTablesOutputSchema,
 } from "./schema.js";
 
 // =============================================================================

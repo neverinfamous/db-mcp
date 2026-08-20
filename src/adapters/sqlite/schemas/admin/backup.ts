@@ -1,45 +1,5 @@
-/* eslint-disable */
-// @ts-nocheck
 import { z } from "zod";
 import { ErrorResponseFields } from "../../../../utils/errors/error-response-fields.js";
-
-const coerceNumber = (val: unknown): unknown => {
-  if (typeof val === "string") {
-    if (val.trim() === "") return undefined;
-    const num = Number(val);
-    return isNaN(num) ? val : num;
-  }
-  return val;
-};
-
-const IndexColumnSchema = z.object({
-  name: z.string(),
-  seqno: z.number(),
-});
-
-const IndexStatsEntrySchema = z.object({
-  name: z.string(),
-  table: z.string(),
-  unique: z.boolean(),
-  partial: z.boolean(),
-  columns: z.array(IndexColumnSchema),
-});
-
-const DatabaseListEntrySchema = z.object({
-  seq: z.number(),
-  name: z.string(),
-  file: z.string(),
-});
-
-const PragmaTableInfoColumnSchema = z.object({
-  cid: z.number(),
-  name: z.string(),
-  type: z.string(),
-  notNull: z.boolean(),
-  defaultValue: z.unknown().nullable(),
-  pk: z.number(),
-});
-
 export const BackupSchema = z.object({
   targetPath: z.string().describe("Path for backup file"),
 });

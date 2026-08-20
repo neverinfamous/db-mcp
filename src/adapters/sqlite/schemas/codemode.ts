@@ -1,9 +1,3 @@
-/**
- * db-mcp - Code Mode Tool Schemas
- *
- * Input validation and output schemas for Code Mode execution.
- */
-
 import { z } from "zod";
 import { ErrorResponseFields } from "../../../utils/errors/error-response-fields.js";
 

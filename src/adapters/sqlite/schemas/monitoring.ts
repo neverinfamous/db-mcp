@@ -1,9 +1,3 @@
-/**
- * Monitoring Tool Schemas
- *
- * Input and output schemas for database monitoring operations.
- */
-
 import { z } from "zod";
 import { ErrorResponseFields } from "../../../utils/errors/error-response-fields.js";
 

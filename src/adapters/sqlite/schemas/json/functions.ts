@@ -1,33 +1,6 @@
-/* eslint-disable */
-// @ts-nocheck
 import { WhereConditionSchema } from "../where.js";
 import { z } from "zod";
-import { RowRecordSchema } from "../common.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
-
-const coerceNumber = (val: unknown): unknown => {
-  if (typeof val === "string") {
-    if (val.trim() === "") return undefined;
-    const num = Number(val);
-    return isNaN(num) ? val : num;
-  }
-  return val;
-};
-
-const JsonPropertySchemaSchema = z.object({
-  type: z.string(),
-  nullable: z.boolean(),
-  count: z.number(),
-  itemType: z.string().optional(),
-});
-
-const JsonDiffEntrySchema = z.object({
-  rowid: z.number().optional(),
-  path1Value: z.unknown(),
-  path2Value: z.unknown(),
-  identical: z.boolean(),
-});
-
 export const JsonExtractOutputSchema = z
   .object({
     success: z.boolean(),

@@ -1,5 +1,3 @@
-/* eslint-disable */
-// @ts-nocheck
 import { WhereConditionSchema } from "../where.js";
 import { z } from "zod";
 import { RowRecordSchema } from "../common.js";
@@ -13,31 +11,6 @@ const coerceNumber = (val: unknown): unknown => {
   }
   return val;
 };
-
-const FuzzyMatchResultSchema = z.object({
-  value: z.string(),
-  matchedToken: z.string().optional(),
-  tokenDistance: z.number().optional(),
-  distance: z.number(),
-});
-
-const PhoneticMatchResultSchema = z.object({
-  value: z.string(),
-  phoneticCode: z.string(),
-  row: z.record(z.string(), z.unknown()).optional(),
-});
-
-const SentimentResultItemSchema = z.object({
-  rowid: z.number().optional(),
-  sentiment: z.string(),
-  score: z.number(),
-  confidence: z.string(),
-  positiveCount: z.number(),
-  negativeCount: z.number(),
-  matchedPositive: z.array(z.string()).optional(),
-  matchedNegative: z.array(z.string()).optional(),
-});
-
 export const TextNormalizeOutputSchema = z
   .object({
     success: z.boolean(),

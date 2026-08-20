@@ -1,7 +1,3 @@
-/**
- * Migration Tool Output Schemas
- */
-
 import { z } from "zod";
 import { ErrorFieldsMixin } from "./error-mixin.js";
 

@@ -4,6 +4,7 @@ import { WhereConditionSchema } from "./where.js";
  */
 
 import { z } from "zod";
+import { ErrorFieldsMixin } from "./error-mixin.js";
 
 const coerceNumberArray = (val: unknown): unknown => {
   if (Array.isArray(val)) return val;
@@ -38,7 +39,6 @@ const coerceNumber = (val: unknown): unknown => {
   }
   return val;
 };
-import { ErrorFieldsMixin } from "./error-mixin.js";
 
 // =============================================================================
 // Vector/Semantic Search Tool Output Schemas (11 tools)
