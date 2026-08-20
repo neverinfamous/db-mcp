@@ -189,7 +189,7 @@ export function registerToolImpl(
                 text: finalText,
               },
             ],
-            structuredContent: structured as unknown as Record<string, unknown>,
+            structuredContent: { ...structured },
             isError: true,
           };
         }

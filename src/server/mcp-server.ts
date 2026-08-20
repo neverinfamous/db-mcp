@@ -117,10 +117,9 @@ export class DbMcpServer {
     );
 
     this.subscriptionManager = new SubscriptionManager(this.server);
-    // Expose subscriptionManager on the raw server object for transport cleanup
-    (
-      this.server as unknown as { subscriptionManager: SubscriptionManager }
-    ).subscriptionManager = this.subscriptionManager;
+    Object.assign(this.server, {
+      subscriptionManager: this.subscriptionManager,
+    });
 
     // Register subscription capability
     this.server.server.registerCapabilities({

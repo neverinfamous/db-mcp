@@ -65,7 +65,7 @@ export function registerRestoreBackupTool(_server: McpServer, _backupManager: Ba
                 },
               ],
               isError: true,
-              structuredContent: structured as unknown as Record<string, unknown>,
+              structuredContent: { ...structured },
             };
           }
           const snapshot = await _backupManager.getSnapshot(filename);
@@ -84,7 +84,7 @@ export function registerRestoreBackupTool(_server: McpServer, _backupManager: Ba
                 },
               ],
               isError: true,
-              structuredContent: errRes as unknown as Record<string, unknown>,
+              structuredContent: { ...errRes },
             };
           }
 
@@ -104,7 +104,7 @@ export function registerRestoreBackupTool(_server: McpServer, _backupManager: Ba
                 },
               ],
               isError: true,
-              structuredContent: errRes as unknown as Record<string, unknown>,
+              structuredContent: { ...errRes },
             };
           }
 
@@ -124,7 +124,7 @@ export function registerRestoreBackupTool(_server: McpServer, _backupManager: Ba
                 },
               ],
               isError: true,
-              structuredContent: errRes as unknown as Record<string, unknown>,
+              structuredContent: { ...errRes },
             };
           }
 
@@ -212,7 +212,7 @@ export function registerRestoreBackupTool(_server: McpServer, _backupManager: Ba
                 },
               ],
               isError: true,
-              structuredContent: structured as unknown as Record<string, unknown>,
+              structuredContent: { ...structured },
             };
           }
         },

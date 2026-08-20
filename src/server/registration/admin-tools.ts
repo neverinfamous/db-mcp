@@ -185,7 +185,7 @@ export function registerAdminTools(server: McpServer): void {
             },
           ],
           isError: true,
-          structuredContent: structured as unknown as Record<string, unknown>,
+          structuredContent: { ...structured },
         };
       }
     },

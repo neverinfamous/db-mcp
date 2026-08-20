@@ -210,7 +210,7 @@ export function setupStatefulEndpoints(
               // Clean up subscriptions
               if ("subscriptionManager" in server) {
                 (
-                  server as unknown as {
+                  server as typeof server & {
                     subscriptionManager: {
                       unsubscribeSession: (id: string) => void;
                     };

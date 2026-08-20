@@ -57,7 +57,7 @@ export function registerDiffBackupTool(_server: McpServer, _backupManager: Backu
                 },
               ],
               isError: true,
-              structuredContent: structured as unknown as Record<string, unknown>,
+              structuredContent: { ...structured },
             };
           }
           const snapshot = await _backupManager.getSnapshot(filename);
@@ -76,7 +76,7 @@ export function registerDiffBackupTool(_server: McpServer, _backupManager: Backu
                 },
               ],
               isError: true,
-              structuredContent: errRes as unknown as Record<string, unknown>,
+              structuredContent: { ...errRes },
             };
           }
 
@@ -96,7 +96,7 @@ export function registerDiffBackupTool(_server: McpServer, _backupManager: Backu
                 },
               ],
               isError: true,
-              structuredContent: errRes as unknown as Record<string, unknown>,
+              structuredContent: { ...errRes },
             };
           }
 
@@ -208,7 +208,7 @@ export function registerDiffBackupTool(_server: McpServer, _backupManager: Backu
                   text: JSON.stringify(result, null, 2),
                 },
               ],
-              structuredContent: result as unknown as Record<string, unknown>,
+              structuredContent: { ...result },
             };
           } catch (error: unknown) {
             const structured = formatHandlerError(error);
@@ -220,7 +220,7 @@ export function registerDiffBackupTool(_server: McpServer, _backupManager: Backu
                 },
               ],
               isError: true,
-              structuredContent: structured as unknown as Record<string, unknown>,
+              structuredContent: { ...structured },
             };
           }
         },

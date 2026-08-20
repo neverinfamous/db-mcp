@@ -311,7 +311,7 @@ function wrapReadonlyGuards(
     const guard = createReadonlyGuard(methodName);
 
     // Replace on the group API object
-    const groupApi = (api as unknown as Record<string, unknown>)[tool.group] as
+    const groupApi = Reflect.get(api, tool.group) as
       | Record<string, unknown>
       | undefined;
     if (

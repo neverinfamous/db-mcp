@@ -74,7 +74,7 @@ export function registerAuditSearchTool(
               ),
             },
           ],
-          structuredContent: result as unknown as Record<string, unknown>,
+          structuredContent: { ...result },
         };
       } catch (error: unknown) {
         const structured = formatHandlerError(error);
@@ -86,7 +86,7 @@ export function registerAuditSearchTool(
             },
           ],
           isError: true,
-          structuredContent: structured as unknown as Record<string, unknown>,
+          structuredContent: { ...structured },
         };
       }
     },

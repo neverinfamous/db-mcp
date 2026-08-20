@@ -73,12 +73,9 @@ export async function captureSchemaSnapshot(
 
   if (sections.includes("tables")) {
     // Prefer schema manager if available, fallback to raw query
-    const adapterUnknown = adapter as unknown as Record<string, unknown>;
     const _schemaManager =
-      "schemaManager" in adapterUnknown
-        ? (adapterUnknown["schemaManager"] as {
-            getRawTableNames: () => Promise<string[]>;
-          })
+      "schemaManager" in adapter
+        ? (Reflect.get(adapter, "schemaManager") as { getRawTableNames: () => Promise<string[]> })
         : undefined;
     let tablesList: string[];
 

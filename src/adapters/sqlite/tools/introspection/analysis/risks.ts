@@ -64,12 +64,9 @@ export function createMigrationRisksTool(
 
         // Get existing table info for context
         // Ensure schema manager is initialized or fallback
-        const adapterUnknown = adapter as unknown as Record<string, unknown>;
         const _schemaManager =
-          "schemaManager" in adapterUnknown
-            ? (adapterUnknown["schemaManager"] as {
-                getRawTableNames: () => Promise<string[]>;
-              })
+          "schemaManager" in adapter
+            ? (Reflect.get(adapter, "schemaManager") as { getRawTableNames: () => Promise<string[]> })
             : undefined;
         let tableNames: string[];
 

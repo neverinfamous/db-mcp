@@ -56,12 +56,9 @@ export async function buildForeignKeyGraph(
 }> {
   const excludeSystem = options.excludeSystemTables !== false;
   // Get all user tables (exclude internal/system)
-  const adapterUnknown = adapter as unknown as Record<string, unknown>;
   const _schemaManager =
-    "schemaManager" in adapterUnknown
-      ? (adapterUnknown["schemaManager"] as {
-          getRawTableNames: () => Promise<string[]>;
-        })
+    "schemaManager" in adapter
+      ? (Reflect.get(adapter, "schemaManager") as { getRawTableNames: () => Promise<string[]> })
       : undefined;
   let tableNames: string[];
 

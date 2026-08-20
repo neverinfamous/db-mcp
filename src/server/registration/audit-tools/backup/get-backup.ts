@@ -55,7 +55,7 @@ export function registerGetBackupTool(_server: McpServer, _backupManager: Backup
                 },
               ],
               isError: true,
-              structuredContent: structured as unknown as Record<string, unknown>,
+              structuredContent: { ...structured },
             };
           }
           const snapshot = await _backupManager.getSnapshot(filename);
@@ -74,7 +74,7 @@ export function registerGetBackupTool(_server: McpServer, _backupManager: Backup
                 },
               ],
               isError: true,
-              structuredContent: errRes as unknown as Record<string, unknown>,
+              structuredContent: { ...errRes },
             };
           }
           const result = { success: true, ...snapshot };
@@ -86,7 +86,7 @@ export function registerGetBackupTool(_server: McpServer, _backupManager: Backup
                 text: redactSqlLiterals(snapshotStr),
               },
             ],
-            structuredContent: result as unknown as Record<string, unknown>,
+            structuredContent: { ...result },
           };
         },
       );

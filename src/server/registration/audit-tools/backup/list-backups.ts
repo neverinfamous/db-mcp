@@ -45,7 +45,7 @@ export function registerListBackupsTool(_server: McpServer, _backupManager: Back
                 },
               ],
               isError: true,
-              structuredContent: structured as unknown as Record<string, unknown>,
+              structuredContent: { ...structured },
             };
           }
 
