@@ -121,7 +121,7 @@ function normalizeParams(methodName: string, args: unknown[]): unknown {
         lastArg !== null &&
         !Array.isArray(lastArg)
       ) {
-        const options = lastArg as Record<string, unknown>;
+        const options: Record<string, unknown> = typeof lastArg === "object" && lastArg !== null ? { ...lastArg } : {};
         const restOptions: Record<string, unknown> = {};
         for (const key of Object.keys(options)) {
           if (key !== paramMapping) {
@@ -152,7 +152,7 @@ function normalizeParams(methodName: string, args: unknown[]): unknown {
       lastArg !== null &&
       !Array.isArray(lastArg)
     ) {
-      const options = lastArg as Record<string, unknown>;
+      const options: Record<string, unknown> = typeof lastArg === "object" && lastArg !== null ? { ...lastArg } : {};
       const restOptions: Record<string, unknown> = {};
       for (const key of Object.keys(options)) {
         if (!paramMapping.includes(key)) {

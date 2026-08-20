@@ -69,7 +69,7 @@ function redactSensitiveKeys(value: unknown, depth = 0): unknown {
 
   if (typeof value === "object") {
     const result: Record<string, unknown> = {};
-    for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
+    for (const [key, val] of Object.entries(typeof value === "object" && value !== null ? value : {})) {
       if (SENSITIVE_KEY_PATTERN.test(key)) {
         result[key] = "[REDACTED]";
       } else if (typeof val === "object" && val !== null) {
@@ -291,7 +291,7 @@ export function createAuditInterceptor(
             error,
             args: auditLogger.config.redact
               ? undefined
-              : (redactSensitiveKeys(args) as Record<string, unknown>),
+              : ({ ...(redactSensitiveKeys(args) ?? {}) }),
             backup: backupRef,
             tokenEstimate,
           });

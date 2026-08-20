@@ -121,7 +121,7 @@ export function registerToolImpl(
                   text: finalText,
                 },
               ],
-              structuredContent: result as Record<string, unknown>,
+              structuredContent: typeof result === "object" && result !== null ? { ...result } : {},
             };
             return response;
           }

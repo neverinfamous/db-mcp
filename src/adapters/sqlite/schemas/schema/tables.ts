@@ -1,0 +1,154 @@
+import { z } from "zod";
+import { ErrorFieldsMixin } from "../error-mixin.js";
+
+/**
+ * sqlite_create_table output
+ */
+export const CreateTableOutputSchema = z
+  .object({
+    success: z.boolean(),
+    message: z.string().optional(),
+    sql: z.string().optional(),
+  })
+  .extend(ErrorFieldsMixin.shape);
+
+/**
+ * Table entry for list_tables
+ */
+const TableEntrySchema = z.object({
+  name: z.string(),
+  type: z.string(),
+  rowCount: z.number().optional(),
+  columnCount: z.number(),
+});
+
+/**
+ * sqlite_list_tables output
+ */
+export const ListTablesOutputSchema = z
+  .object({
+    success: z.boolean(),
+    count: z.number().optional(),
+    tables: z.array(TableEntrySchema).optional(),
+  })
+  .extend(ErrorFieldsMixin.shape);
+
+/**
+ * Column info for describe_table
+ */
+const ColumnInfoSchema = z.object({
+  name: z.string(),
+  type: z.string(),
+  nullable: z.boolean().optional(),
+  primaryKey: z.boolean().optional(),
+  defaultValue: z.unknown().optional(),
+  isGenerated: z.boolean().optional(),
+  generatedExpression: z.string().optional(),
+  generatedType: z.enum(["VIRTUAL", "STORED"]).optional(),
+});
+
+/**
+ * sqlite_describe_table output
+ */
+export const DescribeTableOutputSchema = z
+  .object({
+    success: z.boolean(),
+    table: z.string().optional(),
+    strict: z.boolean().optional(),
+    rowCount: z.number().optional(),
+    columns: z.array(ColumnInfoSchema).optional(),
+  })
+  .extend(ErrorFieldsMixin.shape);
+
+/**
+ * sqlite_drop_table output
+ */
+export const DropTableOutputSchema = z
+  .object({
+    success: z.boolean(),
+    message: z.string().optional(),
+  })
+  .extend(ErrorFieldsMixin.shape);
+
+export const CreateTableSchema = z.object({
+  table: z.string().default("").describe("Name of the table to create"),
+  tableName: z.string().optional().describe("Alias for table"),
+  columns: z
+    .array(
+      z.object({
+        name: z.string(),
+        type: z.string(),
+        nullable: z.boolean().optional().default(true),
+        primaryKey: z.boolean().optional().default(false),
+        unique: z.boolean().optional().default(false),
+        defaultValue: z.unknown().optional(),
+      }),
+    )
+    .describe("Column definitions"),
+  foreignKeys: z
+    .array(
+      z.object({
+        column: z.string().describe("Local column name"),
+        targetTable: z.string().describe("Target table name"),
+        targetColumn: z
+          .string()
+          .optional()
+          .describe("Target column name (defaults to primary key)"),
+        onDelete: z
+          .enum(["NO ACTION", "RESTRICT", "SET NULL", "SET DEFAULT", "CASCADE"])
+          .optional(),
+        onUpdate: z
+          .enum(["NO ACTION", "RESTRICT", "SET NULL", "SET DEFAULT", "CASCADE"])
+          .optional(),
+      }),
+    )
+    .optional()
+    .describe("Foreign key constraints"),
+  checkConstraints: z
+    .array(z.string())
+    .optional()
+    .describe("CHECK constraints (e.g., 'price > 0')"),
+  ifNotExists: z
+    .boolean()
+    .optional()
+    .default(true)
+    .describe("Add IF NOT EXISTS clause"),
+  strict: z
+    .boolean()
+    .optional()
+    .default(false)
+    .describe(
+      "Create a STRICT table (SQLite 3.37+). Enforces column type checking instead of dynamic typing.",
+    ),
+});
+
+export const DescribeTableSchema = z.object({
+  table: z.string().default("").describe("Name of the table to describe"),
+  tableName: z.string().optional().describe("Alias for table"),
+});
+
+export const DropTableSchema = z.object({
+  table: z.string().default("").describe("Name of the table to drop"),
+  tableName: z.string().optional().describe("Alias for table"),
+  ifExists: z
+    .boolean()
+    .optional()
+    .default(true)
+    .describe("Add IF EXISTS clause"),
+});
+
+export const ListTablesSchema = z.object({
+  excludeSystemTables: z
+    .boolean()
+    .optional()
+    .default(true)
+    .describe(
+      "Exclude SpatiaLite system tables (geometry_columns, spatial_ref_sys, etc.)",
+    ),
+});
+
+export type CreateTableInput = z.infer<typeof CreateTableSchema>;
+export type DescribeTableInput = z.infer<typeof DescribeTableSchema>;
+export type DropTableInput = z.infer<typeof DropTableSchema>;
+
+export type ListTablesInput = z.infer<typeof ListTablesSchema>;

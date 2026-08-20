@@ -1,0 +1,50 @@
+import { z } from "zod";
+import { ErrorFieldsMixin } from "../error-mixin.js";
+
+/**
+ * View entry for list_views
+ */
+const ViewEntrySchema = z.object({
+  name: z.string(),
+  sql: z.string().nullable(),
+});
+
+/**
+ * sqlite_list_views output
+ */
+export const ListViewsOutputSchema = z
+  .object({
+    success: z.boolean(),
+    count: z.number().optional(),
+    views: z.array(ViewEntrySchema).optional(),
+  })
+  .extend(ErrorFieldsMixin.shape);
+
+export const CreateViewSchema = z.object({
+  viewName: z.string().describe("Name of the view"),
+  selectQuery: z.string().describe("SELECT query for view definition"),
+  replace: z.boolean().optional().default(false),
+});
+
+export const ListViewsSchema = z.object({
+  pattern: z
+    .string()
+    .optional()
+    .describe("Optional LIKE pattern to filter views"),
+  excludeSystemViews: z
+    .boolean()
+    .optional()
+    .default(true)
+    .describe(
+      "Exclude SpatiaLite system views (default: true). Set to false to include all views.",
+    ),
+});
+
+export const DropViewSchema = z.object({
+  viewName: z.string().describe("Name of the view to drop"),
+  ifExists: z.boolean().optional().default(false),
+});
+
+export type CreateViewInput = z.infer<typeof CreateViewSchema>;
+export type ListViewsInput = z.infer<typeof ListViewsSchema>;
+export type DropViewInput = z.infer<typeof DropViewSchema>;

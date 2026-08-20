@@ -73,20 +73,20 @@ export class CodeModeSandbox {
         const validateAst = (node: unknown): void => {
           if (node === null || node === undefined || typeof node !== "object")
             return;
-          const n = node as Record<string, unknown>;
-          if (n["type"] === "WithStatement") {
+          const n = node as { type?: string; object?: { type?: string; name?: string }; callee?: { name?: string }; arguments?: unknown[] };
+          if (n.type === "WithStatement") {
             throw new ValidationError(
               "'with' statements are forbidden in sandbox code.",
             );
           }
           if (
-            n["type"] === "MemberExpression" &&
-            n["object"] !== null &&
-            n["object"] !== undefined &&
-            typeof n["object"] === "object" &&
-            (n["object"] as Record<string, unknown>)["type"] === "Identifier"
+            n.type === "MemberExpression" &&
+            n.object !== null &&
+            n.object !== undefined &&
+            typeof n.object === "object" &&
+            n.object?.type === "Identifier"
           ) {
-            const objName = (n["object"] as Record<string, unknown>)[
+            const objName = (n.object as Record<string, unknown>)[
               "name"
             ] as string;
             if (
@@ -97,7 +97,7 @@ export class CodeModeSandbox {
           }
           for (const key in n) {
             if (key !== "loc" && key !== "start" && key !== "end") {
-              validateAst(n[key]);
+              validateAst(n[key as keyof typeof n]);
             }
           }
         };

@@ -158,7 +158,7 @@ function normalizeValue(
   }
 
   if (typeof value === "object") {
-    const obj = value as Record<string, unknown>;
+    const obj: Record<string, unknown> = typeof value === "object" && value !== null ? { ...value } : {};
     let keys = Object.keys(obj);
 
     // Sort keys if enabled

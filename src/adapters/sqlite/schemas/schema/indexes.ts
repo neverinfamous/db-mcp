@@ -1,0 +1,80 @@
+import { z } from "zod";
+import { ErrorFieldsMixin } from "../error-mixin.js";
+
+/**
+ * Index entry for get_indexes
+ */
+const IndexEntrySchema = z.object({
+  name: z.string(),
+  table: z.string(),
+  unique: z.boolean(),
+  sql: z.string(),
+});
+
+/**
+ * sqlite_get_indexes output
+ */
+export const GetIndexesOutputSchema = z
+  .object({
+    success: z.boolean(),
+    count: z.number().optional(),
+    indexes: z.array(IndexEntrySchema).optional(),
+  })
+  .extend(ErrorFieldsMixin.shape);
+
+/**
+ * sqlite_create_index output
+ */
+export const CreateIndexOutputSchema = z
+  .object({
+    success: z.boolean(),
+    message: z.string().optional(),
+    sql: z.string().optional(),
+  })
+  .extend(ErrorFieldsMixin.shape);
+
+/**
+ * sqlite_drop_index output
+ */
+export const DropIndexOutputSchema = z
+  .object({
+    success: z.boolean(),
+    message: z.string().optional(),
+  })
+  .extend(ErrorFieldsMixin.shape);
+
+export const CreateIndexSchema = z.object({
+  indexName: z.string().default("").describe("Name of the index"),
+  name: z.string().optional().describe("Alias for indexName"),
+  table: z.string().default("").describe("Table to create index on"),
+  tableName: z.string().optional().describe("Alias for table"),
+  columns: z.array(z.string()).describe("Columns to index"),
+  unique: z.boolean().optional().default(false).describe("Create unique index"),
+  ifNotExists: z.boolean().optional().default(true),
+});
+
+export const GetIndexesSchema = z.object({
+  table: z.string().optional().describe("Filter indexes by table name"),
+  tableName: z.string().optional().describe("Alias for table"),
+  excludeSystemIndexes: z
+    .boolean()
+    .optional()
+    .default(true)
+    .describe(
+      "Exclude SpatiaLite system indexes (idx_spatial_ref_sys, idx_srid_geocols, etc.)",
+    ),
+});
+
+export const DropIndexSchema = z.object({
+  indexName: z.string().default("").describe("Name of the index to drop"),
+  name: z.string().optional().describe("Alias for indexName"),
+  ifExists: z
+    .boolean()
+    .optional()
+    .default(true)
+    .describe("Add IF EXISTS clause"),
+});
+
+export type CreateIndexInput = z.infer<typeof CreateIndexSchema>;
+export type GetIndexesInput = z.infer<typeof GetIndexesSchema>;
+export type DropIndexInput = z.infer<typeof DropIndexSchema>;

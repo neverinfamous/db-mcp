@@ -87,7 +87,7 @@ export function createJsonInsertTool(adapter: SqliteAdapter): ToolDefinition {
         if (result.lastInsertId !== undefined) {
           response["lastInsertRowid"] = Number(result.lastInsertId);
         } else if ("lastInsertRowid" in result) {
-          const res = result as Record<string, unknown>;
+          const res: Record<string, unknown> = typeof result === "object" && result !== null ? { ...result } : {};
           if (res["lastInsertRowid"] !== undefined) {
             response["lastInsertRowid"] = Number(res["lastInsertRowid"]);
           }

@@ -1,0 +1,42 @@
+import { z } from "zod";
+import { ErrorFieldsMixin } from "../error-mixin.js";
+
+const coerceNumber = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    if (val.trim() === "") return undefined;
+    const num = Number(val);
+    return isNaN(num) ? val : num;
+  }
+  return val;
+};
+
+/**
+ * sqlite_generate_series output
+ */
+export const GenerateSeriesOutputSchema = z
+  .object({
+    success: z.boolean(),
+    count: z.number().optional(),
+    values: z.array(z.number()).optional(),
+  })
+  .extend(ErrorFieldsMixin.shape);
+
+export const GenerateSeriesSchema = z.object({
+  start: z.number().describe("Start value"),
+  stop: z.number().describe("Stop value"),
+  step: z.preprocess(
+    coerceNumber,
+    z.number().optional().default(1).describe("Step value"),
+  ),
+  limit: z.preprocess(
+    coerceNumber,
+    z
+      .number()
+      .optional()
+      .default(100)
+      .describe("Maximum number of values to return (default: 100, max: 1000)"),
+  ),
+});
+
+export type GenerateSeriesInput = z.infer<typeof GenerateSeriesSchema>;
+

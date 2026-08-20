@@ -40,20 +40,20 @@ async function main(): Promise<void> {
 
     if (dumpConfig) {
       // Redact sensitive values before dumping
-      const safeConfig = JSON.parse(JSON.stringify(config)) as Record<
-        string,
-        unknown
-      >;
-      if (typeof safeConfig["authToken"] === "string") {
-        safeConfig["authToken"] = "***REDACTED***";
+      const safeConfig = JSON.parse(JSON.stringify(config)) as unknown;
+      if (typeof (safeConfig as { authToken?: unknown }).authToken === "string") {
+        (safeConfig as { authToken?: unknown }).authToken = "***REDACTED***";
       }
       if (
-        typeof safeConfig["oauth"] === "object" &&
-        safeConfig["oauth"] !== null
+        typeof safeConfig === "object" &&
+        safeConfig !== null &&
+        "oauth" in safeConfig &&
+        typeof (safeConfig as { oauth?: unknown }).oauth === "object" &&
+        (safeConfig as { oauth?: unknown }).oauth !== null
       ) {
-        const oauth = safeConfig["oauth"] as Record<string, unknown>;
-        if (typeof oauth["jwksUri"] === "string") {
-          oauth["jwksUri"] = "***REDACTED***";
+        const oauth = (safeConfig as { oauth?: unknown }).oauth;
+        if (oauth && typeof oauth === "object" && "jwksUri" in oauth && typeof (oauth as { jwksUri: unknown }).jwksUri === "string") {
+          (oauth as { jwksUri: unknown }).jwksUri = "***REDACTED***";
         }
       }
 

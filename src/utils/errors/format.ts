@@ -103,12 +103,12 @@ const CATEGORY_DEFAULT_CODES: Record<ErrorCategory, string> = {
 function formatZodError(error: Error): string | null {
   if (
     !("issues" in error) ||
-    !Array.isArray((error as Record<string, unknown>)["issues"])
+    !(typeof error === "object" && error !== null && "issues" in error && Array.isArray((error as {issues: unknown}).issues))
   ) {
     return null;
   }
 
-  const issues = (error as Record<string, unknown>)["issues"] as {
+  const issues = (error as {issues: unknown}).issues as {
     message?: string;
     path?: unknown[];
   }[];
