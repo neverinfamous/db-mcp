@@ -64,41 +64,41 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.29.0",
-    "acorn": "^8.17.0",
+    "acorn": "^8.18.0",
     "cors": "2.8.6",
     "express": "5.2.1",
-    "express-rate-limit": "8.5.2",
-    "isolated-vm": "7.0.0",
-    "jose": "6.2.3",
-    "rate-limit-redis": "^5.0.0",
-    "redis": "^6.0.0",
-    "sql.js": "1.14.1",
+    "express-rate-limit": "^8.6.2",
+    "isolated-vm": "^7.0.1",
+    "jose": "^6.2.9",
+    "rate-limit-redis": "^6.0.1",
+    "redis": "^6.2.1",
+    "sql.js": "^1.14.2",
     "sqlite-parser": "^1.0.1",
     "yaml": "^2.9.0",
     "zod": "^4.4.3"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@playwright/test": "^1.60.0",
-    "@types/better-sqlite3": "^7.6.13",
+    "@playwright/test": "^1.62.1",
+    "@types/better-sqlite3": "^9.6.0",
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
-    "@types/node": "^25.9.3",
+    "@types/node": "^26.2.0",
     "@types/sql.js": "^1.4.11",
-    "@vitest/coverage-v8": "^4.1.8",
-    "eslint": "^10.5.0",
-    "globals": "^17.6.0",
-    "node-addon-api": "^8.8.0",
+    "@vitest/coverage-v8": "^4.1.11",
+    "eslint": "^10.8.1",
+    "globals": "^17.11.0",
+    "node-addon-api": "^8.9.2",
     "ts-pattern": "^5.9.0",
     "tsup": "^8.5.1",
-    "tsx": "^4.22.4",
+    "tsx": "^4.23.12",
     "typescript": "^6.0.3",
-    "typescript-eslint": "^8.61.0",
-    "vitest": "^4.1.8"
+    "typescript-eslint": "^8.67.0",
+    "vitest": "^4.1.11"
   },
   "optionalDependencies": {
-    "better-sqlite3": "^12.10.1",
-    "better-sqlite3-multiple-ciphers": "^12.10.0"
+    "better-sqlite3": "^13.0.3",
+    "better-sqlite3-multiple-ciphers": "^13.0.3"
   },
   "//overrides": "Transitive CVE patches. Review quarterly or when dockerfile-patch-drift.yml flags staleness.",
   "overrides": {
@@ -107,10 +107,10 @@
     "tar": "7.5.16",
     "minimatch": "10.2.5",
     "brace-expansion": "5.0.6",
-    "esbuild": "0.28.1"
+    "esbuild": "0.28.2"
   },
   "resolutions": {
-    "esbuild": "0.28.1"
+    "esbuild": "0.28.2"
   },
   "workspaces": [
     "."

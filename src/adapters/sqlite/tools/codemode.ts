@@ -311,13 +311,15 @@ function wrapReadonlyGuards(
     const guard = createReadonlyGuard(methodName);
 
     // Replace on the group API object
-    const groupApi = api[tool.group as keyof SqliteApi];
+    const groupApi = (api as unknown as Record<string, unknown>)[tool.group] as
+      | Record<string, unknown>
+      | undefined;
     if (
       groupApi !== undefined &&
       typeof groupApi === "object" &&
       methodName in groupApi
     ) {
-      (groupApi as Record<string, unknown>)[methodName] = guard;
+      groupApi[methodName] = guard;
     }
 
     // Replace on top-level bindings if aliased there

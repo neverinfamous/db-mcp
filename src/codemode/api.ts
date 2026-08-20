@@ -364,7 +364,7 @@ export class SqliteApi {
    * Get method names for a group
    */
   getGroupMethods(group: ToolGroup): string[] {
-    const groupApi = this[group as keyof SqliteApi] as
+    const groupApi = (this as unknown as Record<string, unknown>)[group] as
       | GroupApiRecord
       | undefined;
     if (!groupApi || typeof groupApi !== "object") return [];
@@ -384,7 +384,9 @@ export class SqliteApi {
     // Only expose groups that actually have tools in the current environment
     const activeGroups = this.getGroups();
     for (const group of activeGroups) {
-      const groupApi = this[group as keyof SqliteApi];
+      const groupApi = (this as unknown as Record<string, unknown>)[group] as
+        | GroupApiRecord
+        | undefined;
       if (groupApi !== undefined) {
         bindings[group] = groupApi;
       }
