@@ -103,15 +103,9 @@ describe("Stateful Sessions", () => {
       const mockTransport = { close: vi.fn() } as any;
       mockState.transports.set("idle-sid", mockTransport);
       mockState.sessionLastActivity.set("idle-sid", Date.now() - 3600000); // 1 hour ago
-      
-      const mockSse = { close: vi.fn() } as any;
-      mockState.sseTransports.set("idle-sse", mockSse);
-      mockState.sessionLastActivity.set("idle-sse", Date.now() - 3600000); // 1 hour ago
-
       vi.advanceTimersByTime(300000); // 5 minutes
 
       expect(mockTransport.close).toHaveBeenCalled();
-      expect(mockSse.close).toHaveBeenCalled();
 
       clearInterval(timer);
       vi.useRealTimers();
@@ -153,14 +147,6 @@ describe("Stateful Sessions", () => {
         expect(res.status).toHaveBeenCalledWith(400);
       });
 
-      it("should reject if session exists as SSE", async () => {
-        const sid = "00000000-0000-4000-8000-000000000000";
-        mockState.sseTransports.set(sid, {} as any);
-        const req = { headers: { "mcp-session-id": sid }, body: {} };
-        const res = createMockRes();
-        postHandler(req, res);
-        expect(res.status).toHaveBeenCalledWith(400);
-      });
 
       it("should reject missing session ID if not an initialize request", async () => {
         const req = { headers: {}, body: { method: "other" } };

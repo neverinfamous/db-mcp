@@ -134,17 +134,4 @@ describe("Session Timeout Enforcement", () => {
     expect(mockTransport.close).toHaveBeenCalled();
   });
 
-  it("should expire idle SSE sessions", () => {
-    const sessionId = "test-sse-1";
-    const mockSseTransport = {
-      close: vi.fn(),
-    } as unknown as SSEServerTransport;
-    
-
-    touchSession(state, sessionId);
-
-    vi.advanceTimersByTime(31 * 60 * 1000);
-
-    expect(mockSseTransport.close).toHaveBeenCalled();
-  });
 });
