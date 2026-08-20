@@ -1,0 +1,92 @@
+import { buildWhereClause } from "../../../../utils/where-clause.js";
+import { validateColumnExists } from "./helpers.js";
+
+import type { SqliteAdapter } from "../../sqlite-adapter.js";
+import type {
+  ToolDefinition,
+  RequestContext,
+} from "../../../../types/index.js";
+import { readOnly } from "../../../../utils/annotations.js";
+import { sanitizeIdentifier } from "../../../../utils/index.js";
+import {
+  formatHandlerError,
+  ValidationError,
+} from "../../../../utils/errors/index.js";
+import {
+  TextSubstringOutputSchema,
+  TextSubstringSchema,
+} from "../../schemas/text.js";
+
+/**
+ * Extract substring
+ */
+export function createTextSubstringTool(
+  adapter: SqliteAdapter,
+): ToolDefinition {
+  return {
+    name: "sqlite_text_substring",
+    description: "Extract a substring from text column using substr().",
+    group: "text",
+    inputSchema: TextSubstringSchema,
+    outputSchema: TextSubstringOutputSchema,
+    requiredScopes: ["read"],
+    annotations: readOnly("Text Substring"),
+    handler: async (params: unknown, _context: RequestContext) => {
+      try {
+        const input = TextSubstringSchema.parse(params);
+        const queryParams: unknown[] = [];
+
+        // Handler-side validation: start is required (schema uses .optional() to prevent raw MCP errors)
+        if (input.start === undefined || input.start === null) {
+          throw new ValidationError(
+            "'start' parameter is required (1-indexed position)",
+          );
+        }
+
+        // Validate and quote identifiers, then verify column exists
+        const table = sanitizeIdentifier(input.table);
+        const column = sanitizeIdentifier(input.column);
+        await validateColumnExists(adapter, input.table, input.column);
+
+        const substrExpr =
+          input.length !== undefined
+            ? `substr(${column}, ${input.start}, ${input.length})`
+            : `substr(${column}, ${input.start})`;
+
+        let sql = `SELECT rowid as __rowid, ${substrExpr} as substring FROM ${table}`;
+        if (input.conditions || input.whereClause) {
+          const { sql: whereSql, params: whereParams } = buildWhereClause(
+            input.conditions,
+            input.whereClause,
+          );
+          if (whereSql !== "") {
+            sql += ` WHERE ${whereSql}`;
+            queryParams.push(...whereParams);
+          }
+        }
+        sql += ` LIMIT ${input.limit}`;
+
+        const result = await adapter.executeReadQuery(sql, queryParams);
+
+        const results = (result.rows ?? []).map((row) => {
+          const rawRowid = row["__rowid"];
+          const rowid =
+            typeof rawRowid === "number"
+              ? rawRowid
+              : typeof rawRowid === "string"
+                ? parseInt(rawRowid, 10) || 0
+                : 0;
+          return { rowid, substring: row["substring"] };
+        });
+
+        return {
+          success: true,
+          rowCount: results.length,
+          results,
+        };
+      } catch (error: unknown) {
+        return formatHandlerError(error);
+      }
+    },
+  };
+}

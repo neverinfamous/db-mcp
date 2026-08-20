@@ -1,0 +1,155 @@
+import { buildWhereClause } from "../../../../utils/where-clause.js";
+import {
+  validateColumnExists,
+  validateNumericColumn,
+} from "./helpers.js";
+
+import type { SqliteAdapter } from "../../sqlite-adapter.js";
+import type {
+  ToolDefinition,
+  RequestContext,
+} from "../../../../types/index.js";
+import { readOnly } from "../../../../utils/annotations.js";
+import { sanitizeIdentifier } from "../../../../utils/index.js";
+import {
+  formatHandlerError,
+  ValidationError,
+} from "../../../../utils/errors/index.js";
+import {
+  StatsHistogramOutputSchema,
+  HistogramSchema,
+} from "../../schemas/stats.js";
+
+/**
+ * Histogram
+ */
+export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
+  return {
+    name: "sqlite_stats_histogram",
+    description: "Create a histogram with specified number of buckets.",
+    group: "stats",
+    inputSchema: HistogramSchema,
+    outputSchema: StatsHistogramOutputSchema,
+    requiredScopes: ["read"],
+    annotations: readOnly("Histogram"),
+    handler: async (params: unknown, _context: RequestContext) => {
+      try {
+        const input = HistogramSchema.parse(params);
+        const queryParams: unknown[] = [];
+
+        if (input.buckets < 1) {
+          throw new ValidationError(
+            `'buckets' must be at least 1 for column '${input.column}' in table '${input.table}'`,
+            "INVALID_INPUT",
+            {
+              details: {
+                resourceType: "column",
+                resourceName: input.column,
+                tableName: input.table,
+              },
+            },
+          );
+        }
+
+        await validateColumnExists(adapter, input.table, input.column);
+        await validateNumericColumn(adapter, input.table, input.column);
+
+        const table = sanitizeIdentifier(input.table);
+        const column = sanitizeIdentifier(input.column);
+
+        let minMaxSql = `SELECT MIN(${column}) as min_val, MAX(${column}) as max_val, COUNT(${column}) as cnt FROM ${table}`;
+        if (input.conditions || input.whereClause) {
+          const { sql: whereSql, params: whereParams } = buildWhereClause(
+            input.conditions,
+            input.whereClause,
+          );
+          if (whereSql !== "") {
+            minMaxSql += ` WHERE ${whereSql}`;
+            queryParams.push(...whereParams);
+          }
+        }
+
+        const minMaxResult = await adapter.executeReadQuery(
+          minMaxSql,
+          queryParams,
+        );
+        const rawMin = minMaxResult.rows?.[0]?.["min_val"];
+        const rawMax = minMaxResult.rows?.[0]?.["max_val"];
+        const rowCount = (minMaxResult.rows?.[0]?.["cnt"] as number) ?? 0;
+
+        // Empty table or no non-null values: return empty buckets
+        if (rowCount === 0 || rawMin === null || rawMin === undefined) {
+          return {
+            success: true,
+            column: input.column,
+            range: { min: 0, max: 0 },
+            bucketSize: 0,
+            buckets: [],
+          };
+        }
+
+        const minVal = rawMin as number;
+        const maxVal = (rawMax as number) ?? 0;
+        const range = maxVal - minVal;
+        const bucketSize = range / input.buckets;
+
+        if (bucketSize === 0) {
+          // Uniform data: all values are the same — single bucket with actual count
+          return {
+            success: true,
+            column: input.column,
+            range: { min: minVal, max: maxVal },
+            bucketSize: 0,
+            buckets: [{ min: minVal, max: maxVal, count: rowCount }],
+          };
+        }
+
+        const bucketCases = [];
+        for (let i = 0; i < input.buckets; i++) {
+          const bucketMin = minVal + i * bucketSize;
+          const bucketMax = minVal + (i + 1) * bucketSize;
+          const upperOp = i === input.buckets - 1 ? "<=" : "<";
+          bucketCases.push(
+            `SUM(CASE WHEN ${column} >= ${bucketMin} AND ${column} ${upperOp} ${bucketMax} THEN 1 ELSE 0 END) as bucket_${i}`,
+          );
+        }
+
+        let sql = `SELECT ${bucketCases.join(", ")} FROM ${table}`;
+        if (input.conditions || input.whereClause) {
+          const { sql: whereSql, params: whereParams } = buildWhereClause(
+            input.conditions,
+            input.whereClause,
+          );
+          if (whereSql !== "") {
+            sql += ` WHERE ${whereSql}`;
+            queryParams.push(...whereParams);
+          }
+        }
+
+        const result = await adapter.executeReadQuery(sql, queryParams);
+
+        const buckets = [];
+        for (let i = 0; i < input.buckets; i++) {
+          const bucketMin = minVal + i * bucketSize;
+          const bucketMax = minVal + (i + 1) * bucketSize;
+          buckets.push({
+            bucket: i,
+            min: bucketMin,
+            max: bucketMax,
+            count: result.rows?.[0]?.[`bucket_${i}`] ?? 0,
+          });
+        }
+
+        return {
+          success: true,
+          column: input.column,
+          range: { min: minVal, max: maxVal },
+          bucketSize,
+          buckets,
+        };
+      } catch (error: unknown) {
+        return formatHandlerError(error);
+      }
+    },
+  };
+}

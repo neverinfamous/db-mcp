@@ -24,7 +24,7 @@ import {
   GenerateSeriesOutputSchema,
   ListViewsOutputSchema,
 } from "../../schemas/schema.js";
-import { isSpatialiteSystemView } from "./tables.js";
+import { isSpatialiteSystemView } from "./system-filters.js";
 import {
   GenerateSeriesSchema,
   CreateViewSchema,

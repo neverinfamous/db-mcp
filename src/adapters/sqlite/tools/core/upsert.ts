@@ -1,0 +1,208 @@
+import type { SqliteAdapter } from "../../sqlite-adapter.js";
+import type {
+  ToolDefinition,
+  RequestContext,
+} from "../../../../types/index.js";
+import { write } from "../../../../utils/annotations.js";
+import {
+  formatHandlerError,
+  ValidationError,
+  ConflictError,
+} from "../../../../utils/errors/index.js";
+import { resolveAliases } from "../../types.js";
+
+import {
+  UpsertSchema,
+  WriteQueryOutputSchema,
+} from "../../schemas/core.js";
+import { validateTableExists } from "./convenience-schemas.js";
+import { sanitizeIdentifier } from "../../../../utils/identifiers.js";
+
+/**
+ * Execute an upsert (INSERT ... ON CONFLICT DO UPDATE)
+ */
+export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
+  return {
+    name: "sqlite_upsert",
+    description:
+      "Insert a row or update it if it already exists (INSERT ON CONFLICT DO UPDATE / INSERT OR REPLACE).",
+    group: "core",
+    inputSchema: UpsertSchema,
+    outputSchema: WriteQueryOutputSchema,
+    requiredScopes: ["write"],
+    annotations: write("Upsert Data"),
+    handler: async (params: unknown, _context: RequestContext) => {
+      const queryParams: unknown[] = [];
+      let input;
+      try {
+        const aliasedParams = resolveAliases(params, {
+          tableName: "table",
+          values: "data",
+          conflictColumn: "conflictColumns",
+        });
+        const parsed = UpsertSchema.parse(aliasedParams);
+        input = {
+          ...parsed,
+          data: parsed.data ?? parsed.values ?? {},
+          conflictColumns:
+            parsed.conflictColumns !== undefined
+              ? Array.isArray(parsed.conflictColumns)
+                ? parsed.conflictColumns
+                : [parsed.conflictColumns]
+              : [],
+        };
+        if (Object.keys(input.data).length === 0)
+          throw new ValidationError("data (or values alias) is required");
+      } catch (error: unknown) {
+        return { ...formatHandlerError(error), rowsAffected: 0 };
+      }
+
+      const validationError = await validateTableExists(adapter, input.table);
+      if (validationError) return { ...validationError, rowsAffected: 0 };
+
+      if (input.expectedVersion === undefined) {
+        try {
+          const pragmaCheck = await adapter.executeReadQuery(
+            `PRAGMA table_info(${sanitizeIdentifier(input.table)})`,
+          );
+          const isVersioned = (pragmaCheck.rows ?? []).some(
+            (col: Record<string, unknown>) => col["name"] === "_version",
+          );
+          if (isVersioned) {
+            return {
+              ...formatHandlerError(
+                new ConflictError(
+                  `expectedVersion is required when updating versioned table '${input.table}'`,
+                  "CONFLICT_ERROR",
+                  {
+                    conflictType: "missing_expected_version",
+                    suggestion:
+                      "Use sqlite_check_version to get the current version, then include expectedVersion in your request.",
+                  },
+                ),
+              ),
+              rowsAffected: 0,
+            };
+          }
+        } catch {
+          // Ignore
+        }
+      }
+
+      const columns = Object.keys(input.data);
+      const values = Object.values(input.data);
+      const placeholders = columns.map(() => "?").join(", ");
+
+      const safeTable = sanitizeIdentifier(input.table);
+      const safeColumns = columns.map(sanitizeIdentifier);
+
+      let sql = `INSERT INTO ${safeTable} (${safeColumns.join(", ")}) VALUES (${placeholders})`;
+      queryParams.push(...values);
+
+      if (input.conflictColumns.length > 0) {
+        const conflictCols = input.conflictColumns
+          .map(sanitizeIdentifier)
+          .join(", ");
+
+        // Determine which columns to update
+        const colsToUpdate =
+          input.updateColumns !== undefined && input.updateColumns.length > 0
+            ? input.updateColumns
+            : columns.filter((c) => !input.conflictColumns.includes(c));
+
+        if (colsToUpdate.length > 0) {
+          const updateSets = colsToUpdate
+            .map(
+              (c: string) =>
+                `${sanitizeIdentifier(c)} = EXCLUDED.${sanitizeIdentifier(c)}`,
+            )
+            .join(", ");
+
+          let updateClause = ` ON CONFLICT (${conflictCols}) DO UPDATE SET ${updateSets}`;
+          if (input.expectedVersion !== undefined) {
+            // OCC Guard: only update if the existing version matches expectedVersion.
+            // Using a parameterized query isn't strictly necessary here since it's a number,
+            // but we can just interpolate the validated integer.
+            updateClause += ` WHERE _version = ${input.expectedVersion}`;
+          }
+          sql += updateClause;
+        } else {
+          if (input.expectedVersion !== undefined) {
+            return {
+              ...formatHandlerError(
+                new ValidationError(
+                  "expectedVersion requires colsToUpdate (cannot use with DO NOTHING)",
+                ),
+              ),
+              rowsAffected: 0,
+            };
+          }
+          sql += ` ON CONFLICT (${conflictCols}) DO NOTHING`;
+        }
+      } else {
+        if (input.expectedVersion !== undefined) {
+          return {
+            ...formatHandlerError(
+              new ValidationError(
+                "expectedVersion requires explicit conflictColumns for OCC",
+              ),
+            ),
+            rowsAffected: 0,
+          };
+        }
+        // Fallback to INSERT OR REPLACE if no conflict columns are provided
+        sql = `INSERT OR REPLACE INTO ${safeTable} (${safeColumns.join(", ")}) VALUES (${placeholders})`;
+      }
+
+      if (input.returning !== undefined && input.returning !== false) {
+        if (input.returning === true) {
+          sql += ` RETURNING *`;
+        } else if (
+          Array.isArray(input.returning) &&
+          input.returning.length > 0
+        ) {
+          const safeReturning = input.returning.map(sanitizeIdentifier);
+          sql += ` RETURNING ${safeReturning.join(", ")}`;
+        }
+      }
+
+      try {
+        const result = await adapter.executeWriteQuery(sql, queryParams);
+
+        if (result.rowsAffected === 0 && input.expectedVersion !== undefined) {
+          return {
+            ...formatHandlerError(
+              new ConflictError(
+                `Version conflict during upsert: expected version ${input.expectedVersion}. Re-read the row and retry.`,
+                "CONFLICT_ERROR",
+                {
+                  conflictType: "version_mismatch",
+                  suggestion:
+                    "Re-read the row to get the current version, then retry the update.",
+                },
+              ),
+            ),
+            rowsAffected: 0,
+          };
+        }
+
+        const response: {
+          success: boolean;
+          rowsAffected?: number | undefined;
+          rows?: Record<string, unknown>[] | undefined;
+          executionTimeMs?: number | undefined;
+        } = {
+          success: true,
+          rowsAffected: result.rowsAffected,
+          executionTimeMs: result.executionTimeMs,
+        };
+        if (input.returning !== undefined && input.returning !== false) {
+          response.rows = result.rows ?? [];
+        }
+        return response;
+      } catch (error: unknown) {
+        return { ...formatHandlerError(error), rowsAffected: 0 };
+      }
+    },
+  };
+}

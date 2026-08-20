@@ -12,7 +12,7 @@ import type {
 } from "../../../../types/index.js";
 import { readOnly, write, destructive } from "../../../../utils/annotations.js";
 import { sanitizeIdentifier } from "../../../../utils/index.js";
-import { isSpatialiteSystemTable } from "./tables.js";
+import { isSpatialiteSystemTable } from "./system-filters.js";
 import {
   formatHandlerError,
   ValidationError,

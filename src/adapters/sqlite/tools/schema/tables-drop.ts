@@ -1,0 +1,118 @@
+import { DropTableSchema, DropTableOutputSchema } from "../../schemas/schema.js";
+import { logger } from "../../../../utils/logger/index.js";
+import type { SqliteAdapter } from "../../sqlite-adapter.js";
+import type { ToolDefinition, RequestContext } from "../../../../types/index.js";
+import { destructive } from "../../../../utils/annotations.js";
+import { sanitizeIdentifier } from "../../../../utils/index.js";
+import { formatHandlerError, ValidationError } from "../../../../utils/errors/index.js";
+import { resolveAliases } from "../../types.js";
+
+/**
+ * Drop a table
+ */
+export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
+  return {
+    name: "sqlite_drop_table",
+    description:
+      "Drop (delete) a table from the database. This is irreversible!",
+    group: "schema",
+    inputSchema: DropTableSchema,
+    outputSchema: DropTableOutputSchema,
+    requiredScopes: ["admin"],
+    annotations: destructive("Drop Table"),
+    handler: async (params: unknown, _context: RequestContext) => {
+      let input;
+      try {
+        input = DropTableSchema.parse(
+          resolveAliases(params, { tableName: "table" }),
+        );
+      } catch (error: unknown) {
+        return formatHandlerError(error);
+      }
+
+      // Validate table name
+      let safeTable: string;
+      try {
+        safeTable = sanitizeIdentifier(input.table);
+      } catch {
+        return formatHandlerError(
+          new ValidationError(
+            `Invalid table name '${input.table}': must be a non-empty string starting with a letter or underscore`,
+          ),
+        );
+      }
+
+      // Check if table exists before dropping
+      const checkResult = await adapter.executeReadQuery(
+        `SELECT 1 FROM sqlite_master WHERE type='table' AND name=? UNION ALL SELECT 1 FROM sqlite_temp_master WHERE type='table' AND name=?`,
+        [input.table, input.table],
+      );
+      const tableExists = (checkResult.rows?.length ?? 0) > 0;
+
+      if (!tableExists) {
+        if (input.ifExists) {
+          return {
+            success: true,
+            message: `Table '${input.table}' does not exist (no changes made)`,
+          };
+        }
+        return formatHandlerError(
+          new ValidationError(`Table '${input.table}' does not exist`),
+        );
+      }
+
+      try {
+        // Attempt to clean up orphaned FTS5 sync triggers on source tables
+        // These triggers are named {tableName}_ai, {tableName}_ad, {tableName}_au
+        const triggerNames = [
+          `${input.table}_ai`,
+          `${input.table}_ad`,
+          `${input.table}_au`,
+        ];
+
+        try {
+          const triggersResult = await adapter.executeReadQuery(
+            `SELECT name, sql FROM sqlite_master WHERE type='trigger' AND name IN (?, ?, ?)`,
+            triggerNames,
+          );
+
+          if (triggersResult.rows && triggersResult.rows.length > 0) {
+            for (const row of triggersResult.rows) {
+              const rawSql = row["sql"];
+              const sql = typeof rawSql === "string" ? rawSql : "";
+              const triggerName = row["name"];
+
+              if (typeof triggerName !== "string") continue;
+
+              // Verify the trigger was created for this FTS table by checking if it inserts into it
+              if (
+                sql.includes(`INTO "${input.table}"`) ||
+                sql.includes(`INTO ${input.table}`)
+              ) {
+                await adapter.executeQuery(
+                  `DROP TRIGGER IF EXISTS "${triggerName}"`,
+                );
+              }
+            }
+          }
+        } catch (err) {
+          // Ignore cleanup errors to ensure the primary DROP TABLE operation proceeds
+          logger.warning(`Failed to clean up FTS triggers for ${input.table}`, {
+            code: "FTS_CLEANUP_FAILED",
+            error: err instanceof Error ? err : new Error(String(err)),
+          });
+        }
+
+        const sql = `DROP TABLE ${safeTable}`;
+        await adapter.executeQuery(sql);
+
+        return {
+          success: true,
+          message: `Table '${input.table}' dropped successfully`,
+        };
+      } catch (error: unknown) {
+        return formatHandlerError(error);
+      }
+    },
+  };
+}

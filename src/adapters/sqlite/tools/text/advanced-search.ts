@@ -1,0 +1,180 @@
+import { buildWhereClause } from "../../../../utils/where-clause.js";
+import {
+  VALID_SEARCH_TECHNIQUES,
+  validateColumnExists,
+} from "./helpers.js";
+
+import type { SqliteAdapter } from "../../sqlite-adapter.js";
+import type {
+  ToolDefinition,
+  RequestContext,
+} from "../../../../types/index.js";
+import { readOnly } from "../../../../utils/annotations.js";
+import { sanitizeIdentifier } from "../../../../utils/index.js";
+import {
+  formatHandlerError,
+  ValidationError,
+} from "../../../../utils/errors/index.js";
+import {
+  AdvancedSearchOutputSchema,
+  AdvancedSearchSchema,
+} from "../../schemas/text.js";
+import { levenshtein, soundex } from "./formatting.js";
+
+/**
+ * Advanced search combining multiple text processing techniques
+ */
+export function createAdvancedSearchTool(
+  adapter: SqliteAdapter,
+): ToolDefinition {
+  return {
+    name: "sqlite_advanced_search",
+    description:
+      "Advanced search combining exact, fuzzy (Levenshtein), and phonetic (Soundex) matching",
+    group: "text",
+    inputSchema: AdvancedSearchSchema,
+    outputSchema: AdvancedSearchOutputSchema,
+    requiredScopes: ["read"],
+    annotations: readOnly("Advanced Search"),
+    handler: async (params: unknown, _context: RequestContext) => {
+      try {
+        const input = AdvancedSearchSchema.parse(params);
+        const queryParams: unknown[] = [];
+
+        // Handler-side enum validation (schema uses z.string() to prevent raw MCP -32602)
+        for (const technique of input.techniques) {
+          if (
+            !VALID_SEARCH_TECHNIQUES.includes(
+              technique as (typeof VALID_SEARCH_TECHNIQUES)[number],
+            )
+          ) {
+            throw new ValidationError(
+              `Invalid technique '${technique}'. Must be one of: ${VALID_SEARCH_TECHNIQUES.join(", ")}`,
+            );
+          }
+        }
+
+        // Validate and quote identifiers, then verify column exists
+        const table = sanitizeIdentifier(input.table);
+        const column = sanitizeIdentifier(input.column);
+        await validateColumnExists(adapter, input.table, input.column);
+
+        // Fetch candidate rows
+        let conditions = "";
+        if (input.conditions || input.whereClause) {
+          // validateWhereClause() removed
+          conditions = ` AND ${buildWhereClause(input.conditions, input.whereClause).sql}`;
+        }
+        const query = `SELECT rowid as id, ${column} AS value FROM ${table} WHERE ${column} IS NOT NULL${conditions} LIMIT 100`;
+        const result = await adapter.executeReadQuery(query, queryParams);
+
+        if (!result.rows || result.rows.length === 0) {
+          return {
+            success: true,
+            searchTerm: input.searchTerm,
+            techniques: input.techniques,
+            matchCount: 0,
+            matches: [],
+          };
+        }
+
+        const searchLower = input.searchTerm.toLowerCase();
+        const searchSoundex = soundex(input.searchTerm);
+
+        interface Match {
+          rowid: number;
+          text: string;
+          matchTypes: string[];
+          bestScore: number;
+          bestType: string;
+        }
+
+        const allMatches: Match[] = [];
+
+        for (const row of result.rows) {
+          const rawValue: unknown = row["value"];
+          const text =
+            typeof rawValue === "string"
+              ? rawValue
+              : typeof rawValue === "number"
+                ? String(rawValue)
+                : "";
+          const textLower = text.toLowerCase();
+          const matches: { type: string; score: number }[] = [];
+
+          // Exact match (case-insensitive substring)
+          if (input.techniques.includes("exact")) {
+            if (textLower.includes(searchLower)) {
+              matches.push({ type: "exact", score: 1.0 });
+            }
+          }
+
+          // Fuzzy match (Levenshtein ratio)
+          if (input.techniques.includes("fuzzy")) {
+            const distance = levenshtein(input.searchTerm, text);
+            const maxLen = Math.max(input.searchTerm.length, text.length);
+            const similarity = maxLen === 0 ? 1 : 1 - distance / maxLen;
+            if (similarity >= input.fuzzyThreshold) {
+              matches.push({ type: "fuzzy", score: similarity });
+            }
+          }
+
+          // Phonetic match (Soundex)
+          if (input.techniques.includes("phonetic")) {
+            const words = text.split(/\s+/);
+            for (const word of words) {
+              if (soundex(word) === searchSoundex) {
+                matches.push({ type: "phonetic", score: 0.8 });
+                break;
+              }
+            }
+          }
+
+          if (matches.length > 0) {
+            const best = matches.reduce((a, b) => (a.score > b.score ? a : b));
+            // Safely coerce rowid to number, defaulting to 0 if undefined/null
+            const rawRowid = row["id"];
+            const rowid =
+              typeof rawRowid === "number"
+                ? rawRowid
+                : typeof rawRowid === "string"
+                  ? parseInt(rawRowid, 10) || 0
+                  : 0;
+            allMatches.push({
+              rowid,
+              text: text.length > 100 ? text.slice(0, 100) + "..." : text,
+              matchTypes: matches.map((m) => m.type),
+              bestScore: Math.round(best.score * 1000) / 1000,
+              bestType: best.type,
+            });
+          }
+        }
+
+        // Sort by score and limit
+        allMatches.sort((a, b) => b.bestScore - a.bestScore);
+        const limited = allMatches.slice(0, input.limit);
+
+        const facets: Record<string, number> = {};
+        if (input.includeFacets) {
+          for (const technique of input.techniques) {
+            facets[technique] = 0;
+          }
+          for (const match of allMatches) {
+            facets[match.bestType] = (facets[match.bestType] ?? 0) + 1;
+          }
+        }
+
+        return {
+          success: true,
+          searchTerm: input.searchTerm,
+          techniques: input.techniques,
+          matchCount: limited.length,
+          matches: limited,
+          ...(input.includeFacets ? { facets } : {}),
+        };
+      } catch (error: unknown) {
+        return formatHandlerError(error);
+      }
+    },
+  };
+}

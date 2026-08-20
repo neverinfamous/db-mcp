@@ -1,0 +1,86 @@
+import { buildWhereClause } from "../../../../utils/where-clause.js";
+import { validateColumnExists } from "./helpers.js";
+
+import type { SqliteAdapter } from "../../sqlite-adapter.js";
+import type {
+  ToolDefinition,
+  RequestContext,
+} from "../../../../types/index.js";
+import { write } from "../../../../utils/annotations.js";
+import { sanitizeIdentifier } from "../../../../utils/index.js";
+import {
+  formatHandlerError,
+  ValidationError,
+} from "../../../../utils/errors/index.js";
+import {
+  RegexReplaceOutputSchema,
+  TextReplaceSchema,
+} from "../../schemas/text.js";
+
+/**
+ * Replace text in column
+ */
+export function createTextReplaceTool(adapter: SqliteAdapter): ToolDefinition {
+  return {
+    name: "sqlite_text_replace",
+    description: "Replace text in a column using SQLite replace() function.",
+    group: "text",
+    inputSchema: TextReplaceSchema,
+    outputSchema: RegexReplaceOutputSchema,
+    requiredScopes: ["write"],
+    annotations: write("Text Replace"),
+    handler: async (params: unknown, _context: RequestContext) => {
+      try {
+        const input = TextReplaceSchema.parse(params);
+        const p = params as Record<string, unknown>;
+        const queryParams: unknown[] = [];
+
+        const tableStr = input.table || (p["tableName"] as string) || "";
+        const columnStr = input.column || (p["columnName"] as string) || "";
+        const searchStr = input.search || (p["searchPattern"] as string) || "";
+        const replaceStr =
+          input.replacement || (p["replaceWith"] as string) || "";
+
+        if (!tableStr || !columnStr) {
+          throw new ValidationError("Table and column are required");
+        }
+        if (!searchStr) {
+          throw new ValidationError("Search string is required");
+        }
+
+        // Validate and quote identifiers, then verify column exists
+        const table = sanitizeIdentifier(tableStr);
+        const column = sanitizeIdentifier(columnStr);
+        await validateColumnExists(adapter, tableStr, columnStr);
+
+        const search = searchStr.replace(/'/g, "''");
+        const replace = replaceStr.replace(/'/g, "''");
+
+        // validateWhereClause() removed
+        const { sql: whereSql, params: whereParams } = buildWhereClause(
+          input.conditions,
+          input.whereClause,
+        );
+        let sql = `UPDATE ${table} SET ${column} = replace(${column}, '${search}', '${replace}')`;
+
+        const matchCondition = `instr(${column}, '${search}') > 0`;
+        if (whereSql) {
+          sql += ` WHERE (${whereSql}) AND ${matchCondition}`;
+        } else {
+          sql += ` WHERE ${matchCondition}`;
+        }
+
+        queryParams.push(...whereParams);
+
+        const result = await adapter.executeWriteQuery(sql, queryParams);
+
+        return {
+          success: true,
+          rowsAffected: result.rowsAffected,
+        };
+      } catch (error: unknown) {
+        return formatHandlerError(error);
+      }
+    },
+  };
+}

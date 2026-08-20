@@ -31,7 +31,7 @@ import {
   CreateIndexOutputSchema,
   DropIndexOutputSchema,
 } from "../../schemas/schema.js";
-import { isSpatialiteSystemIndex } from "./tables.js";
+import { isSpatialiteSystemIndex } from "./system-filters.js";
 
 /**
  * Get indexes

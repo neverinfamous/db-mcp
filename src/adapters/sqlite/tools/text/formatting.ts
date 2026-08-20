@@ -16,25 +16,21 @@ import type {
   ToolDefinition,
   RequestContext,
 } from "../../../../types/index.js";
-import { readOnly, write } from "../../../../utils/annotations.js";
+import { readOnly } from "../../../../utils/annotations.js";
 import { sanitizeIdentifier } from "../../../../utils/index.js";
 import {
   formatHandlerError,
   ValidationError,
 } from "../../../../utils/errors/index.js";
 import {
-  RegexReplaceOutputSchema,
   TextConcatOutputSchema,
   TextTrimOutputSchema,
   TextCaseOutputSchema,
-  TextSubstringOutputSchema,
 } from "../../schemas/text.js";
 import {
   TextConcatSchema,
-  TextReplaceSchema,
   TextTrimSchema,
   TextCaseSchema,
-  TextSubstringSchema,
 } from "../../schemas/text.js";
 
 export function createTextConcatTool(adapter: SqliteAdapter): ToolDefinition {
@@ -90,73 +86,7 @@ export function createTextConcatTool(adapter: SqliteAdapter): ToolDefinition {
   };
 }
 
-/**
- * Replace text in column
- */
-export function createTextReplaceTool(adapter: SqliteAdapter): ToolDefinition {
-  return {
-    name: "sqlite_text_replace",
-    description: "Replace text in a column using SQLite replace() function.",
-    group: "text",
-    inputSchema: TextReplaceSchema,
-    outputSchema: RegexReplaceOutputSchema,
-    requiredScopes: ["write"],
-    annotations: write("Text Replace"),
-    handler: async (params: unknown, _context: RequestContext) => {
-      try {
-        const input = TextReplaceSchema.parse(params);
-        const p = params as Record<string, unknown>;
-        const queryParams: unknown[] = [];
-
-        const tableStr = input.table || (p["tableName"] as string) || "";
-        const columnStr = input.column || (p["columnName"] as string) || "";
-        const searchStr = input.search || (p["searchPattern"] as string) || "";
-        const replaceStr =
-          input.replacement || (p["replaceWith"] as string) || "";
-
-        if (!tableStr || !columnStr) {
-          throw new ValidationError("Table and column are required");
-        }
-        if (!searchStr) {
-          throw new ValidationError("Search string is required");
-        }
-
-        // Validate and quote identifiers, then verify column exists
-        const table = sanitizeIdentifier(tableStr);
-        const column = sanitizeIdentifier(columnStr);
-        await validateColumnExists(adapter, tableStr, columnStr);
-
-        const search = searchStr.replace(/'/g, "''");
-        const replace = replaceStr.replace(/'/g, "''");
-
-        // validateWhereClause() removed
-        const { sql: whereSql, params: whereParams } = buildWhereClause(
-          input.conditions,
-          input.whereClause,
-        );
-        let sql = `UPDATE ${table} SET ${column} = replace(${column}, '${search}', '${replace}')`;
-
-        const matchCondition = `instr(${column}, '${search}') > 0`;
-        if (whereSql) {
-          sql += ` WHERE (${whereSql}) AND ${matchCondition}`;
-        } else {
-          sql += ` WHERE ${matchCondition}`;
-        }
-
-        queryParams.push(...whereParams);
-
-        const result = await adapter.executeWriteQuery(sql, queryParams);
-
-        return {
-          success: true,
-          rowsAffected: result.rowsAffected,
-        };
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-    },
-  };
-}
+export { createTextReplaceTool } from "./replace.js";
 
 /**
  * Trim whitespace
@@ -316,79 +246,7 @@ export function createTextCaseTool(adapter: SqliteAdapter): ToolDefinition {
   };
 }
 
-/**
- * Extract substring
- */
-export function createTextSubstringTool(
-  adapter: SqliteAdapter,
-): ToolDefinition {
-  return {
-    name: "sqlite_text_substring",
-    description: "Extract a substring from text column using substr().",
-    group: "text",
-    inputSchema: TextSubstringSchema,
-    outputSchema: TextSubstringOutputSchema,
-    requiredScopes: ["read"],
-    annotations: readOnly("Text Substring"),
-    handler: async (params: unknown, _context: RequestContext) => {
-      try {
-        const input = TextSubstringSchema.parse(params);
-        const queryParams: unknown[] = [];
-
-        // Handler-side validation: start is required (schema uses .optional() to prevent raw MCP errors)
-        if (input.start === undefined || input.start === null) {
-          throw new ValidationError(
-            "'start' parameter is required (1-indexed position)",
-          );
-        }
-
-        // Validate and quote identifiers, then verify column exists
-        const table = sanitizeIdentifier(input.table);
-        const column = sanitizeIdentifier(input.column);
-        await validateColumnExists(adapter, input.table, input.column);
-
-        const substrExpr =
-          input.length !== undefined
-            ? `substr(${column}, ${input.start}, ${input.length})`
-            : `substr(${column}, ${input.start})`;
-
-        let sql = `SELECT rowid as __rowid, ${substrExpr} as substring FROM ${table}`;
-        if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(
-            input.conditions,
-            input.whereClause,
-          );
-          if (whereSql !== "") {
-            sql += ` WHERE ${whereSql}`;
-            queryParams.push(...whereParams);
-          }
-        }
-        sql += ` LIMIT ${input.limit}`;
-
-        const result = await adapter.executeReadQuery(sql, queryParams);
-
-        const results = (result.rows ?? []).map((row) => {
-          const rawRowid = row["__rowid"];
-          const rowid =
-            typeof rawRowid === "number"
-              ? rawRowid
-              : typeof rawRowid === "string"
-                ? parseInt(rawRowid, 10) || 0
-                : 0;
-          return { rowid, substring: row["substring"] };
-        });
-
-        return {
-          success: true,
-          rowCount: results.length,
-          results,
-        };
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-    },
-  };
-}
+export { createTextSubstringTool } from "./substring.js";
 
 // =============================================================================
 // New Text Tools: Fuzzy, Phonetic, Normalize, Validate
