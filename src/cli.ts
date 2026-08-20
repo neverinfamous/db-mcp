@@ -6,14 +6,8 @@
  */
 
 import { createServer, DEFAULT_CONFIG } from "./server/mcp-server.js";
-import { VERSION } from "./version.js";
 import { logger } from "./utils/logger/index.js";
-import { parseAllowedIoRoots } from "./utils/security-utils.js";
-import type {
-  McpServerConfig,
-  DatabaseConfig,
-  OAuthConfig,
-} from "./types/index.js";
+import type { McpServerConfig } from "./types/index.js";
 import { parseArgs } from "./cli/args.js";
 import { loadEnvConfig } from "./cli/env.js";
 import { loadConfigFile } from "./cli/config-loader.js";

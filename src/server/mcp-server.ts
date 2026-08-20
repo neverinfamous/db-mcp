@@ -6,7 +6,6 @@
  */
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import type {
   McpServerConfig,
   DatabaseConfig,
@@ -14,7 +13,6 @@ import type {
 } from "../types/index.js";
 import { VERSION, NAME } from "../version.js";
 import type { DatabaseAdapter } from "../adapters/database-adapter.js";
-import type { HttpTransportConfig } from "../transports/http/types.js";
 import {
   parseToolFilter,
   getFilterSummary,
@@ -28,7 +26,6 @@ import { logger } from "../utils/logger/index.js";
 
 import { DbMcpError } from "../utils/errors/base.js";
 import { ErrorCategory } from "../utils/errors/categories.js";
-import { ValidationError } from "../utils/errors/classes.js";
 import { AuditLogger } from "../audit/logger.js";
 import { SystemDb } from "../observability/system-db.js";
 import { BackupManager } from "../audit/backup-manager.js";
@@ -51,10 +48,6 @@ import {
   scopesGrantToolAccess,
 } from "../auth/scopes/enforcement.js";
 import { getAuthContext } from "../auth/auth-context.js";
-import {
-  SubscribeRequestSchema,
-  UnsubscribeRequestSchema,
-} from "@modelcontextprotocol/sdk/types.js";
 import { SubscriptionManager } from "./subscription-manager.js";
 
 import { applyValidationPatch } from "./patch.js";

@@ -6,7 +6,7 @@ import { ErrorCategory } from "../utils/errors/categories.js";
  * This ensures that SDK-level Zod validation errors match the handler error format
  * expected by clients ({ success: false, error: "..." }).
  */
-export function applyValidationPatch() {
+export function applyValidationPatch(): void {
   const proto = McpServer.prototype as unknown as Record<
     string,
     (

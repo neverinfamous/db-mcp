@@ -1,6 +1,6 @@
 {
   "ok": false,
   "lintOk": false,
-  "typecheckOk": true,
-  "timestamp": 1787239843379
+  "typecheckOk": false,
+  "timestamp": 1787239902332
 }

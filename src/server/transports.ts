@@ -15,7 +15,7 @@ export async function startServerTransport(
 ): Promise<void> {
   switch (config.transport) {
     case "stdio":
-      await startStdio(config, server);
+      await startStdio(server);
       break;
     case "http":
       await startHttp(config, server);
@@ -30,7 +30,6 @@ export async function startServerTransport(
 }
 
 async function startStdio(
-  config: McpServerConfig,
   server: McpServer,
 ): Promise<void> {
   const transport = new StdioServerTransport();
@@ -40,8 +39,7 @@ async function startStdio(
   });
 
   logger.warning(
-    "SECURITY WARNING: Running in STDIO mode grants blanket 
-\admin\' access to all tools. " +
+    "SECURITY WARNING: Running in STDIO mode grants blanket 'admin' access to all tools. " +
       "This implies full trust in the local client/agent. If this server is exposed over SSH " +
       "or used by an untrusted client, consider using HTTP transport with OAuth (--oauth-enabled) " +
       "for granular scope enforcement.",
