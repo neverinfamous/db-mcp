@@ -1,0 +1,148 @@
+import type { RequestContext, ToolDefinition } from "../../../../types/index.js";
+import { readOnly } from "../../../../utils/annotations.js";
+import { formatHandlerError } from "../../../../utils/errors/index.js";
+import { SpatialiteTransformOutputSchema } from "../../../sqlite/schemas/index.js";
+import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
+import { ensureSpatialite } from "./loader.js";
+import { GeometryTransformSchema, VALID_OPERATIONS } from "./schemas.js";
+
+/**
+ * Geometry transformation operations
+ */
+export function createGeometryTransformTool(adapter: NativeSqliteAdapter): ToolDefinition {
+    return {
+    name: "sqlite_spatialite_transform",
+    description:
+      "Perform geometry operations: buffer, intersection, union, centroid, simplify.",
+    group: "geo",
+    inputSchema: GeometryTransformSchema,
+    outputSchema: SpatialiteTransformOutputSchema,
+    requiredScopes: ["read"],
+    annotations: readOnly("SpatiaLite Transform"),
+    handler: async (params: unknown, _context: RequestContext) => {
+      const queryParams: unknown[] = [];
+      try {
+        const input = GeometryTransformSchema.parse(params);
+
+        ensureSpatialite(adapter);
+
+        // Handler-level enum validation (schema uses z.string() to avoid SDK raw MCP errors)
+        if (
+          !(VALID_OPERATIONS as readonly string[]).includes(input.operation)
+        ) {
+          return {
+            success: false,
+            error: `Invalid operation: '${input.operation}'. Must be one of: ${VALID_OPERATIONS.join(", ")}`,
+            code: "VALIDATION_ERROR",
+            category: "validation",
+            recoverable: false,
+          };
+        }
+
+        // M-1b: Use parameterized queries for WKT geometry strings (CWE-89 remediation)
+        let query: string;
+
+        switch (input.operation) {
+          case "buffer": {
+            const bufferGeom = `Buffer(GeomFromText(?, CAST(? AS INTEGER)), ?)`;
+            // Auto-simplify buffer output with adaptive tolerance based on buffer distance
+            // Tolerance scales with distance (1% of buffer distance) for effective vertex reduction
+            // Use simplifyTolerance: 0 to disable, or specify custom tolerance
+            const defaultTolerance = Math.max(0.0001, input.distance * 0.01);
+            const tolerance = input.simplifyTolerance ?? defaultTolerance;
+            const finalGeom =
+              tolerance > 0
+                ? `Simplify(${bufferGeom}, ${String(tolerance)})`
+                : bufferGeom;
+            query = `SELECT AsText(${finalGeom}) as result`;
+            queryParams.push(input.geometry1, input.srid, input.distance);
+            break;
+          }
+
+          case "intersection": {
+            const intersectionGeom = `Intersection(GeomFromText(?, CAST(? AS INTEGER)), GeomFromText(?, CAST(? AS INTEGER)))`;
+            query = `SELECT AsText(${intersectionGeom}) as result`;
+            queryParams.push(
+              input.geometry1,
+              input.srid,
+              input.geometry2,
+              input.srid,
+            );
+            break;
+          }
+
+          case "union": {
+            const unionGeom = `GUnion(GeomFromText(?, CAST(? AS INTEGER)), GeomFromText(?, CAST(? AS INTEGER)))`;
+            query = `SELECT AsText(${unionGeom}) as result`;
+            queryParams.push(
+              input.geometry1,
+              input.srid,
+              input.geometry2,
+              input.srid,
+            );
+            break;
+          }
+
+          case "difference": {
+            const differenceGeom = `Difference(GeomFromText(?, CAST(? AS INTEGER)), GeomFromText(?, CAST(? AS INTEGER)))`;
+            query = `SELECT AsText(${differenceGeom}) as result`;
+            queryParams.push(
+              input.geometry1,
+              input.srid,
+              input.geometry2,
+              input.srid,
+            );
+            break;
+          }
+
+          case "centroid": {
+            const centroidGeom = `Centroid(GeomFromText(?, CAST(? AS INTEGER)))`;
+            query = `SELECT AsText(${centroidGeom}) as result`;
+            queryParams.push(input.geometry1, input.srid);
+            break;
+          }
+
+          case "envelope": {
+            const envelopeGeom = `Envelope(GeomFromText(?, CAST(? AS INTEGER)))`;
+            query = `SELECT AsText(${envelopeGeom}) as result`;
+            queryParams.push(input.geometry1, input.srid);
+            break;
+          }
+
+          case "simplify": {
+            const simplifyGeom = `Simplify(GeomFromText(?, CAST(? AS INTEGER)), ?)`;
+            query = `SELECT AsText(${simplifyGeom}) as result`;
+            queryParams.push(input.geometry1, input.srid, input.distance);
+            break;
+          }
+
+          default:
+            // Unreachable — handler-level validation above catches invalid values
+            query = "SELECT 1";
+        }
+
+        const result = await adapter.executeReadQuery(query, queryParams);
+        const wktResult = result.rows?.[0]?.["result"] as string | undefined;
+
+        // Check for null result indicating invalid geometry input
+        if (wktResult === null || wktResult === undefined) {
+          return {
+            success: false,
+            error: `Invalid geometry: '${input.geometry1}' could not be parsed as WKT`,
+            code: "VALIDATION_ERROR",
+            category: "validation" as const,
+            recoverable: false,
+          };
+        }
+
+        return {
+          success: true,
+          operation: input.operation,
+          result: wktResult,
+        };
+      } catch (error: unknown) {
+        return formatHandlerError(error);
+      }
+    },
+    };
+}

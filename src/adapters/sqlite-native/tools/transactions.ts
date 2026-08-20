@@ -5,23 +5,23 @@
  */
 
 import { z } from "zod";
-import type { ToolDefinition, RequestContext } from "../../../types/index.js";
-import type { NativeSqliteAdapter } from "../native-sqlite-adapter.js";
-import {
-  formatHandlerError,
-  ValidationError,
-} from "../../../utils/errors/index.js";
+import type { RequestContext, ToolDefinition } from "../../../types/index.js";
 import { readOnly, write } from "../../../utils/annotations.js";
 import {
-  TransactionBeginOutputSchema,
-  TransactionCommitOutputSchema,
-  TransactionRollbackOutputSchema,
-  TransactionSavepointOutputSchema,
-  TransactionReleaseOutputSchema,
-  TransactionRollbackToOutputSchema,
-  TransactionExecuteOutputSchema,
-  TransactionStatusOutputSchema,
+    formatHandlerError,
+    ValidationError,
+} from "../../../utils/errors/index.js";
+import {
+    TransactionBeginOutputSchema,
+    TransactionCommitOutputSchema,
+    TransactionReleaseOutputSchema,
+    TransactionRollbackOutputSchema,
+    TransactionRollbackToOutputSchema,
+    TransactionSavepointOutputSchema,
+    TransactionStatusOutputSchema,
 } from "../../sqlite/schemas/index.js";
+import type { NativeSqliteAdapter } from "../native-sqlite-adapter.js";
+import { createExecuteInTransactionTool } from "./transaction-execute.js";
 
 // Schemas
 const BeginTransactionSchema = z.object({
@@ -36,17 +36,6 @@ const BeginTransactionSchema = z.object({
 
 const SavepointSchema = z.object({
   name: z.string().describe("Savepoint name"),
-}).strict();
-
-const ExecuteInTransactionSchema = z.object({
-  statements: z
-    .array(z.string())
-    .describe("Array of SQL statements to execute in order"),
-  rollbackOnError: z
-    .boolean()
-    .optional()
-    .default(true)
-    .describe("If true, rollback all changes when any statement fails"),
 }).strict();
 
 /**
@@ -321,192 +310,6 @@ function createRollbackToSavepointTool(
         });
       } catch (error: unknown) {
         return Promise.resolve(formatHandlerError(error));
-      }
-    },
-  };
-}
-
-/**
- * Execute multiple statements in a transaction
- */
-function createExecuteInTransactionTool(
-  adapter: NativeSqliteAdapter,
-): ToolDefinition {
-  return {
-    name: "sqlite_transaction_execute",
-    description:
-      "Execute multiple SQL statements in a single transaction. Automatically commits on success or rolls back on error.",
-    group: "transactions",
-    outputSchema: TransactionExecuteOutputSchema,
-    inputSchema: ExecuteInTransactionSchema,
-    annotations: write("Execute in Transaction"),
-    requiredScopes: ["write"],
-    handler: async (params: unknown, _context: RequestContext) => {
-      const queryParams: unknown[] = [];
-      let input;
-      try {
-        input = ExecuteInTransactionSchema.parse(params);
-        if (input.statements.length === 0) {
-          throw new ValidationError("Must provide at least one SQL statement");
-        }
-      } catch (error: unknown) {
-        const errObj = formatHandlerError(error);
-        return {
-          ...errObj,
-          message: errObj.error || "Transaction execution failed",
-          statementsExecuted: 0,
-          results: [],
-        };
-      }
-
-      const results: {
-        statement: string;
-        rowsAffected?: number;
-        rowCount?: number;
-        rows?: Record<string, unknown>[];
-        error?: string;
-      }[] = [];
-      let success = true;
-
-      let transactionStarted = false;
-      const db = adapter.getDatabase();
-      const originallyInTransaction = db.inTransaction;
-
-      try {
-        if (!originallyInTransaction) {
-          adapter.beginTransaction();
-          transactionStarted = true;
-        }
-
-        for (const statement of input.statements) {
-          try {
-            // Detect SELECT statements to return row data
-            const isSelect = statement
-              .trim()
-              .toUpperCase()
-              .startsWith("SELECT");
-
-            if (isSelect) {
-              const result = await adapter.executeReadQuery(
-                statement,
-                queryParams,
-              );
-              const rowCount = result.rows?.length ?? 0;
-              const statementResult: {
-                statement: string;
-                rowCount: number;
-                rows?: Record<string, unknown>[];
-                error?: string;
-              } = {
-                statement:
-                  statement.substring(0, 100) +
-                  (statement.length > 100 ? "..." : ""),
-                rowCount,
-              };
-              if (result.rows) {
-                if (result.rows.length > 50) {
-                  statementResult.rows = result.rows.slice(0, 50);
-                  statementResult.error =
-                    "Result truncated to 50 rows. Use sqlite_read_query with LIMIT for larger datasets.";
-                } else {
-                  statementResult.rows = result.rows;
-                }
-              }
-              results.push(statementResult);
-            } else {
-              const result = await adapter.executeWriteQuery(
-                statement,
-                queryParams,
-              );
-              results.push({
-                statement:
-                  statement.substring(0, 100) +
-                  (statement.length > 100 ? "..." : ""),
-                rowsAffected: result.rowsAffected ?? 0,
-              });
-            }
-          } catch (error: unknown) {
-            const message =
-              error instanceof Error ? error.message : String(error);
-            results.push({
-              statement:
-                statement.substring(0, 100) +
-                (statement.length > 100 ? "..." : ""),
-              error: message,
-            });
-
-            if (input.rollbackOnError) {
-              throw error;
-            }
-            success = false;
-          }
-        }
-
-        if (transactionStarted) {
-          adapter.commitTransaction();
-        }
-
-        if (results.length > 50) {
-          const omitted = results.length - 50;
-          results.splice(50);
-          results.push({
-            statement: "TRUNCATED",
-            error: `Results array truncated. Omitted ${omitted} results to conserve payload size.`,
-          });
-        }
-
-        return {
-          success,
-          error: success ? undefined : "Transaction completed with errors",
-          message: success
-            ? "Transaction completed successfully"
-            : "Transaction completed with errors",
-          statementsExecuted: input.statements.length,
-          results,
-        };
-      } catch (error: unknown) {
-        let rollbackFailure: string | undefined;
-        if (transactionStarted) {
-          try {
-            adapter.rollbackTransaction();
-          } catch (rbError) {
-            rollbackFailure =
-              rbError instanceof Error ? rbError.message : String(rbError);
-          }
-        } else if (originallyInTransaction && input.rollbackOnError) {
-          try {
-            adapter.rollbackTransaction();
-          } catch (rbError) {
-            rollbackFailure =
-              rbError instanceof Error ? rbError.message : String(rbError);
-          }
-        }
-        const message = error instanceof Error ? error.message : String(error);
-        const formatted = formatHandlerError(error);
-        let rollbackMessage = `Transaction rolled back: ${message}`;
-        if (rollbackFailure) {
-          rollbackMessage += ` (rollback error: ${rollbackFailure})`;
-        } else if (!transactionStarted && !originallyInTransaction) {
-          rollbackMessage = `Transaction failed to start: ${message}`;
-        }
-
-        const totalExecuted = results.length;
-        if (results.length > 50) {
-          const omitted = results.length - 50;
-          results.splice(50);
-          results.push({
-            statement: "TRUNCATED",
-            error: `Results array truncated. Omitted ${omitted} results to conserve payload size.`,
-          });
-        }
-
-        return {
-          ...formatted,
-          error: formatted.error ?? rollbackMessage,
-          message: rollbackMessage,
-          statementsExecuted: totalExecuted,
-          results,
-        };
       }
     },
   };

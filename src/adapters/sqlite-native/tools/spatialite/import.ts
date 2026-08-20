@@ -1,0 +1,174 @@
+import type { RequestContext, ToolDefinition } from "../../../../types/index.js";
+import { writeFs } from "../../../../utils/annotations.js";
+import { formatHandlerError } from "../../../../utils/errors/index.js";
+import { sanitizeIdentifier, validateIdentifier } from "../../../../utils/index.js";
+import { SpatialiteImportOutputSchema } from "../../../sqlite/schemas/index.js";
+import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
+import { ensureSpatialite } from "./loader.js";
+import { SpatialImportSchema, VALID_FORMATS } from "./schemas.js";
+
+/**
+ * Import spatial data
+ */
+export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefinition {
+    return {
+    name: "sqlite_spatialite_import",
+    description:
+      "Import geometry data from WKT or GeoJSON into a spatial table.",
+    group: "geo",
+    inputSchema: SpatialImportSchema,
+    outputSchema: SpatialiteImportOutputSchema,
+    requiredScopes: ["write"],
+    annotations: writeFs("SpatiaLite Import"),
+    handler: async (params: unknown, _context: RequestContext) => {
+      try {
+        const input = SpatialImportSchema.parse(params);
+
+        ensureSpatialite(adapter);
+
+        // Handler-level enum validation (schema uses z.string() to avoid SDK raw MCP errors)
+        if (!(VALID_FORMATS as readonly string[]).includes(input.format)) {
+          return {
+            success: false,
+            error: `Invalid format: '${input.format}'. Must be one of: ${VALID_FORMATS.join(", ")}`,
+            code: "VALIDATION_ERROR",
+            category: "validation",
+            recoverable: false,
+          };
+        }
+
+        // Use canonical identifier validation (CWE-89 remediation)
+        try {
+          validateIdentifier(input.tableName);
+        } catch {
+          return {
+            success: false,
+            error: `Invalid table name: '${input.tableName}'`,
+            code: "VALIDATION_ERROR",
+            category: "validation" as const,
+            recoverable: false,
+          };
+        }
+
+        // M-1b: Use parameterized queries for all user data (CWE-89 remediation)
+        let wkt: string;
+        if (input.format === "geojson") {
+          // Parse GeoJSON and convert with SRID
+          try {
+            // Validate JSON to ensure it's valid GeoJSON
+            JSON.parse(input.data);
+
+            // Validate GeoJSON by attempting to parse it in SQLite
+            const geojsonCheck = await adapter.executeReadQuery(
+              `SELECT ST_IsValid(GeomFromGeoJSON(?)) as valid`,
+              [input.data],
+            );
+            const isValid = geojsonCheck.rows?.[0]?.["valid"];
+            if (isValid !== 1) {
+              return {
+                success: false,
+                error: `Invalid GeoJSON geometry: could not be parsed by SpatiaLite (must be a valid Geometry object)`,
+                code: "VALIDATION_ERROR",
+                category: "validation" as const,
+                recoverable: false,
+              };
+            }
+
+            // Build INSERT with parameterized values
+            // Use SetSRID(GeomFromGeoJSON(...), srid) to ensure SRID is set correctly
+            const columns = ["geom"];
+            const placeholders = [`SetSRID(GeomFromGeoJSON(?), ?)`];
+            const insertParams: unknown[] = [input.data, input.srid];
+
+            if (input.additionalData) {
+              for (const [key, value] of Object.entries(input.additionalData)) {
+                if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(key)) {
+                  return {
+                    success: false,
+                    error: `Invalid column name: '${key}'`,
+                    code: "VALIDATION_ERROR",
+                    category: "validation" as const,
+                    recoverable: false,
+                  };
+                }
+                columns.push(sanitizeIdentifier(key));
+                placeholders.push("?");
+                insertParams.push(value);
+              }
+            }
+
+            const sql = `INSERT INTO ${sanitizeIdentifier(input.tableName)} (${columns.join(", ")}) VALUES (${placeholders.join(", ")})`;
+            const insertResult = await adapter.executeWriteQuery(
+              sql,
+              insertParams,
+            );
+            return {
+              success: true,
+              message: "GeoJSON geometry imported",
+              rowsAffected: insertResult.rowsAffected ?? 1,
+            };
+          } catch (e) {
+            return {
+              success: false,
+              error: `Invalid GeoJSON: ${e instanceof Error ? e.message : String(e)}`,
+              code: "VALIDATION_ERROR",
+              category: "validation" as const,
+              recoverable: false,
+            };
+          }
+        } else {
+          wkt = input.data;
+        }
+
+        // Validate WKT by attempting to parse it
+        const wktCheck = await adapter.executeReadQuery(
+          `SELECT ST_IsValid(GeomFromText(?, CAST(? AS INTEGER))) as valid`,
+          [wkt, input.srid],
+        );
+        const isValid = wktCheck.rows?.[0]?.["valid"];
+        if (isValid !== 1) {
+          return {
+            success: false,
+            error: `Invalid WKT geometry: '${wkt}' could not be parsed`,
+            code: "VALIDATION_ERROR",
+            category: "validation" as const,
+            recoverable: false,
+          };
+        }
+
+        // Build INSERT with parameterized values
+        const columns = ["geom"];
+        const placeholders = [`GeomFromText(?, CAST(? AS INTEGER))`];
+        const insertParams: unknown[] = [wkt, input.srid];
+
+        if (input.additionalData) {
+          for (const [key, value] of Object.entries(input.additionalData)) {
+            if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(key)) {
+              return {
+                success: false,
+                error: `Invalid column name: '${key}'`,
+                code: "VALIDATION_ERROR",
+                category: "validation" as const,
+                recoverable: false,
+              };
+            }
+            columns.push(sanitizeIdentifier(key));
+            placeholders.push("?");
+            insertParams.push(value);
+          }
+        }
+
+        const sql = `INSERT INTO ${sanitizeIdentifier(input.tableName)} (${columns.join(", ")}) VALUES (${placeholders.join(", ")})`;
+        const insertResult = await adapter.executeWriteQuery(sql, insertParams);
+
+        return {
+          success: true,
+          message: "WKT geometry imported",
+          rowsAffected: insertResult.rowsAffected ?? 1,
+        };
+      } catch (error: unknown) {
+        return formatHandlerError(error);
+      }
+    },
+    };
+}

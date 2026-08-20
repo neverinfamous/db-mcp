@@ -14,11 +14,9 @@ import {
   createSpatialQueryTool,
   createSpatialIndexTool,
 } from "./tools.js";
-import {
-  createSpatialAnalysisTool,
-  createGeometryTransformTool,
-  createSpatialImportTool,
-} from "./analysis.js";
+import { createSpatialAnalysisTool } from "./analysis.js";
+import { createGeometryTransformTool } from "./transform.js";
+import { createSpatialImportTool } from "./import.js";
 
 export { isSpatialiteLoaded } from "./loader.js";
 
