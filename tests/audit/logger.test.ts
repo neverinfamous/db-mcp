@@ -59,7 +59,7 @@ describe("AuditLogger", () => {
       timestamp: new Date().toISOString(),
       requestId: "req-2",
       tool: "test_tool2",
-      category: "security",
+      category: "admin",
       scope: "write",
       durationMs: 150,
       success: false,
@@ -92,7 +92,7 @@ describe("AuditLogger", () => {
       timestamp: "2024-01-01T10:00:00Z",
       requestId: "req-1",
       tool: "tool_a",
-      category: "operation",
+      category: "read",
       scope: "read",
       durationMs: 10,
       success: true,
@@ -103,7 +103,7 @@ describe("AuditLogger", () => {
       timestamp: "2024-01-01T11:00:00Z",
       requestId: "req-2",
       tool: "tool_b",
-      category: "security",
+      category: "admin",
       scope: "write",
       durationMs: 20,
       success: false,
@@ -119,9 +119,9 @@ describe("AuditLogger", () => {
     expect(searchRes.totalCount).toBe(1);
 
     // Search by category
-    searchRes = await logger.search({ category: "security" });
+    searchRes = await logger.search({ category: "admin" });
     expect(searchRes.entries.length).toBe(1);
-    expect(searchRes.entries[0].category).toBe("security");
+    expect(searchRes.entries[0].category).toBe("admin");
 
     // Search by success
     searchRes = await logger.search({ success: false });
@@ -159,7 +159,7 @@ describe("AuditLogger", () => {
       timestamp: new Date().toISOString(),
       requestId: "req-fail",
       tool: "tool",
-      category: "operation",
+      category: "read",
       scope: "read",
       durationMs: 10,
       success: true,
@@ -199,7 +199,7 @@ describe("AuditLogger", () => {
       timestamp: new Date().toISOString(),
       requestId: "req-1",
       tool: "test_tool",
-      category: "operation",
+      category: "read",
       scope: "read",
       durationMs: 10,
       success: true,
