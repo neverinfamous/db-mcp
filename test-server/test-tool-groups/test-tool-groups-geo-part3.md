@@ -68,9 +68,8 @@
 
 | Tool | Happy Path | Edge Case | Domain Error/Zod Error |
 |---|---|---|---|
-| `sqlite_spatialite_query` |   |   |   |
-| `sqlite_spatialite_analyze` |   |   |   |
-| `sqlite_spatialite_index` |   |   |   |
+| `sqlite_spatialite_load` |   |   |   |
+| `sqlite_spatialite_create_table` |   |   |   |
 
 ---
 
@@ -78,9 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite_spatialite_query`
-- `sqlite_spatialite_analyze`
-- `sqlite_spatialite_index`
+- `sqlite_spatialite_load`
+- `sqlite_spatialite_create_table`
 
 
 ## Group Focus
@@ -95,9 +93,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite_spatialite_query
-- [ ] Ensure full coverage for sqlite_spatialite_analyze
-- [ ] Ensure full coverage for sqlite_spatialite_index
+- [ ] Ensure full coverage for sqlite_spatialite_load
+- [ ] Ensure full coverage for sqlite_spatialite_create_table
 
 
 ---

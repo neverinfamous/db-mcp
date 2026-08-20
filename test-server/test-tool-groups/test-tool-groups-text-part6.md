@@ -68,9 +68,8 @@
 
 | Tool | Happy Path | Edge Case | Domain Error/Zod Error |
 |---|---|---|---|
-| `sqlite_fts_create` |   |   |   |
-| `sqlite_fts_search` |   |   |   |
-| `sqlite_fts_rebuild` |   |   |   |
+| `sqlite_text_normalize` |   |   |   |
+| `sqlite_text_validate` |   |   |   |
 
 ---
 
@@ -78,9 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite_fts_create`
-- `sqlite_fts_search`
-- `sqlite_fts_rebuild`
+- `sqlite_text_normalize`
+- `sqlite_text_validate`
 
 
 ## Group Focus
@@ -95,9 +93,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite_fts_create
-- [ ] Ensure full coverage for sqlite_fts_search
-- [ ] Ensure full coverage for sqlite_fts_rebuild
+- [ ] Ensure full coverage for sqlite_text_normalize
+- [ ] Ensure full coverage for sqlite_text_validate
 
 
 ---

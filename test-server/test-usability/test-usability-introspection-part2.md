@@ -68,9 +68,8 @@
 
 | Tool | Fuzz Call | Hallucination Found | Fix Applied |
 |---|---|---|---|
+| `sqlite.introspection.cascadeSimulator` |   |   |   |
 | `sqlite.introspection.schemaSnapshot` |   |   |   |
-| `sqlite.introspection.schemaDiff` |   |   |   |
-| `sqlite.introspection.constraintAnalysis` |   |   |   |
 
 ---
 
@@ -78,9 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
+- `sqlite.introspection.cascadeSimulator`
 - `sqlite.introspection.schemaSnapshot`
-- `sqlite.introspection.schemaDiff`
-- `sqlite.introspection.constraintAnalysis`
 
 
 ## Hallucination & Usability Fuzzing
@@ -92,9 +90,8 @@
 
 ## Tasks
 
+- [ ] Ensure full coverage for sqlite.introspection.cascadeSimulator
 - [ ] Ensure full coverage for sqlite.introspection.schemaSnapshot
-- [ ] Ensure full coverage for sqlite.introspection.schemaDiff
-- [ ] Ensure full coverage for sqlite.introspection.constraintAnalysis
 
 
 ---

@@ -68,9 +68,8 @@
 
 | Tool | Fuzz Call | Hallucination Found | Fix Applied |
 |---|---|---|---|
-| `sqlite.admin.vacuum` |   |   |   |
-| `sqlite.admin.listVirtualTables` |   |   |   |
-| `sqlite.admin.virtualTableInfo` |   |   |   |
+| `sqlite.admin.pragmaOptimize` |   |   |   |
+| `sqlite.admin.pragmaSettings` |   |   |   |
 
 ---
 
@@ -78,9 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite.admin.vacuum`
-- `sqlite.admin.listVirtualTables`
-- `sqlite.admin.virtualTableInfo`
+- `sqlite.admin.pragmaOptimize`
+- `sqlite.admin.pragmaSettings`
 
 
 ## Hallucination & Usability Fuzzing
@@ -92,9 +90,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite.admin.vacuum
-- [ ] Ensure full coverage for sqlite.admin.listVirtualTables
-- [ ] Ensure full coverage for sqlite.admin.virtualTableInfo
+- [ ] Ensure full coverage for sqlite.admin.pragmaOptimize
+- [ ] Ensure full coverage for sqlite.admin.pragmaSettings
 
 
 ---

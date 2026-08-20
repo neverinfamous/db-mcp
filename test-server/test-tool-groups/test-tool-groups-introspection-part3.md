@@ -68,9 +68,8 @@
 
 | Tool | Happy Path | Edge Case | Domain Error/Zod Error |
 |---|---|---|---|
-| `sqlite_migration_risks` |   |   |   |
-| `sqlite_storage_analysis` |   |   |   |
-| `sqlite_index_audit` |   |   |   |
+| `sqlite_schema_diff` |   |   |   |
+| `sqlite_constraint_analysis` |   |   |   |
 
 ---
 
@@ -78,9 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite_migration_risks`
-- `sqlite_storage_analysis`
-- `sqlite_index_audit`
+- `sqlite_schema_diff`
+- `sqlite_constraint_analysis`
 
 
 ## Group Focus
@@ -95,9 +93,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite_migration_risks
-- [ ] Ensure full coverage for sqlite_storage_analysis
-- [ ] Ensure full coverage for sqlite_index_audit
+- [ ] Ensure full coverage for sqlite_schema_diff
+- [ ] Ensure full coverage for sqlite_constraint_analysis
 
 
 ---

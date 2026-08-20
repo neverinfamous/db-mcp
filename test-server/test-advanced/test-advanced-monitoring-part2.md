@@ -68,8 +68,8 @@
 
 | Tool | Code Mode (Happy Path) | Code Mode (Domain Error/Zod Error) |
 |---|---|---|
+| `sqlite.monitoring.memoryUsage` |   |   |
 | `sqlite.monitoring.databaseStats` |   |   |
-| `sqlite.monitoring.pragmaCompileOptions` |   |   |
 
 ---
 
@@ -77,8 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
+- `sqlite.monitoring.memoryUsage`
 - `sqlite.monitoring.databaseStats`
-- `sqlite.monitoring.pragmaCompileOptions`
 
 
 ## Hallucination & Usability Fuzzing
@@ -90,8 +90,8 @@
 
 ## Tasks
 
+- [ ] Ensure full coverage for sqlite.monitoring.memoryUsage
 - [ ] Ensure full coverage for sqlite.monitoring.databaseStats
-- [ ] Ensure full coverage for sqlite.monitoring.pragmaCompileOptions
 
 
 ---

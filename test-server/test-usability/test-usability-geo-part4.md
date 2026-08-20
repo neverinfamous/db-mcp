@@ -68,8 +68,8 @@
 
 | Tool | Fuzz Call | Hallucination Found | Fix Applied |
 |---|---|---|---|
-| `sqlite.geo.spatialiteTransform` |   |   |   |
-| `sqlite.geo.spatialiteImport` |   |   |   |
+| `sqlite.geo.spatialiteQuery` |   |   |   |
+| `sqlite.geo.spatialiteAnalyze` |   |   |   |
 
 ---
 
@@ -77,8 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite.geo.spatialiteTransform`
-- `sqlite.geo.spatialiteImport`
+- `sqlite.geo.spatialiteQuery`
+- `sqlite.geo.spatialiteAnalyze`
 
 
 ## Hallucination & Usability Fuzzing
@@ -90,8 +90,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite.geo.spatialiteTransform
-- [ ] Ensure full coverage for sqlite.geo.spatialiteImport
+- [ ] Ensure full coverage for sqlite.geo.spatialiteQuery
+- [ ] Ensure full coverage for sqlite.geo.spatialiteAnalyze
 
 
 ---

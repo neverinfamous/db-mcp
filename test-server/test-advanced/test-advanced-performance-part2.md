@@ -68,9 +68,8 @@
 
 | Tool | Code Mode (Happy Path) | Code Mode (Domain Error/Zod Error) |
 |---|---|---|
+| `sqlite.performance.indexHitRate` |   |   |
 | `sqlite.performance.detectQueryAnomalies` |   |   |
-| `sqlite.performance.detectBloatRisk` |   |   |
-| `sqlite.performance.detectSchemaRisks` |   |   |
 
 ---
 
@@ -78,9 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
+- `sqlite.performance.indexHitRate`
 - `sqlite.performance.detectQueryAnomalies`
-- `sqlite.performance.detectBloatRisk`
-- `sqlite.performance.detectSchemaRisks`
 
 
 ## Hallucination & Usability Fuzzing
@@ -92,9 +90,8 @@
 
 ## Tasks
 
+- [ ] Ensure full coverage for sqlite.performance.indexHitRate
 - [ ] Ensure full coverage for sqlite.performance.detectQueryAnomalies
-- [ ] Ensure full coverage for sqlite.performance.detectBloatRisk
-- [ ] Ensure full coverage for sqlite.performance.detectSchemaRisks
 
 
 ---

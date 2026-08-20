@@ -68,8 +68,8 @@
 
 | Tool | Happy Path | Edge Case | Domain Error/Zod Error |
 |---|---|---|---|
-| `sqlite_vector_normalize` |   |   |   |
-| `sqlite_vector_distance` |   |   |   |
+| `sqlite_vector_count` |   |   |   |
+| `sqlite_vector_stats` |   |   |   |
 
 ---
 
@@ -77,8 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite_vector_normalize`
-- `sqlite_vector_distance`
+- `sqlite_vector_count`
+- `sqlite_vector_stats`
 
 
 ## Group Focus
@@ -93,8 +93,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite_vector_normalize
-- [ ] Ensure full coverage for sqlite_vector_distance
+- [ ] Ensure full coverage for sqlite_vector_count
+- [ ] Ensure full coverage for sqlite_vector_stats
 
 
 ---

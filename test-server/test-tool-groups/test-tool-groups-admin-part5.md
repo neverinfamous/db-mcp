@@ -68,9 +68,8 @@
 
 | Tool | Happy Path | Edge Case | Domain Error/Zod Error |
 |---|---|---|---|
-| `sqlite_vacuum` |   |   |   |
-| `sqlite_list_virtual_tables` |   |   |   |
-| `sqlite_virtual_table_info` |   |   |   |
+| `sqlite_pragma_optimize` |   |   |   |
+| `sqlite_pragma_settings` |   |   |   |
 
 ---
 
@@ -78,9 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite_vacuum`
-- `sqlite_list_virtual_tables`
-- `sqlite_virtual_table_info`
+- `sqlite_pragma_optimize`
+- `sqlite_pragma_settings`
 
 
 ## Group Focus
@@ -95,9 +93,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite_vacuum
-- [ ] Ensure full coverage for sqlite_list_virtual_tables
-- [ ] Ensure full coverage for sqlite_virtual_table_info
+- [ ] Ensure full coverage for sqlite_pragma_optimize
+- [ ] Ensure full coverage for sqlite_pragma_settings
 
 
 ---

@@ -68,9 +68,8 @@
 
 | Tool | Happy Path | Edge Case | Domain Error/Zod Error |
 |---|---|---|---|
-| `sqlite_generate_series` |   |   |   |
-| `sqlite_create_view` |   |   |   |
-| `sqlite_list_views` |   |   |   |
+| `sqlite_create_trigger` |   |   |   |
+| `sqlite_drop_trigger` |   |   |   |
 
 ---
 
@@ -78,9 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite_generate_series`
-- `sqlite_create_view`
-- `sqlite_list_views`
+- `sqlite_create_trigger`
+- `sqlite_drop_trigger`
 
 
 ## Group Focus
@@ -95,9 +93,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite_generate_series
-- [ ] Ensure full coverage for sqlite_create_view
-- [ ] Ensure full coverage for sqlite_list_views
+- [ ] Ensure full coverage for sqlite_create_trigger
+- [ ] Ensure full coverage for sqlite_drop_trigger
 
 
 ---

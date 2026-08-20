@@ -68,9 +68,8 @@
 
 | Tool | Fuzz Call | Hallucination Found | Fix Applied |
 |---|---|---|---|
-| `sqlite.geo.spatialiteQuery` |   |   |   |
-| `sqlite.geo.spatialiteAnalyze` |   |   |   |
-| `sqlite.geo.spatialiteIndex` |   |   |   |
+| `sqlite.geo.spatialiteLoad` |   |   |   |
+| `sqlite.geo.spatialiteCreateTable` |   |   |   |
 
 ---
 
@@ -78,9 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite.geo.spatialiteQuery`
-- `sqlite.geo.spatialiteAnalyze`
-- `sqlite.geo.spatialiteIndex`
+- `sqlite.geo.spatialiteLoad`
+- `sqlite.geo.spatialiteCreateTable`
 
 
 ## Hallucination & Usability Fuzzing
@@ -92,9 +90,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite.geo.spatialiteQuery
-- [ ] Ensure full coverage for sqlite.geo.spatialiteAnalyze
-- [ ] Ensure full coverage for sqlite.geo.spatialiteIndex
+- [ ] Ensure full coverage for sqlite.geo.spatialiteLoad
+- [ ] Ensure full coverage for sqlite.geo.spatialiteCreateTable
 
 
 ---

@@ -68,9 +68,8 @@
 
 | Tool | Fuzz Call | Hallucination Found | Fix Applied |
 |---|---|---|---|
-| `sqlite.schema.dropIndex` |   |   |   |
-| `sqlite.schema.listTriggers` |   |   |   |
-| `sqlite.schema.createTrigger` |   |   |   |
+| `sqlite.schema.getIndexes` |   |   |   |
+| `sqlite.schema.createIndex` |   |   |   |
 
 ---
 
@@ -78,9 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite.schema.dropIndex`
-- `sqlite.schema.listTriggers`
-- `sqlite.schema.createTrigger`
+- `sqlite.schema.getIndexes`
+- `sqlite.schema.createIndex`
 
 
 ## Hallucination & Usability Fuzzing
@@ -92,9 +90,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite.schema.dropIndex
-- [ ] Ensure full coverage for sqlite.schema.listTriggers
-- [ ] Ensure full coverage for sqlite.schema.createTrigger
+- [ ] Ensure full coverage for sqlite.schema.getIndexes
+- [ ] Ensure full coverage for sqlite.schema.createIndex
 
 
 ---

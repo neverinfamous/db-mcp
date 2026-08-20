@@ -68,9 +68,8 @@
 
 | Tool | Fuzz Call | Hallucination Found | Fix Applied |
 |---|---|---|---|
-| `sqlite.text.ftsCreate` |   |   |   |
-| `sqlite.text.ftsSearch` |   |   |   |
-| `sqlite.text.ftsRebuild` |   |   |   |
+| `sqlite.text.normalize` |   |   |   |
+| `sqlite.text.validate` |   |   |   |
 
 ---
 
@@ -78,9 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite.text.ftsCreate`
-- `sqlite.text.ftsSearch`
-- `sqlite.text.ftsRebuild`
+- `sqlite.text.normalize`
+- `sqlite.text.validate`
 
 
 ## Hallucination & Usability Fuzzing
@@ -92,9 +90,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite.text.ftsCreate
-- [ ] Ensure full coverage for sqlite.text.ftsSearch
-- [ ] Ensure full coverage for sqlite.text.ftsRebuild
+- [ ] Ensure full coverage for sqlite.text.normalize
+- [ ] Ensure full coverage for sqlite.text.validate
 
 
 ---

@@ -68,7 +68,8 @@
 
 | Tool | Happy Path | Edge Case | Domain Error/Zod Error |
 |---|---|---|---|
-| `sqlite_drop_view` |   |   |   |
+| `sqlite_list_constraints` |   |   |   |
+| `sqlite_alter_table` |   |   |   |
 
 ---
 
@@ -76,7 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite_drop_view`
+- `sqlite_list_constraints`
+- `sqlite_alter_table`
 
 
 ## Group Focus
@@ -91,7 +93,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite_drop_view
+- [ ] Ensure full coverage for sqlite_list_constraints
+- [ ] Ensure full coverage for sqlite_alter_table
 
 
 ---

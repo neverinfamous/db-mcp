@@ -70,7 +70,6 @@
 |---|---|---|---|
 | `sqlite_dependency_graph` |   |   |   |
 | `sqlite_topological_sort` |   |   |   |
-| `sqlite_cascade_simulator` |   |   |   |
 
 ---
 
@@ -80,7 +79,6 @@
 
 - `sqlite_dependency_graph`
 - `sqlite_topological_sort`
-- `sqlite_cascade_simulator`
 
 
 ## Group Focus
@@ -97,7 +95,6 @@
 
 - [ ] Ensure full coverage for sqlite_dependency_graph
 - [ ] Ensure full coverage for sqlite_topological_sort
-- [ ] Ensure full coverage for sqlite_cascade_simulator
 
 
 ---

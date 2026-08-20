@@ -68,9 +68,8 @@
 
 | Tool | Happy Path | Edge Case | Domain Error/Zod Error |
 |---|---|---|---|
-| `sqlite_text_case` |   |   |   |
-| `sqlite_text_substring` |   |   |   |
-| `sqlite_fuzzy_match` |   |   |   |
+| `sqlite_text_replace` |   |   |   |
+| `sqlite_text_trim` |   |   |   |
 
 ---
 
@@ -78,9 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite_text_case`
-- `sqlite_text_substring`
-- `sqlite_fuzzy_match`
+- `sqlite_text_replace`
+- `sqlite_text_trim`
 
 
 ## Group Focus
@@ -95,9 +93,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite_text_case
-- [ ] Ensure full coverage for sqlite_text_substring
-- [ ] Ensure full coverage for sqlite_fuzzy_match
+- [ ] Ensure full coverage for sqlite_text_replace
+- [ ] Ensure full coverage for sqlite_text_trim
 
 
 ---

@@ -68,9 +68,8 @@
 
 | Tool | Fuzz Call | Hallucination Found | Fix Applied |
 |---|---|---|---|
-| `sqlite.json.keys` |   |   |   |
-| `sqlite.json.each` |   |   |   |
-| `sqlite.json.groupArray` |   |   |   |
+| `sqlite.json.set` |   |   |   |
+| `sqlite.json.remove` |   |   |   |
 
 ---
 
@@ -78,9 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite.json.keys`
-- `sqlite.json.each`
-- `sqlite.json.groupArray`
+- `sqlite.json.set`
+- `sqlite.json.remove`
 
 
 ## Hallucination & Usability Fuzzing
@@ -92,9 +90,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite.json.keys
-- [ ] Ensure full coverage for sqlite.json.each
-- [ ] Ensure full coverage for sqlite.json.groupArray
+- [ ] Ensure full coverage for sqlite.json.set
+- [ ] Ensure full coverage for sqlite.json.remove
 
 
 ---

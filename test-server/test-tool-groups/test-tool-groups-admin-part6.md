@@ -68,9 +68,8 @@
 
 | Tool | Happy Path | Edge Case | Domain Error/Zod Error |
 |---|---|---|---|
-| `sqlite_drop_virtual_table` |   |   |   |
-| `sqlite_create_csv_table` |   |   |   |
-| `sqlite_analyze_csv_schema` |   |   |   |
+| `sqlite_pragma_table_info` |   |   |   |
+| `sqlite_dbstat` |   |   |   |
 
 ---
 
@@ -78,9 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite_drop_virtual_table`
-- `sqlite_create_csv_table`
-- `sqlite_analyze_csv_schema`
+- `sqlite_pragma_table_info`
+- `sqlite_dbstat`
 
 
 ## Group Focus
@@ -95,9 +93,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite_drop_virtual_table
-- [ ] Ensure full coverage for sqlite_create_csv_table
-- [ ] Ensure full coverage for sqlite_analyze_csv_schema
+- [ ] Ensure full coverage for sqlite_pragma_table_info
+- [ ] Ensure full coverage for sqlite_dbstat
 
 
 ---

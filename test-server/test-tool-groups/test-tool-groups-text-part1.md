@@ -70,7 +70,6 @@
 |---|---|---|---|
 | `sqlite_regex_extract` |   |   |   |
 | `sqlite_regex_match` |   |   |   |
-| `sqlite_text_split` |   |   |   |
 
 ---
 
@@ -80,7 +79,6 @@
 
 - `sqlite_regex_extract`
 - `sqlite_regex_match`
-- `sqlite_text_split`
 
 
 ## Group Focus
@@ -97,7 +95,6 @@
 
 - [ ] Ensure full coverage for sqlite_regex_extract
 - [ ] Ensure full coverage for sqlite_regex_match
-- [ ] Ensure full coverage for sqlite_text_split
 
 
 ---

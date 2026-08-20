@@ -70,7 +70,6 @@
 |---|---|---|---|
 | `sqlite_vector_create_table` |   |   |   |
 | `sqlite_vector_store` |   |   |   |
-| `sqlite_vector_batch_store` |   |   |   |
 
 ---
 
@@ -80,7 +79,6 @@
 
 - `sqlite_vector_create_table`
 - `sqlite_vector_store`
-- `sqlite_vector_batch_store`
 
 
 ## Group Focus
@@ -97,7 +95,6 @@
 
 - [ ] Ensure full coverage for sqlite_vector_create_table
 - [ ] Ensure full coverage for sqlite_vector_store
-- [ ] Ensure full coverage for sqlite_vector_batch_store
 
 
 ---

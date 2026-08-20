@@ -68,9 +68,8 @@
 
 | Tool | Code Mode (Happy Path) | Code Mode (Domain Error/Zod Error) |
 |---|---|---|
-| `sqlite.json.analyzeSchema` |   |   |
-| `sqlite.json.createJsonCollection` |   |   |
-| `sqlite.json.valid` |   |   |
+| `sqlite.json.validatePath` |   |   |
+| `sqlite.json.merge` |   |   |
 
 ---
 
@@ -78,9 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite.json.analyzeSchema`
-- `sqlite.json.createJsonCollection`
-- `sqlite.json.valid`
+- `sqlite.json.validatePath`
+- `sqlite.json.merge`
 
 
 ## Hallucination & Usability Fuzzing
@@ -92,9 +90,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite.json.analyzeSchema
-- [ ] Ensure full coverage for sqlite.json.createJsonCollection
-- [ ] Ensure full coverage for sqlite.json.valid
+- [ ] Ensure full coverage for sqlite.json.validatePath
+- [ ] Ensure full coverage for sqlite.json.merge
 
 
 ---

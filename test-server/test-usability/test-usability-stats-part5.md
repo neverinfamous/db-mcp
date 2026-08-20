@@ -68,9 +68,8 @@
 
 | Tool | Fuzz Call | Hallucination Found | Fix Applied |
 |---|---|---|---|
-| `sqlite.stats.hypothesis` |   |   |   |
-| `sqlite.stats.windowRowNumber` |   |   |   |
-| `sqlite.stats.windowRank` |   |   |   |
+| `sqlite.stats.summary` |   |   |   |
+| `sqlite.stats.frequency` |   |   |   |
 
 ---
 
@@ -78,9 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite.stats.hypothesis`
-- `sqlite.stats.windowRowNumber`
-- `sqlite.stats.windowRank`
+- `sqlite.stats.summary`
+- `sqlite.stats.frequency`
 
 
 ## Hallucination & Usability Fuzzing
@@ -92,9 +90,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite.stats.hypothesis
-- [ ] Ensure full coverage for sqlite.stats.windowRowNumber
-- [ ] Ensure full coverage for sqlite.stats.windowRank
+- [ ] Ensure full coverage for sqlite.stats.summary
+- [ ] Ensure full coverage for sqlite.stats.frequency
 
 
 ---

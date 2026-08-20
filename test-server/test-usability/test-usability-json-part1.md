@@ -70,7 +70,6 @@
 |---|---|---|---|
 | `sqlite.json.insert` |   |   |   |
 | `sqlite.json.update` |   |   |   |
-| `sqlite.json.select` |   |   |   |
 
 ---
 
@@ -80,7 +79,6 @@
 
 - `sqlite.json.insert`
 - `sqlite.json.update`
-- `sqlite.json.select`
 
 
 ## Hallucination & Usability Fuzzing
@@ -94,7 +92,6 @@
 
 - [ ] Ensure full coverage for sqlite.json.insert
 - [ ] Ensure full coverage for sqlite.json.update
-- [ ] Ensure full coverage for sqlite.json.select
 
 
 ---

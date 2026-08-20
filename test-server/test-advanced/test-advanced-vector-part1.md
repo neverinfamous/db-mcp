@@ -70,7 +70,6 @@
 |---|---|---|
 | `sqlite.vector.createTable` |   |   |
 | `sqlite.vector.store` |   |   |
-| `sqlite.vector.batchStore` |   |   |
 
 ---
 
@@ -80,7 +79,6 @@
 
 - `sqlite.vector.createTable`
 - `sqlite.vector.store`
-- `sqlite.vector.batchStore`
 
 
 ## Hallucination & Usability Fuzzing
@@ -94,7 +92,6 @@
 
 - [ ] Ensure full coverage for sqlite.vector.createTable
 - [ ] Ensure full coverage for sqlite.vector.store
-- [ ] Ensure full coverage for sqlite.vector.batchStore
 
 
 ---

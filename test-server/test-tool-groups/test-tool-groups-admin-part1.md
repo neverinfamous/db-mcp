@@ -70,7 +70,6 @@
 |---|---|---|---|
 | `sqlite_backup` |   |   |   |
 | `sqlite_analyze` |   |   |   |
-| `sqlite_integrity_check` |   |   |   |
 
 ---
 
@@ -80,7 +79,6 @@
 
 - `sqlite_backup`
 - `sqlite_analyze`
-- `sqlite_integrity_check`
 
 
 ## Group Focus
@@ -97,7 +95,6 @@
 
 - [ ] Ensure full coverage for sqlite_backup
 - [ ] Ensure full coverage for sqlite_analyze
-- [ ] Ensure full coverage for sqlite_integrity_check
 
 
 ---

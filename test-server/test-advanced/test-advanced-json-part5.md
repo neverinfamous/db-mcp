@@ -68,9 +68,8 @@
 
 | Tool | Code Mode (Happy Path) | Code Mode (Domain Error/Zod Error) |
 |---|---|---|
-| `sqlite.json.type` |   |   |
-| `sqlite.json.arrayLength` |   |   |
-| `sqlite.json.arrayAppend` |   |   |
+| `sqlite.json.valid` |   |   |
+| `sqlite.json.extract` |   |   |
 
 ---
 
@@ -78,9 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite.json.type`
-- `sqlite.json.arrayLength`
-- `sqlite.json.arrayAppend`
+- `sqlite.json.valid`
+- `sqlite.json.extract`
 
 
 ## Hallucination & Usability Fuzzing
@@ -92,9 +90,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite.json.type
-- [ ] Ensure full coverage for sqlite.json.arrayLength
-- [ ] Ensure full coverage for sqlite.json.arrayAppend
+- [ ] Ensure full coverage for sqlite.json.valid
+- [ ] Ensure full coverage for sqlite.json.extract
 
 
 ---

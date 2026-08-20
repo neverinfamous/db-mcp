@@ -68,9 +68,8 @@
 
 | Tool | Happy Path | Edge Case | Domain Error/Zod Error |
 |---|---|---|---|
+| `sqlite_upsert` |   |   |   |
 | `sqlite_batch_insert` |   |   |   |
-| `sqlite_count` |   |   |   |
-| `sqlite_exists` |   |   |   |
 
 ---
 
@@ -78,9 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
+- `sqlite_upsert`
 - `sqlite_batch_insert`
-- `sqlite_count`
-- `sqlite_exists`
 
 
 ## Group Focus
@@ -95,9 +93,8 @@
 
 ## Tasks
 
+- [ ] Ensure full coverage for sqlite_upsert
 - [ ] Ensure full coverage for sqlite_batch_insert
-- [ ] Ensure full coverage for sqlite_count
-- [ ] Ensure full coverage for sqlite_exists
 
 
 ---

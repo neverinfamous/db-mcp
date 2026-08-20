@@ -68,9 +68,8 @@
 
 | Tool | Code Mode (Happy Path) | Code Mode (Domain Error/Zod Error) |
 |---|---|---|
-| `sqlite.json.groupObject` |   |   |
-| `sqlite.json.pretty` |   |   |
-| `sqlite.json.jsonbConvert` |   |   |
+| `sqlite.json.type` |   |   |
+| `sqlite.json.arrayLength` |   |   |
 
 ---
 
@@ -78,9 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite.json.groupObject`
-- `sqlite.json.pretty`
-- `sqlite.json.jsonbConvert`
+- `sqlite.json.type`
+- `sqlite.json.arrayLength`
 
 
 ## Hallucination & Usability Fuzzing
@@ -92,9 +90,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite.json.groupObject
-- [ ] Ensure full coverage for sqlite.json.pretty
-- [ ] Ensure full coverage for sqlite.json.jsonbConvert
+- [ ] Ensure full coverage for sqlite.json.type
+- [ ] Ensure full coverage for sqlite.json.arrayLength
 
 
 ---

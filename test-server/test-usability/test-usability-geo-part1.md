@@ -70,7 +70,6 @@
 |---|---|---|---|
 | `sqlite.geo.distance` |   |   |   |
 | `sqlite.geo.nearby` |   |   |   |
-| `sqlite.geo.boundingBox` |   |   |   |
 
 ---
 
@@ -80,7 +79,6 @@
 
 - `sqlite.geo.distance`
 - `sqlite.geo.nearby`
-- `sqlite.geo.boundingBox`
 
 
 ## Hallucination & Usability Fuzzing
@@ -94,7 +92,6 @@
 
 - [ ] Ensure full coverage for sqlite.geo.distance
 - [ ] Ensure full coverage for sqlite.geo.nearby
-- [ ] Ensure full coverage for sqlite.geo.boundingBox
 
 
 ---

@@ -68,9 +68,8 @@
 
 | Tool | Fuzz Call | Hallucination Found | Fix Applied |
 |---|---|---|---|
-| `sqlite.json.extract` |   |   |   |
-| `sqlite.json.set` |   |   |   |
-| `sqlite.json.remove` |   |   |   |
+| `sqlite.json.analyzeSchema` |   |   |   |
+| `sqlite.json.createJsonCollection` |   |   |   |
 
 ---
 
@@ -78,9 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite.json.extract`
-- `sqlite.json.set`
-- `sqlite.json.remove`
+- `sqlite.json.analyzeSchema`
+- `sqlite.json.createJsonCollection`
 
 
 ## Hallucination & Usability Fuzzing
@@ -92,9 +90,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite.json.extract
-- [ ] Ensure full coverage for sqlite.json.set
-- [ ] Ensure full coverage for sqlite.json.remove
+- [ ] Ensure full coverage for sqlite.json.analyzeSchema
+- [ ] Ensure full coverage for sqlite.json.createJsonCollection
 
 
 ---

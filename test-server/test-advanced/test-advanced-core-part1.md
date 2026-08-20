@@ -70,7 +70,6 @@
 |---|---|---|
 | `sqlite.core.readQuery` |   |   |
 | `sqlite.core.writeQuery` |   |   |
-| `sqlite.core.upsert` |   |   |
 
 ---
 
@@ -80,7 +79,6 @@
 
 - `sqlite.core.readQuery`
 - `sqlite.core.writeQuery`
-- `sqlite.core.upsert`
 
 
 ## Hallucination & Usability Fuzzing
@@ -94,7 +92,6 @@
 
 - [ ] Ensure full coverage for sqlite.core.readQuery
 - [ ] Ensure full coverage for sqlite.core.writeQuery
-- [ ] Ensure full coverage for sqlite.core.upsert
 
 
 ---

@@ -68,9 +68,8 @@
 
 | Tool | Code Mode (Happy Path) | Code Mode (Domain Error/Zod Error) |
 |---|---|---|
+| `sqlite.vector.batchStore` |   |   |
 | `sqlite.vector.search` |   |   |
-| `sqlite.vector.get` |   |   |
-| `sqlite.vector.delete` |   |   |
 
 ---
 
@@ -78,9 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
+- `sqlite.vector.batchStore`
 - `sqlite.vector.search`
-- `sqlite.vector.get`
-- `sqlite.vector.delete`
 
 
 ## Hallucination & Usability Fuzzing
@@ -92,9 +90,8 @@
 
 ## Tasks
 
+- [ ] Ensure full coverage for sqlite.vector.batchStore
 - [ ] Ensure full coverage for sqlite.vector.search
-- [ ] Ensure full coverage for sqlite.vector.get
-- [ ] Ensure full coverage for sqlite.vector.delete
 
 
 ---

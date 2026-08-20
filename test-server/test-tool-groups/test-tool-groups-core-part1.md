@@ -70,7 +70,6 @@
 |---|---|---|---|
 | `sqlite_read_query` |   |   |   |
 | `sqlite_write_query` |   |   |   |
-| `sqlite_upsert` |   |   |   |
 
 ---
 
@@ -80,7 +79,6 @@
 
 - `sqlite_read_query`
 - `sqlite_write_query`
-- `sqlite_upsert`
 
 
 ## Group Focus
@@ -97,7 +95,6 @@
 
 - [ ] Ensure full coverage for sqlite_read_query
 - [ ] Ensure full coverage for sqlite_write_query
-- [ ] Ensure full coverage for sqlite_upsert
 
 
 ---

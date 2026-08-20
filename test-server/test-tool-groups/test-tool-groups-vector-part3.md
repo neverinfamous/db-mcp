@@ -68,9 +68,8 @@
 
 | Tool | Happy Path | Edge Case | Domain Error/Zod Error |
 |---|---|---|---|
-| `sqlite_vector_count` |   |   |   |
-| `sqlite_vector_stats` |   |   |   |
-| `sqlite_vector_dimensions` |   |   |   |
+| `sqlite_vector_get` |   |   |   |
+| `sqlite_vector_delete` |   |   |   |
 
 ---
 
@@ -78,9 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite_vector_count`
-- `sqlite_vector_stats`
-- `sqlite_vector_dimensions`
+- `sqlite_vector_get`
+- `sqlite_vector_delete`
 
 
 ## Group Focus
@@ -95,9 +93,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite_vector_count
-- [ ] Ensure full coverage for sqlite_vector_stats
-- [ ] Ensure full coverage for sqlite_vector_dimensions
+- [ ] Ensure full coverage for sqlite_vector_get
+- [ ] Ensure full coverage for sqlite_vector_delete
 
 
 ---

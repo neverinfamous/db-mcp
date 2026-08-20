@@ -70,7 +70,6 @@
 |---|---|---|---|
 | `sqlite_stats_basic` |   |   |   |
 | `sqlite_stats_count` |   |   |   |
-| `sqlite_stats_group_by` |   |   |   |
 
 ---
 
@@ -80,7 +79,6 @@
 
 - `sqlite_stats_basic`
 - `sqlite_stats_count`
-- `sqlite_stats_group_by`
 
 
 ## Group Focus
@@ -97,7 +95,6 @@
 
 - [ ] Ensure full coverage for sqlite_stats_basic
 - [ ] Ensure full coverage for sqlite_stats_count
-- [ ] Ensure full coverage for sqlite_stats_group_by
 
 
 ---

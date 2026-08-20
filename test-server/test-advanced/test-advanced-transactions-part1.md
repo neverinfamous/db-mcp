@@ -70,7 +70,6 @@
 |---|---|---|
 | `sqlite.transactions.begin` |   |   |
 | `sqlite.transactions.status` |   |   |
-| `sqlite.transactions.commit` |   |   |
 
 ---
 
@@ -80,7 +79,6 @@
 
 - `sqlite.transactions.begin`
 - `sqlite.transactions.status`
-- `sqlite.transactions.commit`
 
 
 ## Hallucination & Usability Fuzzing
@@ -94,7 +92,6 @@
 
 - [ ] Ensure full coverage for sqlite.transactions.begin
 - [ ] Ensure full coverage for sqlite.transactions.status
-- [ ] Ensure full coverage for sqlite.transactions.commit
 
 
 ---

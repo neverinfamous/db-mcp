@@ -68,9 +68,8 @@
 
 | Tool | Happy Path | Edge Case | Domain Error/Zod Error |
 |---|---|---|---|
+| `sqlite_transaction_commit` |   |   |   |
 | `sqlite_transaction_rollback` |   |   |   |
-| `sqlite_transaction_savepoint` |   |   |   |
-| `sqlite_transaction_release` |   |   |   |
 
 ---
 
@@ -78,9 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
+- `sqlite_transaction_commit`
 - `sqlite_transaction_rollback`
-- `sqlite_transaction_savepoint`
-- `sqlite_transaction_release`
 
 
 ## Group Focus
@@ -95,9 +93,8 @@
 
 ## Tasks
 
+- [ ] Ensure full coverage for sqlite_transaction_commit
 - [ ] Ensure full coverage for sqlite_transaction_rollback
-- [ ] Ensure full coverage for sqlite_transaction_savepoint
-- [ ] Ensure full coverage for sqlite_transaction_release
 
 
 ---

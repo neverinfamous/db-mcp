@@ -68,9 +68,8 @@
 
 | Tool | Happy Path | Edge Case | Domain Error/Zod Error |
 |---|---|---|---|
+| `sqlite_json_select` |   |   |   |
 | `sqlite_json_query` |   |   |   |
-| `sqlite_json_validate_path` |   |   |   |
-| `sqlite_json_merge` |   |   |   |
 
 ---
 
@@ -78,9 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
+- `sqlite_json_select`
 - `sqlite_json_query`
-- `sqlite_json_validate_path`
-- `sqlite_json_merge`
 
 
 ## Group Focus
@@ -95,9 +93,8 @@
 
 ## Tasks
 
+- [ ] Ensure full coverage for sqlite_json_select
 - [ ] Ensure full coverage for sqlite_json_query
-- [ ] Ensure full coverage for sqlite_json_validate_path
-- [ ] Ensure full coverage for sqlite_json_merge
 
 
 ---

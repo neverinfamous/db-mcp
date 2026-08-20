@@ -70,7 +70,6 @@
 |---|---|---|---|
 | `sqlite.introspection.dependencyGraph` |   |   |   |
 | `sqlite.introspection.topologicalSort` |   |   |   |
-| `sqlite.introspection.cascadeSimulator` |   |   |   |
 
 ---
 
@@ -80,7 +79,6 @@
 
 - `sqlite.introspection.dependencyGraph`
 - `sqlite.introspection.topologicalSort`
-- `sqlite.introspection.cascadeSimulator`
 
 
 ## Hallucination & Usability Fuzzing
@@ -94,7 +92,6 @@
 
 - [ ] Ensure full coverage for sqlite.introspection.dependencyGraph
 - [ ] Ensure full coverage for sqlite.introspection.topologicalSort
-- [ ] Ensure full coverage for sqlite.introspection.cascadeSimulator
 
 
 ---

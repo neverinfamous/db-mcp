@@ -68,9 +68,8 @@
 
 | Tool | Happy Path | Edge Case | Domain Error/Zod Error |
 |---|---|---|---|
-| `sqlite_json_group_object` |   |   |   |
-| `sqlite_json_pretty` |   |   |   |
-| `sqlite_jsonb_convert` |   |   |   |
+| `sqlite_json_type` |   |   |   |
+| `sqlite_json_array_length` |   |   |   |
 
 ---
 
@@ -78,9 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite_json_group_object`
-- `sqlite_json_pretty`
-- `sqlite_jsonb_convert`
+- `sqlite_json_type`
+- `sqlite_json_array_length`
 
 
 ## Group Focus
@@ -95,9 +93,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite_json_group_object
-- [ ] Ensure full coverage for sqlite_json_pretty
-- [ ] Ensure full coverage for sqlite_jsonb_convert
+- [ ] Ensure full coverage for sqlite_json_type
+- [ ] Ensure full coverage for sqlite_json_array_length
 
 
 ---

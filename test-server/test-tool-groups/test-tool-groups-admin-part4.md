@@ -68,9 +68,8 @@
 
 | Tool | Happy Path | Edge Case | Domain Error/Zod Error |
 |---|---|---|---|
-| `sqlite_pragma_settings` |   |   |   |
-| `sqlite_pragma_table_info` |   |   |   |
-| `sqlite_dbstat` |   |   |   |
+| `sqlite_index_stats` |   |   |   |
+| `sqlite_pragma_database_list` |   |   |   |
 
 ---
 
@@ -78,9 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite_pragma_settings`
-- `sqlite_pragma_table_info`
-- `sqlite_dbstat`
+- `sqlite_index_stats`
+- `sqlite_pragma_database_list`
 
 
 ## Group Focus
@@ -95,9 +93,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite_pragma_settings
-- [ ] Ensure full coverage for sqlite_pragma_table_info
-- [ ] Ensure full coverage for sqlite_dbstat
+- [ ] Ensure full coverage for sqlite_index_stats
+- [ ] Ensure full coverage for sqlite_pragma_database_list
 
 
 ---

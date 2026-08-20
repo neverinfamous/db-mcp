@@ -68,9 +68,8 @@
 
 | Tool | Happy Path | Edge Case | Domain Error/Zod Error |
 |---|---|---|---|
-| `sqlite_json_extract` |   |   |   |
-| `sqlite_json_set` |   |   |   |
-| `sqlite_json_remove` |   |   |   |
+| `sqlite_json_analyze_schema` |   |   |   |
+| `sqlite_create_json_collection` |   |   |   |
 
 ---
 
@@ -78,9 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite_json_extract`
-- `sqlite_json_set`
-- `sqlite_json_remove`
+- `sqlite_json_analyze_schema`
+- `sqlite_create_json_collection`
 
 
 ## Group Focus
@@ -95,9 +93,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite_json_extract
-- [ ] Ensure full coverage for sqlite_json_set
-- [ ] Ensure full coverage for sqlite_json_remove
+- [ ] Ensure full coverage for sqlite_json_analyze_schema
+- [ ] Ensure full coverage for sqlite_create_json_collection
 
 
 ---

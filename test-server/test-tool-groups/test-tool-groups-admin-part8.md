@@ -68,9 +68,8 @@
 
 | Tool | Happy Path | Edge Case | Domain Error/Zod Error |
 |---|---|---|---|
-| `sqlite_detach_database` |   |   |   |
-| `sqlite_vacuum_into` |   |   |   |
-| `sqlite_dump` |   |   |   |
+| `sqlite_virtual_table_info` |   |   |   |
+| `sqlite_drop_virtual_table` |   |   |   |
 
 ---
 
@@ -78,9 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite_detach_database`
-- `sqlite_vacuum_into`
-- `sqlite_dump`
+- `sqlite_virtual_table_info`
+- `sqlite_drop_virtual_table`
 
 
 ## Group Focus
@@ -95,9 +93,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite_detach_database
-- [ ] Ensure full coverage for sqlite_vacuum_into
-- [ ] Ensure full coverage for sqlite_dump
+- [ ] Ensure full coverage for sqlite_virtual_table_info
+- [ ] Ensure full coverage for sqlite_drop_virtual_table
 
 
 ---

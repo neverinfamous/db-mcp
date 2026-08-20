@@ -70,7 +70,6 @@
 |---|---|---|
 | `sqlite.performance.explainQuery` |   |   |
 | `sqlite.performance.queryCost` |   |   |
-| `sqlite.performance.indexHitRate` |   |   |
 
 ---
 
@@ -80,7 +79,6 @@
 
 - `sqlite.performance.explainQuery`
 - `sqlite.performance.queryCost`
-- `sqlite.performance.indexHitRate`
 
 
 ## Hallucination & Usability Fuzzing
@@ -94,7 +92,6 @@
 
 - [ ] Ensure full coverage for sqlite.performance.explainQuery
 - [ ] Ensure full coverage for sqlite.performance.queryCost
-- [ ] Ensure full coverage for sqlite.performance.indexHitRate
 
 
 ---

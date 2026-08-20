@@ -68,9 +68,8 @@
 
 | Tool | Fuzz Call | Hallucination Found | Fix Applied |
 |---|---|---|---|
-| `sqlite.stats.windowLagLead` |   |   |   |
-| `sqlite.stats.windowRunningTotal` |   |   |   |
-| `sqlite.stats.windowMovingAvg` |   |   |   |
+| `sqlite.stats.outliers` |   |   |   |
+| `sqlite.stats.regression` |   |   |   |
 
 ---
 
@@ -78,9 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite.stats.windowLagLead`
-- `sqlite.stats.windowRunningTotal`
-- `sqlite.stats.windowMovingAvg`
+- `sqlite.stats.outliers`
+- `sqlite.stats.regression`
 
 
 ## Hallucination & Usability Fuzzing
@@ -92,9 +90,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite.stats.windowLagLead
-- [ ] Ensure full coverage for sqlite.stats.windowRunningTotal
-- [ ] Ensure full coverage for sqlite.stats.windowMovingAvg
+- [ ] Ensure full coverage for sqlite.stats.outliers
+- [ ] Ensure full coverage for sqlite.stats.regression
 
 
 ---

@@ -68,9 +68,8 @@
 
 | Tool | Happy Path | Edge Case | Domain Error/Zod Error |
 |---|---|---|---|
-| `sqlite_json_storage_info` |   |   |   |
-| `sqlite_json_normalize_column` |   |   |   |
-| `sqlite_json_security_scan` |   |   |   |
+| `sqlite_json_array_append` |   |   |   |
+| `sqlite_json_keys` |   |   |   |
 
 ---
 
@@ -78,9 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite_json_storage_info`
-- `sqlite_json_normalize_column`
-- `sqlite_json_security_scan`
+- `sqlite_json_array_append`
+- `sqlite_json_keys`
 
 
 ## Group Focus
@@ -95,9 +93,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite_json_storage_info
-- [ ] Ensure full coverage for sqlite_json_normalize_column
-- [ ] Ensure full coverage for sqlite_json_security_scan
+- [ ] Ensure full coverage for sqlite_json_array_append
+- [ ] Ensure full coverage for sqlite_json_keys
 
 
 ---

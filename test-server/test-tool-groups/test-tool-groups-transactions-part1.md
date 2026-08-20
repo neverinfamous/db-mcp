@@ -70,7 +70,6 @@
 |---|---|---|---|
 | `sqlite_transaction_begin` |   |   |   |
 | `sqlite_transaction_status` |   |   |   |
-| `sqlite_transaction_commit` |   |   |   |
 
 ---
 
@@ -80,7 +79,6 @@
 
 - `sqlite_transaction_begin`
 - `sqlite_transaction_status`
-- `sqlite_transaction_commit`
 
 
 ## Group Focus
@@ -97,7 +95,6 @@
 
 - [ ] Ensure full coverage for sqlite_transaction_begin
 - [ ] Ensure full coverage for sqlite_transaction_status
-- [ ] Ensure full coverage for sqlite_transaction_commit
 
 
 ---

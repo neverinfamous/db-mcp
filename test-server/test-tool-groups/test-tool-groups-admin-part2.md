@@ -68,9 +68,8 @@
 
 | Tool | Happy Path | Edge Case | Domain Error/Zod Error |
 |---|---|---|---|
+| `sqlite_integrity_check` |   |   |   |
 | `sqlite_optimize` |   |   |   |
-| `sqlite_restore` |   |   |   |
-| `sqlite_verify_backup` |   |   |   |
 
 ---
 
@@ -78,9 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
+- `sqlite_integrity_check`
 - `sqlite_optimize`
-- `sqlite_restore`
-- `sqlite_verify_backup`
 
 
 ## Group Focus
@@ -95,9 +93,8 @@
 
 ## Tasks
 
+- [ ] Ensure full coverage for sqlite_integrity_check
 - [ ] Ensure full coverage for sqlite_optimize
-- [ ] Ensure full coverage for sqlite_restore
-- [ ] Ensure full coverage for sqlite_verify_backup
 
 
 ---

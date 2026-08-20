@@ -70,7 +70,6 @@
 |---|---|---|---|
 | `sqlite_migration_init` |   |   |   |
 | `sqlite_migration_record` |   |   |   |
-| `sqlite_migration_apply` |   |   |   |
 
 ---
 
@@ -80,7 +79,6 @@
 
 - `sqlite_migration_init`
 - `sqlite_migration_record`
-- `sqlite_migration_apply`
 
 
 ## Group Focus
@@ -97,7 +95,6 @@
 
 - [ ] Ensure full coverage for sqlite_migration_init
 - [ ] Ensure full coverage for sqlite_migration_record
-- [ ] Ensure full coverage for sqlite_migration_apply
 
 
 ---

@@ -70,7 +70,6 @@
 |---|---|---|---|
 | `sqlite.migration.init` |   |   |   |
 | `sqlite.migration.record` |   |   |   |
-| `sqlite.migration.apply` |   |   |   |
 
 ---
 
@@ -80,7 +79,6 @@
 
 - `sqlite.migration.init`
 - `sqlite.migration.record`
-- `sqlite.migration.apply`
 
 
 ## Hallucination & Usability Fuzzing
@@ -94,7 +92,6 @@
 
 - [ ] Ensure full coverage for sqlite.migration.init
 - [ ] Ensure full coverage for sqlite.migration.record
-- [ ] Ensure full coverage for sqlite.migration.apply
 
 
 ---

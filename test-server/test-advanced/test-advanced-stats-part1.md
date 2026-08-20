@@ -70,7 +70,6 @@
 |---|---|---|
 | `sqlite.stats.basic` |   |   |
 | `sqlite.stats.count` |   |   |
-| `sqlite.stats.groupBy` |   |   |
 
 ---
 
@@ -80,7 +79,6 @@
 
 - `sqlite.stats.basic`
 - `sqlite.stats.count`
-- `sqlite.stats.groupBy`
 
 
 ## Hallucination & Usability Fuzzing
@@ -94,7 +92,6 @@
 
 - [ ] Ensure full coverage for sqlite.stats.basic
 - [ ] Ensure full coverage for sqlite.stats.count
-- [ ] Ensure full coverage for sqlite.stats.groupBy
 
 
 ---

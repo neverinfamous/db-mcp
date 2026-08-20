@@ -68,9 +68,8 @@
 
 | Tool | Code Mode (Happy Path) | Code Mode (Domain Error/Zod Error) |
 |---|---|---|
-| `sqlite.text.phoneticMatch` |   |   |
-| `sqlite.text.normalize` |   |   |
-| `sqlite.text.validate` |   |   |
+| `sqlite.text.case` |   |   |
+| `sqlite.text.substring` |   |   |
 
 ---
 
@@ -78,9 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite.text.phoneticMatch`
-- `sqlite.text.normalize`
-- `sqlite.text.validate`
+- `sqlite.text.case`
+- `sqlite.text.substring`
 
 
 ## Hallucination & Usability Fuzzing
@@ -92,9 +90,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite.text.phoneticMatch
-- [ ] Ensure full coverage for sqlite.text.normalize
-- [ ] Ensure full coverage for sqlite.text.validate
+- [ ] Ensure full coverage for sqlite.text.case
+- [ ] Ensure full coverage for sqlite.text.substring
 
 
 ---

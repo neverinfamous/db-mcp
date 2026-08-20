@@ -68,9 +68,8 @@
 
 | Tool | Code Mode (Happy Path) | Code Mode (Domain Error/Zod Error) |
 |---|---|---|
-| `sqlite.schema.dropTrigger` |   |   |
-| `sqlite.schema.listConstraints` |   |   |
-| `sqlite.schema.alterTable` |   |   |
+| `sqlite.schema.dropIndex` |   |   |
+| `sqlite.schema.listTriggers` |   |   |
 
 ---
 
@@ -78,9 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite.schema.dropTrigger`
-- `sqlite.schema.listConstraints`
-- `sqlite.schema.alterTable`
+- `sqlite.schema.dropIndex`
+- `sqlite.schema.listTriggers`
 
 
 ## Hallucination & Usability Fuzzing
@@ -92,9 +90,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite.schema.dropTrigger
-- [ ] Ensure full coverage for sqlite.schema.listConstraints
-- [ ] Ensure full coverage for sqlite.schema.alterTable
+- [ ] Ensure full coverage for sqlite.schema.dropIndex
+- [ ] Ensure full coverage for sqlite.schema.listTriggers
 
 
 ---

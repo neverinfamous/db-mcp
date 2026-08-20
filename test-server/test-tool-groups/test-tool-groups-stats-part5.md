@@ -68,9 +68,8 @@
 
 | Tool | Happy Path | Edge Case | Domain Error/Zod Error |
 |---|---|---|---|
-| `sqlite_stats_hypothesis` |   |   |   |
-| `sqlite_window_row_number` |   |   |   |
-| `sqlite_window_rank` |   |   |   |
+| `sqlite_stats_summary` |   |   |   |
+| `sqlite_stats_frequency` |   |   |   |
 
 ---
 
@@ -78,9 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite_stats_hypothesis`
-- `sqlite_window_row_number`
-- `sqlite_window_rank`
+- `sqlite_stats_summary`
+- `sqlite_stats_frequency`
 
 
 ## Group Focus
@@ -95,9 +93,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite_stats_hypothesis
-- [ ] Ensure full coverage for sqlite_window_row_number
-- [ ] Ensure full coverage for sqlite_window_rank
+- [ ] Ensure full coverage for sqlite_stats_summary
+- [ ] Ensure full coverage for sqlite_stats_frequency
 
 
 ---

@@ -70,7 +70,6 @@
 |---|---|---|---|
 | `sqlite_explain_query` |   |   |   |
 | `sqlite_query_cost` |   |   |   |
-| `sqlite_index_hit_rate` |   |   |   |
 
 ---
 
@@ -80,7 +79,6 @@
 
 - `sqlite_explain_query`
 - `sqlite_query_cost`
-- `sqlite_index_hit_rate`
 
 
 ## Group Focus
@@ -97,7 +95,6 @@
 
 - [ ] Ensure full coverage for sqlite_explain_query
 - [ ] Ensure full coverage for sqlite_query_cost
-- [ ] Ensure full coverage for sqlite_index_hit_rate
 
 
 ---

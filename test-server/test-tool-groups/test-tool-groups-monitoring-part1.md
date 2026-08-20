@@ -70,7 +70,6 @@
 |---|---|---|---|
 | `sqlite_active_locks` |   |   |   |
 | `sqlite_wal_size` |   |   |   |
-| `sqlite_memory_usage` |   |   |   |
 
 ---
 
@@ -80,7 +79,6 @@
 
 - `sqlite_active_locks`
 - `sqlite_wal_size`
-- `sqlite_memory_usage`
 
 
 ## Group Focus
@@ -97,7 +95,6 @@
 
 - [ ] Ensure full coverage for sqlite_active_locks
 - [ ] Ensure full coverage for sqlite_wal_size
-- [ ] Ensure full coverage for sqlite_memory_usage
 
 
 ---

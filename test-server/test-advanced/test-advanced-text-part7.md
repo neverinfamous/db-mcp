@@ -68,8 +68,8 @@
 
 | Tool | Code Mode (Happy Path) | Code Mode (Domain Error/Zod Error) |
 |---|---|---|
-| `sqlite.text.ftsMatchInfo` |   |   |
-| `sqlite.text.ftsHeadline` |   |   |
+| `sqlite.text.advancedSearch` |   |   |
+| `sqlite.text.hybridSearch` |   |   |
 
 ---
 
@@ -77,8 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite.text.ftsMatchInfo`
-- `sqlite.text.ftsHeadline`
+- `sqlite.text.advancedSearch`
+- `sqlite.text.hybridSearch`
 
 
 ## Hallucination & Usability Fuzzing
@@ -90,8 +90,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite.text.ftsMatchInfo
-- [ ] Ensure full coverage for sqlite.text.ftsHeadline
+- [ ] Ensure full coverage for sqlite.text.advancedSearch
+- [ ] Ensure full coverage for sqlite.text.hybridSearch
 
 
 ---

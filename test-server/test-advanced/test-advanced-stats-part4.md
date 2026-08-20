@@ -68,9 +68,8 @@
 
 | Tool | Code Mode (Happy Path) | Code Mode (Domain Error/Zod Error) |
 |---|---|---|
-| `sqlite.stats.frequency` |   |   |
-| `sqlite.stats.outliers` |   |   |
-| `sqlite.stats.regression` |   |   |
+| `sqlite.stats.topN` |   |   |
+| `sqlite.stats.distinct` |   |   |
 
 ---
 
@@ -78,9 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite.stats.frequency`
-- `sqlite.stats.outliers`
-- `sqlite.stats.regression`
+- `sqlite.stats.topN`
+- `sqlite.stats.distinct`
 
 
 ## Hallucination & Usability Fuzzing
@@ -92,9 +90,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite.stats.frequency
-- [ ] Ensure full coverage for sqlite.stats.outliers
-- [ ] Ensure full coverage for sqlite.stats.regression
+- [ ] Ensure full coverage for sqlite.stats.topN
+- [ ] Ensure full coverage for sqlite.stats.distinct
 
 
 ---

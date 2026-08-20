@@ -70,7 +70,6 @@
 |---|---|---|
 | `sqlite.text.regexExtract` |   |   |
 | `sqlite.text.regexMatch` |   |   |
-| `sqlite.text.split` |   |   |
 
 ---
 
@@ -80,7 +79,6 @@
 
 - `sqlite.text.regexExtract`
 - `sqlite.text.regexMatch`
-- `sqlite.text.split`
 
 
 ## Hallucination & Usability Fuzzing
@@ -94,7 +92,6 @@
 
 - [ ] Ensure full coverage for sqlite.text.regexExtract
 - [ ] Ensure full coverage for sqlite.text.regexMatch
-- [ ] Ensure full coverage for sqlite.text.split
 
 
 ---

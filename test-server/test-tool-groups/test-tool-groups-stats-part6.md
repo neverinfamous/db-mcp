@@ -68,9 +68,8 @@
 
 | Tool | Happy Path | Edge Case | Domain Error/Zod Error |
 |---|---|---|---|
-| `sqlite_window_lag_lead` |   |   |   |
-| `sqlite_window_running_total` |   |   |   |
-| `sqlite_window_moving_avg` |   |   |   |
+| `sqlite_stats_outliers` |   |   |   |
+| `sqlite_stats_regression` |   |   |   |
 
 ---
 
@@ -78,9 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite_window_lag_lead`
-- `sqlite_window_running_total`
-- `sqlite_window_moving_avg`
+- `sqlite_stats_outliers`
+- `sqlite_stats_regression`
 
 
 ## Group Focus
@@ -95,9 +93,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite_window_lag_lead
-- [ ] Ensure full coverage for sqlite_window_running_total
-- [ ] Ensure full coverage for sqlite_window_moving_avg
+- [ ] Ensure full coverage for sqlite_stats_outliers
+- [ ] Ensure full coverage for sqlite_stats_regression
 
 
 ---

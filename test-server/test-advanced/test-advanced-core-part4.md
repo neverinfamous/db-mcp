@@ -68,9 +68,8 @@
 
 | Tool | Code Mode (Happy Path) | Code Mode (Domain Error/Zod Error) |
 |---|---|---|
-| `sqlite.core.enableVersioning` |   |   |
-| `sqlite.core.disableVersioning` |   |   |
-| `sqlite.core.checkVersion` |   |   |
+| `sqlite.core.truncate` |   |   |
+| `sqlite.core.dateAdd` |   |   |
 
 ---
 
@@ -78,9 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite.core.enableVersioning`
-- `sqlite.core.disableVersioning`
-- `sqlite.core.checkVersion`
+- `sqlite.core.truncate`
+- `sqlite.core.dateAdd`
 
 
 ## Hallucination & Usability Fuzzing
@@ -92,9 +90,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite.core.enableVersioning
-- [ ] Ensure full coverage for sqlite.core.disableVersioning
-- [ ] Ensure full coverage for sqlite.core.checkVersion
+- [ ] Ensure full coverage for sqlite.core.truncate
+- [ ] Ensure full coverage for sqlite.core.dateAdd
 
 
 ---

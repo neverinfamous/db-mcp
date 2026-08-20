@@ -68,9 +68,8 @@
 
 | Tool | Fuzz Call | Hallucination Found | Fix Applied |
 |---|---|---|---|
-| `sqlite.admin.dropVirtualTable` |   |   |   |
-| `sqlite.admin.createCsvTable` |   |   |   |
-| `sqlite.admin.analyzeCsvSchema` |   |   |   |
+| `sqlite.admin.pragmaTableInfo` |   |   |   |
+| `sqlite.admin.dbstat` |   |   |   |
 
 ---
 
@@ -78,9 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite.admin.dropVirtualTable`
-- `sqlite.admin.createCsvTable`
-- `sqlite.admin.analyzeCsvSchema`
+- `sqlite.admin.pragmaTableInfo`
+- `sqlite.admin.dbstat`
 
 
 ## Hallucination & Usability Fuzzing
@@ -92,9 +90,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite.admin.dropVirtualTable
-- [ ] Ensure full coverage for sqlite.admin.createCsvTable
-- [ ] Ensure full coverage for sqlite.admin.analyzeCsvSchema
+- [ ] Ensure full coverage for sqlite.admin.pragmaTableInfo
+- [ ] Ensure full coverage for sqlite.admin.dbstat
 
 
 ---

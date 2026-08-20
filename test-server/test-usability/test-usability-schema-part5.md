@@ -68,9 +68,8 @@
 
 | Tool | Fuzz Call | Hallucination Found | Fix Applied |
 |---|---|---|---|
-| `sqlite.schema.generateSeries` |   |   |   |
-| `sqlite.schema.createView` |   |   |   |
-| `sqlite.schema.listViews` |   |   |   |
+| `sqlite.schema.createTrigger` |   |   |   |
+| `sqlite.schema.dropTrigger` |   |   |   |
 
 ---
 
@@ -78,9 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite.schema.generateSeries`
-- `sqlite.schema.createView`
-- `sqlite.schema.listViews`
+- `sqlite.schema.createTrigger`
+- `sqlite.schema.dropTrigger`
 
 
 ## Hallucination & Usability Fuzzing
@@ -92,9 +90,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite.schema.generateSeries
-- [ ] Ensure full coverage for sqlite.schema.createView
-- [ ] Ensure full coverage for sqlite.schema.listViews
+- [ ] Ensure full coverage for sqlite.schema.createTrigger
+- [ ] Ensure full coverage for sqlite.schema.dropTrigger
 
 
 ---

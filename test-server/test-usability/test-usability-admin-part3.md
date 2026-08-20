@@ -68,9 +68,8 @@
 
 | Tool | Fuzz Call | Hallucination Found | Fix Applied |
 |---|---|---|---|
-| `sqlite.admin.indexStats` |   |   |   |
-| `sqlite.admin.pragmaDatabaseList` |   |   |   |
-| `sqlite.admin.pragmaOptimize` |   |   |   |
+| `sqlite.admin.restore` |   |   |   |
+| `sqlite.admin.verifyBackup` |   |   |   |
 
 ---
 
@@ -78,9 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite.admin.indexStats`
-- `sqlite.admin.pragmaDatabaseList`
-- `sqlite.admin.pragmaOptimize`
+- `sqlite.admin.restore`
+- `sqlite.admin.verifyBackup`
 
 
 ## Hallucination & Usability Fuzzing
@@ -92,9 +90,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite.admin.indexStats
-- [ ] Ensure full coverage for sqlite.admin.pragmaDatabaseList
-- [ ] Ensure full coverage for sqlite.admin.pragmaOptimize
+- [ ] Ensure full coverage for sqlite.admin.restore
+- [ ] Ensure full coverage for sqlite.admin.verifyBackup
 
 
 ---

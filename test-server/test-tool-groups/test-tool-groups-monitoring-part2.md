@@ -68,8 +68,8 @@
 
 | Tool | Happy Path | Edge Case | Domain Error/Zod Error |
 |---|---|---|---|
+| `sqlite_memory_usage` |   |   |   |
 | `sqlite_database_stats` |   |   |   |
-| `sqlite_pragma_compile_options` |   |   |   |
 
 ---
 
@@ -77,8 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
+- `sqlite_memory_usage`
 - `sqlite_database_stats`
-- `sqlite_pragma_compile_options`
 
 
 ## Group Focus
@@ -93,8 +93,8 @@
 
 ## Tasks
 
+- [ ] Ensure full coverage for sqlite_memory_usage
 - [ ] Ensure full coverage for sqlite_database_stats
-- [ ] Ensure full coverage for sqlite_pragma_compile_options
 
 
 ---

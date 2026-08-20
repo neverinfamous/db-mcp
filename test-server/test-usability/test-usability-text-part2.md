@@ -68,9 +68,8 @@
 
 | Tool | Fuzz Call | Hallucination Found | Fix Applied |
 |---|---|---|---|
+| `sqlite.text.split` |   |   |   |
 | `sqlite.text.concat` |   |   |   |
-| `sqlite.text.replace` |   |   |   |
-| `sqlite.text.trim` |   |   |   |
 
 ---
 
@@ -78,9 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
+- `sqlite.text.split`
 - `sqlite.text.concat`
-- `sqlite.text.replace`
-- `sqlite.text.trim`
 
 
 ## Hallucination & Usability Fuzzing
@@ -92,9 +90,8 @@
 
 ## Tasks
 
+- [ ] Ensure full coverage for sqlite.text.split
 - [ ] Ensure full coverage for sqlite.text.concat
-- [ ] Ensure full coverage for sqlite.text.replace
-- [ ] Ensure full coverage for sqlite.text.trim
 
 
 ---

@@ -68,9 +68,8 @@
 
 | Tool | Happy Path | Edge Case | Domain Error/Zod Error |
 |---|---|---|---|
-| `sqlite_enable_versioning` |   |   |   |
-| `sqlite_disable_versioning` |   |   |   |
-| `sqlite_check_version` |   |   |   |
+| `sqlite_truncate` |   |   |   |
+| `sqlite_date_add` |   |   |   |
 
 ---
 
@@ -78,9 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite_enable_versioning`
-- `sqlite_disable_versioning`
-- `sqlite_check_version`
+- `sqlite_truncate`
+- `sqlite_date_add`
 
 
 ## Group Focus
@@ -95,9 +93,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite_enable_versioning
-- [ ] Ensure full coverage for sqlite_disable_versioning
-- [ ] Ensure full coverage for sqlite_check_version
+- [ ] Ensure full coverage for sqlite_truncate
+- [ ] Ensure full coverage for sqlite_date_add
 
 
 ---

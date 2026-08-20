@@ -68,9 +68,8 @@
 
 | Tool | Code Mode (Happy Path) | Code Mode (Domain Error/Zod Error) |
 |---|---|---|
+| `sqlite.core.upsert` |   |   |
 | `sqlite.core.batchInsert` |   |   |
-| `sqlite.core.count` |   |   |
-| `sqlite.core.exists` |   |   |
 
 ---
 
@@ -78,9 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
+- `sqlite.core.upsert`
 - `sqlite.core.batchInsert`
-- `sqlite.core.count`
-- `sqlite.core.exists`
 
 
 ## Hallucination & Usability Fuzzing
@@ -92,9 +90,8 @@
 
 ## Tasks
 
+- [ ] Ensure full coverage for sqlite.core.upsert
 - [ ] Ensure full coverage for sqlite.core.batchInsert
-- [ ] Ensure full coverage for sqlite.core.count
-- [ ] Ensure full coverage for sqlite.core.exists
 
 
 ---

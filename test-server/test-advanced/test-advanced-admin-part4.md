@@ -68,9 +68,8 @@
 
 | Tool | Code Mode (Happy Path) | Code Mode (Domain Error/Zod Error) |
 |---|---|---|
-| `sqlite.admin.pragmaSettings` |   |   |
-| `sqlite.admin.pragmaTableInfo` |   |   |
-| `sqlite.admin.dbstat` |   |   |
+| `sqlite.admin.indexStats` |   |   |
+| `sqlite.admin.pragmaDatabaseList` |   |   |
 
 ---
 
@@ -78,9 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite.admin.pragmaSettings`
-- `sqlite.admin.pragmaTableInfo`
-- `sqlite.admin.dbstat`
+- `sqlite.admin.indexStats`
+- `sqlite.admin.pragmaDatabaseList`
 
 
 ## Hallucination & Usability Fuzzing
@@ -92,9 +90,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite.admin.pragmaSettings
-- [ ] Ensure full coverage for sqlite.admin.pragmaTableInfo
-- [ ] Ensure full coverage for sqlite.admin.dbstat
+- [ ] Ensure full coverage for sqlite.admin.indexStats
+- [ ] Ensure full coverage for sqlite.admin.pragmaDatabaseList
 
 
 ---

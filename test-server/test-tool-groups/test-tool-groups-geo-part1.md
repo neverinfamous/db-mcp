@@ -70,7 +70,6 @@
 |---|---|---|---|
 | `sqlite_geo_distance` |   |   |   |
 | `sqlite_geo_nearby` |   |   |   |
-| `sqlite_geo_bounding_box` |   |   |   |
 
 ---
 
@@ -80,7 +79,6 @@
 
 - `sqlite_geo_distance`
 - `sqlite_geo_nearby`
-- `sqlite_geo_bounding_box`
 
 
 ## Group Focus
@@ -97,7 +95,6 @@
 
 - [ ] Ensure full coverage for sqlite_geo_distance
 - [ ] Ensure full coverage for sqlite_geo_nearby
-- [ ] Ensure full coverage for sqlite_geo_bounding_box
 
 
 ---

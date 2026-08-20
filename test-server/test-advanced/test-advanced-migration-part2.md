@@ -68,9 +68,8 @@
 
 | Tool | Code Mode (Happy Path) | Code Mode (Domain Error/Zod Error) |
 |---|---|---|
+| `sqlite.migration.apply` |   |   |
 | `sqlite.migration.rollback` |   |   |
-| `sqlite.migration.history` |   |   |
-| `sqlite.migration.status` |   |   |
 
 ---
 
@@ -78,9 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
+- `sqlite.migration.apply`
 - `sqlite.migration.rollback`
-- `sqlite.migration.history`
-- `sqlite.migration.status`
 
 
 ## Hallucination & Usability Fuzzing
@@ -92,9 +90,8 @@
 
 ## Tasks
 
+- [ ] Ensure full coverage for sqlite.migration.apply
 - [ ] Ensure full coverage for sqlite.migration.rollback
-- [ ] Ensure full coverage for sqlite.migration.history
-- [ ] Ensure full coverage for sqlite.migration.status
 
 
 ---

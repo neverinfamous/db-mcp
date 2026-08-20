@@ -68,9 +68,8 @@
 
 | Tool | Fuzz Call | Hallucination Found | Fix Applied |
 |---|---|---|---|
-| `sqlite.text.advancedSearch` |   |   |   |
-| `sqlite.text.hybridSearch` |   |   |   |
-| `sqlite.text.sentiment` |   |   |   |
+| `sqlite.text.fuzzyMatch` |   |   |   |
+| `sqlite.text.phoneticMatch` |   |   |   |
 
 ---
 
@@ -78,9 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite.text.advancedSearch`
-- `sqlite.text.hybridSearch`
-- `sqlite.text.sentiment`
+- `sqlite.text.fuzzyMatch`
+- `sqlite.text.phoneticMatch`
 
 
 ## Hallucination & Usability Fuzzing
@@ -92,9 +90,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite.text.advancedSearch
-- [ ] Ensure full coverage for sqlite.text.hybridSearch
-- [ ] Ensure full coverage for sqlite.text.sentiment
+- [ ] Ensure full coverage for sqlite.text.fuzzyMatch
+- [ ] Ensure full coverage for sqlite.text.phoneticMatch
 
 
 ---

@@ -68,8 +68,8 @@
 
 | Tool | Happy Path | Edge Case | Domain Error/Zod Error |
 |---|---|---|---|
-| `sqlite_fts_match_info` |   |   |   |
-| `sqlite_fts_headline` |   |   |   |
+| `sqlite_advanced_search` |   |   |   |
+| `sqlite_hybrid_search` |   |   |   |
 
 ---
 
@@ -77,8 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite_fts_match_info`
-- `sqlite_fts_headline`
+- `sqlite_advanced_search`
+- `sqlite_hybrid_search`
 
 
 ## Group Focus
@@ -93,8 +93,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite_fts_match_info
-- [ ] Ensure full coverage for sqlite_fts_headline
+- [ ] Ensure full coverage for sqlite_advanced_search
+- [ ] Ensure full coverage for sqlite_hybrid_search
 
 
 ---

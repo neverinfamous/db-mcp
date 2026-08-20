@@ -68,7 +68,8 @@
 
 | Tool | Code Mode (Happy Path) | Code Mode (Domain Error/Zod Error) |
 |---|---|---|
-| `sqlite.introspection.queryPlan` |   |   |
+| `sqlite.introspection.migrationRisks` |   |   |
+| `sqlite.introspection.storageAnalysis` |   |   |
 
 ---
 
@@ -76,7 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite.introspection.queryPlan`
+- `sqlite.introspection.migrationRisks`
+- `sqlite.introspection.storageAnalysis`
 
 
 ## Hallucination & Usability Fuzzing
@@ -88,7 +90,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite.introspection.queryPlan
+- [ ] Ensure full coverage for sqlite.introspection.migrationRisks
+- [ ] Ensure full coverage for sqlite.introspection.storageAnalysis
 
 
 ---

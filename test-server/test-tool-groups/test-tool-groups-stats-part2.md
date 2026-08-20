@@ -68,9 +68,8 @@
 
 | Tool | Happy Path | Edge Case | Domain Error/Zod Error |
 |---|---|---|---|
+| `sqlite_stats_group_by` |   |   |   |
 | `sqlite_stats_histogram` |   |   |   |
-| `sqlite_stats_percentile` |   |   |   |
-| `sqlite_stats_correlation` |   |   |   |
 
 ---
 
@@ -78,9 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
+- `sqlite_stats_group_by`
 - `sqlite_stats_histogram`
-- `sqlite_stats_percentile`
-- `sqlite_stats_correlation`
 
 
 ## Group Focus
@@ -95,9 +93,8 @@
 
 ## Tasks
 
+- [ ] Ensure full coverage for sqlite_stats_group_by
 - [ ] Ensure full coverage for sqlite_stats_histogram
-- [ ] Ensure full coverage for sqlite_stats_percentile
-- [ ] Ensure full coverage for sqlite_stats_correlation
 
 
 ---

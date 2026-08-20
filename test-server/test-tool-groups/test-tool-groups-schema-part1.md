@@ -70,7 +70,6 @@
 |---|---|---|---|
 | `sqlite_create_table` |   |   |   |
 | `sqlite_list_tables` |   |   |   |
-| `sqlite_describe_table` |   |   |   |
 
 ---
 
@@ -80,7 +79,6 @@
 
 - `sqlite_create_table`
 - `sqlite_list_tables`
-- `sqlite_describe_table`
 
 
 ## Group Focus
@@ -97,7 +95,6 @@
 
 - [ ] Ensure full coverage for sqlite_create_table
 - [ ] Ensure full coverage for sqlite_list_tables
-- [ ] Ensure full coverage for sqlite_describe_table
 
 
 ---

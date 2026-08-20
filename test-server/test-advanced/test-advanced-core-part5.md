@@ -68,7 +68,8 @@
 
 | Tool | Code Mode (Happy Path) | Code Mode (Domain Error/Zod Error) |
 |---|---|---|
-| `sqlite.core.conditionalUpdate` |   |   |
+| `sqlite.core.dateDiff` |   |   |
+| `sqlite.core.enableVersioning` |   |   |
 
 ---
 
@@ -76,7 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite.core.conditionalUpdate`
+- `sqlite.core.dateDiff`
+- `sqlite.core.enableVersioning`
 
 
 ## Hallucination & Usability Fuzzing
@@ -88,7 +90,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite.core.conditionalUpdate
+- [ ] Ensure full coverage for sqlite.core.dateDiff
+- [ ] Ensure full coverage for sqlite.core.enableVersioning
 
 
 ---

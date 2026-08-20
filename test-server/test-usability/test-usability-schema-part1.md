@@ -70,7 +70,6 @@
 |---|---|---|---|
 | `sqlite.schema.createTable` |   |   |   |
 | `sqlite.schema.listTables` |   |   |   |
-| `sqlite.schema.describeTable` |   |   |   |
 
 ---
 
@@ -80,7 +79,6 @@
 
 - `sqlite.schema.createTable`
 - `sqlite.schema.listTables`
-- `sqlite.schema.describeTable`
 
 
 ## Hallucination & Usability Fuzzing
@@ -94,7 +92,6 @@
 
 - [ ] Ensure full coverage for sqlite.schema.createTable
 - [ ] Ensure full coverage for sqlite.schema.listTables
-- [ ] Ensure full coverage for sqlite.schema.describeTable
 
 
 ---

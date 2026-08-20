@@ -68,9 +68,8 @@
 
 | Tool | Code Mode (Happy Path) | Code Mode (Domain Error/Zod Error) |
 |---|---|---|
-| `sqlite.admin.detachDatabase` |   |   |
-| `sqlite.admin.vacuumInto` |   |   |
-| `sqlite.admin.dump` |   |   |
+| `sqlite.admin.virtualTableInfo` |   |   |
+| `sqlite.admin.dropVirtualTable` |   |   |
 
 ---
 
@@ -78,9 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite.admin.detachDatabase`
-- `sqlite.admin.vacuumInto`
-- `sqlite.admin.dump`
+- `sqlite.admin.virtualTableInfo`
+- `sqlite.admin.dropVirtualTable`
 
 
 ## Hallucination & Usability Fuzzing
@@ -92,9 +90,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite.admin.detachDatabase
-- [ ] Ensure full coverage for sqlite.admin.vacuumInto
-- [ ] Ensure full coverage for sqlite.admin.dump
+- [ ] Ensure full coverage for sqlite.admin.virtualTableInfo
+- [ ] Ensure full coverage for sqlite.admin.dropVirtualTable
 
 
 ---

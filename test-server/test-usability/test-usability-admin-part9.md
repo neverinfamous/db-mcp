@@ -68,8 +68,8 @@
 
 | Tool | Fuzz Call | Hallucination Found | Fix Applied |
 |---|---|---|---|
-| `sqlite.admin.reindex` |   |   |   |
-| `sqlite.admin.wal` |   |   |   |
+| `sqlite.admin.createCsvTable` |   |   |   |
+| `sqlite.admin.analyzeCsvSchema` |   |   |   |
 
 ---
 
@@ -77,8 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite.admin.reindex`
-- `sqlite.admin.wal`
+- `sqlite.admin.createCsvTable`
+- `sqlite.admin.analyzeCsvSchema`
 
 
 ## Hallucination & Usability Fuzzing
@@ -90,8 +90,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite.admin.reindex
-- [ ] Ensure full coverage for sqlite.admin.wal
+- [ ] Ensure full coverage for sqlite.admin.createCsvTable
+- [ ] Ensure full coverage for sqlite.admin.analyzeCsvSchema
 
 
 ---

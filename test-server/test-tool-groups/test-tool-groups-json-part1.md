@@ -70,7 +70,6 @@
 |---|---|---|---|
 | `sqlite_json_insert` |   |   |   |
 | `sqlite_json_update` |   |   |   |
-| `sqlite_json_select` |   |   |   |
 
 ---
 
@@ -80,7 +79,6 @@
 
 - `sqlite_json_insert`
 - `sqlite_json_update`
-- `sqlite_json_select`
 
 
 ## Group Focus
@@ -97,7 +95,6 @@
 
 - [ ] Ensure full coverage for sqlite_json_insert
 - [ ] Ensure full coverage for sqlite_json_update
-- [ ] Ensure full coverage for sqlite_json_select
 
 
 ---

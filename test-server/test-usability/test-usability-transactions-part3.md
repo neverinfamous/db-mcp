@@ -68,8 +68,8 @@
 
 | Tool | Fuzz Call | Hallucination Found | Fix Applied |
 |---|---|---|---|
-| `sqlite.transactions.rollbackTo` |   |   |   |
-| `sqlite.transactions.execute` |   |   |   |
+| `sqlite.transactions.savepoint` |   |   |   |
+| `sqlite.transactions.release` |   |   |   |
 
 ---
 
@@ -77,8 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite.transactions.rollbackTo`
-- `sqlite.transactions.execute`
+- `sqlite.transactions.savepoint`
+- `sqlite.transactions.release`
 
 
 ## Hallucination & Usability Fuzzing
@@ -90,8 +90,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite.transactions.rollbackTo
-- [ ] Ensure full coverage for sqlite.transactions.execute
+- [ ] Ensure full coverage for sqlite.transactions.savepoint
+- [ ] Ensure full coverage for sqlite.transactions.release
 
 
 ---

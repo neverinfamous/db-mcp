@@ -68,7 +68,8 @@
 
 | Tool | Happy Path | Edge Case | Domain Error/Zod Error |
 |---|---|---|---|
-| `sqlite_conditional_update` |   |   |   |
+| `sqlite_date_diff` |   |   |   |
+| `sqlite_enable_versioning` |   |   |   |
 
 ---
 
@@ -76,7 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite_conditional_update`
+- `sqlite_date_diff`
+- `sqlite_enable_versioning`
 
 
 ## Group Focus
@@ -91,7 +93,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite_conditional_update
+- [ ] Ensure full coverage for sqlite_date_diff
+- [ ] Ensure full coverage for sqlite_enable_versioning
 
 
 ---

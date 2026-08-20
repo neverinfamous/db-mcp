@@ -68,9 +68,8 @@
 
 | Tool | Code Mode (Happy Path) | Code Mode (Domain Error/Zod Error) |
 |---|---|---|
+| `sqlite.transactions.commit` |   |   |
 | `sqlite.transactions.rollback` |   |   |
-| `sqlite.transactions.savepoint` |   |   |
-| `sqlite.transactions.release` |   |   |
 
 ---
 
@@ -78,9 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
+- `sqlite.transactions.commit`
 - `sqlite.transactions.rollback`
-- `sqlite.transactions.savepoint`
-- `sqlite.transactions.release`
 
 
 ## Hallucination & Usability Fuzzing
@@ -92,9 +90,8 @@
 
 ## Tasks
 
+- [ ] Ensure full coverage for sqlite.transactions.commit
 - [ ] Ensure full coverage for sqlite.transactions.rollback
-- [ ] Ensure full coverage for sqlite.transactions.savepoint
-- [ ] Ensure full coverage for sqlite.transactions.release
 
 
 ---

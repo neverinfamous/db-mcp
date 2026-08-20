@@ -70,7 +70,6 @@
 |---|---|---|---|
 | `sqlite.monitoring.activeLocks` |   |   |   |
 | `sqlite.monitoring.walSize` |   |   |   |
-| `sqlite.monitoring.memoryUsage` |   |   |   |
 
 ---
 
@@ -80,7 +79,6 @@
 
 - `sqlite.monitoring.activeLocks`
 - `sqlite.monitoring.walSize`
-- `sqlite.monitoring.memoryUsage`
 
 
 ## Hallucination & Usability Fuzzing
@@ -94,7 +92,6 @@
 
 - [ ] Ensure full coverage for sqlite.monitoring.activeLocks
 - [ ] Ensure full coverage for sqlite.monitoring.walSize
-- [ ] Ensure full coverage for sqlite.monitoring.memoryUsage
 
 
 ---

@@ -70,7 +70,6 @@
 |---|---|---|
 | `sqlite.admin.backup` |   |   |
 | `sqlite.admin.analyze` |   |   |
-| `sqlite.admin.integrityCheck` |   |   |
 
 ---
 
@@ -80,7 +79,6 @@
 
 - `sqlite.admin.backup`
 - `sqlite.admin.analyze`
-- `sqlite.admin.integrityCheck`
 
 
 ## Hallucination & Usability Fuzzing
@@ -94,7 +92,6 @@
 
 - [ ] Ensure full coverage for sqlite.admin.backup
 - [ ] Ensure full coverage for sqlite.admin.analyze
-- [ ] Ensure full coverage for sqlite.admin.integrityCheck
 
 
 ---
