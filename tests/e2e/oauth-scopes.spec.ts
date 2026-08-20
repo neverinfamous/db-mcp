@@ -310,6 +310,6 @@ test.describe.serial("OAuth 2.1 Scope Enforcement E2E", () => {
       connectError = e;
     }
     expect(connectError).toBeDefined();
-    expect(String(connectError)).toContain("401"); // HTTP error
+    expect(String(connectError)).toContain("invalid_token"); // HTTP error
   });
 });
