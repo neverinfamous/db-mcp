@@ -89,6 +89,7 @@
     "eslint": "^10.5.0",
     "globals": "^17.6.0",
     "node-addon-api": "^8.8.0",
+    "ts-pattern": "^5.9.0",
     "tsup": "^8.5.1",
     "tsx": "^4.22.4",
     "typescript": "^6.0.3",
@@ -110,5 +111,8 @@
   },
   "resolutions": {
     "esbuild": "0.28.1"
-  }
+  },
+  "workspaces": [
+    "."
+  ]
 }
