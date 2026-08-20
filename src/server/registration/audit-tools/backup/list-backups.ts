@@ -1,0 +1,82 @@
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { BackupManager } from "../../../../audit/backup-manager.js";
+import { formatHandlerError } from "../../../../utils/errors/index.js";
+import { scopesGrantToolAccess } from "../../../../auth/scopes/enforcement.js";
+import { getAuthContext } from "../../../../auth/auth-context.js";
+import { InsufficientScopeError } from "../../../../auth/errors.js";
+import { AuditListBackupsSchema, AuditListBackupsOutputSchema } from "../../../../adapters/sqlite/schemas/admin.js";
+import { toSDK } from "../../../../utils/annotations.js";
+
+export function registerListBackupsTool(_server: McpServer, _backupManager: BackupManager): void {
+    _server.registerTool(
+        "sqlite_audit_list_backups",
+        {
+          title: "List Audit Backups",
+          description:
+            "List pre-mutation DDL snapshots captured before destructive operations. Returns metadata for each snapshot including timestamp, tool, target, and size.",
+          inputSchema: AuditListBackupsSchema,
+          outputSchema: AuditListBackupsOutputSchema,
+          annotations: toSDK({
+            readOnlyHint: true,
+            destructiveHint: false,
+            idempotentHint: true,
+            openWorldHint: false,
+            sensitiveHint: true,
+          }),
+        },
+        async (args: unknown) => {
+          const authCtx = getAuthContext();
+          if (
+            authCtx &&
+            !scopesGrantToolAccess(authCtx.scopes, "sqlite_audit_list_backups")
+          ) {
+            throw new InsufficientScopeError(["admin", "full"], authCtx.scopes);
+          }
+          let parsed;
+          try {
+            parsed = AuditListBackupsSchema.parse(args ?? {});
+          } catch (error: unknown) {
+            const structured = formatHandlerError(error);
+            return {
+              content: [
+                {
+                  type: "text" as const,
+                  text: JSON.stringify(structured, null, 2),
+                },
+              ],
+              isError: true,
+              structuredContent: structured as unknown as Record<string, unknown>,
+            };
+          }
+
+          const limit = parsed.limit ?? 10;
+          const offset = parsed.offset ?? 0;
+          const { snapshots, total } = await _backupManager.listSnapshots(
+            limit,
+            offset,
+          );
+          const result = {
+            success: true,
+            snapshots,
+            count: snapshots.length,
+            totalCount: total,
+          };
+          const tokenEstimate = Math.ceil(
+            Buffer.byteLength(JSON.stringify(result), "utf8") / 4,
+          );
+          return {
+            content: [
+              {
+                type: "text" as const,
+                text: JSON.stringify(
+                  { ...result, _meta: { tokenEstimate } },
+                  null,
+                  2,
+                ),
+              },
+            ],
+            structuredContent: result,
+          };
+        },
+      );
+}

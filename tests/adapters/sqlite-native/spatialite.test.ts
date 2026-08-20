@@ -15,11 +15,9 @@ import {
   createSpatialQueryTool,
   createSpatialIndexTool,
 } from "../../../src/adapters/sqlite-native/tools/spatialite/tools.js";
-import {
-  createSpatialAnalysisTool,
-  createGeometryTransformTool,
-  createSpatialImportTool,
-} from "../../../src/adapters/sqlite-native/tools/spatialite/analysis.js";
+import { createSpatialAnalysisTool } from "../../../src/adapters/sqlite-native/tools/spatialite/analysis.js";
+import { createGeometryTransformTool } from "../../../src/adapters/sqlite-native/tools/spatialite/transform.js";
+import { createSpatialImportTool } from "../../../src/adapters/sqlite-native/tools/spatialite/import.js";
 
 const ctx = { timestamp: new Date(), requestId: "test" };
 
