@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { ToolFilterConfig, ToolGroup } from "../../types/index.js";
-import { HELP_CONTENT } from "../../constants/server-instructions.js";
+import { HELP_CONTENT } from "../../constants/server-instructions/index.js";
 import { logger } from "../../utils/logger/index.js";
 import { ASSISTANT_FOCUSED } from "../../utils/resource-annotations.js";
 import { metrics } from "../../observability/metrics.js";

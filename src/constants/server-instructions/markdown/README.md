@@ -6,17 +6,17 @@ This directory contains the Markdown files that serve as the foundation for the 
 
 ## ⚠️ Critical Workflow
 
-**DO NOT** edit `src/constants/server-instructions.ts` directly. It is auto-generated.
+**DO NOT** edit the files in `src/constants/server-instructions/*.ts` directly. They are auto-generated.
 
 If you need to update a tool group's instructions or the general gotchas, follow these steps:
 
 1. Modify the relevant `.md` file in this directory (e.g., `gotchas.md`, `core.md`, etc.).
-2. Run the generator script to compile these markdown files into the TypeScript constant map:
+2. Run the generator script to compile these markdown files into TypeScript constant modules:
    ```bash
    npm run generate:instructions
    ```
    _(or `npx tsx scripts/generate-server-instructions.ts`)_
-3. The generator script converts your markdown into escaped strings embedded in the `server-instructions.ts` generated code.
+3. The generator script converts your markdown into escaped strings embedded in the `src/constants/server-instructions/` generated modules.
 4. **Never** attempt to add `README.md` into the generator logic. The generation script automatically ignores any file ending in `.md` and starting with `readme` (case-insensitive).
 
 ## File Structure

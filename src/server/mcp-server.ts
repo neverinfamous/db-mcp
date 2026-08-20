@@ -19,7 +19,7 @@ import {
   getToolFilterFromEnv,
   isToolEnabled,
 } from "../filtering/tool-filter.js";
-import { INSTRUCTIONS } from "../constants/server-instructions.js";
+import { INSTRUCTIONS } from "../constants/server-instructions/index.js";
 import { startServerTransport } from "./transports.js";
 
 import { logger } from "../utils/logger/index.js";
