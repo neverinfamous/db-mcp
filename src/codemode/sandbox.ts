@@ -73,31 +73,32 @@ export class CodeModeSandbox {
         const validateAst = (node: unknown): void => {
           if (node === null || node === undefined || typeof node !== "object")
             return;
-          const n = node as { type?: string; object?: { type?: string; name?: string }; callee?: { name?: string }; arguments?: unknown[] };
-          if (n.type === "WithStatement") {
+          if ("type" in node && node.type === "WithStatement") {
             throw new ValidationError(
               "'with' statements are forbidden in sandbox code.",
             );
           }
           if (
-            n.type === "MemberExpression" &&
-            n.object !== null &&
-            n.object !== undefined &&
-            typeof n.object === "object" &&
-            n.object?.type === "Identifier"
+            "type" in node &&
+            node.type === "MemberExpression" &&
+            "object" in node &&
+            node.object !== null &&
+            typeof node.object === "object" &&
+            "type" in node.object &&
+            node.object.type === "Identifier" &&
+            "name" in node.object &&
+            typeof node.object.name === "string"
           ) {
-            const objName = (n.object as Record<string, unknown>)[
-              "name"
-            ] as string;
+            const objName = node.object.name;
             if (
               ["process", "require", "global", "globalThis"].includes(objName)
             ) {
               throw new ValidationError(`Access to '${objName}' is forbidden.`);
             }
           }
-          for (const key in n) {
+          for (const key in node) {
             if (key !== "loc" && key !== "start" && key !== "end") {
-              validateAst(n[key as keyof typeof n]);
+              validateAst(node[key as keyof typeof node]);
             }
           }
         };

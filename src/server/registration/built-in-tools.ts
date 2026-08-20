@@ -80,22 +80,23 @@ export function registerBuiltInTools(
       throw new InsufficientScopeError(["read"], authCtx.scopes);
     }
 
+    const adaptersHealth: Record<string, unknown> = {};
     const health: Record<string, unknown> = {
       server: "healthy",
       timestamp: new Date().toISOString(),
-      adapters: {},
+      adapters: adaptersHealth,
     };
 
     for (const [id, adapter] of adaptersMap) {
       try {
         const adapterHealth = await adapter.getHealth();
-        (health["adapters"] as Record<string, unknown>)[id] = adapterHealth;
+        adaptersHealth[id] = adapterHealth;
       } catch (error: unknown) {
         let errorMsg = error instanceof Error ? error.message : "Unknown error";
         // Redact potential passwords in connection strings (e.g., protocol://user:password@host)
         errorMsg = errorMsg.replace(/(:[^:@/]+@)/g, ":***@");
 
-        (health["adapters"] as Record<string, unknown>)[id] = {
+        adaptersHealth[id] = {
           connected: false,
           error: errorMsg,
         };

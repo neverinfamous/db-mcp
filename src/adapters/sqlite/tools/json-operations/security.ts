@@ -150,9 +150,7 @@ export function createJsonSecurityScanTool(
             continue;
           }
 
-          for (const [key, value] of Object.entries(
-            parsed as Record<string, unknown>,
-          )) {
+          for (const [key, value] of Object.entries(parsed)) {
             // 1. Sensitive key detection
             if (SENSITIVE_KEYS.has(key.toLowerCase())) {
               const mapKey = `sensitive_key:${key}`;

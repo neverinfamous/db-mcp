@@ -6,14 +6,14 @@ This is the agent-optimized README for `db-mcp`. Read this before attempting to 
 It is a comprehensive SQLite Model Context Protocol (MCP) server. Key features include:
 - **Code Mode (`sqlite_execute_code`)**: Executes JS inside a V8 isolate sandbox (using `isolated-vm` or `worker_threads`). Agents should use this heavily to save tokens (70–90% savings) by doing multi-step SQL queries and aggregations natively on the server.
 - **Dual Backends**: Supports Native (`better-sqlite3`, full features including transactions, SpatiaLite, FTS5) and WASM (`sql.js`, zero native dependencies, fewer features).
-- **Tool Filtering**: Exposes 10 tool groups + shortcuts (e.g. `--tool-filter starter`).
+- **Tool Filtering**: Exposes 14 tool groups + shortcuts (e.g. `--tool-filter starter`).
 - **Structured Errors**: Never returns raw exceptions. Every tool outputs `{success: false, error: "...", code: "...", category: "...", suggestion: "..."}` via `formatHandlerError()`.
 - **Zod Invariants**: Every tool mandates an `outputSchema` which is centralized in `src/adapters/sqlite/schemas/`.
 
 ## 📁 Agent Navigation Guide
 
 - **Directory Structure & Code Map**: Check [`test-server/code-map.md`](file:///C:/Users/chris/Desktop/db-mcp/test-server/code-map.md) for a comprehensive directory layout, handler mapping, error hierarchy, and key constants. **This is your SSoT for navigating the repository.**
-- **Tool Reference**: Check [`test-server/tool-reference.md`](file:///C:/Users/chris/Desktop/db-mcp/test-server/tool-reference.md) for the inventory of all 170+ tools across 10 groups + Code Mode.
+- **Tool Reference**: Check [`test-server/tool-reference.md`](file:///C:/Users/chris/Desktop/db-mcp/test-server/tool-reference.md) for the inventory of all 170+ tools across 14 groups + Code Mode.
 
 ## 🔧 Architecture & Development Rules
 

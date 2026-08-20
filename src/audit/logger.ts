@@ -212,7 +212,7 @@ export class AuditLogger {
         tokenEstimate: row.tokenEstimate ?? undefined,
         error: row.error ?? undefined,
         args: row.argsJson
-          ? (JSON.parse(row.argsJson) as { [key: string]: unknown })
+          ? (JSON.parse(row.argsJson) as Record<string, unknown>)
           : undefined,
         backup: row.backupPath ?? undefined,
       }));
@@ -299,7 +299,7 @@ export class AuditLogger {
         tokenEstimate: row.tokenEstimate ?? undefined,
         error: row.error ?? undefined,
         args: row.argsJson
-          ? (JSON.parse(row.argsJson) as { [key: string]: unknown })
+          ? (JSON.parse(row.argsJson) as Record<string, unknown>)
           : undefined,
         backup: row.backupPath ?? undefined,
       }));

@@ -155,11 +155,10 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
         if (
           input.filterPaths !== undefined &&
           input.filterPaths !== null &&
-          typeof input.filterPaths === "object"
+          typeof input.filterPaths === "object" &&
+          !Array.isArray(input.filterPaths)
         ) {
-          for (const [path, value] of Object.entries(
-            input.filterPaths as Record<string, unknown>,
-          )) {
+          for (const [path, value] of Object.entries(input.filterPaths)) {
             validateJsonPath(path);
             const valueStr =
               typeof value === "string"
@@ -307,9 +306,7 @@ export function createAnalyzeJsonSchemaTool(
               parsed !== null &&
               !Array.isArray(parsed)
             ) {
-              for (const [key, value] of Object.entries(
-                parsed as Record<string, unknown>,
-              )) {
+              for (const [key, value] of Object.entries(parsed)) {
                 properties[key] ??= {
                   type: "unknown",
                   nullable: false,

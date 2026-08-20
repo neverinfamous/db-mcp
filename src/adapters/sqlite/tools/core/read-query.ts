@@ -245,11 +245,11 @@ export function createReadQueryTool(adapter: SqliteAdapter): ToolDefinition {
         let offset = 0;
         if (input.cursor) {
           try {
-            const cursorData = JSON.parse(
+            const cursorData: unknown = JSON.parse(
               Buffer.from(input.cursor, "base64").toString("utf8"),
-            ) as Record<string, unknown>;
-            if (typeof cursorData["offset"] === "number") {
-              offset = cursorData["offset"];
+            );
+            if (typeof cursorData === "object" && cursorData !== null && "offset" in cursorData && typeof cursorData.offset === "number") {
+                offset = cursorData.offset;
             }
           } catch {
             return {

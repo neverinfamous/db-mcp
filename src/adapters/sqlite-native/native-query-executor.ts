@@ -11,8 +11,14 @@ import type { ModuleLogger } from "../../utils/logger/index.js";
 import { normalizeSqliteParams } from "../sqlite-helpers.js";
 import { translateSqliteError } from "../sqlite/query-executor.js";
 
+function isRecord(obj: unknown): obj is Record<string, unknown> {
+  return typeof obj === "object" && obj !== null && !Array.isArray(obj);
+}
+
 /**
- * Execute a read-only query against a better-sqlite3 Database.
+ * Execute a read query against a better-sqlite3 Database.
+ *
+ * @returns QueryResult containing rows and column metadata
  */
 export function nativeExecuteRead(
   db: BetterSqliteDb,
@@ -28,7 +34,7 @@ export function nativeExecuteRead(
     const rows = normalizedParams ? stmt.all(...normalizedParams) : stmt.all();
 
     return Promise.resolve({
-      rows: rows as Record<string, unknown>[],
+      rows: Array.isArray(rows) ? rows.filter(isRecord) : [],
       columns: stmt
         .columns()
         .map((c) => ({ name: c.name, type: c.type ?? "unknown" })),
@@ -62,8 +68,8 @@ export function nativeExecuteWrite(
         ? stmt.all(...normalizedParams)
         : stmt.all();
       return Promise.resolve({
-        rows: rows as Record<string, unknown>[],
-        rowsAffected: rows.length, // .all() does not return changes, but we know it's rows.length for RETURNING
+        rows: Array.isArray(rows) ? rows.filter(isRecord) : [],
+        rowsAffected: Array.isArray(rows) ? rows.length : 0, // .all() does not return changes, but we know it's rows.length for RETURNING
         executionTimeMs: Date.now() - start,
       });
     }

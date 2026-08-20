@@ -93,13 +93,29 @@ export function registerPromptImpl(
     server.registerPrompt(
       prompt.name,
       { description: prompt.description, argsSchema, ...iconOpts },
-      async (args) => handleResult(args as Record<string, string>),
+      async (args) => {
+        const safeArgs: Record<string, string> = {};
+        if (args !== undefined && args !== null) {
+          for (const [key, value] of Object.entries(args)) {
+            safeArgs[key] = String(value);
+          }
+        }
+        return handleResult(safeArgs);
+      },
     );
   } else {
     server.registerPrompt(
       prompt.name,
       { description: prompt.description, ...iconOpts },
-      async (args) => handleResult(args as Record<string, string>),
+      async (args) => {
+        const safeArgs: Record<string, string> = {};
+        if (args !== undefined && args !== null) {
+          for (const [key, value] of Object.entries(args)) {
+            safeArgs[key] = String(value);
+          }
+        }
+        return handleResult(safeArgs);
+      },
     );
   }
 }

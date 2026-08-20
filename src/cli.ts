@@ -40,21 +40,12 @@ async function main(): Promise<void> {
 
     if (dumpConfig) {
       // Redact sensitive values before dumping
-      const safeConfig = JSON.parse(JSON.stringify(config)) as unknown;
-      if (typeof (safeConfig as { authToken?: unknown }).authToken === "string") {
-        (safeConfig as { authToken?: unknown }).authToken = "***REDACTED***";
+      const safeConfig = JSON.parse(JSON.stringify(config)) as McpServerConfig;
+      if (typeof safeConfig.authToken === "string") {
+        safeConfig.authToken = "***REDACTED***";
       }
-      if (
-        typeof safeConfig === "object" &&
-        safeConfig !== null &&
-        "oauth" in safeConfig &&
-        typeof (safeConfig as { oauth?: unknown }).oauth === "object" &&
-        (safeConfig as { oauth?: unknown }).oauth !== null
-      ) {
-        const oauth = (safeConfig as { oauth?: unknown }).oauth;
-        if (oauth && typeof oauth === "object" && "jwksUri" in oauth && typeof (oauth as { jwksUri: unknown }).jwksUri === "string") {
-          (oauth as { jwksUri: unknown }).jwksUri = "***REDACTED***";
-        }
+      if (safeConfig.oauth && typeof safeConfig.oauth.jwksUri === "string") {
+        safeConfig.oauth.jwksUri = "***REDACTED***";
       }
 
       process.stdout.write(JSON.stringify(safeConfig, null, 2) + "\n");
