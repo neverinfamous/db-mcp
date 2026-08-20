@@ -9,7 +9,7 @@ export class SandboxPool {
     private readonly sandboxOptions: Required<SandboxOptions>;
     private inUseCount = 0;
     private readonly idlePool: CodeModeSandbox[] = [];
-    private static ivmPromise: Promise<typeof ivm> | null = null;
+    private static ivmPromise: Promise<typeof ivm | null> | null = null;
     private static cachedIvmLib: typeof ivm | null = null;
 
     constructor(poolOptions?: PoolOptions, sandboxOptions?: SandboxOptions) {
@@ -31,7 +31,7 @@ export class SandboxPool {
     static async initialize(): Promise<void> {
         SandboxPool.ivmPromise ??= import("isolated-vm")
         .then((m) => m.default)
-        .catch(() => null as unknown as typeof ivm);
+        .catch(() => null);
         const lib = await SandboxPool.ivmPromise;
         if (lib !== null) {
           SandboxPool.cachedIvmLib = lib;

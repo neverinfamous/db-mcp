@@ -112,31 +112,43 @@ export class DbMcpServer {
       },
     );
 
-    const serverInstance = this.server as unknown as { createToolError?: (msg: string) => Record<string, unknown> & { content?: Record<string, unknown>[], isError?: boolean } };
-    const originalCreateToolError = serverInstance.createToolError?.bind(this.server);
-    
-    if (originalCreateToolError) {
-      serverInstance.createToolError = function(errorMessage: string) {
-        const result = originalCreateToolError(errorMessage);
-        if (result !== null && typeof result === "object" && Array.isArray(result.content) && result.content[0]?.["type"] === "text") {
-          const rawError = result.content[0]["text"];
-          if (typeof rawError === "string" && rawError.includes("Input validation error")) {
-            const cleanError = rawError.replace(
-              /^MCP error -32602: Input validation error: /,
-              "Validation error: ",
-            );
-            const structured = {
-              success: false,
-              error: cleanError,
-              code: "VALIDATION_ERROR",
-              category: ErrorCategory.VALIDATION,
-            };
-            result.content[0]["text"] = JSON.stringify(structured, null, 2);
-            result.isError = true;
+    const originalCreateToolError: unknown = Reflect.get(this.server, "createToolError");
+    if (typeof originalCreateToolError === "function") {
+      const typedOriginal = originalCreateToolError as (msg: string) => unknown;
+      const boundCreateToolError = typedOriginal.bind(this.server);
+      Reflect.set(this.server, "createToolError", function (errorMessage: string) {
+        const result: unknown = boundCreateToolError(errorMessage);
+        if (result !== null && typeof result === "object") {
+          const content: unknown = Reflect.get(result, "content");
+          if (Array.isArray(content) && content.length > 0) {
+            const firstContent: unknown = content[0];
+            if (firstContent !== null && typeof firstContent === "object") {
+              const typeVal: unknown = Reflect.get(firstContent, "type");
+              const textVal: unknown = Reflect.get(firstContent, "text");
+              if (typeVal === "text" && typeof textVal === "string") {
+                const rawError = textVal;
+                if (rawError.includes("Input validation error")) {
+                  const cleanError = rawError.replace(
+                    /^MCP error -32602: Input validation error: /,
+                    "Validation error: "
+                  );
+                  const structured = {
+                    success: false,
+                    error: cleanError,
+                    code: "VALIDATION_ERROR",
+                    category: ErrorCategory.VALIDATION,
+                  };
+                  Reflect.set(firstContent, "text", JSON.stringify(structured, null, 2));
+                  if ("isError" in result) {
+                    Reflect.set(result, "isError", true);
+                  }
+                }
+              }
+            }
           }
         }
         return result;
-      };
+      });
     }
 
     this.subscriptionManager = new SubscriptionManager(this.server);
@@ -183,16 +195,13 @@ export class DbMcpServer {
 
     // M-8: Monkey-patch tools/list at protocol layer to filter based on OAuth scopes
     // We must do this AFTER tools are registered, because the SDK lazily registers the 'tools/list' handler
-    type RequestHandler = (
-      request: unknown,
-      extra: unknown,
-    ) => Promise<{ tools: { name: string }[] }>;
-    const internalMcp = this.server as unknown as {
-      server: { _requestHandlers?: Map<string, RequestHandler> };
-    };
-    const handlers = internalMcp.server._requestHandlers;
+    const internalServer: unknown = Reflect.get(this.server, "server");
+    const handlers: unknown =
+      internalServer !== null && typeof internalServer === "object"
+        ? Reflect.get(internalServer, "_requestHandlers")
+        : undefined;
 
-    if (!handlers?.has("tools/list")) {
+    if (!(handlers instanceof Map) || !handlers.has("tools/list")) {
       throw new DbMcpError(
         "Security: SDK _requestHandlers monkey-patch failed. Scope filtering is disabled.",
         "SERVER_START_FAILED",
@@ -200,13 +209,14 @@ export class DbMcpServer {
       );
     }
 
-    const originalListToolsHandler = handlers.get("tools/list");
-    if (originalListToolsHandler) {
+    const originalListToolsHandler: unknown = handlers.get("tools/list");
+    if (typeof originalListToolsHandler === "function") {
+      const typedListHandler = originalListToolsHandler as (req: unknown, extra: unknown) => Promise<unknown>;
       handlers.set("tools/list", async (request: unknown, extra: unknown) => {
-        const result = await originalListToolsHandler(request, extra);
+        const result: unknown = await typedListHandler(request, extra);
         const authCtx = getAuthContext();
-        if (authCtx && Array.isArray(result.tools)) {
-          result.tools = result.tools.filter((t) =>
+        if (authCtx && result !== null && typeof result === "object" && "tools" in result && Array.isArray(result.tools)) {
+          result.tools = result.tools.filter((t: { name: string }) =>
             scopesGrantToolAccess(authCtx.scopes, t.name),
           );
         }

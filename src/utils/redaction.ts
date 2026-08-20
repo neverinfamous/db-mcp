@@ -20,7 +20,7 @@ export function redactObject<T>(obj: T, depth = 0, maxDepth = 15): T {
   }
 
   if (Array.isArray(obj)) {
-    return (obj as unknown[]).map((item) => redactObject(item, depth + 1, maxDepth)) as T;
+    return obj.map((item: unknown) => redactObject(item, depth + 1, maxDepth)) as T;
   }
 
   const redacted: Record<string, unknown> = {};

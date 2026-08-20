@@ -339,7 +339,9 @@ export function buildWhereClause(
       if (cond.operator.toUpperCase() === "IN" && Array.isArray(cond.value)) {
         const placeholders = cond.value.map(() => "?").join(", ");
         clauses.push(`${col} IN (${placeholders})`);
-        params.push(...(cond.value as unknown[]));
+        for (const v of cond.value) {
+          params.push(v as unknown);
+        }
       } else {
         clauses.push(`${col} ${cond.operator} ?`);
         params.push(cond.value);
