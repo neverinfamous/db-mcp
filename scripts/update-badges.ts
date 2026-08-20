@@ -16,8 +16,8 @@ function getBadgeColor(percentage: number): string {
 }
 
 function updateBadges() {
-  const summaryPath = path.join(ROOT_DIR, "coverage/coverage-summary.json");
-  const playwrightPath = path.join(ROOT_DIR, "logs/.playwright-results.json");
+  const summaryPath = path.join(ROOT_DIR, ".test-output/coverage/coverage-summary.json");
+  const playwrightPath = path.join(ROOT_DIR, ".test-output/playwright-results.json");
 
   let linesPct = 0;
   let coverageColor = "red";
@@ -50,10 +50,10 @@ function updateBadges() {
     /!\[Coverage\]\(https:\/\/img\.shields\.io\/badge\/Coverage-[0-9.]+.*?\.svg\)/g;
   const newCovBadge = `![Coverage](https://img.shields.io/badge/Coverage-${linesPct}%25-${coverageColor}.svg)`;
 
-  // ![E2E](https://img.shields.io/badge/E2E-179%20tests%20%C2%B7%20224%20tools-blue.svg)
+  // [![Tests](https://img.shields.io/badge/Tests-1192%20passed-brightgreen.svg)]
   const e2eRegex =
-    /!\[E2E\]\(https:\/\/img\.shields\.io\/badge\/E2E-[a-zA-Z0-9%.-]+.*?\.svg\)/g;
-  const newE2eBadge = `![E2E](https://img.shields.io/badge/E2E-${e2ePassing}%20passing%20%C2%B7%20${e2eSkipped}%20skipped-blue.svg)`;
+    /!\[Tests\]\(https:\/\/img\.shields\.io\/badge\/Tests-[a-zA-Z0-9%.-]+.*?\.svg\)/g;
+  const newE2eBadge = `![Tests](https://img.shields.io/badge/Tests-${e2ePassing}%20passed-brightgreen.svg)`;
 
   const filesToUpdate = ["README.md", "DOCKER_README.md"];
 
