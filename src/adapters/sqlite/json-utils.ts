@@ -310,7 +310,8 @@ export function parseJsonValue(value: unknown): JsonValue {
   // Text JSON string
   if (typeof value === "string") {
     try {
-      return JSON.parse(value) as JsonValue;
+      const parsed: unknown = JSON.parse(value);
+      return parsed as JsonValue;
     } catch {
       // Return as-is if not valid JSON
       return value;

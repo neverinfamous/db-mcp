@@ -129,10 +129,10 @@ export function resolveAliases(
   params: unknown,
   aliasMap: Record<string, string> = {},
 ): unknown {
-  if (typeof params !== "object" || params === null) return params;
+  if (typeof params !== "object" || params === null || Array.isArray(params)) return params;
 
   // Create a shallow copy to avoid mutating the original input object
-  const obj = Object.assign({}, params) as Record<string, unknown>;
+  const obj = { ...params } as Record<string, unknown>;
 
   // 1. Universal explicit alias: snake_case to camelCase
   for (const key of Object.keys(obj)) {

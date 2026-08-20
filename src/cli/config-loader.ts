@@ -9,11 +9,14 @@ import type { McpServerConfig } from "../types/index.js";
 export function loadConfigFile(configPath: string): Partial<McpServerConfig> {
   try {
     const fileContent = fs.readFileSync(configPath, "utf-8");
-    if (configPath.endsWith(".yaml") || configPath.endsWith(".yml")) {
-      return yaml.parse(fileContent) as Partial<McpServerConfig>;
-    } else {
-      return JSON.parse(fileContent) as Partial<McpServerConfig>;
+    const parsed: unknown = configPath.endsWith(".yaml") || configPath.endsWith(".yml")
+      ? yaml.parse(fileContent)
+      : JSON.parse(fileContent);
+
+    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+      return parsed;
     }
+    return {};
   } catch (error) {
     logger.error(`Failed to load config file: ${configPath}`, {
       error: error instanceof Error ? error : new Error(String(error)),

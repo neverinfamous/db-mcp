@@ -6,13 +6,13 @@ const SENSITIVE_VALUE_REGEX = new RegExp(SENSITIVE_KEY_PATTERN.source, "gi");
 export const SENSITIVE_KEY_REGEX =
   /^(password|passwd|token|secret|authorization|api_?key|credential|private_?key|access_?token|refresh_?token|database_url)$/i;
 
-export function redactObject(obj: unknown, depth = 0, maxDepth = 15): unknown {
+export function redactObject<T>(obj: T, depth = 0, maxDepth = 15): T {
   if (depth > maxDepth || obj === null || obj === undefined) {
     return obj;
   }
 
   if (typeof obj === "string") {
-    return obj.replace(SENSITIVE_VALUE_REGEX, "[REDACTED]");
+    return obj.replace(SENSITIVE_VALUE_REGEX, "[REDACTED]") as T;
   }
 
   if (typeof obj !== "object") {
@@ -20,7 +20,7 @@ export function redactObject(obj: unknown, depth = 0, maxDepth = 15): unknown {
   }
 
   if (Array.isArray(obj)) {
-    return obj.map((item) => redactObject(item, depth + 1, maxDepth));
+    return (obj as unknown[]).map((item) => redactObject(item, depth + 1, maxDepth)) as T;
   }
 
   const redacted: Record<string, unknown> = {};
@@ -31,5 +31,5 @@ export function redactObject(obj: unknown, depth = 0, maxDepth = 15): unknown {
       redacted[key] = redactObject(value, depth + 1, maxDepth);
     }
   }
-  return redacted;
+  return redacted as T;
 }

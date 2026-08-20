@@ -9,25 +9,28 @@
  * propagate to tool callers.
  */
 
-import type { AuditConfig, AuditEntry, AuditCategory } from "./types.js";
+import type { AuditConfig, AuditEntry } from "./types.js";
 import { redactObject } from "../utils/redaction.js";
 import type { SystemDb } from "../observability/system-db.js";
+import { z } from "zod";
 
-interface AuditLogRow {
-  timestamp: string;
-  requestId: string;
-  tool: string;
-  category: string;
-  scope: string;
-  user: string | null;
-  scopesJson: string | null;
-  durationMs: number;
-  success: number;
-  tokenEstimate: number | null;
-  error: string | null;
-  argsJson: string | null;
-  backupPath: string | null;
-}
+
+
+const AuditLogRowSchema = z.object({
+  timestamp: z.string(),
+  requestId: z.string(),
+  tool: z.string(),
+  category: z.enum(["read", "write", "admin", "auth", "error"]),
+  scope: z.string(),
+  user: z.string().nullable(),
+  scopesJson: z.string().nullable(),
+  durationMs: z.number(),
+  success: z.number(),
+  tokenEstimate: z.number().nullable(),
+  error: z.string().nullable(),
+  argsJson: z.string().nullable(),
+  backupPath: z.string().nullable(),
+});
 
 /** Maximum entries to buffer before forcing a flush */
 const BUFFER_HIGH_WATER = 50;
@@ -82,7 +85,7 @@ export class AuditLogger {
     if (this.closed || !this.config.enabled) return;
 
     // Defense-in-depth: explicitly redact any credentials before persisting
-    const safeEntry = redactObject(entry, 0, 5) as AuditEntry;
+    const safeEntry = redactObject(entry, 0, 5);
     this.buffer.push(safeEntry);
 
     // Eagerly flush when the buffer is full
@@ -189,7 +192,7 @@ export class AuditLogger {
 
     try {
       const db = this.systemDb.getDb();
-      const rows = db
+      const rawRows = db
         .prepare(
           `
         SELECT * FROM audit_logs
@@ -197,22 +200,24 @@ export class AuditLogger {
         LIMIT ?
       `,
         )
-        .all(limit) as AuditLogRow[];
+        .all(limit);
+
+      const rows = z.array(AuditLogRowSchema).parse(rawRows);
 
       return rows.map((row) => ({
         timestamp: row.timestamp,
         requestId: row.requestId,
         tool: row.tool,
-        category: row.category as AuditCategory,
+        category: row.category,
         scope: row.scope,
         user: row.user,
-        scopes: row.scopesJson ? (JSON.parse(row.scopesJson) as string[]) : [],
+        scopes: row.scopesJson ? z.array(z.string()).parse(JSON.parse(row.scopesJson)) : [],
         durationMs: row.durationMs,
         success: row.success === 1,
         tokenEstimate: row.tokenEstimate ?? undefined,
         error: row.error ?? undefined,
         args: row.argsJson
-          ? (JSON.parse(row.argsJson) as Record<string, unknown>)
+          ? z.record(z.string(), z.unknown()).parse(JSON.parse(row.argsJson))
           : undefined,
         backup: row.backupPath ?? undefined,
       }));
@@ -284,22 +289,23 @@ export class AuditLogger {
       params.push(filters.limit ?? 50);
       params.push(filters.offset ?? 0);
 
-      const rows = db.prepare(sql).all(...params) as AuditLogRow[];
+      const rawRows = db.prepare(sql).all(...params);
+      const rows = z.array(AuditLogRowSchema).parse(rawRows);
 
       const entries = rows.map((row) => ({
         timestamp: row.timestamp,
         requestId: row.requestId,
         tool: row.tool,
-        category: row.category as AuditCategory,
+        category: row.category,
         scope: row.scope,
         user: row.user,
-        scopes: row.scopesJson ? (JSON.parse(row.scopesJson) as string[]) : [],
+        scopes: row.scopesJson ? z.array(z.string()).parse(JSON.parse(row.scopesJson)) : [],
         durationMs: row.durationMs,
         success: row.success === 1,
         tokenEstimate: row.tokenEstimate ?? undefined,
         error: row.error ?? undefined,
         args: row.argsJson
-          ? (JSON.parse(row.argsJson) as Record<string, unknown>)
+          ? z.record(z.string(), z.unknown()).parse(JSON.parse(row.argsJson))
           : undefined,
         backup: row.backupPath ?? undefined,
       }));

@@ -26,7 +26,7 @@ async function main(): Promise<void> {
     // Load configuration from environment
     const envConfig = loadEnvConfig();
 
-    const config: McpServerConfig = {
+    const merged = {
       ...DEFAULT_CONFIG,
       ...fileConfig,
       ...envConfig,
@@ -36,11 +36,17 @@ async function main(): Promise<void> {
         ...(envConfig.databases ?? []),
         ...(cliConfig.databases ?? []),
       ],
-    } as McpServerConfig;
+    };
+    
+    if (typeof merged.name !== 'string' || typeof merged.version !== 'string' || typeof merged.transport !== 'string' || !Array.isArray(merged.databases)) {
+      throw new Error("Invalid configuration: missing required fields (name, version, transport, databases)");
+    }
+    
+    const config: McpServerConfig = merged as McpServerConfig;
 
     if (dumpConfig) {
       // Redact sensitive values before dumping
-      const safeConfig = JSON.parse(JSON.stringify(config)) as McpServerConfig;
+      const safeConfig: McpServerConfig = structuredClone(config);
       if (typeof safeConfig.authToken === "string") {
         safeConfig.authToken = "***REDACTED***";
       }

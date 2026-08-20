@@ -1,0 +1,153 @@
+/**
+ * SpatiaLite Core Tool Implementations
+ *
+ * Core SpatiaLite tool creator functions:
+ * - sqlite_spatialite_load
+ * - sqlite_spatialite_create_table
+ * - sqlite_spatialite_query
+ * - sqlite_spatialite_index
+ *
+ * Analysis, transform, and import tools are in analysis.ts.
+ */
+
+import type {
+  ToolDefinition,
+  RequestContext,
+} from "../../../../types/index.js";
+import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
+import { formatHandlerError } from "../../../../utils/errors/index.js";
+import { write } from "../../../../utils/annotations.js";
+import {
+  validateIdentifier,
+  sanitizeIdentifier,
+} from "../../../../utils/index.js";
+import {
+  CreateSpatialTableSchema,
+} from "./schemas.js";
+import {
+  ensureSpatialite,
+} from "./loader.js";
+import {
+  SpatialiteCreateTableOutputSchema,
+} from "../../../sqlite/schemas/index.js";
+
+/**
+ * Create spatial table
+ */
+export function createSpatialTableTool(
+  adapter: NativeSqliteAdapter,
+): ToolDefinition {
+  return {
+    name: "sqlite_spatialite_create_table",
+    description:
+      "Create a spatial table with geometry column using SpatiaLite.",
+    group: "geo",
+    inputSchema: CreateSpatialTableSchema,
+    outputSchema: SpatialiteCreateTableOutputSchema,
+    requiredScopes: ["write"],
+    annotations: write("SpatiaLite Create Table"),
+    handler: async (params: unknown, _context: RequestContext) => {
+      try {
+        const input = CreateSpatialTableSchema.parse(params);
+        //       let queryParams: unknown[] = [];
+        ensureSpatialite(adapter);
+
+        // Use canonical identifier validation (CWE-89 remediation)
+        try {
+          validateIdentifier(input.tableName);
+        } catch {
+          return {
+            success: false,
+            error: `Invalid table name: '${input.tableName}'`,
+            code: "VALIDATION_ERROR",
+            category: "validation" as const,
+            recoverable: false,
+          };
+        }
+
+        // Validate geometry column name (CWE-89 remediation — M-1a)
+        try {
+          validateIdentifier(input.geometryColumn);
+        } catch {
+          return {
+            success: false,
+            error: `Invalid geometry column name: '${input.geometryColumn}'`,
+            code: "VALIDATION_ERROR",
+            category: "validation" as const,
+            recoverable: false,
+          };
+        }
+
+        // Check if table already exists
+        const existsCheck = await adapter.executeReadQuery(
+          `SELECT name FROM sqlite_master WHERE type='table' AND name=?`,
+          [input.tableName],
+        );
+        const alreadyExists =
+          existsCheck.rows != null && existsCheck.rows.length > 0;
+
+        if (alreadyExists) {
+          return {
+            success: true,
+            message: `Spatial table '${input.tableName}' already exists`,
+            alreadyExists: true,
+            tableName: input.tableName,
+          };
+        }
+
+        // Build column definitions
+        const columns = ["id INTEGER PRIMARY KEY AUTOINCREMENT"];
+        for (const col of input.additionalColumns) {
+          try {
+            validateIdentifier(col.name);
+          } catch {
+            return {
+              success: false,
+              error: `Invalid column name: '${col.name}'`,
+              code: "VALIDATION_ERROR",
+              category: "validation" as const,
+              recoverable: false,
+            };
+          }
+          columns.push(`${sanitizeIdentifier(col.name)} ${col.type}`);
+        }
+
+        // Create base table
+        await adapter.executeWriteQuery(
+          `CREATE TABLE ${sanitizeIdentifier(input.tableName)} (${columns.join(", ")})`,
+        );
+
+        // Add geometry column using SpatiaLite
+        // NOTE: AddGeometryColumn is a SELECT function, must use executeReadQuery
+        const addResult = await adapter.executeReadQuery(
+          `SELECT AddGeometryColumn('${input.tableName}', '${input.geometryColumn}', ${input.srid}, '${input.geometryType}', 'XY')`,
+        );
+
+        // Verify the geometry column was created
+        const verifyResult = await adapter.executeReadQuery(
+          `SELECT name FROM pragma_table_info('${input.tableName}') WHERE name = '${input.geometryColumn}'`,
+        );
+        if (!verifyResult.rows || verifyResult.rows.length === 0) {
+          return {
+            success: false,
+            error: `Failed to create geometry column '${input.geometryColumn}'. AddGeometryColumn returned: ${JSON.stringify(addResult.rows)}`,
+            code: "SPATIALITE_CREATE_FAILED",
+            category: "internal" as const,
+            recoverable: false,
+          };
+        }
+
+        return {
+          success: true,
+          message: `Spatial table '${input.tableName}' created`,
+          tableName: input.tableName,
+          geometryColumn: input.geometryColumn,
+          geometryType: input.geometryType,
+          srid: input.srid,
+        };
+      } catch (error: unknown) {
+        return formatHandlerError(error);
+      }
+    },
+  };
+}

@@ -50,10 +50,6 @@ import {
 import { getAuthContext } from "../auth/auth-context.js";
 import { SubscriptionManager } from "./subscription-manager.js";
 
-import { applyValidationPatch } from "./patch.js";
-
-applyValidationPatch();
-
 /**
  * Main db-mcp server class
  *
@@ -115,6 +111,33 @@ export class DbMcpServer {
         instructions: INSTRUCTIONS,
       },
     );
+
+    const serverInstance = this.server as unknown as { createToolError?: (msg: string) => Record<string, unknown> & { content?: Record<string, unknown>[], isError?: boolean } };
+    const originalCreateToolError = serverInstance.createToolError?.bind(this.server);
+    
+    if (originalCreateToolError) {
+      serverInstance.createToolError = function(errorMessage: string) {
+        const result = originalCreateToolError(errorMessage);
+        if (result !== null && typeof result === "object" && Array.isArray(result.content) && result.content[0]?.["type"] === "text") {
+          const rawError = result.content[0]["text"];
+          if (typeof rawError === "string" && rawError.includes("Input validation error")) {
+            const cleanError = rawError.replace(
+              /^MCP error -32602: Input validation error: /,
+              "Validation error: ",
+            );
+            const structured = {
+              success: false,
+              error: cleanError,
+              code: "VALIDATION_ERROR",
+              category: ErrorCategory.VALIDATION,
+            };
+            result.content[0]["text"] = JSON.stringify(structured, null, 2);
+            result.isError = true;
+          }
+        }
+        return result;
+      };
+    }
 
     this.subscriptionManager = new SubscriptionManager(this.server);
     Object.assign(this.server, {

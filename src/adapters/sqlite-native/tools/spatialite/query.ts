@@ -1,0 +1,74 @@
+/**
+ * SpatiaLite Core Tool Implementations
+ *
+ * Core SpatiaLite tool creator functions:
+ * - sqlite_spatialite_load
+ * - sqlite_spatialite_create_table
+ * - sqlite_spatialite_query
+ * - sqlite_spatialite_index
+ *
+ * Analysis, transform, and import tools are in analysis.ts.
+ */
+
+import type {
+  ToolDefinition,
+  RequestContext,
+} from "../../../../types/index.js";
+import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
+import { formatHandlerError } from "../../../../utils/errors/index.js";
+import { readOnly } from "../../../../utils/annotations.js";
+import {
+  SpatialQuerySchema,
+} from "./schemas.js";
+import {
+  ensureSpatialite,
+} from "./loader.js";
+import {
+  SpatialiteQueryOutputSchema,
+} from "../../../sqlite/schemas/index.js";
+
+/**
+ * Execute spatial query
+ */
+export function createSpatialQueryTool(
+  adapter: NativeSqliteAdapter,
+): ToolDefinition {
+  return {
+    name: "sqlite_spatialite_query",
+    description:
+      "Execute spatial SQL queries using SpatiaLite functions (ST_Distance, ST_Within, etc.).",
+    group: "geo",
+    inputSchema: SpatialQuerySchema,
+    outputSchema: SpatialiteQueryOutputSchema,
+    requiredScopes: ["read"],
+    annotations: readOnly("SpatiaLite Query"),
+    handler: async (params: unknown, _context: RequestContext) => {
+      try {
+        const input = SpatialQuerySchema.parse(params);
+
+        ensureSpatialite(adapter);
+
+        const result = await adapter.executeReadQuery(input.query);
+
+        return {
+          success: true,
+          rowCount: result.rows?.length ?? 0,
+          rows: result.rows,
+        };
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : String(error);
+        if (msg.includes("does not return data")) {
+          return {
+            success: false,
+            error:
+              "This tool only supports SELECT queries. Use sqlite_write_query for INSERT/UPDATE/DELETE statements.",
+            code: "QUERY_NOT_SELECT",
+            category: "validation" as const,
+            recoverable: false,
+          };
+        }
+        return formatHandlerError(error);
+      }
+    },
+  };
+}
