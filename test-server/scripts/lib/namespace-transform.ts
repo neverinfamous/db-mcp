@@ -3,7 +3,7 @@ export const GROUP_PREFIX_MAP: Record<string, string> = {
   fulltext: "fulltext_",
   docstore: "doc_",
   transactions: "transaction_",
-  shell: "mysqlsh_",
+  shell: "sqlitesh_",
 };
 
 export const KEEP_PREFIX_GROUPS = new Set(["replication"]);

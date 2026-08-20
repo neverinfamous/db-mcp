@@ -5,7 +5,7 @@ This document provides testing instructions to validate the server's connection 
 ## Tasks
 
 ### 1. Promise.all() Connection Saturation
-- Use `mysql_execute_code` to execute 50 concurrent `SELECT SLEEP(1)` or similar lightweight queries via `Promise.all()`.
+- Use `sqlite_execute_code` to execute 50 concurrent `SELECT SLEEP(1)` or similar lightweight queries via `Promise.all()`.
 - Verify the server handles the queue gracefully (e.g., executing them in batches according to the connection pool limit, typically 10 or 20) without throwing `ECONNREFUSED` or `Too many connections` errors.
 - Ensure the total execution time reflects the connection pool limit (e.g., 50 queries with a pool of 10 should take ~5 seconds).
 
@@ -16,4 +16,4 @@ This document provides testing instructions to validate the server's connection 
 
 ### 3. Connection Leak Prevention
 - Deliberately execute a code snippet that throws an error midway through a transaction or concurrent batch.
-- **CRITICAL**: When the code throws an error, the `mysql_execute_code` tool will legitimately return an `ERROR` status (`EXECUTION_ERROR`). This is EXPECTED behavior. Acknowledge the error, ensure your agent loop doesn't get stuck, and proceed to run a subsequent query to ensure the pool hasn't been exhausted.
+- **CRITICAL**: When the code throws an error, the `sqlite_execute_code` tool will legitimately return an `ERROR` status (`EXECUTION_ERROR`). This is EXPECTED behavior. Acknowledge the error, ensure your agent loop doesn't get stuck, and proceed to run a subsequent query to ensure the pool hasn't been exhausted.

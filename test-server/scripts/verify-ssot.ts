@@ -8,8 +8,8 @@ const outPath = process.argv[2] || 'ssot-mapping.md';
 const allToolsInGroups = new Set<string>();
 for (const tools of Object.values(TOOL_GROUPS)) {
   for (const tool of tools) {
-    if (tool !== 'sqlite_execute_code') { // usually handled separately
-      allToolsInGroups.add(tool);
+    if (tool !== 'execute_code') { // usually handled separately
+      allToolsInGroups.add(`sqlite_${tool}`);
     }
   }
 }
@@ -57,7 +57,10 @@ for (const [directory, files] of Object.entries(testFileMapping)) {
   ssotContent += `\n`;
 }
 
-fs.mkdirSync(path.dirname(outPath), { recursive: true });
+const dir = path.dirname(outPath);
+if (dir !== '.') {
+  fs.mkdirSync(dir, { recursive: true });
+}
 fs.writeFileSync(outPath, ssotContent, 'utf8');
 
 console.log(`\nSSoT mapping written to ${outPath}`);

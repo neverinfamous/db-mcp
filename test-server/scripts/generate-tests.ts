@@ -79,7 +79,7 @@ function generateFiles() {
       : entry.tools;
     
     // Schema Ref
-    let schemaRef = `> See \`code-map.md\` in the \`test-server/\` directory for the complete test database schema, and \`tool-reference.md\` for the tool inventory. For strict tool input schemas, rely on the native MCP tool definitions or read \`src/adapters/mysql/schemas/\`.`;
+    let schemaRef = `> See \`code-map.md\` in the \`test-server/\` directory for the complete test database schema, and \`tool-reference.md\` for the tool inventory. For strict tool input schemas, rely on the native MCP tool definitions or read \`src/adapters/sqlite/schemas/\`.`;
     
     // Test Content & Tasks
     let testContent = "";
@@ -113,7 +113,7 @@ function generateFiles() {
     let coverageMatrixHeaders = dirConfig.coverageMatrixHeaders;
     
     if (entry.executionModeOverride === 'sessions') {
-      executionMode = "Execute the tool checklist using pure terminal HTTP endpoints (`curl` or `Invoke-RestMethod`). Do NOT use `mysql_execute_code`. Ensure the session ID works for multiple requests.";
+      executionMode = "Execute the tool checklist using pure terminal HTTP endpoints (`curl` or `Invoke-RestMethod`). Do NOT use `sqlite_execute_code`. Ensure the session ID works for multiple requests.";
       coverageMatrixHeaders = ["Tool", "HTTP Endpoint (Happy Path)", "HTTP Endpoint (Error)"];
     }
 

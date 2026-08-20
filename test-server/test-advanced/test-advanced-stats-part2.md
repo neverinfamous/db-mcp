@@ -47,7 +47,7 @@
 
 ### Reference the Test Schema & Tool Definitions
 
-> See `code-map.md` in the `test-server/` directory for the complete test database schema, and `tool-reference.md` for the tool inventory. For strict tool input schemas, rely on the native MCP tool definitions or read `src/adapters/mysql/schemas/`.
+> See `code-map.md` in the `test-server/` directory for the complete test database schema, and `tool-reference.md` for the tool inventory. For strict tool input schemas, rely on the native MCP tool definitions or read `src/adapters/sqlite/schemas/`.
 
 ## Standardize the Reporting Format
 
@@ -83,7 +83,7 @@
 
 ## Hallucination & Usability Fuzzing
 
-> **Instructions**: You must organically test the tool group using code mode (`mysql_execute_code`), intentionally fuzzing the inputs.
+> **Instructions**: You must organically test the tool group using code mode (`sqlite_execute_code`), intentionally fuzzing the inputs.
 > 1. Provide edge cases, unexpected types, and boundary values.
 > 2. Ensure that the tool gracefully handles errors and returns structured domain errors, rather than crashing or returning raw `-32602` or `FAILED_FILE_NOT_FOUND` errors.
 > 3. If you find a hallucination or unhandled edge case, you must apply a permanent fix to the codebase to harden it against this scenario.
@@ -105,7 +105,7 @@
 
 ### Perform Steps After Testing
 
-1. **Token Audit**: Use `read_resource` on `mysql://metrics` to retrieve total token usage. Include in your final report.
+1. **Token Audit**: Use `read_resource` on `sqlite://metrics` to retrieve total token usage. Include in your final report.
 2. **Triage findings**: If issues were found, create an implementation plan, making sure they are consistent with working patterns in other tools/tool groups. If the plan requires no user decisions, proceed directly to implementation.
 3. **Scope of fixes** includes corrections to any of:
    - Handler code
