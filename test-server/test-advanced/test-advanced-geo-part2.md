@@ -81,12 +81,12 @@
 - `sqlite.geo.cluster`
 
 
-## Hallucination & Usability Fuzzing
+## Advanced Stress Testing
 
-> **Instructions**: You must organically test the tool group using code mode (`sqlite_execute_code`), intentionally fuzzing the inputs.
-> 1. Provide edge cases, unexpected types, and boundary values.
-> 2. Ensure that the tool gracefully handles errors and returns structured domain errors, rather than crashing or returning raw `-32602` or `FAILED_FILE_NOT_FOUND` errors.
-> 3. If you find a hallucination or unhandled edge case, you must apply a permanent fix to the codebase to harden it against this scenario.
+> **Instructions**: You must execute ALL tests using ONLY code mode (`sqlite_execute_code`).
+> 1. Provide complex edge cases: high concurrency, vector normalization boundaries, deeply nested JSON, malformed buffers, and date edge cases.
+> 2. Ensure that the tool gracefully handles extreme inputs and complex logic, verifying that the SQLite engine behaviors map correctly through Code Mode.
+> 3. If you find an unhandled edge case or logic bug, you must apply a permanent fix to the codebase to harden it against this scenario.
 
 ## Tasks
 

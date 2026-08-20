@@ -1,0 +1,115 @@
+import { parseAllowedIoRoots } from "../utils/security-utils.js";
+import { logger } from "../utils/logger/index.js";
+import type {
+  McpServerConfig,
+  DatabaseConfig,
+  OAuthConfig,
+} from "../types/index.js";
+import {
+  DEFAULT_AUDIT_LOG_MAX_SIZE_BYTES,
+  DEFAULT_AUDIT_BACKUP_MAX_DATA_SIZE_BYTES,
+  DEFAULT_AUDIT_BACKUP_MAX_AGE_DAYS,
+  DEFAULT_AUDIT_BACKUP_MAX_COUNT,
+} from "../audit/types.js";
+
+/**
+ * Load configuration from environment variables
+ */
+export function loadEnvConfig(): Partial<McpServerConfig> {
+  const config: Partial<McpServerConfig> = {};
+  const databases: DatabaseConfig[] = [];
+
+  // Host from environment
+  const host = process.env["MCP_HOST"] ?? process.env["HOST"];
+  if (host) {
+    config.host = host;
+  }
+
+  // Simple bearer token from environment
+  const authToken = process.env["MCP_AUTH_TOKEN"];
+  if (authToken) {
+    if (authToken.length < 32) {
+      logger.warning(
+        "MCP_AUTH_TOKEN is too short (< 32 chars). Use a cryptographically random token.",
+      );
+    }
+    config.authToken = authToken;
+  }
+
+  if (process.env["NO_AUTH_ENFORCEMENT"] === "true") {
+    logger.warning(
+      "Auth enforcement explicitly disabled via NO_AUTH_ENFORCEMENT. Ensure this is not running in production.",
+    );
+    config.noAuthEnforcement = true;
+  }
+
+  // OAuth from environment
+  const oauthEnabled = process.env["OAUTH_ENABLED"] === "true";
+  if (oauthEnabled) {
+    const oauth: OAuthConfig = { enabled: true };
+    const issuer = process.env["OAUTH_ISSUER"];
+    if (issuer) {
+      oauth.authorizationServerUrl = issuer;
+      oauth.issuer = issuer;
+    }
+    const audience = process.env["OAUTH_AUDIENCE"];
+    if (audience) oauth.audience = audience;
+    const jwksUri = process.env["OAUTH_JWKS_URI"];
+    if (jwksUri) oauth.jwksUri = jwksUri;
+    const clockTolerance = process.env["OAUTH_CLOCK_TOLERANCE"];
+    if (clockTolerance) oauth.clockTolerance = parseInt(clockTolerance, 10);
+    config.oauth = oauth;
+  }
+
+  // Tool filter from environment
+  const toolFilter =
+    process.env["DB_MCP_TOOL_FILTER"] ?? process.env["TOOL_FILTER"];
+  if (toolFilter) {
+    config.toolFilter = toolFilter;
+  }
+
+  // Audit from environment
+  const auditLog = process.env["AUDIT_LOG"];
+  if (auditLog) {
+    config.audit = {
+      enabled: true,
+      logPath: auditLog,
+      redact: process.env["AUDIT_REDACT"] !== "false",
+      auditReads: process.env["AUDIT_READS"] === "true",
+      maxSizeBytes: DEFAULT_AUDIT_LOG_MAX_SIZE_BYTES,
+      ...(process.env["AUDIT_BACKUP"] === "true" && {
+        backup: {
+          enabled: true,
+          includeData: process.env["AUDIT_BACKUP_DATA"] === "true",
+          maxAgeDays: DEFAULT_AUDIT_BACKUP_MAX_AGE_DAYS,
+          maxCount: DEFAULT_AUDIT_BACKUP_MAX_COUNT,
+          maxDataSizeBytes: DEFAULT_AUDIT_BACKUP_MAX_DATA_SIZE_BYTES,
+        },
+      }),
+    };
+  }
+
+  // SQLite database from environment
+  const sqliteUri =
+    process.env["SQLITE_DATABASE"] ?? process.env["SQLITE_PATH"];
+  if (sqliteUri) {
+    databases.push({ type: "sqlite", connectionString: sqliteUri });
+  }
+
+  // Metrics from environment
+  if (process.env["METRICS_EXPORT"] === "prometheus") {
+    config.metricsExport = "prometheus";
+  }
+
+  // Allowed IO Roots from environment
+  const allowedIoRoots = process.env["ALLOWED_IO_ROOTS"];
+  if (allowedIoRoots) {
+    config.allowedIoRoots = parseAllowedIoRoots(allowedIoRoots);
+  }
+
+  if (databases.length > 0) {
+    config.databases = databases;
+  }
+
+  return config;
+}

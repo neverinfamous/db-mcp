@@ -1,4 +1,10 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import {
+  SubscribeRequestSchema,
+  UnsubscribeRequestSchema,
+} from "@modelcontextprotocol/sdk/types.js";
+import { ValidationError } from "../utils/errors/classes.js";
+import type { McpServerConfig } from "../types/index.js";
 import { logger } from "../utils/logger/index.js";
 
 /**
@@ -13,6 +19,59 @@ export class SubscriptionManager {
 
   constructor(server: McpServer) {
     this.server = server;
+  }
+
+  /**
+   * Register MCP protocol handlers for subscriptions
+   */
+  public registerHandlers(config: McpServerConfig): void {
+    // Handle subscribe request
+    this.server.server.setRequestHandler(
+      SubscribeRequestSchema,
+      (request, extra) => {
+        const uri = request.params.uri;
+        let sessionId =
+          extra.sessionId ??
+          extra.requestInfo?.headers["mcp-session-id"] ??
+          undefined;
+
+        if (sessionId === undefined && config.transport === "stdio") {
+          sessionId = "stdio";
+        }
+
+        // Allow subscriptions to schema, tables, health, and dynamic table URIs
+        if (
+          !["sqlite://schema", "sqlite://tables", "sqlite://health"].includes(
+            uri,
+          ) &&
+          !uri.startsWith("sqlite://table/")
+        ) {
+          throw new ValidationError(`Resource ${uri} is not subscribable`);
+        }
+
+        this.subscribe(uri, sessionId as string | undefined);
+        return {};
+      },
+    );
+
+    // Handle unsubscribe request
+    this.server.server.setRequestHandler(
+      UnsubscribeRequestSchema,
+      (request, extra) => {
+        const uri = request.params.uri;
+        let sessionId =
+          extra.sessionId ??
+          extra.requestInfo?.headers["mcp-session-id"] ??
+          undefined;
+
+        if (sessionId === undefined && config.transport === "stdio") {
+          sessionId = "stdio";
+        }
+
+        this.unsubscribe(uri, sessionId as string | undefined);
+        return {};
+      },
+    );
   }
 
   /**

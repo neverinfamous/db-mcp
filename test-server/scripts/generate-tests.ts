@@ -9,13 +9,6 @@ import { renderTestPrompt } from './lib/render-template.ts';
 const TEST_DIR = path.resolve('./test-server');
 
 const DIRECTORY_CONFIGS: Record<TestDirectory, DirectoryConfig> = {
-  "test-tool-groups": {
-    titleType: "Tool Group Testing",
-    executionMode: "Please conduct an exhaustive test of the tool group specified in the checklist below using live MCP server tool calls directly — not scripts/terminal.",
-    coverageMatrixHeaders: ["Tool", "Direct Call (Happy Path)", "Domain Error", "Zod Empty Param", "Alias Acceptance"],
-    commitScope: "tool-groups",
-    useCodeModeNamespace: false,
-  },
   "test-advanced": {
     titleType: "Advanced Stress Testing",
     executionMode: "Execute ALL tests below using ONLY code mode (`sqlite_execute_code`). These are second-pass stress tests — basic checklists must pass first. Do not skip tests. Return an aggregated `failures` array.",
@@ -42,7 +35,7 @@ const DIRECTORY_CONFIGS: Record<TestDirectory, DirectoryConfig> = {
     executionMode: "Test Code Mode sandbox isolation, complex logic execution, and return type fidelity.",
     coverageMatrixHeaders: ["Test Case", "Sandbox Secure", "Logic Verified"],
     commitScope: "codemode",
-    useCodeModeNamespace: true,
+    useCodeModeNamespace: false,
   },
   "test-usability-direct": {
     titleType: "Direct Usability & Hallucination Test",

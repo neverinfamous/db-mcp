@@ -22,6 +22,7 @@ import {
   isToolEnabled,
 } from "../filtering/tool-filter.js";
 import { INSTRUCTIONS } from "../constants/server-instructions.js";
+import { startServerTransport } from "./transports.js";
 
 import { logger } from "../utils/logger/index.js";
 
@@ -56,50 +57,9 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import { SubscriptionManager } from "./subscription-manager.js";
 
-/**
- * Monkey-patch McpServer to return structured JSON errors for validation failures.
- * This ensures that SDK-level Zod validation errors match the handler error format
- * expected by clients ({ success: false, error: "..." }).
- */
-const proto = McpServer.prototype as unknown as Record<
-  string,
-  (
-    this: McpServer,
-    errorMessage: string,
-  ) => {
-    content: { type: string; text: string }[];
-    isError: boolean;
-  }
->;
+import { applyValidationPatch } from "./patch.js";
 
-if (typeof proto["createToolError"] === "function") {
-  const originalCreateToolError = proto["createToolError"];
-  proto["createToolError"] = function (errorMessage: string) {
-    const result = originalCreateToolError.call(this, errorMessage);
-    if (result.content?.[0]?.type === "text") {
-      const rawError = result.content[0].text;
-      // Only intercept Zod validation failures from the SDK.
-      // We must ignore "Tool not found" and other raw SDK errors so they propagate properly
-      // (isError: true) for WASM graceful degradation and test suite setup logic.
-      if (rawError.includes("Input validation error")) {
-        // Strip out the MCP error prefix to match handler validation error formatting
-        const cleanError = rawError.replace(
-          /^MCP error -32602: Input validation error: /,
-          "Validation error: ",
-        );
-        const structured = {
-          success: false,
-          error: cleanError,
-          code: "VALIDATION_ERROR",
-          category: ErrorCategory.VALIDATION,
-        };
-        result.content[0].text = JSON.stringify(structured, null, 2);
-        result.isError = true;
-      }
-    }
-    return result;
-  };
-}
+applyValidationPatch();
 
 /**
  * Main db-mcp server class
@@ -176,59 +136,8 @@ export class DbMcpServer {
       },
     });
 
-    // Handle subscribe request
-    this.server.server.setRequestHandler(
-      SubscribeRequestSchema,
-      (request, extra) => {
-        const uri = request.params.uri;
-        let sessionId =
-          extra.sessionId ??
-          extra.requestInfo?.headers["mcp-session-id"] ??
-          undefined;
-
-        if (sessionId === undefined && this.config.transport === "stdio") {
-          sessionId = "stdio";
-        }
-
-        // Allow subscriptions to schema, tables, health, and dynamic table URIs
-        if (
-          !["sqlite://schema", "sqlite://tables", "sqlite://health"].includes(
-            uri,
-          ) &&
-          !uri.startsWith("sqlite://table/")
-        ) {
-          throw new ValidationError(`Resource ${uri} is not subscribable`);
-        }
-
-        this.subscriptionManager.subscribe(
-          uri,
-          sessionId as string | undefined,
-        );
-        return {};
-      },
-    );
-
-    // Handle unsubscribe request
-    this.server.server.setRequestHandler(
-      UnsubscribeRequestSchema,
-      (request, extra) => {
-        const uri = request.params.uri;
-        let sessionId =
-          extra.sessionId ??
-          extra.requestInfo?.headers["mcp-session-id"] ??
-          undefined;
-
-        if (sessionId === undefined && this.config.transport === "stdio") {
-          sessionId = "stdio";
-        }
-
-        this.subscriptionManager.unsubscribe(
-          uri,
-          sessionId as string | undefined,
-        );
-        return {};
-      },
-    );
+    // Register subscription handlers
+    this.subscriptionManager.registerHandlers(this.config);
 
     // Log filter summary
     logger.info(getFilterSummary(this.toolFilter), { module: "FILTER" });
@@ -404,100 +313,7 @@ export class DbMcpServer {
    * Start the server with the configured transport
    */
   async start(): Promise<void> {
-    switch (this.config.transport) {
-      case "stdio":
-        await this.startStdio();
-        break;
-      case "http":
-        await this.startHttp();
-        break;
-      default:
-        throw new DbMcpError(
-          `Unsupported transport: ${this.config.transport}`,
-          "SERVER_START_FAILED",
-          ErrorCategory.CONFIGURATION,
-        );
-    }
-  }
-
-  /**
-   * Start server with stdio transport
-   */
-  private async startStdio(): Promise<void> {
-    const transport = new StdioServerTransport();
-    await this.server.connect(transport);
-    logger.info(`db-mcp server started (stdio transport)`, {
-      module: "SERVER",
-    });
-
-    // Warn about STDIO granting universal admin scope
-    logger.warning(
-      "SECURITY WARNING: Running in STDIO mode grants blanket 'admin' access to all tools. " +
-        "This implies full trust in the local client/agent. If this server is exposed over SSH " +
-        "or used by an untrusted client, consider using HTTP transport with OAuth (--oauth-enabled) " +
-        "for granular scope enforcement.",
-      { module: "SERVER", code: "STDIO_ADMIN_RISK" },
-    );
-  }
-
-  /**
-   * Start server with HTTP transport (Streamable HTTP with SSE support)
-   */
-  private async startHttp(): Promise<void> {
-    // Dynamic import to avoid loading Express in stdio mode
-    const { HttpTransport } = await import("../transports/http/index.js");
-
-    // Build OAuth config, only including defined optional properties
-    const oauthConfig: HttpTransportConfig["oauth"] = {
-      enabled: this.config.oauth?.enabled ?? false,
-      authorizationServerUrl: this.config.oauth?.authorizationServerUrl ?? "",
-      audience: this.config.oauth?.audience ?? this.config.name,
-    };
-
-    // Only add optional properties if they are defined
-    if (this.config.oauth?.issuer !== undefined) {
-      oauthConfig.issuer = this.config.oauth.issuer;
-    }
-    if (this.config.oauth?.jwksUri !== undefined) {
-      oauthConfig.jwksUri = this.config.oauth.jwksUri;
-    }
-    if (this.config.oauth?.clockTolerance !== undefined) {
-      oauthConfig.clockTolerance = this.config.oauth.clockTolerance;
-    }
-    if (this.config.oauth?.publicPaths !== undefined) {
-      oauthConfig.publicPaths = this.config.oauth.publicPaths;
-    }
-
-    const transport = new HttpTransport({
-      port: this.config.port ?? 3000,
-      ...(this.config.host !== undefined && { host: this.config.host }),
-      ...(this.config.authToken !== undefined && {
-        authToken: this.config.authToken,
-      }),
-      ...(this.config.enableHSTS !== undefined && {
-        enableHSTS: this.config.enableHSTS,
-      }),
-      oauth: oauthConfig,
-      stateless: this.config.statelessHttp ?? false,
-      noAuthEnforcement: this.config.noAuthEnforcement ?? false,
-      ...(this.config.metricsExport !== undefined && {
-        metricsExport: this.config.metricsExport,
-      }),
-    });
-
-    // Initialize transport with the MCP server reference
-    // In stateful mode, transport manages sessions internally
-    // In stateless mode, transport creates a single shared connection
-    await transport.initialize(this.server);
-    await transport.start();
-
-    const mode = this.config.statelessHttp ? "stateless" : "stateful";
-    const host = this.config.host ?? "127.0.0.1";
-    const port = String(this.config.port ?? 3000);
-    logger.info(
-      `db-mcp server started (HTTP transport on ${host}:${port}, ${mode} mode)`,
-      { module: "TRANSPORT", mode },
-    );
+    await startServerTransport(this.config, this.server);
   }
 
   /**

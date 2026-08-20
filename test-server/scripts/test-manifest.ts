@@ -78,7 +78,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_read_query",
       "sqlite_write_query"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-core-part2.md",
@@ -88,7 +88,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_upsert",
       "sqlite_batch_insert"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-core-part3.md",
@@ -98,7 +98,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_count",
       "sqlite_exists"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-core-part4.md",
@@ -108,7 +108,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_truncate",
       "sqlite_date_add"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-core-part5.md",
@@ -118,7 +118,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_date_diff",
       "sqlite_enable_versioning"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-core-part6.md",
@@ -128,7 +128,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_disable_versioning",
       "sqlite_check_version"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-core-part7.md",
@@ -137,7 +137,7 @@ export const TEST_FILES: TestFileEntry[] = [
     "tools": [
       "sqlite_conditional_update"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-tool-groups-core-part1.md",
@@ -345,7 +345,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_json_insert",
       "sqlite_json_update"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-json-part2.md",
@@ -355,7 +355,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_json_select",
       "sqlite_json_query"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-json-part3.md",
@@ -365,7 +365,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_json_validate_path",
       "sqlite_json_merge"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-json-part4.md",
@@ -375,7 +375,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_json_analyze_schema",
       "sqlite_create_json_collection"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-json-part5.md",
@@ -385,7 +385,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_json_valid",
       "sqlite_json_extract"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-json-part6.md",
@@ -395,7 +395,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_json_set",
       "sqlite_json_remove"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-json-part7.md",
@@ -405,7 +405,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_json_type",
       "sqlite_json_array_length"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-json-part8.md",
@@ -415,7 +415,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_json_array_append",
       "sqlite_json_keys"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-json-part9.md",
@@ -425,7 +425,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_json_each",
       "sqlite_json_group_array"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-json-part10.md",
@@ -435,7 +435,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_json_group_object",
       "sqlite_json_pretty"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-json-part11.md",
@@ -445,7 +445,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_jsonb_convert",
       "sqlite_json_storage_info"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-json-part12.md",
@@ -455,7 +455,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_json_normalize_column",
       "sqlite_json_security_scan"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-json-part13.md",
@@ -464,7 +464,7 @@ export const TEST_FILES: TestFileEntry[] = [
     "tools": [
       "sqlite_json_diff"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-tool-groups-json-part1.md",
@@ -703,7 +703,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_regex_extract",
       "sqlite_regex_match"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-text-part2.md",
@@ -713,7 +713,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_text_split",
       "sqlite_text_concat"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-text-part3.md",
@@ -723,7 +723,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_text_replace",
       "sqlite_text_trim"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-text-part4.md",
@@ -733,7 +733,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_text_case",
       "sqlite_text_substring"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-text-part5.md",
@@ -743,7 +743,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_fuzzy_match",
       "sqlite_phonetic_match"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-text-part6.md",
@@ -753,7 +753,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_text_normalize",
       "sqlite_text_validate"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-text-part7.md",
@@ -763,7 +763,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_advanced_search",
       "sqlite_hybrid_search"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-text-part8.md",
@@ -773,7 +773,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_text_sentiment",
       "sqlite_fts_create"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-text-part9.md",
@@ -783,7 +783,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_fts_search",
       "sqlite_fts_rebuild"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-text-part10.md",
@@ -793,7 +793,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_fts_match_info",
       "sqlite_fts_headline"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-tool-groups-text-part1.md",
@@ -1003,7 +1003,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_stats_basic",
       "sqlite_stats_count"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-stats-part2.md",
@@ -1013,7 +1013,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_stats_group_by",
       "sqlite_stats_histogram"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-stats-part3.md",
@@ -1023,7 +1023,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_stats_percentile",
       "sqlite_stats_correlation"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-stats-part4.md",
@@ -1033,7 +1033,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_stats_top_n",
       "sqlite_stats_distinct"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-stats-part5.md",
@@ -1043,7 +1043,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_stats_summary",
       "sqlite_stats_frequency"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-stats-part6.md",
@@ -1053,7 +1053,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_stats_outliers",
       "sqlite_stats_regression"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-stats-part7.md",
@@ -1063,7 +1063,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_stats_hypothesis",
       "sqlite_window_row_number"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-stats-part8.md",
@@ -1073,7 +1073,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_window_rank",
       "sqlite_window_lag_lead"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-stats-part9.md",
@@ -1083,7 +1083,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_window_running_total",
       "sqlite_window_moving_avg"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-stats-part10.md",
@@ -1093,7 +1093,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_window_ntile",
       "sqlite_stats_sample"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-tool-groups-stats-part1.md",
@@ -1262,7 +1262,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_vector_create_table",
       "sqlite_vector_store"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-vector-part2.md",
@@ -1272,7 +1272,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_vector_batch_store",
       "sqlite_vector_search"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-vector-part3.md",
@@ -1282,7 +1282,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_vector_get",
       "sqlite_vector_delete"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-vector-part4.md",
@@ -1292,7 +1292,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_vector_count",
       "sqlite_vector_stats"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-vector-part5.md",
@@ -1302,7 +1302,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_vector_dimensions",
       "sqlite_vector_normalize"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-vector-part6.md",
@@ -1311,7 +1311,7 @@ export const TEST_FILES: TestFileEntry[] = [
     "tools": [
       "sqlite_vector_distance"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-tool-groups-vector-part1.md",
@@ -1510,7 +1510,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_backup",
       "sqlite_analyze"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-admin-part2.md",
@@ -1520,7 +1520,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_integrity_check",
       "sqlite_optimize"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-admin-part3.md",
@@ -1530,7 +1530,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_restore",
       "sqlite_verify_backup"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-admin-part4.md",
@@ -1540,7 +1540,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_index_stats",
       "sqlite_pragma_database_list"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-admin-part5.md",
@@ -1550,7 +1550,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_pragma_optimize",
       "sqlite_pragma_settings"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-admin-part6.md",
@@ -1560,7 +1560,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_pragma_table_info",
       "sqlite_dbstat"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-admin-part7.md",
@@ -1570,7 +1570,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_vacuum",
       "sqlite_list_virtual_tables"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-admin-part8.md",
@@ -1580,7 +1580,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_virtual_table_info",
       "sqlite_drop_virtual_table"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-admin-part9.md",
@@ -1590,7 +1590,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_create_csv_table",
       "sqlite_analyze_csv_schema"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-admin-part10.md",
@@ -1600,7 +1600,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_create_rtree_table",
       "sqlite_create_series_table"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-admin-part11.md",
@@ -1610,7 +1610,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_attach_database",
       "sqlite_detach_database"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-admin-part12.md",
@@ -1620,7 +1620,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_vacuum_into",
       "sqlite_dump"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-admin-part13.md",
@@ -1630,7 +1630,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_reindex",
       "sqlite_wal"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-tool-groups-admin-part1.md",
@@ -1810,7 +1810,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_transaction_begin",
       "sqlite_transaction_status"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-transactions-part2.md",
@@ -1820,7 +1820,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_transaction_commit",
       "sqlite_transaction_rollback"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-transactions-part3.md",
@@ -1830,7 +1830,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_transaction_savepoint",
       "sqlite_transaction_release"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-transactions-part4.md",
@@ -1840,7 +1840,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_transaction_rollback_to",
       "sqlite_transaction_execute"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-tool-groups-transactions-part1.md",
@@ -1949,7 +1949,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_geo_distance",
       "sqlite_geo_nearby"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-geo-part2.md",
@@ -1959,7 +1959,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_geo_bounding_box",
       "sqlite_geo_cluster"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-geo-part3.md",
@@ -1969,7 +1969,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_spatialite_load",
       "sqlite_spatialite_create_table"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-geo-part4.md",
@@ -1979,7 +1979,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_spatialite_query",
       "sqlite_spatialite_analyze"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-geo-part5.md",
@@ -1989,7 +1989,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_spatialite_index",
       "sqlite_spatialite_transform"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-geo-part6.md",
@@ -1998,7 +1998,7 @@ export const TEST_FILES: TestFileEntry[] = [
     "tools": [
       "sqlite_spatialite_import"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-tool-groups-geo-part1.md",
@@ -2117,7 +2117,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_dependency_graph",
       "sqlite_topological_sort"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-introspection-part2.md",
@@ -2127,7 +2127,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_cascade_simulator",
       "sqlite_schema_snapshot"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-introspection-part3.md",
@@ -2137,7 +2137,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_schema_diff",
       "sqlite_constraint_analysis"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-introspection-part4.md",
@@ -2147,7 +2147,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_migration_risks",
       "sqlite_storage_analysis"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-introspection-part5.md",
@@ -2157,7 +2157,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_index_audit",
       "sqlite_query_plan"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-tool-groups-introspection-part1.md",
@@ -2247,7 +2247,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_migration_init",
       "sqlite_migration_record"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-migration-part2.md",
@@ -2257,7 +2257,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_migration_apply",
       "sqlite_migration_rollback"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-migration-part3.md",
@@ -2267,7 +2267,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_migration_history",
       "sqlite_migration_status"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-tool-groups-migration-part1.md",
@@ -2337,7 +2337,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_explain_query",
       "sqlite_query_cost"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-performance-part2.md",
@@ -2347,7 +2347,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_index_hit_rate",
       "sqlite_detect_query_anomalies"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-performance-part3.md",
@@ -2357,7 +2357,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_detect_bloat_risk",
       "sqlite_detect_schema_risks"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-tool-groups-performance-part1.md",
@@ -2477,7 +2477,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_create_table",
       "sqlite_list_tables"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-schema-part2.md",
@@ -2487,7 +2487,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_describe_table",
       "sqlite_drop_table"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-schema-part3.md",
@@ -2497,7 +2497,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_get_indexes",
       "sqlite_create_index"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-schema-part4.md",
@@ -2507,7 +2507,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_drop_index",
       "sqlite_list_triggers"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-schema-part5.md",
@@ -2517,7 +2517,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_create_trigger",
       "sqlite_drop_trigger"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-schema-part6.md",
@@ -2527,7 +2527,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_list_constraints",
       "sqlite_alter_table"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-schema-part7.md",
@@ -2537,7 +2537,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_generate_series",
       "sqlite_create_view"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-schema-part8.md",
@@ -2547,7 +2547,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_list_views",
       "sqlite_drop_view"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-tool-groups-schema-part1.md",
@@ -2666,7 +2666,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_active_locks",
       "sqlite_wal_size"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-monitoring-part2.md",
@@ -2676,7 +2676,7 @@ export const TEST_FILES: TestFileEntry[] = [
       "sqlite_memory_usage",
       "sqlite_database_stats"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-advanced-monitoring-part3.md",
@@ -2685,7 +2685,7 @@ export const TEST_FILES: TestFileEntry[] = [
     "tools": [
       "sqlite_pragma_compile_options"
     ],
-    "contentPartial": "test-advanced-fuzzing.content.md"
+    "contentPartial": "test-advanced.content.md"
   },
   {
     "filename": "test-tool-groups-monitoring-part1.md",

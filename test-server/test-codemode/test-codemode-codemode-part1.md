@@ -68,7 +68,7 @@
 
 | Test Case | Sandbox Secure | Logic Verified |
 |---|---|---|
-| `sqlite.codemode.executeCode` |   |   |
+| `sqlite_execute_code` |   |   |
 
 ---
 
@@ -76,19 +76,19 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite.codemode.executeCode`
+- `sqlite_execute_code`
 
 
-## Hallucination & Usability Fuzzing
+## Code Mode Integration Testing
 
-> **Instructions**: You must organically test the tool group using code mode (`sqlite_execute_code`), intentionally fuzzing the inputs.
-> 1. Provide edge cases, unexpected types, and boundary values.
-> 2. Ensure that the tool gracefully handles errors and returns structured domain errors, rather than crashing or returning raw `-32602` or `FAILED_FILE_NOT_FOUND` errors.
-> 3. If you find a hallucination or unhandled edge case, you must apply a permanent fix to the codebase to harden it against this scenario.
+> **Instructions**: You must execute all tests using `sqlite_execute_code`.
+> 1. Verify Code Mode sandbox isolation. Ensure no unauthorized modules can be loaded and memory limits are respected.
+> 2. Test complex logic execution and JS-to-SQLite type fidelity (e.g. Buffers, Date objects, nulls).
+> 3. Ensure the return types exactly match the `sqlite` backend engine's guarantees and proper structured domain errors are returned.
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite.codemode.executeCode
+- [ ] Ensure full coverage for sqlite_execute_code
 
 
 ---
