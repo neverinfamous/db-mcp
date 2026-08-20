@@ -9,7 +9,6 @@ test.describe("HTTP Transport Protocols", () => {
     expect(body).toHaveProperty("name", "db-mcp");
     expect(body).toHaveProperty("endpoints");
     expect(body.endpoints).toHaveProperty("POST /mcp");
-    expect(body.endpoints).toHaveProperty("GET /sse");
   });
 
   test.describe("Streamable HTTP (MCP 2025-03-26)", () => {
@@ -82,84 +81,5 @@ test.describe("HTTP Transport Protocols", () => {
     });
   });
 
-  test.describe("Legacy SSE (MCP 2024-11-05)", () => {
-    test("should reject message POSTs without a sessionId parameter", async ({
-      request,
-    }) => {
-      const response = await request.post("/messages", {
-        data: {
-          jsonrpc: "2.0",
-          id: 1,
-          method: "initialize",
-          params: {
-            protocolVersion: "2024-11-05",
-            capabilities: {},
-            clientInfo: { name: "test", version: "1.0" },
-          },
-        },
-      });
 
-      expect(response.status()).toBe(400);
-      const body = await response.json();
-      expect(body.error).toHaveProperty(
-        "message",
-        "Missing sessionId parameter",
-      );
-    });
-
-    test("should reject message POSTs for an unknown sessionId", async ({
-      request,
-    }) => {
-      const response = await request.post(
-        "/messages?sessionId=invalid-session-uuid",
-        {
-          data: {
-            jsonrpc: "2.0",
-            id: 1,
-            method: "ping",
-          },
-        },
-      );
-
-      expect(response.status()).toBe(404);
-      const body = await response.json();
-      expect(body.error).toHaveProperty(
-        "message",
-        "No transport found for sessionId",
-      );
-    });
-
-    test("should complete full SDK client round-trip via Legacy SSE", async ({}, testInfo) => {
-      // Regression test: server.connect() auto-calls start() on SSEServerTransport,
-      // so a redundant start() call would throw "already started!" and break SSE entirely.
-      const { Client } =
-        await import("@modelcontextprotocol/sdk/client/index.js");
-      const { SSEClientTransport } =
-        await import("@modelcontextprotocol/sdk/client/sse.js");
-
-      const baseURL = testInfo.project.use.baseURL as string;
-      const transport = new SSEClientTransport(new URL(`${baseURL}/sse`));
-      const client = new Client(
-        { name: "playwright-sse-regression", version: "1.0.0" },
-        { capabilities: {} },
-      );
-
-      try {
-        await client.connect(transport);
-
-        const response = await client.callTool({
-          name: "sqlite_list_tables",
-          arguments: {},
-        });
-
-        expect(response.isError).toBeUndefined();
-        expect(Array.isArray(response.content)).toBe(true);
-        const text = (response.content[0] as { type: string; text: string })
-          .text;
-        expect(text.length).toBeGreaterThan(0);
-      } finally {
-        await client.close();
-      }
-    });
-  });
 });

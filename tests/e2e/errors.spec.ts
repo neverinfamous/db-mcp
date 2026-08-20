@@ -7,13 +7,13 @@
 
 import { test, expect } from "@playwright/test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
 test.describe.configure({ mode: "serial" });
 
 test.describe("Structured Error Responses", () => {
   async function createClient(baseURL: string) {
-    const transport = new SSEClientTransport(new URL(`${baseURL}/sse`));
+    const transport = new StreamableHTTPClientTransport(new URL(`${baseURL}/mcp`));
     const client = new Client(
       { name: "playwright-error-test", version: "1.0.0" },
       { capabilities: {} },

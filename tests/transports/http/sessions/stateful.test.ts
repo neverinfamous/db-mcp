@@ -40,12 +40,12 @@ describe("Stateful Sessions", () => {
       } as any,
       mcpServer: new Server({ name: "test", version: "1.0.0" }, { capabilities: {} }),
       transports: new Map(),
-      sseTransports: new Map(),
+      
       sessionLastActivity: new Map(),
       sessionCreatedAt: new Map(),
       sessionOwners: new Map(),
       sessionLocks: new Map(),
-      config: {},
+      config: { port: 3000, oauth: { enabled: false } } as any,
     };
   });
 

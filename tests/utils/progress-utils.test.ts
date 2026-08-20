@@ -15,7 +15,7 @@ import {
 import type { RequestContext } from "../../src/types/index.js";
 
 /** Type for a mock notification function */
-type MockNotificationFn = ReturnType<typeof vi.fn<[], Promise<void>>>;
+type MockNotificationFn = ReturnType<any>;
 
 /** Type for a mock server with notification method */
 interface MockServer {

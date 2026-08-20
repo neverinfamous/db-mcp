@@ -110,8 +110,8 @@ test.describe("Bearer Token Authentication", () => {
     expect(response.status).toBe(200);
   });
 
-  test("should reject GET /sse without token", async ({ baseURL }) => {
-    const response = await fetch(`${baseURL}/sse`);
+  test("should reject POST /mcp without token", async ({ baseURL }) => {
+    const response = await fetch(`${baseURL}/mcp`, { method: "POST" });
     expect(response.status).toBe(401);
   });
 });

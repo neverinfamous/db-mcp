@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { ResourceUpdatedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
 import { randomUUID } from "node:crypto";
 import { getBaseURL } from "./helpers.js";
@@ -13,9 +13,9 @@ test.describe("E2E MCP Subscriptions", () => {
 
   test.beforeAll(async ({}, testInfo) => {
     const baseURL = getBaseURL(testInfo);
-    // getBaseURL returns http://localhost:port - we need /sse
-    const sseUrl = new URL("/sse", baseURL);
-    const transport = new SSEClientTransport(sseUrl);
+    // getBaseURL returns http://localhost:port - we need /mcp
+    const sseUrl = new URL("/mcp", baseURL);
+    const transport = new StreamableHTTPClientTransport(sseUrl);
     
     client = new Client(
       { name: "playwright-subscription-test", version: "1.0.0" },

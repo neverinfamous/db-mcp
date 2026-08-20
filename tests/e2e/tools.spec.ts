@@ -1,13 +1,13 @@
 import { test, expect } from "@playwright/test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { hasIsolatedVm } from "./helpers.js";
 
 test.describe.configure({ mode: "serial" });
 
 test.describe("E2E Tool Execution (via MCP SDK Client)", () => {
   async function createClient(baseURL: string) {
-    const transport = new SSEClientTransport(new URL(`${baseURL}/sse`));
+    const transport = new StreamableHTTPClientTransport(new URL(`${baseURL}/mcp`));
     const client = new Client(
       { name: "playwright-test-client", version: "1.0.0" },
       { capabilities: {} },
@@ -44,10 +44,10 @@ test.describe("E2E Tool Execution (via MCP SDK Client)", () => {
       });
 
       expect(response.isError).toBeUndefined();
-      expect(Array.isArray(response.content)).toBe(true);
-      expect(response.content.length).toBeGreaterThan(0);
-      expect(response.content[0].type).toBe("text");
-      const textOutput = (response.content[0] as { text: string })
+      expect(Array.isArray((response.content as any))).toBe(true);
+      expect((response.content as any).length).toBeGreaterThan(0);
+      expect((response.content as any)[0].type).toBe("text");
+      const textOutput = ((response.content as any)[0] as { text: string })
         .text as string;
       // Verify structured response format
       const parsed = JSON.parse(textOutput);
@@ -72,10 +72,10 @@ test.describe("E2E Tool Execution (via MCP SDK Client)", () => {
       // db-mcp may return errors via either:
       // 1. isError: true with error content (SDK Zod validation)
       // 2. P154 structured JSON with { success: false } (handler-level errors)
-      expect(Array.isArray(response.content)).toBe(true);
-      if (response.content.length > 0) {
-        expect(response.content[0].type).toBe("text");
-        const errorText = (response.content[0] as { text: string })
+      expect(Array.isArray((response.content as any))).toBe(true);
+      if ((response.content as any).length > 0) {
+        expect((response.content as any)[0].type).toBe("text");
+        const errorText = ((response.content as any)[0] as { text: string })
           .text as string;
         expect(errorText.toLowerCase()).toContain("required");
       }
@@ -122,11 +122,11 @@ test.describe("E2E Tool Execution (via MCP SDK Client)", () => {
       });
 
       expect(response.isError).toBeUndefined();
-      expect(Array.isArray(response.content)).toBe(true);
-      expect(response.content.length).toBeGreaterThan(0);
-      expect(response.content[0].type).toBe("text");
+      expect(Array.isArray((response.content as any))).toBe(true);
+      expect((response.content as any).length).toBeGreaterThan(0);
+      expect((response.content as any)[0].type).toBe("text");
 
-      const textOutput = (response.content[0] as { text: string })
+      const textOutput = ((response.content as any)[0] as { text: string })
         .text as string;
       const parsed = JSON.parse(textOutput);
       expect(parsed).toHaveProperty("result");
@@ -148,8 +148,8 @@ test.describe("E2E Tool Execution (via MCP SDK Client)", () => {
       });
 
       expect(response.isError).toBeUndefined();
-      expect(Array.isArray(response.content)).toBe(true);
-      const parsed = JSON.parse((response.content[0] as { text: string }).text);
+      expect(Array.isArray((response.content as any))).toBe(true);
+      const parsed = JSON.parse(((response.content as any)[0] as { text: string }).text);
       expect(parsed).toHaveProperty("columns");
       expect(Array.isArray(parsed.columns)).toBe(true);
     } finally {
@@ -167,8 +167,8 @@ test.describe("E2E Tool Execution (via MCP SDK Client)", () => {
       });
 
       expect(response.isError).toBeUndefined();
-      expect(Array.isArray(response.content)).toBe(true);
-      const parsed = JSON.parse((response.content[0] as { text: string }).text);
+      expect(Array.isArray((response.content as any))).toBe(true);
+      const parsed = JSON.parse(((response.content as any)[0] as { text: string }).text);
       expect(parsed).toHaveProperty("indexes");
       expect(Array.isArray(parsed.indexes)).toBe(true);
     } finally {
@@ -190,9 +190,9 @@ test.describe("E2E Tool Execution (via MCP SDK Client)", () => {
       });
 
       expect(response.isError).toBeUndefined();
-      expect(Array.isArray(response.content)).toBe(true);
-      expect(response.content.length).toBeGreaterThan(0);
-      expect(response.content[0].type).toBe("text");
+      expect(Array.isArray((response.content as any))).toBe(true);
+      expect((response.content as any).length).toBeGreaterThan(0);
+      expect((response.content as any)[0].type).toBe("text");
     } finally {
       await client.close();
     }
@@ -213,9 +213,9 @@ test.describe("E2E Tool Execution (via MCP SDK Client)", () => {
       });
 
       expect(response.isError).toBeUndefined();
-      expect(Array.isArray(response.content)).toBe(true);
-      expect(response.content.length).toBeGreaterThan(0);
-      expect(response.content[0].type).toBe("text");
+      expect(Array.isArray((response.content as any))).toBe(true);
+      expect((response.content as any).length).toBeGreaterThan(0);
+      expect((response.content as any)[0].type).toBe("text");
     } finally {
       await client.close();
     }
@@ -231,8 +231,8 @@ test.describe("E2E Tool Execution (via MCP SDK Client)", () => {
       });
 
       expect(response.isError).toBeUndefined();
-      expect(Array.isArray(response.content)).toBe(true);
-      expect(response.content.length).toBeGreaterThan(0);
+      expect(Array.isArray((response.content as any))).toBe(true);
+      expect((response.content as any).length).toBeGreaterThan(0);
     } finally {
       await client.close();
     }
@@ -248,8 +248,8 @@ test.describe("E2E Tool Execution (via MCP SDK Client)", () => {
       });
 
       expect(response.isError).toBeUndefined();
-      expect(Array.isArray(response.content)).toBe(true);
-      expect(response.content.length).toBeGreaterThan(0);
+      expect(Array.isArray((response.content as any))).toBe(true);
+      expect((response.content as any).length).toBeGreaterThan(0);
     } finally {
       await client.close();
     }
@@ -265,8 +265,8 @@ test.describe("E2E Tool Execution (via MCP SDK Client)", () => {
       });
 
       expect(response.isError).toBeUndefined();
-      expect(Array.isArray(response.content)).toBe(true);
-      expect(response.content.length).toBeGreaterThan(0);
+      expect(Array.isArray((response.content as any))).toBe(true);
+      expect((response.content as any).length).toBeGreaterThan(0);
     } finally {
       await client.close();
     }
@@ -282,8 +282,8 @@ test.describe("E2E Tool Execution (via MCP SDK Client)", () => {
       });
 
       expect(response.isError).toBeUndefined();
-      expect(Array.isArray(response.content)).toBe(true);
-      expect(response.content.length).toBeGreaterThan(0);
+      expect(Array.isArray((response.content as any))).toBe(true);
+      expect((response.content as any).length).toBeGreaterThan(0);
     } finally {
       await client.close();
     }
@@ -299,8 +299,8 @@ test.describe("E2E Tool Execution (via MCP SDK Client)", () => {
       });
 
       expect(response.isError).toBeUndefined();
-      expect(Array.isArray(response.content)).toBe(true);
-      expect(response.content.length).toBeGreaterThan(0);
+      expect(Array.isArray((response.content as any))).toBe(true);
+      expect((response.content as any).length).toBeGreaterThan(0);
     } finally {
       await client.close();
     }
@@ -316,8 +316,8 @@ test.describe("E2E Tool Execution (via MCP SDK Client)", () => {
       });
 
       expect(response.isError).toBeUndefined();
-      expect(Array.isArray(response.content)).toBe(true);
-      expect(response.content.length).toBeGreaterThan(0);
+      expect(Array.isArray((response.content as any))).toBe(true);
+      expect((response.content as any).length).toBeGreaterThan(0);
     } finally {
       await client.close();
     }
@@ -338,8 +338,8 @@ test.describe("E2E Tool Execution (via MCP SDK Client)", () => {
       });
 
       expect(response.isError).toBeUndefined();
-      expect(Array.isArray(response.content)).toBe(true);
-      expect(response.content.length).toBeGreaterThan(0);
+      expect(Array.isArray((response.content as any))).toBe(true);
+      expect((response.content as any).length).toBeGreaterThan(0);
     } finally {
       await client.close();
     }
@@ -355,8 +355,8 @@ test.describe("E2E Tool Execution (via MCP SDK Client)", () => {
       });
 
       expect(response.isError).toBeUndefined();
-      expect(Array.isArray(response.content)).toBe(true);
-      expect(response.content.length).toBeGreaterThan(0);
+      expect(Array.isArray((response.content as any))).toBe(true);
+      expect((response.content as any).length).toBeGreaterThan(0);
     } finally {
       await client.close();
     }

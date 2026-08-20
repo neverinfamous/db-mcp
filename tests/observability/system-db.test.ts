@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { SystemDb } from "../../../src/observability/system-db.js";
-import { InternalError } from "../../../src/utils/errors/classes.js";
+import { SystemDb } from "../../../src/observability/system-db.ts";
+import { InternalError } from "../../../src/utils/errors/classes.ts";
 
 
 vi.mock("better-sqlite3", () => {

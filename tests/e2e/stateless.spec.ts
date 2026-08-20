@@ -112,13 +112,7 @@ test.describe("Stateless HTTP Mode", () => {
     expect(response.status).toBe(204);
   });
 
-  test("GET /sse should return 404 (legacy SSE not available in stateless)", async () => {
-    const response = await fetch(`${STATELESS_BASE}/sse`);
 
-    expect(response.status).toBe(404);
-    const body = (await response.json()) as { error: string };
-    expect(body).toHaveProperty("error", "Not found");
-  });
 
   test("/health should still work in stateless mode", async () => {
     const response = await fetch(`${STATELESS_BASE}/health`);

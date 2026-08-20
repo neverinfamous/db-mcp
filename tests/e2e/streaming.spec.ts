@@ -83,41 +83,5 @@ test.describe("HTTP/SSE Streaming", () => {
     });
   });
 
-  test.describe("Legacy SSE (GET /sse)", () => {
-    test("should return text/event-stream from /sse endpoint", async () => {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 3000);
 
-      try {
-        const response = await fetch(`${STREAM_BASE}/sse`, {
-          headers: { Accept: "text/event-stream" },
-          signal: controller.signal,
-        });
-
-        expect(response.status).toBe(200);
-        expect(response.headers.get("content-type")).toContain(
-          "text/event-stream",
-        );
-
-        // Read the first chunk of SSE data — should contain the endpoint event
-        const reader = response.body!.getReader();
-        const decoder = new TextDecoder();
-
-        const { value } = await reader.read();
-        const text = decoder.decode(value);
-
-        // Legacy SSE sends an 'endpoint' event with the message URL
-        expect(text).toContain("event: endpoint");
-        expect(text).toContain("/messages?sessionId=");
-
-        reader.releaseLock();
-      } catch (error) {
-        if (error instanceof Error && error.name !== "AbortError") {
-          throw error;
-        }
-      } finally {
-        clearTimeout(timeout);
-      }
-    });
-  });
 });

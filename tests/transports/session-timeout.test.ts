@@ -37,7 +37,7 @@ describe("Session Timeout Enforcement", () => {
       app: mockApp as any,
       httpServer: null,
       transports: new Map(),
-      sseTransports: new Map(),
+      
       sessionOwners: new Map(),
       sessionLastActivity: new Map(),
       sessionCreatedAt: new Map(),
@@ -139,7 +139,7 @@ describe("Session Timeout Enforcement", () => {
     const mockSseTransport = {
       close: vi.fn(),
     } as unknown as SSEServerTransport;
-    state.sseTransports.set(sessionId, mockSseTransport);
+    
 
     touchSession(state, sessionId);
 

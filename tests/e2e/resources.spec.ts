@@ -7,7 +7,7 @@
 
 import { test, expect } from "@playwright/test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
 test.describe.configure({ mode: "serial" });
 
@@ -17,7 +17,7 @@ test.describe("E2E Resource Reads (via MCP SDK Client)", () => {
 
   test.beforeAll(async ({}, testInfo) => {
     resolvedBaseURL = testInfo.project.use.baseURL as string;
-    const transport = new SSEClientTransport(new URL(`${resolvedBaseURL}/sse`));
+    const transport = new StreamableHTTPClientTransport(new URL(`${resolvedBaseURL}/mcp`));
     client = new Client(
       { name: "playwright-resource-test", version: "1.0.0" },
       { capabilities: {} },

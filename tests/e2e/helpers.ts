@@ -8,7 +8,7 @@
 
 import { expect } from "@playwright/test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { TestInfo } from "@playwright/test";
 import { type ChildProcess, spawn } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
@@ -30,11 +30,17 @@ export async function createClient(baseURL: string): Promise<Client> {
   const maxAttempts = 3;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
-      const transport = new SSEClientTransport(new URL(`${baseURL}/sse`));
+      const transport = new StreamableHTTPClientTransport(new URL(`${baseURL}/mcp`));
       const client = new Client(
         { name: "playwright-payload-test", version: "1.0.0" },
         { capabilities: {} },
       );
+      const originalClose = client.close.bind(client);
+      client.close = async () => {
+        await transport.terminateSession().catch(() => {});
+        return originalClose();
+      };
+
       console.log("Connecting...");
       await client.connect(transport);
       console.log("Connected!");

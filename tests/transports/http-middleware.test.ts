@@ -35,7 +35,7 @@ function createMockState(
     config: {
       corsOrigins: ["*"],
       trustProxy: false,
-      enableHSTS: false,
+      enableHSTS: false, port: 3000, oauth: { enabled: false } as any,
       ...configOverrides,
     } as HttpTransportState["config"],
     rateLimitMap: new Map(),
@@ -129,7 +129,7 @@ describe("setupSecurityHeaders", () => {
   });
 
   it("should not set HSTS when not enabled", () => {
-    const state = createMockState({ enableHSTS: false });
+    const state = createMockState({ enableHSTS: false, port: 3000, oauth: { enabled: false } as any });
     setupSecurityHeaders(state);
 
     const middleware = (state.app as any)._middlewares[0];

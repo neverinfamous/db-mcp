@@ -8,18 +8,18 @@
 
 import { test, expect } from "@playwright/test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
 test.describe.configure({ mode: "serial" });
 
 test.describe("WASM Adapter Graceful Degradation", () => {
   async function createClient(baseURL: string) {
-    const transport = new SSEClientTransport(new URL(`${baseURL}/sse`));
+    const transport = new StreamableHTTPClientTransport(new URL(`${baseURL}/mcp`));
     const client = new Client(
       { name: "playwright-wasm-test", version: "1.0.0" },
       { capabilities: {} },
     );
-    await client.connect(transport);
+    await client.connect(transport as any);
     return client;
   }
 

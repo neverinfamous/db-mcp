@@ -22,7 +22,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import fs from "node:fs/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
 const MCP_PORT = 3157;
 let JWKS_PORT = 0;
@@ -178,7 +178,7 @@ test.describe.serial("OAuth 2.1 Scope Enforcement E2E", () => {
   // ─── Helpers ────────────────────────────────────────────────────────────────
 
   async function createClient(token: string) {
-    const transport = new SSEClientTransport(new URL(`http://127.0.0.1:${MCP_PORT}/sse`), {
+    const transport = new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${MCP_PORT}/mcp`), {
       requestInit: {
         headers: { Authorization: `Bearer ${token}` }
       }
@@ -298,10 +298,10 @@ test.describe.serial("OAuth 2.1 Scope Enforcement E2E", () => {
   });
 
   test("expired or invalid tokens are rejected at connection time", async () => {
-    // We expect `client.connect(transport)` to fail because the /sse endpoint will return HTTP 401
+    // We expect `client.connect(transport)` to fail because the /mcp endpoint will return HTTP 401
     let connectError;
     try {
-      const transport = new SSEClientTransport(new URL(`http://127.0.0.1:${MCP_PORT}/sse`), {
+      const transport = new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${MCP_PORT}/mcp`), {
         requestInit: { headers: { Authorization: `Bearer ${expiredToken}` } }
       });
       const client = new Client({ name: "test", version: "1.0" }, { capabilities: {} });

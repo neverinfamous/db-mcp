@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-deprecated -- Intentional: SSEServerTransport provides backward compatibility for MCP 2024-11-05 clients */
 /**
  * HTTP Transport Types
  *
@@ -6,7 +5,6 @@
  */
 
 import type { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import type { SSEServerTransport } from "@modelcontextprotocol/sdk/server/sse.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { OAuthResourceServer } from "../../auth/oauth-resource-server.js";
 import type { AuthorizationServerDiscovery } from "../../auth/authorization-server-discovery.js";
@@ -162,9 +160,6 @@ export interface HttpTransportState {
 
   // Streamable HTTP session storage (stateful mode)
   transports: Map<string, StreamableHTTPServerTransport>;
-
-  // Legacy SSE session storage
-  sseTransports: Map<string, SSEServerTransport>;
 
   // Single transport for stateless mode
   statelessTransport: StreamableHTTPServerTransport | null;

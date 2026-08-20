@@ -63,7 +63,7 @@
     "node": ">=24.0.0"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "1.29.0",
+    "@modelcontextprotocol/sdk": "1.30.0",
     "acorn": "^8.18.0",
     "cors": "2.8.6",
     "express": "5.2.1",

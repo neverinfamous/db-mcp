@@ -96,19 +96,6 @@ export function setupStatefulEndpoints(
           void t.close(); // the onclose handler will clean up maps
         }
       }
-
-      // Expire idle Legacy SSE sessions
-      if (state.sseTransports.has(sid)) {
-        logger.info("Expiring idle SSE session", {
-          code: "SSE_SESSION_EXPIRE",
-          sessionId: sid,
-          idleMinutes: Math.round(idleMs / 60_000),
-        });
-        const t = state.sseTransports.get(sid);
-        if (t) {
-          void t.close(); // the onclose handler will clean up maps
-        }
-      }
     }
   }, SESSION_SWEEP_INTERVAL_MS);
   sessionSweepTimer.unref();
@@ -128,18 +115,7 @@ export function setupStatefulEndpoints(
       return;
     }
 
-    if (sessionId && state.sseTransports.has(sessionId)) {
-      res.status(400).json({
-        jsonrpc: "2.0",
-        error: {
-          code: JSONRPC_SERVER_ERROR,
-          message:
-            "Bad Request: Session exists but uses a different transport protocol",
-        },
-        id: null,
-      });
-      return;
-    }
+
 
     const isNewSessionRequest = (body: unknown): boolean => {
       if (isInitializeRequest(body)) {
@@ -190,7 +166,7 @@ export function setupStatefulEndpoints(
           httpTransport = existingTransport;
         } else if (sessionId === undefined && isNewSessionRequest(req.body)) {
           const maxSessions = state.config.maxSessions ?? 1000;
-          if (state.transports.size + state.sseTransports.size >= maxSessions) {
+          if (state.transports.size >= maxSessions) {
             res.status(429).json({
               jsonrpc: "2.0",
               error: {

@@ -35,7 +35,6 @@ import {
 import {
   setupStatelessEndpoints,
   setupStatefulEndpoints,
-  setupLegacySSEEndpoints,
 } from "./session.js";
 import {
   applyAuthMiddleware,
@@ -82,7 +81,6 @@ export class HttpTransport {
       app: null,
       httpServer: null,
       transports: new Map(),
-      sseTransports: new Map(),
       sessionOwners: new Map(),
       sessionLastActivity: new Map(),
       sessionCreatedAt: new Map(),
@@ -214,8 +212,6 @@ export class HttpTransport {
               ? "Not available in stateless mode"
               : "SSE stream for server-to-client notifications",
           "DELETE /mcp": "Session termination",
-          "GET /sse": "Legacy SSE connection (MCP 2024-11-05)",
-          "POST /messages": "Legacy SSE message endpoint",
           "GET /health": "Health check",
         },
         documentation: "https://github.com/neverinfamous/db-mcp",
@@ -266,11 +262,6 @@ export class HttpTransport {
       await setupStatelessEndpoints(this.state);
     } else {
       this.sweepTimer = setupStatefulEndpoints(this.state);
-    }
-
-    // Legacy SSE endpoints (always available in stateful mode)
-    if (!this.state.config.stateless) {
-      setupLegacySSEEndpoints(this.state);
     }
 
     // Error handler
@@ -368,24 +359,6 @@ export class HttpTransport {
     }
     this.state.transports.clear();
     this.state.sessionOwners.clear();
-
-    // Close all active SSE transports
-    for (const [sessionId, transport] of this.state.sseTransports) {
-      try {
-        logger.debug("Closing SSE transport", {
-          code: "SSE_SESSION_CLEANUP",
-          sessionId,
-        });
-        await transport.close();
-      } catch (error: unknown) {
-        logger.error("Error closing SSE transport", {
-          code: ERROR_CODES.SERVER.SHUTDOWN_FAILED.full,
-          sessionId,
-          error: error instanceof Error ? error : undefined,
-        });
-      }
-    }
-    this.state.sseTransports.clear();
 
     // Close stateless transport if in use
     if (this.state.statelessTransport) {

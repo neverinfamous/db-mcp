@@ -24,7 +24,7 @@ describe("Observability & Metrics", () => {
       metrics.recordToolCall("sqlite_test_tool", 150, true, 10);
 
       const summary = metrics.getSummary();
-      const toolMetrics = (summary.tools as any)["sqlite_test_tool"];
+      const toolMetrics = (summary['tools'] as any)["sqlite_test_tool"];
 
       expect(toolMetrics).toBeDefined();
       expect(toolMetrics.calls).toBe(3);
@@ -39,7 +39,7 @@ describe("Observability & Metrics", () => {
       }
 
       const summary = metrics.getSummary();
-      const toolMetrics = (summary.tools as any)["latency_tool"];
+      const toolMetrics = (summary['tools'] as any)["latency_tool"];
 
       expect(toolMetrics.p50).toBe(51); // Midpoint
       // Due to array indexing and rounding (idx = 99 * 0.95 = 94.05) -> val is ~95
@@ -53,8 +53,8 @@ describe("Observability & Metrics", () => {
       metrics.recordResourceRead("sqlite://health");
 
       const summary = metrics.getSummary();
-      const schemaMetrics = (summary.resources as any)["sqlite://schema"];
-      const healthMetrics = (summary.resources as any)["sqlite://health"];
+      const schemaMetrics = (summary['resources'] as any)["sqlite://schema"];
+      const healthMetrics = (summary['resources'] as any)["sqlite://health"];
 
       expect(schemaMetrics.reads).toBe(2);
       expect(healthMetrics.reads).toBe(1);
@@ -131,7 +131,7 @@ describe("Observability & Metrics", () => {
       newMetrics.setSystemDb(systemDb);
 
       const summary = newMetrics.getSummary();
-      const toolMetrics = (summary.tools as any)["historical_tool"];
+      const toolMetrics = (summary['tools'] as any)["historical_tool"];
 
       expect(toolMetrics).toBeDefined();
       expect(toolMetrics.calls).toBe(50);
