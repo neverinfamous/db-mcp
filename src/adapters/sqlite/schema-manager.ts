@@ -124,7 +124,15 @@ export class SchemaManager {
 
     // Single batched query to get all table metadata and columns, avoiding N+1
     const result = await this.executor.executeReadQuery(
-      `SELECT 
+      `WITH filtered_tables AS (
+         SELECT name, type, sql
+         FROM sqlite_master
+         WHERE type IN ('table', 'view') 
+           AND name NOT LIKE 'sqlite_%'
+           AND name NOT GLOB '*_fts'
+           AND name NOT GLOB '*_fts_*'
+       )
+       SELECT 
          m.name as tableName, 
          m.type as tableType, 
          m.sql,
@@ -133,10 +141,8 @@ export class SchemaManager {
          p."notnull", 
          p.pk, 
          p.dflt_value
-       FROM sqlite_master m
+       FROM filtered_tables m
        LEFT JOIN pragma_table_info(m.name) p
-       WHERE m.type IN ('table', 'view') 
-         AND m.name NOT LIKE 'sqlite_%'
        ORDER BY m.name, p.cid`
     );
 
@@ -267,14 +273,21 @@ export class SchemaManager {
 
     // Single query to get all index metadata and columns, avoiding N+1
     const result = await this.executor.executeReadQuery(
-      `SELECT 
+      `WITH filtered_indexes AS (
+         SELECT name, tbl_name, sql
+         FROM sqlite_master
+         WHERE type = 'index' 
+           AND sql IS NOT NULL
+           AND tbl_name NOT GLOB '*_fts'
+           AND tbl_name NOT GLOB '*_fts_*'
+       )
+       SELECT 
          m.name as indexName, 
          m.tbl_name as tableName, 
          m.sql,
          p.name as columnName
-       FROM sqlite_master m
+       FROM filtered_indexes m
        LEFT JOIN pragma_index_info(m.name) p
-       WHERE m.type = 'index' AND m.sql IS NOT NULL
        ORDER BY m.name, p.seqno`
     );
 

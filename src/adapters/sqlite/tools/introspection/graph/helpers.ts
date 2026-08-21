@@ -86,16 +86,24 @@ export async function buildForeignKeyGraph(
   // Get foreign keys in a single batched query to avoid N+1
   try {
     const batchedFkResult = await adapter.executeReadQuery(
-      `SELECT 
+    const batchedFkResult = await adapter.executeReadQuery(
+      `WITH filtered_tables AS (
+         SELECT name, type 
+         FROM sqlite_master 
+         WHERE type = 'table' 
+           AND name NOT LIKE 'sqlite_%'
+           AND name NOT GLOB '*_fts'
+           AND name NOT GLOB '*_fts_*'
+       )
+       SELECT 
          m.name as tableName, 
          fk."table" as toTable, 
          fk."from" as fromColumn, 
          fk."to" as toColumn, 
          fk.on_delete as onDelete, 
          fk.on_update as onUpdate
-       FROM sqlite_master m
-       JOIN pragma_foreign_key_list(m.name) fk
-       WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite_%'`
+       FROM filtered_tables m
+       JOIN pragma_foreign_key_list(m.name) fk`
     );
     
     const validTableSet = new Set(targetTables);
