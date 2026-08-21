@@ -25,7 +25,6 @@ export { ModuleLogger } from "./module-logger.js";
 
 import { Logger } from "./logger.js";
 import type { ModuleLogger } from "./module-logger.js";
-import type { LogLevel } from "./types.js";
 
 /**
  * Default logger instance
