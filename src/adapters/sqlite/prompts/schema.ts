@@ -63,9 +63,16 @@ export function createOptimizationPrompt(
       const tables = await adapter.listTables();
 
       // Get indexes for context
-      const indexInfo: Record<string, unknown> = {};
+      const allIndexes = await adapter.getAllIndexes();
+      const indexInfo: Record<string, unknown[]> = {};
       for (const table of tables) {
-        indexInfo[table.name] = await adapter.getIndexes(table.name);
+        indexInfo[table.name] = [];
+      }
+      for (const index of allIndexes) {
+        const tableIndexes = indexInfo[index.tableName];
+        if (tableIndexes) {
+          tableIndexes.push(index);
+        }
       }
 
       return {

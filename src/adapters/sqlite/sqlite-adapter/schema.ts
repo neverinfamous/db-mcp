@@ -19,19 +19,50 @@ export async function fallBackListTables(
   adapter: SqliteAdapter,
 ): Promise<TableInfo[]> {
   const result = await adapter.executeReadQuery(
-    `SELECT name, type FROM sqlite_master
-           WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%'
-           ORDER BY name`,
+    `SELECT 
+       m.name as tableName, 
+       m.type as tableType, 
+       m.sql as sqlDef,
+       p.name as columnName, 
+       p.type as dataType, 
+       p."notnull", 
+       p.pk, 
+       p.dflt_value
+     FROM sqlite_master m
+     LEFT JOIN pragma_table_info(m.name) p
+     WHERE m.type IN ('table', 'view') AND m.name NOT LIKE 'sqlite_%'
+     ORDER BY m.name, p.cid`
   );
 
-  const tables: TableInfo[] = [];
+  const tableMap = new Map<string, TableInfo>();
+
   for (const row of result.rows ?? []) {
-    const name = row["name"] as string;
-    const type = row["type"] as "table" | "view";
-    const tableInfo = await adapter.describeTable(name);
-    tables.push({ ...tableInfo, type });
+    const name = row["tableName"] as string;
+    const type = row["tableType"] as "table" | "view";
+    const sqlDef = (row["sqlDef"] as string) || "";
+    const columnName = row["columnName"] as string | null;
+
+    if (!tableMap.has(name)) {
+      tableMap.set(name, {
+        name,
+        type,
+        strict: /\\bSTRICT\\b/i.test(sqlDef),
+        columns: [],
+      });
+    }
+
+    if (columnName) {
+      tableMap.get(name)!.columns!.push({
+        name: columnName,
+        type: (row["dataType"] as string) || "UNKNOWN",
+        nullable: row["notnull"] === SQLITE_PRAGMA_NULLABLE,
+        primaryKey: row["pk"] === SQLITE_PRAGMA_IS_PK,
+        defaultValue: row["dflt_value"],
+      });
+    }
   }
-  return tables;
+
+  return Array.from(tableMap.values());
 }
 
 export async function fallBackDescribeTable(
@@ -96,38 +127,46 @@ export async function fallBackGetIndexes(
   adapter: SqliteAdapter,
   table?: string,
 ): Promise<IndexInfo[]> {
-  let sql = `SELECT name, tbl_name, sql FROM sqlite_master
-           WHERE type = 'index' AND sql IS NOT NULL`;
+  let sql = `SELECT 
+               m.name as indexName, 
+               m.tbl_name as tableName, 
+               m.sql as sqlDef,
+               p.name as columnName,
+               p.seqno as colSeq
+             FROM sqlite_master m
+             LEFT JOIN pragma_index_info(m.name) p
+             WHERE m.type = 'index' AND m.sql IS NOT NULL`;
   let params: unknown[] | undefined;
   if (table) {
-    sql += ` AND tbl_name = ?`;
+    sql += ` AND m.tbl_name = ?`;
     params = [table];
   }
+  
+  sql += ` ORDER BY m.name, p.seqno`;
+
   const result = await adapter.executeReadQuery(sql, params);
 
-  const indexes: IndexInfo[] = [];
-  for (const row of result.rows ?? []) {
-    const indexName = row["name"] as string;
-    const tableName = row["tbl_name"] as string;
-    const sqlDef = row["sql"] as string;
+  const indexMap = new Map<string, IndexInfo>();
 
-    let columns: string[];
-    try {
-      const indexInfo = await adapter.executeReadQuery(
-        `PRAGMA index_info("${indexName}")`,
-      );
-      columns = (indexInfo.rows ?? []).map((col) => col["name"] as string);
-    } catch {
-      columns = [];
+  for (const row of result.rows ?? []) {
+    const indexName = row["indexName"] as string;
+    const tableName = row["tableName"] as string;
+    const sqlDef = row["sqlDef"] as string;
+    const columnName = row["columnName"] as string | null;
+
+    if (!indexMap.has(indexName)) {
+      indexMap.set(indexName, {
+        name: indexName,
+        tableName,
+        columns: [],
+        unique: sqlDef?.toUpperCase().includes("UNIQUE") ?? false,
+      });
     }
 
-    indexes.push({
-      name: indexName,
-      tableName,
-      columns,
-      unique: sqlDef?.toUpperCase().includes("UNIQUE") ?? false,
-    });
+    if (columnName) {
+      indexMap.get(indexName)!.columns.push(columnName);
+    }
   }
 
-  return indexes;
+  return Array.from(indexMap.values());
 }
