@@ -204,7 +204,15 @@ async function analyzeColumns(
   const varRow = varResult.rows?.[0] ?? {};
 
   // 3. Sequentially fetch anomalies and deviations
-  const columnResults: any[] = [];
+  interface ColumnResult {
+    column: string;
+    mean: number;
+    stddev: number;
+    anomalyCount: number;
+    count: number;
+    deviations: Record<string, unknown>[];
+  }
+  const columnResults: ColumnResult[] = [];
   for (const [i, col] of columns.entries()) {
     const count = toNum(statsRow[`cnt_${i}`]);
     const mean = toNum(statsRow[`mean_${i}`]);
@@ -243,8 +251,6 @@ async function analyzeColumns(
   }
 
   for (const res of columnResults) {
-    if (!res) continue;
-    
     totalAnomalies += res.anomalyCount;
     const pct = (res.anomalyCount / res.count) * 100;
     if (pct > maxAnomalyPct) maxAnomalyPct = pct;
