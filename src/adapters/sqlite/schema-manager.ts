@@ -130,7 +130,7 @@ export class SchemaManager {
          m.sql,
          p.name as columnName, 
          p.type as dataType, 
-         p.notnull, 
+         p."notnull", 
          p.pk, 
          p.dflt_value
        FROM sqlite_master m
