@@ -133,8 +133,9 @@ test.describe("HTTP Transport Security & Limits", () => {
     expect(headers["strict-transport-security"]).toBeUndefined();
   });
 
-  test("should include HSTS header when --enable-hsts is configured", async () => {
-    const HSTS_PORT = 3006;
+  test("should include HSTS header when --enable-hsts is configured", async ({}, testInfo) => {
+    const isNative = testInfo.project.name === "native";
+    const HSTS_PORT = isNative ? 3026 : 3006;
 
     await startServer(HSTS_PORT, ["--enable-hsts"], "hsts");
 
@@ -151,8 +152,10 @@ test.describe("HTTP Transport Security & Limits", () => {
     }
   });
 
-  test("should fail to start HTTP server if ALLOWED_IO_ROOTS is omitted", async () => {
+  test("should fail to start HTTP server if ALLOWED_IO_ROOTS is omitted", async ({}, testInfo) => {
     const { spawn } = await import("node:child_process");
+    const isNative = testInfo.project.name === "native";
+    const portStr = isNative ? "3027" : "3007";
 
     // Copy process.env but explicitly omit ALLOWED_IO_ROOTS
     const env = { ...process.env };
@@ -165,7 +168,7 @@ test.describe("HTTP Transport Security & Limits", () => {
         "--transport",
         "http",
         "--port",
-        "3007",
+        portStr,
         "--sqlite",
         ":memory:",
       ],

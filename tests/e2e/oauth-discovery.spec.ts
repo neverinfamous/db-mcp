@@ -9,7 +9,7 @@
 import { test, expect } from "@playwright/test";
 import { startServer, stopServer } from "./helpers.js";
 
-const OAUTH_PORT = 3005;
+let OAUTH_PORT = 3005;
 
 test.describe("OAuth 2.1 Discovery", () => {
   test.describe("Without OAuth enabled (default)", () => {
@@ -27,7 +27,9 @@ test.describe("OAuth 2.1 Discovery", () => {
   });
 
   test.describe("With OAuth enabled", () => {
-    test.beforeAll(async () => {
+    test.beforeAll(async ({}, testInfo) => {
+      const isNative = testInfo.project.name === "native";
+      OAUTH_PORT = isNative ? 3025 : 3005;
       await startServer(
         OAUTH_PORT,
         [

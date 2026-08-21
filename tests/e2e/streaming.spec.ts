@@ -12,11 +12,14 @@
 import { test, expect } from "@playwright/test";
 import { startServer, stopServer } from "./helpers.js";
 
-const STREAM_PORT = 3004;
-const STREAM_BASE = `http://localhost:${STREAM_PORT}`;
+let STREAM_PORT = 3004;
+let STREAM_BASE = `http://localhost:${STREAM_PORT}`;
 
 test.describe("HTTP/SSE Streaming", () => {
-  test.beforeAll(async () => {
+  test.beforeAll(async ({}, testInfo) => {
+    const isNative = testInfo.project.name === "native";
+    STREAM_PORT = isNative ? 3024 : 3004;
+    STREAM_BASE = `http://localhost:${STREAM_PORT}`;
     await startServer(STREAM_PORT, [], "streaming");
   });
 

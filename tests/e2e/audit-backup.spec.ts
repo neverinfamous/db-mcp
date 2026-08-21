@@ -26,7 +26,7 @@ import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 
 test.describe.configure({ mode: "serial" });
 
-const BACKUP_PORT_BASE = 3160;
+let BACKUP_PORT_BASE = 3160;
 
 function auditDir(suffix: string): string {
   return join(tmpdir(), `sqlite-backup-e2e-${suffix}-${Date.now()}`);
@@ -50,7 +50,12 @@ async function waitForSnapshots(
   );
 }
 
-test.describe("Audit Backup Snapshots", () => {
+test.describe("Audit Log & Backup Integration", () => {
+  test.beforeAll(({}, testInfo) => {
+    const isNative = testInfo.project.name === "native";
+    BACKUP_PORT_BASE = isNative ? 3260 : 3160;
+  });
+
   test("truncate produces snapshot and list_backups returns it", async () => {
     const TEMP_TABLE = "e2e_backup_truncate";
     const port = BACKUP_PORT_BASE;

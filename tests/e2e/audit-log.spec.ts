@@ -25,7 +25,7 @@ import Database from "better-sqlite3";
 
 test.describe.configure({ mode: "serial" });
 
-const AUDIT_PORT_BASE = 3150;
+let AUDIT_PORT_BASE = 3150;
 const AUDIT_FILTER = "core,transactions,schema";
 
 function auditLogPath(suffix: string): string {
@@ -59,6 +59,11 @@ async function readAuditLogWithRetry(
 }
 
 test.describe("Audit Log", () => {
+  test.beforeAll(({}, testInfo) => {
+    const isNative = testInfo.project.name === "native";
+    AUDIT_PORT_BASE = isNative ? 3250 : 3150;
+  });
+
   test("write-scoped tool calls produce audit entries", async () => {
     const port = AUDIT_PORT_BASE;
     const logPath = auditLogPath("write");

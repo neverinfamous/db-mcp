@@ -24,7 +24,7 @@ import fs from "node:fs/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
-const MCP_PORT = 3157;
+let MCP_PORT = 3157;
 let JWKS_PORT = 0;
 const ISSUER = "https://auth.example.com/sqlite-scope-test";
 const AUDIENCE = "db-mcp-server";
@@ -34,6 +34,11 @@ test.describe.configure({ mode: "serial" });
 test.describe.serial("OAuth 2.1 Scope Enforcement E2E", () => {
   let serverProcess: ChildProcess;
   let jwksServer: Server;
+
+  test.beforeAll(async ({}, testInfo) => {
+    const isNative = testInfo.project.name === "native";
+    MCP_PORT = isNative ? 3177 : 3157;
+  });
 
   // JWTs
   let readToken: string;

@@ -9,12 +9,14 @@ import { test, expect } from "@playwright/test";
 import { type ChildProcess, spawn } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 
-const STATELESS_PORT = 3002;
-const STATELESS_BASE = `http://localhost:${STATELESS_PORT}`;
+let STATELESS_PORT = 3002;
+let STATELESS_BASE = `http://localhost:${STATELESS_PORT}`;
 
 let serverProcess: ChildProcess | null = null;
 
-async function startStatelessServer(): Promise<void> {
+async function startStatelessServer(isNative: boolean = false): Promise<void> {
+  STATELESS_PORT = isNative ? 3022 : 3002;
+  STATELESS_BASE = `http://localhost:${STATELESS_PORT}`;
   serverProcess = spawn(
     "node",
     [
@@ -61,8 +63,9 @@ function stopStatelessServer(): void {
 }
 
 test.describe("Stateless HTTP Mode", () => {
-  test.beforeAll(async () => {
-    await startStatelessServer();
+  test.beforeAll(async ({}, testInfo) => {
+    const isNative = testInfo.project.name === "native";
+    await startStatelessServer(isNative);
   });
 
   test.afterAll(() => {

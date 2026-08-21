@@ -10,7 +10,7 @@
 
 import { test, expect } from "@playwright/test";
 
-const RATE_PORT = 3004;
+const RATE_PORT = 3008;
 const RATE_BASE = `http://localhost:${RATE_PORT}`;
 
 test.describe("Rate Limiting", () => {

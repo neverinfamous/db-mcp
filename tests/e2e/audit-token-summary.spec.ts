@@ -19,7 +19,7 @@ import {
 } from "./helpers.js";
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 
-const AUDIT_PORT_BASE = 3180;
+let AUDIT_PORT_BASE = 3180;
 const AUDIT_FILTER = "core,transactions,introspection,schema";
 
 function auditLogPath(suffix: string): string {
@@ -29,6 +29,11 @@ function auditLogPath(suffix: string): string {
 test.describe.configure({ mode: "serial" });
 
 test.describe("Audit Token Summary Accuracy", () => {
+  test.beforeAll(({}, testInfo) => {
+    const isNative = testInfo.project.name === "native";
+    AUDIT_PORT_BASE = isNative ? 3280 : 3180;
+  });
+
   test("sqlite://audit summary accurately aggregates tool token estimates", async () => {
     const port = AUDIT_PORT_BASE + 1;
     const logPath = auditLogPath("accuracy");
