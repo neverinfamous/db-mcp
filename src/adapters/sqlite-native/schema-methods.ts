@@ -125,25 +125,27 @@ export async function listTables(
         }
       }
     } catch {
-      for (const vTable of vBatch) {
-        try {
-          const vResult = await adapter.executeReadQuery(`PRAGMA table_info("${vTable.replace(/"/g, '""')}")`);
-          const tableInfo = tableMap.get(vTable);
-          if (tableInfo) {
-            tableInfo.columns ??= [];
-            for (const row of vResult.rows ?? []) {
-              tableInfo.columns.push({
-                name: typeof row["name"] === "string" ? row["name"] : "",
-                type: typeof row["type"] === "string" ? row["type"] : "UNKNOWN",
-                nullable: row["notnull"] === 0,
-                primaryKey: row["pk"] === 1,
-              });
+      await Promise.all(
+        vBatch.map(async (vTable) => {
+          try {
+            const vResult = await adapter.executeReadQuery(`PRAGMA table_info("${vTable.replace(/"/g, '""')}")`);
+            const tableInfo = tableMap.get(vTable);
+            if (tableInfo) {
+              tableInfo.columns ??= [];
+              for (const row of vResult.rows ?? []) {
+                tableInfo.columns.push({
+                  name: typeof row["name"] === "string" ? row["name"] : "",
+                  type: typeof row["type"] === "string" ? row["type"] : "UNKNOWN",
+                  nullable: row["notnull"] === 0,
+                  primaryKey: row["pk"] === 1,
+                });
+              }
             }
+          } catch {
+            // Ignore errors from missing virtual table modules
           }
-        } catch {
-          // Ignore errors from missing virtual table modules
-        }
-      }
+        })
+      );
     }
   }
 
