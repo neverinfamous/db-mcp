@@ -103,11 +103,14 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const n = pairs.length;
-        const sumX = pairs.reduce((s, p) => s + p.x, 0);
-        const sumY = pairs.reduce((s, p) => s + p.y, 0);
-        const sumXY = pairs.reduce((s, p) => s + p.x * p.y, 0);
-        const sumX2 = pairs.reduce((s, p) => s + p.x * p.x, 0);
-        const sumY2 = pairs.reduce((s, p) => s + p.y * p.y, 0);
+        let sumX = 0, sumY = 0, sumXY = 0, sumX2 = 0, sumY2 = 0;
+        for (const p of pairs) {
+          sumX += p.x;
+          sumY += p.y;
+          sumXY += p.x * p.y;
+          sumX2 += p.x * p.x;
+          sumY2 += p.y * p.y;
+        }
 
         const numerator = n * sumXY - sumX * sumY;
         const denominator = Math.sqrt(

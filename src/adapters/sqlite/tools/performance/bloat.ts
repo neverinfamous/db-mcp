@@ -255,15 +255,15 @@ async function batchSafeRowCounts(
         rowCounts.set(row["tableName"] as string, toNum(row["cnt"]));
       }
     } catch {
-      for (const t of batch) {
+      await Promise.all(batch.map(async (t) => {
         rowCounts.set(t, await safeRowCount(adapter, t));
-      }
+      }));
     }
   }
   
-  for (const t of virtualTables) {
+  await Promise.all(virtualTables.map(async (t) => {
     rowCounts.set(t, await safeRowCount(adapter, t));
-  }
+  }));
   
   return rowCounts;
 }

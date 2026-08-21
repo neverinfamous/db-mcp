@@ -171,7 +171,7 @@ export async function buildForeignKeyGraph(
         }
       } catch {
         // Fallback to individual counts if the batch fails
-        for (const t of batch) {
+        await Promise.all(batch.map(async (t) => {
           try {
             const res = await adapter.executeReadQuery(
               `SELECT COUNT(*) as count FROM "${t.replace(/"/g, '""')}"`
@@ -180,12 +180,12 @@ export async function buildForeignKeyGraph(
           } catch {
             nodes.push({ table: t, rowCount: 0 });
           }
-        }
+        }));
       }
     }
     
-    // 2. Process virtual tables individually but sequentially
-    for (const t of virtualTables) {
+    // 2. Process virtual tables individually but concurrently
+    await Promise.all(virtualTables.map(async (t) => {
       try {
         const res = await adapter.executeReadQuery(
           `SELECT COUNT(*) as count FROM "${t.replace(/"/g, '""')}"`
@@ -194,7 +194,7 @@ export async function buildForeignKeyGraph(
       } catch {
         nodes.push({ table: t, rowCount: 0 });
       }
-    }
+    }));
   } else if (!options.includeRowCounts) {
     for (const tableName of targetTables) {
       nodes.push({ table: tableName, rowCount: 0 });

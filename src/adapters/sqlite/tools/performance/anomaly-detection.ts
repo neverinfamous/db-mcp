@@ -203,7 +203,32 @@ async function analyzeColumns(
   );
   const varRow = varResult.rows?.[0] ?? {};
 
-  // 3. Sequentially fetch anomalies and deviations
+  // 3. Batch Compute Anomaly Counts
+  const acSelects = columns
+    .map((col, i) => {
+      const count = toNum(statsRow[`cnt_${i}`]);
+      if (count < 2) return `0 as ac_${i}`;
+      const mean = toNum(statsRow[`mean_${i}`]);
+      const variance = toNum(varRow[`var_${i}`]);
+      const stddev = Math.sqrt(variance);
+      if (stddev === 0) return `0 as ac_${i}`;
+
+      const qc = `"${col.replace(/"/g, '""')}"`;
+      const valid = `${qc} IS NOT NULL AND typeof(${qc}) IN ('integer', 'real')`;
+      const lo = mean - threshold * stddev;
+      const hi = mean + threshold * stddev;
+      const boundFilter = `(CAST(${qc} AS REAL) < ${String(lo)} OR CAST(${qc} AS REAL) > ${String(hi)})`;
+      return `SUM(CASE WHEN ${valid} AND ${boundFilter} THEN 1 ELSE 0 END) as ac_${i}`;
+    })
+    .join(", ");
+
+  const acResult = await adapter.executeReadQuery(
+    `SELECT ${acSelects} FROM ${qt} WHERE 1=1${extraWhere}`,
+    whereParams,
+  );
+  const acRow = acResult.rows?.[0] ?? {};
+
+  // 4. Sequentially fetch deviations only for columns with anomalies
   interface ColumnResult {
     column: string;
     mean: number;
@@ -215,25 +240,21 @@ async function analyzeColumns(
   const columnResults: ColumnResult[] = [];
   for (const [i, col] of columns.entries()) {
     const count = toNum(statsRow[`cnt_${i}`]);
-    const mean = toNum(statsRow[`mean_${i}`]);
     if (count < 2) continue;
 
+    const mean = toNum(statsRow[`mean_${i}`]);
     const variance = toNum(varRow[`var_${i}`]);
     const stddev = Math.sqrt(variance);
     if (stddev === 0) continue;
+
+    const anomalyCount = toNum(acRow[`ac_${i}`]);
+    if (anomalyCount === 0) continue;
 
     const qc = `"${col.replace(/"/g, '""')}"`;
     const whereBase = `${qc} IS NOT NULL AND typeof(${qc}) IN ('integer', 'real')`;
     const lo = mean - threshold * stddev;
     const hi = mean + threshold * stddev;
     const boundFilter = `(CAST(${qc} AS REAL) < ${String(lo)} OR CAST(${qc} AS REAL) > ${String(hi)})`;
-
-    const cntResult = await adapter.executeReadQuery(
-      `SELECT COUNT(*) as ac FROM ${qt} WHERE ${whereBase} AND ${boundFilter}${extraWhere}`,
-      whereParams,
-    );
-    const anomalyCount = toNum(cntResult.rows?.[0]?.["ac"]);
-    if (anomalyCount === 0) continue;
 
     const deviations = await adapter.executeReadQuery(
       `SELECT rowid, ${qc} as value, ABS((CAST(${qc} AS REAL) - ${String(mean)}) / ${String(stddev)}) as z_score FROM ${qt} WHERE ${whereBase} AND ${boundFilter}${extraWhere} ORDER BY z_score DESC LIMIT ${String(limit)}`,

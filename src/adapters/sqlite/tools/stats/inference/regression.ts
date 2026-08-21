@@ -99,7 +99,11 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
           (r: number[]) => r[0] ?? 0,
         );
 
-        const meanY = pairs.reduce((s, p) => s + p.y, 0) / pairs.length;
+        let sumY = 0;
+        for (const p of pairs) {
+          sumY += p.y;
+        }
+        const meanY = sumY / pairs.length;
         let ssRes = 0;
         let ssTot = 0;
 

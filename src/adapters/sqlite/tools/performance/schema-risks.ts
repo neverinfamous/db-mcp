@@ -142,7 +142,7 @@ export function createDetectSchemaRisksTool(
               rowCounts.set(row["tableName"] as string, toNum(row["cnt"]));
             }
           } catch {
-            for (const t of batch) {
+            await Promise.all(batch.map(async (t) => {
               try {
                 const res = await adapter.executeReadQuery(
                   `SELECT COUNT(*) as cnt FROM "${t.replace(/"/g, '""')}"`,
@@ -151,11 +151,11 @@ export function createDetectSchemaRisksTool(
               } catch {
                 rowCounts.set(t, 0);
               }
-            }
+            }));
           }
         }
         
-        for (const t of virtualTables) {
+        await Promise.all(virtualTables.map(async (t) => {
           try {
             const res = await adapter.executeReadQuery(
               `SELECT COUNT(*) as cnt FROM "${t.replace(/"/g, '""')}"`,
@@ -164,7 +164,7 @@ export function createDetectSchemaRisksTool(
           } catch {
             rowCounts.set(t, 0);
           }
-        }
+        }));
 
         let tables: TableRisk[] = [];
 
