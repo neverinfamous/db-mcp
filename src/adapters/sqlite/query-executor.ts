@@ -100,10 +100,7 @@ export function rowsFromSqlJsResult(result: {
     const rowValues = result.values[i];
     if (rowValues) {
       for (let j = 0; j < numColumns; j++) {
-        const colName = cols[j];
-        if (colName !== undefined) {
-          rowObj[colName] = rowValues[j];
-        }
+        rowObj[cols[j] as string] = rowValues[j];
       }
     }
     rows[i] = rowObj;

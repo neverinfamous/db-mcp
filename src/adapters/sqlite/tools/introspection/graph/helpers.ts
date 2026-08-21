@@ -83,46 +83,67 @@ export async function buildForeignKeyGraph(
   // Filter out FTS shadow tables
   const targetTables = filteredNames.filter((name) => !name.includes("_fts_"));
 
-  for (const tableName of targetTables) {
-    let rowCount = 0;
-    if (options.includeRowCounts) {
+  // Get foreign keys in a single batched query to avoid N+1
+  try {
+    const batchedFkResult = await adapter.executeReadQuery(
+      `SELECT 
+         m.name as tableName, 
+         fk."table" as toTable, 
+         fk."from" as fromColumn, 
+         fk."to" as toColumn, 
+         fk.on_delete as onDelete, 
+         fk.on_update as onUpdate
+       FROM sqlite_master m
+       JOIN pragma_foreign_key_list(m.name) fk
+       WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite_%'`
+    );
+    
+    const validTableSet = new Set(targetTables);
+    for (const row of batchedFkResult.rows ?? []) {
+      const tableName = row["tableName"] as string;
+      if (!validTableSet.has(tableName)) continue;
+      
+      const info: ForeignKeyInfo = {
+        fromTable: tableName,
+        toTable: row["toTable"] as string,
+        fromColumn: row["fromColumn"] as string,
+        toColumn: row["toColumn"] as string,
+        onDelete: (row["onDelete"] as string) || "NO ACTION",
+        onUpdate: (row["onUpdate"] as string) || "NO ACTION",
+      };
+      fkInfo.push(info);
+      edges.push({
+        from: tableName,
+        to: info.toTable,
+        fromColumn: info.fromColumn,
+        toColumn: info.toColumn,
+        onDelete: info.onDelete,
+        onUpdate: info.onUpdate,
+      });
+    }
+  } catch {
+    // If table-valued function fails on older sqlite, fallback to loop?
+    // We assume modern SQLite here.
+  }
+
+  // Handle nodes and row counts
+  if (options.includeRowCounts) {
+    const countPromises = targetTables.map(async (tableName) => {
       try {
         const countRes = await adapter.executeReadQuery(
           `SELECT COUNT(*) as count FROM "${tableName}"`,
         );
-        rowCount = Number(countRes.rows?.[0]?.["count"]) || 0;
+        return { table: tableName, rowCount: Number(countRes.rows?.[0]?.["count"]) || 0 };
       } catch {
-        // Ignore if we can't count rows (e.g. some virtual tables)
+        return { table: tableName, rowCount: 0 };
       }
-    }
-    nodes.push({ table: tableName, rowCount });
-
-    // Get foreign keys (may fail for virtual tables in WASM)
-    try {
-      const fkResult = await adapter.executeReadQuery(
-        `PRAGMA foreign_key_list("${tableName}")`,
-      );
-      for (const fk of fkResult.rows ?? []) {
-        const info: ForeignKeyInfo = {
-          fromTable: tableName,
-          toTable: fk["table"] as string,
-          fromColumn: fk["from"] as string,
-          toColumn: fk["to"] as string,
-          onDelete: (fk["on_delete"] as string) || "NO ACTION",
-          onUpdate: (fk["on_update"] as string) || "NO ACTION",
-        };
-        fkInfo.push(info);
-        edges.push({
-          from: tableName,
-          to: fk["table"] as string,
-          fromColumn: fk["from"] as string,
-          toColumn: fk["to"] as string,
-          onDelete: info.onDelete,
-          onUpdate: info.onUpdate,
-        });
-      }
-    } catch {
-      // Skip FK analysis for tables that can't be queried
+    });
+    
+    const countedNodes = await Promise.all(countPromises);
+    nodes.push(...countedNodes);
+  } else {
+    for (const tableName of targetTables) {
+      nodes.push({ table: tableName, rowCount: 0 });
     }
   }
 

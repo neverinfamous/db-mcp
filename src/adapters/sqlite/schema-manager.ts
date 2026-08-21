@@ -118,39 +118,69 @@ export class SchemaManager {
     return schema;
   }
 
-  /**
-   * List all tables (cached)
-   */
   async listTables(): Promise<TableInfo[]> {
     const cached = this.getCached("tables") as TableInfo[] | undefined;
     if (cached) return cached;
 
+    // Single batched query to get all table metadata and columns, avoiding N+1
     const result = await this.executor.executeReadQuery(
-      `SELECT name, type FROM sqlite_master 
-       WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%'
-       ORDER BY name`,
+      `SELECT 
+         m.name as tableName, 
+         m.type as tableType, 
+         m.sql,
+         p.name as columnName, 
+         p.type as dataType, 
+         p.notnull, 
+         p.pk, 
+         p.dflt_value
+       FROM sqlite_master m
+       LEFT JOIN pragma_table_info(m.name) p
+       WHERE m.type IN ('table', 'view') 
+         AND m.name NOT LIKE 'sqlite_%'
+       ORDER BY m.name, p.cid`
     );
 
-    const tables: TableInfo[] = [];
-    for (const row of result.rows ?? []) {
-      const name = row["name"] as string;
-      const type = row["type"] as "table" | "view";
+    const tableMap = new Map<string, TableInfo>();
 
-      // Skip FTS5 virtual tables and shadow tables (they're internal implementation details)
-      // - Virtual tables: end with "_fts" (e.g., "articles_fts")
-      // - Shadow tables: contain "_fts_" (e.g., "articles_fts_config", "articles_fts_data")
+    for (const row of result.rows ?? []) {
+      const name = row["tableName"] as string;
+      const type = row["tableType"] as "table" | "view";
+
       if (name.endsWith("_fts") || name.includes("_fts_")) {
         continue;
       }
 
-      try {
-        const tableInfo = await this.describeTable(name);
-        tables.push({ ...tableInfo, type });
-      } catch {
-        // FTS5 virtual tables fail PRAGMA table_info in WASM mode (no FTS5 module)
-        // Skip these tables rather than failing the entire operation
-        continue;
+      if (!tableMap.has(name)) {
+        const sql = (row["sql"] as string) ?? "";
+        const strict = /\bSTRICT\b/i.test(sql);
+        
+        tableMap.set(name, {
+          name,
+          type,
+          strict,
+          columns: [],
+        });
       }
+
+      const columnName = row["columnName"] as string | null;
+      if (columnName) {
+        const tableInfo = tableMap.get(name)!;
+        if (!tableInfo.columns) tableInfo.columns = [];
+        tableInfo.columns.push({
+          name: columnName,
+          type: (row["dataType"] as string | null) ?? "UNKNOWN",
+          nullable: row["notnull"] === 0,
+          primaryKey: row["pk"] === 1,
+          defaultValue: row["dflt_value"],
+        });
+      }
+    }
+
+    const tables = Array.from(tableMap.values());
+    
+    // Warm up individual table caches
+    for (const table of tables) {
+      this.setCache(`table_${table.name}`, table);
     }
 
     this.setCache("tables", tables);
@@ -229,50 +259,47 @@ export class SchemaManager {
     return tableInfo;
   }
 
-  /**
-   * Get all indexes in a single query (cached)
-   * Performance: Fetches all index metadata from sqlite_master in one query,
-   * then resolves column info per-index via PRAGMA index_info. True batching
-   * isn't possible since SQLite PRAGMAs don't support multi-index queries,
-   * but the cache ensures this N+1 pattern only runs once per TTL window.
-   */
   async getAllIndexes(): Promise<IndexInfo[]> {
     const cached = this.getCached("all_indexes") as IndexInfo[] | undefined;
     if (cached) return cached;
 
-    // Single query to get all index metadata
+    // Single query to get all index metadata and columns, avoiding N+1
     const result = await this.executor.executeReadQuery(
-      `SELECT name, tbl_name, sql FROM sqlite_master 
-       WHERE type = 'index' AND sql IS NOT NULL`,
+      `SELECT 
+         m.name as indexName, 
+         m.tbl_name as tableName, 
+         m.sql,
+         p.name as columnName
+       FROM sqlite_master m
+       LEFT JOIN pragma_index_info(m.name) p
+       WHERE m.type = 'index' AND m.sql IS NOT NULL
+       ORDER BY m.name, p.seqno`
     );
 
     const rows = result.rows ?? [];
-    const indexes: IndexInfo[] = [];
+    const indexMap = new Map<string, IndexInfo>();
 
-    // Resolve column info for each index
     for (const row of rows) {
-      const indexName = row["name"] as string;
-      const tableName = row["tbl_name"] as string;
-      const sql = row["sql"] as string;
+      const indexName = row["indexName"] as string;
+      const tableName = row["tableName"] as string;
+      const sql = (row["sql"] as string | null) ?? "";
+      const columnName = row["columnName"] as string | null;
 
-      let columns: string[];
-      try {
-        const indexInfo = await this.executor.executeReadQuery(
-          `PRAGMA index_info("${indexName}")`,
-        );
-        columns = (indexInfo.rows ?? []).map((col) => col["name"] as string);
-      } catch {
-        columns = [];
+      if (!indexMap.has(indexName)) {
+        indexMap.set(indexName, {
+          name: indexName,
+          tableName,
+          columns: [],
+          unique: sql.toUpperCase().includes("UNIQUE"),
+        });
       }
 
-      indexes.push({
-        name: indexName,
-        tableName,
-        columns,
-        unique: sql?.toUpperCase().includes("UNIQUE") ?? false,
-      });
+      if (columnName) {
+        indexMap.get(indexName)!.columns.push(columnName);
+      }
     }
 
+    const indexes = Array.from(indexMap.values());
     this.setCache("all_indexes", indexes);
     return indexes;
   }
