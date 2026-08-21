@@ -86,7 +86,6 @@ export async function buildForeignKeyGraph(
   // Get foreign keys in a single batched query to avoid N+1
   try {
     const batchedFkResult = await adapter.executeReadQuery(
-    const batchedFkResult = await adapter.executeReadQuery(
       `WITH filtered_tables AS (
          SELECT name, type 
          FROM sqlite_master 

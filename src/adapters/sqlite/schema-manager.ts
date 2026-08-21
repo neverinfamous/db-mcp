@@ -122,67 +122,91 @@ export class SchemaManager {
     const cached = this.getCached("tables") as TableInfo[] | undefined;
     if (cached) return cached;
 
-    // Single batched query to get all table metadata and columns, avoiding N+1
-    const result = await this.executor.executeReadQuery(
-      `WITH filtered_tables AS (
-         SELECT name, type, sql
-         FROM sqlite_master
-         WHERE type IN ('table', 'view') 
-           AND name NOT LIKE 'sqlite_%'
-           AND name NOT GLOB '*_fts'
-           AND name NOT GLOB '*_fts_*'
-       )
-       SELECT 
-         m.name as tableName, 
-         m.type as tableType, 
-         m.sql,
-         p.name as columnName, 
-         p.type as dataType, 
-         p."notnull", 
-         p.pk, 
-         p.dflt_value
-       FROM filtered_tables m
-       LEFT JOIN pragma_table_info(m.name) p
-       ORDER BY m.name, p.cid`
+    const rawTablesResult = await this.executor.executeReadQuery(
+      `SELECT name, type, sql FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' ORDER BY name`
     );
 
     const tableMap = new Map<string, TableInfo>();
+    const safeTables: string[] = [];
+    const virtualTables: string[] = [];
 
-    for (const row of result.rows ?? []) {
-      const name = row["tableName"] as string;
-      const type = row["tableType"] as "table" | "view";
+    for (const row of rawTablesResult.rows ?? []) {
+      const name = row["name"] as string;
+      const type = row["type"] as "table" | "view";
+      const sql = (row["sql"] as string) ?? "";
+      
+      if (name.endsWith("_fts") || name.includes("_fts_")) continue;
+      
+      const isVirtual = sql.toUpperCase().includes("VIRTUAL TABLE");
+      
+      const strict = /\\bSTRICT\\b/i.test(sql);
+      tableMap.set(name, { name, type, strict, columns: [] });
 
-      if (name.endsWith("_fts") || name.includes("_fts_")) {
-        continue;
+      if (isVirtual) {
+        virtualTables.push(name);
+      } else {
+        safeTables.push(name);
       }
+    }
 
-      if (!tableMap.has(name)) {
-        const sql = (row["sql"] as string) ?? "";
-        const strict = /\bSTRICT\b/i.test(sql);
-        
-        tableMap.set(name, {
-          name,
-          type,
-          strict,
-          columns: [],
-        });
-      }
+    if (safeTables.length > 0) {
+      // Create a bindable string of ?, ?, ?
+      const placeholders = safeTables.map(() => "?").join(",");
+      const batchedResult = await this.executor.executeReadQuery(
+        `SELECT 
+           m.name as tableName, 
+           p.name as columnName, 
+           p.type as dataType, 
+           p."notnull", 
+           p.pk, 
+           p.dflt_value
+         FROM sqlite_master m
+         LEFT JOIN pragma_table_info(m.name) p
+         WHERE m.name IN (${placeholders})
+         ORDER BY m.name, p.cid`,
+         safeTables
+      );
 
-      const columnName = row["columnName"] as string | null;
-      if (columnName) {
-        const tableInfo = tableMap.get(name);
-        if (tableInfo) {
-          tableInfo.columns ??= [];
-          tableInfo.columns.push({
-            name: columnName,
-            type: (row["dataType"] as string | null) ?? "UNKNOWN",
-            nullable: row["notnull"] === 0,
-            primaryKey: row["pk"] === 1,
-            defaultValue: row["dflt_value"],
-          });
+      for (const row of batchedResult.rows ?? []) {
+        const tableName = row["tableName"] as string;
+        const columnName = row["columnName"] as string | null;
+        if (columnName) {
+          const tableInfo = tableMap.get(tableName);
+          if (tableInfo) {
+            tableInfo.columns.push({
+              name: columnName,
+              type: (row["dataType"] as string | null) ?? "UNKNOWN",
+              nullable: row["notnull"] === 0,
+              primaryKey: row["pk"] === 1,
+              defaultValue: row["dflt_value"],
+            });
+          }
         }
       }
     }
+
+    // Process virtual tables individually so a missing module doesn't crash the whole batch
+    for (const vTable of virtualTables) {
+      try {
+        const vResult = await this.executor.executeReadQuery(`PRAGMA table_info("${vTable}")`);
+        const tableInfo = tableMap.get(vTable);
+        if (tableInfo) {
+          for (const row of vResult.rows ?? []) {
+            tableInfo.columns.push({
+              name: row["name"] as string,
+              type: (row["type"] as string | null) ?? "UNKNOWN",
+              nullable: row["notnull"] === 0,
+              primaryKey: row["pk"] === 1,
+              defaultValue: row["dflt_value"],
+            });
+          }
+        }
+      } catch (e) {
+        // Ignore errors from missing virtual table modules (e.g. fts5 or spatialite in WASM)
+      }
+    }
+
+
 
     const tables = Array.from(tableMap.values());
     
