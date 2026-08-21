@@ -144,6 +144,22 @@ export async function captureSchemaSnapshot(
       // If batch fails (should be rare now), individual fallback will handle safe tables
     }
 
+    const missingTables = tablesList.filter((t) => !columnsByTable.has(t));
+    if (missingTables.length > 0) {
+      await Promise.all(
+        missingTables.map(async (tableName) => {
+          try {
+            const colResult = await adapter.executeReadQuery(
+              `PRAGMA table_info("${tableName.replace(/"/g, '""')}")`,
+            );
+            columnsByTable.set(tableName, colResult.rows ?? []);
+          } catch {
+            columnsByTable.set(tableName, []);
+          }
+        })
+      );
+    }
+
     const processedTables = [];
     for (const tableName of tablesList) {
       const tableEntry: Record<string, unknown> = {
@@ -152,14 +168,8 @@ export async function captureSchemaSnapshot(
 
       if (!compact) {
         try {
-          let cols = columnsByTable.get(tableName);
-          if (cols === undefined && !columnsByTable.has(tableName)) {
-            const colResult = await adapter.executeReadQuery(
-              `PRAGMA table_info("${tableName}")`,
-            );
-            cols = colResult.rows ?? [];
-          }
-          const columns = (cols ?? []).map((c) => ({
+          const cols = columnsByTable.get(tableName) ?? [];
+          const columns = cols.map((c) => ({
             name: c["name"] as string,
             type: (c["type"] as string) || "TEXT",
             nullable: (c["notnull"] as number) === 0,
@@ -173,14 +183,8 @@ export async function captureSchemaSnapshot(
         }
       } else {
         try {
-          let cols = columnsByTable.get(tableName);
-          if (cols === undefined && !columnsByTable.has(tableName)) {
-            const colResult = await adapter.executeReadQuery(
-              `PRAGMA table_info("${tableName}")`,
-            );
-            cols = colResult.rows ?? [];
-          }
-          tableEntry["columnCount"] = cols?.length ?? 0;
+          const cols = columnsByTable.get(tableName) ?? [];
+          tableEntry["columnCount"] = cols.length;
         } catch {
           tableEntry["columnCount"] = 0;
         }
