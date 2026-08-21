@@ -203,45 +203,44 @@ async function analyzeColumns(
   );
   const varRow = varResult.rows?.[0] ?? {};
 
-  // 3. Concurrently fetch anomalies and deviations
-  const columnResults = await Promise.all(
-    columns.map(async (col, i) => {
-      const count = toNum(statsRow[`cnt_${i}`]);
-      const mean = toNum(statsRow[`mean_${i}`]);
-      if (count < 2) return null;
+  // 3. Sequentially fetch anomalies and deviations
+  const columnResults: any[] = [];
+  for (const [i, col] of columns.entries()) {
+    const count = toNum(statsRow[`cnt_${i}`]);
+    const mean = toNum(statsRow[`mean_${i}`]);
+    if (count < 2) continue;
 
-      const variance = toNum(varRow[`var_${i}`]);
-      const stddev = Math.sqrt(variance);
-      if (stddev === 0) return null;
+    const variance = toNum(varRow[`var_${i}`]);
+    const stddev = Math.sqrt(variance);
+    if (stddev === 0) continue;
 
-      const qc = `"${col.replace(/"/g, '""')}"`;
-      const whereBase = `${qc} IS NOT NULL AND typeof(${qc}) IN ('integer', 'real')`;
-      const lo = mean - threshold * stddev;
-      const hi = mean + threshold * stddev;
-      const boundFilter = `(CAST(${qc} AS REAL) < ${String(lo)} OR CAST(${qc} AS REAL) > ${String(hi)})`;
+    const qc = `"${col.replace(/"/g, '""')}"`;
+    const whereBase = `${qc} IS NOT NULL AND typeof(${qc}) IN ('integer', 'real')`;
+    const lo = mean - threshold * stddev;
+    const hi = mean + threshold * stddev;
+    const boundFilter = `(CAST(${qc} AS REAL) < ${String(lo)} OR CAST(${qc} AS REAL) > ${String(hi)})`;
 
-      const cntResult = await adapter.executeReadQuery(
-        `SELECT COUNT(*) as ac FROM ${qt} WHERE ${whereBase} AND ${boundFilter}${extraWhere}`,
-        whereParams,
-      );
-      const anomalyCount = toNum(cntResult.rows?.[0]?.["ac"]);
-      if (anomalyCount === 0) return null;
+    const cntResult = await adapter.executeReadQuery(
+      `SELECT COUNT(*) as ac FROM ${qt} WHERE ${whereBase} AND ${boundFilter}${extraWhere}`,
+      whereParams,
+    );
+    const anomalyCount = toNum(cntResult.rows?.[0]?.["ac"]);
+    if (anomalyCount === 0) continue;
 
-      const deviations = await adapter.executeReadQuery(
-        `SELECT rowid, ${qc} as value, ABS((CAST(${qc} AS REAL) - ${String(mean)}) / ${String(stddev)}) as z_score FROM ${qt} WHERE ${whereBase} AND ${boundFilter}${extraWhere} ORDER BY z_score DESC LIMIT ${String(limit)}`,
-        whereParams,
-      );
+    const deviations = await adapter.executeReadQuery(
+      `SELECT rowid, ${qc} as value, ABS((CAST(${qc} AS REAL) - ${String(mean)}) / ${String(stddev)}) as z_score FROM ${qt} WHERE ${whereBase} AND ${boundFilter}${extraWhere} ORDER BY z_score DESC LIMIT ${String(limit)}`,
+      whereParams,
+    );
 
-      return {
-        column: col,
-        mean: Math.round(mean * 10000) / 10000,
-        stddev: Math.round(stddev * 10000) / 10000,
-        anomalyCount,
-        count,
-        deviations: deviations.rows ?? [],
-      };
-    }),
-  );
+    columnResults.push({
+      column: col,
+      mean: Math.round(mean * 10000) / 10000,
+      stddev: Math.round(stddev * 10000) / 10000,
+      anomalyCount,
+      count,
+      deviations: deviations.rows ?? [],
+    });
+  }
 
   for (const res of columnResults) {
     if (!res) continue;

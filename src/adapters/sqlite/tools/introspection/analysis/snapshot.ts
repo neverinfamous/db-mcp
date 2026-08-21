@@ -144,51 +144,50 @@ export async function captureSchemaSnapshot(
       // If batch fails (should be rare now), individual fallback will handle safe tables
     }
 
-    const processedTables = await Promise.all(
-      tablesList.map(async (tableName) => {
-        const tableEntry: Record<string, unknown> = {
-          name: tableName,
-        };
+    const processedTables = [];
+    for (const tableName of tablesList) {
+      const tableEntry: Record<string, unknown> = {
+        name: tableName,
+      };
 
-        if (!compact) {
-          try {
-            let cols = columnsByTable.get(tableName);
-            if (cols === undefined && !columnsByTable.has(tableName)) {
-              const colResult = await adapter.executeReadQuery(
-                `PRAGMA table_info("${tableName}")`,
-              );
-              cols = colResult.rows ?? [];
-            }
-            const columns = (cols ?? []).map((c) => ({
-              name: c["name"] as string,
-              type: (c["type"] as string) || "TEXT",
-              nullable: (c["notnull"] as number) === 0,
-              primaryKey: (c["pk"] as number) > 0,
-              defaultValue: c["dflt_value"] ?? undefined,
-            }));
-            tableEntry["columnCount"] = columns.length;
-            tableEntry["columns"] = columns;
-          } catch {
-            tableEntry["columnCount"] = 0;
+      if (!compact) {
+        try {
+          let cols = columnsByTable.get(tableName);
+          if (cols === undefined && !columnsByTable.has(tableName)) {
+            const colResult = await adapter.executeReadQuery(
+              `PRAGMA table_info("${tableName}")`,
+            );
+            cols = colResult.rows ?? [];
           }
-        } else {
-          try {
-            let cols = columnsByTable.get(tableName);
-            if (cols === undefined && !columnsByTable.has(tableName)) {
-              const colResult = await adapter.executeReadQuery(
-                `PRAGMA table_info("${tableName}")`,
-              );
-              cols = colResult.rows ?? [];
-            }
-            tableEntry["columnCount"] = cols?.length ?? 0;
-          } catch {
-            tableEntry["columnCount"] = 0;
-          }
+          const columns = (cols ?? []).map((c) => ({
+            name: c["name"] as string,
+            type: (c["type"] as string) || "TEXT",
+            nullable: (c["notnull"] as number) === 0,
+            primaryKey: (c["pk"] as number) > 0,
+            defaultValue: c["dflt_value"] ?? undefined,
+          }));
+          tableEntry["columnCount"] = columns.length;
+          tableEntry["columns"] = columns;
+        } catch {
+          tableEntry["columnCount"] = 0;
         }
+      } else {
+        try {
+          let cols = columnsByTable.get(tableName);
+          if (cols === undefined && !columnsByTable.has(tableName)) {
+            const colResult = await adapter.executeReadQuery(
+              `PRAGMA table_info("${tableName}")`,
+            );
+            cols = colResult.rows ?? [];
+          }
+          tableEntry["columnCount"] = cols?.length ?? 0;
+        } catch {
+          tableEntry["columnCount"] = 0;
+        }
+      }
 
-        return tableEntry;
-      })
-    );
+      processedTables.push(tableEntry);
+    }
     tables.push(...processedTables);
     snapshot["tables"] = tables;
     stats.tables = tables.length;
