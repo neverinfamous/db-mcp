@@ -98,9 +98,11 @@ export function rowsFromSqlJsResult(result: {
     const rowObj: Record<string, unknown> = {};
     const rowValues = result.values[i];
     if (rowValues) {
-      let j = 0;
-      for (const colName of cols) {
-        rowObj[colName] = rowValues[j++];
+      for (let j = 0; j < cols.length; j++) {
+        const col = cols[j];
+        if (col !== undefined) {
+          rowObj[col] = rowValues[j];
+        }
       }
     }
     rows[i] = rowObj;

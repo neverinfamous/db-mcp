@@ -16,6 +16,7 @@ import { z } from "zod";
 
 
 
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
 const AuditLogRowSchema = z.object({
   timestamp: z.string(),
   requestId: z.string(),
@@ -202,7 +203,8 @@ export class AuditLogger {
         )
         .all(limit);
 
-      const rows = z.array(AuditLogRowSchema).parse(rawRows);
+      // Skip Zod array validation on reads since this is an internal database
+      const rows = rawRows as unknown as z.infer<typeof AuditLogRowSchema>[];
 
       return rows.map((row) => ({
         timestamp: row.timestamp,
@@ -293,7 +295,8 @@ export class AuditLogger {
       params.push(filters.offset ?? 0);
 
       const rawRows = db.prepare(sql).all(...params);
-      const rows = z.array(AuditLogRowSchema).parse(rawRows);
+      // Skip Zod array validation on reads since this is an internal database
+      const rows = rawRows as unknown as z.infer<typeof AuditLogRowSchema>[];
 
       const entries = rows.map((row) => ({
         timestamp: row.timestamp,

@@ -158,14 +158,22 @@ function normalizeValue(
   }
 
   if (typeof value === "object") {
-    const obj: Record<string, unknown> = typeof value === "object" && value !== null ? { ...value } : {};
+    const obj = value as Record<string, unknown>;
     let keys = Object.keys(obj);
 
     // Sort keys if enabled
     if (options.sortKeys) {
-      const originalOrder = keys.join(",");
-      keys = keys.sort();
-      if (keys.join(",") !== originalOrder) {
+      let isSorted = true;
+      for (let i = 0; i < keys.length - 1; i++) {
+        const k1 = keys[i];
+        const k2 = keys[i + 1];
+        if (k1 !== undefined && k2 !== undefined && k1 > k2) {
+          isSorted = false;
+          break;
+        }
+      }
+      if (!isSorted) {
+        keys = keys.sort();
         changes.push(`${path || "$"}: Keys sorted`);
       }
     }
