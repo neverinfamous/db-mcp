@@ -1,6 +1,6 @@
 import type ivm from "isolated-vm";
 import { DEFAULT_POOL_OPTIONS, DEFAULT_SANDBOX_OPTIONS } from "./types.js";
-import type { SandboxOptions, PoolOptions, SandboxResult } from "./types.js";
+import type { SandboxOptions, PoolOptions, SandboxResult, ApiBindings } from "./types.js";
 import { InternalError } from "../utils/errors/classes.js";
 import { CodeModeSandbox } from "./sandbox.js";
 
@@ -42,7 +42,7 @@ export class SandboxPool {
         await SandboxPool.initialize();
     }
 
-    async execute(code: string, apiBindings: import("./types.js").ApiBindings, timeoutMs?: number): Promise<SandboxResult> {
+    async execute(code: string, apiBindings: ApiBindings, timeoutMs?: number): Promise<SandboxResult> {
         if (!SandboxPool.cachedIvmLib) {
           await SandboxPool.initialize();
         }

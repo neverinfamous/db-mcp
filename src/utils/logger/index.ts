@@ -6,7 +6,8 @@
  */
 
 // Types
-export type { LogLevel, LogModule, LogContext } from "./types.js";
+import type { LogLevel, LogModule, LogContext } from "./types.js";
+export type { LogLevel, LogModule, LogContext };
 
 // Error codes
 export type { ErrorCode } from "./error-codes.js";
@@ -35,7 +36,7 @@ export const logger = new Logger();
  * Create a module-specific logger
  */
 export function createModuleLogger(module: string): ModuleLogger {
-  return logger.child(module as import("./types.js").LogModule);
+  return logger.child(module as LogModule);
 }
 
 // Initialize log level from environment

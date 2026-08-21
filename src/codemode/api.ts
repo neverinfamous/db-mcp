@@ -395,17 +395,21 @@ export class SqliteApi {
 
       // Top-level convenience aliases (if core group is active)
       if (activeGroups.includes("core")) {
-        bindings["readQuery"] = this.core["readQuery"] as ApiBindingFn;
-        bindings["writeQuery"] = this.core["writeQuery"] as ApiBindingFn;
+        const rq = this.core["readQuery"];
+        if (rq) bindings["readQuery"] = rq;
+        const wq = this.core["writeQuery"];
+        if (wq) bindings["writeQuery"] = wq;
       }
       
       if (activeGroups.includes("schema")) {
-        bindings["listTables"] = this.schema["listTables"] as ApiBindingFn;
-        bindings["describeTable"] = this.schema["describeTable"] as ApiBindingFn;
+        const lt = this.schema["listTables"];
+        if (lt) bindings["listTables"] = lt;
+        const dt = this.schema["describeTable"];
+        if (dt) bindings["describeTable"] = dt;
       }
 
     // Progress notification reporting
-    bindings["reportProgress"] = (async (
+    bindings["reportProgress"] = async (
       progress: unknown,
       total?: unknown,
       message?: unknown,
@@ -419,7 +423,7 @@ export class SqliteApi {
           await sendProgress(progressCtx, p, t, m);
         }
       }
-    }) as ApiBindingFn;
+    };
 
     // Top-level help
     bindings["help"] = (): Promise<{
