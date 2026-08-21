@@ -35,8 +35,8 @@ export async function listTables(
   );
   const tables: TableInfo[] = [];
   for (const row of result.rows ?? []) {
-    const name = row["name"] as string;
-    const type = row["type"] as "table" | "view";
+    const name = typeof row["name"] === "string" ? row["name"] : "";
+    const type = typeof row["type"] === "string" && row["type"] === "view" ? "view" : "table";
     const tableInfo = await adapter.describeTable(name);
     tables.push({ ...tableInfo, type });
   }
@@ -76,10 +76,10 @@ export async function describeTable(
     name: tableName,
     type: "table",
     columns: (result.rows ?? []).map((c) => ({
-      name: c["name"] as string,
-      type: c["type"] as string,
+      name: typeof c["name"] === "string" ? c["name"] : "",
+      type: typeof c["type"] === "string" ? c["type"] : "",
       nullable: c["notnull"] === 0,
-      primaryKey: (c["pk"] as number) > 0,
+      primaryKey: Number(c["pk"]) > 0,
     })),
   };
 }
@@ -118,24 +118,39 @@ export async function getAllIndexes(
   }
   // Fallback: direct query without caching
   const db = adapter.getDatabase();
-  const indexes = db
+  const rawIndexes = db
     .prepare(
       `SELECT name, tbl_name, sql
        FROM sqlite_master
        WHERE type = 'index' AND sql IS NOT NULL
        ORDER BY tbl_name, name`,
     )
-    .all() as { name: string; tbl_name: string; sql: string }[];
+    .all();
+    
+  const indexes = Array.isArray(rawIndexes) ? rawIndexes : [];
 
-  return indexes.map((idx) => {
-    const indexInfo = db
-      .prepare(`PRAGMA index_info("${idx.name}")`)
-      .all() as { seqno: number; cid: number; name: string }[];
-    return {
-      name: idx.name,
-      tableName: idx.tbl_name,
-      columns: indexInfo.map((col) => col.name),
-      unique: idx.sql?.toUpperCase().includes("UNIQUE") ?? false,
-    };
+  return indexes.flatMap((idx: unknown) => {
+    if (idx === null || typeof idx !== "object" || !("name" in idx)) return [];
+    
+    const name = typeof idx.name === "string" ? idx.name : "";
+    const tbl_name = "tbl_name" in idx && typeof idx.tbl_name === "string" ? idx.tbl_name : "";
+    const sql = "sql" in idx && typeof idx.sql === "string" ? idx.sql : "";
+
+    const rawIndexInfo = db
+      .prepare(`PRAGMA index_info("${name}")`)
+      .all();
+    
+    const indexInfo = Array.isArray(rawIndexInfo) ? rawIndexInfo : [];
+      
+    return [{
+      name,
+      tableName: tbl_name,
+      columns: indexInfo
+        .map((col: unknown) => 
+          col !== null && typeof col === "object" && "name" in col && typeof col.name === "string" ? col.name : ""
+        )
+        .filter((n) => n !== ""),
+      unique: sql.toUpperCase().includes("UNIQUE"),
+    }];
   });
 }

@@ -160,10 +160,11 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
   private hasFts5(): boolean {
     if (!this.db) return false;
     try {
-      const rows = this.db.prepare("PRAGMA compile_options").all() as {
-        compile_options: string;
-      }[];
-      return rows.some((r) => r.compile_options === "ENABLE_FTS5");
+      const rawRows = this.db.prepare("PRAGMA compile_options").all();
+      const rows = Array.isArray(rawRows) ? rawRows : [];
+      return rows.some((r: unknown) => 
+        r !== null && typeof r === "object" && "compile_options" in r && typeof r.compile_options === "string" && r.compile_options === "ENABLE_FTS5"
+      );
     } catch {
       return false;
     }

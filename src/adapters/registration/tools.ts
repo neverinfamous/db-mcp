@@ -105,8 +105,9 @@ export function registerToolImpl(
 
           // Inject _meta.tokenEstimate into object responses
           if (hasOutputSchema) {
+            const resultObj = typeof result === "object" && result !== null ? result : {};
             const enriched = JSON.stringify({
-              ...(result as object),
+              ...resultObj,
               _meta: { tokenEstimate: 0 },
             });
             const tokenEstimate = estimateTokens(enriched, "json");
