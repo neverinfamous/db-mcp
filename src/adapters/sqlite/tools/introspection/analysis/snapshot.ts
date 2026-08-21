@@ -146,16 +146,18 @@ export async function captureSchemaSnapshot(
 
     const missingTables = tablesList.filter((t) => !columnsByTable.has(t));
     if (missingTables.length > 0) {
-      for (const tableName of missingTables) {
-        try {
-          const colResult = await adapter.executeReadQuery(
-            `PRAGMA table_info("${tableName.replace(/"/g, '""')}")`,
-          );
-          columnsByTable.set(tableName, colResult.rows ?? []);
-        } catch {
-          columnsByTable.set(tableName, []);
-        }
-      }
+      await Promise.all(
+        missingTables.map(async (tableName) => {
+          try {
+            const colResult = await adapter.executeReadQuery(
+              `PRAGMA table_info("${tableName.replace(/"/g, '""')}")`,
+            );
+            columnsByTable.set(tableName, colResult.rows ?? []);
+          } catch {
+            columnsByTable.set(tableName, []);
+          }
+        })
+      );
     }
 
     const processedTables = [];

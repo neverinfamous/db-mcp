@@ -142,29 +142,33 @@ export function createDetectSchemaRisksTool(
               rowCounts.set(row["tableName"] as string, toNum(row["cnt"]));
             }
           } catch {
-            for (const t of batch) {
-              try {
-                const res = await adapter.executeReadQuery(
-                  `SELECT COUNT(*) as cnt FROM "${t.replace(/"/g, '""')}"`,
-                );
-                rowCounts.set(t, toNum(res.rows?.[0]?.["cnt"]));
-              } catch {
-                rowCounts.set(t, 0);
-              }
-            }
+            await Promise.all(
+              batch.map(async (t) => {
+                try {
+                  const res = await adapter.executeReadQuery(
+                    `SELECT COUNT(*) as cnt FROM "${t.replace(/"/g, '""')}"`,
+                  );
+                  rowCounts.set(t, toNum(res.rows?.[0]?.["cnt"]));
+                } catch {
+                  rowCounts.set(t, 0);
+                }
+              })
+            );
           }
         }
         
-        for (const t of virtualTables) {
-          try {
-            const res = await adapter.executeReadQuery(
-              `SELECT COUNT(*) as cnt FROM "${t.replace(/"/g, '""')}"`,
-            );
-            rowCounts.set(t, toNum(res.rows?.[0]?.["cnt"]));
-          } catch {
-            rowCounts.set(t, 0);
-          }
-        }
+        await Promise.all(
+          virtualTables.map(async (t) => {
+            try {
+              const res = await adapter.executeReadQuery(
+                `SELECT COUNT(*) as cnt FROM "${t.replace(/"/g, '""')}"`,
+              );
+              rowCounts.set(t, toNum(res.rows?.[0]?.["cnt"]));
+            } catch {
+              rowCounts.set(t, 0);
+            }
+          })
+        );
 
         let tables: TableRisk[] = [];
 
