@@ -105,41 +105,52 @@ export function createDetectSchemaRisksTool(
 
         const schema = await adapter.getSchema();
 
+        const tablesToAnalyze = (tablesResult.rows ?? [])
+          .map((row) => row["name"] as string)
+          .filter((name) => !(excludeSystem && isSpatialiteSystemTable(name)));
+
+        // Batch row counts to avoid N+1 queries
+        const rowCounts = new Map<string, number>();
+        const BATCH_SIZE = 50;
+        for (let i = 0; i < tablesToAnalyze.length; i += BATCH_SIZE) {
+          const batch = tablesToAnalyze.slice(i, i + BATCH_SIZE);
+          const queryParts = batch.map(
+            (t) =>
+              `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as cnt FROM "${t.replace(/"/g, '""')}"`,
+          );
+          const query = queryParts.join(" UNION ALL ");
+          try {
+            const countResult = await adapter.executeReadQuery(query);
+            for (const row of countResult.rows ?? []) {
+              rowCounts.set(row["tableName"] as string, toNum(row["cnt"]));
+            }
+          } catch {
+            for (const t of batch) {
+              try {
+                const res = await adapter.executeReadQuery(
+                  `SELECT COUNT(*) as cnt FROM "${t.replace(/"/g, '""')}"`,
+                );
+                rowCounts.set(t, toNum(res.rows?.[0]?.["cnt"]));
+              } catch {
+                rowCounts.set(t, 0);
+              }
+            }
+          }
+        }
+
         let tables: TableRisk[] = [];
 
-        for (const row of tablesResult.rows ?? []) {
-          const tableName = row["name"] as string;
-          if (excludeSystem && isSpatialiteSystemTable(tableName)) continue;
-
-          const qt = `"${tableName.replace(/"/g, '""')}"`;
-
-          // Get column info
-          let columns: Record<string, unknown>[] = [];
-          try {
-            const colsResult = await adapter.executeReadQuery(
-              `PRAGMA table_info(${qt})`,
-            );
-            columns = colsResult.rows ?? [];
-          } catch {
-            continue; // Skip virtual tables where PRAGMA table_info fails
+        for (const tableName of tablesToAnalyze) {
+          const tableInfo = schema.tables.find((t) => t.name === tableName);
+          
+          // Skip if we couldn't get column info (e.g., some virtual tables)
+          if (!tableInfo?.columns || tableInfo.columns.length === 0) {
+            continue;
           }
-          const columnCount = columns.length;
 
-          // Check for primary key
-          const hasPrimaryKey = columns.some(
-            (c: Record<string, unknown>) => toNum(c["pk"]) > 0,
-          );
-
-          // Get row count
-          let rowCount = 0;
-          try {
-            const cntResult = await adapter.executeReadQuery(
-              `SELECT COUNT(*) as cnt FROM ${qt}`,
-            );
-            rowCount = toNum(cntResult.rows?.[0]?.["cnt"]);
-          } catch {
-            continue; // Skip virtual tables etc.
-          }
+          const columnCount = tableInfo.columns.length;
+          const hasPrimaryKey = tableInfo.columns.some((c) => c.primaryKey);
+          const rowCount = rowCounts.get(tableName) ?? 0;
 
           const tableIndexes = schema.indexes?.filter(idx => idx.tableName === tableName) ?? [];
           const indexCount = tableIndexes.length;

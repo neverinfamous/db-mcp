@@ -112,20 +112,19 @@ export function createConstraintAnalysisTool(
         }
 
         for (const tableName of tables) {
-          // Skip tables that can't be introspected (e.g., FTS5 virtual tables in WASM)
-          let columns: Record<string, unknown>[] = [];
-          try {
-            const colResult = await adapter.executeReadQuery(
-              `PRAGMA table_info("${tableName}")`,
-            );
-            columns = colResult.rows ?? [];
-          } catch {
-            continue; // Skip this table entirely
-          }
+          const tableInfo = schema.tables.find((t) => t.name === tableName);
+          if (!tableInfo?.columns || tableInfo.columns.length === 0) continue;
+          
+          const columns = tableInfo.columns.map((c) => ({
+            name: c.name,
+            type: c.type,
+            notnull: c.nullable ? 0 : 1,
+            pk: c.primaryKey ? 1 : 0,
+          }));
 
           // Check: Implicit/missing primary keys
           if (checksToRun.includes("missing_pk")) {
-            const hasPk = columns.some((col) => col["pk"] !== 0);
+            const hasPk = columns.some((col) => col.pk !== 0);
             if (!hasPk) {
               // Special case: check if it's a WITHOUT ROWID table (which requires a PK)
               // But we can just warn generally
@@ -142,9 +141,9 @@ export function createConstraintAnalysisTool(
           // Check: Missing NOT NULL constraints
           if (checksToRun.includes("missing_not_null")) {
             for (const col of columns) {
-              const notNull = col["notnull"] === 1;
-              const pk = col["pk"] !== 0;
-              const colName = col["name"] as string;
+              const notNull = col.notnull === 1;
+              const pk = col.pk !== 0;
+              const colName = col.name;
 
               // PKs are implicitly NOT NULL, but check other columns that look like IDs
               if (!notNull && !pk) {
@@ -198,11 +197,11 @@ export function createConstraintAnalysisTool(
             );
 
             for (const col of columns) {
-              const colName = col["name"] as string;
+              const colName = col.name;
               if (
                 colName.toLowerCase().endsWith("_id") &&
                 !fkColumns.has(colName) &&
-                (col["pk"] as number) === 0
+                (col.pk) === 0
               ) {
                 // Try to infer the referenced table name
                 const inferredTable = colName.replace(/_id$/i, "");
