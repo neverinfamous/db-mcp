@@ -93,24 +93,49 @@ export function createListConstraintsTool(
         }));
 
         // 3. Extract unique indexes via PRAGMA index_list + PRAGMA index_info
-        const indexResult = await adapter.executeReadQuery(
-          `PRAGMA index_list(${table})`,
-        );
         const uniqueIndexes: { name: string; columns: string[] }[] = [];
 
-        for (const indexRow of indexResult.rows ?? []) {
-          const isUnique = (indexRow["unique"] as number) === SQLITE_PRAGMA_INDEX_UNIQUE;
-          if (!isUnique) continue;
-
-          const indexName = indexRow["name"] as string;
-          const infoResult = await adapter.executeReadQuery(
-            `PRAGMA index_info("${indexName.replace(/"/g, '""')}")`,
+        try {
+          const batchedIndexQuery = `
+            SELECT l.name as indexName, i.name as colName
+            FROM pragma_index_list(${table}) l
+            JOIN pragma_index_info(l.name) i
+            WHERE l."unique" = 1
+            ORDER BY l.name, i.seqno
+          `;
+          const batchedResult = await adapter.executeReadQuery(batchedIndexQuery);
+          
+          let currentIndex: { name: string; columns: string[] } | null = null;
+          for (const row of batchedResult.rows ?? []) {
+            const indexName = row["indexName"] as string;
+            if (currentIndex?.name !== indexName) {
+              if (currentIndex !== null) uniqueIndexes.push(currentIndex);
+              currentIndex = { name: indexName, columns: [] };
+            }
+            if (typeof row["colName"] === "string") {
+              currentIndex.columns.push(row["colName"]);
+            }
+          }
+          if (currentIndex !== null) uniqueIndexes.push(currentIndex);
+        } catch {
+          // Fallback if table-valued function isn't supported
+          const indexResult = await adapter.executeReadQuery(
+            `PRAGMA index_list(${table})`,
           );
-          const columns = (infoResult.rows ?? [])
-            .sort((a, b) => (a["seqno"] as number) - (b["seqno"] as number))
-            .map((row) => row["name"] as string);
+          for (const indexRow of indexResult.rows ?? []) {
+            const isUnique = (indexRow["unique"] as number) === SQLITE_PRAGMA_INDEX_UNIQUE;
+            if (!isUnique) continue;
 
-          uniqueIndexes.push({ name: indexName, columns });
+            const indexName = indexRow["name"] as string;
+            const infoResult = await adapter.executeReadQuery(
+              `PRAGMA index_info("${indexName.replace(/"/g, '""')}")`,
+            );
+            const columns = (infoResult.rows ?? [])
+              .sort((a, b) => (a["seqno"] as number) - (b["seqno"] as number))
+              .map((row) => row["name"] as string);
+
+            uniqueIndexes.push({ name: indexName, columns });
+          }
         }
 
         // 4. Parse CHECK constraints from DDL

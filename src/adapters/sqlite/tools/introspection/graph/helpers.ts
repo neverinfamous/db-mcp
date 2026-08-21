@@ -134,21 +134,38 @@ export async function buildForeignKeyGraph(
   }
 
   // Handle nodes and row counts
-  if (options.includeRowCounts) {
-    const countPromises = targetTables.map(async (tableName) => {
+  if (options.includeRowCounts && targetTables.length > 0) {
+    const BATCH_SIZE = 50;
+    for (let i = 0; i < targetTables.length; i += BATCH_SIZE) {
+      const batch = targetTables.slice(i, i + BATCH_SIZE);
+      const queryParts = batch.map(
+        (t) =>
+          `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as count FROM "${t.replace(/"/g, '""')}"`
+      );
+      const query = queryParts.join(" UNION ALL ");
       try {
-        const countRes = await adapter.executeReadQuery(
-          `SELECT COUNT(*) as count FROM "${tableName}"`,
-        );
-        return { table: tableName, rowCount: Number(countRes.rows?.[0]?.["count"]) || 0 };
+        const batchResult = await adapter.executeReadQuery(query);
+        for (const row of batchResult.rows ?? []) {
+          nodes.push({
+            table: row["tableName"] as string,
+            rowCount: Number(row["count"]) || 0,
+          });
+        }
       } catch {
-        return { table: tableName, rowCount: 0 };
+        // Fallback to individual counts if the batch fails
+        for (const t of batch) {
+          try {
+            const res = await adapter.executeReadQuery(
+              `SELECT COUNT(*) as count FROM "${t.replace(/"/g, '""')}"`
+            );
+            nodes.push({ table: t, rowCount: Number(res.rows?.[0]?.["count"]) || 0 });
+          } catch {
+            nodes.push({ table: t, rowCount: 0 });
+          }
+        }
       }
-    });
-    
-    const countedNodes = await Promise.all(countPromises);
-    nodes.push(...countedNodes);
-  } else {
+    }
+  } else if (!options.includeRowCounts) {
     for (const tableName of targetTables) {
       nodes.push({ table: tableName, rowCount: 0 });
     }

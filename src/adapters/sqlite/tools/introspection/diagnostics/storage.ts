@@ -116,21 +116,36 @@ export function createStorageAnalysisTool(
                ORDER BY size_bytes DESC`,
             );
 
+            // Fetch row counts in batches to avoid N+1 queries
+            const targetTables = (dbstatResult.rows ?? []).map(r => r["name"] as string);
+            const rowCounts = new Map<string, number>();
+            const BATCH_SIZE = 50;
+            for (let i = 0; i < targetTables.length; i += BATCH_SIZE) {
+               const batch = targetTables.slice(i, i + BATCH_SIZE);
+               const queryParts = batch.map(t => `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as cnt FROM "${t.replace(/"/g, '""')}"`);
+               const query = queryParts.join(" UNION ALL ");
+               try {
+                 const countResult = await adapter.executeReadQuery(query);
+                 for (const row of countResult.rows ?? []) {
+                   rowCounts.set(row["tableName"] as string, Number(row["cnt"] ?? 0));
+                 }
+               } catch {
+                 for (const t of batch) {
+                   try {
+                     const res = await adapter.executeReadQuery(`SELECT COUNT(*) as cnt FROM "${t.replace(/"/g, '""')}"`);
+                     rowCounts.set(t, Number(res.rows?.[0]?.["cnt"] ?? 0));
+                   } catch {
+                     rowCounts.set(t, 0);
+                   }
+                 }
+               }
+            }
+
             for (const row of dbstatResult.rows ?? []) {
               const tableName = row["name"] as string;
               const sizeBytes = Number(row["size_bytes"] ?? 0);
               const pageCount = Number(row["page_count"] ?? 0);
-
-              // Get row count
-              let rowCount = 0;
-              try {
-                const countResult = await adapter.executeReadQuery(
-                  `SELECT COUNT(*) as cnt FROM "${tableName}"`,
-                );
-                rowCount = Number(countResult.rows?.[0]?.["cnt"] ?? 0);
-              } catch {
-                // May fail for views or virtual tables
-              }
+              const rowCount = rowCounts.get(tableName) ?? 0;
 
               tables.push({
                 name: tableName,
@@ -159,18 +174,36 @@ export function createStorageAnalysisTool(
                ORDER BY name`,
             );
 
-            for (const row of tablesResult.rows ?? []) {
-              const tableName = row["name"] as string;
-              if (excludeSystem && isSpatialiteSystemTable(tableName)) continue;
-              let rowCount = 0;
-              try {
-                const countResult = await adapter.executeReadQuery(
-                  `SELECT COUNT(*) as cnt FROM "${tableName}"`,
-                );
-                rowCount = Number(countResult.rows?.[0]?.["cnt"] ?? 0);
-              } catch {
-                // Skip
-              }
+            // Fetch row counts in batches to avoid N+1 queries
+            const fallbackTables = (tablesResult.rows ?? [])
+              .map(r => r["name"] as string)
+              .filter(t => !excludeSystem || !isSpatialiteSystemTable(t));
+            
+            const fallbackCounts = new Map<string, number>();
+            const FALLBACK_BATCH = 50;
+            for (let i = 0; i < fallbackTables.length; i += FALLBACK_BATCH) {
+               const batch = fallbackTables.slice(i, i + FALLBACK_BATCH);
+               const queryParts = batch.map(t => `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as cnt FROM "${t.replace(/"/g, '""')}"`);
+               const query = queryParts.join(" UNION ALL ");
+               try {
+                 const countResult = await adapter.executeReadQuery(query);
+                 for (const row of countResult.rows ?? []) {
+                   fallbackCounts.set(row["tableName"] as string, Number(row["cnt"] ?? 0));
+                 }
+               } catch {
+                 for (const t of batch) {
+                   try {
+                     const res = await adapter.executeReadQuery(`SELECT COUNT(*) as cnt FROM "${t.replace(/"/g, '""')}"`);
+                     fallbackCounts.set(t, Number(res.rows?.[0]?.["cnt"] ?? 0));
+                   } catch {
+                     fallbackCounts.set(t, 0);
+                   }
+                 }
+               }
+            }
+
+            for (const tableName of fallbackTables) {
+              const rowCount = fallbackCounts.get(tableName) ?? 0;
 
               // Rough estimate: ~100 bytes per row average
               const estSizeBytes = rowCount * 100;

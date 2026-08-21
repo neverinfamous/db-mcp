@@ -97,6 +97,29 @@ export async function captureSchemaSnapshot(
     tablesList = tablesList.filter((n) => !n.includes("_fts_"));
 
     const tables = [];
+    
+    // Batch column fetching to prevent N+1 queries
+    const columnsByTable = new Map<string, Record<string, unknown>[]>();
+    try {
+      const BATCH_SIZE = 50;
+      for (let i = 0; i < tablesList.length; i += BATCH_SIZE) {
+        const batch = tablesList.slice(i, i + BATCH_SIZE);
+        for (const t of batch) columnsByTable.set(t, []);
+        const queryParts = batch.map(t => `SELECT '${t.replace(/'/g, "''")}' as tableName, * FROM pragma_table_info('${t.replace(/'/g, "''")}')`);
+        const query = queryParts.join(" UNION ALL ");
+        const batchResult = await adapter.executeReadQuery(query);
+        for (const row of batchResult.rows ?? []) {
+          const tName = row["tableName"] as string;
+          const existing = columnsByTable.get(tName) ?? [];
+          existing.push(row);
+          columnsByTable.set(tName, existing);
+        }
+      }
+    } catch {
+      // Clear map on failure to trigger individual fallback
+      columnsByTable.clear();
+    }
+
     for (const tableName of tablesList) {
       const tableEntry: Record<string, unknown> = {
         name: tableName,
@@ -104,10 +127,14 @@ export async function captureSchemaSnapshot(
 
       if (!compact) {
         try {
-          const colResult = await adapter.executeReadQuery(
-            `PRAGMA table_info("${tableName}")`,
-          );
-          const columns = (colResult.rows ?? []).map((c) => ({
+          let cols = columnsByTable.get(tableName);
+          if (cols === undefined && !columnsByTable.has(tableName)) {
+            const colResult = await adapter.executeReadQuery(
+              `PRAGMA table_info("${tableName}")`,
+            );
+            cols = colResult.rows ?? [];
+          }
+          const columns = (cols ?? []).map((c) => ({
             name: c["name"] as string,
             type: (c["type"] as string) || "TEXT",
             nullable: (c["notnull"] as number) === 0,
@@ -121,10 +148,14 @@ export async function captureSchemaSnapshot(
         }
       } else {
         try {
-          const colResult = await adapter.executeReadQuery(
-            `PRAGMA table_info("${tableName}")`,
-          );
-          tableEntry["columnCount"] = colResult.rows?.length ?? 0;
+          let cols = columnsByTable.get(tableName);
+          if (cols === undefined && !columnsByTable.has(tableName)) {
+            const colResult = await adapter.executeReadQuery(
+              `PRAGMA table_info("${tableName}")`,
+            );
+            cols = colResult.rows ?? [];
+          }
+          tableEntry["columnCount"] = cols?.length ?? 0;
         } catch {
           tableEntry["columnCount"] = 0;
         }

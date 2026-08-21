@@ -65,8 +65,6 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
 
-        const indexResult = await adapter.executeReadQuery(indexQuery);
-
         // Build index info with column lists
         interface IndexEntry {
           name: string;
@@ -75,26 +73,58 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
           unique: boolean;
         }
 
+        // Get columns via PRAGMA index_info - batched approach first
         const indexes: IndexEntry[] = [];
-        for (const row of indexResult.rows ?? []) {
-          const indexName = row["name"] as string;
-          const tableName = row["tbl_name"] as string;
-          const sqlDef = (row["sql"] as string) ?? "";
+        try {
+          const batchedIndexQuery = `
+            WITH indexes AS (${indexQuery})
+            SELECT idx.name as indexName, idx.tbl_name as tableName, idx.sql as sqlDef, i.name as colName
+            FROM indexes idx
+            JOIN pragma_index_info(idx.name) i
+            ORDER BY idx.name, i.seqno
+          `;
+          const batchedResult = await adapter.executeReadQuery(batchedIndexQuery);
+          
+          let currentIndex: IndexEntry | null = null;
+          for (const row of batchedResult.rows ?? []) {
+            const indexName = row["indexName"] as string;
+            if (currentIndex?.name !== indexName) {
+              if (currentIndex !== null) indexes.push(currentIndex);
+              const sqlDef = (row["sqlDef"] as string) ?? "";
+              currentIndex = {
+                name: indexName,
+                table: row["tableName"] as string,
+                columns: [],
+                unique: sqlDef.toUpperCase().includes("UNIQUE"),
+              };
+            }
+            if (typeof row["colName"] === "string") {
+              currentIndex.columns.push(row["colName"]);
+            }
+          }
+          if (currentIndex !== null) indexes.push(currentIndex);
+        } catch {
+          // Fallback if table-valued function isn't supported
+          const indexResult = await adapter.executeReadQuery(indexQuery);
+          for (const row of indexResult.rows ?? []) {
+            const indexName = row["name"] as string;
+            const tableName = row["tbl_name"] as string;
+            const sqlDef = (row["sql"] as string) ?? "";
 
-          // Get columns via PRAGMA index_info
-          const colResult = await adapter.executeReadQuery(
-            `PRAGMA index_info("${indexName}")`,
-          );
-          const columns = (colResult.rows ?? []).map(
-            (c) => c["name"] as string,
-          );
+            const colResult = await adapter.executeReadQuery(
+              `PRAGMA index_info("${indexName}")`,
+            );
+            const columns = (colResult.rows ?? []).map(
+              (c) => c["name"] as string,
+            );
 
-          indexes.push({
-            name: indexName,
-            table: tableName,
-            columns,
-            unique: sqlDef.toUpperCase().includes("UNIQUE"),
-          });
+            indexes.push({
+              name: indexName,
+              table: tableName,
+              columns,
+              unique: sqlDef.toUpperCase().includes("UNIQUE"),
+            });
+          }
         }
 
         type FindingType =
@@ -192,6 +222,7 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
 
 
         // Check 3: Large tables without secondary indexes
+        const unindexedTables: string[] = [];
         for (const row of tableList.rows ?? []) {
           const tableName = row["name"] as string;
           if (excludeSystem && isSpatialiteSystemTable(tableName)) continue;
@@ -199,24 +230,50 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
 
           // Skip if already has user indexes
           if (tableIdxs.length > 0) continue;
+          unindexedTables.push(tableName);
+        }
 
-          // Check row count
-          try {
-            const countResult = await adapter.executeReadQuery(
-              `SELECT COUNT(*) as cnt FROM "${tableName}"`,
+        if (unindexedTables.length > 0) {
+          const BATCH_SIZE = 50;
+          for (let i = 0; i < unindexedTables.length; i += BATCH_SIZE) {
+            const batch = unindexedTables.slice(i, i + BATCH_SIZE);
+            const queryParts = batch.map(
+              (t) => `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as cnt FROM "${t.replace(/"/g, '""')}"`
             );
-            const rowCount = Number(countResult.rows?.[0]?.["cnt"] ?? 0);
-
-            if (rowCount >= 1000) {
-              findings.push({
-                type: "unindexed_large_table",
-                severity: "info",
-                table: tableName,
-                suggestion: `Table "${tableName}" has ${rowCount} rows but no secondary indexes. Consider adding indexes on frequently queried columns.`,
-              });
+            const query = queryParts.join(" UNION ALL ");
+            try {
+              const countResult = await adapter.executeReadQuery(query);
+              for (const row of countResult.rows ?? []) {
+                const tableName = row["tableName"] as string;
+                const rowCount = Number(row["cnt"] ?? 0);
+                if (rowCount >= 1000) {
+                  findings.push({
+                    type: "unindexed_large_table",
+                    severity: "info",
+                    table: tableName,
+                    suggestion: `Table "${tableName}" has ${rowCount} rows but no secondary indexes. Consider adding indexes on frequently queried columns.`,
+                  });
+                }
+              }
+            } catch {
+              // fallback
+              for (const tableName of batch) {
+                try {
+                  const res = await adapter.executeReadQuery(`SELECT COUNT(*) as cnt FROM "${tableName.replace(/"/g, '""')}"`);
+                  const rowCount = Number(res.rows?.[0]?.["cnt"] ?? 0);
+                  if (rowCount >= 1000) {
+                     findings.push({
+                      type: "unindexed_large_table",
+                      severity: "info",
+                      table: tableName,
+                      suggestion: `Table "${tableName}" has ${rowCount} rows but no secondary indexes. Consider adding indexes on frequently queried columns.`,
+                     });
+                  }
+                } catch {
+                  // Ignore
+                }
+              }
             }
-          } catch {
-            // Skip virtual tables or other errors
           }
         }
 
