@@ -124,25 +124,19 @@ export function createListConstraintsTool(
             `PRAGMA index_list(${table})`,
           );
           
-          const fallbackIndexes = await Promise.all(
-            (indexResult.rows ?? []).map(async (indexRow) => {
-              const isUnique = (indexRow["unique"] as number) === SQLITE_PRAGMA_INDEX_UNIQUE;
-              if (!isUnique) return null;
+          for (const indexRow of (indexResult.rows ?? [])) {
+            const isUnique = (indexRow["unique"] as number) === SQLITE_PRAGMA_INDEX_UNIQUE;
+            if (!isUnique) continue;
 
-              const indexName = indexRow["name"] as string;
-              const infoResult = await adapter.executeReadQuery(
-                `PRAGMA index_info("${indexName.replace(/"/g, '""')}")`,
-              );
-              const columns = (infoResult.rows ?? [])
-                .sort((a, b) => (a["seqno"] as number) - (b["seqno"] as number))
-                .map((row) => row["name"] as string);
+            const indexName = indexRow["name"] as string;
+            const infoResult = await adapter.executeReadQuery(
+              `PRAGMA index_info("${indexName.replace(/"/g, '""')}")`,
+            );
+            const columns = (infoResult.rows ?? [])
+              .sort((a, b) => (a["seqno"] as number) - (b["seqno"] as number))
+              .map((row) => row["name"] as string);
 
-              return { name: indexName, columns };
-            })
-          );
-          
-          for (const idx of fallbackIndexes) {
-            if (idx !== null) uniqueIndexes.push(idx);
+            uniqueIndexes.push({ name: indexName, columns });
           }
         }
 
