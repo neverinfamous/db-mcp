@@ -50,9 +50,10 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
             const parsed: unknown = JSON.parse(
               Buffer.from(input.cursor, "base64").toString("utf8"),
             );
-            const cursorData = typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>) : {};
-            if (typeof cursorData["offset"] === "number")
-              offset = cursorData["offset"];
+            const cursorData = typeof parsed === "object" && parsed !== null ? parsed : {};
+            const cursorOffset = Reflect.get(cursorData, "offset") as unknown;
+            if (typeof cursorOffset === "number")
+              offset = cursorOffset;
           } catch {
             /* ignore invalid cursor */
           }

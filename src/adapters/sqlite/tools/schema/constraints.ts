@@ -20,6 +20,7 @@ import {
   ListConstraintsSchema,
   ListConstraintsOutputSchema,
 } from "../../schemas/schema.js";
+import { SQLITE_PRAGMA_INDEX_UNIQUE } from "../../../../constants/sqlite-pragmas.js";
 
 /**
  * Parse CHECK constraints from a CREATE TABLE DDL string.
@@ -98,7 +99,7 @@ export function createListConstraintsTool(
         const uniqueIndexes: { name: string; columns: string[] }[] = [];
 
         for (const indexRow of indexResult.rows ?? []) {
-          const isUnique = (indexRow["unique"] as number) === 1;
+          const isUnique = (indexRow["unique"] as number) === SQLITE_PRAGMA_INDEX_UNIQUE;
           if (!isUnique) continue;
 
           const indexName = indexRow["name"] as string;

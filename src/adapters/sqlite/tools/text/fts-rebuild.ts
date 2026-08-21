@@ -50,9 +50,10 @@ export function createFtsRebuildTool(adapter: SqliteAdapter): ToolDefinition {
         };
       } catch (error: unknown) {
         if (isFts5UnavailableError(error)) {
-          const p = typeof params === "object" && params !== null ? (params as Record<string, unknown>) : {};
+          const isObj = typeof params === "object" && params !== null;
+          const pTable = isObj ? (Reflect.get(params, "table") as unknown) : undefined;
           return buildFts5UnavailableError(
-            typeof p["table"] === "string" ? p["table"] : undefined
+            typeof pTable === "string" ? pTable : undefined
           );
         }
         return formatHandlerError(error);

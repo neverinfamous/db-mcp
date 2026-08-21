@@ -32,14 +32,18 @@ export function createTextReplaceTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       try {
         const input = TextReplaceSchema.parse(params);
-        const p = typeof params === "object" && params !== null ? (params as Record<string, unknown>) : {};
+        const isObj = typeof params === "object" && params !== null;
+        const pTableName = isObj ? (Reflect.get(params, "tableName") as unknown) : undefined;
+        const pColumnName = isObj ? (Reflect.get(params, "columnName") as unknown) : undefined;
+        const pSearchPattern = isObj ? (Reflect.get(params, "searchPattern") as unknown) : undefined;
+        const pReplaceWith = isObj ? (Reflect.get(params, "replaceWith") as unknown) : undefined;
         const queryParams: unknown[] = [];
 
-        const tableStr = input.table || (typeof p["tableName"] === "string" ? p["tableName"] : undefined) || "";
-        const columnStr = input.column || (typeof p["columnName"] === "string" ? p["columnName"] : undefined) || "";
-        const searchStr = input.search || (typeof p["searchPattern"] === "string" ? p["searchPattern"] : undefined) || "";
+        const tableStr = input.table || (typeof pTableName === "string" ? pTableName : undefined) || "";
+        const columnStr = input.column || (typeof pColumnName === "string" ? pColumnName : undefined) || "";
+        const searchStr = input.search || (typeof pSearchPattern === "string" ? pSearchPattern : undefined) || "";
         const replaceStr =
-          input.replacement || (typeof p["replaceWith"] === "string" ? p["replaceWith"] : undefined) || "";
+          input.replacement || (typeof pReplaceWith === "string" ? pReplaceWith : undefined) || "";
 
         if (!tableStr || !columnStr) {
           throw new ValidationError("Table and column are required");

@@ -2,6 +2,10 @@ import type { SqliteAdapter } from "../sqlite-adapter.js";
 import type { SchemaInfo, TableInfo, IndexInfo } from "../../../types/index.js";
 import { DbMcpError, ErrorCategory } from "../../../utils/errors/index.js";
 import type { ColumnInfo } from "../../../types/index.js";
+import {
+  SQLITE_PRAGMA_NULLABLE,
+  SQLITE_PRAGMA_IS_PK,
+} from "../../../constants/sqlite-pragmas.js";
 
 export async function fallBackGetSchema(
   adapter: SqliteAdapter,
@@ -47,8 +51,8 @@ export async function fallBackDescribeTable(
   const columns: ColumnInfo[] = (result.rows ?? []).map((row) => ({
     name: row["name"] as string,
     type: row["type"] as string,
-    nullable: row["notnull"] === 0,
-    primaryKey: row["pk"] === 1,
+    nullable: row["notnull"] === SQLITE_PRAGMA_NULLABLE,
+    primaryKey: row["pk"] === SQLITE_PRAGMA_IS_PK,
     defaultValue: row["dflt_value"],
   }));
   const countResult = await adapter.executeReadQuery(

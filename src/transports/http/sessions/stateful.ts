@@ -216,9 +216,9 @@ export function setupStatefulEndpoints(
               }
               const hasSubMgr = (obj: unknown): obj is SubServer => {
                 if (typeof obj !== "object" || obj === null) return false;
-                const sm = (obj as Record<string, unknown>)["subscriptionManager"];
+                const sm = Reflect.get(obj, "subscriptionManager") as unknown;
                 if (typeof sm !== "object" || sm === null) return false;
-                return typeof (sm as Record<string, unknown>)["unsubscribeSession"] === "function";
+                return typeof Reflect.get(sm, "unsubscribeSession") === "function";
               };
 
               if (hasSubMgr(server)) {

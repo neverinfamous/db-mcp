@@ -37,6 +37,12 @@ import {
   isSpatialiteSystemIndex,
   isSpatialiteSystemView,
 } from "./system-filters.js";
+import {
+  SQLITE_PRAGMA_COLUMN_HIDDEN_VIRTUAL,
+  SQLITE_PRAGMA_COLUMN_HIDDEN_STORED,
+  SQLITE_PRAGMA_NULLABLE,
+  SQLITE_PRAGMA_IS_PK,
+} from "../../../../constants/sqlite-pragmas.js";
 
 export {
   isSpatialiteSystemTable,
@@ -360,23 +366,23 @@ export function createDescribeTableTool(
                 const colName = row["name"] as string;
                 const hidden = row["hidden"] as number;
 
-                if (hidden === 2 || hidden === 3) {
+                if (hidden === SQLITE_PRAGMA_COLUMN_HIDDEN_VIRTUAL || hidden === SQLITE_PRAGMA_COLUMN_HIDDEN_STORED) {
                   let enriched = enrichedColumns.find(
                     (c) => c.name === colName,
                   );
                   if (!enriched) {
                     enriched = {
-                      name: colName,
+                      name: row["name"] as string,
                       type: row["type"] as string,
-                      nullable: row["notnull"] === 0,
-                      primaryKey: row["pk"] === 1,
+                      nullable: row["notnull"] === SQLITE_PRAGMA_NULLABLE,
+                      primaryKey: row["pk"] === SQLITE_PRAGMA_IS_PK,
                       defaultValue: row["dflt_value"],
                     };
                     enrichedColumns.push(enriched);
                   }
 
                   enriched.isGenerated = true;
-                  enriched.generatedType = hidden === 3 ? "STORED" : "VIRTUAL";
+                  enriched.generatedType = hidden === SQLITE_PRAGMA_COLUMN_HIDDEN_STORED ? "STORED" : "VIRTUAL";
 
                   // Extract expression from DDL using column name
                   const escapedName = colName.replace(
