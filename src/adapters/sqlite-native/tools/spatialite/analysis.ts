@@ -51,9 +51,7 @@ export function createSpatialAnalysisTool(
 
         // Handler-level enum validation (schema uses z.string() to avoid SDK raw MCP errors)
         if (
-          !(VALID_ANALYSIS_TYPES as readonly string[]).includes(
-            input.analysisType,
-          )
+          !VALID_ANALYSIS_TYPES.some((type) => type === input.analysisType)
         ) {
           return {
             success: false,

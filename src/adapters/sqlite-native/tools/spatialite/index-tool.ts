@@ -68,7 +68,7 @@ export function createSpatialIndexTool(
 
         // Handler-level enum validation (schema uses z.string() to avoid silent coercion)
         if (
-          !(VALID_INDEX_ACTIONS as readonly string[]).includes(input.action)
+          !VALID_INDEX_ACTIONS.some((action) => action === input.action)
         ) {
           return {
             success: false,

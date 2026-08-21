@@ -28,7 +28,7 @@ export function createGeometryTransformTool(adapter: NativeSqliteAdapter): ToolD
 
         // Handler-level enum validation (schema uses z.string() to avoid SDK raw MCP errors)
         if (
-          !(VALID_OPERATIONS as readonly string[]).includes(input.operation)
+          !VALID_OPERATIONS.some((operation) => operation === input.operation)
         ) {
           return {
             success: false,

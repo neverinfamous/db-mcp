@@ -33,13 +33,30 @@ import { getWindowTools } from "../tools/window/index.js";
 import { getSpatialiteTools } from "../tools/spatialite/index.js";
 
 /**
+ * Runtime typeguard to ensure structural compatibility with SqliteAdapter
+ * without using structural 'as unknown as' assertions.
+ */
+function isSqliteAdapter(
+  obj: unknown,
+): obj is SqliteAdapter {
+  return (
+    typeof obj === "object" &&
+    obj !== null &&
+    "rawQuery" in obj &&
+    "isNativeBackend" in obj
+  );
+}
+
+/**
  * Build the full list of tool definitions for the native adapter.
  */
 export function getNativeToolDefinitions(
   adapter: NativeSqliteAdapter,
 ): ToolDefinition[] {
-  // Cast to SqliteAdapter format for shared tools
-  const sharedAdapter = adapter as unknown as SqliteAdapter;
+  if (!isSqliteAdapter(adapter)) {
+    throw new Error("Native adapter is not structurally compatible with SqliteAdapter");
+  }
+  const sharedAdapter = adapter;
 
   const tools = [
     ...getCoreTools(sharedAdapter),

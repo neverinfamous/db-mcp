@@ -27,7 +27,7 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
         ensureSpatialite(adapter);
 
         // Handler-level enum validation (schema uses z.string() to avoid SDK raw MCP errors)
-        if (!(VALID_FORMATS as readonly string[]).includes(input.format)) {
+        if (!VALID_FORMATS.some((format) => format === input.format)) {
           return {
             success: false,
             error: `Invalid format: '${input.format}'. Must be one of: ${VALID_FORMATS.join(", ")}`,

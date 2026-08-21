@@ -29,6 +29,22 @@ import type { SqliteAdapter } from "../sqlite/sqlite-adapter.js";
 import type { SchemaManager } from "../sqlite/schema-manager.js";
 
 import { getResourceDefinitions } from "../sqlite/resources.js";
+function isSqliteAdapter(obj: unknown): obj is SqliteAdapter {
+  return (
+    typeof obj === "object" &&
+    obj !== null &&
+    "rawQuery" in obj &&
+    "isNativeBackend" in obj
+  );
+}
+
+function asSqliteAdapter(adapter: unknown): SqliteAdapter {
+  if (!isSqliteAdapter(adapter)) {
+    throw new Error("Adapter is not structurally compatible with SqliteAdapter");
+  }
+  return adapter;
+}
+
 import { getPromptDefinitions } from "../sqlite/prompts/index.js";
 import { getNativeToolDefinitions } from "./registration/index.js";
 
@@ -352,14 +368,14 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
    * Get resource definitions
    */
   override getResourceDefinitions(): ResourceDefinition[] {
-    return getResourceDefinitions(this as unknown as SqliteAdapter);
+    return getResourceDefinitions(asSqliteAdapter(this));
   }
 
   /**
    * Get prompt definitions
    */
   override getPromptDefinitions(): PromptDefinition[] {
-    return getPromptDefinitions(this as unknown as SqliteAdapter);
+    return getPromptDefinitions(asSqliteAdapter(this));
   }
 
   /**
