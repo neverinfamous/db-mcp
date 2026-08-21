@@ -43,13 +43,14 @@ export function buildProgressContext(
     "notification" in ctx.server &&
     typeof ctx.server.notification === "function"
   ) {
-    const pc: ProgressContext = {
-      server: ctx.server as NotificationSender, // structurally validated above
-    };
-    if (ctx.progressToken !== undefined) {
-      pc.progressToken = ctx.progressToken;
+    if (ctx.progressToken === undefined) {
+      return undefined;
     }
-    return pc;
+    
+    return {
+      server: ctx.server as NotificationSender, // structurally validated above
+      progressToken: ctx.progressToken,
+    };
   }
 
   return undefined;
