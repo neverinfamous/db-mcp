@@ -90,7 +90,6 @@ export function rowsFromSqlJsResult(result: {
   columns: string[];
   values: unknown[][];
 }): Record<string, unknown>[] {
-  const numColumns = result.columns.length;
   const numRows = result.values.length;
   const rows = new Array<Record<string, unknown>>(numRows);
   const cols = result.columns;
