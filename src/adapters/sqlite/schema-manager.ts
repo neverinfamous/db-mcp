@@ -173,6 +173,7 @@ export class SchemaManager {
         if (columnName) {
           const tableInfo = tableMap.get(tableName);
           if (tableInfo) {
+            tableInfo.columns ??= [];
             tableInfo.columns.push({
               name: columnName,
               type: (row["dataType"] as string | null) ?? "UNKNOWN",
@@ -191,6 +192,7 @@ export class SchemaManager {
         const vResult = await this.executor.executeReadQuery(`PRAGMA table_info("${vTable}")`);
         const tableInfo = tableMap.get(vTable);
         if (tableInfo) {
+          tableInfo.columns ??= [];
           for (const row of vResult.rows ?? []) {
             tableInfo.columns.push({
               name: row["name"] as string,
@@ -201,7 +203,7 @@ export class SchemaManager {
             });
           }
         }
-      } catch (e) {
+      } catch {
         // Ignore errors from missing virtual table modules (e.g. fts5 or spatialite in WASM)
       }
     }
