@@ -31,7 +31,7 @@ describe("SchemaManager", () => {
     it("should clear cached metadata", async () => {
       // First, populate cache by listing tables
       mockExecuteReadQuery.mockResolvedValue({
-        rows: [{ name: "users", type: "table" }],
+        rows: [{ tableName: "users", tableType: "table" }],
       } as QueryResult);
 
       await schemaManager.listTables();
@@ -43,7 +43,7 @@ describe("SchemaManager", () => {
       // Reset mock to verify it's called again
       mockExecuteReadQuery.mockClear();
       mockExecuteReadQuery.mockResolvedValue({
-        rows: [{ name: "users", type: "table" }],
+        rows: [{ tableName: "users", tableType: "table" }],
       } as QueryResult);
 
       await schemaManager.listTables();
@@ -54,40 +54,35 @@ describe("SchemaManager", () => {
   describe("listTables", () => {
     it("should list tables from sqlite_master", async () => {
       mockExecuteReadQuery.mockImplementation(async (sql: string) => {
-        if (sql.includes("SELECT name, type FROM sqlite_master")) {
-          return {
-            rows: [
-              { name: "users", type: "table" },
-              { name: "products", type: "table" },
-            ],
-          };
-        }
-        if (sql.includes('PRAGMA table_info("users")')) {
+        if (sql.includes("FROM sqlite_master m") && sql.includes("pragma_table_info")) {
           return {
             rows: [
               {
-                name: "id",
-                type: "INTEGER",
+                tableName: "users",
+                tableType: "table",
+                sql: "",
+                columnName: "id",
+                dataType: "INTEGER",
                 notnull: 1,
                 pk: 1,
                 dflt_value: null,
               },
               {
-                name: "name",
-                type: "TEXT",
+                tableName: "users",
+                tableType: "table",
+                sql: "",
+                columnName: "name",
+                dataType: "TEXT",
                 notnull: 0,
                 pk: 0,
                 dflt_value: null,
               },
-            ],
-          };
-        }
-        if (sql.includes('PRAGMA table_info("products")')) {
-          return {
-            rows: [
               {
-                name: "id",
-                type: "INTEGER",
+                tableName: "products",
+                tableType: "table",
+                sql: "",
+                columnName: "id",
+                dataType: "INTEGER",
                 notnull: 1,
                 pk: 1,
                 dflt_value: null,
@@ -108,22 +103,18 @@ describe("SchemaManager", () => {
     it("should skip FTS5 virtual tables", async () => {
       mockExecuteReadQuery.mockResolvedValueOnce({
         rows: [
-          { name: "articles", type: "table" },
-          { name: "articles_fts", type: "table" }, // FTS5 virtual
-          { name: "articles_fts_config", type: "table" }, // FTS5 shadow
-        ],
-      } as QueryResult);
-
-      // Only articles is processed
-      mockExecuteReadQuery.mockResolvedValueOnce({
-        rows: [
           {
-            name: "id",
-            type: "INTEGER",
+            tableName: "articles",
+            tableType: "table",
+            sql: "",
+            columnName: "id",
+            dataType: "INTEGER",
             notnull: 1,
             pk: 1,
             dflt_value: null,
           },
+          { tableName: "articles_fts", tableType: "table" }, // FTS5 virtual
+          { tableName: "articles_fts_config", tableType: "table" }, // FTS5 shadow
         ],
       } as QueryResult);
 
@@ -135,12 +126,14 @@ describe("SchemaManager", () => {
 
     it("should use cache on subsequent calls", async () => {
       mockExecuteReadQuery
-        .mockResolvedValueOnce({ rows: [{ name: "users", type: "table" }] })
         .mockResolvedValueOnce({
           rows: [
             {
-              name: "id",
-              type: "INTEGER",
+              tableName: "users",
+              tableType: "table",
+              sql: "",
+              columnName: "id",
+              dataType: "INTEGER",
               notnull: 1,
               pk: 1,
               dflt_value: null,
@@ -210,24 +203,18 @@ describe("SchemaManager", () => {
         .mockResolvedValueOnce({
           rows: [
             {
-              name: "idx_users_email",
-              tbl_name: "users",
+              indexName: "idx_users_email",
+              tableName: "users",
               sql: "CREATE INDEX idx_users_email ON users(email)",
+              columnName: "email",
             },
             {
-              name: "idx_products_sku",
-              tbl_name: "products",
+              indexName: "idx_products_sku",
+              tableName: "products",
               sql: "CREATE UNIQUE INDEX idx_products_sku ON products(sku)",
+              columnName: "sku",
             },
           ],
-        } as QueryResult)
-        // PRAGMA index_info for idx_users_email
-        .mockResolvedValueOnce({
-          rows: [{ name: "email" }],
-        } as QueryResult)
-        // PRAGMA index_info for idx_products_sku
-        .mockResolvedValueOnce({
-          rows: [{ name: "sku" }],
         } as QueryResult);
 
       const indexes = await schemaManager.getAllIndexes();
@@ -241,7 +228,7 @@ describe("SchemaManager", () => {
 
     it("should use cache on subsequent calls", async () => {
       mockExecuteReadQuery.mockResolvedValue({
-        rows: [{ name: "idx_test", tbl_name: "test", sql: "CREATE INDEX..." }],
+        rows: [{ indexName: "idx_test", tableName: "test", sql: "CREATE INDEX...", columnName: "col" }],
       });
 
       await schemaManager.getAllIndexes();
@@ -257,15 +244,15 @@ describe("SchemaManager", () => {
       mockExecuteReadQuery
         .mockResolvedValueOnce({
           rows: [
-            { name: "idx_users_email", tbl_name: "users", sql: "CREATE INDEX" },
+            { indexName: "idx_users_email", tableName: "users", sql: "CREATE INDEX", columnName: "email" },
             {
-              name: "idx_products_sku",
-              tbl_name: "products",
+              indexName: "idx_products_sku",
+              tableName: "products",
               sql: "CREATE INDEX",
+              columnName: "sku",
             },
           ],
-        })
-        .mockResolvedValue({ rows: [{ name: "col" }] });
+        });
 
       const indexes = await schemaManager.getTableIndexes("users");
 
@@ -279,14 +266,13 @@ describe("SchemaManager", () => {
       mockExecuteReadQuery
         // listTables query
         .mockResolvedValueOnce({
-          rows: [{ name: "users", type: "table" }],
-        })
-        // PRAGMA table_info
-        .mockResolvedValueOnce({
           rows: [
             {
-              name: "id",
-              type: "INTEGER",
+              tableName: "users",
+              tableType: "table",
+              sql: "",
+              columnName: "id",
+              dataType: "INTEGER",
               notnull: 1,
               pk: 1,
               dflt_value: null,
@@ -295,9 +281,8 @@ describe("SchemaManager", () => {
         })
         // getAllIndexes query
         .mockResolvedValueOnce({
-          rows: [{ name: "idx_users", tbl_name: "users", sql: "CREATE INDEX" }],
-        })
-        .mockResolvedValueOnce({ rows: [{ name: "id" }] });
+          rows: [{ indexName: "idx_users", tableName: "users", sql: "CREATE INDEX", columnName: "id" }],
+        });
 
       const schema = await schemaManager.getSchema();
 
@@ -315,15 +300,15 @@ describe("SchemaManager", () => {
       vi.spyOn(Date, "now").mockImplementation(() => currentTime);
 
       mockExecuteReadQuery.mockImplementation(async (sql: string) => {
-        if (sql.includes("SELECT name, type FROM sqlite_master")) {
-          return { rows: [{ name: "users", type: "table" }] };
-        }
-        if (sql.includes('PRAGMA table_info("users")')) {
+        if (sql.includes("FROM sqlite_master m") && sql.includes("pragma_table_info")) {
           return {
             rows: [
               {
-                name: "id",
-                type: "INTEGER",
+                tableName: "users",
+                tableType: "table",
+                sql: "",
+                columnName: "id",
+                dataType: "INTEGER",
                 notnull: 1,
                 pk: 1,
                 dflt_value: null,
@@ -361,28 +346,22 @@ describe("SchemaManager", () => {
   });
 
   describe("error handling", () => {
-    it("should skip table when describeTable fails", async () => {
+    it("should list tables successfully", async () => {
       mockExecuteReadQuery
         .mockResolvedValueOnce({
           rows: [
-            { name: "good_table", type: "table" },
-            { name: "bad_table", type: "table" },
-          ],
-        })
-        // good_table PRAGMA succeeds
-        .mockResolvedValueOnce({
-          rows: [
             {
-              name: "id",
-              type: "INTEGER",
+              tableName: "good_table",
+              tableType: "table",
+              sql: "",
+              columnName: "id",
+              dataType: "INTEGER",
               notnull: 1,
               pk: 1,
               dflt_value: null,
             },
           ],
-        })
-        // bad_table PRAGMA fails
-        .mockRejectedValueOnce(new Error("PRAGMA failed"));
+        });
 
       const tables = await schemaManager.listTables();
       expect(tables.length).toBe(1);
@@ -406,16 +385,14 @@ describe("SchemaManager", () => {
       expect(tableInfo.rowCount).toBeUndefined();
     });
 
-    it("should return empty columns when PRAGMA index_info fails", async () => {
+    it("should handle missing columns (empty columns) from sqlite query", async () => {
       mockExecuteReadQuery
         // getAllIndexes query
         .mockResolvedValueOnce({
           rows: [
-            { name: "idx_test", tbl_name: "test", sql: "CREATE UNIQUE INDEX" },
+            { indexName: "idx_test", tableName: "test", sql: "CREATE UNIQUE INDEX", columnName: null },
           ],
-        })
-        // PRAGMA index_info fails
-        .mockRejectedValueOnce(new Error("PRAGMA index_info failed"));
+        });
 
       const indexes = await schemaManager.getAllIndexes();
       expect(indexes.length).toBe(1);
