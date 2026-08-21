@@ -30,9 +30,17 @@ describe("SchemaManager", () => {
   describe("clearCache", () => {
     it("should clear cached metadata", async () => {
       // First, populate cache by listing tables
-      mockExecuteReadQuery.mockResolvedValue({
-        rows: [{ tableName: "users", tableType: "table" }],
-      } as QueryResult);
+      const mockListTables = async (sql: string) => {
+        if (sql.includes("WHERE type IN ('table', 'view')")) {
+          return { rows: [{ name: "users", type: "table", sql: "" }] };
+        }
+        if (sql.includes("pragma_table_info")) {
+          return { rows: [{ tableName: "users", columnName: "id", dataType: "INTEGER", notnull: 1, pk: 1, dflt_value: null }] };
+        }
+        return { rows: [] };
+      };
+
+      mockExecuteReadQuery.mockImplementation(mockListTables);
 
       await schemaManager.listTables();
       expect(mockExecuteReadQuery).toHaveBeenCalled();
@@ -42,9 +50,7 @@ describe("SchemaManager", () => {
 
       // Reset mock to verify it's called again
       mockExecuteReadQuery.mockClear();
-      mockExecuteReadQuery.mockResolvedValue({
-        rows: [{ tableName: "users", tableType: "table" }],
-      } as QueryResult);
+      mockExecuteReadQuery.mockImplementation(mockListTables);
 
       await schemaManager.listTables();
       expect(mockExecuteReadQuery).toHaveBeenCalled();
@@ -54,40 +60,21 @@ describe("SchemaManager", () => {
   describe("listTables", () => {
     it("should list tables from sqlite_master", async () => {
       mockExecuteReadQuery.mockImplementation(async (sql: string) => {
-        if (sql.includes("FROM sqlite_master m") && sql.includes("pragma_table_info")) {
+        if (sql.includes("WHERE type IN ('table', 'view')")) {
           return {
             rows: [
-              {
-                tableName: "users",
-                tableType: "table",
-                sql: "",
-                columnName: "id",
-                dataType: "INTEGER",
-                notnull: 1,
-                pk: 1,
-                dflt_value: null,
-              },
-              {
-                tableName: "users",
-                tableType: "table",
-                sql: "",
-                columnName: "name",
-                dataType: "TEXT",
-                notnull: 0,
-                pk: 0,
-                dflt_value: null,
-              },
-              {
-                tableName: "products",
-                tableType: "table",
-                sql: "",
-                columnName: "id",
-                dataType: "INTEGER",
-                notnull: 1,
-                pk: 1,
-                dflt_value: null,
-              },
-            ],
+              { name: "users", type: "table", sql: "" },
+              { name: "products", type: "table", sql: "" }
+            ]
+          };
+        }
+        if (sql.includes("pragma_table_info")) {
+          return {
+            rows: [
+              { tableName: "users", columnName: "id", dataType: "INTEGER", notnull: 1, pk: 1, dflt_value: null },
+              { tableName: "users", columnName: "name", dataType: "TEXT", notnull: 0, pk: 0, dflt_value: null },
+              { tableName: "products", columnName: "id", dataType: "INTEGER", notnull: 1, pk: 1, dflt_value: null }
+            ]
           };
         }
         return { rows: [] };
@@ -101,22 +88,25 @@ describe("SchemaManager", () => {
     });
 
     it("should skip FTS5 virtual tables", async () => {
-      mockExecuteReadQuery.mockResolvedValueOnce({
-        rows: [
-          {
-            tableName: "articles",
-            tableType: "table",
-            sql: "",
-            columnName: "id",
-            dataType: "INTEGER",
-            notnull: 1,
-            pk: 1,
-            dflt_value: null,
-          },
-          { tableName: "articles_fts", tableType: "table" }, // FTS5 virtual
-          { tableName: "articles_fts_config", tableType: "table" }, // FTS5 shadow
-        ],
-      } as QueryResult);
+      mockExecuteReadQuery.mockImplementation(async (sql: string) => {
+        if (sql.includes("WHERE type IN ('table', 'view')")) {
+          return {
+            rows: [
+              { name: "articles", type: "table", sql: "" },
+              { name: "articles_fts", type: "table", sql: "CREATE VIRTUAL TABLE articles_fts USING fts5" },
+              { name: "articles_fts_config", type: "table", sql: "" }
+            ]
+          };
+        }
+        if (sql.includes("pragma_table_info")) {
+          return {
+            rows: [
+              { tableName: "articles", columnName: "id", dataType: "INTEGER", notnull: 1, pk: 1, dflt_value: null }
+            ]
+          };
+        }
+        return { rows: [] };
+      });
 
       const tables = await schemaManager.listTables();
 
@@ -125,21 +115,15 @@ describe("SchemaManager", () => {
     });
 
     it("should use cache on subsequent calls", async () => {
-      mockExecuteReadQuery
-        .mockResolvedValueOnce({
-          rows: [
-            {
-              tableName: "users",
-              tableType: "table",
-              sql: "",
-              columnName: "id",
-              dataType: "INTEGER",
-              notnull: 1,
-              pk: 1,
-              dflt_value: null,
-            },
-          ],
-        });
+      mockExecuteReadQuery.mockImplementation(async (sql: string) => {
+        if (sql.includes("WHERE type IN ('table', 'view')")) {
+          return { rows: [{ name: "users", type: "table", sql: "" }] };
+        }
+        if (sql.includes("pragma_table_info")) {
+          return { rows: [{ tableName: "users", columnName: "id", dataType: "INTEGER", notnull: 1, pk: 1, dflt_value: null }] };
+        }
+        return { rows: [] };
+      });
 
       await schemaManager.listTables();
       const callCount = mockExecuteReadQuery.mock.calls.length;
@@ -263,26 +247,18 @@ describe("SchemaManager", () => {
 
   describe("getSchema", () => {
     it("should return full schema with tables and indexes", async () => {
-      mockExecuteReadQuery
-        // listTables query
-        .mockResolvedValueOnce({
-          rows: [
-            {
-              tableName: "users",
-              tableType: "table",
-              sql: "",
-              columnName: "id",
-              dataType: "INTEGER",
-              notnull: 1,
-              pk: 1,
-              dflt_value: null,
-            },
-          ],
-        })
-        // getAllIndexes query
-        .mockResolvedValueOnce({
-          rows: [{ indexName: "idx_users", tableName: "users", sql: "CREATE INDEX", columnName: "id" }],
-        });
+      mockExecuteReadQuery.mockImplementation(async (sql: string) => {
+        if (sql.includes("WHERE type IN ('table', 'view')")) {
+          return { rows: [{ name: "users", type: "table", sql: "" }] };
+        }
+        if (sql.includes("pragma_table_info")) {
+          return { rows: [{ tableName: "users", columnName: "id", dataType: "INTEGER", notnull: 1, pk: 1, dflt_value: null }] };
+        }
+        if (sql.includes("pragma_index_info")) {
+          return { rows: [{ indexName: "idx_users", tableName: "users", sql: "CREATE INDEX", columnName: "id" }] };
+        }
+        return { rows: [] };
+      });
 
       const schema = await schemaManager.getSchema();
 
@@ -300,21 +276,11 @@ describe("SchemaManager", () => {
       vi.spyOn(Date, "now").mockImplementation(() => currentTime);
 
       mockExecuteReadQuery.mockImplementation(async (sql: string) => {
-        if (sql.includes("FROM sqlite_master m") && sql.includes("pragma_table_info")) {
-          return {
-            rows: [
-              {
-                tableName: "users",
-                tableType: "table",
-                sql: "",
-                columnName: "id",
-                dataType: "INTEGER",
-                notnull: 1,
-                pk: 1,
-                dflt_value: null,
-              },
-            ],
-          };
+        if (sql.includes("WHERE type IN ('table', 'view')")) {
+          return { rows: [{ name: "users", type: "table", sql: "" }] };
+        }
+        if (sql.includes("pragma_table_info")) {
+          return { rows: [{ tableName: "users", columnName: "id", dataType: "INTEGER", notnull: 1, pk: 1, dflt_value: null }] };
         }
         return { rows: [] };
       });
@@ -347,21 +313,15 @@ describe("SchemaManager", () => {
 
   describe("error handling", () => {
     it("should list tables successfully", async () => {
-      mockExecuteReadQuery
-        .mockResolvedValueOnce({
-          rows: [
-            {
-              tableName: "good_table",
-              tableType: "table",
-              sql: "",
-              columnName: "id",
-              dataType: "INTEGER",
-              notnull: 1,
-              pk: 1,
-              dflt_value: null,
-            },
-          ],
-        });
+      mockExecuteReadQuery.mockImplementation(async (sql: string) => {
+        if (sql.includes("WHERE type IN ('table', 'view')")) {
+          return { rows: [{ name: "good_table", type: "table", sql: "" }] };
+        }
+        if (sql.includes("pragma_table_info")) {
+          return { rows: [{ tableName: "good_table", columnName: "id", dataType: "INTEGER", notnull: 1, pk: 1, dflt_value: null }] };
+        }
+        return { rows: [] };
+      });
 
       const tables = await schemaManager.listTables();
       expect(tables.length).toBe(1);
