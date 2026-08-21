@@ -109,11 +109,28 @@ export function createDetectSchemaRisksTool(
           .map((row) => row["name"] as string)
           .filter((name) => !(excludeSystem && isSpatialiteSystemTable(name)));
 
+        // Determine virtual tables to prevent UNION ALL count failures
+        const virtualTableNames = new Set<string>();
+        try {
+          const sqlResult = await adapter.executeReadQuery(`SELECT name, sql FROM sqlite_master WHERE type='table'`);
+          for (const row of sqlResult.rows ?? []) {
+            if ((row["sql"] as string)?.toUpperCase().includes("VIRTUAL TABLE")) {
+              virtualTableNames.add(row["name"] as string);
+            }
+          }
+        } catch {
+          // Ignore
+        }
+        
+        const safeTables = tablesToAnalyze.filter(t => !virtualTableNames.has(t));
+        const virtualTables = tablesToAnalyze.filter(t => virtualTableNames.has(t));
+        
         // Batch row counts to avoid N+1 queries
         const rowCounts = new Map<string, number>();
         const BATCH_SIZE = 50;
-        for (let i = 0; i < tablesToAnalyze.length; i += BATCH_SIZE) {
-          const batch = tablesToAnalyze.slice(i, i + BATCH_SIZE);
+        
+        for (let i = 0; i < safeTables.length; i += BATCH_SIZE) {
+          const batch = safeTables.slice(i, i + BATCH_SIZE);
           const queryParts = batch.map(
             (t) =>
               `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as cnt FROM "${t.replace(/"/g, '""')}"`,
@@ -135,6 +152,17 @@ export function createDetectSchemaRisksTool(
                 rowCounts.set(t, 0);
               }
             }
+          }
+        }
+        
+        for (const t of virtualTables) {
+          try {
+            const res = await adapter.executeReadQuery(
+              `SELECT COUNT(*) as cnt FROM "${t.replace(/"/g, '""')}"`,
+            );
+            rowCounts.set(t, toNum(res.rows?.[0]?.["cnt"]));
+          } catch {
+            rowCounts.set(t, 0);
           }
         }
 

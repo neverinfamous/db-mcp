@@ -225,9 +225,25 @@ async function batchSafeRowCounts(
   tables: string[],
 ): Promise<Map<string, number>> {
   const rowCounts = new Map<string, number>();
+  
+  const virtualTableNames = new Set<string>();
+  try {
+    const sqlResult = await adapter.executeReadQuery(`SELECT name, sql FROM sqlite_master WHERE type='table'`);
+    for (const row of sqlResult.rows ?? []) {
+      if ((row["sql"] as string)?.toUpperCase().includes("VIRTUAL TABLE")) {
+        virtualTableNames.add(row["name"] as string);
+      }
+    }
+  } catch {
+    // Ignore
+  }
+
+  const safeTables = tables.filter(t => !virtualTableNames.has(t));
+  const virtualTables = tables.filter(t => virtualTableNames.has(t));
+  
   const BATCH_SIZE = 50;
-  for (let i = 0; i < tables.length; i += BATCH_SIZE) {
-    const batch = tables.slice(i, i + BATCH_SIZE);
+  for (let i = 0; i < safeTables.length; i += BATCH_SIZE) {
+    const batch = safeTables.slice(i, i + BATCH_SIZE);
     const queryParts = batch.map(
       (t) =>
         `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as cnt FROM "${t.replace(/"/g, '""')}"`,
@@ -244,6 +260,11 @@ async function batchSafeRowCounts(
       }
     }
   }
+  
+  for (const t of virtualTables) {
+    rowCounts.set(t, await safeRowCount(adapter, t));
+  }
+  
   return rowCounts;
 }
 

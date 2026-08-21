@@ -97,13 +97,38 @@ export async function captureSchemaSnapshot(
     tablesList = tablesList.filter((n) => !n.includes("_fts_"));
 
     const tables = [];
-    
     // Batch column fetching to prevent N+1 queries
     const columnsByTable = new Map<string, Record<string, unknown>[]>();
+    
+    // Determine safe tables vs virtual tables to prevent UNION ALL crashes
+    const safeTables: string[] = [];
+    const virtualTables: string[] = [];
+    
+    try {
+      const sqlQuery = `SELECT name, sql FROM sqlite_master WHERE type='table'`;
+      const sqlResult = await adapter.executeReadQuery(sqlQuery);
+      const virtualTableNames = new Set(
+        (sqlResult.rows ?? [])
+          .filter(r => (r["sql"] as string)?.toUpperCase().includes("VIRTUAL TABLE"))
+          .map(r => r["name"] as string)
+      );
+      
+      for (const t of tablesList) {
+        if (virtualTableNames.has(t)) {
+          virtualTables.push(t);
+        } else {
+          safeTables.push(t);
+        }
+      }
+    } catch {
+      // Fallback: treat all as safe and rely on the catch block if it fails
+      safeTables.push(...tablesList);
+    }
+    
     try {
       const BATCH_SIZE = 50;
-      for (let i = 0; i < tablesList.length; i += BATCH_SIZE) {
-        const batch = tablesList.slice(i, i + BATCH_SIZE);
+      for (let i = 0; i < safeTables.length; i += BATCH_SIZE) {
+        const batch = safeTables.slice(i, i + BATCH_SIZE);
         for (const t of batch) columnsByTable.set(t, []);
         const queryParts = batch.map(t => `SELECT '${t.replace(/'/g, "''")}' as tableName, * FROM pragma_table_info('${t.replace(/'/g, "''")}')`);
         const query = queryParts.join(" UNION ALL ");
@@ -116,8 +141,7 @@ export async function captureSchemaSnapshot(
         }
       }
     } catch {
-      // Clear map on failure to trigger individual fallback
-      columnsByTable.clear();
+      // If batch fails (should be rare now), individual fallback will handle safe tables
     }
 
     for (const tableName of tablesList) {

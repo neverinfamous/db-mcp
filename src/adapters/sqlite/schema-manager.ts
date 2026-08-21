@@ -186,25 +186,66 @@ export class SchemaManager {
       }
     }
 
-    // Process virtual tables individually so a missing module doesn't crash the whole batch
-    for (const vTable of virtualTables) {
+    // Process virtual tables in small chunks to avoid N+1 queries, with fallback to individual
+    const V_BATCH_SIZE = 10;
+    for (let i = 0; i < virtualTables.length; i += V_BATCH_SIZE) {
+      const vBatch = virtualTables.slice(i, i + V_BATCH_SIZE);
+      const placeholders = vBatch.map(() => "?").join(",");
+      
       try {
-        const vResult = await this.executor.executeReadQuery(`PRAGMA table_info("${vTable}")`);
-        const tableInfo = tableMap.get(vTable);
-        if (tableInfo) {
-          tableInfo.columns ??= [];
-          for (const row of vResult.rows ?? []) {
-            tableInfo.columns.push({
-              name: row["name"] as string,
-              type: (row["type"] as string | null) ?? "UNKNOWN",
-              nullable: row["notnull"] === 0,
-              primaryKey: row["pk"] === 1,
-              defaultValue: row["dflt_value"],
-            });
+        const vBatchedResult = await this.executor.executeReadQuery(
+          `SELECT 
+             m.name as tableName, 
+             p.name as columnName, 
+             p.type as dataType, 
+             p."notnull", 
+             p.pk, 
+             p.dflt_value
+           FROM sqlite_master m
+           LEFT JOIN pragma_table_info(m.name) p
+           WHERE m.name IN (${placeholders})
+           ORDER BY m.name, p.cid`,
+           vBatch
+        );
+        for (const row of vBatchedResult.rows ?? []) {
+          const tableName = row["tableName"] as string;
+          const columnName = row["columnName"] as string | null;
+          if (columnName) {
+            const tableInfo = tableMap.get(tableName);
+            if (tableInfo) {
+              tableInfo.columns ??= [];
+              tableInfo.columns.push({
+                name: columnName,
+                type: (row["dataType"] as string | null) ?? "UNKNOWN",
+                nullable: row["notnull"] === 0,
+                primaryKey: row["pk"] === 1,
+                defaultValue: row["dflt_value"],
+              });
+            }
           }
         }
       } catch {
-        // Ignore errors from missing virtual table modules (e.g. fts5 or spatialite in WASM)
+        // Fallback to individual
+        for (const vTable of vBatch) {
+          try {
+            const vResult = await this.executor.executeReadQuery(`PRAGMA table_info("${vTable.replace(/"/g, '""')}")`);
+            const tableInfo = tableMap.get(vTable);
+            if (tableInfo) {
+              tableInfo.columns ??= [];
+              for (const row of vResult.rows ?? []) {
+                tableInfo.columns.push({
+                  name: row["name"] as string,
+                  type: (row["type"] as string | null) ?? "UNKNOWN",
+                  nullable: row["notnull"] === 0,
+                  primaryKey: row["pk"] === 1,
+                  defaultValue: row["dflt_value"],
+                });
+              }
+            }
+          } catch {
+            // Ignore errors from missing virtual table modules (e.g. fts5 or spatialite in WASM)
+          }
+        }
       }
     }
 

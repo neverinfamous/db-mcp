@@ -133,11 +133,29 @@ export async function buildForeignKeyGraph(
     // We assume modern SQLite here.
   }
 
+  // Determine virtual tables to prevent UNION ALL count failures
+  const virtualTableNames = new Set<string>();
+  try {
+    const sqlResult = await adapter.executeReadQuery(`SELECT name, sql FROM sqlite_master WHERE type='table'`);
+    for (const row of sqlResult.rows ?? []) {
+      if ((row["sql"] as string)?.toUpperCase().includes("VIRTUAL TABLE")) {
+        virtualTableNames.add(row["name"] as string);
+      }
+    }
+  } catch {
+    // Ignore on error
+  }
+  
+  const safeTables = targetTables.filter(t => !virtualTableNames.has(t));
+  const virtualTables = targetTables.filter(t => virtualTableNames.has(t));
+
   // Handle nodes and row counts
   if (options.includeRowCounts && targetTables.length > 0) {
     const BATCH_SIZE = 50;
-    for (let i = 0; i < targetTables.length; i += BATCH_SIZE) {
-      const batch = targetTables.slice(i, i + BATCH_SIZE);
+    
+    // 1. Process safe tables in batches
+    for (let i = 0; i < safeTables.length; i += BATCH_SIZE) {
+      const batch = safeTables.slice(i, i + BATCH_SIZE);
       const queryParts = batch.map(
         (t) =>
           `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as count FROM "${t.replace(/"/g, '""')}"`
@@ -163,6 +181,18 @@ export async function buildForeignKeyGraph(
             nodes.push({ table: t, rowCount: 0 });
           }
         }
+      }
+    }
+    
+    // 2. Process virtual tables individually
+    for (const t of virtualTables) {
+      try {
+        const res = await adapter.executeReadQuery(
+          `SELECT COUNT(*) as count FROM "${t.replace(/"/g, '""')}"`
+        );
+        nodes.push({ table: t, rowCount: Number(res.rows?.[0]?.["count"]) || 0 });
+      } catch {
+        nodes.push({ table: t, rowCount: 0 });
       }
     }
   } else if (!options.includeRowCounts) {

@@ -215,7 +215,7 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Check 2: Missing FK indexes
-        let tableFilter = `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`;
+        let tableFilter = `SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`;
         if (input.table) {
           const escaped = input.table.replace(/'/g, "''");
           tableFilter += ` AND name = '${escaped}'`;
@@ -223,6 +223,7 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
         const tableList = await adapter.executeReadQuery(tableFilter);
 
         try {
+          // FK filter still uses the same CTE approach, it ignores sql column
           const fkFilter = `WITH user_tables AS (${tableFilter})
             SELECT t.name as tableName, f."from" as fromCol 
             FROM user_tables t 
@@ -261,7 +262,14 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
         const unindexedTables: string[] = [];
         for (const row of tableList.rows ?? []) {
           const tableName = row["name"] as string;
+          const sql = row["sql"] as string | undefined;
+          
           if (excludeSystem && isSpatialiteSystemTable(tableName)) continue;
+          
+          // Secondary indexes generally don't apply to virtual tables (like FTS5)
+          // Skipping them prevents UNION ALL batch failures and N+1 query loops.
+          if (sql?.toUpperCase().includes("VIRTUAL TABLE")) continue;
+          
           const tableIdxs = byTable.get(tableName) ?? [];
 
           // Skip if already has user indexes

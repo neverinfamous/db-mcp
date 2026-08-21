@@ -169,20 +169,29 @@ export function createStorageAnalysisTool(
           } catch {
             // dbstat not available — fallback to basic table list
             const tablesResult = await adapter.executeReadQuery(
-              `SELECT name FROM sqlite_master
+              `SELECT name, sql FROM sqlite_master
                WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
                ORDER BY name`,
             );
 
-            // Fetch row counts in batches to avoid N+1 queries
-            const fallbackTables = (tablesResult.rows ?? [])
-              .map(r => r["name"] as string)
-              .filter(t => !excludeSystem || !isSpatialiteSystemTable(t));
+            // Segregate safe tables from virtual tables to prevent UNION ALL batches from failing
+            const filteredRows = (tablesResult.rows ?? [])
+              .filter(r => !excludeSystem || !isSpatialiteSystemTable(r["name"] as string));
+              
+            const safeTables = filteredRows
+              .filter(r => !(r["sql"] as string)?.toUpperCase().includes("VIRTUAL TABLE"))
+              .map(r => r["name"] as string);
+              
+            const virtualTables = filteredRows
+              .filter(r => (r["sql"] as string)?.toUpperCase().includes("VIRTUAL TABLE"))
+              .map(r => r["name"] as string);
             
             const fallbackCounts = new Map<string, number>();
             const FALLBACK_BATCH = 50;
-            for (let i = 0; i < fallbackTables.length; i += FALLBACK_BATCH) {
-               const batch = fallbackTables.slice(i, i + FALLBACK_BATCH);
+            
+            // Process safe tables in batches
+            for (let i = 0; i < safeTables.length; i += FALLBACK_BATCH) {
+               const batch = safeTables.slice(i, i + FALLBACK_BATCH);
                const queryParts = batch.map(t => `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as cnt FROM "${t.replace(/"/g, '""')}"`);
                const query = queryParts.join(" UNION ALL ");
                try {
@@ -201,7 +210,18 @@ export function createStorageAnalysisTool(
                  }
                }
             }
+            
+            // Process virtual tables individually
+            for (const t of virtualTables) {
+              try {
+                const res = await adapter.executeReadQuery(`SELECT COUNT(*) as cnt FROM "${t.replace(/"/g, '""')}"`);
+                fallbackCounts.set(t, Number(res.rows?.[0]?.["cnt"] ?? 0));
+              } catch {
+                fallbackCounts.set(t, 0);
+              }
+            }
 
+            const fallbackTables = [...safeTables, ...virtualTables];
             for (const tableName of fallbackTables) {
               const rowCount = fallbackCounts.get(tableName) ?? 0;
 

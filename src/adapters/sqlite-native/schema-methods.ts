@@ -89,23 +89,61 @@ export async function listTables(
     }
   }
 
-  for (const vTable of virtualTables) {
+  const V_BATCH_SIZE = 10;
+  for (let i = 0; i < virtualTables.length; i += V_BATCH_SIZE) {
+    const vBatch = virtualTables.slice(i, i + V_BATCH_SIZE);
+    const placeholders = vBatch.map(() => "?").join(",");
+    
     try {
-      const vResult = await adapter.executeReadQuery(`PRAGMA table_info("${vTable.replace(/"/g, '""')}")`);
-      const tableInfo = tableMap.get(vTable);
-      if (tableInfo) {
-        tableInfo.columns ??= [];
-        for (const row of vResult.rows ?? []) {
-          tableInfo.columns.push({
-            name: typeof row["name"] === "string" ? row["name"] : "",
-            type: typeof row["type"] === "string" ? row["type"] : "UNKNOWN",
-            nullable: row["notnull"] === 0,
-            primaryKey: row["pk"] === 1,
-          });
+      const vBatchedResult = await adapter.executeReadQuery(
+        `SELECT 
+           m.name as tableName, 
+           p.name as columnName, 
+           p.type as dataType, 
+           p."notnull", 
+           p.pk
+         FROM sqlite_master m
+         LEFT JOIN pragma_table_info(m.name) p
+         WHERE m.name IN (${placeholders})
+         ORDER BY m.name, p.cid`,
+         vBatch
+      );
+      for (const row of vBatchedResult.rows ?? []) {
+        const tableName = row["tableName"] as string;
+        const columnName = row["columnName"] as string | null;
+        if (columnName) {
+          const tableInfo = tableMap.get(tableName);
+          if (tableInfo) {
+            tableInfo.columns ??= [];
+            tableInfo.columns.push({
+              name: columnName,
+              type: typeof row["dataType"] === "string" ? row["dataType"] : "UNKNOWN",
+              nullable: row["notnull"] === 0,
+              primaryKey: row["pk"] === 1,
+            });
+          }
         }
       }
     } catch {
-      // Ignore errors from missing virtual table modules
+      for (const vTable of vBatch) {
+        try {
+          const vResult = await adapter.executeReadQuery(`PRAGMA table_info("${vTable.replace(/"/g, '""')}")`);
+          const tableInfo = tableMap.get(vTable);
+          if (tableInfo) {
+            tableInfo.columns ??= [];
+            for (const row of vResult.rows ?? []) {
+              tableInfo.columns.push({
+                name: typeof row["name"] === "string" ? row["name"] : "",
+                type: typeof row["type"] === "string" ? row["type"] : "UNKNOWN",
+                nullable: row["notnull"] === 0,
+                primaryKey: row["pk"] === 1,
+              });
+            }
+          }
+        } catch {
+          // Ignore errors from missing virtual table modules
+        }
+      }
     }
   }
 
