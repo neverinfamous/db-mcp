@@ -187,7 +187,7 @@ export function parseAllowedIoRoots(
         Array.isArray(parsed) &&
         parsed.every((p) => typeof p === "string" && isAbsolute(p))
       ) {
-        paths = parsed as string[];
+        paths = parsed.filter((p): p is string => typeof p === "string");
       } else {
         throw new ConfigurationError("Must be an array of absolute paths");
       }

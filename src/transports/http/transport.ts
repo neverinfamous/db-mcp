@@ -11,7 +11,7 @@
  * - Stateless (opt-in): Lightweight serverless-compatible mode
  */
 
-import express, { type RequestHandler } from "express";
+import express from "express";
 import type { Request, Response } from "express";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { localhostHostValidation } from "@modelcontextprotocol/sdk/server/middleware/hostHeaderValidation.js";
@@ -144,9 +144,8 @@ export class HttpTransport {
     // Body size enforcement via express.json limit
     const maxBodyBytes =
       this.state.config.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
-    this.state.app.use(
-      express.json({ limit: maxBodyBytes }) as unknown as RequestHandler,
-    );
+    const jsonMiddleware = express.json({ limit: maxBodyBytes });
+    this.state.app.use((req, res, next) => jsonMiddleware(req, res, next));
 
     // Determine resource URI
     const resourceUri =

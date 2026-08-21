@@ -35,7 +35,7 @@ export const logger = new Logger();
  * Create a module-specific logger
  */
 export function createModuleLogger(module: string): ModuleLogger {
-  return logger.child(module);
+  return logger.child(module as import("./types.js").LogModule);
 }
 
 // Initialize log level from environment

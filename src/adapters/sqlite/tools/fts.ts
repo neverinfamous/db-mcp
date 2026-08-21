@@ -110,10 +110,10 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
         };
       } catch (error: unknown) {
         if (isFts5UnavailableError(error)) {
-          return buildFts5UnavailableError(
-            (params as { tableName?: string } | null)?.tableName ||
-              (params as { ftsTable?: string } | null)?.ftsTable,
-          );
+          const p = typeof params === "object" && params !== null ? (params as Record<string, unknown>) : {};
+          const tableName = typeof p["tableName"] === "string" ? p["tableName"] : undefined;
+          const ftsTable = typeof p["ftsTable"] === "string" ? p["ftsTable"] : undefined;
+          return buildFts5UnavailableError(tableName || ftsTable);
         }
         return formatHandlerError(error);
       }

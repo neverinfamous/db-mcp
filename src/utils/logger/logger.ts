@@ -97,7 +97,8 @@ function sanitizeContext(context: LogContext): LogContext {
       value !== null &&
       !Array.isArray(value)
     ) {
-      result[key] = sanitizeContext(value as LogContext);
+      const nestedContext = value as unknown as LogContext; // structurally validated above
+      result[key] = sanitizeContext(nestedContext);
     } else {
       result[key] = value;
     }
@@ -362,7 +363,7 @@ export class Logger {
   /**
    * Create a child logger (alias for forModule)
    */
-  child(module: string): ModuleLogger {
-    return new ModuleLogger(this, module as LogModule);
+  child(module: LogModule): ModuleLogger {
+    return new ModuleLogger(this, module);
   }
 }

@@ -42,7 +42,7 @@ export class SandboxPool {
         await SandboxPool.initialize();
     }
 
-    async execute(code: string, apiBindings: Record<string, unknown>, timeoutMs?: number): Promise<SandboxResult> {
+    async execute(code: string, apiBindings: import("./types.js").ApiBindings, timeoutMs?: number): Promise<SandboxResult> {
         if (!SandboxPool.cachedIvmLib) {
           await SandboxPool.initialize();
         }

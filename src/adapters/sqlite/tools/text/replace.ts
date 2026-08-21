@@ -32,14 +32,14 @@ export function createTextReplaceTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       try {
         const input = TextReplaceSchema.parse(params);
-        const p = params as Record<string, unknown>;
+        const p = typeof params === "object" && params !== null ? (params as Record<string, unknown>) : {};
         const queryParams: unknown[] = [];
 
-        const tableStr = input.table || (p["tableName"] as string) || "";
-        const columnStr = input.column || (p["columnName"] as string) || "";
-        const searchStr = input.search || (p["searchPattern"] as string) || "";
+        const tableStr = input.table || (typeof p["tableName"] === "string" ? p["tableName"] : undefined) || "";
+        const columnStr = input.column || (typeof p["columnName"] === "string" ? p["columnName"] : undefined) || "";
+        const searchStr = input.search || (typeof p["searchPattern"] === "string" ? p["searchPattern"] : undefined) || "";
         const replaceStr =
-          input.replacement || (p["replaceWith"] as string) || "";
+          input.replacement || (typeof p["replaceWith"] === "string" ? p["replaceWith"] : undefined) || "";
 
         if (!tableStr || !columnStr) {
           throw new ValidationError("Table and column are required");

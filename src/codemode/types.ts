@@ -179,6 +179,16 @@ export interface ExecutionRecord {
 // =============================================================================
 
 /**
+ * Function type for API bindings injected into the sandbox
+ */
+export type ApiBindingFn = (...args: unknown[]) => Promise<unknown>;
+
+/**
+ * Map of API bindings injected into the sandbox
+ */
+export type ApiBindings = Record<string, Record<string, ApiBindingFn> | ApiBindingFn>;
+
+/**
  * Tool group API interface - each group exposes its tools as methods
  */
 export interface GroupApi {

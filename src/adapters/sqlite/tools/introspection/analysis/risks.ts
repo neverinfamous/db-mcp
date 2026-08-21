@@ -64,17 +64,15 @@ export function createMigrationRisksTool(
 
         // Get existing table info for context
         // Ensure schema manager is initialized or fallback
-        const _schemaManager =
-          "schemaManager" in adapter
-            ? (Reflect.get(adapter, "schemaManager") as { getRawTableNames: () => Promise<string[]> })
-            : undefined;
+        const sm: unknown = "schemaManager" in adapter ? Reflect.get(adapter, "schemaManager") : undefined;
+        const _schemaManager = typeof sm === "object" && sm !== null ? (sm as Record<string, unknown>) : undefined;
         let tableNames: string[];
 
         if (
           _schemaManager &&
-          typeof _schemaManager.getRawTableNames === "function"
+          typeof _schemaManager["getRawTableNames"] === "function"
         ) {
-          tableNames = await _schemaManager.getRawTableNames();
+          tableNames = await (_schemaManager["getRawTableNames"] as () => Promise<string[]>)();
         } else {
           const tablesResult = await adapter.executeReadQuery(
             `SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name`,

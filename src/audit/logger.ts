@@ -282,8 +282,11 @@ export class AuditLogger {
         params.push(filters.toTimestamp);
       }
 
-      const totalCount = (db.prepare(countSql).get(...params) as { c: number })
-        .c;
+      const countRow = db.prepare(countSql).get(...params);
+      const totalCount =
+        countRow !== null && countRow !== undefined && typeof countRow === "object" && "c" in countRow
+          ? Number(countRow.c)
+          : 0;
 
       sql += " ORDER BY timestamp DESC LIMIT ? OFFSET ?";
       params.push(filters.limit ?? 50);

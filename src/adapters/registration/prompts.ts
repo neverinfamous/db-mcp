@@ -58,24 +58,35 @@ export function registerPromptImpl(
     const safeArgs: Record<string, string> = args ?? {};
     const result = await prompt.handler(safeArgs, context);
 
-    const messages: {
-      role: "user" | "assistant";
-      content: { type: "text"; text: string };
-    }[] = Array.isArray(result)
-      ? (result as {
-          role: "user" | "assistant";
-          content: { type: "text"; text: string };
-        }[])
+    interface MessageShape { role: "user" | "assistant"; content: { type: "text"; text: string } }
+    const rawMessages = Array.isArray(result)
+      ? result
       : result !== null &&
-          result !== undefined &&
           typeof result === "object" &&
           "messages" in result &&
           Array.isArray(result.messages)
-        ? (result.messages as {
-            role: "user" | "assistant";
-            content: { type: "text"; text: string };
-          }[])
-        : [
+        ? result.messages
+        : null;
+        
+    const messages: MessageShape[] = rawMessages ? rawMessages.map((rawM: unknown) => {
+      const m = rawM;
+      if (m !== null && typeof m === "object" && "role" in m && "content" in m) {
+        const role = m.role;
+        const content = m.content;
+        if (
+          (role === "user" || role === "assistant") &&
+          content !== null &&
+          typeof content === "object" &&
+          "type" in content &&
+          "text" in content &&
+          content.type === "text" &&
+          typeof content.text === "string"
+        ) {
+          return { role, content: { type: "text", text: content.text } };
+        }
+      }
+      return { role: "assistant", content: { type: "text", text: String(rawM) } };
+    }) : [
             {
               role: "assistant" as const,
               content: {

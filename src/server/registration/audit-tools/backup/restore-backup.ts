@@ -10,6 +10,18 @@ import { AuditRestoreBackupOutputSchema } from "../../../../adapters/sqlite/sche
 import { redactSqlLiterals, validateDdl } from "../helpers.js";
 import { toSDK } from "../../../../utils/annotations.js";
 
+interface SnapshotRecord {
+  ddl?: string;
+  metadata?: {
+    target?: string;
+    timestamp?: string;
+  };
+}
+
+function isSnapshotRecord(obj: unknown): obj is SnapshotRecord {
+  return typeof obj === "object" && obj !== null;
+}
+
 export function registerRestoreBackupTool(_server: McpServer, _backupManager: BackupManager, _adaptersMap: Map<string, DatabaseAdapter>): void {
     _server.registerTool(
         "sqlite_audit_restore_backup",
@@ -88,7 +100,8 @@ export function registerRestoreBackupTool(_server: McpServer, _backupManager: Ba
             };
           }
 
-          const ddl = (snapshot as { ddl?: string }).ddl ?? "";
+          const snapRec: SnapshotRecord = isSnapshotRecord(snapshot) ? snapshot : { ddl: "" };
+          const ddl: string = snapRec.ddl ?? "";
           if (!ddl.trim()) {
             const errRes = {
               success: false,

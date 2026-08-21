@@ -73,17 +73,15 @@ export async function captureSchemaSnapshot(
 
   if (sections.includes("tables")) {
     // Prefer schema manager if available, fallback to raw query
-    const _schemaManager =
-      "schemaManager" in adapter
-        ? (Reflect.get(adapter, "schemaManager") as { getRawTableNames: () => Promise<string[]> })
-        : undefined;
+    const sm: unknown = "schemaManager" in adapter ? Reflect.get(adapter, "schemaManager") : undefined;
+    const _schemaManager = typeof sm === "object" && sm !== null ? (sm as Record<string, unknown>) : undefined;
     let tablesList: string[];
 
     if (
       _schemaManager &&
-      typeof _schemaManager.getRawTableNames === "function"
+      typeof _schemaManager["getRawTableNames"] === "function"
     ) {
-      tablesList = await _schemaManager.getRawTableNames();
+      tablesList = await (_schemaManager["getRawTableNames"] as () => Promise<string[]>)();
     } else {
       const tablesResult = await adapter.executeReadQuery(
         `SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_mcp_%' ORDER BY name`,

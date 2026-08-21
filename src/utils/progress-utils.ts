@@ -36,13 +36,23 @@ export interface ProgressContext {
 export function buildProgressContext(
   ctx: RequestContext | undefined,
 ): ProgressContext | undefined {
-  if (ctx?.server === undefined || ctx.progressToken === undefined) {
-    return undefined;
+  if (
+    ctx &&
+    typeof ctx.server === "object" &&
+    ctx.server !== null &&
+    "notification" in ctx.server &&
+    typeof ctx.server.notification === "function"
+  ) {
+    const pc: ProgressContext = {
+      server: ctx.server as NotificationSender, // structurally validated above
+    };
+    if (ctx.progressToken !== undefined) {
+      pc.progressToken = ctx.progressToken;
+    }
+    return pc;
   }
-  return {
-    server: ctx.server as NotificationSender,
-    progressToken: ctx.progressToken,
-  };
+
+  return undefined;
 }
 
 /**

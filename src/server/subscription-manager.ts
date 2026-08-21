@@ -35,6 +35,13 @@ export class SubscriptionManager {
           extra.requestInfo?.headers["mcp-session-id"] ??
           undefined;
 
+        if (Array.isArray(sessionId)) {
+          sessionId = sessionId[0];
+        }
+        if (typeof sessionId !== "string") {
+          sessionId = undefined;
+        }
+
         if (sessionId === undefined && config.transport === "stdio") {
           sessionId = "stdio";
         }
@@ -49,7 +56,7 @@ export class SubscriptionManager {
           throw new ValidationError(`Resource ${uri} is not subscribable`);
         }
 
-        this.subscribe(uri, sessionId as string | undefined);
+        this.subscribe(uri, sessionId);
         return {};
       },
     );
@@ -64,11 +71,18 @@ export class SubscriptionManager {
           extra.requestInfo?.headers["mcp-session-id"] ??
           undefined;
 
+        if (Array.isArray(sessionId)) {
+          sessionId = sessionId[0];
+        }
+        if (typeof sessionId !== "string") {
+          sessionId = undefined;
+        }
+
         if (sessionId === undefined && config.transport === "stdio") {
           sessionId = "stdio";
         }
 
-        this.unsubscribe(uri, sessionId as string | undefined);
+        this.unsubscribe(uri, sessionId);
         return {};
       },
     );

@@ -56,14 +56,12 @@ export async function buildForeignKeyGraph(
 }> {
   const excludeSystem = options.excludeSystemTables !== false;
   // Get all user tables (exclude internal/system)
-  const _schemaManager =
-    "schemaManager" in adapter
-      ? (Reflect.get(adapter, "schemaManager") as { getRawTableNames: () => Promise<string[]> })
-      : undefined;
+  const sm: unknown = "schemaManager" in adapter ? Reflect.get(adapter, "schemaManager") : undefined;
+  const _schemaManager = typeof sm === "object" && sm !== null ? (sm as Record<string, unknown>) : undefined;
   let tableNames: string[];
 
-  if (_schemaManager && typeof _schemaManager.getRawTableNames === "function") {
-    tableNames = await _schemaManager.getRawTableNames();
+  if (_schemaManager && typeof _schemaManager["getRawTableNames"] === "function") {
+    tableNames = await (_schemaManager["getRawTableNames"] as () => Promise<string[]>)();
   } else {
     const tablesResult = await adapter.executeReadQuery(
       `SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_mcp_%' ORDER BY name`,

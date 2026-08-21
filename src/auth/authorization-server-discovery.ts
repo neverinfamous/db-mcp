@@ -114,7 +114,7 @@ export class AuthorizationServerDiscovery {
         );
       }
 
-      const metadata = (await response.json()) as AuthorizationServerMetadata;
+      const metadata: unknown = await response.json();
 
       // Validate required fields per RFC 8414
       this.validateMetadata(metadata);
@@ -149,8 +149,20 @@ export class AuthorizationServerDiscovery {
   /**
    * Validate required metadata fields per RFC 8414
    */
-  private validateMetadata(metadata: AuthorizationServerMetadata): void {
-    if (!metadata.issuer) {
+  private validateMetadata(
+    metadata: unknown,
+  ): asserts metadata is AuthorizationServerMetadata {
+    if (metadata === null || metadata === undefined || typeof metadata !== "object") {
+      throw new DbMcpError(
+        "Invalid metadata payload",
+        "AUTH_DISCOVERY_INVALID",
+        ErrorCategory.VALIDATION,
+      );
+    }
+    
+    const m = metadata as Partial<AuthorizationServerMetadata>;
+
+    if (!m.issuer) {
       throw new DbMcpError(
         "Missing required field: issuer",
         "AUTH_DISCOVERY_INVALID",
@@ -158,7 +170,7 @@ export class AuthorizationServerDiscovery {
       );
     }
 
-    if (!metadata.token_endpoint) {
+    if (!m.token_endpoint) {
       throw new DbMcpError(
         "Missing required field: token_endpoint",
         "AUTH_DISCOVERY_INVALID",
@@ -167,8 +179,8 @@ export class AuthorizationServerDiscovery {
     }
 
     try {
-      new URL(metadata.issuer);
-      new URL(metadata.token_endpoint);
+      new URL(m.issuer);
+      new URL(m.token_endpoint);
     } catch {
       throw new DbMcpError(
         "Invalid URL format in metadata fields",
@@ -181,7 +193,7 @@ export class AuthorizationServerDiscovery {
     // Per RFC 8414 §3.3, issuer MUST be identical to the authorization server URL
     // F-2: Fail closed on mismatch to prevent key set swapping via DNS spoofing
     const expectedIssuer = this.authServerUrl;
-    if (metadata.issuer !== expectedIssuer) {
+    if (m.issuer !== expectedIssuer) {
       throw new DbMcpError(
         `Issuer validation failed. Per RFC 8414 §3.3, the issuer MUST be identical to the authorization server URL.`,
         "AUTH_ISSUER_MISMATCH",

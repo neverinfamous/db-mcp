@@ -14,7 +14,6 @@
 
 import type {
   ToolDefinition,
-  ToolGroup,
   RequestContext,
 } from "../types/index.js";
 import { buildProgressContext, sendProgress } from "../utils/progress-utils.js";
@@ -170,8 +169,10 @@ function normalizeParams(methodName: string, args: unknown[]): unknown {
 // Group API Factory
 // =============================================================================
 
+import type { ApiBindings, ApiBindingFn } from "./types.js";
+
 /** Type alias for group API record */
-type GroupApiRecord = Record<string, (...args: unknown[]) => Promise<unknown>>;
+type GroupApiRecord = Record<string, ApiBindingFn>;
 
 /**
  * Create a group API from tool definitions.
@@ -363,7 +364,7 @@ export class SqliteApi {
   /**
    * Get method names for a group
    */
-  getGroupMethods(group: ToolGroup): string[] {
+  getGroupMethods(group: string): string[] {
     const groupApi = Reflect.get(this, group) as
       | GroupApiRecord
       | undefined;
@@ -378,8 +379,8 @@ export class SqliteApi {
    * This is the object injected as `sqlite` in the sandbox.
    * Includes group namespaces + top-level aliases for common operations.
    */
-  createSandboxBindings(): Record<string, unknown> {
-    const bindings: Record<string, unknown> = {};
+  createSandboxBindings(): ApiBindings {
+    const bindings: ApiBindings = {};
 
     // Only expose groups that actually have tools in the current environment
     const activeGroups = this.getGroups();
@@ -394,28 +395,31 @@ export class SqliteApi {
 
       // Top-level convenience aliases (if core group is active)
       if (activeGroups.includes("core")) {
-        bindings["readQuery"] = this.core["readQuery"];
-        bindings["writeQuery"] = this.core["writeQuery"];
+        bindings["readQuery"] = this.core["readQuery"] as ApiBindingFn;
+        bindings["writeQuery"] = this.core["writeQuery"] as ApiBindingFn;
       }
       
       if (activeGroups.includes("schema")) {
-        bindings["listTables"] = this.schema["listTables"];
-        bindings["describeTable"] = this.schema["describeTable"];
+        bindings["listTables"] = this.schema["listTables"] as ApiBindingFn;
+        bindings["describeTable"] = this.schema["describeTable"] as ApiBindingFn;
       }
 
     // Progress notification reporting
-    bindings["reportProgress"] = async (
-      progress: number,
-      total?: number,
-      message?: string,
+    bindings["reportProgress"] = (async (
+      progress: unknown,
+      total?: unknown,
+      message?: unknown,
     ): Promise<void> => {
+      const p = typeof progress === "number" ? progress : 0;
+      const t = typeof total === "number" ? total : undefined;
+      const m = typeof message === "string" ? message : undefined;
       if (this.baseContext) {
         const progressCtx = buildProgressContext(this.baseContext);
         if (progressCtx) {
-          await sendProgress(progressCtx, progress, total, message);
+          await sendProgress(progressCtx, p, t, m);
         }
       }
-    };
+    }) as ApiBindingFn;
 
     // Top-level help
     bindings["help"] = (): Promise<{
@@ -426,7 +430,7 @@ export class SqliteApi {
       const groups = this.getGroups();
       let totalMethods = 0;
       for (const group of groups) {
-        totalMethods += this.getGroupMethods(group as ToolGroup).length;
+        totalMethods += this.getGroupMethods(group).length;
       }
       return Promise.resolve({
         groups,

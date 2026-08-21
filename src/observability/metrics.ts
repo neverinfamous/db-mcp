@@ -126,19 +126,21 @@ export class MetricsRegistry {
         GROUP BY tool
       `,
         )
-        .all() as {
-        tool: string;
-        max_calls: number;
-        max_errors: number;
-        max_tokens: number;
-      }[];
+        .all();
 
       for (const row of rows) {
+        if (row === null || row === undefined || typeof row !== "object") continue;
+        
+        const tool = "tool" in row ? String(row.tool) : "unknown";
+        const maxCalls = "max_calls" in row ? Number(row.max_calls) : 0;
+        const maxErrors = "max_errors" in row ? Number(row.max_errors) : 0;
+        const maxTokens = "max_tokens" in row ? Number(row.max_tokens) : 0;
+
         const metric = new ToolMetric();
-        metric.calls = row.max_calls;
-        metric.errors = row.max_errors;
-        metric.tokens = row.max_tokens;
-        this.tools.set(row.tool, metric);
+        metric.calls = maxCalls;
+        metric.errors = maxErrors;
+        metric.tokens = maxTokens;
+        this.tools.set(tool, metric);
       }
       logger.info(`Loaded historical metrics for ${rows.length} tools`, {
         module: "METRICS",
@@ -227,7 +229,11 @@ export class MetricsRegistry {
     metric.record();
   }
 
-  getSummary(): Record<string, unknown> {
+  getSummary(): {
+    tools: Record<string, MetricSummary>;
+    resources: Record<string, ResourceMetricSummary>;
+    timestamp: string;
+  } {
     const toolsSummary: Record<string, MetricSummary> = {};
     for (const [name, metric] of this.tools.entries()) {
       toolsSummary[name] = metric.getSummary();

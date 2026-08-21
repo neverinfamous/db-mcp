@@ -47,9 +47,10 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
         let offset = 0;
         if (input.cursor) {
           try {
-            const cursorData = JSON.parse(
+            const parsed: unknown = JSON.parse(
               Buffer.from(input.cursor, "base64").toString("utf8"),
-            ) as Record<string, unknown>;
+            );
+            const cursorData = typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>) : {};
             if (typeof cursorData["offset"] === "number")
               offset = cursorData["offset"];
           } catch {

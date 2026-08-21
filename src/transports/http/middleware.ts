@@ -9,7 +9,7 @@ import cors from "cors";
 import rateLimit from "express-rate-limit";
 import RedisStore from "rate-limit-redis";
 import { createClient } from "redis";
-import type { Request, Response, RequestHandler } from "express";
+import type { Request, Response } from "express";
 import {
   DEFAULT_RATE_LIMIT_WINDOW_MS,
   DEFAULT_RATE_LIMIT_MAX,
@@ -138,7 +138,8 @@ export function setupCors(state: HttpTransportState): void {
 
   // Additional CORS config if provided
   if (state.config.cors) {
-    state.app.use(cors(state.config.cors) as RequestHandler);
+    const corsMiddleware = cors(state.config.cors);
+    state.app.use((req, res, next) => corsMiddleware(req, res, next));
   }
 }
 

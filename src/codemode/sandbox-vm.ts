@@ -1,7 +1,7 @@
 import { transformAutoReturn } from "./auto-return.js";
-import type { SandboxResult } from "./types.js";
+import type { SandboxResult, ApiBindings } from "./types.js";
 
-export async function executeNodeVm(code: string, apiBindings: Record<string, unknown>, effectiveTimeout: number): Promise<Omit<SandboxResult, 'logs'> & { logs: string[] }> {
+export async function executeNodeVm(code: string, apiBindings: ApiBindings, effectiveTimeout: number): Promise<Omit<SandboxResult, 'logs'> & { logs: string[] }> {
     const vm = await import("node:vm");
       const logs: string[] = [];
       interface SandboxEnv {

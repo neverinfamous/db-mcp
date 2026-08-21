@@ -1,9 +1,9 @@
 import type ivm from "isolated-vm";
 import { transformAutoReturn } from "./auto-return.js";
-import type { SandboxResult } from "./types.js";
+import type { SandboxResult, ApiBindings } from "./types.js";
 import { RateLimitError, InternalError } from "../utils/errors/classes.js";
 
-export async function executeIsolatedVm(ivmLib: typeof ivm, code: string, apiBindings: Record<string, unknown>, effectiveTimeout: number, memoryLimitMb: number): Promise<Omit<SandboxResult, 'logs'> & { logs: string[] }> {
+export async function executeIsolatedVm(ivmLib: typeof ivm, code: string, apiBindings: ApiBindings, effectiveTimeout: number, memoryLimitMb: number): Promise<Omit<SandboxResult, 'logs'> & { logs: string[] }> {
     const isolate = new ivmLib.Isolate({
       memoryLimit: memoryLimitMb,
     });
@@ -65,9 +65,7 @@ export async function executeIsolatedVm(ivmLib: typeof ivm, code: string, apiBin
                   );
                 }
                 try {
-                  return await (
-                    methodFn as (...args: unknown[]) => Promise<unknown>
-                  )(...args);
+                  return await methodFn(...args);
                 } catch (e) {
                   throw new InternalError(
                     e instanceof Error ? e.message : String(e),
@@ -94,9 +92,7 @@ export async function executeIsolatedVm(ivmLib: typeof ivm, code: string, apiBin
               );
             }
             try {
-              return await (
-                groupValue as (...args: unknown[]) => Promise<unknown>
-              )(...args);
+              return await groupValue(...args);
             } catch (e) {
               throw new InternalError(
                 e instanceof Error ? e.message : String(e),

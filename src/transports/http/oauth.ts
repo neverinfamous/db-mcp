@@ -19,6 +19,7 @@ import { ConfigurationError } from "../../utils/errors/classes.js";
 import { createModuleLogger, ERROR_CODES } from "../../utils/logger/index.js";
 import type { HttpTransportState } from "./types.js";
 import type { Response } from "express";
+import { z } from "zod";
 
 const logger = createModuleLogger("HTTP");
 
@@ -78,12 +79,16 @@ export function applyScopeEnforcementMiddleware(
   if (!state.app) return;
 
   state.app.use((req, res, next) => {
-    interface JsonRpcBody {
-      method?: string;
-      params?: { name?: string; uri?: string };
-    }
+    const jsonRpcBodySchema = z.object({
+      method: z.string().optional(),
+      params: z.object({
+        name: z.string().optional(),
+        uri: z.string().optional(),
+      }).catchall(z.unknown()).optional(),
+    }).catchall(z.unknown());
 
-    const body = req.body as JsonRpcBody | null | undefined;
+    const parsedBody = jsonRpcBodySchema.safeParse(req.body);
+    const body = parsedBody.success ? parsedBody.data : null;
     if (req.method !== "POST") {
       next();
       return;

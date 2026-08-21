@@ -213,7 +213,10 @@ export class TokenValidator {
       aud: safePayload.aud,
       nbf: safePayload.nbf ?? undefined,
       jti: safePayload.jti,
-      client_id: safePayload["client_id"] as string | undefined,
+      client_id:
+        typeof safePayload["client_id"] === "string"
+          ? safePayload["client_id"]
+          : undefined,
     };
   }
 

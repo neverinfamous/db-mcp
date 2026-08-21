@@ -113,8 +113,10 @@ export class DbMcpServer {
     );
 
     const originalCreateToolError: unknown = Reflect.get(this.server, "createToolError");
-    if (typeof originalCreateToolError === "function") {
-      const typedOriginal = originalCreateToolError as (msg: string) => unknown;
+    const isCreateToolErrorFn = (fn: unknown): fn is (msg: string) => unknown => typeof fn === "function";
+
+    if (isCreateToolErrorFn(originalCreateToolError)) {
+      const typedOriginal = originalCreateToolError;
       const boundCreateToolError = typedOriginal.bind(this.server);
       Reflect.set(this.server, "createToolError", function (errorMessage: string) {
         const result: unknown = boundCreateToolError(errorMessage);
@@ -210,8 +212,10 @@ export class DbMcpServer {
     }
 
     const originalListToolsHandler: unknown = handlers.get("tools/list");
-    if (typeof originalListToolsHandler === "function") {
-      const typedListHandler = originalListToolsHandler as (req: unknown, extra: unknown) => Promise<unknown>;
+    const isListToolsHandler = (fn: unknown): fn is (req: unknown, extra: unknown) => Promise<unknown> => typeof fn === "function";
+
+    if (isListToolsHandler(originalListToolsHandler)) {
+      const typedListHandler = originalListToolsHandler;
       handlers.set("tools/list", async (request: unknown, extra: unknown) => {
         const result: unknown = await typedListHandler(request, extra);
         const authCtx = getAuthContext();
@@ -258,28 +262,31 @@ export class DbMcpServer {
     this.adapters.set(adapterId, adapter);
 
     // Inject allowed IO roots if supported
-    if ("setAllowedIoRoots" in adapter) {
-      (
-        adapter as { setAllowedIoRoots: (roots: string[] | undefined) => void }
-      ).setAllowedIoRoots(this.config.allowedIoRoots);
+    if (
+      "setAllowedIoRoots" in adapter &&
+      typeof adapter.setAllowedIoRoots === "function"
+    ) {
+      adapter.setAllowedIoRoots(this.config.allowedIoRoots);
     }
 
     // Inject audit interceptor if available (narrowed for type-only import)
-    if (this.auditInterceptor && "setAuditInterceptor" in adapter) {
-      (
-        adapter as {
-          setAuditInterceptor: (i: AuditInterceptor) => void;
-        }
-      ).setAuditInterceptor(this.auditInterceptor);
+    if (
+      this.auditInterceptor &&
+      "setAuditInterceptor" in adapter &&
+      typeof adapter.setAuditInterceptor === "function"
+    ) {
+      adapter.setAuditInterceptor(this.auditInterceptor);
 
       this.auditInterceptor.setQueryAdapter({
-        executeQuery: (sql, params) => adapter.executeReadQuery(sql, params),
+        executeQuery: (sql: string, params: unknown[]) => adapter.executeReadQuery(sql, params),
       });
     }
-    if (this.backupManager && "setBackupManager" in adapter) {
-      (
-        adapter as { setBackupManager: (m: BackupManager) => void }
-      ).setBackupManager(this.backupManager);
+    if (
+      this.backupManager &&
+      "setBackupManager" in adapter &&
+      typeof adapter.setBackupManager === "function"
+    ) {
+      adapter.setBackupManager(this.backupManager);
     }
 
     // Register adapter's tools with filtering

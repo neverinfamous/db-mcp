@@ -101,7 +101,8 @@ export function setupStatefulEndpoints(
   sessionSweepTimer.unref();
 
   state.app.post("/mcp", (req: Request, res: Response): void => {
-    const sessionId = req.headers["mcp-session-id"] as string | undefined;
+    const sessionIdHeader = req.headers["mcp-session-id"];
+    const sessionId = Array.isArray(sessionIdHeader) ? sessionIdHeader[0] : sessionIdHeader;
 
     if (sessionId !== undefined && !isValidSessionId(sessionId)) {
       res.status(400).json({
@@ -208,14 +209,20 @@ export function setupStatefulEndpoints(
               state.sessionLocks.delete(sid);
 
               // Clean up subscriptions
-              if ("subscriptionManager" in server) {
-                (
-                  server as typeof server & {
-                    subscriptionManager: {
-                      unsubscribeSession: (id: string) => void;
-                    };
-                  }
-                ).subscriptionManager.unsubscribeSession(sid);
+              interface SubServer {
+                subscriptionManager: {
+                  unsubscribeSession: (id: string) => void;
+                };
+              }
+              const hasSubMgr = (obj: unknown): obj is SubServer => {
+                if (typeof obj !== "object" || obj === null) return false;
+                const sm = (obj as Record<string, unknown>)["subscriptionManager"];
+                if (typeof sm !== "object" || sm === null) return false;
+                return typeof (sm as Record<string, unknown>)["unsubscribeSession"] === "function";
+              };
+
+              if (hasSubMgr(server)) {
+                server.subscriptionManager.unsubscribeSession(sid);
               }
             }
           };
@@ -349,7 +356,8 @@ export function setupStatefulEndpoints(
   });
 
   state.app.get("/mcp", (req: Request, res: Response): void => {
-    const sessionId = req.headers["mcp-session-id"] as string | undefined;
+    const sessionIdHeader = req.headers["mcp-session-id"];
+    const sessionId = Array.isArray(sessionIdHeader) ? sessionIdHeader[0] : sessionIdHeader;
 
     if (sessionId === undefined || !isValidSessionId(sessionId)) {
       res.status(400).send("Invalid or missing session ID");
@@ -407,7 +415,8 @@ export function setupStatefulEndpoints(
   });
 
   state.app.delete("/mcp", (req: Request, res: Response): void => {
-    const sessionId = req.headers["mcp-session-id"] as string | undefined;
+    const sessionIdHeader = req.headers["mcp-session-id"];
+    const sessionId = Array.isArray(sessionIdHeader) ? sessionIdHeader[0] : sessionIdHeader;
 
     if (sessionId === undefined || !isValidSessionId(sessionId)) {
       res.status(400).send("Invalid or missing session ID");

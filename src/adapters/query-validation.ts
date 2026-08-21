@@ -132,10 +132,10 @@ export function validateQuery(sql: string, isReadOnly: boolean): void {
   if (
     ast !== null &&
     typeof ast === "object" &&
-    "statement" in ast &&
-    Array.isArray((ast as { statement: unknown[] }).statement)
+    "statement" in ast
   ) {
-    if ((ast as { statement: unknown[] }).statement.length > 1) {
+    const stmt = (ast as Record<string, unknown>)["statement"];
+    if (Array.isArray(stmt) && stmt.length > 1) {
       throw new ValidationError(
         "Multiple stacked statements are not allowed.",
         "DB_DANGEROUS_PATTERN",

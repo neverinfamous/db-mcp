@@ -9,6 +9,18 @@ import { z } from "zod";
 import { AuditDiffBackupOutputSchema } from "../../../../adapters/sqlite/schemas/admin.js";
 import { toSDK } from "../../../../utils/annotations.js";
 
+interface SnapshotRecord {
+  ddl?: string;
+  metadata?: {
+    target?: string;
+    timestamp?: string;
+  };
+}
+
+function isSnapshotRecord(obj: unknown): obj is SnapshotRecord {
+  return typeof obj === "object" && obj !== null;
+}
+
 export function registerDiffBackupTool(_server: McpServer, _backupManager: BackupManager, _adaptersMap: Map<string, DatabaseAdapter>): void {
     _server.registerTool(
         "sqlite_audit_diff_backup",
@@ -107,14 +119,15 @@ export function registerDiffBackupTool(_server: McpServer, _backupManager: Backu
             );
             const liveObjects = new Map<string, { type: string; sql: string }>();
             for (const row of liveResult.rows ?? []) {
-              liveObjects.set(row["name"] as string, {
-                type: row["type"] as string,
-                sql: row["sql"] as string,
+              liveObjects.set(String(row["name"]), {
+                type: String(row["type"]),
+                sql: String(row["sql"]),
               });
             }
 
             // Parse snapshot DDL entries
-            const snapshotDdl = (snapshot as { ddl?: string }).ddl ?? "";
+            const snapRec: SnapshotRecord = isSnapshotRecord(snapshot) ? snapshot : { ddl: "" };
+            const snapshotDdl: string = snapRec.ddl ?? "";
             const snapshotObjects = new Map<
               string,
               { type: string; sql: string }
@@ -146,8 +159,7 @@ export function registerDiffBackupTool(_server: McpServer, _backupManager: Backu
               snapshotDefinition?: string;
             }[] = [];
 
-            const snapshotTarget = (snapshot as { metadata?: { target?: string } })
-              .metadata?.target;
+            const snapshotTarget: string | undefined = snapRec.metadata?.target;
 
             // Objects in live but not in snapshot → added
             // We only consider the targeted object(s) since pre-mutation snapshots are object-scoped
@@ -193,12 +205,8 @@ export function registerDiffBackupTool(_server: McpServer, _backupManager: Backu
             const result = {
               success: true,
               diffs,
-              snapshotTimestamp:
-                (snapshot as { metadata?: { timestamp?: string } }).metadata
-                  ?.timestamp ?? "",
-              snapshotTarget:
-                (snapshot as { metadata?: { target?: string } }).metadata?.target ??
-                "",
+              snapshotTimestamp: snapRec.metadata?.timestamp ?? "",
+              snapshotTarget: snapRec.metadata?.target ?? "",
             };
 
             return {

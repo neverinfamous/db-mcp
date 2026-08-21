@@ -4,6 +4,7 @@ import {
   DEFAULT_SANDBOX_OPTIONS,
   type SandboxOptions,
   type SandboxResult,
+  type ApiBindings,
 } from "./types.js";
 import {
   ValidationError,
@@ -37,7 +38,7 @@ export class CodeModeSandbox {
 
   async execute(
     code: string,
-    apiBindings: Record<string, unknown>,
+    apiBindings: ApiBindings,
     timeoutMs?: number,
   ): Promise<SandboxResult> {
     if (this.disposed) {
@@ -96,9 +97,9 @@ export class CodeModeSandbox {
               throw new ValidationError(`Access to '${objName}' is forbidden.`);
             }
           }
-          for (const key in node) {
+          for (const [key, value] of Object.entries(node)) {
             if (key !== "loc" && key !== "start" && key !== "end") {
-              validateAst(node[key as keyof typeof node]);
+              validateAst(value);
             }
           }
         };
