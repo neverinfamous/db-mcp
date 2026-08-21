@@ -52,13 +52,16 @@ export async function fallBackListTables(
     }
 
     if (columnName) {
-      tableMap.get(name)!.columns!.push({
-        name: columnName,
-        type: (row["dataType"] as string) || "UNKNOWN",
-        nullable: row["notnull"] === SQLITE_PRAGMA_NULLABLE,
-        primaryKey: row["pk"] === SQLITE_PRAGMA_IS_PK,
-        defaultValue: row["dflt_value"],
-      });
+      const tableInfo = tableMap.get(name);
+      if (tableInfo?.columns) {
+        tableInfo.columns.push({
+          name: columnName,
+          type: (row["dataType"] as string) || "UNKNOWN",
+          nullable: row["notnull"] === SQLITE_PRAGMA_NULLABLE,
+          primaryKey: row["pk"] === SQLITE_PRAGMA_IS_PK,
+          defaultValue: row["dflt_value"],
+        });
+      }
     }
   }
 
@@ -164,7 +167,10 @@ export async function fallBackGetIndexes(
     }
 
     if (columnName) {
-      indexMap.get(indexName)!.columns.push(columnName);
+      const indexInfo = indexMap.get(indexName);
+      if (indexInfo) {
+        indexInfo.columns.push(columnName);
+      }
     }
   }
 
