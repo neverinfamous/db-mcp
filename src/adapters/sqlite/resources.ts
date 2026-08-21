@@ -430,24 +430,28 @@ function createPragmaResource(adapter: SqliteAdapter): ResourceDefinition {
         encoding: "Text encoding used by the database",
       };
 
-      for (const [category, pragmas] of Object.entries(pragmaGroups)) {
-        for (const pragma of pragmas) {
-          try {
-            const result = await adapter.executeReadQuery(`PRAGMA ${pragma}`);
-            settings[pragma] = {
-              value: result.rows?.[0]?.[pragma] ?? null,
-              category,
-              description: descriptions[pragma] ?? "",
-            };
-          } catch {
-            settings[pragma] = {
-              value: null,
-              category,
-              description: descriptions[pragma] ?? "",
-            };
-          }
-        }
-      }
+      await Promise.all(
+        Object.entries(pragmaGroups).map(async ([category, pragmas]) => {
+          await Promise.all(
+            pragmas.map(async (pragma) => {
+              try {
+                const result = await adapter.executeReadQuery(`PRAGMA ${pragma}`);
+                settings[pragma] = {
+                  value: result.rows?.[0]?.[pragma] ?? null,
+                  category,
+                  description: descriptions[pragma] ?? "",
+                };
+              } catch {
+                settings[pragma] = {
+                  value: null,
+                  category,
+                  description: descriptions[pragma] ?? "",
+                };
+              }
+            })
+          );
+        })
+      );
 
       return {
         contents: [

@@ -4,8 +4,6 @@ import type { ToolDefinition, RequestContext } from "../../../../types/index.js"
 import { write } from "../../../../utils/annotations.js";
 import { formatHandlerError, ValidationError, ConflictError } from "../../../../utils/errors/index.js";
 import { resolveAliases } from "../../types.js";
-import { sanitizeIdentifier } from "../../../../utils/identifiers.js";
-
 /**
  * Execute a write SQL query (INSERT, UPDATE, DELETE)
  */
@@ -125,11 +123,9 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
 
         for (const tableName of tables) {
           try {
-            const pragmaCheck = await adapter.executeReadQuery(
-              `PRAGMA table_info(${sanitizeIdentifier(tableName)})`,
-            );
-            const isVersioned = (pragmaCheck.rows ?? []).some(
-              (col: Record<string, unknown>) => col["name"] === "_version",
+            const tableInfo = await adapter.describeTable(tableName);
+            const isVersioned = (tableInfo.columns ?? []).some(
+              (col) => col.name === "_version",
             );
             if (isVersioned) {
               return {

@@ -135,34 +135,54 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
 
         for (const table of tables) {
           const quotedTable = `"${table.replace(/"/g, '""')}"`;
-          const tableResult = await adapter.executeReadQuery(
-            `SELECT * FROM ${quotedTable}`,
-          );
+          
+          let offset = 0;
+          const limit = 5000;
+          let hasMore = true;
 
-          if (!tableResult.rows || tableResult.rows.length === 0) continue;
-
-          for (const row of tableResult.rows) {
-            const keys = Object.keys(row);
-            const values = keys.map((k) => {
-              const val = row[k];
-              if (val === null || val === undefined) return "NULL";
-              if (typeof val === "number" || typeof val === "bigint")
-                return val.toString();
-              if (typeof val === "boolean") return val ? "1" : "0";
-              if (typeof val === "string") return escapeString(val);
-              if (typeof val === "object") {
-                if (val instanceof Uint8Array || Buffer.isBuffer(val)) {
-                  return `x'${Buffer.from(val).toString("hex")}'`;
-                }
-                return escapeString(JSON.stringify(val));
-              }
-              return escapeString("");
-            });
-
-            const quotedKeys = keys.map((k) => `"${k.replace(/"/g, '""')}"`);
-            stream.write(
-              `INSERT INTO ${quotedTable} (${quotedKeys.join(", ")}) VALUES (${values.join(", ")});\n`,
+          while (hasMore) {
+            const tableResult = await adapter.executeReadQuery(
+              `SELECT * FROM ${quotedTable} LIMIT ${String(limit)} OFFSET ${String(offset)}`,
             );
+
+            if (!tableResult.rows || tableResult.rows.length === 0) {
+              hasMore = false;
+              break;
+            }
+
+            for (const row of tableResult.rows) {
+              const keys = Object.keys(row);
+              const values = keys.map((k) => {
+                const val = row[k];
+                if (val === null || val === undefined) return "NULL";
+                if (typeof val === "number" || typeof val === "bigint")
+                  return val.toString();
+                if (typeof val === "boolean") return val ? "1" : "0";
+                if (typeof val === "string") return escapeString(val);
+                if (typeof val === "object") {
+                  if (val instanceof Uint8Array || Buffer.isBuffer(val)) {
+                    return `x'${Buffer.from(val).toString("hex")}'`;
+                  }
+                  return escapeString(JSON.stringify(val));
+                }
+                return escapeString("");
+              });
+
+              const quotedKeys = keys.map((k) => `"${k.replace(/"/g, '""')}"`);
+              const canWrite = stream.write(
+                `INSERT INTO ${quotedTable} (${quotedKeys.join(", ")}) VALUES (${values.join(", ")});\n`,
+              );
+              
+              if (!canWrite) {
+                await new Promise<void>((resolve) => stream.once("drain", resolve));
+              }
+            }
+
+            if (tableResult.rows.length < limit) {
+              hasMore = false;
+            } else {
+              offset += limit;
+            }
           }
         }
 
