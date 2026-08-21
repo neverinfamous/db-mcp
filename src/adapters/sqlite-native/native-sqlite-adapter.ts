@@ -24,7 +24,7 @@ import type {
 import { logger } from "../../utils/logger/index.js";
 import { VERSION } from "../../version.js";
 import { ConnectionError } from "../../utils/errors/index.js";
-import type { SqliteConfig } from "../sqlite/types.js";
+
 import type { SqliteAdapter } from "../sqlite/sqlite-adapter.js";
 import type { SchemaManager } from "../sqlite/schema-manager.js";
 
@@ -86,9 +86,11 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
    * Returns the user-configured path, not internal WASM virtual filesystem paths.
    */
   getConfiguredPath(): string {
-    const config = this.config as SqliteConfig | undefined;
-    const path = config?.filePath ?? config?.connectionString ?? ":memory:";
-    return path;
+    const config = this.config;
+    if (config && "filePath" in config && typeof config.filePath === "string") {
+      return config.filePath;
+    }
+    return config?.connectionString ?? ":memory:";
   }
 
   private db: BetterSqliteDb | null = null;

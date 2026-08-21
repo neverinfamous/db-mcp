@@ -134,7 +134,7 @@ export function validateQuery(sql: string, isReadOnly: boolean): void {
     typeof ast === "object" &&
     "statement" in ast
   ) {
-    const stmt = (ast as Record<string, unknown>)["statement"];
+    const stmt = ast.statement;
     if (Array.isArray(stmt) && stmt.length > 1) {
       throw new ValidationError(
         "Multiple stacked statements are not allowed.",

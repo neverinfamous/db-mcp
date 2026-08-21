@@ -80,10 +80,17 @@ export function registerToolImpl(
       try {
         const extra = possibleExtra !== undefined ? possibleExtra : argsOrExtra;
         const args = possibleExtra !== undefined ? argsOrExtra : {};
-        const extraMeta = typeof extra === "object" && extra !== null ? (extra as Record<string, unknown>) : {};
-        const meta = typeof extraMeta["_meta"] === "object" && extraMeta["_meta"] !== null ? (extraMeta["_meta"] as Record<string, unknown>) : {};
-        const progressToken = typeof meta["progressToken"] === "string" || typeof meta["progressToken"] === "number" ? meta["progressToken"] : undefined;
-
+        const progressToken =
+          typeof extra === "object" &&
+          extra !== null &&
+          "_meta" in extra &&
+          typeof extra._meta === "object" &&
+          extra._meta !== null &&
+          "progressToken" in extra._meta &&
+          (typeof extra._meta.progressToken === "string" ||
+            typeof extra._meta.progressToken === "number")
+            ? extra._meta.progressToken
+            : undefined;
         const context = adapter.createContext(
           undefined,
           server.server,

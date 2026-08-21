@@ -15,6 +15,10 @@ import type { NativeSqliteAdapter } from "./native-sqlite-adapter.js";
 /**
  * Connect to a SQLite database using better-sqlite3
  */
+function isSqliteConfig(cfg: DatabaseConfig): cfg is SqliteConfig {
+  return cfg.type === "sqlite";
+}
+
 export async function connectNativeDb(
   adapter: NativeSqliteAdapter,
   config: DatabaseConfig,
@@ -24,14 +28,14 @@ export async function connectNativeDb(
   schemaManager: SchemaManager;
   sqliteConfig: SqliteConfig;
 }> {
-  if (config.type !== "sqlite") {
+  if (!isSqliteConfig(config)) {
     throw new ConfigurationError(
-      `Invalid database type: expected 'sqlite', got '${config.type as string}'`,
+      `Invalid database type: expected 'sqlite', got '${String(config.type)}'`,
       "DB_TYPE_MISMATCH",
     );
   }
 
-  const sqliteConfig = config as SqliteConfig;
+  const sqliteConfig = config;
 
   let db: BetterSqliteDb;
 
