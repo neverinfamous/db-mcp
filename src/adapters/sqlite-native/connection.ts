@@ -30,7 +30,7 @@ export async function connectNativeDb(
 }> {
   if (!isSqliteConfig(config)) {
     throw new ConfigurationError(
-      `Invalid database type: expected 'sqlite', got '${String(config.type)}'`,
+      `Invalid database type: expected 'sqlite', got '${config.type}'`,
       "DB_TYPE_MISMATCH",
     );
   }
