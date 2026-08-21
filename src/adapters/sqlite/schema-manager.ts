@@ -164,15 +164,17 @@ export class SchemaManager {
 
       const columnName = row["columnName"] as string | null;
       if (columnName) {
-        const tableInfo = tableMap.get(name)!;
-        if (!tableInfo.columns) tableInfo.columns = [];
-        tableInfo.columns.push({
-          name: columnName,
-          type: (row["dataType"] as string | null) ?? "UNKNOWN",
-          nullable: row["notnull"] === 0,
-          primaryKey: row["pk"] === 1,
-          defaultValue: row["dflt_value"],
-        });
+        const tableInfo = tableMap.get(name);
+        if (tableInfo) {
+          tableInfo.columns ??= [];
+          tableInfo.columns.push({
+            name: columnName,
+            type: (row["dataType"] as string | null) ?? "UNKNOWN",
+            nullable: row["notnull"] === 0,
+            primaryKey: row["pk"] === 1,
+            defaultValue: row["dflt_value"],
+          });
+        }
       }
     }
 
@@ -295,7 +297,10 @@ export class SchemaManager {
       }
 
       if (columnName) {
-        indexMap.get(indexName)!.columns.push(columnName);
+        const idx = indexMap.get(indexName);
+        if (idx) {
+          idx.columns.push(columnName);
+        }
       }
     }
 
