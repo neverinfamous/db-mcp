@@ -156,15 +156,19 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
         }
         const tableList = await adapter.executeReadQuery(tableFilter);
 
-        for (const row of tableList.rows ?? []) {
-          const tableName = row["name"] as string;
-          if (excludeSystem && isSpatialiteSystemTable(tableName)) continue;
-          const fkResult = await adapter.executeReadQuery(
-            `PRAGMA foreign_key_list("${tableName}")`,
-          );
-
+        try {
+          const fkFilter = `WITH user_tables AS (${tableFilter})
+            SELECT t.name as tableName, f."from" as fromCol 
+            FROM user_tables t 
+            JOIN pragma_foreign_key_list(t.name) f`;
+          
+          const fkResult = await adapter.executeReadQuery(fkFilter);
+          
           for (const fk of fkResult.rows ?? []) {
-            const fromCol = fk["from"] as string;
+            const tableName = fk["tableName"] as string;
+            if (excludeSystem && isSpatialiteSystemTable(tableName)) continue;
+            
+            const fromCol = fk["fromCol"] as string;
 
             // Check if any index on this table starts with this FK column
             const tableIdxs = byTable.get(tableName) ?? [];
@@ -182,7 +186,10 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
               });
             }
           }
+        } catch {
+          // Ignore if PRAGMA fails
         }
+
 
         // Check 3: Large tables without secondary indexes
         for (const row of tableList.rows ?? []) {

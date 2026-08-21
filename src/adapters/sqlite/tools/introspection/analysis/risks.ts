@@ -83,6 +83,33 @@ export function createMigrationRisksTool(
 
         const existingTables = new Set(tableNames);
 
+        // Pre-compute FK dependencies to avoid N+1 queries
+        const dependentMap = new Map<string, Set<string>>();
+        try {
+          const fkResult = await adapter.executeReadQuery(
+            `WITH user_tables AS (
+               SELECT name FROM sqlite_master 
+               WHERE type='table' AND name NOT LIKE 'sqlite_%'
+             )
+             SELECT t.name as dependent_table, f."table" as referenced_table
+             FROM user_tables t
+             JOIN pragma_foreign_key_list(t.name) f`
+          );
+          for (const row of fkResult.rows ?? []) {
+             const dependentTable = row["dependent_table"] as string;
+             const referencedTable = row["referenced_table"] as string;
+             if (!dependentMap.has(referencedTable)) {
+                dependentMap.set(referencedTable, new Set());
+             }
+             const set = dependentMap.get(referencedTable);
+             if (set) {
+               set.add(dependentTable);
+             }
+          }
+        } catch {
+          // ignore if pragma fails
+        }
+
         for (let i = 0; i < input.statements.length; i++) {
           const rawStmt = input.statements[i];
           if (!rawStmt) continue;
@@ -184,6 +211,14 @@ export function createMigrationRisksTool(
                 "Verify no duplicate values exist, or add the column as nullable first.",
               );
             }
+            if (upper.includes("ADD CONSTRAINT")) {
+              addRisk(
+                "critical",
+                "alter_limitation",
+                "SQLite does not support ADD CONSTRAINT via ALTER TABLE.",
+                "Create a new table with the constraint, copy data, drop old, and rename.",
+              );
+            }
           }
 
           // DROP TABLE risks
@@ -195,26 +230,9 @@ export function createMigrationRisksTool(
             if (tableName && existingTables.has(tableName)) {
               // Check for FK dependents (tables that reference this one)
               let dependentInfo = "";
-              try {
-                const allTables = [...existingTables];
-                const dependents: string[] = [];
-                for (const otherTable of allTables) {
-                  if (otherTable === tableName) continue;
-                  const fkResult = await adapter.executeReadQuery(
-                    `PRAGMA foreign_key_list("${otherTable}")`,
-                  );
-                  for (const fk of fkResult.rows ?? []) {
-                    if ((fk["table"] as string) === tableName) {
-                      dependents.push(otherTable);
-                      break;
-                    }
-                  }
-                }
-                if (dependents.length > 0) {
-                  dependentInfo = ` Tables with FK references to '${tableName}': ${dependents.join(", ")}.`;
-                }
-              } catch {
-                // Ignore FK lookup failures; still report the base risk
+              const dependents = Array.from(dependentMap.get(tableName) ?? []);
+              if (dependents.length > 0) {
+                dependentInfo = ` Tables with FK references to '${tableName}': ${dependents.join(", ")}.`;
               }
               addRisk(
                 "critical",

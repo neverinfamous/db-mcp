@@ -80,6 +80,31 @@ export function createDetectSchemaRisksTool(
           recommendations: string[];
         }
 
+        // Pre-fetch foreign keys and indexes to avoid N+1 queries
+        const fkMap = new Map<string, Record<string, unknown>[]>();
+        try {
+          const allFksResult = await adapter.executeReadQuery(
+            `WITH user_tables AS (
+               SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
+             )
+             SELECT t.name as tableName, f."table" as referencedTable, f."from" as fromCol 
+             FROM user_tables t 
+             JOIN pragma_foreign_key_list(t.name) f`
+          );
+          for (const row of allFksResult.rows ?? []) {
+            const tName = row["tableName"] as string;
+            if (!fkMap.has(tName)) fkMap.set(tName, []);
+            const arr = fkMap.get(tName);
+            if (arr) {
+              arr.push({ table: row["referencedTable"], from: row["fromCol"] });
+            }
+          }
+        } catch {
+          // Ignore
+        }
+
+        const schema = await adapter.getSchema();
+
         let tables: TableRisk[] = [];
 
         for (const row of tablesResult.rows ?? []) {
@@ -116,37 +141,18 @@ export function createDetectSchemaRisksTool(
             continue; // Skip virtual tables etc.
           }
 
-          // Get indexes
-          const indexResult = await adapter.executeReadQuery(
-            `PRAGMA index_list(${qt})`,
-          );
-          const indexes = indexResult.rows ?? [];
-          const indexCount = indexes.length;
-
-          // Get indexed columns (flattened set)
+          const tableIndexes = schema.indexes?.filter(idx => idx.tableName === tableName) ?? [];
+          const indexCount = tableIndexes.length;
+          
           const indexedColumns = new Set<string>();
-          for (const idx of indexes) {
-            const idxName = idx["name"] as string;
-            try {
-              const idxInfo = await adapter.executeReadQuery(
-                `PRAGMA index_info("${idxName.replace(/"/g, '""')}")`,
-              );
-              for (const idxCol of idxInfo.rows ?? []) {
-                const colName = idxCol["name"];
-                if (typeof colName === "string") {
-                  indexedColumns.add(colName.toLowerCase());
-                }
-              }
-            } catch {
-              // Skip
-            }
+          for (const idx of tableIndexes) {
+             for (const col of idx.columns) {
+                indexedColumns.add(col.toLowerCase());
+             }
           }
 
           // Get foreign keys and check if their columns are indexed
-          const fkResult = await adapter.executeReadQuery(
-            `PRAGMA foreign_key_list(${qt})`,
-          );
-          const foreignKeys = fkResult.rows ?? [];
+          const foreignKeys = fkMap.get(tableName) ?? [];
           const foreignKeyCount = foreignKeys.length;
           const unindexedForeignKeys: string[] = [];
 

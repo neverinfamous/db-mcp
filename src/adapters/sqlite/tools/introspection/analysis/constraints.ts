@@ -40,7 +40,6 @@ export function createConstraintAnalysisTool(
     annotations: readOnly("Constraint Analysis"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const queryParams: unknown[] = [];
         const input = ConstraintAnalysisSchema.parse(params);
         const checksToRun = input.checks ?? [
           "missing_pk",
@@ -48,28 +47,22 @@ export function createConstraintAnalysisTool(
           "unindexed_fk",
           "missing_fk",
         ];
-        // Get tables to analyze
-        let tableQuery = `SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_mcp_%'`;
-
-        if (input.table) {
-          tableQuery += ` AND name = ?`;
-          queryParams.push(input.table);
-        }
-        tableQuery += ` ORDER BY name`;
-
-        const tablesResult = await adapter.executeReadQuery(
-          tableQuery,
-          queryParams,
-        );
-        const tables = (tablesResult.rows ?? [])
-          .map((r) => r["name"] as string)
+        // Get schema (tables and indexes) to avoid N+1 queries
+        const schema = await adapter.getSchema();
+        let tables = schema.tables
+          .map((t) => t.name)
           .filter(
             (name) =>
+              !name.includes('_mcp_') &&
               !(
                 input.excludeSystemTables !== false &&
                 isSpatialiteSystemTable(name)
               ),
           );
+
+        if (input.table) {
+          tables = tables.filter((t) => t === input.table);
+        }
 
         if (input.table && tables.length === 0) {
           return {
@@ -92,6 +85,31 @@ export function createConstraintAnalysisTool(
         }
 
         const findings: Finding[] = [];
+        
+        // Fetch all foreign keys in one query to avoid N+1
+        const fkMap = new Map<string, Record<string, unknown>[]>();
+        if (checksToRun.includes("unindexed_fk") || checksToRun.includes("missing_fk")) {
+          try {
+            const allFksResult = await adapter.executeReadQuery(
+              `WITH user_tables AS (
+                 SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
+               )
+               SELECT t.name as tableName, f."table" as referencedTable, f."from" as fromCol 
+               FROM user_tables t 
+               JOIN pragma_foreign_key_list(t.name) f`
+            );
+            for (const row of allFksResult.rows ?? []) {
+              const tName = row["tableName"] as string;
+              if (!fkMap.has(tName)) fkMap.set(tName, []);
+              const arr = fkMap.get(tName);
+              if (arr) {
+                arr.push({ table: row["referencedTable"], from: row["fromCol"] });
+              }
+            }
+          } catch {
+            // Ignore if PRAGMA fails
+          }
+        }
 
         for (const tableName of tables) {
           // Skip tables that can't be introspected (e.g., FTS5 virtual tables in WASM)
@@ -105,66 +123,55 @@ export function createConstraintAnalysisTool(
             continue; // Skip this table entirely
           }
 
-          // Check: Missing primary key
+          // Check: Implicit/missing primary keys
           if (checksToRun.includes("missing_pk")) {
-            const hasPk = columns.some((c) => (c["pk"] as number) > 0);
+            const hasPk = columns.some((col) => col["pk"] !== 0);
             if (!hasPk) {
+              // Special case: check if it's a WITHOUT ROWID table (which requires a PK)
+              // But we can just warn generally
               findings.push({
                 type: "missing_pk",
                 severity: "warning",
                 table: tableName,
-                description: `Table '${tableName}' has no primary key defined`,
-                suggestion:
-                  "Consider adding a PRIMARY KEY column for data integrity and performance",
+                description: `Table '${tableName}' has no primary key`,
+                suggestion: `Add an explicitly declared integer primary key or use WITHOUT ROWID`,
               });
             }
           }
 
-          // Check: Missing NOT NULL on non-PK columns
+          // Check: Missing NOT NULL constraints
           if (checksToRun.includes("missing_not_null")) {
             for (const col of columns) {
-              const isPk = (col["pk"] as number) > 0;
-              const isNullable = (col["notnull"] as number) === 0;
+              const notNull = col["notnull"] === 1;
+              const pk = col["pk"] !== 0;
               const colName = col["name"] as string;
 
-              // Flag nullable columns that end with _id (likely references)
-              if (
-                !isPk &&
-                isNullable &&
-                colName.toLowerCase().endsWith("_id")
-              ) {
-                findings.push({
-                  type: "missing_not_null",
-                  severity: "info",
-                  table: tableName,
-                  description: `Column '${colName}' in '${tableName}' is nullable but appears to be a reference (ends with _id)`,
-                  suggestion: `Consider adding NOT NULL if this column should always have a value`,
-                });
+              // PKs are implicitly NOT NULL, but check other columns that look like IDs
+              if (!notNull && !pk) {
+                if (colName.toLowerCase().endsWith("_id")) {
+                  findings.push({
+                    type: "missing_not_null",
+                    severity: "info",
+                    table: tableName,
+                    description: `Column '${colName}' in '${tableName}' is nullable but appears to be a reference (ends with _id)`,
+                    suggestion: `Consider adding NOT NULL if this column should always have a value`,
+                  });
+                }
               }
             }
           }
 
           // Check: Unindexed foreign keys
           if (checksToRun.includes("unindexed_fk")) {
-            const fkResult = await adapter.executeReadQuery(
-              `PRAGMA foreign_key_list("${tableName}")`,
-            );
-            const fks = fkResult.rows ?? [];
+            const fks = fkMap.get(tableName) ?? [];
 
             if (fks.length > 0) {
-              // Get indexes for this table
-              const indexResult = await adapter.executeReadQuery(
-                `PRAGMA index_list("${tableName}")`,
-              );
+              const tableIndexes = schema.indexes?.filter(idx => idx.tableName === tableName) ?? [];
               const indexedColumns = new Set<string>();
-
-              for (const idx of indexResult.rows ?? []) {
-                const idxName = idx["name"] as string;
-                const idxInfoResult = await adapter.executeReadQuery(
-                  `PRAGMA index_info("${idxName}")`,
-                );
-                for (const idxCol of idxInfoResult.rows ?? []) {
-                  indexedColumns.add(idxCol["name"] as string);
+              
+              for (const idx of tableIndexes) {
+                for (const col of idx.columns) {
+                  indexedColumns.add(col);
                 }
               }
 
@@ -185,11 +192,9 @@ export function createConstraintAnalysisTool(
 
           // Check: Missing FK (columns named _id without FK declaration)
           if (checksToRun.includes("missing_fk")) {
-            const fkResult = await adapter.executeReadQuery(
-              `PRAGMA foreign_key_list("${tableName}")`,
-            );
+            const fks = fkMap.get(tableName) ?? [];
             const fkColumns = new Set(
-              (fkResult.rows ?? []).map((fk) => fk["from"] as string),
+              fks.map((fk) => fk["from"] as string),
             );
 
             for (const col of columns) {
