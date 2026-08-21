@@ -137,31 +137,52 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
           const quotedTable = `"${table.replace(/"/g, '""')}"`;
           
           let useRowid = false;
+          let pkCols: string[] = [];
+          
           try {
             await adapter.executeReadQuery(`SELECT rowid FROM ${quotedTable} LIMIT 1`);
             useRowid = true;
           } catch {
-            // WITHOUT ROWID table, fallback to offset pagination
+            // WITHOUT ROWID table, fallback to keyset pagination if possible
+            const ti = await adapter.executeReadQuery(`PRAGMA table_info(${quotedTable})`);
+            pkCols = (ti.rows ?? [])
+              .filter(r => Number(r["pk"]) > 0)
+              .sort((a, b) => Number(a["pk"]) - Number(b["pk"]))
+              .map(r => r["name"] as string);
           }
 
           let lastRowid: number | null = null;
+          let lastPkVals: unknown[] | null = null;
           let offset = 0;
           const limit = 5000;
           let hasMore = true;
 
           while (hasMore) {
             let query: string;
+            const params: unknown[] = [];
+            
             if (useRowid) {
               query = `SELECT rowid as __sys_rowid, * FROM ${quotedTable}`;
               if (lastRowid !== null) {
-                query += ` WHERE rowid > ${lastRowid}`;
+                query += ` WHERE rowid > ?`;
+                params.push(lastRowid);
               }
-              query += ` ORDER BY rowid ASC LIMIT ${String(limit)}`;
+              query += ` ORDER BY rowid ASC LIMIT ${limit}`;
+            } else if (pkCols.length > 0) {
+              query = `SELECT * FROM ${quotedTable}`;
+              if (lastPkVals?.length === pkCols.length) {
+                const cols = pkCols.map(c => `"${c.replace(/"/g, '""')}"`).join(", ");
+                const qs = pkCols.map(() => "?").join(", ");
+                query += ` WHERE (${cols}) > (${qs})`;
+                params.push(...lastPkVals);
+              }
+              const order = pkCols.map(c => `"${c.replace(/"/g, '""')}" ASC`).join(", ");
+              query += ` ORDER BY ${order} LIMIT ${limit}`;
             } else {
-              query = `SELECT * FROM ${quotedTable} LIMIT ${String(limit)} OFFSET ${String(offset)}`;
+              query = `SELECT * FROM ${quotedTable} LIMIT ${limit} OFFSET ${offset}`;
             }
 
-            const tableResult = await adapter.executeReadQuery(query);
+            const tableResult = await adapter.executeReadQuery(query, params);
 
             if (!tableResult.rows || tableResult.rows.length === 0) {
               hasMore = false;
@@ -176,6 +197,8 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
               
               if (useRowid && typeof __sys_rowid === "number") {
                 lastRowid = __sys_rowid;
+              } else if (!useRowid && pkCols.length > 0) {
+                lastPkVals = pkCols.map(c => rowData[c]);
               }
 
               const keys = Object.keys(rowData);

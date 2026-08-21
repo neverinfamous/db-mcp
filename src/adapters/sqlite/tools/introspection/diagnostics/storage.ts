@@ -202,26 +202,30 @@ export function createStorageAnalysisTool(
                    fallbackCounts.set(row["tableName"] as string, Number(row["cnt"] ?? 0));
                  }
                } catch {
-                 for (const t of batch) {
-                   try {
-                     const res = await adapter.executeReadQuery(`SELECT COUNT(*) as cnt FROM "${t.replace(/"/g, '""')}"`);
-                     fallbackCounts.set(t, Number(res.rows?.[0]?.["cnt"] ?? 0));
-                   } catch {
-                     fallbackCounts.set(t, 0);
-                   }
-                 }
+                 await Promise.all(
+                   batch.map(async (t) => {
+                     try {
+                       const res = await adapter.executeReadQuery(`SELECT COUNT(*) as cnt FROM "${t.replace(/"/g, '""')}"`);
+                       fallbackCounts.set(t, Number(res.rows?.[0]?.["cnt"] ?? 0));
+                     } catch {
+                       fallbackCounts.set(t, 0);
+                     }
+                   })
+                 );
                }
             }
             
             // Process virtual tables individually but concurrently
-            for (const t of virtualTables) {
-              try {
-                const res = await adapter.executeReadQuery(`SELECT COUNT(*) as cnt FROM "${t.replace(/"/g, '""')}"`);
-                fallbackCounts.set(t, Number(res.rows?.[0]?.["cnt"] ?? 0));
-              } catch {
-                fallbackCounts.set(t, 0);
-              }
-            }
+            await Promise.all(
+              virtualTables.map(async (t) => {
+                try {
+                  const res = await adapter.executeReadQuery(`SELECT COUNT(*) as cnt FROM "${t.replace(/"/g, '""')}"`);
+                  fallbackCounts.set(t, Number(res.rows?.[0]?.["cnt"] ?? 0));
+                } catch {
+                  fallbackCounts.set(t, 0);
+                }
+              })
+            );
 
             const fallbackTables = [...safeTables, ...virtualTables];
             for (const tableName of fallbackTables) {
