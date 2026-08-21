@@ -108,7 +108,8 @@ export function createListConstraintsTool(
           let currentIndex: { name: string; columns: string[] } | null = null;
           for (const row of batchedResult.rows ?? []) {
             const indexName = row["indexName"] as string;
-            if (currentIndex?.name !== indexName) {
+            // eslint-disable-next-line @typescript-eslint/prefer-optional-chain
+            if (currentIndex === null || currentIndex.name !== indexName) {
               if (currentIndex !== null) uniqueIndexes.push(currentIndex);
               currentIndex = { name: indexName, columns: [] };
             }
