@@ -107,24 +107,59 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
         } catch {
           // Fallback if table-valued function isn't supported
           const indexResult = await adapter.executeReadQuery(indexQuery);
-          for (const row of indexResult.rows ?? []) {
-            const indexName = row["name"] as string;
-            const tableName = row["tbl_name"] as string;
-            const sqlDef = (row["sql"] as string) ?? "";
-
-            const colResult = await adapter.executeReadQuery(
-              `PRAGMA index_info("${indexName}")`,
-            );
-            const columns = (colResult.rows ?? []).map(
-              (c) => c["name"] as string,
-            );
-
-            indexes.push({
-              name: indexName,
-              table: tableName,
-              columns,
-              unique: sqlDef.toUpperCase().includes("UNIQUE"),
+          const fallbackIndexes = indexResult.rows ?? [];
+          const BATCH_SIZE = 50;
+          for (let i = 0; i < fallbackIndexes.length; i += BATCH_SIZE) {
+            const batch = fallbackIndexes.slice(i, i + BATCH_SIZE);
+            const queryParts = batch.map((row) => {
+              const idxName = (row["name"] as string).replace(/'/g, "''");
+              return `SELECT '${idxName}' as idxName, name as colName FROM pragma_index_info('${idxName}')`;
             });
+            const query = queryParts.join(" UNION ALL ");
+            try {
+              const colResult = await adapter.executeReadQuery(query);
+              const colsByIdx = new Map<string, string[]>();
+              for (const cRow of colResult.rows ?? []) {
+                const idxName = cRow["idxName"] as string;
+                let cols = colsByIdx.get(idxName);
+                if (!cols) {
+                  cols = [];
+                  colsByIdx.set(idxName, cols);
+                }
+                cols.push(cRow["colName"] as string);
+              }
+              for (const row of batch) {
+                const idxName = row["name"] as string;
+                const tableName = row["tbl_name"] as string;
+                const sqlDef = (row["sql"] as string) ?? "";
+                indexes.push({
+                  name: idxName,
+                  table: tableName,
+                  columns: colsByIdx.get(idxName) ?? [],
+                  unique: sqlDef.toUpperCase().includes("UNIQUE"),
+                });
+              }
+            } catch {
+              for (const row of batch) {
+                const indexName = row["name"] as string;
+                const tableName = row["tbl_name"] as string;
+                const sqlDef = (row["sql"] as string) ?? "";
+
+                const colResult = await adapter.executeReadQuery(
+                  `PRAGMA index_info("${indexName.replace(/"/g, '""')}")`,
+                );
+                const columns = (colResult.rows ?? []).map(
+                  (c) => c["name"] as string,
+                );
+
+                indexes.push({
+                  name: indexName,
+                  table: tableName,
+                  columns,
+                  unique: sqlDef.toUpperCase().includes("UNIQUE"),
+                });
+              }
+            }
           }
         }
 

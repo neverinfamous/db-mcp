@@ -162,12 +162,18 @@ async function gatherTableBloat(
        GROUP BY name ORDER BY size_bytes DESC`,
     );
 
+    const targetTables = (dbstatResult.rows ?? [])
+      .map(r => r["name"] as string)
+      .filter(name => !(excludeSystem && isSpatialiteSystemTable(name)));
+    
+    const rowCounts = await batchSafeRowCounts(adapter, targetTables);
+
     for (const row of dbstatResult.rows ?? []) {
       const name = row["name"] as string;
       if (excludeSystem && isSpatialiteSystemTable(name)) continue;
       const sizeBytes = toNum(row["size_bytes"]);
       const pc = toNum(row["page_count"]);
-      const rc = await safeRowCount(adapter, name);
+      const rc = rowCounts.get(name) ?? 0;
       tables.push(
         scoreBloat(
           name,
@@ -186,10 +192,15 @@ async function gatherTableBloat(
     const result = await adapter.executeReadQuery(
       `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name`,
     );
-    for (const row of result.rows ?? []) {
-      const name = row["name"] as string;
-      if (excludeSystem && isSpatialiteSystemTable(name)) continue;
-      const rc = await safeRowCount(adapter, name);
+    
+    const fallbackTables = (result.rows ?? [])
+      .map(r => r["name"] as string)
+      .filter(name => !(excludeSystem && isSpatialiteSystemTable(name)));
+
+    const rowCounts = await batchSafeRowCounts(adapter, fallbackTables);
+
+    for (const name of fallbackTables) {
+      const rc = rowCounts.get(name) ?? 0;
       const est = rc * 100;
       tables.push(
         scoreBloat(
@@ -207,6 +218,33 @@ async function gatherTableBloat(
   }
 
   return tables;
+}
+
+async function batchSafeRowCounts(
+  adapter: SqliteAdapter,
+  tables: string[],
+): Promise<Map<string, number>> {
+  const rowCounts = new Map<string, number>();
+  const BATCH_SIZE = 50;
+  for (let i = 0; i < tables.length; i += BATCH_SIZE) {
+    const batch = tables.slice(i, i + BATCH_SIZE);
+    const queryParts = batch.map(
+      (t) =>
+        `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as cnt FROM "${t.replace(/"/g, '""')}"`,
+    );
+    const query = queryParts.join(" UNION ALL ");
+    try {
+      const countResult = await adapter.executeReadQuery(query);
+      for (const row of countResult.rows ?? []) {
+        rowCounts.set(row["tableName"] as string, toNum(row["cnt"]));
+      }
+    } catch {
+      for (const t of batch) {
+        rowCounts.set(t, await safeRowCount(adapter, t));
+      }
+    }
+  }
+  return rowCounts;
 }
 
 async function safeRowCount(
