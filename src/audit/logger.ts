@@ -211,13 +211,13 @@ export class AuditLogger {
         category: row.category,
         scope: row.scope,
         user: row.user,
-        scopes: row.scopesJson ? z.array(z.string()).parse(JSON.parse(row.scopesJson)) : [],
+        scopes: row.scopesJson ? (JSON.parse(row.scopesJson) as string[]) : [],
         durationMs: row.durationMs,
         success: row.success === 1,
         tokenEstimate: row.tokenEstimate ?? undefined,
         error: row.error ?? undefined,
         args: row.argsJson
-          ? z.record(z.string(), z.unknown()).parse(JSON.parse(row.argsJson))
+          ? (JSON.parse(row.argsJson) as Record<string, unknown>)
           : undefined,
         backup: row.backupPath ?? undefined,
       }));
@@ -302,13 +302,13 @@ export class AuditLogger {
         category: row.category,
         scope: row.scope,
         user: row.user,
-        scopes: row.scopesJson ? z.array(z.string()).parse(JSON.parse(row.scopesJson)) : [],
+        scopes: row.scopesJson ? (JSON.parse(row.scopesJson) as string[]) : [],
         durationMs: row.durationMs,
         success: row.success === 1,
         tokenEstimate: row.tokenEstimate ?? undefined,
         error: row.error ?? undefined,
         args: row.argsJson
-          ? z.record(z.string(), z.unknown()).parse(JSON.parse(row.argsJson))
+          ? (JSON.parse(row.argsJson) as Record<string, unknown>)
           : undefined,
         backup: row.backupPath ?? undefined,
       }));

@@ -29,18 +29,87 @@ export async function listTables(
   }
   // Fallback: direct query without caching
   const result = await adapter.executeReadQuery(
-    `SELECT name, type FROM sqlite_master
+    `SELECT name, type, sql FROM sqlite_master
      WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%'
      ORDER BY name`,
   );
-  const tables: TableInfo[] = [];
+  const safeTables: string[] = [];
+  const virtualTables: string[] = [];
+  const tableMap = new Map<string, TableInfo>();
+
   for (const row of result.rows ?? []) {
     const name = typeof row["name"] === "string" ? row["name"] : "";
     const type = typeof row["type"] === "string" && row["type"] === "view" ? "view" : "table";
-    const tableInfo = await adapter.describeTable(name);
-    tables.push({ ...tableInfo, type });
+    const sql = typeof row["sql"] === "string" ? row["sql"] : "";
+    
+    if (name.endsWith("_fts") || name.includes("_fts_")) continue;
+    
+    const isVirtual = sql.toUpperCase().includes("VIRTUAL TABLE");
+    const strict = /\\bSTRICT\\b/i.test(sql);
+    
+    tableMap.set(name, { name, type, strict, columns: [] });
+    if (isVirtual) {
+      virtualTables.push(name);
+    } else {
+      safeTables.push(name);
+    }
   }
-  return tables;
+
+  if (safeTables.length > 0) {
+    const placeholders = safeTables.map(() => "?").join(",");
+    const batchedResult = await adapter.executeReadQuery(
+      `SELECT 
+         m.name as tableName, 
+         p.name as columnName, 
+         p.type as dataType, 
+         p."notnull", 
+         p.pk
+       FROM sqlite_master m
+       LEFT JOIN pragma_table_info(m.name) p
+       WHERE m.name IN (${placeholders})
+       ORDER BY m.name, p.cid`,
+       safeTables
+    );
+
+    for (const row of batchedResult.rows ?? []) {
+      const tableName = typeof row["tableName"] === "string" ? row["tableName"] : "";
+      const columnName = typeof row["columnName"] === "string" ? row["columnName"] : null;
+      if (columnName) {
+        const tableInfo = tableMap.get(tableName);
+        if (tableInfo) {
+          tableInfo.columns ??= [];
+          tableInfo.columns.push({
+            name: columnName,
+            type: typeof row["dataType"] === "string" ? row["dataType"] : "UNKNOWN",
+            nullable: row["notnull"] === 0,
+            primaryKey: row["pk"] === 1,
+          });
+        }
+      }
+    }
+  }
+
+  for (const vTable of virtualTables) {
+    try {
+      const vResult = await adapter.executeReadQuery(`PRAGMA table_info("${vTable.replace(/"/g, '""')}")`);
+      const tableInfo = tableMap.get(vTable);
+      if (tableInfo) {
+        tableInfo.columns ??= [];
+        for (const row of vResult.rows ?? []) {
+          tableInfo.columns.push({
+            name: typeof row["name"] === "string" ? row["name"] : "",
+            type: typeof row["type"] === "string" ? row["type"] : "UNKNOWN",
+            nullable: row["notnull"] === 0,
+            primaryKey: row["pk"] === 1,
+          });
+        }
+      }
+    } catch {
+      // Ignore errors from missing virtual table modules
+    }
+  }
+
+  return Array.from(tableMap.values());
 }
 
 /**
@@ -120,37 +189,54 @@ export async function getAllIndexes(
   const db = adapter.getDatabase();
   const rawIndexes = db
     .prepare(
-      `SELECT name, tbl_name, sql
-       FROM sqlite_master
-       WHERE type = 'index' AND sql IS NOT NULL
-       ORDER BY tbl_name, name`,
+      `WITH filtered_indexes AS (
+         SELECT name, tbl_name, sql
+         FROM sqlite_master
+         WHERE type = 'index' 
+           AND sql IS NOT NULL
+           AND tbl_name NOT GLOB '*_fts'
+           AND tbl_name NOT GLOB '*_fts_*'
+       )
+       SELECT 
+         m.name as indexName, 
+         m.tbl_name as tableName, 
+         m.sql,
+         p.name as columnName
+       FROM filtered_indexes m
+       LEFT JOIN pragma_index_info(m.name) p
+       ORDER BY m.name, p.seqno`
     )
     .all();
     
-  const indexes = Array.isArray(rawIndexes) ? rawIndexes : [];
+  const rows = Array.isArray(rawIndexes) ? rawIndexes : [];
+  const indexMap = new Map<string, IndexInfo>();
 
-  return indexes.flatMap((idx: unknown) => {
-    if (idx === null || typeof idx !== "object" || !("name" in idx)) return [];
+  for (const row of rows) {
+    if (row === null || typeof row !== "object") continue;
     
-    const name = typeof idx.name === "string" ? idx.name : "";
-    const tbl_name = "tbl_name" in idx && typeof idx.tbl_name === "string" ? idx.tbl_name : "";
-    const sql = "sql" in idx && typeof idx.sql === "string" ? idx.sql : "";
+    const indexName = "indexName" in row && typeof row.indexName === "string" ? row.indexName : "";
+    const tableName = "tableName" in row && typeof row.tableName === "string" ? row.tableName : "";
+    const sql = "sql" in row && typeof row.sql === "string" ? row.sql : "";
+    const columnName = "columnName" in row && typeof row.columnName === "string" ? row.columnName : null;
 
-    const rawIndexInfo = db
-      .prepare(`PRAGMA index_info("${name}")`)
-      .all();
-    
-    const indexInfo = Array.isArray(rawIndexInfo) ? rawIndexInfo : [];
-      
-    return [{
-      name,
-      tableName: tbl_name,
-      columns: indexInfo
-        .map((col: unknown) => 
-          col !== null && typeof col === "object" && "name" in col && typeof col.name === "string" ? col.name : ""
-        )
-        .filter((n) => n !== ""),
-      unique: sql.toUpperCase().includes("UNIQUE"),
-    }];
-  });
+    if (!indexName) continue;
+
+    if (!indexMap.has(indexName)) {
+      indexMap.set(indexName, {
+        name: indexName,
+        tableName,
+        columns: [],
+        unique: sql.toUpperCase().includes("UNIQUE"),
+      });
+    }
+
+    if (columnName) {
+      const idx = indexMap.get(indexName);
+      if (idx) {
+        idx.columns.push(columnName);
+      }
+    }
+  }
+
+  return Array.from(indexMap.values());
 }
