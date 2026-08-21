@@ -303,19 +303,32 @@ export function createVectorBatchStoreTool(
           }
         }
 
+        const CHUNK_SIZE = 500;
         let stored = 0;
-        for (const item of input.items) {
-          const vectorJson = JSON.stringify(item.vector);
 
-          // Parameterized to prevent SQL injection
+        for (let i = 0; i < input.items.length; i += CHUNK_SIZE) {
+          const chunk = input.items.slice(i, i + CHUNK_SIZE);
+          
+          const placeholders = chunk
+            .map(() => (hasDimsColumn ? "(?, ?, ?)" : "(?, ?)"))
+            .join(", ");
+            
           const sql = hasDimsColumn
-            ? `INSERT OR REPLACE INTO ${table} (${idColumn}, ${vectorColumn}, dimensions) VALUES (?, ?, ?)`
-            : `INSERT OR REPLACE INTO ${table} (${idColumn}, ${vectorColumn}) VALUES (?, ?)`;
-          const sqlParams = hasDimsColumn
-            ? [item.id, vectorJson, item.vector.length]
-            : [item.id, vectorJson];
+            ? `INSERT OR REPLACE INTO ${table} (${idColumn}, ${vectorColumn}, dimensions) VALUES ${placeholders}`
+            : `INSERT OR REPLACE INTO ${table} (${idColumn}, ${vectorColumn}) VALUES ${placeholders}`;
+            
+          const sqlParams: unknown[] = [];
+          for (const item of chunk) {
+            const vectorJson = JSON.stringify(item.vector);
+            if (hasDimsColumn) {
+              sqlParams.push(item.id, vectorJson, item.vector.length);
+            } else {
+              sqlParams.push(item.id, vectorJson);
+            }
+            stored++;
+          }
+          
           await adapter.executeWriteQuery(sql, sqlParams);
-          stored++;
         }
 
         return {

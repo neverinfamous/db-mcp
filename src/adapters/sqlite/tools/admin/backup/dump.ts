@@ -136,24 +136,57 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
         for (const table of tables) {
           const quotedTable = `"${table.replace(/"/g, '""')}"`;
           
+          let useRowid = false;
+          try {
+            await adapter.executeReadQuery(`SELECT rowid FROM ${quotedTable} LIMIT 1`);
+            useRowid = true;
+          } catch {
+            // WITHOUT ROWID table, fallback to offset pagination
+          }
+
+          let lastRowid: number | null = null;
           let offset = 0;
           const limit = 5000;
           let hasMore = true;
 
           while (hasMore) {
-            const tableResult = await adapter.executeReadQuery(
-              `SELECT * FROM ${quotedTable} LIMIT ${String(limit)} OFFSET ${String(offset)}`,
-            );
+            let query: string;
+            if (useRowid) {
+              query = `SELECT rowid as __sys_rowid, * FROM ${quotedTable}`;
+              if (lastRowid !== null) {
+                query += ` WHERE rowid > ${lastRowid}`;
+              }
+              query += ` ORDER BY rowid ASC LIMIT ${String(limit)}`;
+            } else {
+              query = `SELECT * FROM ${quotedTable} LIMIT ${String(limit)} OFFSET ${String(offset)}`;
+            }
+
+            const tableResult = await adapter.executeReadQuery(query);
 
             if (!tableResult.rows || tableResult.rows.length === 0) {
               hasMore = false;
               break;
             }
 
+            let insertKeys: string | null = null;
+            let valueBatches: string[] = [];
+
             for (const row of tableResult.rows) {
-              const keys = Object.keys(row);
+              const { __sys_rowid, ...rowData } = row;
+              
+              if (useRowid && typeof __sys_rowid === "number") {
+                lastRowid = __sys_rowid;
+              }
+
+              const keys = Object.keys(rowData);
+              if (keys.length === 0) continue;
+
+              if (!insertKeys) {
+                insertKeys = keys.map((k) => `"${k.replace(/"/g, '""')}"`).join(", ");
+              }
+
               const values = keys.map((k) => {
-                const val = row[k];
+                const val = rowData[k];
                 if (val === null || val === undefined) return "NULL";
                 if (typeof val === "number" || typeof val === "bigint")
                   return val.toString();
@@ -168,11 +201,24 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
                 return escapeString("");
               });
 
-              const quotedKeys = keys.map((k) => `"${k.replace(/"/g, '""')}"`);
+              valueBatches.push(`(${values.join(", ")})`);
+
+              if (valueBatches.length >= 500) {
+                const canWrite = stream.write(
+                  `INSERT INTO ${quotedTable} (${insertKeys}) VALUES ${valueBatches.join(", ")};\n`
+                );
+                
+                if (!canWrite) {
+                  await new Promise<void>((resolve) => stream.once("drain", resolve));
+                }
+                valueBatches = [];
+              }
+            }
+            
+            if (valueBatches.length > 0 && insertKeys) {
               const canWrite = stream.write(
-                `INSERT INTO ${quotedTable} (${quotedKeys.join(", ")}) VALUES (${values.join(", ")});\n`,
+                `INSERT INTO ${quotedTable} (${insertKeys}) VALUES ${valueBatches.join(", ")};\n`
               );
-              
               if (!canWrite) {
                 await new Promise<void>((resolve) => stream.once("drain", resolve));
               }
