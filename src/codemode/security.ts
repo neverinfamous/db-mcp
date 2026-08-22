@@ -37,6 +37,17 @@ export class CodeModeSecurityManager {
           error: err instanceof Error ? err : new Error(String(err)),
         });
       });
+    } else if (process.env["NODE_ENV"] === "production") {
+      if (process.env["FORCE_IN_MEMORY_RATE_LIMIT"] === "true") {
+        logger.warn(
+          "SECURITY WARNING: Using in-memory rate limit store for Code Mode in production due to FORCE_IN_MEMORY_RATE_LIMIT=true.",
+          { module: "CODEMODE" }
+        );
+      } else {
+        throw new Error(
+          "CRITICAL: REDIS_URL is required in production for Code Mode rate limiting. If running a single instance, set FORCE_IN_MEMORY_RATE_LIMIT=true to bypass."
+        );
+      }
     }
   }
 

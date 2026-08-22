@@ -19,7 +19,7 @@ export const TOOL_GROUP_SCOPES: Record<ToolGroup, StandardScope> = {
   admin: SCOPES.ADMIN,
   codemode: SCOPES.READ,
   performance: SCOPES.READ,
-  schema: SCOPES.WRITE,
+  schema: SCOPES.ADMIN,
   monitoring: SCOPES.READ,
 };
 
