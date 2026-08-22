@@ -52,7 +52,9 @@ export function createBatchInsertTool(adapter: SqliteAdapter): ToolDefinition {
       // Collect all unique columns across all rows to ensure consistent structure
       const columnSet = new Set<string>();
       for (const row of input.rows) {
-        Object.keys(row).forEach((k) => columnSet.add(k));
+        for (const k in row) {
+          columnSet.add(k);
+        }
       }
       const columns = Array.from(columnSet);
 

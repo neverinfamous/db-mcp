@@ -242,21 +242,18 @@ function createGeoNearbyTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Strip internally-added lat/lon columns when returnColumns was specified
         // and user didn't explicitly request them
-        let results = nearby;
+        const results = nearby;
         if (input.returnColumns && input.returnColumns.length > 0) {
           const requested = new Set(input.returnColumns);
           const stripLat = !requested.has(input.latColumn);
           const stripLon = !requested.has(input.lonColumn);
           if (stripLat || stripLon) {
-            const keysToStrip = new Set<string>();
-            if (stripLat) keysToStrip.add(input.latColumn);
-            if (stripLon) keysToStrip.add(input.lonColumn);
-            results = nearby.map(
-              (row) =>
-                Object.fromEntries(
-                  Object.entries(row).filter(([k]) => !keysToStrip.has(k)),
-                ) as (typeof nearby)[number],
-            );
+            for (const row of nearby) {
+              // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
+              if (stripLat) delete (row as Record<string, unknown>)[input.latColumn];
+              // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
+              if (stripLon) delete (row as Record<string, unknown>)[input.lonColumn];
+            }
           }
         }
 

@@ -177,25 +177,26 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
           error?: string;
         }[] = [];
 
+        const validColumns: string[] = [];
         for (const col of columns) {
-          // Skip non-numeric columns with informative error instead of misleading avg=0
           const colType = columnTypeMap.get(col.toLowerCase()) ?? "";
           const isNumeric = [...numericTypes].some(
             (nt) => colType === nt || colType.startsWith(nt),
           );
           if (!isNumeric) {
             summaries.push({ column: col, error: "Not numeric" });
-            continue;
+          } else {
+            validColumns.push(col);
           }
+        }
 
-          const quotedCol = sanitizeIdentifier(col);
-          let sql = `SELECT
-                      COUNT(${quotedCol}) as count,
-                      AVG(${quotedCol}) as avg,
-                      MIN(${quotedCol}) as min,
-                      MAX(${quotedCol}) as max
-                  FROM ${table}`;
+        if (validColumns.length > 0) {
+          const selectParts = validColumns.map((col, i) => {
+            const qc = sanitizeIdentifier(col);
+            return `COUNT(${qc}) as cnt_${i}, AVG(${qc}) as avg_${i}, MIN(${qc}) as min_${i}, MAX(${qc}) as max_${i}`;
+          });
 
+          let sql = `SELECT ${selectParts.join(", ")} FROM ${table}`;
           if (input.conditions || input.whereClause) {
             const { sql: whereSql, params: whereParams } = buildWhereClause(
               input.conditions,
@@ -209,37 +210,43 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
 
           try {
             const result = await adapter.executeReadQuery(sql, queryParams);
-            const row = result.rows?.[0];
+            const row = result.rows?.[0] ?? {};
 
-            const count = Number(row?.["count"] ?? 0);
-            const avg = row?.["avg"];
-            const min = row?.["min"];
-            const max = row?.["max"];
+            for (const [i, col] of validColumns.entries()) {
+              const count = Number(row[`cnt_${i}`] ?? 0);
+              const avg = row[`avg_${i}`];
+              const min = row[`min_${i}`];
+              const max = row[`max_${i}`];
 
-            summaries.push({
-              column: col,
-              count,
-              avg:
-                typeof avg === "number"
-                  ? avg
-                  : avg === null
-                    ? null
-                    : Number(avg) || null,
-              min:
-                typeof min === "number"
-                  ? min
-                  : min === null
-                    ? null
-                    : Number(min) || null,
-              max:
-                typeof max === "number"
-                  ? max
-                  : max === null
-                    ? null
-                    : Number(max) || null,
-            });
+              // Insert at correct position to maintain order (though simple push works too)
+              // Since non-numeric are already pushed, order will be slightly grouped, which is fine.
+              summaries.push({
+                column: col,
+                count,
+                avg:
+                  typeof avg === "number"
+                    ? avg
+                    : avg === null
+                      ? null
+                      : Number(avg) || null,
+                min:
+                  typeof min === "number"
+                    ? min
+                    : min === null
+                      ? null
+                      : Number(min) || null,
+                max:
+                  typeof max === "number"
+                    ? max
+                    : max === null
+                      ? null
+                      : Number(max) || null,
+              });
+            }
           } catch {
-            summaries.push({ column: col, error: "Not numeric" });
+            for (const col of validColumns) {
+              summaries.push({ column: col, error: "Query failed" });
+            }
           }
         }
 

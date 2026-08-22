@@ -289,6 +289,9 @@ export function createJsonNormalizeColumnTool(
         let errorCount = 0;
         let firstError: string | undefined;
 
+        const updatesJsonb: { rowid: unknown; normalized: string }[] = [];
+        const updatesText: { rowid: unknown; normalized: string }[] = [];
+
         // Normalize each row
         for (const row of selectResult.rows ?? []) {
           const rowid = row["_rid_"];
@@ -326,12 +329,11 @@ export function createJsonNormalizeColumnTool(
               (!wasJsonb && targetFormat === "jsonb");
 
             if (wasModified || needsFormatChange) {
-              // Use jsonb() wrapper if target is JSONB, otherwise plain text
-              const updateSql = shouldOutputJsonb
-                ? `UPDATE ${table} SET ${column} = jsonb(?) WHERE rowid = ?`
-                : `UPDATE ${table} SET ${column} = ? WHERE rowid = ?`;
-              await adapter.executeWriteQuery(updateSql, [normalized, rowid]);
-              normalizedCount++;
+              if (shouldOutputJsonb) {
+                updatesJsonb.push({ rowid, normalized });
+              } else {
+                updatesText.push({ rowid, normalized });
+              }
             } else {
               unchangedCount++;
             }
@@ -343,6 +345,49 @@ export function createJsonNormalizeColumnTool(
             }
           }
         }
+
+        const executeBatch = async (
+          batchUpdates: { rowid: unknown; normalized: string }[],
+          isJsonb: boolean,
+        ): Promise<void> => {
+          const BATCH_SIZE = 50;
+          for (let i = 0; i < batchUpdates.length; i += BATCH_SIZE) {
+            const batch = batchUpdates.slice(i, i + BATCH_SIZE);
+            const params: unknown[] = [];
+            let sql = `UPDATE ${table} SET ${column} = CASE rowid `;
+            for (const u of batch) {
+              sql += `WHEN ? THEN ${isJsonb ? "jsonb(?)" : "?"} `;
+              params.push(u.rowid, u.normalized);
+            }
+            sql += `ELSE ${column} END WHERE rowid IN (`;
+            sql += batch.map(() => "?").join(", ") + `)`;
+            for (const u of batch) params.push(u.rowid);
+            
+            try {
+              await adapter.executeWriteQuery(sql, params);
+              normalizedCount += batch.length;
+            } catch (batchError) {
+              // Fallback to sequential to isolate the error
+              for (const u of batch) {
+                try {
+                  const updateSql = isJsonb
+                    ? `UPDATE ${table} SET ${column} = jsonb(?) WHERE rowid = ?`
+                    : `UPDATE ${table} SET ${column} = ? WHERE rowid = ?`;
+                  await adapter.executeWriteQuery(updateSql, [u.normalized, u.rowid]);
+                  normalizedCount++;
+                } catch (rowError) {
+                  errorCount++;
+                  if (errorCount === 1) {
+                    firstError = rowError instanceof Error ? rowError.message : String(rowError);
+                  }
+                }
+              }
+            }
+          }
+        };
+
+        await executeBatch(updatesJsonb, true);
+        await executeBatch(updatesText, false);
 
         const result: Record<string, unknown> = {
           success: true,
