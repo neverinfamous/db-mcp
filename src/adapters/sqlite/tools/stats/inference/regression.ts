@@ -1,5 +1,5 @@
 import { buildWhereClause } from "../../../../../utils/where-clause.js";
-import { validateColumnExists, validateNumericColumn } from "../helpers.js";
+import { validateColumnsExist, validateNumericColumn } from "../helpers.js";
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
 import type {
   ToolDefinition,
@@ -47,8 +47,7 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
           };
         }
 
-        await validateColumnExists(adapter, input.table, input.xColumn);
-        await validateColumnExists(adapter, input.table, input.yColumn);
+        await validateColumnsExist(adapter, input.table, [input.xColumn, input.yColumn]);
 
         await validateNumericColumn(adapter, input.table, input.xColumn);
         await validateNumericColumn(adapter, input.table, input.yColumn);

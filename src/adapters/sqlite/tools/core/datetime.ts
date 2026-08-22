@@ -14,7 +14,7 @@ import {
 } from "../../../../utils/errors/index.js";
 import { DateAddSchema, DateDiffSchema } from "../../schemas/core.js";
 import { DateMathOutputSchema } from "../../schemas/core.js";
-import { validateColumnExists } from "../column-validation.js";
+import { validateColumnExists, validateColumnsExist } from "../column-validation.js";
 
 /**
  * Add time to a date column
@@ -147,11 +147,12 @@ export function createDateDiffTool(adapter: SqliteAdapter): ToolDefinition {
       };
 
       try {
-        if (!isLiteral(column1)) {
-          await validateColumnExists(adapter, table, column1);
-        }
-        if (!isLiteral(column2)) {
-          await validateColumnExists(adapter, table, column2);
+        const colsToValidate: string[] = [];
+        if (!isLiteral(column1)) colsToValidate.push(column1);
+        if (!isLiteral(column2)) colsToValidate.push(column2);
+        
+        if (colsToValidate.length > 0) {
+          await validateColumnsExist(adapter, table, colsToValidate);
         }
       } catch (error: unknown) {
         return formatHandlerError(error);

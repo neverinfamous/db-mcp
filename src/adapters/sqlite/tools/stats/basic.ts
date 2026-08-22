@@ -1,6 +1,7 @@
 import { buildWhereClause } from "../../../../utils/where-clause.js";
 import {
   validateColumnExists,
+  validateColumnsExist,
   validateNumericColumn,
   VALID_STAT_TYPES,
 } from "./helpers.js";
@@ -219,8 +220,7 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
-        await validateColumnExists(adapter, input.table, input.valueColumn);
-        await validateColumnExists(adapter, input.table, input.groupByColumn);
+        await validateColumnsExist(adapter, input.table, [input.valueColumn, input.groupByColumn]);
 
         if (input.stat !== "count") {
           await validateNumericColumn(adapter, input.table, input.valueColumn);

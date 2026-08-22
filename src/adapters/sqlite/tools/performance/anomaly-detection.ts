@@ -1,4 +1,4 @@
-import { validateColumnExists, isNumericType } from "../stats/helpers.js";
+import { validateColumnExists, validateColumnsExist, isNumericType } from "../stats/helpers.js";
 /**
  * SQLite Anomaly Detection Tools
  *
@@ -103,9 +103,7 @@ export function createDetectQueryAnomaliesTool(
           await validateColumnExists(adapter, input.table, input.column);
           columnsToAnalyze = [input.column];
         } else if (input.columns && input.columns.length > 0) {
-          for (const col of input.columns) {
-            await validateColumnExists(adapter, input.table, col);
-          }
+          await validateColumnsExist(adapter, input.table, input.columns);
           columnsToAnalyze = input.columns;
         } else {
           columnsToAnalyze = [];
@@ -287,10 +285,26 @@ async function analyzeColumns(
       // Fallback to sequential
     }
     
+    let batchedRowsGrouped: Map<string, Record<string, unknown>[]> | undefined;
+    if (batchedRows) {
+      batchedRowsGrouped = new Map();
+      for (const r of batchedRows) {
+        const colName = r["_col_name"] as string;
+        if (colName) {
+          let list = batchedRowsGrouped.get(colName);
+          if (!list) {
+            list = [];
+            batchedRowsGrouped.set(colName, list);
+          }
+          list.push(r);
+        }
+      }
+    }
+
     for (const c of colsToFetch) {
       let deviations: Record<string, unknown>[];
-      if (batchedRows) {
-        deviations = batchedRows.filter(r => r["_col_name"] === c.col);
+      if (batchedRowsGrouped) {
+        deviations = batchedRowsGrouped.get(c.col) ?? [];
       } else {
         const whereBase = `${c.qc} IS NOT NULL AND typeof(${c.qc}) IN ('integer', 'real')`;
         const boundFilter = `(CAST(${c.qc} AS REAL) < ${String(c.lo)} OR CAST(${c.qc} AS REAL) > ${String(c.hi)})`;

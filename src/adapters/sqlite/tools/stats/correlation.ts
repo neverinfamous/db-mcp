@@ -1,6 +1,7 @@
 import { buildWhereClause } from "../../../../utils/where-clause.js";
 import {
-  validateColumnExists,
+
+  validateColumnsExist,
   isNumericType,
 } from "./helpers.js";
 
@@ -38,8 +39,7 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         const input = CorrelationSchema.parse(params);
 
-        await validateColumnExists(adapter, input.table, input.column1);
-        await validateColumnExists(adapter, input.table, input.column2);
+        await validateColumnsExist(adapter, input.table, [input.column1, input.column2]);
 
         const tableInfo = await adapter.describeTable(input.table);
         const columnMap = new Map(

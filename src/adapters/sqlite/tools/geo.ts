@@ -26,7 +26,7 @@ import {
   GeoBoundingBoxOutputSchema,
   GeoClusterOutputSchema,
 } from "../schemas/geo.js";
-import { validateColumnExists } from "./column-validation.js";
+import { validateColumnsExist } from "./column-validation.js";
 
 /**
  * Validate and narrow a numeric coordinate/parameter.
@@ -185,8 +185,7 @@ function createGeoNearbyTool(adapter: SqliteAdapter): ToolDefinition {
         );
 
         // Validate columns exist
-        await validateColumnExists(adapter, input.table, input.latColumn);
-        await validateColumnExists(adapter, input.table, input.lonColumn);
+        await validateColumnsExist(adapter, input.table, [input.latColumn, input.lonColumn]);
 
         // Validate and quote identifiers
         const table = sanitizeIdentifier(input.table);
@@ -238,7 +237,8 @@ function createGeoNearbyTool(adapter: SqliteAdapter): ToolDefinition {
           );
           
           if (distance <= radius) {
-            nearby.push({ ...row, distance: Math.round(distance * 1000) / 1000 });
+            row["distance"] = Math.round(distance * 1000) / 1000;
+            nearby.push(row);
           }
         }
         
@@ -247,18 +247,21 @@ function createGeoNearbyTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Strip internally-added lat/lon columns when returnColumns was specified
         // and user didn't explicitly request them
-        const results = limitedNearby;
+        let results = limitedNearby;
         if (input.returnColumns && input.returnColumns.length > 0) {
           const requested = new Set(input.returnColumns);
           const stripLat = !requested.has(input.latColumn);
           const stripLon = !requested.has(input.lonColumn);
           if (stripLat || stripLon) {
-            for (const row of results) {
-              // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
-              if (stripLat) delete row[input.latColumn];
-              // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
-              if (stripLon) delete row[input.lonColumn];
-            }
+            results = results.map(row => {
+              const stripped: Record<string, unknown> = {};
+              for (const [k, v] of Object.entries(row)) {
+                if (stripLat && k === input.latColumn) continue;
+                if (stripLon && k === input.lonColumn) continue;
+                stripped[k] = v;
+              }
+              return stripped;
+            });
           }
         }
 
@@ -297,8 +300,7 @@ function createGeoBoundingBoxTool(adapter: SqliteAdapter): ToolDefinition {
         const maxLon = requireCoordinate(input.maxLon, "maxLon", -180, 180);
 
         // Validate columns exist
-        await validateColumnExists(adapter, input.table, input.latColumn);
-        await validateColumnExists(adapter, input.table, input.lonColumn);
+        await validateColumnsExist(adapter, input.table, [input.latColumn, input.lonColumn]);
 
         // Validate and quote identifiers
         const table = sanitizeIdentifier(input.table);
@@ -348,8 +350,7 @@ function createGeoClusterTool(adapter: SqliteAdapter): ToolDefinition {
         const queryParams: unknown[] = [];
 
         // Validate columns exist
-        await validateColumnExists(adapter, input.table, input.latColumn);
-        await validateColumnExists(adapter, input.table, input.lonColumn);
+        await validateColumnsExist(adapter, input.table, [input.latColumn, input.lonColumn]);
 
         // Validate and quote identifiers
         const table = sanitizeIdentifier(input.table);

@@ -1,6 +1,7 @@
 import { buildWhereClause } from "../../../../../utils/where-clause.js";
 import {
-  validateColumnExists,
+
+  validateColumnsExist,
   validateNumericColumn,
   VALID_TEST_TYPES,
 } from "../helpers.js";
@@ -50,7 +51,13 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
-        await validateColumnExists(adapter, input.table, input.column);
+        const colsToValidate = [input.column];
+        if (input.testType === "ttest_two" && input.column2) {
+          colsToValidate.push(input.column2);
+        } else if (input.testType === "chi_square" && input.groupColumn) {
+          colsToValidate.push(input.groupColumn);
+        }
+        await validateColumnsExist(adapter, input.table, colsToValidate);
 
         sanitizeIdentifier(input.table);
         sanitizeIdentifier(input.column);
@@ -128,7 +135,7 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
               ErrorCategory.VALIDATION,
             );
           }
-          await validateColumnExists(adapter, input.table, input.column2);
+
           sanitizeIdentifier(input.column2);
 
           const statsResult = await adapter.executeReadQuery(
@@ -200,7 +207,7 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
               ErrorCategory.VALIDATION,
             );
           }
-          await validateColumnExists(adapter, input.table, input.groupColumn);
+
           sanitizeIdentifier(input.groupColumn);
 
           const freqResult = await adapter.executeReadQuery(
