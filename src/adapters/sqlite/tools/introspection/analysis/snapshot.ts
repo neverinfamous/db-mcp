@@ -88,13 +88,12 @@ export async function captureSchemaSnapshot(
       tablesList = (tablesResult.rows ?? []).map((r) => r["name"] as string);
     }
 
-    // Filter SpatiaLite system tables
-    if (excludeSystem) {
-      tablesList = tablesList.filter((n) => !isSpatialiteSystemTable(n));
-    }
-
-    // Always filter out FTS shadow tables
-    tablesList = tablesList.filter((n) => !n.includes("_fts_"));
+    // Filter SpatiaLite system tables and FTS shadow tables
+    tablesList = tablesList.reduce<string[]>((acc, n) => {
+      if ((excludeSystem && isSpatialiteSystemTable(n)) || n.includes("_fts_")) return acc;
+      acc.push(n);
+      return acc;
+    }, []);
 
     const tables = [];
     // Batch column fetching to prevent N+1 queries
