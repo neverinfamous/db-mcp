@@ -252,17 +252,15 @@ function createGeoNearbyTool(adapter: SqliteAdapter): ToolDefinition {
           const requested = new Set(input.returnColumns);
           const stripLat = !requested.has(input.latColumn);
           const stripLon = !requested.has(input.lonColumn);
-          if (stripLat || stripLon) {
-            results = results.map(row => {
-              const stripped: Record<string, unknown> = {};
-              for (const [k, v] of Object.entries(row)) {
-                if (stripLat && k === input.latColumn) continue;
-                if (stripLon && k === input.lonColumn) continue;
-                stripped[k] = v;
-              }
-              return stripped;
-            });
-          }
+          if (stripLat || stripLon) results = results.map(row => {
+            const stripped: Record<string, unknown> = {};
+            for (const k in row) {
+              if (stripLat && k === input.latColumn) continue;
+              if (stripLon && k === input.lonColumn) continue;
+              stripped[k] = row[k];
+            }
+            return stripped;
+          });
         }
 
         return {

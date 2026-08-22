@@ -63,15 +63,20 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
 
           const result = await adapter.executeReadQuery(sql);
 
-          // Filter out SpatiaLite system tables if requested
           const rows = result.rows ?? [];
           const n = rows.length;
-          let tables: { name: string; pageCount: number; totalPayload: number; totalUnused: number; totalCells: number; maxPayload: number }[] = [];
+          const tables: { name: string; pageCount: number; totalPayload: number; totalUnused: number; totalCells: number; maxPayload: number }[] = [];
           for (let i = 0; i < n; i++) {
             const row = rows[i];
             if (row) {
+              const name = row["name"] as string;
+              if (input.excludeSystemTables) {
+                if (isSpatialiteSystemTable(name) || isSpatialiteSystemIndex(name) || name.includes("_fts_")) {
+                  continue;
+                }
+              }
               tables.push({
-                name: row["name"] as string,
+                name,
                 pageCount: row["page_count"] as number,
                 totalPayload: row["total_payload"] as number,
                 totalUnused: row["total_unused"] as number,
@@ -79,16 +84,6 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
                 maxPayload: row["max_payload"] as number,
               });
             }
-          }
-
-          if (input.excludeSystemTables) {
-            tables = tables.filter(
-              (t) =>
-                !isSpatialiteSystemTable(t.name) &&
-                !isSpatialiteSystemIndex(t.name) &&
-                // Also filter FTS5 shadow tables (e.g., articles_fts_config, articles_fts_data)
-                !t.name.includes("_fts_"),
-            );
           }
 
           return {

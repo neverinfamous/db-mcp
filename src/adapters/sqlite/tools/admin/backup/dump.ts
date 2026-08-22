@@ -252,7 +252,7 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
             }
 
             let insertKeys: string | null = null;
-            let valueBatches: string[] = [];
+            let valuesInBatch = 0;
             let cachedKeys: string[] | null = null;
 
             if (tableResult.rows.length > 0) {
@@ -274,6 +274,17 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
 
               if (!insertKeys) {
                 insertKeys = keys.map((k) => `"${k.replace(/"/g, '""')}"`).join(", ");
+              }
+
+              if (valuesInBatch === 0) {
+                const canWrite = stream.write(
+                  `INSERT INTO ${quotedTable} (${insertKeys}) VALUES `
+                );
+                if (!canWrite) {
+                  await new Promise<void>((resolve) => stream.once("drain", resolve));
+                }
+              } else {
+                stream.write(", ");
               }
 
               let valStr = "(";
@@ -302,24 +313,21 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
               }
               valStr += ")";
 
-              valueBatches.push(valStr);
+              stream.write(valStr);
+              valuesInBatch++;
 
-              if (valueBatches.length >= 500) {
-                const canWrite = stream.write(
-                  `INSERT INTO ${quotedTable} (${insertKeys}) VALUES ${valueBatches.join(", ")};\n`
-                );
+              if (valuesInBatch >= 500) {
+                const canWrite = stream.write(";\n");
                 
                 if (!canWrite) {
                   await new Promise<void>((resolve) => stream.once("drain", resolve));
                 }
-                valueBatches = [];
+                valuesInBatch = 0;
               }
             }
             
-            if (valueBatches.length > 0 && insertKeys) {
-              const canWrite = stream.write(
-                `INSERT INTO ${quotedTable} (${insertKeys}) VALUES ${valueBatches.join(", ")};\n`
-              );
+            if (valuesInBatch > 0) {
+              const canWrite = stream.write(";\n");
               if (!canWrite) {
                 await new Promise<void>((resolve) => stream.once("drain", resolve));
               }
