@@ -76,8 +76,7 @@ export function createListConstraintsTool(
         // 1. Extract primary key columns from PRAGMA table_info
         const rows = tableCheck.rows ?? [];
         const filteredRows: Record<string, unknown>[] = [];
-        for (let i = 0; i < rows.length; i++) {
-          const row = rows[i]!;
+        for (const row of rows) {
           if ((row["pk"] as number) > 0) {
             filteredRows.push(row);
           }
@@ -85,8 +84,8 @@ export function createListConstraintsTool(
         filteredRows.sort((a, b) => (a["pk"] as number) - (b["pk"] as number));
         
         const primaryKey: string[] = [];
-        for (let i = 0; i < filteredRows.length; i++) {
-          primaryKey.push(filteredRows[i]!["name"] as string);
+        for (const r of filteredRows) {
+          primaryKey.push(r["name"] as string);
         }
 
         // 2. Extract foreign keys from PRAGMA foreign_key_list

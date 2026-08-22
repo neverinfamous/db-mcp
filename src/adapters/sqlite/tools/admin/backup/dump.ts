@@ -139,8 +139,7 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const withoutRowidTables: string[] = [];
-        for (let i = 0; i < tables.length; i++) {
-          const t = tables[i]!;
+        for (const t of tables) {
           if (t.isWithoutRowid) withoutRowidTables.push(t.name);
         }
         const pkColumnsByTable = new Map<string, string[]>();
@@ -182,15 +181,14 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
                   );
                   const rows = ti.rows ?? [];
                   const filteredRows: Record<string, unknown>[] = [];
-                  for (let j = 0; j < rows.length; j++) {
-                    const r = rows[j]!;
+                  for (const r of rows) {
                     if (Number(r["pk"]) > 0) filteredRows.push(r);
                   }
                   filteredRows.sort((a, b) => Number(a["pk"]) - Number(b["pk"]));
                   
                   const pks: string[] = [];
-                  for (let j = 0; j < filteredRows.length; j++) {
-                    pks.push(filteredRows[j]!["name"] as string);
+                  for (const r of filteredRows) {
+                    pks.push(r["name"] as string);
                   }
                   pkColumnsByTable.set(tName, pks);
                 } catch {

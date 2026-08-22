@@ -226,8 +226,7 @@ function createGeoNearbyTool(adapter: SqliteAdapter): ToolDefinition {
         const rows = result.rows ?? [];
         const nearby: Record<string, unknown>[] = [];
         
-        for (let i = 0; i < rows.length; i++) {
-          const row = rows[i]!;
+        for (const row of rows) {
           const lat = Number(row[input.latColumn]);
           const lon = Number(row[input.lonColumn]);
           const distance = haversineDistance(
@@ -254,11 +253,11 @@ function createGeoNearbyTool(adapter: SqliteAdapter): ToolDefinition {
           const stripLat = !requested.has(input.latColumn);
           const stripLon = !requested.has(input.lonColumn);
           if (stripLat || stripLon) {
-            for (const row of nearby) {
+            for (const row of results) {
               // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
-              if (stripLat) delete (row as Record<string, unknown>)[input.latColumn];
+              if (stripLat) delete row[input.latColumn];
               // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
-              if (stripLon) delete (row as Record<string, unknown>)[input.lonColumn];
+              if (stripLon) delete row[input.lonColumn];
             }
           }
         }
