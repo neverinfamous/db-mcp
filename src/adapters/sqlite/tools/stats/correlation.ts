@@ -89,12 +89,10 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const result = await adapter.executeReadQuery(sql, queryParams);
-        const pairs = (result.rows ?? []).map((r) => ({
-          x: r["x"] as number,
-          y: r["y"] as number,
-        }));
+        const rows = result.rows ?? [];
+        const n = rows.length;
 
-        if (pairs.length < 2) {
+        if (n < 2) {
           return {
             success: true,
             correlation: null,
@@ -102,14 +100,17 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
           };
         }
 
-        const n = pairs.length;
         let sumX = 0, sumY = 0, sumXY = 0, sumX2 = 0, sumY2 = 0;
-        for (const p of pairs) {
-          sumX += p.x;
-          sumY += p.y;
-          sumXY += p.x * p.y;
-          sumX2 += p.x * p.x;
-          sumY2 += p.y * p.y;
+        for (let i = 0; i < n; i++) {
+          const row = rows[i];
+          if (!row) continue;
+          const x = Number(row["x"]);
+          const y = Number(row["y"]);
+          sumX += x;
+          sumY += y;
+          sumXY += x * y;
+          sumX2 += x * x;
+          sumY2 += y * y;
         }
 
         const numerator = n * sumXY - sumX * sumY;
@@ -126,7 +127,7 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
           success: true,
           column1: input.column1,
           column2: input.column2,
-          n: pairs.length,
+          n,
           correlation: roundedCorrelation,
         };
       } catch (error: unknown) {

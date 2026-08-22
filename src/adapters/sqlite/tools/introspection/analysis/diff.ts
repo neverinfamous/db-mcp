@@ -75,8 +75,11 @@ function diffNameSets<T extends NamedItem>(
   baseline: T[],
   target: T[],
 ): { added: T[]; removed: T[]; common: [T, T][] } {
-  const baseMap = new Map(baseline.map((b) => [b.name, b]));
-  const targetMap = new Map(target.map((t) => [t.name, t]));
+  const baseMap = new Map<string, T>();
+  for (const b of baseline) baseMap.set(b.name, b);
+  
+  const targetMap = new Map<string, T>();
+  for (const t of target) targetMap.set(t.name, t);
 
   const added = target.filter((t) => !baseMap.has(t.name));
   const removed = baseline.filter((b) => !targetMap.has(b.name));
@@ -99,8 +102,11 @@ function diffTableColumns(
   targetColumns: TableColumn[],
 ): ColumnChange[] {
   const changes: ColumnChange[] = [];
-  const baseMap = new Map(baselineColumns.map((c) => [c.name, c]));
-  const targetMap = new Map(targetColumns.map((c) => [c.name, c]));
+  const baseMap = new Map<string, TableColumn>();
+  for (const c of baselineColumns) baseMap.set(c.name, c);
+  
+  const targetMap = new Map<string, TableColumn>();
+  for (const c of targetColumns) targetMap.set(c.name, c);
 
   // Added columns
   for (const [name] of targetMap) {

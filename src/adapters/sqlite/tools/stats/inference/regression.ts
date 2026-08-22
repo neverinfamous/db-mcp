@@ -73,23 +73,30 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
         `;
 
         const result = await adapter.executeReadQuery(sql);
-        const pairs = (result.rows ?? []).map((r) => ({
-          x: Number(r["x"]),
-          y: Number(r["y"]),
-        }));
+        const rows = result.rows ?? [];
+        const n = rows.length;
 
-        if (pairs.length < degree + 1) {
+        if (n < degree + 1) {
           throw new DbMcpError(
-            `Insufficient data in table '${input.table}' for degree ${degree} regression (need at least ${degree + 1} points, got ${pairs.length})`,
+            `Insufficient data in table '${input.table}' for degree ${degree} regression (need at least ${degree + 1} points, got ${n})`,
             "STATS_INSUFFICIENT_SAMPLE",
             ErrorCategory.VALIDATION,
           );
         }
 
-        const X = pairs.map((p) =>
-          Array.from({ length: degree + 1 }, (_, i) => Math.pow(p.x, i)),
-        );
-        const y = pairs.map((p) => [p.y]);
+        const X: number[][] = [];
+        const y: number[][] = [];
+        let sumY = 0;
+
+        for (let i = 0; i < n; i++) {
+          const row = rows[i];
+          if (!row) continue;
+          const px = Number(row["x"]);
+          const py = Number(row["y"]);
+          X.push(Array.from({ length: degree + 1 }, (_, j) => Math.pow(px, j)));
+          y.push([py]);
+          sumY += py;
+        }
 
         const Xt = matrixTranspose(X);
         const XtX = matrixMultiply(Xt, X);
@@ -99,21 +106,21 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
           (r: number[]) => r[0] ?? 0,
         );
 
-        let sumY = 0;
-        for (const p of pairs) {
-          sumY += p.y;
-        }
-        const meanY = sumY / pairs.length;
+        const meanY = sumY / n;
         let ssRes = 0;
         let ssTot = 0;
 
-        for (const p of pairs) {
+        for (let i = 0; i < n; i++) {
+          const row = rows[i];
+          if (!row) continue;
+          const px = Number(row["x"]);
+          const py = Number(row["y"]);
           let predicted = 0;
-          for (let i = 0; i <= degree; i++) {
-            predicted += (beta[i] ?? 0) * Math.pow(p.x, i);
+          for (let j = 0; j <= degree; j++) {
+            predicted += (beta[j] ?? 0) * Math.pow(px, j);
           }
-          ssRes += Math.pow(p.y - predicted, 2);
-          ssTot += Math.pow(p.y - meanY, 2);
+          ssRes += Math.pow(py - predicted, 2);
+          ssTot += Math.pow(py - meanY, 2);
         }
         const rSquared = ssTot === 0 ? 1 : 1 - ssRes / ssTot;
 
@@ -151,7 +158,7 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
         return {
           success: true,
           type: degree === 1 ? "linear" : `polynomial_${degree}`,
-          sampleSize: pairs.length,
+          sampleSize: n,
           coefficients,
           rSquared: Math.round(rSquared * 10000) / 10000,
           equation,

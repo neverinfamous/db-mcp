@@ -73,9 +73,8 @@ export function createPercentileTool(adapter: SqliteAdapter): ToolDefinition {
         sql += ` ORDER BY ${column}`;
 
         const result = await adapter.executeReadQuery(sql, queryParams);
-        const values = (result.rows ?? []).map((r) => r["value"] as number);
-
-        if (values.length === 0) {
+        const rows = result.rows ?? [];
+        if (rows.length === 0) {
           return {
             success: true,
             percentiles: input.percentiles.map((p) => ({
@@ -86,18 +85,19 @@ export function createPercentileTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const percentiles = input.percentiles.map((p) => {
-          const index = Math.ceil((p / 100) * values.length) - 1;
-          const safeIndex = Math.max(0, Math.min(index, values.length - 1));
+          const index = Math.ceil((p / 100) * rows.length) - 1;
+          const safeIndex = Math.max(0, Math.min(index, rows.length - 1));
+          const row = rows[safeIndex];
           return {
             percentile: p,
-            value: values[safeIndex],
+            value: row ? Number(row["value"]) : null,
           };
         });
 
         return {
           success: true,
           column: input.column,
-          count: values.length,
+          count: rows.length,
           percentiles,
         };
       } catch (error: unknown) {
