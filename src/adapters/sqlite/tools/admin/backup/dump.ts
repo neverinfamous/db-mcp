@@ -113,7 +113,7 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
         await sendProgress(progress, 2, 4, "Exporting schema...");
 
         const order = ["table", "index", "view", "trigger"];
-        const tables: string[] = [];
+        const tables: { name: string; isWithoutRowid: boolean }[] = [];
 
         for (const type of order) {
           const schemaResult = await adapter.executeReadQuery(
@@ -121,28 +121,30 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
           );
 
           for (const row of schemaResult.rows ?? []) {
-            stream.write(`${String(row["sql"])};\n`);
+            const sqlStr = String(row["sql"]);
+            stream.write(`${sqlStr};\n`);
             if (
               type === "table" &&
-              !String(row["sql"]).includes("VIRTUAL TABLE")
+              !sqlStr.toUpperCase().includes("VIRTUAL TABLE")
             ) {
-              tables.push(row["name"] as string);
+              tables.push({
+                name: row["name"] as string,
+                isWithoutRowid: sqlStr.toUpperCase().includes("WITHOUT ROWID"),
+              });
             }
           }
         }
 
         await sendProgress(progress, 3, 4, "Exporting data...");
 
-        for (const table of tables) {
+        for (const tableObj of tables) {
+          const table = tableObj.name;
           const quotedTable = `"${table.replace(/"/g, '""')}"`;
           
-          let useRowid = false;
+          const useRowid = !tableObj.isWithoutRowid;
           let pkCols: string[] = [];
           
-          try {
-            await adapter.executeReadQuery(`SELECT rowid FROM ${quotedTable} LIMIT 1`);
-            useRowid = true;
-          } catch {
+          if (!useRowid) {
             // WITHOUT ROWID table, fallback to keyset pagination if possible
             const ti = await adapter.executeReadQuery(`PRAGMA table_info(${quotedTable})`);
             pkCols = (ti.rows ?? [])
@@ -191,6 +193,7 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
 
             let insertKeys: string | null = null;
             let valueBatches: string[] = [];
+            let cachedKeys: string[] | null = null;
 
             for (const row of tableResult.rows) {
               const { __sys_rowid, ...rowData } = row;
@@ -201,7 +204,9 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
                 lastPkVals = pkCols.map(c => rowData[c]);
               }
 
-              const keys = Object.keys(rowData);
+              cachedKeys ??= Object.keys(rowData);
+              
+              const keys = cachedKeys;
               if (keys.length === 0) continue;
 
               if (!insertKeys) {

@@ -155,14 +155,30 @@ export function createDetectSchemaRisksTool(
           }
         }
         
-        for (const t of virtualTables) {
+        const V_BATCH_SIZE = 10;
+        for (let i = 0; i < virtualTables.length; i += V_BATCH_SIZE) {
+          const batch = virtualTables.slice(i, i + V_BATCH_SIZE);
+          const queryParts = batch.map(
+            (t) =>
+              `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as cnt FROM "${t.replace(/"/g, '""')}"`,
+          );
+          const query = queryParts.join(" UNION ALL ");
           try {
-            const res = await adapter.executeReadQuery(
-              `SELECT COUNT(*) as cnt FROM "${t.replace(/"/g, '""')}"`,
-            );
-            rowCounts.set(t, toNum(res.rows?.[0]?.["cnt"]));
+            const countResult = await adapter.executeReadQuery(query);
+            for (const row of countResult.rows ?? []) {
+              rowCounts.set(row["tableName"] as string, toNum(row["cnt"]));
+            }
           } catch {
-            rowCounts.set(t, 0);
+            for (const t of batch) {
+              try {
+                const res = await adapter.executeReadQuery(
+                  `SELECT COUNT(*) as cnt FROM "${t.replace(/"/g, '""')}"`,
+                );
+                rowCounts.set(t, toNum(res.rows?.[0]?.["cnt"]));
+              } catch {
+                rowCounts.set(t, 0);
+              }
+            }
           }
         }
 

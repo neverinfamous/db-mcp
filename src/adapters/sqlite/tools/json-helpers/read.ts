@@ -92,8 +92,10 @@ export function createJsonSelectTool(adapter: SqliteAdapter): ToolDefinition {
         const parsedRows =
           result.rows?.map((row) => {
             const parsedRow: Record<string, unknown> = {};
-            for (const [key, value] of Object.entries(row)) {
-              parsedRow[key] = parseJsonValue(value);
+            for (const key in row) {
+              if (Object.prototype.hasOwnProperty.call(row, key)) {
+                parsedRow[key] = parseJsonValue(row[key]);
+              }
             }
             return parsedRow;
           }) ?? [];
@@ -181,8 +183,10 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
         const parsedRows =
           result.rows?.map((row) => {
             const parsedRow: Record<string, unknown> = {};
-            for (const [key, value] of Object.entries(row)) {
-              parsedRow[key] = parseJsonValue(value);
+            for (const key in row) {
+              if (Object.prototype.hasOwnProperty.call(row, key)) {
+                parsedRow[key] = parseJsonValue(row[key]);
+              }
             }
             return parsedRow;
           }) ?? [];
@@ -306,7 +310,9 @@ export function createAnalyzeJsonSchemaTool(
               parsed !== null &&
               !Array.isArray(parsed)
             ) {
-              for (const [key, value] of Object.entries(parsed)) {
+              for (const key in parsed) {
+                if (!Object.prototype.hasOwnProperty.call(parsed, key)) continue;
+                const value = (parsed as Record<string, unknown>)[key];
                 properties[key] ??= {
                   type: "unknown",
                   nullable: false,

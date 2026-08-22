@@ -241,8 +241,10 @@ export function createJsonGroupArrayTool(
         const parsedRows =
           result.rows?.map((row) => {
             const parsedRow: Record<string, unknown> = {};
-            for (const [key, value] of Object.entries(row)) {
-              parsedRow[key] = parseJsonValue(value);
+            for (const key in row) {
+              if (Object.prototype.hasOwnProperty.call(row, key)) {
+                parsedRow[key] = parseJsonValue(row[key]);
+              }
             }
             return parsedRow;
           }) ?? [];
@@ -333,8 +335,10 @@ export function createJsonGroupObjectTool(
           const parsedRows =
             result.rows?.map((row) => {
               const parsedRow: Record<string, unknown> = {};
-              for (const [key, value] of Object.entries(row)) {
-                parsedRow[key] = parseJsonValue(value);
+              for (const key in row) {
+                if (Object.prototype.hasOwnProperty.call(row, key)) {
+                  parsedRow[key] = parseJsonValue(row[key]);
+                }
               }
               return parsedRow;
             }) ?? [];
@@ -411,8 +415,10 @@ export function createJsonGroupObjectTool(
         const parsedRows =
           result.rows?.map((row) => {
             const parsedRow: Record<string, unknown> = {};
-            for (const [key, value] of Object.entries(row)) {
-              parsedRow[key] = parseJsonValue(value);
+            for (const key in row) {
+              if (Object.prototype.hasOwnProperty.call(row, key)) {
+                parsedRow[key] = parseJsonValue(row[key]);
+              }
             }
             return parsedRow;
           }) ?? [];

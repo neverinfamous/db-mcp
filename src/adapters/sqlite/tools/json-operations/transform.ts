@@ -366,7 +366,7 @@ export function createJsonNormalizeColumnTool(
             try {
               await adapter.executeWriteQuery(sql, params);
               normalizedCount += batch.length;
-            } catch (batchError) {
+            } catch {
               // Fallback to sequential to isolate the error
               for (const u of batch) {
                 try {
