@@ -149,11 +149,10 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
           }
           // No returnColumns specified: include all except vector column (for cleaner output)
           if (!includeVectorInResults) {
-            return Object.fromEntries(
-              Object.entries(rowData).filter(
-                ([key]) => key !== input.vectorColumn,
-              ),
-            );
+            const cleanRow = { ...rowData };
+            // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
+            delete cleanRow[input.vectorColumn];
+            return cleanRow;
           }
           return row;
         });
@@ -224,9 +223,9 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
         }
         const vectorData = parseVector(rawVector);
 
-        const metadata = Object.fromEntries(
-          Object.entries(row).filter(([key]) => key !== input.vectorColumn),
-        );
+        const metadata = { ...row };
+        // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
+        delete metadata[input.vectorColumn];
 
         return {
           success: true,
