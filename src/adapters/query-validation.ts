@@ -41,6 +41,14 @@ export const BLOCKED_PRAGMAS = new Set([
   "cache_size",
 ]);
 
+// Pre-compiled regular expressions for validation performance
+const PRAGMA_MATCH_PATTERN = /\bPRAGMA\s+(?:[a-zA-Z_]+\.)?([a-zA-Z_]+)\s*(?:=|\()/gi;
+const MULTIPLE_STMT_PATTERN = /;\s*(?:INSERT|UPDATE|DELETE|DROP|CREATE|ALTER|REPLACE|UPSERT|PRAGMA|TRUNCATE)\b/i;
+const SAFE_READ_PATTERN = /^\s*(?:WITH\s+[\s\S]+?)?(?:SELECT|EXPLAIN|PRAGMA)\b/i;
+const WRITE_MATCH_PATTERN = /\b(INSERT|UPDATE|DELETE|REPLACE|DROP|CREATE|ALTER|VACUUM|ANALYZE|TRUNCATE)\b/i;
+const DDL_PATTERN = /^\s*(?:BEGIN\s+)?(?:WITH\s+[\s\S]+?)?(CREATE|DROP|ALTER|VACUUM|ANALYZE)\b/i;
+const UNSAFE_PATTERN = new RegExp(`\\b(${Array.from(UNSAFE_FUNCTIONS).join("|")})\\b`, "i");
+
 /**
  * Validate query for safety (SQL injection prevention) using strict structural validation.
  * Strips comments and strings to reliably detect stacked queries and disallowed keywords.
@@ -109,9 +117,7 @@ export function validateQuery(sql: string, isReadOnly: boolean): void {
   }
 
   // Security check for blocked pragmas that mutate state (after comment stripping)
-  const pragmaMatches = stripped.matchAll(
-    /\bPRAGMA\s+(?:[a-zA-Z_]+\.)?([a-zA-Z_]+)\s*(?:=|\()/gi,
-  );
+  const pragmaMatches = stripped.matchAll(PRAGMA_MATCH_PATTERN);
   for (const match of pragmaMatches) {
     if (match[1] && BLOCKED_PRAGMAS.has(match[1].toLowerCase())) {
       throw new ValidationError(
@@ -142,11 +148,7 @@ export function validateQuery(sql: string, isReadOnly: boolean): void {
       );
     }
   } else if (parseError) {
-    if (
-      /;\s*(?:INSERT|UPDATE|DELETE|DROP|CREATE|ALTER|REPLACE|UPSERT|PRAGMA|TRUNCATE)\b/i.test(
-        stripped,
-      )
-    ) {
+    if (MULTIPLE_STMT_PATTERN.test(stripped)) {
       throw new ValidationError(
         "Multiple stacked statements are not allowed.",
         "DB_DANGEROUS_PATTERN",
@@ -157,12 +159,8 @@ export function validateQuery(sql: string, isReadOnly: boolean): void {
   const rootStmt = stripped.trim();
 
   if (isReadOnly) {
-    const isSafeRead =
-      /^\s*(?:WITH\s+[\s\S]+?)?(?:SELECT|EXPLAIN|PRAGMA)\b/i.test(rootStmt);
-    const writeMatch =
-      /\b(INSERT|UPDATE|DELETE|REPLACE|DROP|CREATE|ALTER|VACUUM|ANALYZE|TRUNCATE)\b/i.exec(
-        rootStmt,
-      );
+    const isSafeRead = SAFE_READ_PATTERN.test(rootStmt);
+    const writeMatch = WRITE_MATCH_PATTERN.exec(rootStmt);
 
     if (writeMatch) {
       throw new ValidationError(
@@ -177,9 +175,7 @@ export function validateQuery(sql: string, isReadOnly: boolean): void {
       );
     }
   } else {
-    const ddlPattern =
-      /^\s*(?:BEGIN\s+)?(?:WITH\s+[\s\S]+?)?(CREATE|DROP|ALTER|VACUUM|ANALYZE)\b/i;
-    if (ddlPattern.test(stripped)) {
+    if (DDL_PATTERN.test(stripped)) {
       const authCtx = getAuthContext();
       if (
         authCtx &&
@@ -195,11 +191,7 @@ export function validateQuery(sql: string, isReadOnly: boolean): void {
     }
   }
 
-  const unsafePattern = new RegExp(
-    `\\b(${Array.from(UNSAFE_FUNCTIONS).join("|")})\\b`,
-    "i",
-  );
-  const match = unsafePattern.exec(stripped);
+  const match = UNSAFE_PATTERN.exec(stripped);
   if (match) {
     throw new ValidationError(
       `Unsafe function call detected: ${match[0].toUpperCase()}`,

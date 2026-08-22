@@ -140,31 +140,29 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
                 });
               }
             } catch {
-              await Promise.allSettled(
-                batch.map(async (row) => {
-                  const indexName = row["name"] as string;
-                  const tableName = row["tbl_name"] as string;
-                  const sqlDef = (row["sql"] as string) ?? "";
-  
-                  try {
-                    const colResult = await adapter.executeReadQuery(
-                      `PRAGMA index_info("${indexName.replace(/"/g, '""')}")`,
-                    );
-                    const columns = (colResult.rows ?? []).map(
-                      (c) => c["name"] as string,
-                    );
-  
-                    indexes.push({
-                      name: indexName,
-                      table: tableName,
-                      columns,
-                      unique: sqlDef.toUpperCase().includes("UNIQUE"),
-                    });
-                  } catch {
-                    // Ignore
-                  }
-                }),
-              );
+              for (const row of batch) {
+                const indexName = row["name"] as string;
+                const tableName = row["tbl_name"] as string;
+                const sqlDef = (row["sql"] as string) ?? "";
+
+                try {
+                  const colResult = await adapter.executeReadQuery(
+                    `PRAGMA index_info("${indexName.replace(/"/g, '""')}")`,
+                  );
+                  const columns = (colResult.rows ?? []).map(
+                    (c) => c["name"] as string,
+                  );
+
+                  indexes.push({
+                    name: indexName,
+                    table: tableName,
+                    columns,
+                    unique: sqlDef.toUpperCase().includes("UNIQUE"),
+                  });
+                } catch {
+                  // Ignore
+                }
+              }
             }
           }
         }
@@ -307,24 +305,22 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
               }
             } catch {
               // fallback
-              await Promise.allSettled(
-                batch.map(async (tableName) => {
-                  try {
-                    const res = await adapter.executeReadQuery(`SELECT COUNT(*) as cnt FROM "${tableName.replace(/"/g, '""')}"`);
-                    const rowCount = Number(res.rows?.[0]?.["cnt"] ?? 0);
-                    if (rowCount >= 1000) {
-                       findings.push({
-                        type: "unindexed_large_table",
-                        severity: "info",
-                        table: tableName,
-                        suggestion: `Table "${tableName}" has ${rowCount} rows but no secondary indexes. Consider adding indexes on frequently queried columns.`,
-                       });
-                    }
-                  } catch {
-                    // Ignore
+              for (const tableName of batch) {
+                try {
+                  const res = await adapter.executeReadQuery(`SELECT COUNT(*) as cnt FROM "${tableName.replace(/"/g, '""')}"`);
+                  const rowCount = Number(res.rows?.[0]?.["cnt"] ?? 0);
+                  if (rowCount >= 1000) {
+                     findings.push({
+                      type: "unindexed_large_table",
+                      severity: "info",
+                      table: tableName,
+                      suggestion: `Table "${tableName}" has ${rowCount} rows but no secondary indexes. Consider adding indexes on frequently queried columns.`,
+                     });
                   }
-                })
-              );
+                } catch {
+                  // Ignore
+                }
+              }
             }
           }
         }
