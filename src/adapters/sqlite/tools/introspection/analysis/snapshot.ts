@@ -165,7 +165,10 @@ export async function captureSchemaSnapshot(
             if (!columnsByTable.has(tName)) {
               columnsByTable.set(tName, []);
             }
-            columnsByTable.get(tName)!.push(row);
+            const existing = columnsByTable.get(tName);
+            if (existing) {
+              existing.push(row);
+            }
           }
           // Ensure all tables in batch exist in map even if no columns
           for (const tName of batch) {
