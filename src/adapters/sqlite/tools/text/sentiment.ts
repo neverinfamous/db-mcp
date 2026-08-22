@@ -200,35 +200,48 @@ export function createTextSentimentTool(
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 
-        const rows = (result.rows ?? []).map((row) => {
-          const rawOriginal = row["value"];
-          const original =
-            typeof rawOriginal === "string"
-              ? rawOriginal
-              : rawOriginal === null || rawOriginal === undefined
-                ? ""
-                : JSON.stringify(rawOriginal);
+        const rawRows = result.rows ?? [];
+        const n = rawRows.length;
+        const rows: { rowid?: number; sentiment: string; score: number; confidence: string; positiveCount: number; negativeCount: number; matchedPositive?: string[]; matchedNegative?: string[] }[] = [];
+        for (let i = 0; i < n; i++) {
+          const row = rawRows[i];
+          if (row) {
+            const rawOriginal = row["value"];
+            const original =
+              typeof rawOriginal === "string"
+                ? rawOriginal
+                : rawOriginal === null || rawOriginal === undefined
+                  ? ""
+                  : JSON.stringify(rawOriginal);
 
-          const res = analyzeText(original);
-
-          interface SentimentResult {
-            rowid?: number | undefined;
-            sentiment: string;
-            score: number;
-            confidence: string;
-            positiveCount: number;
-            negativeCount: number;
-            matchedPositive?: string[] | undefined;
-            matchedNegative?: string[] | undefined;
+            const res = analyzeText(original);
+            const rawRowid = row["id"];
+            const rowid =
+              typeof rawRowid === "number"
+                ? rawRowid
+                : typeof rawRowid === "string"
+                  ? parseInt(rawRowid, 10) || 0
+                  : undefined;
+            
+            const obj: { rowid?: number; sentiment: string; score: number; confidence: string; positiveCount: number; negativeCount: number; matchedPositive?: string[]; matchedNegative?: string[] } = {
+              sentiment: res.sentiment,
+              score: res.score,
+              confidence: res.confidence,
+              positiveCount: res.positiveCount,
+              negativeCount: res.negativeCount,
+            };
+            if (rowid !== undefined) {
+              obj.rowid = rowid;
+            }
+            if (res.matchedPositive !== undefined) {
+              obj.matchedPositive = res.matchedPositive;
+            }
+            if (res.matchedNegative !== undefined) {
+              obj.matchedNegative = res.matchedNegative;
+            }
+            rows.push(obj);
           }
-
-          const resObj: SentimentResult = {
-            rowid: row["id"] as number | undefined,
-            ...res,
-          };
-
-          return resObj;
-        });
+        }
 
         return {
           success: true,

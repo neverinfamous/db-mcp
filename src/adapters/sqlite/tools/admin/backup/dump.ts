@@ -112,16 +112,19 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
 
         await sendProgress(progress, 2, 4, "Exporting schema...");
 
-        const order = ["table", "index", "view", "trigger"];
         const tables: { name: string; isWithoutRowid: boolean }[] = [];
 
-        for (const type of order) {
-          const schemaResult = await adapter.executeReadQuery(
-            `SELECT name, sql FROM sqlite_master WHERE type='${type}' AND sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY name`,
-          );
+        const schemaResult = await adapter.executeReadQuery(
+          `SELECT type, name, sql FROM sqlite_master WHERE type IN ('table', 'index', 'view', 'trigger') AND sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY CASE type WHEN 'table' THEN 1 WHEN 'index' THEN 2 WHEN 'view' THEN 3 WHEN 'trigger' THEN 4 END, name`,
+        );
 
-          for (const row of schemaResult.rows ?? []) {
+        const rows = schemaResult.rows ?? [];
+        const n = rows.length;
+        for (let i = 0; i < n; i++) {
+          const row = rows[i];
+          if (row) {
             const sqlStr = String(row["sql"]);
+            const type = row["type"] as string;
             stream.write(`${sqlStr};\n`);
             if (
               type === "table" &&

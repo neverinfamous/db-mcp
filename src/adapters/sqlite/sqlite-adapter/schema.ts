@@ -82,13 +82,21 @@ export async function fallBackDescribeTable(
   const result = await adapter.executeReadQuery(
     `PRAGMA table_info("${tableName}")`,
   );
-  const columns: ColumnInfo[] = (result.rows ?? []).map((row) => ({
-    name: row["name"] as string,
-    type: row["type"] as string,
-    nullable: row["notnull"] === SQLITE_PRAGMA_NULLABLE,
-    primaryKey: row["pk"] === SQLITE_PRAGMA_IS_PK,
-    defaultValue: row["dflt_value"],
-  }));
+  const rows = result.rows ?? [];
+  const n = rows.length;
+  const columns: ColumnInfo[] = [];
+  for (let i = 0; i < n; i++) {
+    const row = rows[i];
+    if (row) {
+      columns.push({
+        name: row["name"] as string,
+        type: row["type"] as string,
+        nullable: row["notnull"] === SQLITE_PRAGMA_NULLABLE,
+        primaryKey: row["pk"] === SQLITE_PRAGMA_IS_PK,
+        defaultValue: row["dflt_value"],
+      });
+    }
+  }
   const countResult = await adapter.executeReadQuery(
     `SELECT COUNT(*) as count FROM "${tableName}"`,
   );

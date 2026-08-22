@@ -20,10 +20,18 @@ export function createActiveLocksTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         const result = await adapter.executeReadQuery("PRAGMA lock_status");
         
-        const locks = (result.rows ?? []).map((r) => ({
-          database: r["database"] as string,
-          status: r["status"] as string,
-        }));
+        const rows = result.rows ?? [];
+        const n = rows.length;
+        const locks: { database: string; status: string }[] = [];
+        for (let i = 0; i < n; i++) {
+          const r = rows[i];
+          if (r) {
+            locks.push({
+              database: r["database"] as string,
+              status: r["status"] as string,
+            });
+          }
+        }
 
         return {
           success: true,

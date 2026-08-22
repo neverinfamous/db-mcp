@@ -159,10 +159,18 @@ export function createListViewsTool(adapter: SqliteAdapter): ToolDefinition {
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 
-        let views = (result.rows ?? []).map((row) => ({
-          name: typeof row["name"] === "string" ? row["name"] : "",
-          sql: typeof row["sql"] === "string" ? row["sql"] : null,
-        }));
+        const rows = result.rows ?? [];
+        const n = rows.length;
+        let views: { name: string; sql: string | null }[] = [];
+        for (let i = 0; i < n; i++) {
+          const row = rows[i];
+          if (row) {
+            views.push({
+              name: typeof row["name"] === "string" ? row["name"] : "",
+              sql: typeof row["sql"] === "string" ? row["sql"] : null,
+            });
+          }
+        }
 
         // Filter out SpatiaLite system views if requested (default: true)
         if (input.excludeSystemViews) {

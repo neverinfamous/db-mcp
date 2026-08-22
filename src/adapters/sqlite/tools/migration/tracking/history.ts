@@ -74,13 +74,24 @@ export function createMigrationHistoryTool(
         queryParams.push(limit, offset);
         const result = await adapter.executeReadQuery(query, queryParams);
 
-        const records = (result.rows ?? []).map(toMigrationRecord);
-
-        const outputRecords = input.compact
-          ? records.map(
-              ({ migrationHash: _h, sourceSystem: _s, ...rest }) => rest,
-            )
-          : records;
+        const rows = result.rows ?? [];
+        const n = rows.length;
+        const records: ReturnType<typeof toMigrationRecord>[] = [];
+        const outputRecords: unknown[] = [];
+        for (let i = 0; i < n; i++) {
+          const row = rows[i];
+          if (row) {
+            const rec = toMigrationRecord(row);
+            records.push(rec);
+            if (input.compact) {
+              // eslint-disable-next-line @typescript-eslint/no-unused-vars
+              const { migrationHash: _h, sourceSystem: _s, ...rest } = rec;
+              outputRecords.push(rest);
+            } else {
+              outputRecords.push(rec);
+            }
+          }
+        }
 
         return {
           success: true,

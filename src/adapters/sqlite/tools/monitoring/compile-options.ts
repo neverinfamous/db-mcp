@@ -27,9 +27,13 @@ export function createPragmaCompileOptionsTool(
         const input = PragmaCompileOptionsSchema.parse(_params);
 
         const result = await adapter.executeReadQuery("PRAGMA compile_options");
-        let options = (result.rows ?? []).map(
-          (r) => r["compile_options"] as string,
-        );
+        const rows = result.rows ?? [];
+        const n = rows.length;
+        let options: string[] = [];
+        for (let i = 0; i < n; i++) {
+          const r = rows[i];
+          if (r) options.push(r["compile_options"] as string);
+        }
 
         // Apply filter if provided
         if (input.filter) {

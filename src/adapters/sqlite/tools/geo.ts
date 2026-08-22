@@ -382,14 +382,22 @@ function createGeoClusterTool(adapter: SqliteAdapter): ToolDefinition {
         const result = await adapter.executeReadQuery(sql, queryParams);
 
         // Transform raw SQL results to match output schema
-        const clusters = (result.rows ?? []).map((row, index) => ({
-          clusterId: index + 1,
-          center: {
-            latitude: Number(row["center_lat"]) || 0,
-            longitude: Number(row["center_lon"]) || 0,
-          },
-          pointCount: Number(row["point_count"]) || 0,
-        }));
+        const rows = result.rows ?? [];
+        const n = rows.length;
+        const clusters: { clusterId: number; center: { latitude: number; longitude: number }; pointCount: number }[] = [];
+        for (let i = 0; i < n; i++) {
+          const row = rows[i];
+          if (row) {
+            clusters.push({
+              clusterId: i + 1,
+              center: {
+                latitude: Number(row["center_lat"]) || 0,
+                longitude: Number(row["center_lon"]) || 0,
+              },
+              pointCount: Number(row["point_count"]) || 0,
+            });
+          }
+        }
 
         return {
           success: true,

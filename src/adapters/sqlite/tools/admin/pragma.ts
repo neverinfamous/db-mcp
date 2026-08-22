@@ -51,18 +51,22 @@ export function createPragmaDatabaseListTool(
     handler: async (_params: unknown, _context: RequestContext) => {
       try {
         const result = await adapter.executeReadQuery("PRAGMA database_list");
-        const databases = (result.rows ?? []).map((r) => {
+        const rows = result.rows ?? [];
+        const n = rows.length;
+        const databases: { seq: number; name: string; file: string }[] = [];
+        for (let i = 0; i < n; i++) {
+          const r = rows[i];
+          if (!r) continue;
           let fileName = "";
           if (typeof r["file"] === "string") {
-            // E-8: Return only basename to prevent server path disclosure
             fileName = r["file"].split(/[\\/]/).pop() ?? "";
           }
-          return {
+          databases.push({
             seq: r["seq"] as number,
             name: r["name"] as string,
             file: fileName,
-          };
-        });
+          });
+        }
 
         // Get the user's configured path
         const configuredPath = adapter.getConfiguredPath();
@@ -279,14 +283,22 @@ export function createPragmaTableInfoTool(
           `PRAGMA table_info(${table})`,
         );
 
-        const columns = (result.rows ?? []).map((r) => ({
-          cid: r["cid"] as number,
-          name: r["name"] as string,
-          type: r["type"] as string,
-          notNull: (r["notnull"] as number) === 1,
-          defaultValue: r["dflt_value"],
-          pk: r["pk"] as number,
-        }));
+        const rows = result.rows ?? [];
+        const n = rows.length;
+        const columns: { cid: number; name: string; type: string; notNull: boolean; defaultValue: unknown; pk: number }[] = [];
+        for (let i = 0; i < n; i++) {
+          const r = rows[i];
+          if (r) {
+            columns.push({
+              cid: r["cid"] as number,
+              name: r["name"] as string,
+              type: r["type"] as string,
+              notNull: (r["notnull"] as number) === 1,
+              defaultValue: r["dflt_value"],
+              pk: r["pk"] as number,
+            });
+          }
+        }
 
         // If no columns returned, the table likely doesn't exist
         if (columns.length === 0) {

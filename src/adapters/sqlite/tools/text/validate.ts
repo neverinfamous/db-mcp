@@ -74,31 +74,41 @@ export function createTextNormalizeTool(
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 
-        const rows = (result.rows ?? []).map((row) => {
-          const rawRowid = row["id"];
-          const rowid =
-            typeof rawRowid === "number"
-              ? rawRowid
-              : typeof rawRowid === "string"
-                ? parseInt(rawRowid, 10) || 0
-                : 0;
-          const rawOriginal = row["value"];
-          const original =
-            typeof rawOriginal === "string"
-              ? rawOriginal
-              : JSON.stringify(rawOriginal ?? "");
-          let normalized: string;
+        const rawRows = result.rows ?? [];
+        const n = rawRows.length;
+        const rows: { rowid: number; original: string; normalized: string; matches: boolean }[] = [];
+        for (let i = 0; i < n; i++) {
+          const row = rawRows[i];
+          if (row) {
+            const rawRowid = row["id"];
+            const rowid =
+              typeof rawRowid === "number"
+                ? rawRowid
+                : typeof rawRowid === "string"
+                  ? parseInt(rawRowid, 10) || 0
+                  : 0;
+            const rawOriginal = row["value"];
+            const original =
+              typeof rawOriginal === "string"
+                ? rawOriginal
+                : JSON.stringify(rawOriginal ?? "");
+            let normalized: string;
 
-          if (normalizedMode === "strip_accents") {
-            normalized = stripAccents(original);
-          } else {
-            normalized = original.normalize(
-              normalizedMode.toUpperCase() as "NFC" | "NFD" | "NFKC" | "NFKD",
-            );
+            if (normalizedMode === "strip_accents") {
+              normalized = stripAccents(original);
+            } else {
+              normalized = original.normalize(
+                normalizedMode.toUpperCase() as "NFC" | "NFD" | "NFKC" | "NFKD",
+              );
+            }
+            rows.push({
+              rowid,
+              original,
+              normalized,
+              matches: original === normalized,
+            });
           }
-
-          return { rowid, normalized };
-        });
+        }
 
         return {
           success: true,

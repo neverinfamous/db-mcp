@@ -131,14 +131,22 @@ export async function captureSchemaSnapshot(
       for (let i = 0; i < safeTables.length; i += BATCH_SIZE) {
         const batch = safeTables.slice(i, i + BATCH_SIZE);
         for (const t of batch) columnsByTable.set(t, []);
-        const queryParts = batch.map(t => `SELECT '${t.replace(/'/g, "''")}' as tableName, * FROM pragma_table_info('${t.replace(/'/g, "''")}')`);
-        const query = queryParts.join(" UNION ALL ");
-        const batchResult = await adapter.executeReadQuery(query);
-        for (const row of batchResult.rows ?? []) {
-          const tName = row["tableName"] as string;
-          const existing = columnsByTable.get(tName) ?? [];
-          existing.push(row);
-          columnsByTable.set(tName, existing);
+        const placeholders = batch.map(() => "?").join(",");
+        const query = `
+          SELECT m.name as tableName, p.* 
+          FROM sqlite_master m
+          LEFT JOIN pragma_table_info(m.name) p
+          WHERE m.name IN (${placeholders})
+        `;
+        const batchResult = await adapter.executeReadQuery(query, batch);
+        const rows = batchResult.rows ?? [];
+        for (const row of rows) {
+          if (row) {
+            const tName = row["tableName"] as string;
+            const existing = columnsByTable.get(tName) ?? [];
+            existing.push(row);
+            columnsByTable.set(tName, existing);
+          }
         }
       }
     } catch {

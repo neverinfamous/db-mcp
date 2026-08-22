@@ -91,12 +91,23 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 
-        const diffs = (result.rows ?? []).map((row) => ({
-          rowid: typeof row["rowid"] === "number" ? row["rowid"] : undefined,
-          path1Value: row["path1_value"],
-          path2Value: row["path2_value"],
-          identical: row["identical"] === 1,
-        }));
+        const rows = result.rows ?? [];
+        const n = rows.length;
+        const diffs: { rowid?: number; path1Value: unknown; path2Value: unknown; identical: boolean }[] = [];
+        for (let i = 0; i < n; i++) {
+          const row = rows[i];
+          if (row) {
+            const obj: { rowid?: number; path1Value: unknown; path2Value: unknown; identical: boolean } = {
+              path1Value: row["path1_value"],
+              path2Value: row["path2_value"],
+              identical: Boolean(row["identical"]),
+            };
+            if (row["rowid"] !== undefined && row["rowid"] !== null) {
+              obj.rowid = row["rowid"] as number;
+            }
+            diffs.push(obj);
+          }
+        }
 
         return {
           success: true,

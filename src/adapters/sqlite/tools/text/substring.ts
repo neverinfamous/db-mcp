@@ -68,16 +68,22 @@ export function createTextSubstringTool(
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 
-        const results = (result.rows ?? []).map((row) => {
-          const rawRowid = row["__rowid"];
-          const rowid =
-            typeof rawRowid === "number"
-              ? rawRowid
-              : typeof rawRowid === "string"
-                ? parseInt(rawRowid, 10) || 0
-                : 0;
-          return { rowid, substring: row["substring"] };
-        });
+        const rows = result.rows ?? [];
+        const n = rows.length;
+        const results: { rowid: number; substring: unknown }[] = [];
+        for (let i = 0; i < n; i++) {
+          const row = rows[i];
+          if (row) {
+            const rawRowid = row["__rowid"];
+            const rowid =
+              typeof rawRowid === "number"
+                ? rawRowid
+                : typeof rawRowid === "string"
+                  ? parseInt(rawRowid, 10) || 0
+                  : 0;
+            results.push({ rowid, substring: row["substring"] });
+          }
+        }
 
         return {
           success: true,

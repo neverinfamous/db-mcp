@@ -209,27 +209,33 @@ export function createTextSplitTool(adapter: SqliteAdapter): ToolDefinition {
         const result = await adapter.executeReadQuery(sql, queryParams);
 
         // Split in JavaScript - return per-row results for traceability
-        const rows = (result.rows ?? []).map((row) => {
-          const rawRowid = row["id"];
-          const rowid =
-            typeof rawRowid === "number"
-              ? rawRowid
-              : typeof rawRowid === "string"
-                ? parseInt(rawRowid, 10) || 0
-                : 0;
-          const rawValue = row["value"];
-          const original =
-            typeof rawValue === "string"
-              ? rawValue
-              : rawValue === null || rawValue === undefined
-                ? ""
-                : JSON.stringify(rawValue);
-          const parts = original.split(input.delimiter);
-          return {
-            rowid,
-            parts,
-          };
-        });
+        const rawRows = result.rows ?? [];
+        const n = rawRows.length;
+        const rows: { rowid: number; parts: string[] }[] = [];
+        for (let i = 0; i < n; i++) {
+          const row = rawRows[i];
+          if (row) {
+            const rawRowid = row["id"];
+            const rowid =
+              typeof rawRowid === "number"
+                ? rawRowid
+                : typeof rawRowid === "string"
+                  ? parseInt(rawRowid, 10) || 0
+                  : 0;
+            const rawValue = row["value"];
+            const original =
+              typeof rawValue === "string"
+                ? rawValue
+                : rawValue === null || rawValue === undefined
+                  ? ""
+                  : JSON.stringify(rawValue);
+            const parts = original.split(input.delimiter);
+            rows.push({
+              rowid,
+              parts,
+            });
+          }
+        }
 
         return {
           success: true,

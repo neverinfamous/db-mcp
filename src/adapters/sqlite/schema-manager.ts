@@ -98,7 +98,13 @@ export class SchemaManager {
       `SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_mcp_%' ORDER BY name`,
     );
 
-    const tables = (result.rows ?? []).map((r) => r["name"] as string);
+    const rows = result.rows ?? [];
+    const n = rows.length;
+    const tables: string[] = [];
+    for (let i = 0; i < n; i++) {
+      const row = rows[i];
+      if (row) tables.push(row["name"] as string);
+    }
     this.setCache("raw_tables", tables);
     return tables;
   }
@@ -294,13 +300,21 @@ export class SchemaManager {
       );
     }
 
-    const columns: ColumnInfo[] = (result.rows ?? []).map((row) => ({
-      name: row["name"] as string,
-      type: row["type"] as string,
-      nullable: row["notnull"] === 0,
-      primaryKey: row["pk"] === 1,
-      defaultValue: row["dflt_value"],
-    }));
+    const rows = result.rows ?? [];
+    const n = rows.length;
+    const columns: ColumnInfo[] = [];
+    for (let i = 0; i < n; i++) {
+      const row = rows[i];
+      if (row) {
+        columns.push({
+          name: row["name"] as string,
+          type: row["type"] as string,
+          nullable: row["notnull"] === 0,
+          primaryKey: row["pk"] === 1,
+          defaultValue: row["dflt_value"],
+        });
+      }
+    }
 
     let strict = false;
     try {

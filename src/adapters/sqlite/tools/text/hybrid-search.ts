@@ -48,10 +48,18 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
             const queryEscaped = sanitizedQuery.replace(/'/g, "''");
             const ftsSql = `SELECT rowid as id, rank as score FROM ${table} WHERE ${table} MATCH '${queryEscaped}' ORDER BY rank LIMIT 1000`;
             const result = await adapter.executeReadQuery(ftsSql, []);
-            textResults = (result.rows ?? []).map((r, i) => ({
-              id: Number(r["id"] ?? r["rowid"]),
-              rank: i + 1,
-            }));
+            const rows = result.rows ?? [];
+            const n = rows.length;
+            textResults = [];
+            for (let i = 0; i < n; i++) {
+              const r = rows[i];
+              if (r) {
+                textResults.push({
+                  id: Number(r["id"] ?? r["rowid"]),
+                  rank: i + 1,
+                });
+              }
+            }
           }
         } catch {
           // FTS5 might not be available or table is not FTS, we will gracefully fallback to just vector search

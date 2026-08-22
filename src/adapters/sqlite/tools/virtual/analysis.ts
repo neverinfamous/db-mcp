@@ -64,14 +64,22 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
           const result = await adapter.executeReadQuery(sql);
 
           // Filter out SpatiaLite system tables if requested
-          let tables = (result.rows ?? []).map((row) => ({
-            name: row["name"] as string,
-            pageCount: row["page_count"] as number,
-            totalPayload: row["total_payload"] as number,
-            totalUnused: row["total_unused"] as number,
-            totalCells: row["total_cells"] as number,
-            maxPayload: row["max_payload"] as number,
-          }));
+          const rows = result.rows ?? [];
+          const n = rows.length;
+          let tables: { name: string; pageCount: number; totalPayload: number; totalUnused: number; totalCells: number; maxPayload: number }[] = [];
+          for (let i = 0; i < n; i++) {
+            const row = rows[i];
+            if (row) {
+              tables.push({
+                name: row["name"] as string,
+                pageCount: row["page_count"] as number,
+                totalPayload: row["total_payload"] as number,
+                totalUnused: row["total_unused"] as number,
+                totalCells: row["total_cells"] as number,
+                maxPayload: row["max_payload"] as number,
+              });
+            }
+          }
 
           if (input.excludeSystemTables) {
             tables = tables.filter(

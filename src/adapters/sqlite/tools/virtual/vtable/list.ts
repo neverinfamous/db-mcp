@@ -33,15 +33,21 @@ export function createListVirtualTablesTool(
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 
-        const virtualTables = (result.rows ?? []).map((row) => {
-          const sqlStr = typeof row["sql"] === "string" ? row["sql"] : "";
-          const match = /USING\s+(\w+)/i.exec(sqlStr);
-          return {
-            name: typeof row["name"] === "string" ? row["name"] : "",
-            module: match?.[1] ?? "unknown",
-            sql: sqlStr,
-          };
-        });
+        const rows = result.rows ?? [];
+        const n = rows.length;
+        const virtualTables: { name: string; module: string; sql: string }[] = [];
+        for (let i = 0; i < n; i++) {
+          const row = rows[i];
+          if (row) {
+            const sqlStr = typeof row["sql"] === "string" ? row["sql"] : "";
+            const match = /USING\s+(\w+)/i.exec(sqlStr);
+            virtualTables.push({
+              name: typeof row["name"] === "string" ? row["name"] : "",
+              module: match?.[1] ?? "unknown",
+              sql: sqlStr,
+            });
+          }
+        }
 
         return {
           success: true,

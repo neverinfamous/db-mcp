@@ -29,9 +29,13 @@ export function createIntegrityCheckTool(
         const sql = `PRAGMA integrity_check(${input.maxErrors})`;
         const result = await adapter.executeReadQuery(sql);
 
-        const messages = (result.rows ?? []).map(
-          (r) => r["integrity_check"],
-        ) as string[];
+        const rows = result.rows ?? [];
+        const n = rows.length;
+        const messages: string[] = [];
+        for (let i = 0; i < n; i++) {
+          const r = rows[i];
+          if (r) messages.push(String(r["integrity_check"]));
+        }
         const isOk = messages.length === 1 && messages[0] === "ok";
 
         return {

@@ -103,13 +103,21 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
         input.table ? [input.table] : undefined,
       );
 
-      let indexes = (result.rows ?? []).map((row) => ({
-        name: row["name"] as string,
-        table: row["tbl_name"] as string,
-        unique:
-          (row["sql"] as string)?.toUpperCase().includes("UNIQUE") ?? false,
-        sql: row["sql"] as string,
-      }));
+      const rows = result.rows ?? [];
+      const n = rows.length;
+      let indexes: { name: string; table: string; unique: boolean; sql: string }[] = [];
+      for (let i = 0; i < n; i++) {
+        const row = rows[i];
+        if (row) {
+          indexes.push({
+            name: row["name"] as string,
+            table: row["tbl_name"] as string,
+            unique:
+              (row["sql"] as string)?.toUpperCase().includes("UNIQUE") ?? false,
+            sql: row["sql"] as string,
+          });
+        }
+      }
 
       // Filter out SpatiaLite system indexes if requested
       if (input.excludeSystemIndexes) {
