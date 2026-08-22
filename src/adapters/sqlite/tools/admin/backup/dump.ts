@@ -138,6 +138,57 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
 
+        const withoutRowidTables = tables.filter((t) => t.isWithoutRowid).map((t) => t.name);
+        const pkColumnsByTable = new Map<string, string[]>();
+        
+        if (withoutRowidTables.length > 0) {
+          const BATCH_SIZE = 50;
+          for (let i = 0; i < withoutRowidTables.length; i += BATCH_SIZE) {
+            const batch = withoutRowidTables.slice(i, i + BATCH_SIZE);
+            const placeholders = batch.map(() => "?").join(",");
+            try {
+              const pkResult = await adapter.executeReadQuery(
+                `SELECT m.name as tableName, p.name as columnName, p.pk
+                 FROM sqlite_master m
+                 JOIN pragma_table_info(m.name) p
+                 WHERE m.type = 'table' AND m.name IN (${placeholders}) AND p.pk > 0`,
+                batch
+              );
+              
+              const rawMap = new Map<string, { name: string; pk: number }[]>();
+              for (const row of pkResult.rows ?? []) {
+                const tName = row["tableName"] as string;
+                const colName = row["columnName"] as string;
+                const pk = Number(row["pk"]);
+                const existing = rawMap.get(tName) ?? [];
+                existing.push({ name: colName, pk });
+                rawMap.set(tName, existing);
+              }
+              
+              for (const [tName, cols] of rawMap.entries()) {
+                cols.sort((a, b) => a.pk - b.pk);
+                pkColumnsByTable.set(tName, cols.map((c) => c.name));
+              }
+            } catch {
+              // Fallback to sequential if JOIN table-valued function fails (older SQLite)
+              for (const tName of batch) {
+                try {
+                  const ti = await adapter.executeReadQuery(
+                    `PRAGMA table_info("${tName.replace(/"/g, '""')}")`
+                  );
+                  const pks = (ti.rows ?? [])
+                    .filter((r) => Number(r["pk"]) > 0)
+                    .sort((a, b) => Number(a["pk"]) - Number(b["pk"]))
+                    .map((r) => r["name"] as string);
+                  pkColumnsByTable.set(tName, pks);
+                } catch {
+                  // Ignore
+                }
+              }
+            }
+          }
+        }
+
         await sendProgress(progress, 3, 4, "Exporting data...");
 
         for (const tableObj of tables) {
@@ -149,11 +200,7 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
           
           if (!useRowid) {
             // WITHOUT ROWID table, fallback to keyset pagination if possible
-            const ti = await adapter.executeReadQuery(`PRAGMA table_info(${quotedTable})`);
-            pkCols = (ti.rows ?? [])
-              .filter(r => Number(r["pk"]) > 0)
-              .sort((a, b) => Number(a["pk"]) - Number(b["pk"]))
-              .map(r => r["name"] as string);
+            pkCols = pkColumnsByTable.get(table) ?? [];
           }
 
           let lastRowid: number | null = null;
