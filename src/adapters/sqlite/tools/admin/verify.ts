@@ -227,37 +227,81 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
           columns: { name: string; seqno: number }[];
         }[] = [];
 
-        for (const row of result.rows ?? []) {
+        const rawIndexes = result.rows ?? [];
+        const columnsByIndex = new Map<string, { name: string; seqno: number }[]>();
+        const BATCH_SIZE = 50;
+        
+        // Filter out system indexes first to avoid unnecessary queries
+        const validIndexes = [];
+        for (const row of rawIndexes) {
+          const indexName = row["name"] as string;
+          if (input.excludeSystemIndexes && isSpatialiteSystemIndex(indexName)) {
+            continue;
+          }
+          validIndexes.push(row);
+        }
+
+        for (let i = 0; i < validIndexes.length; i += BATCH_SIZE) {
+          const batch = validIndexes.slice(i, i + BATCH_SIZE);
+          const queryParts = batch.map((row) => {
+            const idxName = (row["name"] as string).replace(/'/g, "''");
+            return `SELECT '${idxName}' as idxName, seqno, name as colName FROM pragma_index_info('${idxName}')`;
+          });
+          
+          if (queryParts.length === 0) continue;
+          
+          try {
+            const colResult = await adapter.executeReadQuery(queryParts.join(" UNION ALL "));
+            for (const cRow of colResult.rows ?? []) {
+              const idxName = cRow["idxName"] as string;
+              let cols = columnsByIndex.get(idxName);
+              if (!cols) {
+                cols = [];
+                columnsByIndex.set(idxName, cols);
+              }
+              const colName = cRow["colName"];
+              if (typeof colName === "string" && colName !== "") {
+                cols.push({
+                  name: colName,
+                  seqno: Number(cRow["seqno"] ?? 0)
+                });
+              }
+            }
+          } catch {
+            // Fallback to sequential if UNION ALL table-valued functions fail on older SQLite
+            for (const row of batch) {
+              const idxName = row["name"] as string;
+              try {
+                const infoRes = await adapter.executeReadQuery(
+                  `PRAGMA index_info("${idxName.replace(/"/g, '""')}")`
+                );
+                const cols = (infoRes.rows ?? []).map((col) => ({
+                  name: col["name"] as string,
+                  seqno: Number(col["seqno"] ?? 0),
+                }));
+                columnsByIndex.set(idxName, cols);
+              } catch {
+                // Ignore errors for individual indexes
+              }
+            }
+          }
+        }
+
+        for (const row of validIndexes) {
           const indexName = row["name"] as string;
           const tableName = row["table"] as string;
           const sqlDef = (row["sql"] as string) ?? "";
 
-          // Filter out SpatiaLite system indexes if requested (default: true)
-          if (input.excludeSystemIndexes) {
-            if (isSpatialiteSystemIndex(indexName)) {
-              continue;
-            }
-          }
-
           // Check if unique from CREATE statement
           const unique = sqlDef.toUpperCase().includes("UNIQUE");
           const partial = sqlDef.toUpperCase().includes("WHERE");
-
-          // Get column info
-          const indexInfoResult = await adapter.executeReadQuery(
-            `PRAGMA index_info("${indexName}")`,
-          );
-          const columns = (indexInfoResult.rows ?? []).map((col) => ({
-            name: col["name"] as string,
-            seqno: col["seqno"] as number,
-          }));
 
           indexes.push({
             name: indexName,
             table: tableName,
             unique,
             partial,
-            columns,
+            columns: columnsByIndex.get(indexName) ?? [],
           });
         }
 

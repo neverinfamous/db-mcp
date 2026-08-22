@@ -184,15 +184,35 @@ export async function buildForeignKeyGraph(
       }
     }
     
-    // 2. Process virtual tables sequentially
-    for (const t of virtualTables) {
+    // 2. Process virtual tables in batches to prevent N+1, with sequential fallback
+    const V_BATCH_SIZE = 10;
+    for (let i = 0; i < virtualTables.length; i += V_BATCH_SIZE) {
+      const vBatch = virtualTables.slice(i, i + V_BATCH_SIZE);
+      const queryParts = vBatch.map(
+        (t) =>
+          `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as count FROM "${t.replace(/"/g, '""')}"`
+      );
+      
       try {
-        const res = await adapter.executeReadQuery(
-          `SELECT COUNT(*) as count FROM "${t.replace(/"/g, '""')}"`
-        );
-        nodes.push({ table: t, rowCount: Number(res.rows?.[0]?.["count"]) || 0 });
+        const batchResult = await adapter.executeReadQuery(queryParts.join(" UNION ALL "));
+        for (const row of batchResult.rows ?? []) {
+          nodes.push({
+            table: row["tableName"] as string,
+            rowCount: Number(row["count"]) || 0,
+          });
+        }
       } catch {
-        nodes.push({ table: t, rowCount: 0 });
+        // Fallback to individual sequential queries if UNION ALL fails for these virtual tables
+        for (const t of vBatch) {
+          try {
+            const res = await adapter.executeReadQuery(
+              `SELECT COUNT(*) as count FROM "${t.replace(/"/g, '""')}"`
+            );
+            nodes.push({ table: t, rowCount: Number(res.rows?.[0]?.["count"]) || 0 });
+          } catch {
+            nodes.push({ table: t, rowCount: 0 });
+          }
+        }
       }
     }
   } else if (!options.includeRowCounts) {

@@ -229,15 +229,19 @@ async function analyzeColumns(
   const acRow = acResult.rows?.[0] ?? {};
 
   // 4. Sequentially fetch deviations only for columns with anomalies
-  interface ColumnResult {
-    column: string;
+  interface AnomalousColumn {
+    i: number;
+    col: string;
+    count: number;
     mean: number;
     stddev: number;
     anomalyCount: number;
-    count: number;
-    deviations: Record<string, unknown>[];
+    qc: string;
+    lo: number;
+    hi: number;
   }
-  const columnResults: ColumnResult[] = [];
+  const colsToFetch: AnomalousColumn[] = [];
+
   for (const [i, col] of columns.entries()) {
     const count = toNum(statsRow[`cnt_${i}`]);
     if (count < 2) continue;
@@ -251,43 +255,74 @@ async function analyzeColumns(
     if (anomalyCount === 0) continue;
 
     const qc = `"${col.replace(/"/g, '""')}"`;
-    const whereBase = `${qc} IS NOT NULL AND typeof(${qc}) IN ('integer', 'real')`;
     const lo = mean - threshold * stddev;
     const hi = mean + threshold * stddev;
-    const boundFilter = `(CAST(${qc} AS REAL) < ${String(lo)} OR CAST(${qc} AS REAL) > ${String(hi)})`;
-
-    const deviations = await adapter.executeReadQuery(
-      `SELECT rowid, ${qc} as value, ABS((CAST(${qc} AS REAL) - ${String(mean)}) / ${String(stddev)}) as z_score FROM ${qt} WHERE ${whereBase} AND ${boundFilter}${extraWhere} ORDER BY z_score DESC LIMIT ${String(limit)}`,
-      whereParams,
-    );
-
-    columnResults.push({
-      column: col,
-      mean: Math.round(mean * 10000) / 10000,
-      stddev: Math.round(stddev * 10000) / 10000,
-      anomalyCount,
-      count,
-      deviations: deviations.rows ?? [],
-    });
+    
+    colsToFetch.push({ i, col, count, mean, stddev, anomalyCount, qc, lo, hi });
   }
-
-  for (const res of columnResults) {
-    totalAnomalies += res.anomalyCount;
-    const pct = (res.anomalyCount / res.count) * 100;
-    if (pct > maxAnomalyPct) maxAnomalyPct = pct;
-
-    anomalies.push({
-      column: res.column,
-      mean: res.mean,
-      stddev: res.stddev,
-      anomalyCount: res.anomalyCount,
-      totalRows: res.count,
-      topDeviations: res.deviations.map((r: Record<string, unknown>) => ({
-        rowid: toNum(r["rowid"]),
-        value: toNum(r["value"]),
-        zScore: Math.round(toNum(r["z_score"]) * 100) / 100,
-      })),
+  
+  if (colsToFetch.length > 0) {
+    const queryParts = colsToFetch.map((c) => {
+      const whereBase = `${c.qc} IS NOT NULL AND typeof(${c.qc}) IN ('integer', 'real')`;
+      const boundFilter = `(CAST(${c.qc} AS REAL) < ${String(c.lo)} OR CAST(${c.qc} AS REAL) > ${String(c.hi)})`;
+      return `SELECT * FROM (SELECT '${c.col.replace(/'/g, "''")}' as _col_name, rowid, ${c.qc} as value, ABS((CAST(${c.qc} AS REAL) - ${String(c.mean)}) / ${String(c.stddev)}) as z_score FROM ${qt} WHERE ${whereBase} AND ${boundFilter}${extraWhere} ORDER BY z_score DESC LIMIT ${String(limit)})`;
     });
+    
+    let batchedRows: Record<string, unknown>[] | undefined;
+    
+    try {
+      // Repeat whereParams for each query part
+      const batchedWhereParams: unknown[] = [];
+      queryParts.forEach(() => batchedWhereParams.push(...whereParams));
+      
+      const batchedResult = await adapter.executeReadQuery(
+        queryParts.join(" UNION ALL "),
+        batchedWhereParams
+      );
+      batchedRows = batchedResult.rows ?? [];
+    } catch {
+      // Fallback to sequential
+    }
+    
+    for (const c of colsToFetch) {
+      let deviations: Record<string, unknown>[];
+      if (batchedRows) {
+        deviations = batchedRows.filter(r => r["_col_name"] === c.col);
+      } else {
+        const whereBase = `${c.qc} IS NOT NULL AND typeof(${c.qc}) IN ('integer', 'real')`;
+        const boundFilter = `(CAST(${c.qc} AS REAL) < ${String(c.lo)} OR CAST(${c.qc} AS REAL) > ${String(c.hi)})`;
+        const devResult = await adapter.executeReadQuery(
+          `SELECT rowid, ${c.qc} as value, ABS((CAST(${c.qc} AS REAL) - ${String(c.mean)}) / ${String(c.stddev)}) as z_score FROM ${qt} WHERE ${whereBase} AND ${boundFilter}${extraWhere} ORDER BY z_score DESC LIMIT ${String(limit)}`,
+          whereParams
+        );
+        deviations = devResult.rows ?? [];
+      }
+      
+      const topDeviations: { rowid: number; value: number; zScore: number }[] = [];
+      for (const r of deviations) {
+        topDeviations.push({
+          rowid: toNum(r["rowid"]),
+          value: toNum(r["value"]),
+          zScore: Math.round(toNum(r["z_score"]) * 100) / 100,
+        });
+      }
+      
+      const cMean = Math.round(c.mean * 10000) / 10000;
+      const cStddev = Math.round(c.stddev * 10000) / 10000;
+
+      totalAnomalies += c.anomalyCount;
+      const pct = (c.anomalyCount / c.count) * 100;
+      if (pct > maxAnomalyPct) maxAnomalyPct = pct;
+
+      anomalies.push({
+        column: c.col,
+        mean: cMean,
+        stddev: cStddev,
+        anomalyCount: c.anomalyCount,
+        totalRows: c.count,
+        topDeviations,
+      });
+    }
   }
 
   // Risk scoring

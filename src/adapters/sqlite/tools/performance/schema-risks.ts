@@ -182,10 +182,25 @@ export function createDetectSchemaRisksTool(
           }
         }
 
+        const tableInfoByName = new Map<string, NonNullable<typeof schema.tables>[0]>();
+        for (const t of schema.tables ?? []) {
+          tableInfoByName.set(t.name, t);
+        }
+
+        const indexesByTable = new Map<string, NonNullable<typeof schema.indexes>[0][]>();
+        for (const idx of schema.indexes ?? []) {
+          let arr = indexesByTable.get(idx.tableName);
+          if (!arr) {
+            arr = [];
+            indexesByTable.set(idx.tableName, arr);
+          }
+          arr.push(idx);
+        }
+
         let tables: TableRisk[] = [];
 
         for (const tableName of tablesToAnalyze) {
-          const tableInfo = schema.tables.find((t) => t.name === tableName);
+          const tableInfo = tableInfoByName.get(tableName);
           
           // Skip if we couldn't get column info (e.g., some virtual tables)
           if (!tableInfo?.columns || tableInfo.columns.length === 0) {
@@ -193,10 +208,16 @@ export function createDetectSchemaRisksTool(
           }
 
           const columnCount = tableInfo.columns.length;
-          const hasPrimaryKey = tableInfo.columns.some((c) => c.primaryKey);
+          let hasPrimaryKey = false;
+          for (const c of tableInfo.columns) {
+            if (c.primaryKey) {
+              hasPrimaryKey = true;
+              break;
+            }
+          }
           const rowCount = rowCounts.get(tableName) ?? 0;
 
-          const tableIndexes = schema.indexes?.filter(idx => idx.tableName === tableName) ?? [];
+          const tableIndexes = indexesByTable.get(tableName) ?? [];
           const indexCount = tableIndexes.length;
           
           const indexedColumns = new Set<string>();
