@@ -219,7 +219,8 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
               let valStr = "(";
               for (let i = 0; i < keys.length; i++) {
                 if (i > 0) valStr += ", ";
-                const k = keys[i] as string;
+                const k = keys[i];
+                if (k === undefined) continue;
                 const val = rowData[k];
                 if (val === null || val === undefined) {
                   valStr += "NULL";
