@@ -26,7 +26,7 @@ import type {
 } from "../../../../types/index.js";
 import { write } from "../../../../utils/annotations.js";
 import {
-  sanitizeIdentifier,
+  quoteIdentifier,
   validateJsonPath,
 } from "../../../../utils/index.js";
 import {
@@ -60,8 +60,8 @@ export function createJsonInsertTool(adapter: SqliteAdapter): ToolDefinition {
 
       try {
         // Validate table and column names
-        sanitizeIdentifier(input.table);
-        sanitizeIdentifier(input.column);
+        const safeTable = quoteIdentifier(input.table);
+        const safeColumn = quoteIdentifier(input.column);
 
         if (input.data === undefined) {
           throw new ValidationError(
@@ -74,7 +74,7 @@ export function createJsonInsertTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const valueJson = JSON.stringify(input.data);
-        const sql = `INSERT INTO "${input.table}" ("${input.column}") VALUES (json('${valueJson.replace(/'/g, "''")}'))`;
+        const sql = `INSERT INTO ${safeTable} (${safeColumn}) VALUES (json('${valueJson.replace(/'/g, "''")}'))`;
 
         const result = await adapter.executeWriteQuery(sql, queryParams);
 
@@ -125,8 +125,8 @@ export function createJsonUpdateTool(adapter: SqliteAdapter): ToolDefinition {
 
       try {
         // Validate table and column names
-        sanitizeIdentifier(input.table);
-        sanitizeIdentifier(input.column);
+        const safeTable = quoteIdentifier(input.table);
+        const safeColumn = quoteIdentifier(input.column);
 
         // Validate JSON path format
         validateJsonPath(input.path);
@@ -147,7 +147,7 @@ export function createJsonUpdateTool(adapter: SqliteAdapter): ToolDefinition {
           input.conditions,
           input.whereClause,
         );
-        let sql = `UPDATE "${input.table}" SET "${input.column}" = json_replace("${input.column}", '${input.path}', json('${valueJson.replace(/'/g, "''")}'))`;
+        let sql = `UPDATE ${safeTable} SET ${safeColumn} = json_replace(${safeColumn}, '${input.path}', json('${valueJson.replace(/'/g, "''")}'))`;
         if (whereSql) {
           sql += ` WHERE ${whereSql}`;
         }
@@ -198,8 +198,8 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
 
       try {
         // Validate names
-        sanitizeIdentifier(input.table);
-        sanitizeIdentifier(input.column);
+        const safeTable = quoteIdentifier(input.table);
+        const safeColumn = quoteIdentifier(input.column);
 
         if (input.mergeData === undefined) {
           throw new ValidationError(
@@ -219,7 +219,7 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
           input.conditions,
           input.whereClause,
         );
-        let sql = `UPDATE "${input.table}" SET "${input.column}" = json_patch("${input.column}", '${mergeJson.replace(/'/g, "''")}')`;
+        let sql = `UPDATE ${safeTable} SET ${safeColumn} = json_patch(${safeColumn}, '${mergeJson.replace(/'/g, "''")}')`;
         if (whereSql) {
           sql += ` WHERE ${whereSql}`;
         }
@@ -272,7 +272,7 @@ export function createJsonCollectionTool(
 
       try {
         // Validate table name
-        sanitizeIdentifier(input.tableName);
+        const safeTableName = quoteIdentifier(input.tableName);
 
         const idCol = input.idColumn ?? "id";
         const dataCol = input.dataColumn ?? "data";
@@ -308,9 +308,9 @@ export function createJsonCollectionTool(
 
         // Build CREATE TABLE
         const columns = [
-          `"${idCol}" TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16))))`,
+          `${quoteIdentifier(idCol)} TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16))))`,
           // Use json_type() IS NOT NULL instead of json_valid() to support both text JSON and JSONB
-          `"${dataCol}" TEXT NOT NULL CHECK(json_type("${dataCol}") IS NOT NULL)`,
+          `${quoteIdentifier(dataCol)} TEXT NOT NULL CHECK(json_type(${quoteIdentifier(dataCol)}) IS NOT NULL)`,
         ];
 
         if (input.timestamps) {
@@ -318,7 +318,7 @@ export function createJsonCollectionTool(
           columns.push(`updated_at TEXT DEFAULT (datetime('now'))`);
         }
 
-        const createSql = `CREATE TABLE IF NOT EXISTS "${input.tableName}" (\n  ${columns.join(",\n  ")}\n)`;
+        const createSql = `CREATE TABLE IF NOT EXISTS ${safeTableName} (\n  ${columns.join(",\n  ")}\n)`;
         sqls.push(createSql);
 
         // Execute CREATE TABLE
@@ -330,8 +330,9 @@ export function createJsonCollectionTool(
           for (const idx of input.indexes) {
             const indexName =
               idx.name ??
-              `idx_${input.tableName}_${idx.path.replace(/[$.[\\]]/g, "_")}`;
-            const indexSql = `CREATE INDEX IF NOT EXISTS "${indexName}" ON "${input.tableName}"(json_extract("${dataCol}", '${idx.path}'))`;
+              `idx_${input.tableName}_${idx.path.replace(/[^a-zA-Z0-9_]/g, "_")}`;
+            const safeIndexName = quoteIdentifier(indexName);
+            const indexSql = `CREATE INDEX IF NOT EXISTS ${safeIndexName} ON ${safeTableName}(json_extract(${quoteIdentifier(dataCol)}, '${idx.path}'))`;
             sqls.push(indexSql);
             await adapter.executeWriteQuery(indexSql, queryParams);
             indexCount++;

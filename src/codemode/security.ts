@@ -37,17 +37,18 @@ export class CodeModeSecurityManager {
           error: err instanceof Error ? err : new Error(String(err)),
         });
       });
-    } else if (process.env["NODE_ENV"] === "production") {
-      if (process.env["FORCE_IN_MEMORY_RATE_LIMIT"] === "true") {
-        logger.warn(
-          "SECURITY WARNING: Using in-memory rate limit store for Code Mode in production due to FORCE_IN_MEMORY_RATE_LIMIT=true.",
-          { module: "CODEMODE" }
-        );
-      } else {
-        throw new Error(
-          "CRITICAL: REDIS_URL is required in production for Code Mode rate limiting. If running a single instance, set FORCE_IN_MEMORY_RATE_LIMIT=true to bypass."
-        );
-      }
+    } else if (process.env["FORCE_IN_MEMORY_RATE_LIMIT"] === "true") {
+      logger.warn(
+        "SECURITY WARNING: Using in-memory rate limit store for Code Mode due to FORCE_IN_MEMORY_RATE_LIMIT=true.",
+        { module: "CODEMODE" }
+      );
+    } else if (
+      process.env["NODE_ENV"] !== "development" &&
+      process.env["NODE_ENV"] !== "test"
+    ) {
+      throw new Error(
+        "CRITICAL: REDIS_URL is required for Code Mode rate limiting. If running a single instance or local dev, set FORCE_IN_MEMORY_RATE_LIMIT=true to bypass."
+      );
     }
   }
 
@@ -187,11 +188,15 @@ export class CodeModeSecurityManager {
 
     try {
       const redactedResult = redactObject(result, 0, 15);
-      const serialized = JSON.stringify(redactedResult);
+      let serialized = JSON.stringify(redactedResult);
 
       if (serialized === undefined) {
         throw new InternalError("Not serializable");
       }
+
+      // Neutralize common prompt injection vectors
+      serialized = serialized.replace(/<(system|script|instructions)>/gi, "&lt;$1&gt;");
+      serialized = serialized.replace(/<\/(system|script|instructions)>/gi, "&lt;/$1&gt;");
 
       if (serialized.length > this.config.maxResultSize) {
         return {
@@ -201,7 +206,9 @@ export class CodeModeSecurityManager {
           preview: serialized.substring(0, 1000) + "...",
         };
       }
-      return redactedResult;
+      
+      // Parse back if we mutated strings, or just return original object if unchanged
+      return JSON.parse(serialized);
     } catch {
       return {
         _error: "Result could not be serialized",

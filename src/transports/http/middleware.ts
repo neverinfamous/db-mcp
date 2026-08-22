@@ -175,17 +175,18 @@ export function setupRateLimiting(state: HttpTransportState): void {
       sendCommand: (...args: string[]) => redisClient.sendCommand(args),
     });
     logger.info("Configured RedisStore for rate limiting", { module: "HTTP" });
-  } else if (process.env["NODE_ENV"] === "production") {
-    if (process.env["FORCE_IN_MEMORY_RATE_LIMIT"] === "true") {
-      logger.warn(
-        "SECURITY WARNING: Using in-memory rate limit store in production due to FORCE_IN_MEMORY_RATE_LIMIT=true. In multi-instance deployments, rate limits will not be synchronized.",
-        { module: "HTTP" },
-      );
-    } else {
-      throw new Error(
-        "CRITICAL: REDIS_URL is required in production for distributed rate limiting to prevent amplification attacks. If running a single instance, set FORCE_IN_MEMORY_RATE_LIMIT=true to bypass.",
-      );
-    }
+  } else if (process.env["FORCE_IN_MEMORY_RATE_LIMIT"] === "true") {
+    logger.warn(
+      "SECURITY WARNING: Using in-memory rate limit store due to FORCE_IN_MEMORY_RATE_LIMIT=true. In multi-instance deployments, rate limits will not be synchronized.",
+      { module: "HTTP" },
+    );
+  } else if (
+    process.env["NODE_ENV"] !== "development" &&
+    process.env["NODE_ENV"] !== "test"
+  ) {
+    throw new Error(
+      "CRITICAL: REDIS_URL is required for distributed rate limiting to prevent amplification attacks. If running a single instance or local dev, set FORCE_IN_MEMORY_RATE_LIMIT=true to bypass.",
+    );
   }
 
   const limiter = rateLimit({

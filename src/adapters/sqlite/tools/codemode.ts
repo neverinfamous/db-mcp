@@ -34,6 +34,7 @@ import {
   ExecuteCodeSchema,
   ExecuteCodeOutputSchema,
 } from "../schemas/codemode.js";
+import { hasWriteScope } from "../../../auth/scopes/validation.js";
 
 // =============================================================================
 // Module State
@@ -90,7 +91,12 @@ function createExecuteCodeTool(adapter: SqliteAdapter): ToolDefinition {
     ): Promise<unknown> => {
       try {
         const parsed = ExecuteCodeSchema.parse(params);
-        const { code, timeout: timeoutMs, readonly: isReadonly } = parsed;
+        const { code, timeout: timeoutMs, readonly: requestedReadonly } = parsed;
+
+        // Force readonly if client is authenticated but lacks write scope
+        const clientScopes = _context.auth?.scopes ?? [];
+        const canWrite = !_context.auth || hasWriteScope(clientScopes);
+        const isReadonly = requestedReadonly || !canWrite;
 
         // Validate timeout range (handler-level since schema refinements leak)
         if (timeoutMs < 500 || timeoutMs > 30000) {
