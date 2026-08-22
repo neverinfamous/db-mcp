@@ -125,22 +125,20 @@ export function createListConstraintsTool(
           );
           
           const indexRows = indexResult.rows ?? [];
-          await Promise.all(
-            indexRows.map(async (indexRow) => {
-              const isUnique = (indexRow["unique"] as number) === SQLITE_PRAGMA_INDEX_UNIQUE;
-              if (!isUnique) return;
+          for (const indexRow of indexRows) {
+            const isUnique = (indexRow["unique"] as number) === SQLITE_PRAGMA_INDEX_UNIQUE;
+            if (!isUnique) continue;
 
-              const indexName = indexRow["name"] as string;
-              const infoResult = await adapter.executeReadQuery(
-                `PRAGMA index_info("${indexName.replace(/"/g, '""')}")`,
-              );
-              const columns = (infoResult.rows ?? [])
-                .sort((a, b) => (a["seqno"] as number) - (b["seqno"] as number))
-                .map((row) => row["name"] as string);
+            const indexName = indexRow["name"] as string;
+            const infoResult = await adapter.executeReadQuery(
+              `PRAGMA index_info("${indexName.replace(/"/g, '""')}")`,
+            );
+            const columns = (infoResult.rows ?? [])
+              .sort((a, b) => (a["seqno"] as number) - (b["seqno"] as number))
+              .map((row) => row["name"] as string);
 
-              uniqueIndexes.push({ name: indexName, columns });
-            })
-          );
+            uniqueIndexes.push({ name: indexName, columns });
+          }
         }
 
         // 4. Parse CHECK constraints from DDL
