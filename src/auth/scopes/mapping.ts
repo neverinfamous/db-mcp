@@ -19,7 +19,7 @@ export const TOOL_GROUP_SCOPES: Record<ToolGroup, StandardScope> = {
   admin: SCOPES.ADMIN,
   codemode: SCOPES.READ,
   performance: SCOPES.READ,
-  schema: SCOPES.ADMIN,
+  schema: SCOPES.WRITE,
   monitoring: SCOPES.READ,
 };
 
@@ -103,6 +103,14 @@ adminToolNames.push(
   "drop_table", // explicitly admin since it is destructive, despite being in core
   "enable_versioning", // admin scope needed for DDL
   "disable_versioning", // admin scope needed for DDL
+  "create_table", // admin scope needed for DDL
+  "alter_table", // admin scope needed for DDL
+  "create_index", // admin scope needed for DDL
+  "drop_index", // admin scope needed for DDL
+  "create_trigger", // admin scope needed for DDL
+  "drop_trigger", // admin scope needed for DDL
+  "create_view", // admin scope needed for DDL
+  "drop_view", // admin scope needed for DDL
 );
 export const ADMIN_TOOLS: ReadonlySet<string> =
   withSqlitePrefix(adminToolNames);
@@ -231,15 +239,9 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = withSqlitePrefix([
 export const WRITE_TOOLS: ReadonlySet<string> = withSqlitePrefix([
   // Core write operations
   "write_query",
-  "create_table",
-  "create_index",
-  "drop_index",
   "upsert",
   "batch_insert",
   "truncate",
-  "create_trigger",
-  "drop_trigger",
-  "alter_table",
   "conditional_update",
   // JSON write operations
   "json_insert",

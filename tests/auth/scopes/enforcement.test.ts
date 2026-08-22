@@ -44,7 +44,6 @@ describe("scopeGrantsToolAccess", () => {
     expect(scopeGrantsToolAccess("write", "sqlite_write_query")).toBe(true);
     expect(scopeGrantsToolAccess("write", "read_query")).toBe(true);
     expect(scopeGrantsToolAccess("write", "sqlite_read_query")).toBe(true);
-    expect(scopeGrantsToolAccess("write", "create_table")).toBe(true);
   });
 
   it("should deny write scope for admin tools (bare names)", () => {
@@ -52,6 +51,7 @@ describe("scopeGrantsToolAccess", () => {
     expect(scopeGrantsToolAccess("write", "backup")).toBe(false);
     expect(scopeGrantsToolAccess("write", "restore")).toBe(false);
     expect(scopeGrantsToolAccess("write", "pragma_settings")).toBe(false);
+    expect(scopeGrantsToolAccess("write", "create_table")).toBe(false);
   });
 
   it("should deny write scope for admin tools (sqlite_-prefixed names)", () => {
@@ -153,18 +153,18 @@ describe("getRequiredScopeForTool", () => {
     expect(getRequiredScopeForTool("vacuum")).toBe("admin");
     expect(getRequiredScopeForTool("backup")).toBe("admin");
     expect(getRequiredScopeForTool("pragma_settings")).toBe("admin");
+    expect(getRequiredScopeForTool("create_table")).toBe("admin");
   });
 
   it("should return admin for admin tools (sqlite_-prefixed names)", () => {
     expect(getRequiredScopeForTool("sqlite_vacuum")).toBe("admin");
     expect(getRequiredScopeForTool("sqlite_backup")).toBe("admin");
+    expect(getRequiredScopeForTool("sqlite_create_table")).toBe("admin");
   });
 
   it("should return write for write tools", () => {
     expect(getRequiredScopeForTool("write_query")).toBe("write");
     expect(getRequiredScopeForTool("sqlite_write_query")).toBe("write");
-    expect(getRequiredScopeForTool("create_table")).toBe("write");
-    expect(getRequiredScopeForTool("sqlite_create_table")).toBe("write");
   });
 
   it("should return read for known read-only tools", () => {
