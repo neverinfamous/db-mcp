@@ -230,9 +230,11 @@ function createGroupApi(
     methods: string[];
     examples: string[];
   }> => {
-    const methods = Object.keys(api)
-      .filter((k) => k !== "help")
-      .sort();
+    const methods: string[] = [];
+    for (const k in api) {
+      if (k !== "help") methods.push(k);
+    }
+    methods.sort();
 
     return Promise.resolve({
       group: groupName,
@@ -366,9 +368,12 @@ export class SqliteApi {
       | GroupApiRecord
       | undefined;
     if (!groupApi || typeof groupApi !== "object") return [];
-    return Object.keys(groupApi)
-      .filter((k) => k !== "help")
-      .sort();
+    const methods: string[] = [];
+    for (const k in groupApi) {
+      if (k !== "help") methods.push(k);
+    }
+    methods.sort();
+    return methods;
   }
 
   /**

@@ -223,26 +223,32 @@ function createGeoNearbyTool(adapter: SqliteAdapter): ToolDefinition {
         const result = await adapter.executeReadQuery(sql, queryParams);
 
         // Filter by exact distance
-        const nearby = (result.rows ?? [])
-          .map((row) => {
-            const lat = Number(row[input.latColumn]);
-            const lon = Number(row[input.lonColumn]);
-            const distance = haversineDistance(
-              centerLat,
-              centerLon,
-              lat,
-              lon,
-              input.unit,
-            );
-            return { ...row, distance: Math.round(distance * 1000) / 1000 };
-          })
-          .filter((r) => r.distance <= radius)
-          .sort((a, b) => a.distance - b.distance)
-          .slice(0, input.limit);
+        const rows = result.rows ?? [];
+        const nearby: Record<string, unknown>[] = [];
+        
+        for (let i = 0; i < rows.length; i++) {
+          const row = rows[i]!;
+          const lat = Number(row[input.latColumn]);
+          const lon = Number(row[input.lonColumn]);
+          const distance = haversineDistance(
+            centerLat,
+            centerLon,
+            lat,
+            lon,
+            input.unit,
+          );
+          
+          if (distance <= radius) {
+            nearby.push({ ...row, distance: Math.round(distance * 1000) / 1000 });
+          }
+        }
+        
+        nearby.sort((a, b) => (a["distance"] as number) - (b["distance"] as number));
+        const limitedNearby = nearby.slice(0, input.limit);
 
         // Strip internally-added lat/lon columns when returnColumns was specified
         // and user didn't explicitly request them
-        const results = nearby;
+        const results = limitedNearby;
         if (input.returnColumns && input.returnColumns.length > 0) {
           const requested = new Set(input.returnColumns);
           const stripLat = !requested.has(input.latColumn);

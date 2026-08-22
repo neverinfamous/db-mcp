@@ -138,7 +138,11 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
 
-        const withoutRowidTables = tables.filter((t) => t.isWithoutRowid).map((t) => t.name);
+        const withoutRowidTables: string[] = [];
+        for (let i = 0; i < tables.length; i++) {
+          const t = tables[i]!;
+          if (t.isWithoutRowid) withoutRowidTables.push(t.name);
+        }
         const pkColumnsByTable = new Map<string, string[]>();
         
         if (withoutRowidTables.length > 0) {
@@ -176,10 +180,18 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
                   const ti = await adapter.executeReadQuery(
                     `PRAGMA table_info("${tName.replace(/"/g, '""')}")`
                   );
-                  const pks = (ti.rows ?? [])
-                    .filter((r) => Number(r["pk"]) > 0)
-                    .sort((a, b) => Number(a["pk"]) - Number(b["pk"]))
-                    .map((r) => r["name"] as string);
+                  const rows = ti.rows ?? [];
+                  const filteredRows: Record<string, unknown>[] = [];
+                  for (let j = 0; j < rows.length; j++) {
+                    const r = rows[j]!;
+                    if (Number(r["pk"]) > 0) filteredRows.push(r);
+                  }
+                  filteredRows.sort((a, b) => Number(a["pk"]) - Number(b["pk"]));
+                  
+                  const pks: string[] = [];
+                  for (let j = 0; j < filteredRows.length; j++) {
+                    pks.push(filteredRows[j]!["name"] as string);
+                  }
                   pkColumnsByTable.set(tName, pks);
                 } catch {
                   // Ignore
