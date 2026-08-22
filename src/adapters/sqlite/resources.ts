@@ -304,7 +304,7 @@ function createMetaResource(adapter: SqliteAdapter): ResourceDefinition {
             meta[pragma] = result.rows?.[0] ?? null;
           }
         } catch {
-          // Ignore unsupported pragmas
+          meta[pragma] = null;
         }
       }
 
