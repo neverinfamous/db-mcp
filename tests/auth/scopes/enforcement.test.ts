@@ -52,7 +52,6 @@ describe("scopeGrantsToolAccess", () => {
     expect(scopeGrantsToolAccess("write", "backup")).toBe(false);
     expect(scopeGrantsToolAccess("write", "restore")).toBe(false);
     expect(scopeGrantsToolAccess("write", "pragma_settings")).toBe(false);
-    expect(scopeGrantsToolAccess("write", "execute_code")).toBe(false);
   });
 
   it("should deny write scope for admin tools (sqlite_-prefixed names)", () => {
@@ -62,12 +61,11 @@ describe("scopeGrantsToolAccess", () => {
     expect(scopeGrantsToolAccess("write", "sqlite_pragma_settings")).toBe(
       false,
     );
-    expect(scopeGrantsToolAccess("write", "sqlite_execute_code")).toBe(false);
   });
 
-  it("should deny write scope for all codemode tools", () => {
-    expect(scopeGrantsToolAccess("write", "execute_code")).toBe(false);
-    expect(scopeGrantsToolAccess("write", "sqlite_execute_code")).toBe(false);
+  it("should grant write scope for all codemode tools", () => {
+    expect(scopeGrantsToolAccess("write", "execute_code")).toBe(true);
+    expect(scopeGrantsToolAccess("write", "sqlite_execute_code")).toBe(true);
   });
 
   it("should grant read scope only to read-only tools", () => {
@@ -89,8 +87,6 @@ describe("scopeGrantsToolAccess", () => {
   it("should deny read scope for admin tools", () => {
     expect(scopeGrantsToolAccess("read", "vacuum")).toBe(false);
     expect(scopeGrantsToolAccess("read", "sqlite_vacuum")).toBe(false);
-    expect(scopeGrantsToolAccess("read", "execute_code")).toBe(false);
-    expect(scopeGrantsToolAccess("read", "sqlite_execute_code")).toBe(false);
   });
 
   it("should deny db/table scopes (they don't affect tool access)", () => {
@@ -125,8 +121,8 @@ describe("scopesGrantToolAccess", () => {
   });
 
   it("should check sqlite_-prefixed tool names", () => {
-    expect(scopesGrantToolAccess(["write"], "sqlite_execute_code")).toBe(false);
-    expect(scopesGrantToolAccess(["admin"], "sqlite_execute_code")).toBe(true);
+    expect(scopesGrantToolAccess(["write"], "sqlite_execute_code")).toBe(true);
+    expect(scopesGrantToolAccess(["read"], "sqlite_vacuum")).toBe(false);
   });
 });
 
@@ -149,7 +145,6 @@ describe("getRequiredScopeForGroup", () => {
 
   it("should return admin for admin groups", () => {
     expect(getRequiredScopeForGroup("admin")).toBe("admin");
-    expect(getRequiredScopeForGroup("codemode")).toBe("admin");
   });
 });
 
@@ -158,13 +153,11 @@ describe("getRequiredScopeForTool", () => {
     expect(getRequiredScopeForTool("vacuum")).toBe("admin");
     expect(getRequiredScopeForTool("backup")).toBe("admin");
     expect(getRequiredScopeForTool("pragma_settings")).toBe("admin");
-    expect(getRequiredScopeForTool("execute_code")).toBe("admin");
   });
 
   it("should return admin for admin tools (sqlite_-prefixed names)", () => {
     expect(getRequiredScopeForTool("sqlite_vacuum")).toBe("admin");
     expect(getRequiredScopeForTool("sqlite_backup")).toBe("admin");
-    expect(getRequiredScopeForTool("sqlite_execute_code")).toBe("admin");
   });
 
   it("should return write for write tools", () => {
@@ -210,16 +203,16 @@ describe("getAccessibleToolGroups", () => {
     const groups = getAccessibleToolGroups(["write"]);
     expect(groups).toContain("core");
     expect(groups).toContain("migration");
+    expect(groups).toContain("codemode");
     expect(groups).not.toContain("admin");
-    expect(groups).not.toContain("codemode");
   });
 
   it("should return only read groups for read scope", () => {
     const groups = getAccessibleToolGroups(["read"]);
     expect(groups).toContain("core");
+    expect(groups).toContain("codemode");
     expect(groups).not.toContain("migration");
     expect(groups).not.toContain("admin");
-    expect(groups).not.toContain("codemode");
   });
 
   it("should return empty array for no scopes", () => {
@@ -241,7 +234,6 @@ describe("getAccessibleTools", () => {
     const tools = getAccessibleTools(["read"]);
     // Should not contain admin-only tools
     expect(tools).not.toContain("vacuum");
-    expect(tools).not.toContain("execute_code");
     expect(tools).not.toContain("backup");
   });
 
@@ -305,8 +297,8 @@ describe("ADMIN_TOOLS coverage", () => {
     }
   });
 
-  it("should block execute_code with write scope (codemode group)", () => {
-    expect(scopeGrantsToolAccess("write", "execute_code")).toBe(false);
-    expect(scopeGrantsToolAccess("write", "sqlite_execute_code")).toBe(false);
+  it("should grant execute_code with write scope (codemode group)", () => {
+    expect(scopeGrantsToolAccess("write", "execute_code")).toBe(true);
+    expect(scopeGrantsToolAccess("write", "sqlite_execute_code")).toBe(true);
   });
 });

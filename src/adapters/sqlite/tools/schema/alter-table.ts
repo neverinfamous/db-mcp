@@ -33,10 +33,15 @@ function formatDefaultValue(value: unknown): string {
     return String(value);
   if (typeof value === "string") {
     // Detect SQL expressions (function calls, keywords)
+    const normalized = value.toUpperCase().replace(/\s+/g, "");
     const isSqlExpression =
-      /^[a-zA-Z_]+\s*\(/.test(value) ||
-      /^(CURRENT_TIMESTAMP|CURRENT_DATE|CURRENT_TIME|NULL)$/i.test(value);
-    if (isSqlExpression) return `(${value})`;
+      normalized === "DATETIME('NOW')" ||
+      normalized === "(DATETIME('NOW'))" ||
+      /^(CURRENT_TIMESTAMP|CURRENT_DATE|CURRENT_TIME|NULL)$/.test(normalized);
+    
+    if (isSqlExpression) {
+      return normalized.startsWith("(") ? value : `(${value})`;
+    }
     return `'${value.replace(/'/g, "''")}'`;
   }
   return `'${JSON.stringify(value).replace(/'/g, "''")}'`;

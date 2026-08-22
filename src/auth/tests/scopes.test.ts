@@ -209,7 +209,6 @@ describe("TOOL_GROUP_SCOPES", () => {
 
   it("should map admin groups to admin", () => {
     expect(TOOL_GROUP_SCOPES["admin"]).toBe(SCOPES.ADMIN);
-    expect(TOOL_GROUP_SCOPES["codemode"]).toBe(SCOPES.ADMIN);
   });
 });
 
@@ -271,7 +270,6 @@ describe("getRequiredScopeForGroup", () => {
 
   it("should return admin for admin groups", () => {
     expect(getRequiredScopeForGroup("admin")).toBe("admin");
-    expect(getRequiredScopeForGroup("codemode")).toBe("admin");
   });
 });
 

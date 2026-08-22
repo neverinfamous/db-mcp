@@ -123,14 +123,15 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
           if (typeof col.defaultValue === "string") {
             // Check if it's a SQL expression (contains function call or keywords)
             // Expressions like datetime('now'), CURRENT_TIMESTAMP, etc.
+            const normalized = col.defaultValue.toUpperCase().replace(/\s+/g, "");
             const isSqlExpression =
-              /^[a-zA-Z_]+\s*\(/.test(col.defaultValue) || // function call: datetime(...)
-              /^(CURRENT_TIMESTAMP|CURRENT_DATE|CURRENT_TIME|NULL)$/i.test(
-                col.defaultValue,
-              );
+              normalized === "DATETIME('NOW')" ||
+              normalized === "(DATETIME('NOW'))" ||
+              /^(CURRENT_TIMESTAMP|CURRENT_DATE|CURRENT_TIME|NULL)$/.test(normalized);
+            
             if (isSqlExpression) {
-              // Wrap SQL expressions in parentheses
-              defaultVal = `(${col.defaultValue})`;
+              // Only allow known-safe SQL expressions for DEFAULT to prevent injection
+              defaultVal = normalized.startsWith("(") ? col.defaultValue : `(${col.defaultValue})`;
             } else {
               // Literal string value - quote it
               defaultVal = `'${col.defaultValue.replace(/'/g, "''")}'`;

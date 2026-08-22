@@ -279,7 +279,9 @@ export function createReadQueryTool(adapter: SqliteAdapter): ToolDefinition {
           upperForLimit.startsWith("WITH");
 
         const limit = 50;
-        const hasLimit = /\bLIMIT\b/i.test(finalQuery);
+        // Strip string literals and identifiers to avoid false positives on 'LIMIT' or "LIMIT"
+        const queryWithoutLiterals = finalQuery.replace(/['"][^'"]*['"]/g, "");
+        const hasLimit = /\bLIMIT\b/i.test(queryWithoutLiterals);
         if (isLimitable && !hasLimit) {
           finalQuery = `${finalQuery} LIMIT ${limit}`;
           if (offset > 0) {

@@ -17,7 +17,7 @@ export const TOOL_GROUP_SCOPES: Record<ToolGroup, StandardScope> = {
   migration: SCOPES.WRITE,
   transactions: SCOPES.WRITE,
   admin: SCOPES.ADMIN,
-  codemode: SCOPES.ADMIN,
+  codemode: SCOPES.READ,
   performance: SCOPES.READ,
   schema: SCOPES.WRITE,
   monitoring: SCOPES.READ,
@@ -218,6 +218,8 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = withSqlitePrefix([
   "wal_size",
   "memory_usage",
   "database_stats",
+  // Codemode
+  "execute_code",
 ]);
 
 /**

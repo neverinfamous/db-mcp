@@ -19,7 +19,7 @@ import {
   idempotent,
   destructive,
 } from "../../../../utils/annotations.js";
-import { sanitizeIdentifier } from "../../../../utils/index.js";
+import { sanitizeIdentifier, quoteIdentifier } from "../../../../utils/index.js";
 import { validateTableExists } from "../column-validation.js";
 import {
   formatHandlerError,
@@ -195,7 +195,7 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
 
       const unique = input.unique ? "UNIQUE " : "";
       const ifNotExists = input.ifNotExists ? "IF NOT EXISTS " : "";
-      const columns = input.columns.map((c) => `"${c}"`).join(", ");
+      const columns = input.columns.map(quoteIdentifier).join(", ");
 
       // Check if index already exists (when using IF NOT EXISTS)
       let indexExisted = false;
@@ -207,7 +207,7 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
         indexExisted = (checkResult.rows?.length ?? 0) > 0;
       }
 
-      const sql = `CREATE ${unique}INDEX ${ifNotExists}"${input.indexName}" ON "${input.table}" (${columns})`;
+      const sql = `CREATE ${unique}INDEX ${ifNotExists}${quoteIdentifier(input.indexName)} ON ${quoteIdentifier(input.table)} (${columns})`;
 
       try {
         await adapter.executeQuery(sql);
@@ -279,7 +279,7 @@ export function createDropIndexTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       try {
-        const sql = `DROP INDEX "${input.indexName}"`;
+        const sql = `DROP INDEX ${quoteIdentifier(input.indexName)}`;
         await adapter.executeQuery(sql);
 
         return {

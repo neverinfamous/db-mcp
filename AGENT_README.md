@@ -25,6 +25,10 @@ It is a comprehensive SQLite Model Context Protocol (MCP) server. Key features i
 6. **Code Mode Guard**: Code mode `isWriteTool()` uses fail-closed logic (`readOnlyHint === true`). Tools without annotations are blocked in readonly mode.
 7. **Instruction Generation**: When updating help resources in `src/constants/server-instructions/*.md`, run `pnpm run generate:instructions` to regenerate `server-instructions.ts`.
 
+## 🛡️ Security Directives
+- **Rate Limiting Amplification**: When deploying `db-mcp` with HTTP transport in production multi-instance environments, the `REDIS_URL` environment variable MUST be set. If omitted, `express-rate-limit` falls back to an in-memory store, exposing the deployment to rate limit amplification attacks.
+- **SQL Injection Prevention**: When creating schema tools, always use `quoteIdentifier()` from `src/utils/identifiers.ts` for dynamic table names, column names, and index names before interpolating them into SQL statements.
+
 ## 🧪 Testing Protocol
 
 The project has a robust testing framework located in `test-server/`. Tests are split into:
