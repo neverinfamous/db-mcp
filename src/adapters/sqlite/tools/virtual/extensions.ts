@@ -141,12 +141,12 @@ export function createSeriesTableTool(adapter: SqliteAdapter): ToolDefinition {
           );
         } catch {
           // Fallback: insert values manually
-          const values: number[] = [];
+          let insertValues = "";
           for (let v = input.start; v <= input.stop; v += input.step) {
-            values.push(v);
+            if (insertValues.length > 0) insertValues += ",";
+            insertValues += `(${v})`;
           }
-          if (values.length > 0) {
-            const insertValues = values.map((v) => `(${v})`).join(",");
+          if (insertValues.length > 0) {
             await adapter.executeWriteQuery(
               `INSERT OR IGNORE INTO ${tableName} (${columnName}) VALUES ${insertValues}`,
             );

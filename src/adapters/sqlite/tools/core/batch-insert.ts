@@ -62,14 +62,13 @@ export function createBatchInsertTool(adapter: SqliteAdapter): ToolDefinition {
       const safeColumns = columns.map(sanitizeIdentifier);
 
       const valueGroups: string[] = [];
+      const placeholderGroup = `(${columns.map(() => "?").join(", ")})`;
 
       for (const row of input.rows) {
-        const placeholders = [];
         for (const col of columns) {
-          placeholders.push("?");
           queryParams.push(row[col] ?? null);
         }
-        valueGroups.push(`(${placeholders.join(", ")})`);
+        valueGroups.push(placeholderGroup);
       }
 
       let sql = `INSERT INTO ${safeTable} (${safeColumns.join(", ")}) VALUES ${valueGroups.join(", ")}`;

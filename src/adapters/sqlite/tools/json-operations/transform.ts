@@ -360,7 +360,7 @@ export function createJsonNormalizeColumnTool(
               params.push(u.rowid, u.normalized);
             }
             sql += `ELSE ${column} END WHERE rowid IN (`;
-            sql += batch.map(() => "?").join(", ") + `)`;
+            sql += "?,".repeat(batch.length).slice(0, -1) + `)`;
             for (const u of batch) params.push(u.rowid);
             
             try {

@@ -80,11 +80,8 @@ BEGIN
 END;`;
         statements.push(triggerSql.trim());
 
-        for (const stmt of statements) {
-          await adapter.executeWriteQuery(stmt);
-        }
-
         const sql = statements.join("\n");
+        await adapter.executeScript(sql);
 
         return {
           success: true,
@@ -162,11 +159,8 @@ export function createDisableVersioningTool(
           statements.push(`ALTER TABLE ${safeTable} DROP COLUMN _version;`);
         }
 
-        for (const stmt of statements) {
-          await adapter.executeWriteQuery(stmt);
-        }
-
         const sql = statements.join("\n");
+        await adapter.executeScript(sql);
 
         return {
           success: true,

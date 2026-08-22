@@ -216,23 +216,32 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
                 insertKeys = keys.map((k) => `"${k.replace(/"/g, '""')}"`).join(", ");
               }
 
-              const values = keys.map((k) => {
+              let valStr = "(";
+              for (let i = 0; i < keys.length; i++) {
+                if (i > 0) valStr += ", ";
+                const k = keys[i] as string;
                 const val = rowData[k];
-                if (val === null || val === undefined) return "NULL";
-                if (typeof val === "number" || typeof val === "bigint")
-                  return val.toString();
-                if (typeof val === "boolean") return val ? "1" : "0";
-                if (typeof val === "string") return escapeString(val);
-                if (typeof val === "object") {
+                if (val === null || val === undefined) {
+                  valStr += "NULL";
+                } else if (typeof val === "number" || typeof val === "bigint") {
+                  valStr += val.toString();
+                } else if (typeof val === "boolean") {
+                  valStr += val ? "1" : "0";
+                } else if (typeof val === "string") {
+                  valStr += escapeString(val);
+                } else if (typeof val === "object") {
                   if (val instanceof Uint8Array || Buffer.isBuffer(val)) {
-                    return `x'${Buffer.from(val).toString("hex")}'`;
+                    valStr += `x'${Buffer.from(val).toString("hex")}'`;
+                  } else {
+                    valStr += escapeString(JSON.stringify(val));
                   }
-                  return escapeString(JSON.stringify(val));
+                } else {
+                  valStr += escapeString("");
                 }
-                return escapeString("");
-              });
+              }
+              valStr += ")";
 
-              valueBatches.push(`(${values.join(", ")})`);
+              valueBatches.push(valStr);
 
               if (valueBatches.length >= 500) {
                 const canWrite = stream.write(
