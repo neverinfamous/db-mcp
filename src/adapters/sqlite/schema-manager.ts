@@ -225,27 +225,31 @@ export class SchemaManager {
           }
         }
       } catch {
-        // Fallback to individual
-        for (const vTable of vBatch) {
-          try {
-            const vResult = await this.executor.executeReadQuery(`PRAGMA table_info("${vTable.replace(/"/g, '""')}")`);
-            const tableInfo = tableMap.get(vTable);
-            if (tableInfo) {
-              tableInfo.columns ??= [];
-              for (const row of vResult.rows ?? []) {
-                tableInfo.columns.push({
-                  name: row["name"] as string,
-                  type: (row["type"] as string | null) ?? "UNKNOWN",
-                  nullable: row["notnull"] === 0,
-                  primaryKey: row["pk"] === 1,
-                  defaultValue: row["dflt_value"],
-                });
+        // Fallback to individual concurrent queries
+        await Promise.allSettled(
+          vBatch.map(async (vTable) => {
+            try {
+              const vResult = await this.executor.executeReadQuery(
+                `PRAGMA table_info("${vTable.replace(/"/g, '""')}")`,
+              );
+              const tableInfo = tableMap.get(vTable);
+              if (tableInfo) {
+                tableInfo.columns ??= [];
+                for (const row of vResult.rows ?? []) {
+                  tableInfo.columns.push({
+                    name: row["name"] as string,
+                    type: (row["type"] as string | null) ?? "UNKNOWN",
+                    nullable: row["notnull"] === 0,
+                    primaryKey: row["pk"] === 1,
+                    defaultValue: row["dflt_value"],
+                  });
+                }
               }
+            } catch {
+              // Ignore errors from missing virtual table modules (e.g. fts5 or spatialite in WASM)
             }
-          } catch {
-            // Ignore errors from missing virtual table modules (e.g. fts5 or spatialite in WASM)
-          }
-        }
+          }),
+        );
       }
     }
 

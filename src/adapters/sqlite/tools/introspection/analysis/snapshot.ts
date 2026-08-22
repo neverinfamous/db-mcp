@@ -175,17 +175,19 @@ export async function captureSchemaSnapshot(
             if (!columnsByTable.has(tName)) columnsByTable.set(tName, []);
           }
         } catch {
-          // Fallback to sequential for this specific batch if JOIN fails
-          for (const tableName of batch) {
-            try {
-              const colResult = await adapter.executeReadQuery(
-                `PRAGMA table_info("${tableName.replace(/"/g, '""')}")`,
-              );
-              columnsByTable.set(tableName, colResult.rows ?? []);
-            } catch {
-              columnsByTable.set(tableName, []);
-            }
-          }
+          // Fallback to sequential concurrent queries for this specific batch if JOIN fails
+          await Promise.allSettled(
+            batch.map(async (tableName) => {
+              try {
+                const colResult = await adapter.executeReadQuery(
+                  `PRAGMA table_info("${tableName.replace(/"/g, '""')}")`,
+                );
+                columnsByTable.set(tableName, colResult.rows ?? []);
+              } catch {
+                columnsByTable.set(tableName, []);
+              }
+            }),
+          );
         }
       }
     }
