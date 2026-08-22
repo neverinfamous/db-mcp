@@ -255,16 +255,19 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
             let valueBatches: string[] = [];
             let cachedKeys: string[] | null = null;
 
-            for (const row of tableResult.rows) {
-              const { __sys_rowid, ...rowData } = row;
-              
-              if (useRowid && typeof __sys_rowid === "number") {
-                lastRowid = __sys_rowid;
-              } else if (!useRowid && pkCols.length > 0) {
-                lastPkVals = pkCols.map(c => rowData[c]);
+            if (tableResult.rows.length > 0) {
+              const lastRow = tableResult.rows[tableResult.rows.length - 1];
+              if (lastRow) {
+                if (useRowid && typeof lastRow["__sys_rowid"] === "number") {
+                  lastRowid = lastRow["__sys_rowid"];
+                } else if (!useRowid && pkCols.length > 0) {
+                  lastPkVals = pkCols.map((c) => lastRow[c]);
+                }
               }
+            }
 
-              cachedKeys ??= Object.keys(rowData);
+            for (const row of tableResult.rows) {
+              cachedKeys ??= Object.keys(row).filter((k) => k !== "__sys_rowid");
               
               const keys = cachedKeys;
               if (keys.length === 0) continue;
@@ -278,7 +281,7 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
                 if (i > 0) valStr += ", ";
                 const k = keys[i];
                 if (k === undefined) continue;
-                const val = rowData[k];
+                const val = row[k];
                 if (val === null || val === undefined) {
                   valStr += "NULL";
                 } else if (typeof val === "number" || typeof val === "bigint") {
