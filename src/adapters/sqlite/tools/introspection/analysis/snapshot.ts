@@ -146,14 +146,43 @@ export async function captureSchemaSnapshot(
 
     const missingTables = tablesList.filter((t) => !columnsByTable.has(t));
     if (missingTables.length > 0) {
-      for (const tableName of missingTables) {
+      const V_BATCH_SIZE = 10;
+      for (let i = 0; i < missingTables.length; i += V_BATCH_SIZE) {
+        const batch = missingTables.slice(i, i + V_BATCH_SIZE);
+        const placeholders = batch.map(() => "?").join(",");
         try {
-          const colResult = await adapter.executeReadQuery(
-            `PRAGMA table_info("${tableName.replace(/"/g, '""')}")`,
+          const vBatchedResult = await adapter.executeReadQuery(
+            `SELECT 
+               m.name as tableName, 
+               p.*
+             FROM sqlite_master m
+             JOIN pragma_table_info(m.name) p
+             WHERE m.name IN (${placeholders})`,
+            batch
           );
-          columnsByTable.set(tableName, colResult.rows ?? []);
+          for (const row of vBatchedResult.rows ?? []) {
+            const tName = row["tableName"] as string;
+            if (!columnsByTable.has(tName)) {
+              columnsByTable.set(tName, []);
+            }
+            columnsByTable.get(tName)!.push(row);
+          }
+          // Ensure all tables in batch exist in map even if no columns
+          for (const tName of batch) {
+            if (!columnsByTable.has(tName)) columnsByTable.set(tName, []);
+          }
         } catch {
-          columnsByTable.set(tableName, []);
+          // Fallback to sequential for this specific batch if JOIN fails
+          for (const tableName of batch) {
+            try {
+              const colResult = await adapter.executeReadQuery(
+                `PRAGMA table_info("${tableName.replace(/"/g, '""')}")`,
+              );
+              columnsByTable.set(tableName, colResult.rows ?? []);
+            } catch {
+              columnsByTable.set(tableName, []);
+            }
+          }
         }
       }
     }

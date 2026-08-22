@@ -211,14 +211,27 @@ export function createStorageAnalysisTool(
                }
             }
             
-            // Process virtual tables concurrently
-            for (const t of virtualTables) {
-              try {
-                const res = await adapter.executeReadQuery(`SELECT COUNT(*) as cnt FROM "${t.replace(/"/g, '""')}"`);
-                fallbackCounts.set(t, Number(res.rows?.[0]?.["cnt"] ?? 0));
-              } catch {
-                fallbackCounts.set(t, 0);
-              }
+            // Process virtual tables in small batches
+            const V_BATCH_SIZE = 10;
+            for (let i = 0; i < virtualTables.length; i += V_BATCH_SIZE) {
+               const batch = virtualTables.slice(i, i + V_BATCH_SIZE);
+               const queryParts = batch.map(t => `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as cnt FROM "${t.replace(/"/g, '""')}"`);
+               const query = queryParts.join(" UNION ALL ");
+               try {
+                 const countResult = await adapter.executeReadQuery(query);
+                 for (const row of countResult.rows ?? []) {
+                   fallbackCounts.set(row["tableName"] as string, Number(row["cnt"] ?? 0));
+                 }
+               } catch {
+                 for (const t of batch) {
+                   try {
+                     const res = await adapter.executeReadQuery(`SELECT COUNT(*) as cnt FROM "${t.replace(/"/g, '""')}"`);
+                     fallbackCounts.set(t, Number(res.rows?.[0]?.["cnt"] ?? 0));
+                   } catch {
+                     fallbackCounts.set(t, 0);
+                   }
+                 }
+               }
             }
 
             const fallbackTables = [...safeTables, ...virtualTables];

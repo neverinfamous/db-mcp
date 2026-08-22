@@ -33,6 +33,17 @@ export function normalizeSqliteParams(
   params?: unknown[],
 ): unknown[] | undefined {
   if (!params) return undefined;
+  
+  let hasBoolean = false;
+  for (let i = 0; i < params.length; i++) {
+    if (typeof params[i] === "boolean") {
+      hasBoolean = true;
+      break;
+    }
+  }
+  
+  if (!hasBoolean) return params;
+
   return params.map((p) => {
     if (typeof p === "boolean") return p ? 1 : 0;
     return p;

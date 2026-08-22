@@ -93,12 +93,13 @@ export function rowsFromSqlJsResult(result: {
   const numRows = result.values.length;
   const rows = new Array<Record<string, unknown>>(numRows);
   const cols = result.columns;
+  const numCols = cols.length;
 
   for (let i = 0; i < numRows; i++) {
     const rowObj: Record<string, unknown> = {};
     const rowValues = result.values[i];
     if (rowValues) {
-      for (let j = 0; j < cols.length; j++) {
+      for (let j = 0; j < numCols; j++) {
         const col = cols[j];
         if (col !== undefined) {
           rowObj[col] = rowValues[j];
