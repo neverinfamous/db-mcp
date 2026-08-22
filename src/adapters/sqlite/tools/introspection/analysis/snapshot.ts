@@ -141,12 +141,10 @@ export async function captureSchemaSnapshot(
         const batchResult = await adapter.executeReadQuery(query, batch);
         const rows = batchResult.rows ?? [];
         for (const row of rows) {
-          if (row) {
-            const tName = row["tableName"] as string;
-            const existing = columnsByTable.get(tName) ?? [];
-            existing.push(row);
-            columnsByTable.set(tName, existing);
-          }
+          const tName = row["tableName"] as string;
+          const existing = columnsByTable.get(tName) ?? [];
+          existing.push(row);
+          columnsByTable.set(tName, existing);
         }
       }
     } catch {
