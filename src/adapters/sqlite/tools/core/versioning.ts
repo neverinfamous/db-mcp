@@ -274,8 +274,7 @@ export function createConditionalUpdateTool(
 
       try {
         const queryParams: unknown[] = [];
-        const safeColumns = columns.map(sanitizeIdentifier);
-        const setClauses = safeColumns.map((c) => `${c} = ?`).join(", ");
+        const setClauses = columns.map((c) => `${sanitizeIdentifier(c)} = ?`).join(", ");
         queryParams.push(...Object.values(input.data));
 
         const { sql: whereSql, params: whereParams } = buildWhereClause(

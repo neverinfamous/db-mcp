@@ -199,17 +199,14 @@ function createGroupApi(
 
       const normalizedParams = normalizeParams(methodName, args) ?? {};
       const context: RequestContext = {
-        timestamp: new Date(),
-        requestId: crypto.randomUUID(),
-        ...(baseContext?.server !== undefined
-          ? { server: baseContext.server }
-          : {}),
-        ...(baseContext?.progressToken !== undefined
-          ? { progressToken: baseContext.progressToken }
-          : {}),
-        ...(baseContext?.auth !== undefined ? { auth: baseContext.auth } : {}),
+        timestamp: baseContext?.timestamp ?? new Date(),
+        requestId: baseContext?.requestId ?? crypto.randomUUID(),
         isCodeMode: true,
       };
+      if (baseContext?.server !== undefined) context.server = baseContext.server;
+      if (baseContext?.progressToken !== undefined) context.progressToken = baseContext.progressToken;
+      if (baseContext?.auth !== undefined) context.auth = baseContext.auth;
+      if (baseContext?.clientIp !== undefined) context.clientIp = baseContext.clientIp;
 
       const result = await tool.handler(normalizedParams, context);
 
