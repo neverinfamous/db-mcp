@@ -108,9 +108,12 @@ export function createDetectQueryAnomaliesTool(
           }
           columnsToAnalyze = input.columns;
         } else {
-          columnsToAnalyze = (tableInfo.columns ?? [])
-            .filter((c) => isNumericType((c.type ?? "").toLowerCase()))
-            .map((c) => c.name);
+          columnsToAnalyze = [];
+          for (const c of tableInfo.columns ?? []) {
+            if (isNumericType((c.type ?? "").toLowerCase())) {
+              columnsToAnalyze.push(c.name);
+            }
+          }
         }
 
         if (columnsToAnalyze.length === 0) {

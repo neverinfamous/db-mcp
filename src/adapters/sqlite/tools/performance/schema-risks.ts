@@ -105,10 +105,6 @@ export function createDetectSchemaRisksTool(
 
         const schema = await adapter.getSchema();
 
-        const tablesToAnalyze = (tablesResult.rows ?? [])
-          .map((row) => row["name"] as string)
-          .filter((name) => !(excludeSystem && isSpatialiteSystemTable(name)));
-
         // Determine virtual tables to prevent UNION ALL count failures
         const virtualTableNames = new Set<string>();
         try {
@@ -122,8 +118,20 @@ export function createDetectSchemaRisksTool(
           // Ignore
         }
         
-        const safeTables = tablesToAnalyze.filter(t => !virtualTableNames.has(t));
-        const virtualTables = tablesToAnalyze.filter(t => virtualTableNames.has(t));
+        const tablesToAnalyze: string[] = [];
+        const safeTables: string[] = [];
+        const virtualTables: string[] = [];
+        
+        for (const row of tablesResult.rows ?? []) {
+          const name = row["name"] as string;
+          if (excludeSystem && isSpatialiteSystemTable(name)) continue;
+          tablesToAnalyze.push(name);
+          if (virtualTableNames.has(name)) {
+            virtualTables.push(name);
+          } else {
+            safeTables.push(name);
+          }
+        }
         
         // Batch row counts to avoid N+1 queries
         const rowCounts = new Map<string, number>();

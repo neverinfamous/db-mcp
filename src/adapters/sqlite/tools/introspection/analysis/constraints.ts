@@ -49,16 +49,13 @@ export function createConstraintAnalysisTool(
         ];
         // Get schema (tables and indexes) to avoid N+1 queries
         const schema = await adapter.getSchema();
-        let tables = schema.tables
-          .map((t) => t.name)
-          .filter(
-            (name) =>
-              !name.includes('_mcp_') &&
-              !(
-                input.excludeSystemTables !== false &&
-                isSpatialiteSystemTable(name)
-              ),
-          );
+        let tables: string[] = [];
+        for (const t of schema.tables) {
+          const name = t.name;
+          if (name.includes('_mcp_')) continue;
+          if (input.excludeSystemTables !== false && isSpatialiteSystemTable(name)) continue;
+          tables.push(name);
+        }
 
         if (input.table) {
           tables = tables.filter((t) => t === input.table);

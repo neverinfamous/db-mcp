@@ -101,18 +101,27 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 
-        const triggers = (result.rows ?? [])
-          .filter((row) => !isSpatialiteSystemTable(row["tbl_name"] as string))
-          .map((row) => {
-            const triggerSql = (row["sql"] as string) ?? "";
-            return {
-              name: row["name"] as string,
-              table: row["tbl_name"] as string,
-              event: parseTriggerEvent(triggerSql),
-              timing: parseTriggerTiming(triggerSql),
-              sql: triggerSql,
-            };
+        const triggers: {
+          name: string;
+          table: string;
+          event: string;
+          timing: string;
+          sql: string;
+        }[] = [];
+        
+        for (const row of result.rows ?? []) {
+          const tblName = row["tbl_name"] as string;
+          if (isSpatialiteSystemTable(tblName)) continue;
+          
+          const triggerSql = (row["sql"] as string) ?? "";
+          triggers.push({
+            name: row["name"] as string,
+            table: tblName,
+            event: parseTriggerEvent(triggerSql),
+            timing: parseTriggerTiming(triggerSql),
+            sql: triggerSql,
           });
+        }
 
         return {
           success: true,

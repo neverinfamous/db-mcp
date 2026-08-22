@@ -107,11 +107,12 @@ export async function captureSchemaSnapshot(
     try {
       const sqlQuery = `SELECT name, sql FROM sqlite_master WHERE type='table'`;
       const sqlResult = await adapter.executeReadQuery(sqlQuery);
-      const virtualTableNames = new Set(
-        (sqlResult.rows ?? [])
-          .filter(r => (r["sql"] as string)?.toUpperCase().includes("VIRTUAL TABLE"))
-          .map(r => r["name"] as string)
-      );
+      const virtualTableNames = new Set<string>();
+      for (const r of sqlResult.rows ?? []) {
+        if ((r["sql"] as string)?.toUpperCase().includes("VIRTUAL TABLE")) {
+          virtualTableNames.add(r["name"] as string);
+        }
+      }
       
       for (const t of tablesList) {
         if (virtualTableNames.has(t)) {
@@ -231,14 +232,13 @@ export async function captureSchemaSnapshot(
     const viewsResult = await adapter.executeReadQuery(
       `SELECT name, sql FROM sqlite_master WHERE type='view' ORDER BY name`,
     );
-    let views = (viewsResult.rows ?? []).map((v) => ({
-      name: v["name"] as string,
-      sql: v["sql"] as string,
-    }));
-    if (excludeSystem) {
-      views = views.filter((v) => !isSpatialiteSystemView(v.name));
+    const views: { name: string; sql: string }[] = [];
+    for (const v of viewsResult.rows ?? []) {
+      const name = v["name"] as string;
+      if (excludeSystem && isSpatialiteSystemView(name)) continue;
+      if (name.includes("_fts_")) continue;
+      views.push({ name, sql: v["sql"] as string });
     }
-    views = views.filter((v) => !v.name.includes("_fts_"));
     snapshot["views"] = views;
     stats.views = views.length;
   }
@@ -247,20 +247,20 @@ export async function captureSchemaSnapshot(
     const indexResult = await adapter.executeReadQuery(
       `SELECT name, tbl_name, sql FROM sqlite_master WHERE type='index' AND sql IS NOT NULL ORDER BY tbl_name, name`,
     );
-    let indexes = (indexResult.rows ?? []).map((idx) => ({
-      name: idx["name"] as string,
-      table: idx["tbl_name"] as string,
-      unique: ((idx["sql"] as string) || "").includes("UNIQUE"),
-      sql: idx["sql"] as string,
-    }));
-    if (excludeSystem) {
-      indexes = indexes.filter(
-        (idx) =>
-          !isSpatialiteSystemIndex(idx.name) &&
-          !isSpatialiteSystemTable(idx.table),
-      );
+    const indexes: { name: string; table: string; unique: boolean; sql: string }[] = [];
+    for (const idx of indexResult.rows ?? []) {
+      const name = idx["name"] as string;
+      const table = idx["tbl_name"] as string;
+      if (excludeSystem && (isSpatialiteSystemIndex(name) || isSpatialiteSystemTable(table))) continue;
+      if (table.includes("_fts_")) continue;
+      
+      indexes.push({
+        name,
+        table,
+        unique: ((idx["sql"] as string) || "").includes("UNIQUE"),
+        sql: idx["sql"] as string,
+      });
     }
-    indexes = indexes.filter((idx) => !idx.table.includes("_fts_"));
     snapshot["indexes"] = indexes;
     stats.indexes = indexes.length;
   }
@@ -269,15 +269,19 @@ export async function captureSchemaSnapshot(
     const trigResult = await adapter.executeReadQuery(
       `SELECT name, tbl_name, sql FROM sqlite_master WHERE type='trigger' ORDER BY tbl_name, name`,
     );
-    let triggers = (trigResult.rows ?? []).map((t) => ({
-      name: t["name"] as string,
-      table: t["tbl_name"] as string,
-      sql: t["sql"] as string,
-    }));
-    if (excludeSystem) {
-      triggers = triggers.filter((t) => !isSpatialiteSystemTable(t.table));
+    const triggers: { name: string; table: string; sql: string }[] = [];
+    for (const t of trigResult.rows ?? []) {
+      const name = t["name"] as string;
+      const table = t["tbl_name"] as string;
+      if (excludeSystem && isSpatialiteSystemTable(table)) continue;
+      if (table.includes("_fts_")) continue;
+      
+      triggers.push({
+        name,
+        table,
+        sql: t["sql"] as string,
+      });
     }
-    triggers = triggers.filter((t) => !t.table.includes("_fts_"));
     snapshot["triggers"] = triggers;
     stats.triggers = triggers.length;
   }

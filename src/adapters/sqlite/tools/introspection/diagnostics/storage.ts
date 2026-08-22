@@ -174,17 +174,19 @@ export function createStorageAnalysisTool(
                ORDER BY name`,
             );
 
-            // Segregate safe tables from virtual tables to prevent UNION ALL batches from failing
-            const filteredRows = (tablesResult.rows ?? [])
-              .filter(r => !excludeSystem || !isSpatialiteSystemTable(r["name"] as string));
+            const safeTables: string[] = [];
+            const virtualTables: string[] = [];
+            
+            for (const r of tablesResult.rows ?? []) {
+              const name = r["name"] as string;
+              if (excludeSystem && isSpatialiteSystemTable(name)) continue;
               
-            const safeTables = filteredRows
-              .filter(r => !(r["sql"] as string)?.toUpperCase().includes("VIRTUAL TABLE"))
-              .map(r => r["name"] as string);
-              
-            const virtualTables = filteredRows
-              .filter(r => (r["sql"] as string)?.toUpperCase().includes("VIRTUAL TABLE"))
-              .map(r => r["name"] as string);
+              if ((r["sql"] as string)?.toUpperCase().includes("VIRTUAL TABLE")) {
+                virtualTables.push(name);
+              } else {
+                safeTables.push(name);
+              }
+            }
             
             const fallbackCounts = new Map<string, number>();
             const FALLBACK_BATCH = 50;

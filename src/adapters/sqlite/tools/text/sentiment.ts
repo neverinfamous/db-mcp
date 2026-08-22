@@ -118,16 +118,20 @@ export function createTextSentimentTool(
 
           const textStr = original.toLowerCase();
           const words = textStr.split(/\s+/);
-          const matchedPositive = words
-            .map((w) => w.replace(/[^a-z]/g, ""))
-            .filter((w): w is string =>
-              (POSITIVE_WORDS as readonly string[]).includes(w),
-            );
-          const matchedNegative = words
-            .map((w) => w.replace(/[^a-z]/g, ""))
-            .filter((w): w is string =>
-              (NEGATIVE_WORDS as readonly string[]).includes(w),
-            );
+          const matchedPositive: string[] = [];
+          const matchedNegative: string[] = [];
+          
+          for (const word of words) {
+            const w = word.replace(/[^a-z]/g, "");
+            if (!w) continue;
+            
+            if ((POSITIVE_WORDS as readonly string[]).includes(w)) {
+              matchedPositive.push(w);
+            }
+            if ((NEGATIVE_WORDS as readonly string[]).includes(w)) {
+              matchedNegative.push(w);
+            }
+          }
 
           const positiveScore = matchedPositive.length;
           const negativeScore = matchedNegative.length;

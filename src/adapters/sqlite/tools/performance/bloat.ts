@@ -162,9 +162,13 @@ async function gatherTableBloat(
        GROUP BY name ORDER BY size_bytes DESC`,
     );
 
-    const targetTables = (dbstatResult.rows ?? [])
-      .map(r => r["name"] as string)
-      .filter(name => !(excludeSystem && isSpatialiteSystemTable(name)));
+    const targetTables: string[] = [];
+    for (const r of dbstatResult.rows ?? []) {
+      const name = r["name"] as string;
+      if (!(excludeSystem && isSpatialiteSystemTable(name))) {
+        targetTables.push(name);
+      }
+    }
     
     const rowCounts = await batchSafeRowCounts(adapter, targetTables);
 
@@ -193,9 +197,13 @@ async function gatherTableBloat(
       `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name`,
     );
     
-    const fallbackTables = (result.rows ?? [])
-      .map(r => r["name"] as string)
-      .filter(name => !(excludeSystem && isSpatialiteSystemTable(name)));
+    const fallbackTables: string[] = [];
+    for (const r of result.rows ?? []) {
+      const name = r["name"] as string;
+      if (!(excludeSystem && isSpatialiteSystemTable(name))) {
+        fallbackTables.push(name);
+      }
+    }
 
     const rowCounts = await batchSafeRowCounts(adapter, fallbackTables);
 
@@ -238,8 +246,15 @@ async function batchSafeRowCounts(
     // Ignore
   }
 
-  const safeTables = tables.filter(t => !virtualTableNames.has(t));
-  const virtualTables = tables.filter(t => virtualTableNames.has(t));
+  const safeTables: string[] = [];
+  const virtualTables: string[] = [];
+  for (const t of tables) {
+    if (virtualTableNames.has(t)) {
+      virtualTables.push(t);
+    } else {
+      safeTables.push(t);
+    }
+  }
   
   const BATCH_SIZE = 50;
   for (let i = 0; i < safeTables.length; i += BATCH_SIZE) {
