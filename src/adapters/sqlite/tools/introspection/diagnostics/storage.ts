@@ -130,14 +130,16 @@ export function createStorageAnalysisTool(
                    rowCounts.set(row["tableName"] as string, Number(row["cnt"] ?? 0));
                  }
                } catch {
-                 for (const t of batch) {
-                   try {
-                     const res = await adapter.executeReadQuery(`SELECT COUNT(*) as cnt FROM "${t.replace(/"/g, '""')}"`);
-                     rowCounts.set(t, Number(res.rows?.[0]?.["cnt"] ?? 0));
-                   } catch {
-                     rowCounts.set(t, 0);
-                   }
-                 }
+                 await Promise.all(
+                   batch.map(async (t) => {
+                     try {
+                       const res = await adapter.executeReadQuery(`SELECT COUNT(*) as cnt FROM "${t.replace(/"/g, '""')}"`);
+                       rowCounts.set(t, Number(res.rows?.[0]?.["cnt"] ?? 0));
+                     } catch {
+                       rowCounts.set(t, 0);
+                     }
+                   }),
+                 );
                }
             }
 
@@ -200,14 +202,16 @@ export function createStorageAnalysisTool(
                    fallbackCounts.set(row["tableName"] as string, Number(row["cnt"] ?? 0));
                  }
                } catch {
-                 for (const t of batch) {
-                   try {
-                     const res = await adapter.executeReadQuery(`SELECT COUNT(*) as cnt FROM "${t.replace(/"/g, '""')}"`);
-                     fallbackCounts.set(t, Number(res.rows?.[0]?.["cnt"] ?? 0));
-                   } catch {
-                     fallbackCounts.set(t, 0);
-                   }
-                 }
+                 await Promise.all(
+                   batch.map(async (t) => {
+                     try {
+                       const res = await adapter.executeReadQuery(`SELECT COUNT(*) as cnt FROM "${t.replace(/"/g, '""')}"`);
+                       fallbackCounts.set(t, Number(res.rows?.[0]?.["cnt"] ?? 0));
+                     } catch {
+                       fallbackCounts.set(t, 0);
+                     }
+                   }),
+                 );
                }
             }
             
@@ -223,14 +227,16 @@ export function createStorageAnalysisTool(
                    fallbackCounts.set(row["tableName"] as string, Number(row["cnt"] ?? 0));
                  }
                } catch {
-                 for (const t of batch) {
-                   try {
-                     const res = await adapter.executeReadQuery(`SELECT COUNT(*) as cnt FROM "${t.replace(/"/g, '""')}"`);
-                     fallbackCounts.set(t, Number(res.rows?.[0]?.["cnt"] ?? 0));
-                   } catch {
-                     fallbackCounts.set(t, 0);
-                   }
-                 }
+                 await Promise.all(
+                   batch.map(async (t) => {
+                     try {
+                       const res = await adapter.executeReadQuery(`SELECT COUNT(*) as cnt FROM "${t.replace(/"/g, '""')}"`);
+                       fallbackCounts.set(t, Number(res.rows?.[0]?.["cnt"] ?? 0));
+                     } catch {
+                       fallbackCounts.set(t, 0);
+                     }
+                   }),
+                 );
                }
             }
 

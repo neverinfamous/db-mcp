@@ -289,24 +289,26 @@ function createMetaResource(adapter: SqliteAdapter): ResourceDefinition {
         adapter: adapter.getInfo(),
       };
 
-      for (const pragma of pragmas) {
-        try {
-          const result = await adapter.executeReadQuery(`PRAGMA ${pragma}`);
-          if (pragma === "database_list") {
-            meta[pragma] = (result.rows ?? []).map((r) => ({
-              ...r,
-              file:
-                typeof r["file"] === "string" && r["file"].length > 0
-                  ? "<redacted>"
-                  : "",
-            }));
-          } else {
-            meta[pragma] = result.rows?.[0] ?? null;
+      await Promise.all(
+        pragmas.map(async (pragma) => {
+          try {
+            const result = await adapter.executeReadQuery(`PRAGMA ${pragma}`);
+            if (pragma === "database_list") {
+              meta[pragma] = (result.rows ?? []).map((r) => ({
+                ...r,
+                file:
+                  typeof r["file"] === "string" && r["file"].length > 0
+                    ? "<redacted>"
+                    : "",
+              }));
+            } else {
+              meta[pragma] = result.rows?.[0] ?? null;
+            }
+          } catch {
+            meta[pragma] = null;
           }
-        } catch {
-          meta[pragma] = null;
-        }
-      }
+        }),
+      );
 
       return {
         contents: [
@@ -430,24 +432,26 @@ function createPragmaResource(adapter: SqliteAdapter): ResourceDefinition {
         encoding: "Text encoding used by the database",
       };
 
-      for (const [category, pragmas] of Object.entries(pragmaGroups)) {
-        for (const pragma of pragmas) {
-          try {
-            const result = await adapter.executeReadQuery(`PRAGMA ${pragma}`);
-            settings[pragma] = {
-              value: result.rows?.[0]?.[pragma] ?? null,
-              category,
-              description: descriptions[pragma] ?? "",
-            };
-          } catch {
-            settings[pragma] = {
-              value: null,
-              category,
-              description: descriptions[pragma] ?? "",
-            };
-          }
-        }
-      }
+      await Promise.all(
+        Object.entries(pragmaGroups).flatMap(([category, pragmas]) =>
+          pragmas.map(async (pragma) => {
+            try {
+              const result = await adapter.executeReadQuery(`PRAGMA ${pragma}`);
+              settings[pragma] = {
+                value: result.rows?.[0]?.[pragma] ?? null,
+                category,
+                description: descriptions[pragma] ?? "",
+              };
+            } catch {
+              settings[pragma] = {
+                value: null,
+                category,
+                description: descriptions[pragma] ?? "",
+              };
+            }
+          }),
+        ),
+      );
 
       return {
         contents: [
