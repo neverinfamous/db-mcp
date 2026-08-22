@@ -39,6 +39,12 @@ function createMockAdapter(columns: Array<{ name: string; type: string }>) {
           params?.[1] ??
           // Fallback: extract from SQL if not using params
           /name\s*=\s*'([^']+)'/i.exec(sql)?.[1];
+        
+        if (!requestedCol) {
+          // Return all columns if no specific column is requested
+          return Promise.resolve({ rows: columns.map(c => ({ name: c.name })) });
+        }
+        
         const found = columns.find((c) => c.name === requestedCol);
         return Promise.resolve({ rows: found ? [{ name: found.name }] : [] });
       }
