@@ -281,17 +281,10 @@ export function createReadQueryTool(adapter: SqliteAdapter): ToolDefinition {
         const limit = 50;
 
         if (isLimitable) {
-          if (upperForLimit.startsWith("WITH")) {
-            // SQLite does not support CTEs inside a subquery.
-            // Append LIMIT on a new line to ensure it's not commented out.
-            // If the query already has a LIMIT, appending another will cause a syntax error,
-            // which safely prevents execution and DoS.
-            finalQuery = `${finalQuery}\nLIMIT ${limit}`;
-          } else {
-            // For standard SELECTs, wrap in a subquery to strictly enforce the limit.
-            // This safely allows the inner query to have its own LIMIT, ORDER BY, or comments.
-            finalQuery = `SELECT * FROM (\n${finalQuery}\n) LIMIT ${limit}`;
-          }
+          // Wrap in a subquery to strictly enforce the limit.
+          // This safely allows the inner query to have its own LIMIT, ORDER BY, or comments.
+          // Modern SQLite (3.8.3+) natively supports CTEs inside subqueries.
+          finalQuery = `SELECT * FROM (\n${finalQuery}\n) LIMIT ${limit}`;
 
           if (offset > 0) {
             finalQuery = `${finalQuery} OFFSET ${offset}`;
