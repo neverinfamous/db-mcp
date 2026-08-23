@@ -104,7 +104,7 @@ export function applyScopeEnforcementMiddleware(
     }
 
     // F-3: Prevent scope enforcement bypass via JSON-RPC batching
-    if (Array.isArray(body)) {
+    if (Array.isArray(req.body)) {
       res.status(400).json({
         error: "invalid_request",
         error_description: "Batch JSON-RPC requests are not supported",
