@@ -212,9 +212,9 @@ export class DbMcpServer {
     }
 
     const originalListToolsHandler: unknown = handlers.get("tools/list");
-    const isListToolsHandler = (fn: unknown): fn is (req: unknown, extra: unknown) => Promise<unknown> => typeof fn === "function";
+    const isMcpHandler = (fn: unknown): fn is (req: unknown, extra: unknown) => Promise<unknown> => typeof fn === "function";
 
-    if (isListToolsHandler(originalListToolsHandler)) {
+    if (isMcpHandler(originalListToolsHandler)) {
       const typedListHandler = originalListToolsHandler;
       handlers.set("tools/list", async (request: unknown, extra: unknown) => {
         const result: unknown = await typedListHandler(request, extra);
@@ -226,6 +226,85 @@ export class DbMcpServer {
         }
         return result;
       });
+    }
+
+    // Monkey-patch resources/list
+    if (handlers.has("resources/list")) {
+      const original: unknown = handlers.get("resources/list");
+      if (isMcpHandler(original)) {
+        handlers.set("resources/list", async (request: unknown, extra: unknown) => {
+          const result: unknown = await original(request, extra);
+          const authCtx = getAuthContext();
+          if (authCtx && result !== null && typeof result === "object" && "resources" in result && Array.isArray(result.resources)) {
+            const hasAdmin = authCtx.scopes.includes("admin") || authCtx.scopes.includes("full");
+            const hasRead = authCtx.scopes.includes("read") || authCtx.scopes.includes("write") || hasAdmin;
+            result.resources = result.resources.filter((r: { uri?: string }) => {
+              const isAdminRes = r.uri === "sqlite://audit";
+              if (isAdminRes) return hasAdmin;
+              return hasRead;
+            });
+          }
+          return result;
+        });
+      }
+    }
+
+    // Monkey-patch resources/read
+    if (handlers.has("resources/read")) {
+      const original: unknown = handlers.get("resources/read");
+      if (isMcpHandler(original)) {
+        handlers.set("resources/read", async (request: unknown, extra: unknown) => {
+          const authCtx = getAuthContext();
+          if (authCtx && request !== null && typeof request === "object" && "params" in request && request.params !== null && typeof request.params === "object" && "uri" in request.params && typeof request.params.uri === "string") {
+            const uri = request.params.uri;
+            const hasAdmin = authCtx.scopes.includes("admin") || authCtx.scopes.includes("full");
+            const hasRead = authCtx.scopes.includes("read") || authCtx.scopes.includes("write") || hasAdmin;
+            const isAdminRes = uri === "sqlite://audit";
+            if (isAdminRes && !hasAdmin) {
+              throw new DbMcpError("Insufficient scope for resource. Requires 'admin' scope.", "INSUFFICIENT_SCOPE", ErrorCategory.AUTHORIZATION);
+            }
+            if (!isAdminRes && !hasRead) {
+              throw new DbMcpError("Insufficient scope for resource. Requires 'read' scope.", "INSUFFICIENT_SCOPE", ErrorCategory.AUTHORIZATION);
+            }
+          }
+          return await original(request, extra);
+        });
+      }
+    }
+
+    // Monkey-patch prompts/list
+    if (handlers.has("prompts/list")) {
+      const original: unknown = handlers.get("prompts/list");
+      if (isMcpHandler(original)) {
+        handlers.set("prompts/list", async (request: unknown, extra: unknown) => {
+          const result: unknown = await original(request, extra);
+          const authCtx = getAuthContext();
+          if (authCtx && result !== null && typeof result === "object" && "prompts" in result && Array.isArray(result.prompts)) {
+            const hasRead = authCtx.scopes.includes("read") || authCtx.scopes.includes("write") || authCtx.scopes.includes("admin") || authCtx.scopes.includes("full");
+            if (!hasRead) {
+              result.prompts = [];
+            }
+          }
+          return result;
+        });
+      }
+    }
+
+    // Monkey-patch prompts/get
+    if (handlers.has("prompts/get")) {
+      const original: unknown = handlers.get("prompts/get");
+      if (isMcpHandler(original)) {
+        handlers.set("prompts/get", async (request: unknown, extra: unknown) => {
+          const authCtx = getAuthContext();
+          if (authCtx) {
+            const hasRead = authCtx.scopes.includes("read") || authCtx.scopes.includes("write") || authCtx.scopes.includes("admin") || authCtx.scopes.includes("full");
+            if (!hasRead) {
+              throw new DbMcpError("Insufficient scope for prompt. Requires 'read' scope.", "INSUFFICIENT_SCOPE", ErrorCategory.AUTHORIZATION);
+            }
+          }
+          return await original(request, extra);
+        });
+      }
     }
 
     // Initialize audit subsystem if configured
