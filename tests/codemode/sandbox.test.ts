@@ -165,14 +165,14 @@ describe("CodeModeSandbox", () => {
 
     it("should block access to dangerous globals", async () => {
       const result = await sandbox.execute("return typeof process;", {});
-      expect(result.success).toBe(true);
-      expect(result.result).toBe("undefined");
+      expect(result.success).toBe(false);
+      expect(result.error).toContain("Access to 'process' is forbidden");
     });
 
     it("should block access to require", async () => {
       const result = await sandbox.execute("return typeof require;", {});
-      expect(result.success).toBe(true);
-      expect(result.result).toBe("undefined");
+      expect(result.success).toBe(false);
+      expect(result.error).toContain("Access to 'require' is forbidden");
     });
 
     it("should reject invalid tool group names in bindings", async () => {

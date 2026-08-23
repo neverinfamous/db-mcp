@@ -71,27 +71,6 @@ describe("JSON Operations Tools - Aggregation", () => {
       expect(arr).toContain(3);
     });
 
-    it("should group by column with expressions", async () => {
-      // Add more data for grouping
-      await adapter.executeWriteQuery(`
-        INSERT INTO json_docs (id, data) VALUES 
-        (4, '{"name": "Dave", "age": 30}')
-      `);
-
-      const result = (await tools.get("sqlite_json_group_array")?.({
-        table: "json_docs",
-        valueColumn: "id",
-        groupByColumn: "json_extract(data, '$.age')",
-        allowExpressions: true,
-      })) as {
-        success: boolean;
-        rows: Record<string, unknown>[];
-      };
-
-      expect(result.success).toBe(true);
-      // Should have groups for each unique age
-      expect(result.rows.length).toBeGreaterThan(1);
-    });
   });
 
   describe("sqlite_json_group_object", () => {

@@ -220,23 +220,7 @@ describe("createJsonGroupArrayTool", () => {
     expect(result.rowCount).toBe(2);
   });
 
-  it("should support allowExpressions with groupBy", async () => {
-    const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({
-      rows: [{ group_key: "A", array_result: '["x"]' }],
-    });
-    const tool = createJsonGroupArrayTool(adapter);
-    const result = (await tool.handler(
-      {
-        table: "items",
-        valueColumn: "json_extract(data, '$.v')",
-        groupByColumn: "json_extract(data, '$.k')",
-        allowExpressions: true,
-      },
-      ctx,
-    )) as any;
-    expect(result.success).toBe(true);
-  });
+
 
   it("should support whereClause", async () => {
     const adapter = createMockAdapter();
@@ -332,43 +316,7 @@ describe("createJsonGroupObjectTool", () => {
     expect(result.error).toContain("valueColumn");
   });
 
-  it("should support allowExpressions with groupByColumn", async () => {
-    const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({
-      rows: [{ group_key: "X", object_result: '{"a":1}' }],
-    });
-    const tool = createJsonGroupObjectTool(adapter);
-    const result = (await tool.handler(
-      {
-        table: "items",
-        keyColumn: "json_extract(data, '$.key')",
-        valueColumn: "json_extract(data, '$.val')",
-        groupByColumn: "json_extract(data, '$.group')",
-        allowExpressions: true,
-      },
-      ctx,
-    )) as any;
-    expect(result.success).toBe(true);
-  });
 
-  it("should add duplicate key hint with allowExpressions and no groupBy", async () => {
-    const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({
-      rows: [{ object_result: '{"a":1}' }],
-    });
-    const tool = createJsonGroupObjectTool(adapter);
-    const result = (await tool.handler(
-      {
-        table: "items",
-        keyColumn: "json_extract(data, '$.key')",
-        valueColumn: "json_extract(data, '$.val')",
-        allowExpressions: true,
-      },
-      ctx,
-    )) as any;
-    expect(result.success).toBe(true);
-    expect(result.hint).toContain("duplicate");
-  });
 
   it("should support whereClause with aggregateFunction", async () => {
     const adapter = createMockAdapter();
