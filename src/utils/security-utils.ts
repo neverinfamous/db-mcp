@@ -249,6 +249,16 @@ export function sanitizePromptInjection(value: unknown): unknown {
     return value.map(sanitizePromptInjection);
   }
   if (value !== null && typeof value === "object") {
+    // Skip binary data and dates
+    if (
+      value instanceof Date ||
+      value instanceof Uint8Array ||
+      value instanceof ArrayBuffer ||
+      (typeof Buffer !== "undefined" && Buffer.isBuffer(value))
+    ) {
+      return value;
+    }
+
     const obj = value as Record<string, unknown>;
     const result: Record<string, unknown> = {};
     for (const key of Object.keys(obj)) {
