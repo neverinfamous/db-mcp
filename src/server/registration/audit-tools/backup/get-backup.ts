@@ -8,6 +8,7 @@ import { z } from "zod";
 import { AuditGetBackupOutputSchema } from "../../../../adapters/sqlite/schemas/admin.js";
 import { redactSqlLiterals } from "../helpers.js";
 import { toSDK } from "../../../../utils/annotations.js";
+import { sanitizePromptInjection } from "../../../../utils/index.js";
 
 export function registerGetBackupTool(_server: McpServer, _backupManager: BackupManager): void {
     _server.registerTool(
@@ -78,7 +79,8 @@ export function registerGetBackupTool(_server: McpServer, _backupManager: Backup
             };
           }
           const result = { success: true, ...snapshot };
-          const snapshotStr = JSON.stringify(result, null, 2);
+          const sanitizedResult = sanitizePromptInjection(result);
+          const snapshotStr = JSON.stringify(sanitizedResult, null, 2);
           return {
             content: [
               {
@@ -86,7 +88,7 @@ export function registerGetBackupTool(_server: McpServer, _backupManager: Backup
                 text: redactSqlLiterals(snapshotStr),
               },
             ],
-            structuredContent: { ...result },
+            structuredContent: typeof sanitizedResult === "object" && sanitizedResult !== null ? { ...sanitizedResult } : {},
           };
         },
       );

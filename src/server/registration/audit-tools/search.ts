@@ -13,6 +13,7 @@ import {
   AuditSearchOutputSchema,
 } from "../../../adapters/sqlite/schemas/admin.js";
 import { toSDK } from "../../../utils/annotations.js";
+import { sanitizePromptInjection } from "../../../utils/index.js";
 
 /**
  * Register the sqlite_audit_search tool.
@@ -59,8 +60,10 @@ export function registerAuditSearchTool(
           totalCount,
         };
 
+        const sanitizedResult = sanitizePromptInjection(result);
+
         const tokenEstimate = Math.ceil(
-          Buffer.byteLength(JSON.stringify(result), "utf8") / 4,
+          Buffer.byteLength(JSON.stringify(sanitizedResult), "utf8") / 4,
         );
 
         return {
@@ -68,13 +71,15 @@ export function registerAuditSearchTool(
             {
               type: "text" as const,
               text: JSON.stringify(
-                { ...result, _meta: { tokenEstimate } },
+                typeof sanitizedResult === "object" && sanitizedResult !== null 
+                  ? { ...sanitizedResult, _meta: { tokenEstimate } }
+                  : { _meta: { tokenEstimate } },
                 null,
                 2,
               ),
             },
           ],
-          structuredContent: { ...result },
+          structuredContent: typeof sanitizedResult === "object" && sanitizedResult !== null ? { ...sanitizedResult } : {},
         };
       } catch (error: unknown) {
         const structured = formatHandlerError(error);

@@ -8,6 +8,7 @@ import { InsufficientScopeError } from "../../../../auth/errors.js";
 import { z } from "zod";
 import { AuditDiffBackupOutputSchema } from "../../../../adapters/sqlite/schemas/admin.js";
 import { toSDK } from "../../../../utils/annotations.js";
+import { sanitizePromptInjection } from "../../../../utils/index.js";
 
 interface SnapshotRecord {
   ddl?: string;
@@ -209,14 +210,16 @@ export function registerDiffBackupTool(_server: McpServer, _backupManager: Backu
               snapshotTarget: snapRec.metadata?.target ?? "",
             };
 
+            const sanitizedResult = sanitizePromptInjection(result);
+
             return {
               content: [
                 {
                   type: "text" as const,
-                  text: JSON.stringify(result, null, 2),
+                  text: JSON.stringify(sanitizedResult, null, 2),
                 },
               ],
-              structuredContent: { ...result },
+              structuredContent: typeof sanitizedResult === "object" && sanitizedResult !== null ? { ...sanitizedResult } : {},
             };
           } catch (error: unknown) {
             const structured = formatHandlerError(error);

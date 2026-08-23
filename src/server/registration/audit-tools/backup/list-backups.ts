@@ -6,6 +6,7 @@ import { getAuthContext } from "../../../../auth/auth-context.js";
 import { InsufficientScopeError } from "../../../../auth/errors.js";
 import { AuditListBackupsSchema, AuditListBackupsOutputSchema } from "../../../../adapters/sqlite/schemas/admin.js";
 import { toSDK } from "../../../../utils/annotations.js";
+import { sanitizePromptInjection } from "../../../../utils/index.js";
 
 export function registerListBackupsTool(_server: McpServer, _backupManager: BackupManager): void {
     _server.registerTool(
@@ -61,21 +62,24 @@ export function registerListBackupsTool(_server: McpServer, _backupManager: Back
             count: snapshots.length,
             totalCount: total,
           };
+          const sanitizedResult = sanitizePromptInjection(result);
           const tokenEstimate = Math.ceil(
-            Buffer.byteLength(JSON.stringify(result), "utf8") / 4,
+            Buffer.byteLength(JSON.stringify(sanitizedResult), "utf8") / 4,
           );
           return {
             content: [
               {
                 type: "text" as const,
                 text: JSON.stringify(
-                  { ...result, _meta: { tokenEstimate } },
+                  typeof sanitizedResult === "object" && sanitizedResult !== null 
+                    ? { ...sanitizedResult, _meta: { tokenEstimate } }
+                    : { _meta: { tokenEstimate } },
                   null,
                   2,
                 ),
               },
             ],
-            structuredContent: result,
+            structuredContent: typeof sanitizedResult === "object" && sanitizedResult !== null ? { ...sanitizedResult } : {},
           };
         },
       );
