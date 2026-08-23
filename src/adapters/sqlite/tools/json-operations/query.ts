@@ -196,29 +196,15 @@ export function createJsonGroupArrayTool(
         // Validate table name (always required)
         const table = sanitizeIdentifier(input.table);
 
-        // Allow raw SQL expressions when allowExpressions is true
-        // This enables use cases like: json_extract(data, '$.name')
-        let valueColumn: string;
-        if (input.allowExpressions) {
-          // Use expression directly (user takes responsibility for SQL safety)
-          valueColumn = input.valueColumn;
-        } else {
-          // Validate as identifier (default, safe behavior)
-          valueColumn = sanitizeIdentifier(input.valueColumn);
-        }
+        // Validate as identifier (default, safe behavior)
+        let valueColumn = sanitizeIdentifier(input.valueColumn);
 
         let selectClause = `json_group_array(${valueColumn}) as array_result`;
         let groupByClause = "";
 
         if (input.groupByColumn) {
-          // Apply allowExpressions to groupByColumn as well
-          const groupByCol = input.allowExpressions
-            ? input.groupByColumn
-            : sanitizeIdentifier(input.groupByColumn);
-          // Use alias for clean output; for expressions use 'group_key' alias
-          const groupAlias = input.allowExpressions
-            ? "group_key"
-            : input.groupByColumn;
+          const groupByCol = sanitizeIdentifier(input.groupByColumn);
+          const groupAlias = input.groupByColumn;
           selectClause = `${groupByCol} AS ${groupAlias}, ${selectClause}`;
           groupByClause = ` GROUP BY ${groupByCol}`;
         }
@@ -296,9 +282,7 @@ export function createJsonGroupObjectTool(
           validateAggregateFunction(input.aggregateFunction);
 
           // Build the key column expression
-          const keyCol = input.allowExpressions
-            ? (input.keyColumn ?? "rowid")
-            : input.keyColumn
+          const keyCol = input.keyColumn
               ? sanitizeIdentifier(input.keyColumn)
               : "rowid";
 
@@ -358,41 +342,18 @@ export function createJsonGroupObjectTool(
           );
         }
 
-        // Warn when allowExpressions is used without groupByColumn - can produce duplicate keys
-        // Each row creates a key-value pair; if multiple rows have the same key, duplicates result
-        const duplicateKeyWarning =
-          input.allowExpressions && !input.groupByColumn
-            ? "Warning: Using allowExpressions without groupByColumn may produce duplicate keys if key values aren't unique. Consider using groupByColumn, aggregateFunction, or ensuring key uniqueness."
-            : undefined;
-
-        // Allow raw SQL expressions when allowExpressions is true
-        // This enables use cases like: json_extract(data, '$.name')
-        let keyColumn: string;
-        let valueColumn: string;
-        if (input.allowExpressions) {
-          // Use expressions directly (user takes responsibility for SQL safety)
-          keyColumn = input.keyColumn ?? "rowid";
-          valueColumn = input.valueColumn;
-        } else {
-          // Validate as identifiers (default, safe behavior)
-          keyColumn = input.keyColumn
+        // Validate as identifiers (default, safe behavior)
+        let keyColumn = input.keyColumn
             ? sanitizeIdentifier(input.keyColumn)
             : "rowid";
-          valueColumn = sanitizeIdentifier(input.valueColumn);
-        }
+        let valueColumn = sanitizeIdentifier(input.valueColumn);
 
         let selectClause = `json_group_object(${keyColumn}, ${valueColumn}) as object_result`;
         let groupByClause = "";
 
         if (input.groupByColumn) {
-          // Apply allowExpressions to groupByColumn as well
-          const groupByCol = input.allowExpressions
-            ? input.groupByColumn
-            : sanitizeIdentifier(input.groupByColumn);
-          // Use alias for clean output; for expressions use 'group_key' alias
-          const groupAlias = input.allowExpressions
-            ? "group_key"
-            : input.groupByColumn;
+          const groupByCol = sanitizeIdentifier(input.groupByColumn);
+          const groupAlias = input.groupByColumn;
           selectClause = `${groupByCol} AS ${groupAlias}, ${selectClause}`;
           groupByClause = ` GROUP BY ${groupByCol}`;
         }
@@ -427,7 +388,6 @@ export function createJsonGroupObjectTool(
           success: true,
           rowCount: parsedRows.length,
           rows: parsedRows,
-          ...(duplicateKeyWarning && { hint: duplicateKeyWarning }),
         };
       } catch (error: unknown) {
         return formatHandlerError(error);

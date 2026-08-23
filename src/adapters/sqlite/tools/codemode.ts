@@ -300,6 +300,8 @@ function createReadonlyGuard(
     });
 }
 
+import { METHOD_ALIASES } from "../../../codemode/api-constants.js";
+
 /**
  * Wrap write methods in the API with readonly guards.
  * Methods are kept in help() output for discoverability but return
@@ -333,10 +335,21 @@ function wrapReadonlyGuards(
       | undefined;
     if (
       groupApi !== undefined &&
-      typeof groupApi === "object" &&
-      methodName in groupApi
+      typeof groupApi === "object"
     ) {
-      groupApi[methodName] = guard;
+      if (methodName in groupApi) {
+        groupApi[methodName] = guard;
+      }
+      
+      // Protect aliases mapped to this canonical method
+      const aliases = METHOD_ALIASES[tool.group];
+      if (aliases) {
+        for (const [aliasName, canonicalName] of Object.entries(aliases)) {
+          if (canonicalName === methodName && aliasName in groupApi) {
+            groupApi[aliasName] = guard;
+          }
+        }
+      }
     }
 
     // Replace on top-level bindings if aliased there

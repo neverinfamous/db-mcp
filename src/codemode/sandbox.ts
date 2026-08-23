@@ -80,20 +80,14 @@ export class CodeModeSandbox {
           }
           if (
             "type" in node &&
-            node.type === "MemberExpression" &&
-            "object" in node &&
-            node.object !== null &&
-            typeof node.object === "object" &&
-            "type" in node.object &&
-            node.object.type === "Identifier" &&
-            "name" in node.object &&
-            typeof node.object.name === "string"
+            node.type === "Identifier" &&
+            "name" in node &&
+            typeof node.name === "string"
           ) {
-            const objName = node.object.name;
             if (
-              ["process", "require", "global", "globalThis"].includes(objName)
+              ["process", "require", "global", "globalThis"].includes(node.name)
             ) {
-              throw new ValidationError(`Access to '${objName}' is forbidden.`);
+              throw new ValidationError(`Access to '${node.name}' is forbidden.`);
             }
           }
           for (const [key, value] of Object.entries(node)) {
