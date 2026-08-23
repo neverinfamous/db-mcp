@@ -11,6 +11,8 @@ function createMockAdapter() {
     isNativeBackend: vi.fn().mockReturnValue(true),
     executeReadQuery: vi.fn().mockResolvedValue({ rows: [] }),
     executeQuery: vi.fn().mockResolvedValue(undefined),
+    getAllowedIoRoots: vi.fn().mockReturnValue(undefined),
+    getConfiguredPath: vi.fn().mockReturnValue(process.cwd() + "/db.sqlite"),
   } as unknown as SqliteAdapter;
 }
 
