@@ -45,8 +45,7 @@ export const BLOCKED_PRAGMAS = new Set([
 const PRAGMA_MATCH_PATTERN = /\bPRAGMA\s+(?:["'`[]?[a-zA-Z_0-9]+["'`\]]?\s*\.\s*)?["'`[]?([a-zA-Z_0-9]+)["'`\]]?\s*(?:=|\()/gi;
 // Note: We intentionally allow SELECT and EXPLAIN inside the first statement, but block them 
 // if they appear after a semicolon (stacked query)
-const MULTIPLE_STMT_PATTERN =
-  /;\s*(?:INSERT|UPDATE|DELETE|DROP|CREATE|ALTER|REPLACE|UPSERT|PRAGMA|TRUNCATE|WITH|BEGIN|COMMIT|ROLLBACK|ATTACH|DETACH|VACUUM|ANALYZE|REINDEX|SELECT|EXPLAIN)\b/i;
+const MULTIPLE_STMT_PATTERN = /;\s*\S/;
 const SAFE_READ_PATTERN = /^\s*(?:WITH\s+[\s\S]+?)?(?:SELECT|EXPLAIN|PRAGMA)\b/i;
 const WRITE_MATCH_PATTERN = /\b(INSERT|UPDATE|DELETE|REPLACE|DROP|CREATE|ALTER|VACUUM|ANALYZE|TRUNCATE)\b/i;
 const DDL_PATTERN = /^\s*(?:BEGIN\s+)?(?:WITH\s+[\s\S]+?)?(CREATE|DROP|ALTER|VACUUM|ANALYZE)\b/i;

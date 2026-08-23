@@ -237,7 +237,7 @@ export function createVacuumTool(adapter: SqliteAdapter): ToolDefinition {
 
         if (allowedIoRoots !== undefined) {
           try {
-            assertSafeIoPath(input.into, allowedIoRoots, false);
+            assertSafeIoPath(input.into, allowedIoRoots, true);
           } catch (error: unknown) {
             return {
               success: false,

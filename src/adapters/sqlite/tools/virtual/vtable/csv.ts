@@ -50,7 +50,7 @@ export function createCsvTableTool(adapter: SqliteAdapter): ToolDefinition {
 
         if (allowedIoRoots !== undefined) {
           try {
-            assertSafeIoPath(input.filePath, allowedIoRoots, false);
+            assertSafeIoPath(input.filePath, allowedIoRoots, true);
           } catch (error: unknown) {
             return {
               success: false,

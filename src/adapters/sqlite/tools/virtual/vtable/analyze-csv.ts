@@ -82,7 +82,7 @@ export function createAnalyzeCsvSchemaTool(
 
       if (allowedIoRoots !== undefined) {
         try {
-          assertSafeIoPath(input.filePath, allowedIoRoots, false);
+          assertSafeIoPath(input.filePath, allowedIoRoots, true);
         } catch (error: unknown) {
           return {
             success: false,
