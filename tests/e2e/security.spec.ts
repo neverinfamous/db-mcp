@@ -160,6 +160,7 @@ test.describe("HTTP Transport Security & Limits", () => {
     // Copy process.env but explicitly omit ALLOWED_IO_ROOTS
     const env = { ...process.env };
     delete env.ALLOWED_IO_ROOTS;
+    env.FORCE_IN_MEMORY_RATE_LIMIT = "true";
 
     const serverProcess = spawn(
       "node",

@@ -180,6 +180,7 @@ export async function startServer(
         MCP_RATE_LIMIT_MAX: args.some((a) => a === "--rate-limit-max")
           ? undefined
           : "10000",
+        FORCE_IN_MEMORY_RATE_LIMIT: "true",
         ALLOWED_IO_ROOTS: process.cwd(),
       },
     },

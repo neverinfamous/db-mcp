@@ -151,6 +151,7 @@ test.describe.serial("OAuth 2.1 Scope Enforcement E2E", () => {
         env: {
           ...process.env,
           MCP_RATE_LIMIT_MAX: "10000",
+          FORCE_IN_MEMORY_RATE_LIMIT: "true",
           ALLOWED_IO_ROOTS: `${process.cwd()},${tmpdir()}`,
         },
       },

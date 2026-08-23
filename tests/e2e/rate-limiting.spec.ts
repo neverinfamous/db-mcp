@@ -38,6 +38,7 @@ test.describe("Rate Limiting", () => {
         env: {
           ...process.env,
           MCP_RATE_LIMIT_MAX: "5",
+          FORCE_IN_MEMORY_RATE_LIMIT: "true",
           ALLOWED_IO_ROOTS: process.cwd(),
         },
       },
@@ -127,6 +128,7 @@ test.describe("Rate Limiting", () => {
         env: {
           ...process.env,
           MCP_RATE_LIMIT_MAX: "3",
+          FORCE_IN_MEMORY_RATE_LIMIT: "true",
           ALLOWED_IO_ROOTS: process.cwd(),
         },
       },
@@ -216,6 +218,7 @@ test.describe("Rate Limiting", () => {
         env: {
           ...process.env,
           MCP_RATE_LIMIT_MAX: "2",
+          FORCE_IN_MEMORY_RATE_LIMIT: "true",
           ALLOWED_IO_ROOTS: process.cwd(),
         },
       },

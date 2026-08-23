@@ -37,7 +37,8 @@ async function startStatelessServer(isNative: boolean = false): Promise<void> {
       stdio: "pipe",
       env: {
         ...process.env,
-        ALLOWED_IO_ROOTS: process.cwd(),
+        FORCE_IN_MEMORY_RATE_LIMIT: "true",
+          ALLOWED_IO_ROOTS: process.cwd(),
       },
     },
   );
