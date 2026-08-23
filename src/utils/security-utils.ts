@@ -260,7 +260,9 @@ export function sanitizePromptInjection(value: unknown): unknown {
     }
 
     const obj = value as Record<string, unknown>;
-    const result: Record<string, unknown> = {};
+    const result = Object.create(
+      (Object.getPrototypeOf(obj) as object | null) ?? null
+    ) as Record<string, unknown>;
     for (const key of Object.keys(obj)) {
       result[key] = sanitizePromptInjection(obj[key]);
     }

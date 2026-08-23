@@ -12,6 +12,7 @@
  * Adapted from postgres-mcp reference implementation for SQLite.
  */
 import { ValidationError } from "./errors/classes.js";
+import { quoteIdentifier } from "./identifiers.js";
 /**
  * Error thrown when an unsafe WHERE clause is detected
  */
@@ -335,7 +336,7 @@ export function buildWhereClause(
       if (!allowedOperators.has(cond.operator.toUpperCase())) {
         throw new ValidationError(`Invalid operator: ${cond.operator}`);
       }
-      const col = `"${cond.column.replace(/"/g, '""')}"`;
+      const col = quoteIdentifier(cond.column);
       if (cond.operator.toUpperCase() === "IN" && Array.isArray(cond.value)) {
         const placeholders = cond.value.map(() => "?").join(", ");
         clauses.push(`${col} IN (${placeholders})`);

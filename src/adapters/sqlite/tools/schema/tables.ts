@@ -19,7 +19,7 @@ import {
   readOnly,
   idempotent,
 } from "../../../../utils/annotations.js";
-import { sanitizeIdentifier, validateColumnType } from "../../../../utils/index.js";
+import { sanitizeIdentifier, validateColumnType, quoteIdentifier } from "../../../../utils/index.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -170,12 +170,12 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
 
       if (input.foreignKeys && input.foreignKeys.length > 0) {
         for (const fk of input.foreignKeys) {
-          const safeColumn = fk.column.replace(/"/g, '""');
-          const safeTargetTable = fk.targetTable.replace(/"/g, '""');
-          let fkStr = `FOREIGN KEY ("${safeColumn}") REFERENCES "${safeTargetTable}"`;
+          const safeColumn = quoteIdentifier(fk.column);
+          const safeTargetTable = quoteIdentifier(fk.targetTable);
+          let fkStr = `FOREIGN KEY (${safeColumn}) REFERENCES ${safeTargetTable}`;
           if (fk.targetColumn) {
-            const safeTargetColumn = fk.targetColumn.replace(/"/g, '""');
-            fkStr += `("${safeTargetColumn}")`;
+            const safeTargetColumn = quoteIdentifier(fk.targetColumn);
+            fkStr += `(${safeTargetColumn})`;
           }
           if (fk.onDelete) fkStr += ` ON DELETE ${fk.onDelete}`;
           if (fk.onUpdate) fkStr += ` ON UPDATE ${fk.onUpdate}`;

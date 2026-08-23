@@ -13,6 +13,7 @@ import type {
   ColumnInfo,
 } from "../../types/index.js";
 import { DbMcpError, ErrorCategory } from "../../utils/errors/index.js";
+import { quoteIdentifier } from "../../utils/index.js";
 
 export interface QueryExecutor {
   executeReadQuery(sql: string, params?: unknown[]): Promise<QueryResult>;
@@ -235,7 +236,7 @@ export class SchemaManager {
         for (const vTable of vBatch) {
           try {
             const vResult = await this.executor.executeReadQuery(
-              `PRAGMA table_info("${vTable.replace(/"/g, '""')}")`,
+              `PRAGMA table_info(${quoteIdentifier(vTable)})`,
             );
             const tableInfo = tableMap.get(vTable);
             if (tableInfo) {

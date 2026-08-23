@@ -12,7 +12,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { destructive } from "../../../../utils/annotations.js";
-import { sanitizeIdentifier, validateColumnType } from "../../../../utils/index.js";
+import { sanitizeIdentifier, validateColumnType, quoteIdentifier } from "../../../../utils/index.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -266,8 +266,8 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
               };
             }
 
-            const oldCol = `"${input.column.replace(/"/g, '""')}"`;
-            const newCol = `"${input.newName.replace(/"/g, '""')}"`;
+            const oldCol = quoteIdentifier(input.column);
+            const newCol = quoteIdentifier(input.newName);
             sql = `ALTER TABLE ${quotedTable} RENAME COLUMN ${oldCol} TO ${newCol}`;
             break;
           }
@@ -316,7 +316,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
               };
             }
 
-            const dropCol = `"${input.column.replace(/"/g, '""')}"`;
+            const dropCol = quoteIdentifier(input.column);
             sql = `ALTER TABLE ${quotedTable} DROP COLUMN ${dropCol}`;
             break;
           }
@@ -364,7 +364,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
               };
             }
 
-            const newTable = `"${input.newName.replace(/"/g, '""')}"`;
+            const newTable = quoteIdentifier(input.newName);
             sql = `ALTER TABLE ${quotedTable} RENAME TO ${newTable}`;
             break;
           }

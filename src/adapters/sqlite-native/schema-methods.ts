@@ -1,5 +1,6 @@
 import type { IndexInfo, SchemaInfo, TableInfo } from "../../types/index.js";
 import { DbMcpError, ErrorCategory } from "../../utils/errors/index.js";
+import { quoteIdentifier } from "../../utils/index.js";
 import type { NativeSqliteAdapter } from "./native-sqlite-adapter.js";
 
 /**
@@ -127,7 +128,7 @@ export async function listTables(
     } catch {
       for (const vTable of vBatch) {
         try {
-          const vResult = await adapter.executeReadQuery(`PRAGMA table_info("${vTable.replace(/"/g, '""')}")`);
+          const vResult = await adapter.executeReadQuery(`PRAGMA table_info(${quoteIdentifier(vTable)})`);
           const tableInfo = tableMap.get(vTable);
           if (tableInfo) {
             tableInfo.columns ??= [];

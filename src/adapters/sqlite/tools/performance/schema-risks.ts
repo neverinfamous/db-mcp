@@ -17,6 +17,7 @@ import type {
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
+import { quoteIdentifier } from "../../../../utils/index.js";
 import {
   PerformanceDetectSchemaRisksOutputSchema,
   DetectSchemaRisksSchema,
@@ -141,7 +142,7 @@ export function createDetectSchemaRisksTool(
           const batch = safeTables.slice(i, i + BATCH_SIZE);
           const queryParts = batch.map(
             (t) =>
-              `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as cnt FROM "${t.replace(/"/g, '""')}"`,
+              `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as cnt FROM ${quoteIdentifier(t)}`,
           );
           const query = queryParts.join(" UNION ALL ");
           try {
@@ -153,7 +154,7 @@ export function createDetectSchemaRisksTool(
             for (const t of batch) {
               try {
                 const res = await adapter.executeReadQuery(
-                  `SELECT COUNT(*) as cnt FROM "${t.replace(/"/g, '""')}"`,
+                  `SELECT COUNT(*) as cnt FROM ${quoteIdentifier(t)}`,
                 );
                 rowCounts.set(t, toNum(res.rows?.[0]?.["cnt"]));
               } catch {
@@ -168,7 +169,7 @@ export function createDetectSchemaRisksTool(
           const batch = virtualTables.slice(i, i + V_BATCH_SIZE);
           const queryParts = batch.map(
             (t) =>
-              `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as cnt FROM "${t.replace(/"/g, '""')}"`,
+              `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as cnt FROM ${quoteIdentifier(t)}`,
           );
           const query = queryParts.join(" UNION ALL ");
           try {
@@ -180,7 +181,7 @@ export function createDetectSchemaRisksTool(
             for (const t of batch) {
               try {
                 const res = await adapter.executeReadQuery(
-                  `SELECT COUNT(*) as cnt FROM "${t.replace(/"/g, '""')}"`,
+                  `SELECT COUNT(*) as cnt FROM ${quoteIdentifier(t)}`,
                 );
                 rowCounts.set(t, toNum(res.rows?.[0]?.["cnt"]));
               } catch {

@@ -14,6 +14,7 @@ import nodePath from "node:path";
 import {
   validateSameDirPath,
   assertSafeIoPath,
+  quoteIdentifier,
 } from "../../../../../utils/index.js";
 import { SqlDumpSchema, SqlDumpOutputSchema } from "../../../schemas/admin.js";
 import {
@@ -177,7 +178,7 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
               for (const tName of batch) {
                 try {
                   const ti = await adapter.executeReadQuery(
-                    `PRAGMA table_info("${tName.replace(/"/g, '""')}")`
+                    `PRAGMA table_info(${quoteIdentifier(tName)})`
                   );
                   const rows = ti.rows ?? [];
                   const filteredRows: Record<string, unknown>[] = [];
@@ -203,7 +204,7 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
 
         for (const tableObj of tables) {
           const table = tableObj.name;
-          const quotedTable = `"${table.replace(/"/g, '""')}"`;
+          const quotedTable = quoteIdentifier(table);
           
           const useRowid = !tableObj.isWithoutRowid;
           let pkCols: string[] = [];
@@ -233,12 +234,12 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
             } else if (pkCols.length > 0) {
               query = `SELECT * FROM ${quotedTable}`;
               if (lastPkVals?.length === pkCols.length) {
-                const cols = pkCols.map(c => `"${c.replace(/"/g, '""')}"`).join(", ");
+                const cols = pkCols.map(c => quoteIdentifier(c)).join(", ");
                 const qs = pkCols.map(() => "?").join(", ");
                 query += ` WHERE (${cols}) > (${qs})`;
                 params.push(...lastPkVals);
               }
-              const order = pkCols.map(c => `"${c.replace(/"/g, '""')}" ASC`).join(", ");
+              const order = pkCols.map(c => `${quoteIdentifier(c)} ASC`).join(", ");
               query += ` ORDER BY ${order} LIMIT ${limit}`;
             } else {
               query = `SELECT * FROM ${quotedTable} LIMIT ${limit} OFFSET ${offset}`;
@@ -273,7 +274,7 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
               if (keys.length === 0) continue;
 
               if (!insertKeys) {
-                insertKeys = keys.map((k) => `"${k.replace(/"/g, '""')}"`).join(", ");
+                insertKeys = keys.map((k) => quoteIdentifier(k)).join(", ");
               }
 
               if (valuesInBatch === 0) {

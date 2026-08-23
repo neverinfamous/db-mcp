@@ -13,6 +13,7 @@ import {
 import {
   validateSameDirPath,
   assertSafeIoPath,
+  quoteIdentifier,
 } from "../../../../../utils/index.js";
 import {
   buildProgressContext,
@@ -193,7 +194,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
 
           for (const row of virtualTablesResult.rows ?? []) {
             const tableName = row["name"] as string;
-            const quotedName = `"${tableName.replace(/"/g, '""')}"`;
+            const quotedName = quoteIdentifier(tableName);
             await adapter
               .rawQuery(`DROP TABLE IF EXISTS main.${quotedName}`, undefined)
               .catch(() => {
@@ -237,7 +238,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
           for (const row of backupVirtualTables.rows ?? []) {
             const tableName = row["name"] as string;
             const createSql = row["sql"] as string;
-            const quotedName = `"${tableName.replace(/"/g, '""')}"`;
+            const quotedName = quoteIdentifier(tableName);
 
             try {
               validateDdl(createSql, "table", tableName);
@@ -274,7 +275,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
         for (const row of tablesResult.rows ?? []) {
           const tableName = row["name"] as string;
           const createSql = row["sql"] as string;
-          const quotedName = `"${tableName.replace(/"/g, '""')}"`;
+          const quotedName = quoteIdentifier(tableName);
 
           if (!createSql) continue;
 
@@ -339,7 +340,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
           const viewName = row["name"] as string;
           const createSql = row["sql"] as string;
           if (!createSql) continue;
-          const quotedViewName = `"${viewName.replace(/"/g, '""')}"`;
+          const quotedViewName = quoteIdentifier(viewName);
           try {
             validateDdl(createSql, "view", viewName);
             viewsScript += `DROP VIEW IF EXISTS main.${quotedViewName};\n`;

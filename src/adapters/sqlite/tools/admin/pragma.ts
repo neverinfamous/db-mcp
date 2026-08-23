@@ -14,6 +14,7 @@ import {
   sanitizeIdentifier,
   validateSameDirPath,
   assertSafeIoPath,
+  quoteIdentifier,
 } from "../../../../utils/index.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
 
@@ -394,7 +395,7 @@ export function createAttachDatabaseTool(
           finalResolvedPath = pathCheck.resolvedPath;
         }
         await adapter.rawQuery(
-          `ATTACH DATABASE '${escapedPath}' AS "${input.alias.replace(/"/g, '""')}"`,
+          `ATTACH DATABASE '${escapedPath}' AS ${quoteIdentifier(input.alias)}`,
         );
 
         return {
@@ -440,7 +441,7 @@ export function createDetachDatabaseTool(
         }
 
         await adapter.rawQuery(
-          `DETACH DATABASE "${input.alias.replace(/"/g, '""')}"`,
+          `DETACH DATABASE ${quoteIdentifier(input.alias)}`,
         );
 
         return {

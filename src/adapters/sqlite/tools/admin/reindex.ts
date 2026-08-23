@@ -12,6 +12,7 @@ import type {
 } from "../../../../types/index.js";
 import { admin } from "../../../../utils/annotations.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
+import { quoteIdentifier } from "../../../../utils/index.js";
 import { ReindexSchema, ReindexOutputSchema } from "../../schemas/admin.js";
 
 export function createReindexTool(adapter: SqliteAdapter): ToolDefinition {
@@ -40,7 +41,7 @@ export function createReindexTool(adapter: SqliteAdapter): ToolDefinition {
               sql: "",
             };
           }
-          sql = `REINDEX "${input.target.replace(/"/g, '""')}"`;
+          sql = `REINDEX ${quoteIdentifier(input.target)}`;
         } else {
           sql = "REINDEX";
         }

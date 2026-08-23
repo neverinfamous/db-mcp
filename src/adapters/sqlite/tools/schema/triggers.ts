@@ -11,7 +11,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly, write, destructive } from "../../../../utils/annotations.js";
-import { sanitizeIdentifier } from "../../../../utils/index.js";
+import { sanitizeIdentifier, quoteIdentifier } from "../../../../utils/index.js";
 import { isSpatialiteSystemTable } from "./system-filters.js";
 import {
   formatHandlerError,
@@ -265,14 +265,14 @@ export function createCreateTriggerTool(
         parts.push("TRIGGER");
         if (input.ifNotExists) parts.push("IF NOT EXISTS");
 
-        const quotedName = `"${input.name.replace(/"/g, '""')}"`;
+        const quotedName = quoteIdentifier(input.name);
         parts.push(quotedName);
         parts.push(input.timing);
 
         // Event with optional column list
         if (input.columns && input.columns.length > 0) {
           const quotedCols = input.columns.map(
-            (c) => `"${c.replace(/"/g, '""')}"`,
+            (c) => quoteIdentifier(c),
           );
           parts.push(`${input.event} OF ${quotedCols.join(", ")}`);
         } else {
@@ -368,7 +368,7 @@ export function createDropTriggerTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       try {
-        const quotedName = `"${input.name.replace(/"/g, '""')}"`;
+        const quotedName = quoteIdentifier(input.name);
         await adapter.executeQuery(`DROP TRIGGER ${quotedName}`);
 
         return {

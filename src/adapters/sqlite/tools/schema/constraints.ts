@@ -15,7 +15,7 @@ import {
   formatHandlerError,
   ResourceNotFoundError,
 } from "../../../../utils/errors/index.js";
-import { sanitizeIdentifier } from "../../../../utils/index.js";
+import { sanitizeIdentifier, quoteIdentifier } from "../../../../utils/index.js";
 import {
   ListConstraintsSchema,
   ListConstraintsOutputSchema,
@@ -140,7 +140,7 @@ export function createListConstraintsTool(
 
             const indexName = indexRow["name"] as string;
             const infoResult = await adapter.executeReadQuery(
-              `PRAGMA index_info("${indexName.replace(/"/g, '""')}")`,
+              `PRAGMA index_info(${quoteIdentifier(indexName)})`,
             );
             const columns = (infoResult.rows ?? [])
               .sort((a, b) => (a["seqno"] as number) - (b["seqno"] as number))

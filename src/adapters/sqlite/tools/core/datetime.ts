@@ -12,6 +12,7 @@ import {
   formatHandlerError,
   ValidationError,
 } from "../../../../utils/errors/index.js";
+import { quoteIdentifier } from "../../../../utils/index.js";
 import { DateAddSchema, DateDiffSchema } from "../../schemas/core.js";
 import { DateMathOutputSchema } from "../../schemas/core.js";
 import { validateColumnExists, validateColumnsExist } from "../column-validation.js";
@@ -44,8 +45,8 @@ export function createDateAddTool(adapter: SqliteAdapter): ToolDefinition {
         return formatHandlerError(error);
       }
 
-      const quotedTable = `"${table.replace(/"/g, '""')}"`;
-      const quotedColumn = `"${column.replace(/"/g, '""')}"`;
+      const quotedTable = quoteIdentifier(table);
+      const quotedColumn = quoteIdentifier(column);
 
       // Map unit to SQLite modifier
       const modifier = `${amount > 0 ? "+" : ""}${amount} ${unit}`;
@@ -54,7 +55,7 @@ export function createDateAddTool(adapter: SqliteAdapter): ToolDefinition {
       const selectCols =
         selectColumns && selectColumns.length > 0
           ? selectColumns
-              .map((c: string) => `"${c.replace(/"/g, '""')}"`)
+              .map((c: string) => quoteIdentifier(c))
               .join(", ") + ", "
           : "";
       let query = `SELECT ${selectCols}datetime(${quotedColumn}, '${modifier}') as date_add_result FROM ${quotedTable}`;
@@ -160,10 +161,10 @@ export function createDateDiffTool(adapter: SqliteAdapter): ToolDefinition {
 
       const formatOperand = (val: string): string => {
         if (isLiteral(val)) return val;
-        return `"${val.replace(/"/g, '""')}"`;
+        return quoteIdentifier(val);
       };
 
-      const quotedTable = `"${table.replace(/"/g, '""')}"`;
+      const quotedTable = quoteIdentifier(table);
       const quotedCol1 = formatOperand(column1);
       const quotedCol2 = formatOperand(column2);
 
@@ -179,7 +180,7 @@ export function createDateDiffTool(adapter: SqliteAdapter): ToolDefinition {
       const selectCols =
         selectColumns && selectColumns.length > 0
           ? selectColumns
-              .map((c: string) => `"${c.replace(/"/g, '""')}"`)
+              .map((c: string) => quoteIdentifier(c))
               .join(", ") + ", "
           : "";
       let query = `SELECT ${selectCols}${diffExpr} as date_diff_result FROM ${quotedTable}`;

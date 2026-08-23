@@ -7,6 +7,7 @@
 
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
 import { isSpatialiteSystemTable } from "../../schema/tables.js";
+import { quoteIdentifier } from "../../../../../utils/index.js";
 
 // =============================================================================
 // Types
@@ -158,7 +159,7 @@ export async function buildForeignKeyGraph(
       const batch = safeTables.slice(i, i + BATCH_SIZE);
       const queryParts = batch.map(
         (t) =>
-          `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as count FROM "${t.replace(/"/g, '""')}"`
+          `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as count FROM ${quoteIdentifier(t)}`
       );
       const query = queryParts.join(" UNION ALL ");
       try {
@@ -174,7 +175,7 @@ export async function buildForeignKeyGraph(
         for (const t of batch) {
           try {
             const res = await adapter.executeReadQuery(
-              `SELECT COUNT(*) as count FROM "${t.replace(/"/g, '""')}"`
+              `SELECT COUNT(*) as count FROM ${quoteIdentifier(t)}`
             );
             nodes.push({ table: t, rowCount: Number(res.rows?.[0]?.["count"]) || 0 });
           } catch {
@@ -190,7 +191,7 @@ export async function buildForeignKeyGraph(
       const vBatch = virtualTables.slice(i, i + V_BATCH_SIZE);
       const queryParts = vBatch.map(
         (t) =>
-          `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as count FROM "${t.replace(/"/g, '""')}"`
+          `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as count FROM ${quoteIdentifier(t)}`
       );
       
       try {
@@ -206,7 +207,7 @@ export async function buildForeignKeyGraph(
         for (const t of vBatch) {
           try {
             const res = await adapter.executeReadQuery(
-              `SELECT COUNT(*) as count FROM "${t.replace(/"/g, '""')}"`
+              `SELECT COUNT(*) as count FROM ${quoteIdentifier(t)}`
             );
             nodes.push({ table: t, rowCount: Number(res.rows?.[0]?.["count"]) || 0 });
           } catch {

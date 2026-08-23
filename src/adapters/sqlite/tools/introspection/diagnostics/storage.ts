@@ -12,6 +12,7 @@ import type {
 } from "../../../../../types/index.js";
 import { readOnly } from "../../../../../utils/annotations.js";
 import { formatHandlerError } from "../../../../../utils/errors/index.js";
+import { quoteIdentifier } from "../../../../../utils/index.js";
 import { ValidationError } from "../../../../../utils/errors/classes.js";
 import {
   StorageAnalysisOutputSchema,
@@ -122,17 +123,18 @@ export function createStorageAnalysisTool(
             const BATCH_SIZE = 50;
             for (let i = 0; i < targetTables.length; i += BATCH_SIZE) {
                const batch = targetTables.slice(i, i + BATCH_SIZE);
-               const queryParts = batch.map(t => `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as cnt FROM "${t.replace(/"/g, '""')}"`);
+               const queryParts = batch.map(t => `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as cnt FROM ${quoteIdentifier(t)}`);
                const query = queryParts.join(" UNION ALL ");
                try {
-                 const countResult = await adapter.executeReadQuery(query);
-                 for (const row of countResult.rows ?? []) {
-                   rowCounts.set(row["tableName"] as string, Number(row["cnt"] ?? 0));
+                 const batchResult = await adapter.executeReadQuery(query);
+                 for (const r of batchResult.rows ?? []) {
+                   rowCounts.set(r["tableName"] as string, Number(r["cnt"] ?? 0));
                  }
                } catch {
+                 // fallback for old sqlite versions without union limit
                  for (const t of batch) {
                    try {
-                     const res = await adapter.executeReadQuery(`SELECT COUNT(*) as cnt FROM "${t.replace(/"/g, '""')}"`);
+                     const res = await adapter.executeReadQuery(`SELECT COUNT(*) as cnt FROM ${quoteIdentifier(t)}`);
                      rowCounts.set(t, Number(res.rows?.[0]?.["cnt"] ?? 0));
                    } catch {
                      rowCounts.set(t, 0);
@@ -194,7 +196,7 @@ export function createStorageAnalysisTool(
             // Process safe tables in batches
             for (let i = 0; i < safeTables.length; i += FALLBACK_BATCH) {
                const batch = safeTables.slice(i, i + FALLBACK_BATCH);
-               const queryParts = batch.map(t => `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as cnt FROM "${t.replace(/"/g, '""')}"`);
+               const queryParts = batch.map(t => `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as cnt FROM ${quoteIdentifier(t)}`);
                const query = queryParts.join(" UNION ALL ");
                try {
                  const countResult = await adapter.executeReadQuery(query);
@@ -204,7 +206,7 @@ export function createStorageAnalysisTool(
                } catch {
                  for (const t of batch) {
                    try {
-                     const res = await adapter.executeReadQuery(`SELECT COUNT(*) as cnt FROM "${t.replace(/"/g, '""')}"`);
+                     const res = await adapter.executeReadQuery(`SELECT COUNT(*) as cnt FROM ${quoteIdentifier(t)}`);
                      fallbackCounts.set(t, Number(res.rows?.[0]?.["cnt"] ?? 0));
                    } catch {
                      fallbackCounts.set(t, 0);
@@ -217,7 +219,7 @@ export function createStorageAnalysisTool(
             const V_BATCH_SIZE = 10;
             for (let i = 0; i < virtualTables.length; i += V_BATCH_SIZE) {
                const batch = virtualTables.slice(i, i + V_BATCH_SIZE);
-               const queryParts = batch.map(t => `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as cnt FROM "${t.replace(/"/g, '""')}"`);
+               const queryParts = batch.map(t => `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as cnt FROM ${quoteIdentifier(t)}`);
                const query = queryParts.join(" UNION ALL ");
                try {
                  const countResult = await adapter.executeReadQuery(query);
@@ -227,7 +229,7 @@ export function createStorageAnalysisTool(
                } catch {
                  for (const t of batch) {
                    try {
-                     const res = await adapter.executeReadQuery(`SELECT COUNT(*) as cnt FROM "${t.replace(/"/g, '""')}"`);
+                     const res = await adapter.executeReadQuery(`SELECT COUNT(*) as cnt FROM ${quoteIdentifier(t)}`);
                      fallbackCounts.set(t, Number(res.rows?.[0]?.["cnt"] ?? 0));
                    } catch {
                      fallbackCounts.set(t, 0);

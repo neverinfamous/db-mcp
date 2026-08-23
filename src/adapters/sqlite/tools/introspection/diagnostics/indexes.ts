@@ -12,6 +12,7 @@ import type {
 } from "../../../../../types/index.js";
 import { readOnly } from "../../../../../utils/annotations.js";
 import { formatHandlerError } from "../../../../../utils/errors/index.js";
+import { quoteIdentifier } from "../../../../../utils/index.js";
 import {
   IndexAuditOutputSchema,
   IndexAuditSchema,
@@ -147,7 +148,7 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
 
                 try {
                   const colResult = await adapter.executeReadQuery(
-                    `PRAGMA index_info("${indexName.replace(/"/g, '""')}")`,
+                    `PRAGMA index_info(${quoteIdentifier(indexName)})`,
                   );
                   const columns = (colResult.rows ?? []).map(
                     (c) => c["name"] as string,
@@ -286,7 +287,7 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
           for (let i = 0; i < unindexedTables.length; i += BATCH_SIZE) {
             const batch = unindexedTables.slice(i, i + BATCH_SIZE);
             const queryParts = batch.map(
-              (t) => `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as cnt FROM "${t.replace(/"/g, '""')}"`
+              (t) => `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as cnt FROM ${quoteIdentifier(t)}`
             );
             const query = queryParts.join(" UNION ALL ");
             try {
@@ -307,7 +308,7 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
               // fallback
               for (const tableName of batch) {
                 try {
-                  const res = await adapter.executeReadQuery(`SELECT COUNT(*) as cnt FROM "${tableName.replace(/"/g, '""')}"`);
+                  const res = await adapter.executeReadQuery(`SELECT COUNT(*) as cnt FROM ${quoteIdentifier(tableName)}`);
                   const rowCount = Number(res.rows?.[0]?.["cnt"] ?? 0);
                   if (rowCount >= 1000) {
                      findings.push({

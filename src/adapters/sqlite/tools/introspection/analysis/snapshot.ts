@@ -26,6 +26,7 @@ import {
   isSpatialiteSystemView,
   isSpatialiteSystemIndex,
 } from "../../schema/tables.js";
+import { quoteIdentifier } from "../../../../../utils/index.js";
 
 // =============================================================================
 // Types
@@ -185,7 +186,7 @@ export async function captureSchemaSnapshot(
           for (const tableName of batch) {
             try {
               const colResult = await adapter.executeReadQuery(
-                `PRAGMA table_info("${tableName.replace(/"/g, '""')}")`,
+                `PRAGMA table_info(${quoteIdentifier(tableName)})`,
               );
               columnsByTable.set(tableName, colResult.rows ?? []);
             } catch {

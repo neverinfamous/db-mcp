@@ -16,6 +16,7 @@ import {
   sanitizeIdentifier,
   validateSameDirPath,
   assertSafeIoPath,
+  quoteIdentifier,
 } from "../../../../utils/index.js";
 import {
   formatHandlerError,
@@ -273,7 +274,7 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
               const idxName = row["name"] as string;
               try {
                 const infoRes = await adapter.executeReadQuery(
-                  `PRAGMA index_info("${idxName.replace(/"/g, '""')}")`
+                  `PRAGMA index_info(${quoteIdentifier(idxName)})`
                 );
                 const cols = (infoRes.rows ?? []).map((col) => ({
                   name: col["name"] as string,
