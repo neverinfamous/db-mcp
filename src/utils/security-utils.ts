@@ -224,3 +224,28 @@ export function parseAllowedIoRoots(
 
   return paths;
 }
+
+
+/**
+ * Recursively sanitizes data to prevent indirect prompt injection.
+ * Replaces common XML/HTML tags like <system>, <script>, <instructions> with HTML entities.
+ */
+export function sanitizePromptInjection(value: unknown): unknown {
+  if (typeof value === "string") {
+    let sanitized = value.replace(/<\s*(system|script|instructions)[^>]*>/gi, "&lt;$1&gt;");
+    sanitized = sanitized.replace(/<\/\s*(system|script|instructions)\s*>/gi, "&lt;/$1&gt;");
+    return sanitized;
+  }
+  if (Array.isArray(value)) {
+    return value.map(sanitizePromptInjection);
+  }
+  if (value !== null && typeof value === "object") {
+    const obj = value as Record<string, unknown>;
+    const result: Record<string, unknown> = {};
+    for (const key of Object.keys(obj)) {
+      result[key] = sanitizePromptInjection(obj[key]);
+    }
+    return result;
+  }
+  return value;
+}

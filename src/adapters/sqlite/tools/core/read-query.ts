@@ -6,6 +6,7 @@ import { formatHandlerError, ValidationError } from "../../../../utils/errors/in
 import { resolveAliases } from "../../types.js";
 import { buildProgressContext } from "../../../../utils/progress-utils.js";
 import { streamResultRows } from "../../../../utils/stream-utils.js";
+import { sanitizePromptInjection } from "../../../../utils/index.js";
 
 /**
  * Execute a read-only SQL query
@@ -279,9 +280,11 @@ export function createReadQueryTool(adapter: SqliteAdapter): ToolDefinition {
           upperForLimit.startsWith("WITH");
 
         const limit = 50;
-        // Strip string literals and identifiers to avoid false positives on 'LIMIT' or "LIMIT"
-        const queryWithoutLiterals = finalQuery.replace(/['"][^'"]*['"]/g, "");
-        const hasLimit = /\bLIMIT\b/i.test(queryWithoutLiterals);
+        // Strip string literals, identifiers, and comments to avoid false positives on 'LIMIT' or "LIMIT"
+        let strippedQuery = finalQuery.replace(/\/\*[\s\S]*?\*\//g, "");
+        strippedQuery = strippedQuery.replace(/--.*$/gm, "");
+        strippedQuery = strippedQuery.replace(/['"`\[][^'"`\]]*['"`\]]/g, "");
+        const hasLimit = /\bLIMIT\b/i.test(strippedQuery);
         if (isLimitable && !hasLimit) {
           finalQuery = `${finalQuery} LIMIT ${limit}`;
           if (offset > 0) {
@@ -295,6 +298,9 @@ export function createReadQueryTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const result = await adapter.executeReadQuery(finalQuery, input.params);
+        if (result.rows) {
+          result.rows = sanitizePromptInjection(result.rows) as Record<string, unknown>[];
+        }
 
         let nextCursor: string | undefined;
         // If we didn't have a LIMIT originally, and we got 50 rows, there might be more

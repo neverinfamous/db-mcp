@@ -4,6 +4,7 @@ import type { ToolDefinition, RequestContext } from "../../../../types/index.js"
 import { write } from "../../../../utils/annotations.js";
 import { formatHandlerError, ValidationError, ConflictError } from "../../../../utils/errors/index.js";
 import { resolveAliases } from "../../types.js";
+import { sanitizePromptInjection } from "../../../../utils/index.js";
 /**
  * Execute a write SQL query (INSERT, UPDATE, DELETE)
  */
@@ -157,6 +158,9 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
           input.query,
           input.params,
         );
+        if (result.rows) {
+          result.rows = sanitizePromptInjection(result.rows) as Record<string, unknown>[];
+        }
 
         if (result.rowsAffected === 0 && input.expectedVersion !== undefined) {
           return {
