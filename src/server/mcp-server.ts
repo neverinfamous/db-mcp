@@ -249,29 +249,6 @@ export class DbMcpServer {
       }
     }
 
-    // Monkey-patch resources/read
-    if (handlers.has("resources/read")) {
-      const original: unknown = handlers.get("resources/read");
-      if (isMcpHandler(original)) {
-        handlers.set("resources/read", async (request: unknown, extra: unknown) => {
-          const authCtx = getAuthContext();
-          if (authCtx && request !== null && typeof request === "object" && "params" in request && request.params !== null && typeof request.params === "object" && "uri" in request.params && typeof request.params.uri === "string") {
-            const uri = request.params.uri;
-            const hasAdmin = authCtx.scopes.includes("admin") || authCtx.scopes.includes("full");
-            const hasRead = authCtx.scopes.includes("read") || authCtx.scopes.includes("write") || hasAdmin;
-            const isAdminRes = uri === "sqlite://audit";
-            if (isAdminRes && !hasAdmin) {
-              throw new DbMcpError("Insufficient scope for resource. Requires 'admin' scope.", "INSUFFICIENT_SCOPE", ErrorCategory.AUTHORIZATION);
-            }
-            if (!isAdminRes && !hasRead) {
-              throw new DbMcpError("Insufficient scope for resource. Requires 'read' scope.", "INSUFFICIENT_SCOPE", ErrorCategory.AUTHORIZATION);
-            }
-          }
-          return await original(request, extra);
-        });
-      }
-    }
-
     // Monkey-patch prompts/list
     if (handlers.has("prompts/list")) {
       const original: unknown = handlers.get("prompts/list");
@@ -286,23 +263,6 @@ export class DbMcpServer {
             }
           }
           return result;
-        });
-      }
-    }
-
-    // Monkey-patch prompts/get
-    if (handlers.has("prompts/get")) {
-      const original: unknown = handlers.get("prompts/get");
-      if (isMcpHandler(original)) {
-        handlers.set("prompts/get", async (request: unknown, extra: unknown) => {
-          const authCtx = getAuthContext();
-          if (authCtx) {
-            const hasRead = authCtx.scopes.includes("read") || authCtx.scopes.includes("write") || authCtx.scopes.includes("admin") || authCtx.scopes.includes("full");
-            if (!hasRead) {
-              throw new DbMcpError("Insufficient scope for prompt. Requires 'read' scope.", "INSUFFICIENT_SCOPE", ErrorCategory.AUTHORIZATION);
-            }
-          }
-          return await original(request, extra);
         });
       }
     }

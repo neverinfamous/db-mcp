@@ -2,6 +2,8 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { ResourceDefinition, RequestContext } from "../../types/index.js";
 import { metrics } from "../../observability/metrics.js";
+import { getAuthContext } from "../../auth/auth-context.js";
+import { InsufficientScopeError } from "../../auth/errors.js";
 
 // Interface for adapter methods needed by resource registration
 export interface ResourceRegistrationAdapter {
@@ -19,6 +21,23 @@ export function registerResourceImpl(
 ): void {
   const isTemplate = /\{[^}]+\}/.test(resource.uri);
 
+  const enforceScope = (uri: string): void => {
+    const authCtx = getAuthContext();
+    if (authCtx) {
+      const scopes = authCtx.scopes;
+      const hasAdmin = scopes.includes("admin") || scopes.includes("full");
+      const hasRead = scopes.includes("read") || scopes.includes("write") || hasAdmin;
+      
+      const isAdminRes = uri === "sqlite://audit";
+      if (isAdminRes && !hasAdmin) {
+        throw new InsufficientScopeError("admin", scopes);
+      }
+      if (!isAdminRes && !hasRead) {
+        throw new InsufficientScopeError("read", scopes);
+      }
+    }
+  };
+
   if (isTemplate) {
     const template = new ResourceTemplate(resource.uri, { list: undefined });
 
@@ -34,6 +53,7 @@ export function registerResourceImpl(
         resourceUri: URL,
         _variables: Record<string, string | string[]>,
       ) => {
+        enforceScope(resourceUri.toString());
         metrics.recordResourceRead(resourceUri.toString());
         const context = adapter.createContext();
         const content = await resource.handler(resourceUri.toString(), context);
@@ -61,6 +81,7 @@ export function registerResourceImpl(
         ...(resource.icons ? { icons: resource.icons } : {}),
       },
       async (resourceUri: URL) => {
+        enforceScope(resourceUri.toString());
         metrics.recordResourceRead(resourceUri.toString());
         const context = adapter.createContext();
         const content = await resource.handler(resourceUri.toString(), context);

@@ -1,6 +1,8 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { PromptDefinition, RequestContext } from "../../types/index.js";
+import { getAuthContext } from "../../auth/auth-context.js";
+import { InsufficientScopeError } from "../../auth/errors.js";
 
 // Interface for adapter methods needed by prompt registration
 export interface PromptRegistrationAdapter {
@@ -54,6 +56,15 @@ export function registerPromptImpl(
       content: { type: "text"; text: string };
     }[];
   }> => {
+    const authCtx = getAuthContext();
+    if (authCtx) {
+      const scopes = authCtx.scopes;
+      const hasRead = scopes.includes("read") || scopes.includes("write") || scopes.includes("admin") || scopes.includes("full");
+      if (!hasRead) {
+        throw new InsufficientScopeError("read", scopes);
+      }
+    }
+
     const context = adapter.createContext();
     const safeArgs: Record<string, string> = args ?? {};
     const result = await prompt.handler(safeArgs, context);
