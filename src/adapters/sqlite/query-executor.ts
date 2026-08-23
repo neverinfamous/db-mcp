@@ -189,15 +189,17 @@ export function executeWrite(
         if (stmt.step()) {
           const colNames = stmt.getColumnNames();
           do {
-            const row = stmt.get();
-            const rowObj: Record<string, unknown> = {};
-            for (let j = 0; j < colNames.length; j++) {
-              const col = colNames[j];
-              if (col !== undefined) {
-                rowObj[col] = row[j];
+            if (rows.length < 50) {
+              const row = stmt.get();
+              const rowObj: Record<string, unknown> = {};
+              for (let j = 0; j < colNames.length; j++) {
+                const col = colNames[j];
+                if (col !== undefined) {
+                  rowObj[col] = row[j];
+                }
               }
+              rows.push(rowObj);
             }
-            rows.push(rowObj);
           } while (stmt.step());
         }
       } else {

@@ -115,7 +115,7 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
         // Strict Enforcement: Check if any modified table is versioned
         const tables: string[] = [];
         const tableRegex =
-          /\b(?:UPDATE|INSERT\s+INTO|DELETE\s+FROM|REPLACE\s+INTO)\s+(?:["'`]?([a-zA-Z0-9_]+)["'`]?)\b/gi;
+          /\b(?:UPDATE|INSERT\s+INTO|DELETE\s+FROM|REPLACE\s+INTO)\s+(?:["'`\[]?\w+["'`\]]?\.)?["'`\[]?([a-zA-Z0-9_]+)["'`\]]?\b/gi;
         let match;
         while ((match = tableRegex.exec(input.query)) !== null) {
           if (match[1]) tables.push(match[1]);

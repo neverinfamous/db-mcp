@@ -60,12 +60,20 @@ export function nativeExecuteWrite(
 
     if (stmt.reader) {
       // If the query returns data (e.g., INSERT ... RETURNING)
-      const rows = normalizedParams
-        ? stmt.all(...normalizedParams)
-        : stmt.all();
+      const iterator = normalizedParams
+        ? stmt.iterate(...normalizedParams)
+        : stmt.iterate();
+      const rows: Record<string, unknown>[] = [];
+      let rowsAffected = 0;
+      for (const row of iterator) {
+        if (rowsAffected < 50) {
+          rows.push(row as Record<string, unknown>);
+        }
+        rowsAffected++;
+      }
       return Promise.resolve({
-        rows: Array.isArray(rows) ? (rows as Record<string, unknown>[]) : [],
-        rowsAffected: Array.isArray(rows) ? rows.length : 0, // .all() does not return changes, but we know it's rows.length for RETURNING
+        rows,
+        rowsAffected,
         executionTimeMs: Date.now() - start,
       });
     }
