@@ -52,9 +52,9 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
         await validateNumericColumn(adapter, input.table, input.xColumn);
         await validateNumericColumn(adapter, input.table, input.yColumn);
 
-        sanitizeIdentifier(input.table);
-        sanitizeIdentifier(input.xColumn);
-        sanitizeIdentifier(input.yColumn);
+        const safeTable = sanitizeIdentifier(input.table);
+        const safeXColumn = sanitizeIdentifier(input.xColumn);
+        const safeYColumn = sanitizeIdentifier(input.yColumn);
 
         if (input.conditions || input.whereClause) {
           // validateWhereClause() removed
@@ -66,9 +66,9 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
         const degree = input.degree ?? 1;
 
         const sql = `
-          SELECT "${input.xColumn}" as x, "${input.yColumn}" as y
-          FROM "${input.table}"
-          WHERE "${input.xColumn}" IS NOT NULL AND "${input.yColumn}" IS NOT NULL${andClause}
+          SELECT ${safeXColumn} as x, ${safeYColumn} as y
+          FROM ${safeTable}
+          WHERE ${safeXColumn} IS NOT NULL AND ${safeYColumn} IS NOT NULL${andClause}
         `;
 
         const result = await adapter.executeReadQuery(sql);

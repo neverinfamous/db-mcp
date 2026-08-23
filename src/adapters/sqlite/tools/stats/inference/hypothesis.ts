@@ -59,8 +59,8 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
         }
         await validateColumnsExist(adapter, input.table, colsToValidate);
 
-        sanitizeIdentifier(input.table);
-        sanitizeIdentifier(input.column);
+        const safeTable = sanitizeIdentifier(input.table);
+        const safeColumn = sanitizeIdentifier(input.column);
 
         // Only validate numeric column for t-tests — chi-square operates on categorical data
         if (input.testType !== "chi_square") {
@@ -79,11 +79,11 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
           const expectedMean = input.expectedMean ?? 0;
 
           const statsResult = await adapter.executeReadQuery(
-            `SELECT COUNT(*) as n, AVG("${input.column}") as mean,
-                    SUM(("${input.column}" - (SELECT AVG("${input.column}") FROM "${input.table}" WHERE "${input.column}" IS NOT NULL${conditions})) *
-                        ("${input.column}" - (SELECT AVG("${input.column}") FROM "${input.table}" WHERE "${input.column}" IS NOT NULL${conditions}))) /
+            `SELECT COUNT(*) as n, AVG(${safeColumn}) as mean,
+                    SUM((${safeColumn} - (SELECT AVG(${safeColumn}) FROM ${safeTable} WHERE ${safeColumn} IS NOT NULL${conditions})) *
+                        (${safeColumn} - (SELECT AVG(${safeColumn}) FROM ${safeTable} WHERE ${safeColumn} IS NOT NULL${conditions}))) /
                     (COUNT(*) - 1) as variance
-             FROM "${input.table}" WHERE "${input.column}" IS NOT NULL${conditions}`,
+             FROM ${safeTable} WHERE ${safeColumn} IS NOT NULL${conditions}`,
           );
 
           const n = Number(statsResult.rows?.[0]?.["n"] ?? 0);
@@ -136,19 +136,19 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
             );
           }
 
-          sanitizeIdentifier(input.column2);
+          const safeColumn2 = sanitizeIdentifier(input.column2);
 
           const statsResult = await adapter.executeReadQuery(
             `SELECT
-               COUNT("${input.column}") as n1, AVG("${input.column}") as mean1,
-               SUM(("${input.column}" - (SELECT AVG("${input.column}") FROM "${input.table}" WHERE "${input.column}" IS NOT NULL${conditions})) *
-                   ("${input.column}" - (SELECT AVG("${input.column}") FROM "${input.table}" WHERE "${input.column}" IS NOT NULL${conditions}))) /
-               (COUNT("${input.column}") - 1) as var1,
-               COUNT("${input.column2}") as n2, AVG("${input.column2}") as mean2,
-               SUM(("${input.column2}" - (SELECT AVG("${input.column2}") FROM "${input.table}" WHERE "${input.column2}" IS NOT NULL${conditions})) *
-                   ("${input.column2}" - (SELECT AVG("${input.column2}") FROM "${input.table}" WHERE "${input.column2}" IS NOT NULL${conditions}))) /
-               (COUNT("${input.column2}") - 1) as var2
-             FROM "${input.table}" WHERE 1=1${conditions}`,
+               COUNT(${safeColumn}) as n1, AVG(${safeColumn}) as mean1,
+               SUM((${safeColumn} - (SELECT AVG(${safeColumn}) FROM ${safeTable} WHERE ${safeColumn} IS NOT NULL${conditions})) *
+                   (${safeColumn} - (SELECT AVG(${safeColumn}) FROM ${safeTable} WHERE ${safeColumn} IS NOT NULL${conditions}))) /
+               (COUNT(${safeColumn}) - 1) as var1,
+               COUNT(${safeColumn2}) as n2, AVG(${safeColumn2}) as mean2,
+               SUM((${safeColumn2} - (SELECT AVG(${safeColumn2}) FROM ${safeTable} WHERE ${safeColumn2} IS NOT NULL${conditions})) *
+                   (${safeColumn2} - (SELECT AVG(${safeColumn2}) FROM ${safeTable} WHERE ${safeColumn2} IS NOT NULL${conditions}))) /
+               (COUNT(${safeColumn2}) - 1) as var2
+             FROM ${safeTable} WHERE 1=1${conditions}`,
           );
 
           const n1 = Number(statsResult.rows?.[0]?.["n1"] ?? 0);
@@ -208,13 +208,13 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
             );
           }
 
-          sanitizeIdentifier(input.groupColumn);
+          const safeGroupColumn = sanitizeIdentifier(input.groupColumn);
 
           const freqResult = await adapter.executeReadQuery(
-            `SELECT "${input.column}" as col1, "${input.groupColumn}" as col2, COUNT(*) as observed
-             FROM "${input.table}"
-             WHERE "${input.column}" IS NOT NULL AND "${input.groupColumn}" IS NOT NULL${conditions}
-             GROUP BY "${input.column}", "${input.groupColumn}"`,
+            `SELECT ${safeColumn} as col1, ${safeGroupColumn} as col2, COUNT(*) as observed
+             FROM ${safeTable}
+             WHERE ${safeColumn} IS NOT NULL AND ${safeGroupColumn} IS NOT NULL${conditions}
+             GROUP BY ${safeColumn}, ${safeGroupColumn}`,
           );
 
           const rowTotals = new Map<string, number>();

@@ -36,11 +36,11 @@ export function createFtsRebuildTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Validate FTS table name and existence
-        sanitizeIdentifier(input.table);
+        const safeTable = sanitizeIdentifier(input.table);
         await validateTableExists(adapter, input.table);
 
         // Rebuild = drop shadow tables and recreate
-        const sql = `INSERT INTO "${input.table}"("${input.table}") VALUES('rebuild')`;
+        const sql = `INSERT INTO ${safeTable}(${safeTable}) VALUES('rebuild')`;
         await adapter.executeQuery(sql);
 
         return {

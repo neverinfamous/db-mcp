@@ -45,8 +45,8 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
         await validateColumnExists(adapter, input.table, input.column);
         await validateNumericColumn(adapter, input.table, input.column);
 
-        sanitizeIdentifier(input.table);
-        sanitizeIdentifier(input.column);
+        const safeTable = sanitizeIdentifier(input.table);
+        const safeColumn = sanitizeIdentifier(input.column);
 
         if (input.conditions || input.whereClause) {
           // validateWhereClause() removed
@@ -60,12 +60,12 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
           const threshold = input.threshold ?? 3;
 
           const statsResult = await adapter.executeReadQuery(
-            `SELECT AVG("${input.column}") as mean,
-                    (SUM(("${input.column}" - (SELECT AVG("${input.column}") FROM "${input.table}" WHERE "${input.column}" IS NOT NULL${conditions})) *
-                         ("${input.column}" - (SELECT AVG("${input.column}") FROM "${input.table}" WHERE "${input.column}" IS NOT NULL${conditions}))) /
+            `SELECT AVG(${safeColumn}) as mean,
+                    (SUM((${safeColumn} - (SELECT AVG(${safeColumn}) FROM ${safeTable} WHERE ${safeColumn} IS NOT NULL${conditions})) *
+                         (${safeColumn} - (SELECT AVG(${safeColumn}) FROM ${safeTable} WHERE ${safeColumn} IS NOT NULL${conditions}))) /
                      (COUNT(*) - 1)) as variance,
                     COUNT(*) as total
-             FROM "${input.table}" WHERE "${input.column}" IS NOT NULL${conditions}`,
+             FROM ${safeTable} WHERE ${safeColumn} IS NOT NULL${conditions}`,
           );
 
           const mean = Number(statsResult.rows?.[0]?.["mean"] ?? 0);
@@ -77,9 +77,9 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
           const upperBound = mean + threshold * stdDev;
 
           const outlierResult = await adapter.executeReadQuery(
-            `SELECT rowid, "${input.column}" as value FROM "${input.table}"
-             WHERE "${input.column}" IS NOT NULL${conditions}
-               AND ("${input.column}" < ${lowerBound} OR "${input.column}" > ${upperBound})
+            `SELECT rowid, ${safeColumn} as value FROM ${safeTable}
+             WHERE ${safeColumn} IS NOT NULL${conditions}
+               AND (${safeColumn} < ${lowerBound} OR ${safeColumn} > ${upperBound})
              LIMIT ${input.limit}`,
           );
 
@@ -109,9 +109,9 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
           const multiplier = input.threshold ?? 1.5;
 
           const allResult = await adapter.executeReadQuery(
-            `SELECT "${input.column}" as value FROM "${input.table}"
-             WHERE "${input.column}" IS NOT NULL${conditions}
-             ORDER BY "${input.column}"`,
+            `SELECT ${safeColumn} as value FROM ${safeTable}
+             WHERE ${safeColumn} IS NOT NULL${conditions}
+             ORDER BY ${safeColumn}`,
           );
 
           const values = (allResult.rows ?? []).map((r) => Number(r["value"]));
@@ -138,9 +138,9 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
           const upperBound = q3 + multiplier * iqr;
 
           const outlierResult = await adapter.executeReadQuery(
-            `SELECT rowid, "${input.column}" as value FROM "${input.table}"
-             WHERE "${input.column}" IS NOT NULL${conditions}
-               AND ("${input.column}" < ${lowerBound} OR "${input.column}" > ${upperBound})
+            `SELECT rowid, ${safeColumn} as value FROM ${safeTable}
+             WHERE ${safeColumn} IS NOT NULL${conditions}
+               AND (${safeColumn} < ${lowerBound} OR ${safeColumn} > ${upperBound})
              LIMIT ${input.limit}`,
           );
 

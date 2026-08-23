@@ -56,8 +56,8 @@ export function createJsonSelectTool(adapter: SqliteAdapter): ToolDefinition {
 
       try {
         // Validate names
-        sanitizeIdentifier(input.table);
-        sanitizeIdentifier(input.column);
+        const safeTable = sanitizeIdentifier(input.table);
+        const safeColumn = sanitizeIdentifier(input.column);
 
         let selectClause: string;
         if (input.paths && input.paths.length > 0) {
@@ -65,16 +65,16 @@ export function createJsonSelectTool(adapter: SqliteAdapter): ToolDefinition {
           const columnNames = getUniqueColumnNames(input.paths);
           const extracts = input.paths.map((path, i) => {
             validateJsonPath(path);
-            return `json_extract("${input.column}", '${path}') as "${columnNames[i]}"`;
+            return `json_extract(${safeColumn}, '${path}') as "${columnNames[i]}"`;
           });
           selectClause = extracts.join(", ");
         } else {
           // Wrap with json() to ensure JSONB binary data is returned as readable text
           // This handles both text JSON (no-op) and JSONB (converts to text)
-          selectClause = `json("${input.column}") as "${input.column}"`;
+          selectClause = `json(${safeColumn}) as ${safeColumn}`;
         }
 
-        let sql = `SELECT ${selectClause} FROM "${input.table}"`;
+        let sql = `SELECT ${selectClause} FROM ${safeTable}`;
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(
             input.conditions,
@@ -135,8 +135,8 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
 
       try {
         // Validate names
-        sanitizeIdentifier(input.table);
-        sanitizeIdentifier(input.column);
+        const safeTable = sanitizeIdentifier(input.table);
+        const safeColumn = sanitizeIdentifier(input.column);
 
         // Build select clause with meaningful column names
         let selectClause: string;
@@ -144,12 +144,12 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
           const columnNames = getUniqueColumnNames(input.selectPaths);
           const extracts = input.selectPaths.map((path, i) => {
             validateJsonPath(path);
-            return `json_extract("${input.column}", '${path}') as "${columnNames[i]}"`;
+            return `json_extract(${safeColumn}, '${path}') as "${columnNames[i]}"`;
           });
           selectClause = extracts.join(", ");
         } else {
           // Wrap with json() to ensure JSONB binary data is returned as text
-          selectClause = `json("${input.column}") as "${input.column}"`;
+          selectClause = `json(${safeColumn}) as ${safeColumn}`;
         }
 
         // Build where clause from filters
@@ -167,12 +167,12 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
                 ? `'${value.replace(/'/g, "''")}'`
                 : JSON.stringify(value);
             conditions.push(
-              `json_extract("${input.column}", '${path}') = ${valueStr}`,
+              `json_extract(${safeColumn}, '${path}') = ${valueStr}`,
             );
           }
         }
 
-        let sql = `SELECT ${selectClause} FROM "${input.table}"`;
+        let sql = `SELECT ${selectClause} FROM ${safeTable}`;
         if (conditions.length > 0) {
           sql += ` WHERE ${conditions.join(" AND ")}`;
         }
@@ -273,11 +273,11 @@ export function createAnalyzeJsonSchemaTool(
 
       try {
         // Validate names
-        sanitizeIdentifier(input.table);
-        sanitizeIdentifier(input.column);
+        const safeTable = sanitizeIdentifier(input.table);
+        const safeColumn = sanitizeIdentifier(input.column);
 
         // Sample rows - wrap column with json() to handle both text JSON and JSONB binary data
-        const sql = `SELECT json("${input.column}") as json_data FROM "${input.table}" LIMIT ${input.sampleSize}`;
+        const sql = `SELECT json(${safeColumn}) as json_data FROM ${safeTable} LIMIT ${input.sampleSize}`;
         const result = await adapter.executeReadQuery(sql, queryParams);
 
         // Infer schema
