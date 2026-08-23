@@ -54,6 +54,16 @@ export function validateSameDirPath(
     };
   }
 
+  const normalized = targetPath.replace(/\\/g, "/");
+  const segments = normalized.split("/");
+  if (segments.some((s) => s === "..")) {
+    return {
+      valid: false,
+      error: "Security: Path traversal (..) detected.",
+      dbDir: dbPath === ":memory:" ? "" : dirname(resolve(dbPath)),
+    };
+  }
+
   const base = basename(targetPath);
 
   // Reject hidden files and sensitive extensions
