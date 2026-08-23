@@ -117,10 +117,11 @@ export const DEFAULT_SECURITY_CONFIG: SecurityConfig = {
     /\bprocess\./, // No process access
     /\bglobal\./, // No global access
     /\bglobalThis\./, // No globalThis access
-    /\beval\s*\(/, // No eval()
-    /\bFunction\s*\(/, // No Function constructor
+    /\beval\b/, // No eval() or indirect eval
+    /\bFunction\b/, // No Function constructor
     /\b__proto__\b/, // No prototype pollution
     /\bconstructor\.constructor/, // No constructor chaining
+    /(?:\b\w+|\)|\])\.constructor\s*(?:\(|\`)/, // Block constructor execution bypass
     /\[['"]constructor['"]\]/i, // No bracket-notation constructor access
     /\[\s*[^\]]*\+[^\]]*\]/, // Block string concatenation inside brackets (e.g. obj[a + b])
     /\[\s*`[^`]*\$\{[^`]*`\s*\]/, // Block template literal interpolation inside brackets
