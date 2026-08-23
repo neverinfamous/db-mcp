@@ -6,7 +6,6 @@ import { formatHandlerError, ValidationError } from "../../../../utils/errors/in
 import { resolveAliases } from "../../types.js";
 import { buildProgressContext } from "../../../../utils/progress-utils.js";
 import { streamResultRows } from "../../../../utils/stream-utils.js";
-import { sanitizePromptInjection } from "../../../../utils/index.js";
 
 /**
  * Execute a read-only SQL query
@@ -298,9 +297,6 @@ export function createReadQueryTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const result = await adapter.executeReadQuery(finalQuery, input.params);
-        if (result.rows) {
-          result.rows = sanitizePromptInjection(result.rows) as Record<string, unknown>[];
-        }
 
         let nextCursor: string | undefined;
         // If we didn't have a LIMIT originally, and we got 50 rows, there might be more

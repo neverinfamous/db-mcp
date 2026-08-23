@@ -9,7 +9,7 @@ import {
 } from "../../auth/scopes/enforcement.js";
 import { getAuthContext } from "../../auth/auth-context.js";
 import { InsufficientScopeError } from "../../auth/errors.js";
-import { estimateTokens } from "../../utils/index.js";
+import { estimateTokens, sanitizePromptInjection } from "../../utils/index.js";
 
 // Interface for the adapter methods needed by tool registration
 export interface ToolRegistrationAdapter {
@@ -107,7 +107,8 @@ export function registerToolImpl(
             throw new InsufficientScopeError(requiredScopes, userScopes);
           }
 
-          const result = await tool.handler(args, context);
+          let result = await tool.handler(args, context);
+          result = sanitizePromptInjection(result);
 
           // Inject _meta.tokenEstimate into object responses
           if (hasOutputSchema) {
