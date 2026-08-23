@@ -32,7 +32,6 @@ function validateDdl(
   allowTriggers = false,
 ): void {
   const cleanSql = sql.replace(/\/\*[\s\S]*?\*\//g, "").replace(/--.*$/gm, "");
-  const upperSql = cleanSql.toUpperCase();
   // Reject potentially destructive or unauthorized statements
   if (
     /\bLOAD_EXTENSION\s*\(/i.test(cleanSql) ||
@@ -56,7 +55,7 @@ function validateDdl(
       );
     }
     // Ensure triggers do not attempt to target other databases explicitly
-    if (upperSql.includes(" ON MAIN.") || upperSql.includes(" ON TEMP.")) {
+    if (/\bON\s+["'`[]?(?:MAIN|TEMP)["'`\]]?\s*\./i.test(cleanSql)) {
       throw new ValidationError(
         `DDL validation failed: trigger '${name}' attempts to target a specific database`,
       );

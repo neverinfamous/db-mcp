@@ -42,7 +42,7 @@ export const BLOCKED_PRAGMAS = new Set([
 ]);
 
 // Pre-compiled regular expressions for validation performance
-const PRAGMA_MATCH_PATTERN = /\bPRAGMA\s+(?:[a-zA-Z_]+\.)?([a-zA-Z_]+)\s*(?:=|\()/gi;
+const PRAGMA_MATCH_PATTERN = /\bPRAGMA\s+(?:["'`[]?[a-zA-Z_0-9]+["'`\]]?\.)?["'`[]?([a-zA-Z_0-9]+)["'`\]]?\s*(?:=|\()/gi;
 const MULTIPLE_STMT_PATTERN = /;\s*(?:INSERT|UPDATE|DELETE|DROP|CREATE|ALTER|REPLACE|UPSERT|PRAGMA|TRUNCATE)\b/i;
 const SAFE_READ_PATTERN = /^\s*(?:WITH\s+[\s\S]+?)?(?:SELECT|EXPLAIN|PRAGMA)\b/i;
 const WRITE_MATCH_PATTERN = /\b(INSERT|UPDATE|DELETE|REPLACE|DROP|CREATE|ALTER|VACUUM|ANALYZE|TRUNCATE)\b/i;
@@ -62,7 +62,8 @@ export function validateQuery(sql: string, isReadOnly: boolean): void {
     return; // Empty queries are validated elsewhere
   }
 
-  let stripped = "";
+  let strippedStringsOnly = "";
+  let strippedAll = "";
   let inString = false;
   let stringChar = "";
   let inBlockComment = false;
@@ -88,9 +89,20 @@ export function validateQuery(sql: string, isReadOnly: boolean): void {
     if (inString) {
       if (c === stringChar) {
         if (next === stringChar) {
+          if (stringChar !== "'") {
+            strippedStringsOnly += c;
+            strippedStringsOnly += next;
+          }
           i++; // escape
         } else {
           inString = false;
+          if (stringChar !== "'") {
+            strippedStringsOnly += c;
+          }
+        }
+      } else {
+        if (stringChar !== "'") {
+          strippedStringsOnly += c;
         }
       }
       continue;
@@ -99,6 +111,9 @@ export function validateQuery(sql: string, isReadOnly: boolean): void {
     if (c === "'" || c === '"' || c === "`" || c === "[") {
       inString = true;
       stringChar = c === "[" ? "]" : c;
+      if (stringChar !== "'") {
+        strippedStringsOnly += c;
+      }
       continue;
     }
 
@@ -113,11 +128,12 @@ export function validateQuery(sql: string, isReadOnly: boolean): void {
       continue;
     }
 
-    stripped += c;
+    strippedStringsOnly += c;
+    strippedAll += c;
   }
 
   // Security check for blocked pragmas that mutate state (after comment stripping)
-  const pragmaMatches = stripped.matchAll(PRAGMA_MATCH_PATTERN);
+  const pragmaMatches = strippedStringsOnly.matchAll(PRAGMA_MATCH_PATTERN);
   for (const match of pragmaMatches) {
     if (match[1] && BLOCKED_PRAGMAS.has(match[1].toLowerCase())) {
       throw new ValidationError(
@@ -130,7 +146,7 @@ export function validateQuery(sql: string, isReadOnly: boolean): void {
   let ast: unknown = null;
   let parseError = false;
   try {
-    ast = sqliteParser(stripped);
+    ast = sqliteParser(strippedAll);
   } catch {
     parseError = true;
   }
@@ -148,7 +164,7 @@ export function validateQuery(sql: string, isReadOnly: boolean): void {
       );
     }
   } else if (parseError) {
-    if (MULTIPLE_STMT_PATTERN.test(stripped)) {
+    if (MULTIPLE_STMT_PATTERN.test(strippedAll)) {
       throw new ValidationError(
         "Multiple stacked statements are not allowed.",
         "DB_DANGEROUS_PATTERN",
@@ -156,7 +172,7 @@ export function validateQuery(sql: string, isReadOnly: boolean): void {
     }
   }
 
-  const rootStmt = stripped.trim();
+  const rootStmt = strippedAll.trim();
 
   if (isReadOnly) {
     const isSafeRead = SAFE_READ_PATTERN.test(rootStmt);
@@ -175,7 +191,7 @@ export function validateQuery(sql: string, isReadOnly: boolean): void {
       );
     }
   } else {
-    if (DDL_PATTERN.test(stripped)) {
+    if (DDL_PATTERN.test(strippedAll)) {
       const authCtx = getAuthContext();
       if (
         authCtx &&
@@ -191,7 +207,7 @@ export function validateQuery(sql: string, isReadOnly: boolean): void {
     }
   }
 
-  const match = UNSAFE_PATTERN.exec(stripped);
+  const match = UNSAFE_PATTERN.exec(strippedStringsOnly);
   if (match) {
     throw new ValidationError(
       `Unsafe function call detected: ${match[0].toUpperCase()}`,
