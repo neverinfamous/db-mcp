@@ -35,6 +35,7 @@ import {
   ExecuteCodeOutputSchema,
 } from "../schemas/codemode.js";
 import { hasWriteScope } from "../../../auth/scopes/validation.js";
+import { getAccessibleTools } from "../../../auth/scopes/enforcement.js";
 
 // =============================================================================
 // Module State
@@ -148,11 +149,16 @@ function createExecuteCodeTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Build API bindings from adapter's tool definitions
         // Use capability-filtered tools if available to accurately reflect runtime
-        const allTools =
+        const baseTools =
           "getAvailableToolDefinitions" in adapter &&
           typeof adapter.getAvailableToolDefinitions === "function"
             ? adapter.getAvailableToolDefinitions()
             : adapter.getToolDefinitions();
+            
+        // Enforce user scope matching so write users can't execute admin tools via Code Mode
+        const accessibleToolNames = new Set(getAccessibleTools(clientScopes));
+        const allTools = baseTools.filter(t => accessibleToolNames.has(t.name));
+        
         const api = createSqliteApi(allTools, _context);
         const bindings = api.createSandboxBindings();
 

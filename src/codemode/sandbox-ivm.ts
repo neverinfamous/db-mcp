@@ -49,7 +49,7 @@ export async function executeIsolatedVm(ivmLib: typeof ivm, code: string, apiBin
       let rpcCount = 0;
       // Security (CWE-400): Limit host tool calls per execution to prevent
       // malicious code from flooding the host via rapid RPC requests.
-      const MAX_RPC_CALLS = 100;
+      const MAX_RPC_CALLS = 15;
 
       // Inject apiBindings
       let batchedScript = "";

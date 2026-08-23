@@ -195,8 +195,8 @@ export class CodeModeSecurityManager {
       }
 
       // Neutralize common prompt injection vectors
-      serialized = serialized.replace(/<(system|script|instructions)>/gi, "&lt;$1&gt;");
-      serialized = serialized.replace(/<\/(system|script|instructions)>/gi, "&lt;/$1&gt;");
+      serialized = serialized.replace(/<\s*(system|script|instructions)[^>]*>/gi, "&lt;$1&gt;");
+      serialized = serialized.replace(/<\/\s*(system|script|instructions)\s*>/gi, "&lt;/$1&gt;");
 
       if (serialized.length > this.config.maxResultSize) {
         return {

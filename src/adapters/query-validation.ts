@@ -42,8 +42,8 @@ export const BLOCKED_PRAGMAS = new Set([
 ]);
 
 // Pre-compiled regular expressions for validation performance
-const PRAGMA_MATCH_PATTERN = /\bPRAGMA\s+(?:["'`[]?[a-zA-Z_0-9]+["'`\]]?\.)?["'`[]?([a-zA-Z_0-9]+)["'`\]]?\s*(?:=|\()/gi;
-const MULTIPLE_STMT_PATTERN = /;\s*(?:INSERT|UPDATE|DELETE|DROP|CREATE|ALTER|REPLACE|UPSERT|PRAGMA|TRUNCATE)\b/i;
+const PRAGMA_MATCH_PATTERN = /\bPRAGMA\s+(?:["'`[]?[a-zA-Z_0-9]+["'`\]]?\s*\.\s*)?["'`[]?([a-zA-Z_0-9]+)["'`\]]?\s*(?:=|\()/gi;
+const MULTIPLE_STMT_PATTERN = /;\s*(?:INSERT|UPDATE|DELETE|DROP|CREATE|ALTER|REPLACE|UPSERT|PRAGMA|TRUNCATE|WITH|BEGIN|COMMIT|ROLLBACK|ATTACH|DETACH|VACUUM|ANALYZE|REINDEX)\b/i;
 const SAFE_READ_PATTERN = /^\s*(?:WITH\s+[\s\S]+?)?(?:SELECT|EXPLAIN|PRAGMA)\b/i;
 const WRITE_MATCH_PATTERN = /\b(INSERT|UPDATE|DELETE|REPLACE|DROP|CREATE|ALTER|VACUUM|ANALYZE|TRUNCATE)\b/i;
 const DDL_PATTERN = /^\s*(?:BEGIN\s+)?(?:WITH\s+[\s\S]+?)?(CREATE|DROP|ALTER|VACUUM|ANALYZE)\b/i;
