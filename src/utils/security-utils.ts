@@ -228,12 +228,21 @@ export function parseAllowedIoRoots(
 
 /**
  * Recursively sanitizes data to prevent indirect prompt injection.
- * Replaces common XML/HTML tags like <system>, <script>, <instructions> with HTML entities.
+ * Replaces common XML/HTML tags like <system>, <script>, <instructions>, and LLM control tags
+ * with HTML entities, and neutralizes Markdown images to prevent blind SSRF/Exfiltration.
  */
 export function sanitizePromptInjection(value: unknown): unknown {
   if (typeof value === "string") {
-    let sanitized = value.replace(/<\s*(system|script|instructions)[^>]*>/gi, "&lt;$1&gt;");
-    sanitized = sanitized.replace(/<\/\s*(system|script|instructions)\s*>/gi, "&lt;/$1&gt;");
+    let sanitized = value.replace(
+      /<\s*(system|script|instructions|tool_call|function_call|invoke|thought|ant_thinking|rule|agent_rules)[^>]*>/gi,
+      "&lt;$1&gt;"
+    );
+    sanitized = sanitized.replace(
+      /<\/\s*(system|script|instructions|tool_call|function_call|invoke|thought|ant_thinking|rule|agent_rules)\s*>/gi,
+      "&lt;/$1&gt;"
+    );
+    // Neutralize markdown images (e.g. ![alt](url)) to prevent blind SSRF and exfiltration
+    sanitized = sanitized.replace(/!\[(.*?)\]\((.*?)\)/g, "[IMAGE REDACTED: $1]($2)");
     return sanitized;
   }
   if (Array.isArray(value)) {
