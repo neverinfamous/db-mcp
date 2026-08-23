@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { PromptDefinition, RequestContext } from "../../types/index.js";
 import { getAuthContext } from "../../auth/auth-context.js";
 import { InsufficientScopeError } from "../../auth/errors.js";
+import { sanitizePromptInjection } from "../../utils/index.js";
 
 // Interface for adapter methods needed by prompt registration
 export interface PromptRegistrationAdapter {
@@ -68,15 +69,16 @@ export function registerPromptImpl(
     const context = adapter.createContext();
     const safeArgs: Record<string, string> = args ?? {};
     const result = await prompt.handler(safeArgs, context);
+    const sanitizedResult = sanitizePromptInjection(result);
 
     interface MessageShape { role: "user" | "assistant"; content: { type: "text"; text: string } }
-    const rawMessages = Array.isArray(result)
-      ? result
-      : result !== null &&
-          typeof result === "object" &&
-          "messages" in result &&
-          Array.isArray(result.messages)
-        ? result.messages
+    const rawMessages = Array.isArray(sanitizedResult)
+      ? sanitizedResult
+      : sanitizedResult !== null &&
+          typeof sanitizedResult === "object" &&
+          "messages" in sanitizedResult &&
+          Array.isArray(sanitizedResult.messages)
+        ? sanitizedResult.messages
         : null;
         
     const messages: MessageShape[] = rawMessages ? rawMessages.map((rawM: unknown) => {
@@ -103,7 +105,7 @@ export function registerPromptImpl(
               content: {
                 type: "text" as const,
                 text:
-                  typeof result === "string" ? result : JSON.stringify(result),
+                  typeof sanitizedResult === "string" ? sanitizedResult : JSON.stringify(sanitizedResult),
               },
             },
           ];

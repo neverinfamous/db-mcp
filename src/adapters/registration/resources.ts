@@ -4,6 +4,7 @@ import type { ResourceDefinition, RequestContext } from "../../types/index.js";
 import { metrics } from "../../observability/metrics.js";
 import { getAuthContext } from "../../auth/auth-context.js";
 import { InsufficientScopeError } from "../../auth/errors.js";
+import { sanitizePromptInjection } from "../../utils/index.js";
 
 // Interface for adapter methods needed by resource registration
 export interface ResourceRegistrationAdapter {
@@ -57,15 +58,16 @@ export function registerResourceImpl(
         metrics.recordResourceRead(resourceUri.toString());
         const context = adapter.createContext();
         const content = await resource.handler(resourceUri.toString(), context);
+        const sanitizedContent = sanitizePromptInjection(content);
         return {
           contents: [
             {
               uri: resourceUri.toString(),
               mimeType: resource.mimeType ?? "application/json",
               text:
-                typeof content === "string"
-                  ? content
-                  : JSON.stringify(content, null, 2),
+                typeof sanitizedContent === "string"
+                  ? sanitizedContent
+                  : JSON.stringify(sanitizedContent, null, 2),
             },
           ],
         };
@@ -85,15 +87,16 @@ export function registerResourceImpl(
         metrics.recordResourceRead(resourceUri.toString());
         const context = adapter.createContext();
         const content = await resource.handler(resourceUri.toString(), context);
+        const sanitizedContent = sanitizePromptInjection(content);
         return {
           contents: [
             {
               uri: resourceUri.toString(),
               mimeType: resource.mimeType ?? "application/json",
               text:
-                typeof content === "string"
-                  ? content
-                  : JSON.stringify(content, null, 2),
+                typeof sanitizedContent === "string"
+                  ? sanitizedContent
+                  : JSON.stringify(sanitizedContent, null, 2),
             },
           ],
         };
