@@ -234,16 +234,17 @@ export function parseAllowedIoRoots(
 export function sanitizePromptInjection(value: unknown): unknown {
   if (typeof value === "string") {
     let sanitized = value.replace(
-      /<\s*(system|script|instructions|tool_call|function_call|invoke|thought|ant_thinking|rule|agent_rules|img|iframe|object|embed|form|audio|video|source|track|link|meta|style|base)[^>]*>/gi,
+      /<\s*(system|script|instructions|tool_call|function_call|invoke|thought|ant_thinking|rule|agent_rules|img|image|picture|iframe|object|embed|form|audio|video|source|track|link|meta|style|base|body|table|svg|math)(?:\s+[^>]*)?(?:>|$)/gi,
       "&lt;$1&gt;"
     );
     sanitized = sanitized.replace(
-      /<\/\s*(system|script|instructions|tool_call|function_call|invoke|thought|ant_thinking|rule|agent_rules|img|iframe|object|embed|form|audio|video|source|track|link|meta|style|base)\s*>/gi,
+      /<\/\s*(system|script|instructions|tool_call|function_call|invoke|thought|ant_thinking|rule|agent_rules|img|image|picture|iframe|object|embed|form|audio|video|source|track|link|meta|style|base|body|table|svg|math)\s*>/gi,
       "&lt;/$1&gt;"
     );
     // Neutralize markdown links and images (e.g. [text](url) or ![alt](url)) to prevent blind SSRF and exfiltration
-    sanitized = sanitized.replace(/(?:!?)\[([^\]]*?)\]\((.*?)\)/gs, "(LINK REDACTED: $1)");
-    sanitized = sanitized.replace(/(?:!?)\[([^\]]*?)\]\s*\[([^\]]*?)\]/gs, "(REF REDACTED: $1)");
+    // Using [\s\S]*? to correctly redact multi-line content inside brackets/parentheses
+    sanitized = sanitized.replace(/(?:!?)\[([\s\S]*?)\]\(([\s\S]*?)\)/g, "(LINK REDACTED: $1)");
+    sanitized = sanitized.replace(/(?:!?)\[([\s\S]*?)\]\s*\[([\s\S]*?)\]/g, "(REF REDACTED: $1)");
     sanitized = sanitized.replace(/^[ \t]*\[([^\]]+?)\]:[ \t]*\S+.*$/gm, "(DEF REDACTED: $1)");
     return sanitized;
   }

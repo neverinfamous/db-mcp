@@ -34,7 +34,11 @@ export function scopeGrantsToolAccess(
 
   // Use dynamic scopes if available
   if (toolScopeMap.size > 0) {
-    const required = toolScopeMap.get(toolName);
+    let required = toolScopeMap.get(toolName);
+    if (!required && !toolName.startsWith("sqlite_")) {
+      required = toolScopeMap.get(`sqlite_${toolName}`);
+    }
+    
     if (required) {
       if (required.includes(scope)) {
         return true;
@@ -121,12 +125,7 @@ export function getAccessibleTools(scopes: string[]): string[] {
   for (const group of groups) {
     const groupTools = TOOL_GROUPS[group] ?? [];
     for (const tool of groupTools) {
-      // For read scope, only include read-only tools
-      if (hasReadScope(scopes) && !hasWriteScope(scopes)) {
-        if (READ_ONLY_TOOLS.has(tool)) {
-          allTools.push(tool);
-        }
-      } else {
+      if (scopesGrantToolAccess(scopes, tool)) {
         allTools.push(tool);
       }
     }
