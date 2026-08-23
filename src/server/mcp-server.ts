@@ -24,8 +24,7 @@ import { startServerTransport } from "./transports.js";
 
 import { logger } from "../utils/logger/index.js";
 
-import { DbMcpError } from "../utils/errors/base.js";
-import { ErrorCategory } from "../utils/errors/categories.js";
+
 import { AuditLogger } from "../audit/logger.js";
 import { SystemDb } from "../observability/system-db.js";
 import { BackupManager } from "../audit/backup-manager.js";
@@ -43,12 +42,9 @@ import {
   registerObservabilityResources,
   registerAdminTools,
 } from "./registration/index.js";
-import {
-  registerToolScopes,
-  scopesGrantToolAccess,
-} from "../auth/scopes/enforcement.js";
-import { getAuthContext } from "../auth/auth-context.js";
+import { registerToolScopes } from "../auth/scopes/enforcement.js";
 import { SubscriptionManager } from "./subscription-manager.js";
+import { applyErrorPatch, applyScopePatches } from "./patches.js";
 
 /**
  * Main db-mcp server class
@@ -112,46 +108,7 @@ export class DbMcpServer {
       },
     );
 
-    const originalCreateToolError: unknown = Reflect.get(this.server, "createToolError");
-    const isCreateToolErrorFn = (fn: unknown): fn is (msg: string) => unknown => typeof fn === "function";
-
-    if (isCreateToolErrorFn(originalCreateToolError)) {
-      const typedOriginal = originalCreateToolError;
-      const boundCreateToolError = typedOriginal.bind(this.server);
-      Reflect.set(this.server, "createToolError", function (errorMessage: string) {
-        const result: unknown = boundCreateToolError(errorMessage);
-        if (result !== null && typeof result === "object") {
-          const content: unknown = Reflect.get(result, "content");
-          if (Array.isArray(content) && content.length > 0) {
-            const firstContent: unknown = content[0];
-            if (firstContent !== null && typeof firstContent === "object") {
-              const typeVal: unknown = Reflect.get(firstContent, "type");
-              const textVal: unknown = Reflect.get(firstContent, "text");
-              if (typeVal === "text" && typeof textVal === "string") {
-                const rawError = textVal;
-                if (rawError.includes("Input validation error")) {
-                  const cleanError = rawError.replace(
-                    /^MCP error -32602: Input validation error: /,
-                    "Validation error: "
-                  );
-                  const structured = {
-                    success: false,
-                    error: cleanError,
-                    code: "VALIDATION_ERROR",
-                    category: ErrorCategory.VALIDATION,
-                  };
-                  Reflect.set(firstContent, "text", JSON.stringify(structured, null, 2));
-                  if ("isError" in result) {
-                    Reflect.set(result, "isError", true);
-                  }
-                }
-              }
-            }
-          }
-        }
-        return result;
-      });
-    }
+    applyErrorPatch(this.server);
 
     this.subscriptionManager = new SubscriptionManager(this.server);
     Object.assign(this.server, {
@@ -195,77 +152,9 @@ export class DbMcpServer {
       registerAdminTools(this.server);
     }
 
-    // M-8: Monkey-patch tools/list at protocol layer to filter based on OAuth scopes
+    // M-8: Monkey-patch list endpoints at protocol layer to filter based on OAuth scopes
     // We must do this AFTER tools are registered, because the SDK lazily registers the 'tools/list' handler
-    const internalServer: unknown = Reflect.get(this.server, "server");
-    const handlers: unknown =
-      internalServer !== null && typeof internalServer === "object"
-        ? Reflect.get(internalServer, "_requestHandlers")
-        : undefined;
-
-    if (!(handlers instanceof Map) || !handlers.has("tools/list")) {
-      throw new DbMcpError(
-        "Security: SDK _requestHandlers monkey-patch failed. Scope filtering is disabled.",
-        "SERVER_START_FAILED",
-        ErrorCategory.INTERNAL,
-      );
-    }
-
-    const originalListToolsHandler: unknown = handlers.get("tools/list");
-    const isMcpHandler = (fn: unknown): fn is (req: unknown, extra: unknown) => Promise<unknown> => typeof fn === "function";
-
-    if (isMcpHandler(originalListToolsHandler)) {
-      const typedListHandler = originalListToolsHandler;
-      handlers.set("tools/list", async (request: unknown, extra: unknown) => {
-        const result: unknown = await typedListHandler(request, extra);
-        const authCtx = getAuthContext();
-        if (authCtx && result !== null && typeof result === "object" && "tools" in result && Array.isArray(result.tools)) {
-          result.tools = result.tools.filter((t: { name: string }) =>
-            scopesGrantToolAccess(authCtx.scopes, t.name),
-          );
-        }
-        return result;
-      });
-    }
-
-    // Monkey-patch resources/list
-    if (handlers.has("resources/list")) {
-      const original: unknown = handlers.get("resources/list");
-      if (isMcpHandler(original)) {
-        handlers.set("resources/list", async (request: unknown, extra: unknown) => {
-          const result: unknown = await original(request, extra);
-          const authCtx = getAuthContext();
-          if (authCtx && result !== null && typeof result === "object" && "resources" in result && Array.isArray(result.resources)) {
-            const hasAdmin = authCtx.scopes.includes("admin") || authCtx.scopes.includes("full");
-            const hasRead = authCtx.scopes.includes("read") || authCtx.scopes.includes("write") || hasAdmin;
-            result.resources = result.resources.filter((r: { uri?: string }) => {
-              const isAdminRes = r.uri === "sqlite://audit";
-              if (isAdminRes) return hasAdmin;
-              return hasRead;
-            });
-          }
-          return result;
-        });
-      }
-    }
-
-    // Monkey-patch prompts/list
-    if (handlers.has("prompts/list")) {
-      const original: unknown = handlers.get("prompts/list");
-      if (isMcpHandler(original)) {
-        handlers.set("prompts/list", async (request: unknown, extra: unknown) => {
-          const result: unknown = await original(request, extra);
-          const authCtx = getAuthContext();
-          if (authCtx && result !== null && typeof result === "object" && "prompts" in result && Array.isArray(result.prompts)) {
-            const hasRead = authCtx.scopes.includes("read") || authCtx.scopes.includes("write") || authCtx.scopes.includes("admin") || authCtx.scopes.includes("full");
-            if (!hasRead) {
-              result.prompts = [];
-            }
-          }
-          return result;
-        });
-      }
-    }
+    applyScopePatches(this.server);
 
     // Initialize audit subsystem if configured
     if (config.audit?.enabled) {
