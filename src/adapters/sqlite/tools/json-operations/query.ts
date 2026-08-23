@@ -197,7 +197,7 @@ export function createJsonGroupArrayTool(
         const table = sanitizeIdentifier(input.table);
 
         // Validate as identifier (default, safe behavior)
-        let valueColumn = sanitizeIdentifier(input.valueColumn);
+        const valueColumn = sanitizeIdentifier(input.valueColumn);
 
         let selectClause = `json_group_array(${valueColumn}) as array_result`;
         let groupByClause = "";
@@ -343,10 +343,10 @@ export function createJsonGroupObjectTool(
         }
 
         // Validate as identifiers (default, safe behavior)
-        let keyColumn = input.keyColumn
+        const keyColumn = input.keyColumn
             ? sanitizeIdentifier(input.keyColumn)
             : "rowid";
-        let valueColumn = sanitizeIdentifier(input.valueColumn);
+        const valueColumn = sanitizeIdentifier(input.valueColumn);
 
         let selectClause = `json_group_object(${keyColumn}, ${valueColumn}) as object_result`;
         let groupByClause = "";

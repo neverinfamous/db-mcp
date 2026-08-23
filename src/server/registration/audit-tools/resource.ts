@@ -3,6 +3,7 @@ import type { BackupManager } from "../../../audit/backup-manager.js";
 import type { AuditLogger } from "../../../audit/logger.js";
 import { metrics } from "../../../observability/metrics.js";
 import { redactSqlLiterals } from "./helpers.js";
+import { sanitizePromptInjection } from "../../../utils/index.js";
 
 /**
  * Register the sqlite://audit resource for agent access to audit log.
@@ -37,7 +38,8 @@ export function registerAuditResource(
         },
       };
 
-      const payloadStr = JSON.stringify(payload, null, 2);
+      const sanitizedPayload = sanitizePromptInjection(payload);
+      const payloadStr = JSON.stringify(sanitizedPayload, null, 2);
 
       return {
         contents: [

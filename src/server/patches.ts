@@ -3,6 +3,7 @@ import { DbMcpError } from "../utils/errors/base.js";
 import { ErrorCategory } from "../utils/errors/categories.js";
 import { getAuthContext } from "../auth/auth-context.js";
 import { scopesGrantToolAccess } from "../auth/scopes/enforcement.js";
+import { InsufficientScopeError } from "../auth/errors.js";
 
 /**
  * Patches the McpServer's createToolError method to enforce deterministic DbMcpError formatting
@@ -105,6 +106,31 @@ export function applyScopePatches(mcpServer: McpServer): void {
           });
         }
         return result;
+      });
+    }
+  }
+
+  // Monkey-patch resources/read
+  if (handlers.has("resources/read")) {
+    const original: unknown = handlers.get("resources/read");
+    if (isMcpHandler(original)) {
+      handlers.set("resources/read", async (request: unknown, extra: unknown) => {
+        const authCtx = getAuthContext();
+        if (authCtx && request !== null && typeof request === "object" && "params" in request && request.params !== null && typeof request.params === "object" && "uri" in request.params) {
+          const uri = request.params.uri;
+          if (typeof uri === "string") {
+            const hasAdmin = authCtx.scopes.includes("admin") || authCtx.scopes.includes("full");
+            const hasRead = authCtx.scopes.includes("read") || authCtx.scopes.includes("write") || hasAdmin;
+            const isAdminRes = uri === "sqlite://audit";
+            
+            if (isAdminRes && !hasAdmin) {
+              throw new InsufficientScopeError(["admin", "full"], authCtx.scopes);
+            } else if (!hasRead) {
+              throw new InsufficientScopeError(["read"], authCtx.scopes);
+            }
+          }
+        }
+        return original(request, extra);
       });
     }
   }
