@@ -241,8 +241,8 @@ export function sanitizePromptInjection(value: unknown): unknown {
       /<\/\s*(system|script|instructions|tool_call|function_call|invoke|thought|ant_thinking|rule|agent_rules|img|iframe|object|embed|form|audio|video|source|track|link|meta|style|base)\s*>/gi,
       "&lt;/$1&gt;"
     );
-    // Neutralize markdown images (e.g. ![alt](url)) to prevent blind SSRF and exfiltration
-    sanitized = sanitized.replace(/!\[(.*?)\]\((.*?)\)/gs, "[IMAGE REDACTED: $1]($2)");
+    // Neutralize markdown links and images (e.g. [text](url) or ![alt](url)) to prevent blind SSRF and exfiltration
+    sanitized = sanitized.replace(/(?:!?)\[(.*?)\]\((.*?)\)/gs, "[LINK REDACTED: $1]($2)");
     return sanitized;
   }
   if (Array.isArray(value)) {

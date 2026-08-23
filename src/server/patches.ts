@@ -152,4 +152,21 @@ export function applyScopePatches(mcpServer: McpServer): void {
       });
     }
   }
+
+  // Monkey-patch prompts/get
+  if (handlers.has("prompts/get")) {
+    const original: unknown = handlers.get("prompts/get");
+    if (isMcpHandler(original)) {
+      handlers.set("prompts/get", async (request: unknown, extra: unknown) => {
+        const authCtx = getAuthContext();
+        if (authCtx) {
+          const hasRead = authCtx.scopes.includes("read") || authCtx.scopes.includes("write") || authCtx.scopes.includes("admin") || authCtx.scopes.includes("full");
+          if (!hasRead) {
+            throw new InsufficientScopeError(["read"], authCtx.scopes);
+          }
+        }
+        return original(request, extra);
+      });
+    }
+  }
 }
