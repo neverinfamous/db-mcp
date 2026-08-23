@@ -31,6 +31,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage && tsx scripts/update-badges.ts",
+    "pretest:e2e": "tsx scripts/cleanup-ports.ts",
     "test:e2e": "playwright test && tsx scripts/update-badges.ts",
     "bench": "vitest bench --run",
     "bench:verbose": "vitest bench --run --reporter=verbose",
