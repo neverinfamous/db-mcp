@@ -11,7 +11,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly, admin } from "../../../../utils/annotations.js";
-import { sanitizeIdentifier } from "../../../../utils/index.js";
+import { sanitizeIdentifier, validateSameDirPath, assertSafeIoPath } from "../../../../utils/index.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
 import { DbstatOutputSchema } from "../../schemas/virtual.js";
 import {
@@ -230,6 +230,43 @@ export function createVacuumTool(adapter: SqliteAdapter): ToolDefinition {
           message: "",
           durationMs: 0,
         };
+      }
+
+      if (input.into) {
+        const allowedIoRoots = adapter.getAllowedIoRoots();
+
+        if (allowedIoRoots !== undefined) {
+          try {
+            assertSafeIoPath(input.into, allowedIoRoots, false);
+          } catch (error: unknown) {
+            return {
+              success: false,
+              error: error instanceof Error ? error.message : "Security error",
+              code: "SECURITY_ERROR" as const,
+              category: "security" as const,
+              recoverable: false,
+              message: "",
+              durationMs: 0,
+            };
+          }
+        } else {
+          // Security: validate into is within the same directory as the primary DB
+          const pathCheck = validateSameDirPath(
+            input.into,
+            adapter.getConfiguredPath(),
+          );
+          if (!pathCheck.valid) {
+            return {
+              success: false,
+              error: pathCheck.error,
+              code: "SECURITY_ERROR" as const,
+              category: "security" as const,
+              recoverable: false,
+              message: "",
+              durationMs: 0,
+            };
+          }
+        }
       }
 
       // Phase 1: Starting vacuum
