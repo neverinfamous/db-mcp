@@ -283,7 +283,7 @@ export function createReadQueryTool(adapter: SqliteAdapter): ToolDefinition {
         // Strip string literals, identifiers, and comments to avoid false positives on 'LIMIT' or "LIMIT"
         let strippedQuery = finalQuery.replace(/\/\*[\s\S]*?\*\//g, "");
         strippedQuery = strippedQuery.replace(/--.*$/gm, "");
-        strippedQuery = strippedQuery.replace(/['"`\[][^'"`\]]*['"`\]]/g, "");
+        strippedQuery = strippedQuery.replace(/['"`[][^'"`\]]*['"`\]]/g, "");
         const hasLimit = /\bLIMIT\b/i.test(strippedQuery);
         if (isLimitable && !hasLimit) {
           finalQuery = `${finalQuery} LIMIT ${limit}`;
