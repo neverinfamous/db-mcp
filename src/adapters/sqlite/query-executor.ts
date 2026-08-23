@@ -123,36 +123,44 @@ export function executeRead(
 
   try {
     const normalizedParams = normalizeSqliteParams(params) as SqlJsParams;
-    const results = normalizedParams
-      ? db.exec(sql, normalizedParams)
-      : db.exec(sql);
+    const stmt = db.prepare(sql, normalizedParams);
+    
+    try {
+      if (!stmt.step()) {
+        return Promise.resolve({
+          rows: [],
+          executionTimeMs: Date.now() - start,
+        });
+      }
 
-    if (results.length === 0) {
+      const columns: ColumnInfo[] = stmt.getColumnNames().map((name) => ({
+        name,
+        type: "unknown",
+      }));
+      
+      const rows: Record<string, unknown>[] = [];
+      const colNames = stmt.getColumnNames();
+      
+      do {
+        const row = stmt.get();
+        const rowObj: Record<string, unknown> = {};
+        for (let j = 0; j < colNames.length; j++) {
+          const col = colNames[j];
+          if (col !== undefined) {
+            rowObj[col] = row[j];
+          }
+        }
+        rows.push(rowObj);
+      } while (stmt.step());
+
       return Promise.resolve({
-        rows: [],
+        rows,
+        columns,
         executionTimeMs: Date.now() - start,
       });
+    } finally {
+      stmt.free();
     }
-
-    const firstResult = results[0];
-    if (!firstResult) {
-      return Promise.resolve({
-        rows: [],
-        executionTimeMs: Date.now() - start,
-      });
-    }
-
-    const columns: ColumnInfo[] = firstResult.columns.map((name) => ({
-      name,
-      type: "unknown",
-    }));
-    const rows = rowsFromSqlJsResult(firstResult);
-
-    return Promise.resolve({
-      rows,
-      columns,
-      executionTimeMs: Date.now() - start,
-    });
   } catch (error: unknown) {
     translateSqliteError(error, sql, "Query execution");
   }
@@ -172,37 +180,45 @@ export function executeWrite(
 
   try {
     const normalizedParams = normalizeSqliteParams(params) as SqlJsParams;
-    let rows: Record<string, unknown>[] = [];
+    const rows: Record<string, unknown>[] = [];
+    let lastInsertId: number | undefined;
+    const stmt = db.prepare(sql, normalizedParams);
 
-    // sql.js db.run does not return rows. If RETURNING is used, we must use exec.
-    if (RETURNING_REGEX.test(sql)) {
-      const results = normalizedParams
-        ? db.exec(sql, normalizedParams)
-        : db.exec(sql);
-      if (results.length > 0 && results[0]) {
-        rows = rowsFromSqlJsResult(results[0]);
-      }
-    } else {
-      if (normalizedParams) {
-        db.run(sql, normalizedParams);
+    try {
+      if (RETURNING_REGEX.test(sql)) {
+        if (stmt.step()) {
+          const colNames = stmt.getColumnNames();
+          do {
+            const row = stmt.get();
+            const rowObj: Record<string, unknown> = {};
+            for (let j = 0; j < colNames.length; j++) {
+              const col = colNames[j];
+              if (col !== undefined) {
+                rowObj[col] = row[j];
+              }
+            }
+            rows.push(rowObj);
+          } while (stmt.step());
+        }
       } else {
-        db.run(sql);
+        stmt.step();
       }
+
+      if (INSERT_REGEX.test(sql) && !RETURNING_REGEX.test(sql)) {
+        try {
+          const rowidResult = db.exec("SELECT last_insert_rowid()");
+          if (rowidResult[0]?.values[0]) {
+            lastInsertId = Number(rowidResult[0].values[0][0]);
+          }
+        } catch {
+          // Ignore if not supported
+        }
+      }
+    } finally {
+      stmt.free();
     }
 
     const changes = db.getRowsModified();
-
-    let lastInsertId: number | undefined;
-    try {
-      if (INSERT_REGEX.test(sql) && !RETURNING_REGEX.test(sql)) {
-        const rowidResult = db.exec("SELECT last_insert_rowid()");
-        if (rowidResult[0]?.values[0]) {
-          lastInsertId = Number(rowidResult[0].values[0][0]);
-        }
-      }
-    } catch {
-      // Ignore if not supported
-    }
 
     const result: QueryResult = {
       rows,
