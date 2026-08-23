@@ -15,6 +15,7 @@ import {
 import { createClient, type RedisClientType } from "redis";
 import { SENSITIVE_KEY_PATTERN, redactObject } from "../utils/redaction.js";
 import { InternalError } from "../utils/errors/classes.js";
+import { sanitizePromptInjection } from "../utils/index.js";
 
 /**
  * Security manager for Code Mode executions
@@ -188,15 +189,12 @@ export class CodeModeSecurityManager {
 
     try {
       const redactedResult = redactObject(result, 0, 15);
-      let serialized = JSON.stringify(redactedResult);
+      const sanitizedResult = sanitizePromptInjection(redactedResult);
+      const serialized = JSON.stringify(sanitizedResult);
 
       if (serialized === undefined) {
         throw new InternalError("Not serializable");
       }
-
-      // Neutralize common prompt injection vectors
-      serialized = serialized.replace(/<\s*(system|script|instructions)[^>]*>/gi, "&lt;$1&gt;");
-      serialized = serialized.replace(/<\/\s*(system|script|instructions)\s*>/gi, "&lt;/$1&gt;");
 
       if (serialized.length > this.config.maxResultSize) {
         return {
@@ -207,8 +205,7 @@ export class CodeModeSecurityManager {
         };
       }
       
-      // Parse back if we mutated strings, or just return original object if unchanged
-      return JSON.parse(serialized);
+      return sanitizedResult;
     } catch {
       return {
         _error: "Result could not be serialized",

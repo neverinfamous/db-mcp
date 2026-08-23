@@ -10,7 +10,6 @@ import {
   ValidationError,
 } from "../utils/errors/classes.js";
 import { SandboxPool } from "./sandbox-pool.js";
-import { executeNodeVm } from "./sandbox-vm.js";
 import { executeIsolatedVm } from "./sandbox-ivm.js";
 
 export { SandboxPool };
@@ -126,23 +125,18 @@ export class CodeModeSandbox {
       await SandboxPool.initialize();
       ivmLib = SandboxPool.getIvmLib();
     } catch {
-      // Fallback to node:vm if isolated-vm is broken/missing
+      // isolated-vm is missing
     }
-
-    let rawResult: Omit<SandboxResult, "logs"> & { logs: string[] };
 
     if (ivmLib === null) {
-      if (this.options.strictIsolation) {
-        return {
-          success: false,
-          error: "Security Error: isolated-vm native bindings failed to load. Code Mode strict isolation is enabled and node:vm fallback is prohibited.",
-          metrics: { wallTimeMs: 0, cpuTimeMs: 0, memoryUsedMb: 0 },
-        };
-      }
-      rawResult = await executeNodeVm(code, apiBindings, effectiveTimeout);
-    } else {
-      rawResult = await executeIsolatedVm(ivmLib, code, apiBindings, effectiveTimeout, this.options.memoryLimitMb);
+      return {
+        success: false,
+        error: "Security Error: isolated-vm native bindings failed to load. Code Mode requires isolated-vm for secure execution.",
+        metrics: { wallTimeMs: 0, cpuTimeMs: 0, memoryUsedMb: 0 },
+      };
     }
+
+    const rawResult = await executeIsolatedVm(ivmLib, code, apiBindings, effectiveTimeout, this.options.memoryLimitMb);
 
     this.accumulatedLogs.push(...rawResult.logs);
     return {

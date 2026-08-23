@@ -365,8 +365,7 @@ function initializePool(): void {
   });
 
   setDefaultSandboxMode(mode);
-  const strictIsolation = process.env["CODE_MODE_STRICT_ISOLATION"] !== "false";
-  pool = createSandboxPool(mode, undefined, { timeoutMs: 30000, strictIsolation });
+  pool = createSandboxPool(mode, undefined, { timeoutMs: 30000 });
   pool.initialize();
 
   logger.info(`Code Mode initialized with ${mode} sandbox`, {
