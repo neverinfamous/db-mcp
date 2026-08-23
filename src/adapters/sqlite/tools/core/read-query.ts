@@ -270,7 +270,7 @@ export function createReadQueryTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
 
-        // Inject a safety limit if none is provided to prevent OOM or event loop blocking
+        // Inject a safety limit to prevent OOM or event loop blocking
         // on massive tables, especially critical for the WASM backend.
         // Only apply to SELECT/WITH — PRAGMA and EXPLAIN don't support LIMIT.
         const upperForLimit = finalQuery.toUpperCase();
@@ -279,27 +279,21 @@ export function createReadQueryTool(adapter: SqliteAdapter): ToolDefinition {
           upperForLimit.startsWith("WITH");
 
         const limit = 50;
-        // Strip string literals, identifiers, and comments to avoid false positives
-        let strippedQuery = finalQuery.replace(/\/\*[\s\S]*?\*\//g, "");
-        strippedQuery = strippedQuery.replace(/--.*$/gm, "");
-        strippedQuery = strippedQuery.replace(/'[^']*'|"[^"]*"|`[^`]*`|\[[^\]]*\]/g, "");
-        
-        // Find the last occurrences of LIMIT and closing parenthesis.
-        // A LIMIT is only considered "outer" (applying to the main query) if it 
-        // appears after all subqueries/CTEs (i.e. after the last closing parenthesis).
-        const lastLimitIndex = strippedQuery.toUpperCase().lastIndexOf("LIMIT");
-        const lastParenIndex = strippedQuery.lastIndexOf(")");
-        // SQLite LIMIT/OFFSET expressions cannot contain subqueries, so no parens should follow.
-        const hasLimit = lastLimitIndex !== -1 && lastLimitIndex > lastParenIndex;
 
-        if (isLimitable && !hasLimit) {
-          finalQuery = `${finalQuery} LIMIT ${limit}`;
-          if (offset > 0) {
-            finalQuery = `${finalQuery} OFFSET ${offset}`;
+        if (isLimitable) {
+          if (upperForLimit.startsWith("WITH")) {
+            // SQLite does not support CTEs inside a subquery.
+            // Append LIMIT on a new line to ensure it's not commented out.
+            // If the query already has a LIMIT, appending another will cause a syntax error,
+            // which safely prevents execution and DoS.
+            finalQuery = `${finalQuery}\nLIMIT ${limit}`;
+          } else {
+            // For standard SELECTs, wrap in a subquery to strictly enforce the limit.
+            // This safely allows the inner query to have its own LIMIT, ORDER BY, or comments.
+            finalQuery = `SELECT * FROM (\n${finalQuery}\n) LIMIT ${limit}`;
           }
-        } else if (isLimitable && hasLimit && offset > 0) {
-          // Query already has LIMIT, just append OFFSET if it doesn't have one
-          if (!/\bOFFSET\b/i.test(strippedQuery)) {
+
+          if (offset > 0) {
             finalQuery = `${finalQuery} OFFSET ${offset}`;
           }
         }
@@ -307,8 +301,8 @@ export function createReadQueryTool(adapter: SqliteAdapter): ToolDefinition {
         const result = await adapter.executeReadQuery(finalQuery, input.params);
 
         let nextCursor: string | undefined;
-        // If we didn't have a LIMIT originally, and we got 50 rows, there might be more
-        if (isLimitable && !hasLimit && result.rows?.length === limit) {
+        // If we got exactly 50 rows, there might be more. The user can paginate.
+        if (isLimitable && result.rows?.length === limit) {
           const nextOffset = offset + limit;
           nextCursor = Buffer.from(
             JSON.stringify({ offset: nextOffset }),
