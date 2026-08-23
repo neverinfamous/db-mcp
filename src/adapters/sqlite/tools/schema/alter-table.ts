@@ -12,7 +12,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { destructive } from "../../../../utils/annotations.js";
-import { sanitizeIdentifier } from "../../../../utils/index.js";
+import { sanitizeIdentifier, validateColumnType } from "../../../../utils/index.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -186,9 +186,23 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
               };
             }
 
-            const quotedCol = `"${input.column.replace(/"/g, '""')}"`;
+            let safeType = "";
+            try {
+              safeType = validateColumnType(input.type);
+            } catch (error: unknown) {
+              return {
+                ...formatHandlerError(
+                  new ValidationError(
+                    `Invalid type '${input.type}' for column '${input.column}': ${error instanceof Error ? error.message : String(error)}`,
+                  ),
+                ),
+                sql: "",
+              };
+            }
+
+            const quotedCol = sanitizeIdentifier(input.column);
             const parts = [
-              `ALTER TABLE ${quotedTable} ADD COLUMN ${quotedCol} ${input.type}`,
+              `ALTER TABLE ${quotedTable} ADD COLUMN ${quotedCol} ${safeType}`,
             ];
             if (!input.nullable) parts.push("NOT NULL");
             if (input.defaultValue !== undefined) {

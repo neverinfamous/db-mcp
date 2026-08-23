@@ -19,7 +19,7 @@ import {
   readOnly,
   idempotent,
 } from "../../../../utils/annotations.js";
-import { sanitizeIdentifier } from "../../../../utils/index.js";
+import { sanitizeIdentifier, validateColumnType } from "../../../../utils/index.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -113,44 +113,57 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       // Build column definitions
-      const columnDefs = input.columns.map((col) => {
-        const parts = [`"${col.name}" ${col.type}`];
-        if (col.primaryKey) parts.push("PRIMARY KEY");
-        if (col.unique && !col.primaryKey) parts.push("UNIQUE");
-        if (!col.nullable) parts.push("NOT NULL");
-        if (col.defaultValue !== undefined) {
-          let defaultVal: string;
-          if (typeof col.defaultValue === "string") {
-            // Check if it's a SQL expression (contains function call or keywords)
-            // Expressions like datetime('now'), CURRENT_TIMESTAMP, etc.
-            const normalized = col.defaultValue.toUpperCase().replace(/\s+/g, "");
-            const isSqlExpression =
-              normalized === "DATETIME('NOW')" ||
-              normalized === "(DATETIME('NOW'))" ||
-              /^(CURRENT_TIMESTAMP|CURRENT_DATE|CURRENT_TIME|NULL)$/.test(normalized);
-            
-            if (isSqlExpression) {
-              // Only allow known-safe SQL expressions for DEFAULT to prevent injection
-              defaultVal = normalized.startsWith("(") ? col.defaultValue : `(${col.defaultValue})`;
-            } else {
-              // Literal string value - quote it
-              defaultVal = `'${col.defaultValue.replace(/'/g, "''")}'`;
-            }
-          } else if (
-            typeof col.defaultValue === "number" ||
-            typeof col.defaultValue === "boolean"
-          ) {
-            defaultVal = String(col.defaultValue);
-          } else if (col.defaultValue === null) {
-            defaultVal = "NULL";
-          } else {
-            // For objects and other types, use JSON
-            defaultVal = `'${JSON.stringify(col.defaultValue).replace(/'/g, "''")}'`;
+      let columnDefs: string[];
+      try {
+        columnDefs = input.columns.map((col) => {
+          let safeType: string;
+          try {
+            safeType = validateColumnType(col.type);
+          } catch (error: unknown) {
+            throw new ValidationError(
+              `Invalid type '${col.type}' for column '${col.name}': ${error instanceof Error ? error.message : String(error)}`,
+            );
           }
-          parts.push(`DEFAULT ${defaultVal}`);
-        }
-        return parts.join(" ");
-      });
+          const parts = [`${sanitizeIdentifier(col.name)} ${safeType}`];
+          if (col.primaryKey) parts.push("PRIMARY KEY");
+          if (col.unique && !col.primaryKey) parts.push("UNIQUE");
+          if (!col.nullable) parts.push("NOT NULL");
+          if (col.defaultValue !== undefined) {
+            let defaultVal: string;
+            if (typeof col.defaultValue === "string") {
+              // Check if it's a SQL expression (contains function call or keywords)
+              // Expressions like datetime('now'), CURRENT_TIMESTAMP, etc.
+              const normalized = col.defaultValue.toUpperCase().replace(/\s+/g, "");
+              const isSqlExpression =
+                normalized === "DATETIME('NOW')" ||
+                normalized === "(DATETIME('NOW'))" ||
+                /^(CURRENT_TIMESTAMP|CURRENT_DATE|CURRENT_TIME|NULL)$/.test(normalized);
+              
+              if (isSqlExpression) {
+                // Only allow known-safe SQL expressions for DEFAULT to prevent injection
+                defaultVal = normalized.startsWith("(") ? col.defaultValue : `(${col.defaultValue})`;
+              } else {
+                // Literal string value - quote it
+                defaultVal = `'${col.defaultValue.replace(/'/g, "''")}'`;
+              }
+            } else if (
+              typeof col.defaultValue === "number" ||
+              typeof col.defaultValue === "boolean"
+            ) {
+              defaultVal = String(col.defaultValue);
+            } else if (col.defaultValue === null) {
+              defaultVal = "NULL";
+            } else {
+              // For objects and other types, use JSON
+              defaultVal = `'${JSON.stringify(col.defaultValue).replace(/'/g, "''")}'`;
+            }
+            parts.push(`DEFAULT ${defaultVal}`);
+          }
+          return parts.join(" ");
+        });
+      } catch (error: unknown) {
+        return { ...formatHandlerError(error), sql: "" };
+      }
 
       // Build table-level constraints
       const tableConstraints: string[] = [];

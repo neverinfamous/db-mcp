@@ -15,7 +15,7 @@ import {
   idempotent,
   destructive,
 } from "../../../../utils/annotations.js";
-import { sanitizeIdentifier } from "../../../../utils/index.js";
+import { sanitizeIdentifier, validateColumnType } from "../../../../utils/index.js";
 import { formatHandlerError, ValidationError, ResourceNotFoundError } from "../../../../utils/errors/index.js";
 import {
   VectorStoreOutputSchema,
@@ -64,7 +64,15 @@ export function createVectorCreateTableTool(
         if (input.additionalColumns.length > 0) {
           for (const col of input.additionalColumns) {
             const colName = sanitizeIdentifier(col.name);
-            columns.push(`${colName} ${col.type}`);
+            let safeType = "";
+            try {
+              safeType = validateColumnType(col.type);
+            } catch (error: unknown) {
+              throw new ValidationError(
+                `Invalid type '${col.type}' for column '${col.name}': ${error instanceof Error ? error.message : String(error)}`,
+              );
+            }
+            columns.push(`${colName} ${safeType}`);
           }
         }
 

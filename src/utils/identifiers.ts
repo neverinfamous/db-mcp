@@ -24,6 +24,14 @@ const IDENTIFIER_PATTERN = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
 const MAX_IDENTIFIER_LENGTH = 255;
 
 /**
+ * Regex pattern for safe SQLite column types
+ * Allows letters, digits, underscores, spaces, parentheses, and commas
+ * Prevents arbitrary SQL injection in DDL operations
+ */
+const COLUMN_TYPE_PATTERN = /^[a-zA-Z0-9_ (),]*$/;
+
+
+/**
  * Reserved SQLite keywords that require quoting
  * This is a subset of the most commonly problematic keywords
  */
@@ -194,6 +202,28 @@ export function validateIdentifier(name: string): void {
       "Identifier contains invalid characters. Must start with a letter or underscore and contain only letters, digits, or underscores",
     );
   }
+}
+
+/**
+ * Validate a SQLite column type
+ *
+ * Ensures the column type only contains safe characters to prevent
+ * SQL injection in DDL statements since types are not quoted.
+ *
+ * @param type - The column type string
+ * @returns The original string if valid
+ * @throws InvalidIdentifierError if the type contains unsafe characters
+ */
+export function validateColumnType(type: string): string {
+  if (!type) return "";
+
+  if (!COLUMN_TYPE_PATTERN.test(type)) {
+    throw new InvalidIdentifierError(
+      type,
+      "Column type contains invalid characters. Only letters, digits, spaces, underscores, parentheses, and commas are allowed",
+    );
+  }
+  return type;
 }
 
 /**

@@ -28,6 +28,7 @@ export {
   sanitizeIndexName,
   quoteIdentifier,
   needsQuoting,
+  validateColumnType,
 } from "./identifiers.js";
 
 export { validateSameDirPath } from "./validate-path.js";
