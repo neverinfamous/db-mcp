@@ -234,11 +234,11 @@ export function parseAllowedIoRoots(
 export function sanitizePromptInjection(value: unknown): unknown {
   if (typeof value === "string") {
     let sanitized = value.replace(
-      /<\s*(system|script|instructions|tool_call|function_call|invoke|thought|ant_thinking|rule|agent_rules)[^>]*>/gi,
+      /<\s*(system|script|instructions|tool_call|function_call|invoke|thought|ant_thinking|rule|agent_rules|img|iframe|object|embed|form|audio|video|source|track|link|meta|style|base)[^>]*>/gi,
       "&lt;$1&gt;"
     );
     sanitized = sanitized.replace(
-      /<\/\s*(system|script|instructions|tool_call|function_call|invoke|thought|ant_thinking|rule|agent_rules)\s*>/gi,
+      /<\/\s*(system|script|instructions|tool_call|function_call|invoke|thought|ant_thinking|rule|agent_rules|img|iframe|object|embed|form|audio|video|source|track|link|meta|style|base)\s*>/gi,
       "&lt;/$1&gt;"
     );
     // Neutralize markdown images (e.g. ![alt](url)) to prevent blind SSRF and exfiltration

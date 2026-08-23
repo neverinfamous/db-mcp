@@ -279,11 +279,19 @@ export function createReadQueryTool(adapter: SqliteAdapter): ToolDefinition {
           upperForLimit.startsWith("WITH");
 
         const limit = 50;
-        // Strip string literals, identifiers, and comments to avoid false positives on 'LIMIT' or "LIMIT"
+        // Strip string literals, identifiers, and comments to avoid false positives
         let strippedQuery = finalQuery.replace(/\/\*[\s\S]*?\*\//g, "");
         strippedQuery = strippedQuery.replace(/--.*$/gm, "");
         strippedQuery = strippedQuery.replace(/['"`[][^'"`\]]*['"`\]]/g, "");
-        const hasLimit = /\bLIMIT\b/i.test(strippedQuery);
+        
+        // Find the last occurrences of LIMIT and closing parenthesis.
+        // A LIMIT is only considered "outer" (applying to the main query) if it 
+        // appears after all subqueries/CTEs (i.e. after the last closing parenthesis).
+        const lastLimitIndex = strippedQuery.toUpperCase().lastIndexOf("LIMIT");
+        const lastParenIndex = strippedQuery.lastIndexOf(")");
+        // SQLite LIMIT/OFFSET expressions cannot contain subqueries, so no parens should follow.
+        const hasLimit = lastLimitIndex !== -1 && lastLimitIndex > lastParenIndex;
+
         if (isLimitable && !hasLimit) {
           finalQuery = `${finalQuery} LIMIT ${limit}`;
           if (offset > 0) {
@@ -291,7 +299,7 @@ export function createReadQueryTool(adapter: SqliteAdapter): ToolDefinition {
           }
         } else if (isLimitable && hasLimit && offset > 0) {
           // Query already has LIMIT, just append OFFSET if it doesn't have one
-          if (!/\bOFFSET\b/i.test(finalQuery)) {
+          if (!/\bOFFSET\b/i.test(strippedQuery)) {
             finalQuery = `${finalQuery} OFFSET ${offset}`;
           }
         }
