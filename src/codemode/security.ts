@@ -38,17 +38,17 @@ export class CodeModeSecurityManager {
           error: err instanceof Error ? err : new Error(String(err)),
         });
       });
-    } else if (process.env["FORCE_IN_MEMORY_RATE_LIMIT"] === "true") {
-      logger.warn(
-        "SECURITY WARNING: Using in-memory rate limit store for Code Mode due to FORCE_IN_MEMORY_RATE_LIMIT=true.",
-        { module: "CODEMODE" }
-      );
     } else if (
       process.env["NODE_ENV"] !== "development" &&
       process.env["NODE_ENV"] !== "test"
     ) {
       throw new Error(
         "CRITICAL: REDIS_URL is required for Code Mode rate limiting. If running a single instance or local dev, set FORCE_IN_MEMORY_RATE_LIMIT=true to bypass."
+      );
+    } else if (process.env["FORCE_IN_MEMORY_RATE_LIMIT"] === "true") {
+      logger.warn(
+        "SECURITY WARNING: Using in-memory rate limit store for Code Mode due to FORCE_IN_MEMORY_RATE_LIMIT=true.",
+        { module: "CODEMODE" }
       );
     }
   }
@@ -81,10 +81,7 @@ export class CodeModeSecurityManager {
     }
 
     // Check for blocked patterns
-    const strippedCode = code
-      .normalize("NFKC")
-      .replace(/\/\*[\s\S]*?\*\//g, " ") // block comments
-      .replace(/\/\/[^\n]*/g, " "); // line comments
+    const strippedCode = code.normalize("NFKC");
 
     for (const pattern of this.config.blockedPatterns) {
       if (pattern.test(strippedCode)) {

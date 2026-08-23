@@ -156,7 +156,7 @@ function createExecuteCodeTool(adapter: SqliteAdapter): ToolDefinition {
             : adapter.getToolDefinitions();
             
         // Enforce user scope matching so write users can't execute admin tools via Code Mode
-        const effectiveScopes = _context.auth?.scopes ?? ["admin"];
+        const effectiveScopes = _context.auth !== undefined ? (_context.auth.scopes ?? []) : ["admin"];
         const accessibleToolNames = new Set(getAccessibleTools(effectiveScopes));
         
         const allTools = baseTools.filter(t => {

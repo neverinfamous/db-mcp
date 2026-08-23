@@ -55,6 +55,7 @@ describe("CodeModeSecurityManager", () => {
     it("should block require()", () => {
       const result = security.validateCode('const fs = require("fs");');
       expect(result.valid).toBe(false);
+      console.log('ERRORS:', result.errors);
       expect(result.errors.some((e) => e.includes("Blocked pattern"))).toBe(
         true,
       );
