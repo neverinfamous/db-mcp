@@ -122,7 +122,7 @@ export function applyScopeEnforcementMiddleware(
 
     const rpcMethod = body?.method;
 
-    if (rpcMethod === "tools/list") {
+    if (rpcMethod === "tools/list" || rpcMethod === "resources/list" || rpcMethod === "prompts/list") {
       const originalJson = res.json;
       const scopes = req.auth.scopes;
 
@@ -130,19 +130,32 @@ export function applyScopeEnforcementMiddleware(
         typeof val === "object" && val !== null && !Array.isArray(val);
 
       res.json = function (this: Response, data: unknown): Response {
-        if (
-          isRecord(data) &&
-          isRecord(data["result"]) &&
-          Array.isArray(data["result"]["tools"])
-        ) {
-          data["result"]["tools"] = data["result"]["tools"].filter(
-            (tool: unknown) => {
-              if (isRecord(tool) && typeof tool["name"] === "string") {
-                return scopesGrantToolAccess(scopes, tool["name"]);
-              }
-              return false;
-            },
-          );
+        if (isRecord(data) && isRecord(data["result"])) {
+          if (rpcMethod === "tools/list" && Array.isArray(data["result"]["tools"])) {
+            data["result"]["tools"] = data["result"]["tools"].filter(
+              (tool: unknown) => {
+                if (isRecord(tool) && typeof tool["name"] === "string") {
+                  return scopesGrantToolAccess(scopes, tool["name"]);
+                }
+                return false;
+              },
+            );
+          } else if (rpcMethod === "resources/list" && Array.isArray(data["result"]["resources"])) {
+            data["result"]["resources"] = data["result"]["resources"].filter(
+              (resItem: unknown) => {
+                if (isRecord(resItem) && typeof resItem["uri"] === "string") {
+                  const resourceUri = resItem["uri"];
+                  const requiredScope = resourceUri.startsWith("sqlite://audit") ? "admin" : "read";
+                  return requiredScope === "admin" ? hasAdminScope(scopes) : hasReadScope(scopes);
+                }
+                return false;
+              },
+            );
+          } else if (rpcMethod === "prompts/list" && Array.isArray(data["result"]["prompts"])) {
+            if (!hasReadScope(scopes)) {
+              data["result"]["prompts"] = [];
+            }
+          }
         }
         return originalJson.call(this, data);
       };

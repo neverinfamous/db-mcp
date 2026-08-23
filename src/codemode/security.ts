@@ -232,11 +232,8 @@ export class CodeModeSecurityManager {
     };
 
     if (result.success) {
-      // L-6: Redact common credential patterns from code preview before logging
-      // to prevent leaking embedded secrets (e.g., `const key = "sk-live-..."`)
-      const safePreview = codePreview
-        .substring(0, 50)
-        .replace(SENSITIVE_KEY_PATTERN, "[REDACTED]");
+      // codePreview is already redacted by createExecutionRecord
+      const safePreview = codePreview.substring(0, 50);
       logger.info(`Code execution completed: ${safePreview}...`, logContext);
     } else {
       const safeError = result.error
@@ -263,14 +260,14 @@ export class CodeModeSecurityManager {
     readonly: boolean,
     clientId?: string,
   ): ExecutionRecord {
+    const redactedCode = code.replace(SENSITIVE_KEY_PATTERN, "[REDACTED]");
     return {
       id: crypto.randomUUID(),
       clientId,
       timestamp: new Date(),
-      codePreview: (code.length > 200
-        ? code.substring(0, 200) + "..."
-        : code
-      ).replace(SENSITIVE_KEY_PATTERN, "[REDACTED]"),
+      codePreview: redactedCode.length > 200
+        ? redactedCode.substring(0, 200) + "..."
+        : redactedCode,
       result,
       readonly,
     };

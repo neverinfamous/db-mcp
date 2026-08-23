@@ -242,7 +242,7 @@ export function sanitizePromptInjection(value: unknown): unknown {
       "&lt;/$1&gt;"
     );
     // Neutralize markdown links and images (e.g. [text](url) or ![alt](url)) to prevent blind SSRF and exfiltration
-    sanitized = sanitized.replace(/(?:!?)\[(.*?)\]\((.*?)\)/gs, "[LINK REDACTED: $1]($2)");
+    sanitized = sanitized.replace(/(?:!?)\[(.*?)\]\((.*?)\)/gs, "[LINK REDACTED: $1]");
     return sanitized;
   }
   if (Array.isArray(value)) {
