@@ -1,0 +1,24 @@
+import { Command } from "commander";
+import { VERSION } from "../version.js";
+import { registerStartCommand } from "./commands/start.js";
+import { registerInitCommand } from "./commands/init.js";
+import { registerDoctorCommand } from "./commands/doctor.js";
+
+export function createCli(): Command {
+  const program = new Command();
+
+  program
+    .name("db-mcp")
+    .description("SQLite MCP Server — Secure Database Administration & Observability")
+    .version(VERSION)
+    .option("--debug", "Enable debug logging")
+    .option("--verbose", "Enable verbose logging")
+    .option("--log-level <level>", "Set exact log level");
+
+  // Register commands
+  registerStartCommand(program);
+  registerInitCommand(program);
+  registerDoctorCommand(program);
+
+  return program;
+}
