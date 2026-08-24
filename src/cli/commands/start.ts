@@ -35,6 +35,7 @@ const StartOptionsSchema = z.object({
   auditBackupData: z.boolean().optional(),
   config: z.string().optional(),
   dumpConfig: z.boolean().optional(),
+  json: z.boolean().optional(),
   name: z.string().optional(),
   version: z.string().optional(),
   metricsExport: z.string().optional(),
@@ -77,6 +78,7 @@ export function registerStartCommand(program: Command): void {
     // Server Options
     .option("-c, --config <path>", "Load configuration from YAML/JSON file")
     .option("--dump-config", "Print the resolved configuration and exit")
+    .option("--json", "Alias for --dump-config (print resolved configuration and exit)")
     .option("--name <name>", "Server name")
     .option("--version <version>", "Server version")
     .option("--metrics-export <type>", "Export metrics at HTTP /metrics")
@@ -209,7 +211,7 @@ export function registerStartCommand(program: Command): void {
           process.exit(4);
         }
 
-        if (options.dumpConfig) {
+        if (options.dumpConfig || options.json) {
           const safeConfig: McpServerConfig = structuredClone(parsedConfig);
           if (typeof safeConfig.authToken === "string") {
             safeConfig.authToken = "***REDACTED***";
