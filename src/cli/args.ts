@@ -40,6 +40,9 @@ const CLI_OPTIONS = {
   "tool-filter": { type: "string" },
   help: { type: "boolean", short: "h" },
   json: { type: "boolean" },
+  "log-level": { type: "string" },
+  "audit-redact": { type: "boolean" },
+  "rate-limit-max": { type: "string" },
 } as const;
 
 /**
@@ -54,7 +57,7 @@ export function parseArgs(): {
   try {
     parsed = nodeParseArgs({
       options: CLI_OPTIONS,
-      strict: false,
+      strict: true,
       tokens: true,
     });
   } catch (error) {
