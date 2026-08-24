@@ -421,9 +421,8 @@ describe("Security: Identifier Validation", () => {
       expect(quoteIdentifier("users")).toBe('"users"');
     });
 
-    it("should throw for identifiers with embedded special characters", () => {
-      // quoteIdentifier validates pattern first
-      expect(() => quoteIdentifier('my"table')).toThrow(InvalidIdentifierError);
+    it("should escape identifiers with embedded special characters", () => {
+      expect(quoteIdentifier('my"table')).toBe('"my""table"');
     });
   });
 });
