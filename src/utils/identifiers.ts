@@ -382,14 +382,7 @@ export function quoteIdentifier(name: string): string {
     );
   }
 
-  if (!IDENTIFIER_PATTERN.test(name)) {
-    throw new InvalidIdentifierError(
-      name,
-      "Identifier contains invalid characters. Must start with a letter or underscore and contain only letters, digits, or underscores",
-    );
-  }
-
-  // Escape any embedded double quotes (defensive - pattern should prevent this)
+  // Escape any embedded double quotes by doubling them
   const escaped = name.replace(/"/g, '""');
 
   return `"${escaped}"`;
