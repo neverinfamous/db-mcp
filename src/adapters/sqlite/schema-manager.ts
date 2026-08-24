@@ -279,17 +279,10 @@ export class SchemaManager {
     const cached = this.getCached(cacheKey) as TableInfo | undefined;
     if (cached) return cached;
 
-    // Validate table name
-    if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(tableName)) {
-      throw new DbMcpError(
-        "Invalid table name",
-        "INVALID_TABLE",
-        ErrorCategory.VALIDATION,
-      );
-    }
-
+    // Use quoteIdentifier to safely construct queries for any valid SQLite table name
+    const safeTable = quoteIdentifier(tableName);
     const result = await this.executor.executeReadQuery(
-      `PRAGMA table_info("${tableName}")`,
+      `PRAGMA table_info(${safeTable})`,
     );
 
     // Check if table exists (PRAGMA returns empty for non-existent tables)
@@ -320,7 +313,7 @@ export class SchemaManager {
     let strict = false;
     try {
       const listResult = await this.executor.executeReadQuery(
-        `PRAGMA table_list("${tableName}")`,
+        `PRAGMA table_list(${safeTable})`,
       );
       if (listResult.rows && listResult.rows.length > 0) {
         strict = listResult.rows[0]?.["strict"] === 1;
