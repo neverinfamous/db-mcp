@@ -17,15 +17,17 @@ export function registerInitCommand(program: Command): void {
     .description("Interactive wizard to initialize db-mcp.config.json")
     .option("-y, --yes", "Skip interactive prompts and use defaults")
     .option("--json", "Output structured JSON on completion (implies --yes if no TTY or CI)")
-    .action(async (rawOptions: unknown) => {
+    .action(async (rawOptions: unknown, command: Command) => {
       const options = InitOptionsSchema.parse(rawOptions);
+      const globalOpts = command.parent?.opts() ?? {};
+      const isQuiet = globalOpts["quiet"] === true;
       const isCi = process.env["CI"] === "true" || process.env["CI"] === "1";
       const isTty = process.stdout.isTTY && process.stdin.isTTY;
       const isNonInteractive = options.yes ?? (isCi || !isTty);
       
       const config: Partial<McpServerConfig> = { databases: [] };
 
-      if (!options.json && !isNonInteractive) {
+      if (!options.json && !isNonInteractive && !isQuiet) {
         p.intro(pc.bgCyan(pc.black(" db-mcp configuration wizard ")));
       }
 
@@ -104,7 +106,7 @@ export function registerInitCommand(program: Command): void {
       const fullPath = path.join(process.cwd(), filename);
       
       let s;
-      if (!options.json) {
+      if (!options.json && !isNonInteractive && !isQuiet) {
         s = p.spinner();
         s.start("Writing configuration file...");
       }
@@ -116,13 +118,17 @@ export function registerInitCommand(program: Command): void {
         } else if (s) {
           s.stop(`Successfully wrote configuration to ${filename}`);
           p.outro(`You can now run ${pc.cyan("db-mcp start -c " + filename)}`);
+        } else if (!isQuiet) {
+          console.error(pc.green(`Successfully wrote configuration to ${filename}`));
         }
       } catch (err: unknown) {
         if (options.json) {
           const errMsg = err instanceof Error ? err.message : String(err);
           process.stdout.write(JSON.stringify({ success: false, error: errMsg }, null, 2) + "\n");
-        } else if (s) {
-          s.stop();
+        } else {
+          if (s) {
+            s.stop();
+          }
           if (err instanceof Error) {
               console.error(pc.red(`Failed to write configuration: ${err.message}`));
           } else {
