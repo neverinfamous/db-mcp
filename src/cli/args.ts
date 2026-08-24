@@ -41,6 +41,8 @@ const CLI_OPTIONS = {
   help: { type: "boolean", short: "h" },
   json: { type: "boolean" },
   "log-level": { type: "string" },
+  debug: { type: "boolean" },
+  verbose: { type: "boolean" },
   "audit-redact": { type: "boolean" },
   "rate-limit-max": { type: "string" },
 } as const;
@@ -52,6 +54,9 @@ export function parseArgs(): {
   cliConfig: Partial<McpServerConfig>;
   dumpConfig: boolean;
   configPath?: string;
+  debug?: boolean;
+  verbose?: boolean;
+  logLevel?: string;
 } {
   let parsed;
   try {
@@ -63,7 +68,7 @@ export function parseArgs(): {
   } catch (error) {
     console.error(`Error parsing arguments: ${(error as Error).message}`);
     console.error("Run 'db-mcp --help' for usage information.");
-    process.exit(1);
+    process.exit(4);
   }
 
   const { values, tokens } = parsed;
@@ -178,6 +183,9 @@ export function parseArgs(): {
     cliConfig: config,
     dumpConfig: values["dump-config"] === true,
     ...(values.config !== undefined ? { configPath: values.config } : {}),
+    ...(values.debug !== undefined ? { debug: values.debug } : {}),
+    ...(values.verbose !== undefined ? { verbose: values.verbose } : {}),
+    ...(values["log-level"] !== undefined ? { logLevel: values["log-level"] } : {}),
   };
 }
 
@@ -239,6 +247,8 @@ Server Options:
                               Mixed: core,json,-text (whitelist with exclusions)
                               Legacy: -vector,-geo (exclusion from all)
   --json                    Output command options schema as structured JSON (when used with --help)
+  --debug                   Enable verbose debug logging
+  --verbose                 Enable verbose logging
 
 Environment Variables:
   MCP_HOST                  Host/IP to bind to (default: 127.0.0.1)

@@ -67,6 +67,7 @@
     "@modelcontextprotocol/sdk": "1.30.0",
     "acorn": "^8.18.0",
     "cors": "2.8.6",
+    "cosmiconfig": "^10.0.0",
     "express": "5.2.1",
     "express-rate-limit": "^8.6.2",
     "isolated-vm": "^7.0.1",
@@ -110,15 +111,13 @@
     "minimatch": "10.2.5",
     "brace-expansion": "5.0.6"
   },
-  "workspaces": [
-    "."
-  ],
-  "pnpm.overrides": {
-    "diff": "9.0.0",
-    "@isaacs/brace-expansion": "5.0.1",
-    "tar": "7.5.16",
-    "minimatch": "10.2.5",
-    "brace-expansion": "5.0.6",
-    "esbuild": "^0.28.1"
+  "workspaces": ["."],
+  "rrides\": {\n   ": {
+    "9.0.": "    \"",
+    "brace-expansion\": \"5.0.": "    \"",
+    ".5.": "\n    \"",
+    "h\": \"10.2": "\n    \"",
+    "pansion\": \"5.0.": "    \"",
+    ": \"^0.2": "\n  }\n}1"
   }
 }

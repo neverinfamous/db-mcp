@@ -1,27 +1,28 @@
-import fs from "node:fs";
-import yaml from "yaml";
+import { cosmiconfigSync } from "cosmiconfig";
 import { logger } from "../utils/logger/index.js";
 import type { McpServerConfig } from "../types/index.js";
 
 /**
- * Load configuration from a JSON or YAML file
+ * Load configuration from file (auto-discovered or explicit)
  */
-export function loadConfigFile(configPath: string): Partial<McpServerConfig> {
+export function loadConfigFile(configPath?: string): Partial<McpServerConfig> {
   try {
-    const fileContent = fs.readFileSync(configPath, "utf-8");
-    const parsed: unknown = configPath.endsWith(".yaml") || configPath.endsWith(".yml")
-      ? yaml.parse(fileContent)
-      : JSON.parse(fileContent);
+    const explorer = cosmiconfigSync("db-mcp");
+    const result = configPath
+      ? explorer.load(configPath)
+      : explorer.search();
 
-    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-      return parsed;
+    if (result && !result.isEmpty) {
+      if (typeof result.config === "object" && result.config !== null && !Array.isArray(result.config)) {
+        return result.config as Partial<McpServerConfig>;
+      }
     }
     return {};
   } catch (error) {
-    logger.error(`Failed to load config file: ${configPath}`, {
+    logger.error(`Failed to load config file${configPath ? `: ${configPath}` : ""}`, {
       error: error instanceof Error ? error : new Error(String(error)),
       module: "CLI",
     });
-    process.exit(1);
+    process.exit(4);
   }
 }

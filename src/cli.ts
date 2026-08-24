@@ -6,12 +6,13 @@
  */
 
 import { createServer, DEFAULT_CONFIG } from "./server/mcp-server.js";
-import { logger } from "./utils/logger/index.js";
+import { logger, type LogLevel } from "./utils/logger/index.js";
 import type { McpServerConfig } from "./types/index.js";
 import { parseArgs } from "./cli/args.js";
 import { loadEnvConfig } from "./cli/env.js";
 import { loadConfigFile } from "./cli/config-loader.js";
 import { McpServerConfigSchema } from "./cli/schema.js";
+import { ZodError } from "zod";
 
 /**
  * Main entry point
@@ -19,10 +20,18 @@ import { McpServerConfigSchema } from "./cli/schema.js";
 async function main(): Promise<void> {
   try {
     // Parse CLI args first to get config path and dump flag
-    const { cliConfig, dumpConfig, configPath } = parseArgs();
+    const { cliConfig, dumpConfig, configPath, debug, verbose, logLevel } = parseArgs();
 
-    // Load config file if specified
-    const fileConfig = configPath ? loadConfigFile(configPath) : {};
+    if (debug === true) {
+      logger.setLevel("debug");
+    } else if (verbose === true) {
+      logger.setLevel("info");
+    } else if (logLevel !== undefined) {
+      logger.setLevel(logLevel as LogLevel);
+    }
+
+    // Load config file (explicit or auto-discovered)
+    const fileConfig = loadConfigFile(configPath);
 
     // Load configuration from environment
     const envConfig = loadEnvConfig();
@@ -42,10 +51,16 @@ async function main(): Promise<void> {
     try {
       config = McpServerConfigSchema.parse(merged) as unknown as McpServerConfig;
     } catch (error) {
-      if (error instanceof Error) {
+      if (error instanceof ZodError) {
+        console.error("Configuration Error:");
+        error.issues.forEach(issue => {
+          const path = issue.path.join(".");
+          console.error(`  - ${path ? `'${path}': ` : ""}${issue.message}`);
+        });
+      } else if (error instanceof Error) {
         console.error(`Configuration Error: ${error.message}`);
       }
-      process.exit(1);
+      process.exit(4);
     }
 
     if (dumpConfig) {
@@ -74,7 +89,7 @@ async function main(): Promise<void> {
         "FATAL SECURITY ERROR: HTTP transport in production requires authentication (--oauth-enabled or --auth-token). If you intend to run without authentication, you must explicitly pass --no-auth-enforcement.",
         { module: "SERVER" },
       );
-      process.exit(1);
+      process.exit(2);
     }
 
     // Create server
@@ -114,7 +129,7 @@ async function main(): Promise<void> {
             "FATAL: SQLCipher encryption is only supported with the native better-sqlite3 backend. Use --sqlite-native or specify backend: 'better-sqlite3' in config.",
             { module: "CLI" },
           );
-          process.exit(1);
+          process.exit(4);
         }
 
         if (options.backend === "better-sqlite3") {
