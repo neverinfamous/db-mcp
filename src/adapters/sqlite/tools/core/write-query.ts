@@ -4,6 +4,8 @@ import type { ToolDefinition, RequestContext } from "../../../../types/index.js"
 import { write } from "../../../../utils/annotations.js";
 import { formatHandlerError, ValidationError, ConflictError } from "../../../../utils/errors/index.js";
 import { resolveAliases } from "../../types.js";
+import sqliteParser from "sqlite-parser";
+
 /**
  * Execute a write SQL query (INSERT, UPDATE, DELETE)
  */
@@ -36,7 +38,6 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
 
       // Validate statement type: only allow DML statements.
       // Support CTE-prefixed writes (WITH ... INSERT/UPDATE/DELETE/REPLACE).
-      const trimmedUpper = input.query.trim().toUpperCase();
       const allowedPrefixes = ["INSERT", "UPDATE", "DELETE", "REPLACE"];
       const rejectedPrefixes = [
         "SELECT",
@@ -53,25 +54,41 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
         "ANALYZE",
       ];
 
-      // For CTE-prefixed queries (WITH ...), look past the CTE preamble
-      // to find the main DML keyword. We strip balanced parenthesized groups
-      // so inner SELECT/etc. in CTE bodies don't cause false matches.
-      let leadingKeyword = /^([A-Z]+)/.exec(trimmedUpper)?.[1] ?? "";
-      if (leadingKeyword === "WITH") {
-        // Fast O(N) parenthetical stripping to find the main DML keyword
-        let stripped = "";
-        let depth = 0;
-        for (let i = 4; i < trimmedUpper.length; i++) {
-          if (trimmedUpper[i] === "(") depth++;
-          else if (trimmedUpper[i] === ")") depth--;
-          else if (depth === 0) stripped += trimmedUpper[i];
+      let leadingKeyword = "";
+      
+      // Attempt to parse the AST to deterministically identify the primary statement type.
+      // This correctly handles complex CTEs, string literals, and nested parentheses
+      // without false positives.
+      try {
+        const ast = sqliteParser(input.query) as { statement?: Array<{ variant?: string, action?: string }> };
+        if (ast && typeof ast === "object" && Array.isArray(ast.statement) && ast.statement.length > 0) {
+          const stmt = ast.statement[0];
+          if (stmt && stmt.variant) {
+            leadingKeyword = stmt.variant.toUpperCase();
+            if (leadingKeyword === "INSERT" && stmt.action === "replace") {
+              leadingKeyword = "REPLACE";
+            }
+          }
         }
-        const mainMatch =
-          /\b(INSERT|UPDATE|DELETE|REPLACE|SELECT|PRAGMA|EXPLAIN|CREATE|ALTER|DROP|TRUNCATE|ATTACH|DETACH|VACUUM|REINDEX|ANALYZE)\b/.exec(
-            stripped,
-          );
-        if (mainMatch) {
-          leadingKeyword = mainMatch[1] ?? "";
+      } catch {
+        // Fallback to string-walking heuristic if parser fails (e.g., partial queries or unsupported syntax)
+        const trimmedUpper = input.query.trim().toUpperCase();
+        leadingKeyword = /^([A-Z]+)/.exec(trimmedUpper)?.[1] ?? "";
+        if (leadingKeyword === "WITH") {
+          let stripped = "";
+          let depth = 0;
+          for (let i = 4; i < trimmedUpper.length; i++) {
+            if (trimmedUpper[i] === "(") depth++;
+            else if (trimmedUpper[i] === ")") depth--;
+            else if (depth === 0) stripped += trimmedUpper[i];
+          }
+          const mainMatch =
+            /\b(INSERT|UPDATE|DELETE|REPLACE|SELECT|PRAGMA|EXPLAIN|CREATE|ALTER|DROP|TRUNCATE|ATTACH|DETACH|VACUUM|REINDEX|ANALYZE)\b/.exec(
+              stripped,
+            );
+          if (mainMatch) {
+            leadingKeyword = mainMatch[1] ?? "";
+          }
         }
       }
 
