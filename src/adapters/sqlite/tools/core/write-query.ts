@@ -60,11 +60,11 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
       // This correctly handles complex CTEs, string literals, and nested parentheses
       // without false positives.
       try {
-        const ast = sqliteParser(input.query) as { statement?: Array<{ variant?: string, action?: string }> };
-        if (ast && typeof ast === "object" && Array.isArray(ast.statement) && ast.statement.length > 0) {
+        const ast = sqliteParser(input.query) as { statement?: { variant?: string; action?: string }[] } | null;
+        if (ast !== null && Array.isArray(ast.statement) && ast.statement.length > 0) {
           const stmt = ast.statement[0];
-          if (stmt && stmt.variant) {
-            leadingKeyword = stmt.variant.split(" ")[0].toUpperCase();
+          if (stmt?.variant !== undefined) {
+            leadingKeyword = stmt.variant.split(" ")[0]?.toUpperCase() ?? "";
             if (leadingKeyword === "INSERT" && stmt.action === "replace") {
               leadingKeyword = "REPLACE";
             }
