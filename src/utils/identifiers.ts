@@ -375,11 +375,10 @@ export function quoteIdentifier(name: string): string {
     );
   }
 
-  // Basic pattern validation - allows letters, digits, underscores
-  if (!IDENTIFIER_PATTERN.test(name)) {
+  if (name.includes("\x00")) {
     throw new InvalidIdentifierError(
       name,
-      "Identifier contains invalid characters. Must start with a letter or underscore and contain only letters, digits, or underscores",
+      "Identifier contains invalid characters (null bytes).",
     );
   }
 
