@@ -1,3 +1,4 @@
+import { parseArgs as nodeParseArgs } from "node:util";
 import { VERSION } from "../version.js";
 import { parseAllowedIoRoots } from "../utils/security-utils.js";
 import type { McpServerConfig, DatabaseConfig } from "../types/index.js";
@@ -8,6 +9,39 @@ import {
   DEFAULT_AUDIT_BACKUP_MAX_COUNT,
 } from "../audit/types.js";
 
+const CLI_OPTIONS = {
+  transport: { type: "string", short: "t" },
+  port: { type: "string", short: "p" },
+  "server-host": { type: "string" },
+  stateless: { type: "boolean" },
+  "enable-hsts": { type: "boolean" },
+  "no-auth-enforcement": { type: "boolean" },
+  "oauth-enabled": { type: "boolean", short: "o" },
+  "oauth-issuer": { type: "string" },
+  "oauth-audience": { type: "string" },
+  "oauth-jwks-uri": { type: "string" },
+  "oauth-clock-tolerance": { type: "string" },
+  sqlite: { type: "string", multiple: true },
+  "sqlite-native": { type: "string", multiple: true },
+  csv: { type: "boolean", multiple: true },
+  spatialite: { type: "boolean", multiple: true },
+  "encryption-key": { type: "string", multiple: true },
+  "audit-log": { type: "string" },
+  "audit-no-redact": { type: "boolean" },
+  "audit-reads": { type: "boolean" },
+  "audit-backup": { type: "boolean" },
+  "audit-backup-data": { type: "boolean" },
+  "metrics-export": { type: "string" },
+  "allowed-io-roots": { type: "string" },
+  config: { type: "string", short: "c" },
+  "dump-config": { type: "boolean" },
+  name: { type: "string" },
+  version: { type: "string" },
+  "tool-filter": { type: "string" },
+  help: { type: "boolean", short: "h" },
+  json: { type: "boolean" },
+} as const;
+
 /**
  * Parse command line arguments
  */
@@ -16,203 +50,119 @@ export function parseArgs(): {
   dumpConfig: boolean;
   configPath?: string;
 } {
-  const args = process.argv.slice(2);
+  let parsed;
+  try {
+    parsed = nodeParseArgs({
+      options: CLI_OPTIONS,
+      strict: true,
+      tokens: true,
+    });
+  } catch (error) {
+    console.error(`Error parsing arguments: ${(error as Error).message}`);
+    console.error("Run 'db-mcp --help' for usage information.");
+    process.exit(1);
+  }
+
+  const { values, tokens } = parsed;
+
+  if (values.help) {
+    if (values.json) {
+      process.stdout.write(JSON.stringify({ options: CLI_OPTIONS }, null, 2) + "\n");
+    } else {
+      printHelp();
+    }
+    process.exit(0);
+  }
+
   const config: Partial<McpServerConfig> = {};
   const databases: DatabaseConfig[] = [];
 
-  // Track extension flags (apply to last native sqlite database)
-  let enableCsv = false;
-  let enableSpatialite = false;
+  // Reconstruct databases array in order using tokens
+  for (const token of tokens) {
+    if (token.kind !== "option") continue;
 
-  // Track audit flags
-  let auditLogPath: string | undefined;
-  let auditRedact = true;
-  let auditReads = false;
-  let auditBackup = false;
-  let auditBackupData = false;
-
-  // Track observability flags
-  let metricsExport: "prometheus" | undefined;
-
-  let dumpConfig = false;
-  let configPath: string | undefined;
-
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
-
-    if (arg === "--transport" || arg === "-t") {
-      const value = args[++i];
-      if (value === "stdio" || value === "http" || value === "sse") {
-        config.transport = value;
-      }
-    } else if (arg === "--port" || arg === "-p") {
-      const portValue = args[++i];
-      if (portValue) {
-        config.port = parseInt(portValue, 10);
-      }
-    } else if (arg === "--server-host") {
-      const hostValue = args[++i];
-      if (hostValue) {
-        config.host = hostValue;
-      }
-    } else if (arg === "--stateless") {
-      // Enable stateless HTTP mode (no session management, no SSE)
-      config.statelessHttp = true;
-    } else if (arg === "--enable-hsts") {
-      config.enableHSTS = true;
-    } else if (arg === "--no-auth-enforcement") {
-      config.noAuthEnforcement = true;
-    } else if (arg === "--oauth-enabled" || arg === "-o") {
-      if (!config.oauth) {
-        config.oauth = { enabled: true };
-      } else {
-        config.oauth.enabled = true;
-      }
-    } else if (arg === "--oauth-issuer") {
-      const issuerValue = args[++i];
-      if (issuerValue) {
-        config.oauth ??= { enabled: true };
-        config.oauth.authorizationServerUrl = issuerValue;
-        config.oauth.issuer = issuerValue;
-      }
-    } else if (arg === "--oauth-audience") {
-      const audValue = args[++i];
-      if (audValue) {
-        config.oauth ??= { enabled: true };
-        config.oauth.audience = audValue;
-      }
-    } else if (arg === "--oauth-jwks-uri") {
-      const jwksValue = args[++i];
-      if (jwksValue) {
-        config.oauth ??= { enabled: true };
-        config.oauth.jwksUri = jwksValue;
-      }
-    } else if (arg === "--oauth-clock-tolerance") {
-      const tolValue = args[++i];
-      if (tolValue) {
-        config.oauth ??= { enabled: true };
-        config.oauth.clockTolerance = parseInt(tolValue, 10);
-      }
-    } else if (arg === "--name") {
-      const nameValue = args[++i];
-      if (nameValue) {
-        config.name = nameValue;
-      }
-    } else if (arg === "--version") {
-      const versionValue = args[++i];
-      if (versionValue) {
-        config.version = versionValue;
-      }
-    } else if (arg === "--tool-filter") {
-      const filterValue = args[++i];
-      if (filterValue) {
-        config.toolFilter = filterValue;
-      }
-    } else if (arg === "--sqlite") {
-      const dbPath = args[++i];
-      if (dbPath) {
-        databases.push({
-          type: "sqlite",
-          connectionString: dbPath,
-        });
-      }
-    } else if (arg === "--sqlite-native") {
-      const dbPath = args[++i];
-      if (dbPath) {
-        databases.push({
-          type: "sqlite",
-          connectionString: dbPath,
-          options: {
-            backend: "better-sqlite3",
-            csv: enableCsv,
-            spatialite: enableSpatialite,
-          },
-        });
-      }
-    } else if (arg === "--csv") {
-      enableCsv = true;
-      // Apply to already-added native database if exists
+    if (token.name === "sqlite") {
+      databases.push({
+        type: "sqlite",
+        connectionString: token.value,
+      });
+    } else if (token.name === "sqlite-native") {
+      databases.push({
+        type: "sqlite",
+        connectionString: token.value,
+        options: {
+          backend: "better-sqlite3",
+        },
+      });
+    } else if (token.name === "csv") {
       const lastDb = databases[databases.length - 1];
       if (lastDb?.options && "backend" in lastDb.options) {
         lastDb.options["csv"] = true;
       }
-    } else if (arg === "--spatialite") {
-      enableSpatialite = true;
-      // Apply to already-added native database if exists
+    } else if (token.name === "spatialite") {
       const lastDb = databases[databases.length - 1];
       if (lastDb?.options && "backend" in lastDb.options) {
         lastDb.options["spatialite"] = true;
       }
-    } else if (arg === "--encryption-key") {
-      const keyValue = args[++i];
-      if (keyValue) {
-        // Apply to already-added native database if exists
-        const lastDb = databases[databases.length - 1];
-        if (lastDb?.options && "backend" in lastDb.options) {
-          lastDb.options["encryptionKey"] = keyValue;
-        } else {
-          console.error(
-            "Error: --encryption-key must be specified after --sqlite-native",
-          );
-          process.exit(1);
-        }
+    } else if (token.name === "encryption-key") {
+      const lastDb = databases[databases.length - 1];
+      if (lastDb?.options && "backend" in lastDb.options) {
+        lastDb.options["encryptionKey"] = token.value;
+      } else {
+        console.error(
+          "Error: --encryption-key must be specified after --sqlite-native"
+        );
+        process.exit(1);
       }
-    } else if (arg === "--audit-log") {
-      const logPath = args[++i];
-      if (logPath) {
-        auditLogPath = logPath;
-      }
-    } else if (arg === "--audit-no-redact") {
-      auditRedact = false;
-    } else if (arg === "--audit-reads") {
-      auditReads = true;
-    } else if (arg === "--audit-backup") {
-      auditBackup = true;
-    } else if (arg === "--audit-backup-data") {
-      auditBackupData = true;
-    } else if (arg === "--metrics-export") {
-      const metricsValue = args[++i];
-      if (metricsValue === "prometheus") {
-        metricsExport = "prometheus";
-      }
-    } else if (arg === "--allowed-io-roots") {
-      const rootsValue = args[++i];
-      if (rootsValue) {
-        config.allowedIoRoots = parseAllowedIoRoots(rootsValue);
-      }
-    } else if (arg === "--config" || arg === "-c") {
-      const pathValue = args[++i];
-      if (pathValue) {
-        configPath = pathValue;
-      }
-    } else if (arg === "--dump-config") {
-      dumpConfig = true;
-    } else if (arg === "--help" || arg === "-h") {
-      printHelp();
-      process.exit(0);
     }
   }
 
-  if (databases.length > 0) {
-    config.databases = databases;
+  if (values.transport === "stdio" || values.transport === "http" || values.transport === "sse") {
+    config.transport = values.transport;
+  }
+  if (values.port) config.port = parseInt(values.port, 10);
+  if (values["server-host"]) config.host = values["server-host"];
+  if (values.stateless) config.statelessHttp = true;
+  if (values["enable-hsts"]) config.enableHSTS = true;
+  if (values["no-auth-enforcement"]) config.noAuthEnforcement = true;
+
+  if (values["oauth-enabled"] || values["oauth-issuer"] || values["oauth-audience"] || values["oauth-jwks-uri"] || values["oauth-clock-tolerance"]) {
+    config.oauth = { enabled: true };
+    if (values["oauth-issuer"]) {
+      config.oauth.authorizationServerUrl = values["oauth-issuer"];
+      config.oauth.issuer = values["oauth-issuer"];
+    }
+    if (values["oauth-audience"]) config.oauth.audience = values["oauth-audience"];
+    if (values["oauth-jwks-uri"]) config.oauth.jwksUri = values["oauth-jwks-uri"];
+    if (values["oauth-clock-tolerance"]) config.oauth.clockTolerance = parseInt(values["oauth-clock-tolerance"], 10);
   }
 
-  if (metricsExport) {
-    config.metricsExport = metricsExport;
+  if (values.name) config.name = values.name;
+  if (values.version) config.version = values.version;
+  if (values["tool-filter"]) config.toolFilter = values["tool-filter"];
+
+  if (databases.length > 0) config.databases = databases;
+
+  if (values["metrics-export"] === "prometheus") {
+    config.metricsExport = "prometheus";
   }
 
-  // Build audit config if --audit-log was specified
-  if (auditLogPath) {
+  if (values["allowed-io-roots"]) {
+    config.allowedIoRoots = parseAllowedIoRoots(values["allowed-io-roots"]);
+  }
+
+  if (values["audit-log"]) {
+    const auditBackup = values["audit-backup"] === true;
     config.audit = {
       enabled: true,
-      logPath: auditLogPath,
-      redact: auditRedact,
-      auditReads: auditReads,
+      logPath: values["audit-log"],
+      redact: values["audit-no-redact"] !== true,
+      auditReads: values["audit-reads"] === true,
       maxSizeBytes: DEFAULT_AUDIT_LOG_MAX_SIZE_BYTES,
       ...(auditBackup && {
         backup: {
           enabled: true,
-          includeData: auditBackupData,
+          includeData: values["audit-backup-data"] === true,
           maxAgeDays: DEFAULT_AUDIT_BACKUP_MAX_AGE_DAYS,
           maxCount: DEFAULT_AUDIT_BACKUP_MAX_COUNT,
           maxDataSizeBytes: DEFAULT_AUDIT_BACKUP_MAX_DATA_SIZE_BYTES,
@@ -223,8 +173,8 @@ export function parseArgs(): {
 
   return {
     cliConfig: config,
-    dumpConfig,
-    ...(configPath !== undefined ? { configPath } : {}),
+    dumpConfig: values["dump-config"] === true,
+    ...(values.config !== undefined ? { configPath: values.config } : {}),
   };
 }
 
@@ -285,6 +235,7 @@ Server Options:
                               Groups: core, json, text, stats, vector, geo, ...
                               Mixed: core,json,-text (whitelist with exclusions)
                               Legacy: -vector,-geo (exclusion from all)
+  --json                    Output command options schema as structured JSON (when used with --help)
 
 Environment Variables:
   MCP_HOST                  Host/IP to bind to (default: 127.0.0.1)
@@ -312,6 +263,7 @@ Examples:
   db-mcp --sqlite-native ./data.db --tool-filter "starter"
   MCP_AUTH_TOKEN=my-secret db-mcp --transport http --port 3000 --sqlite ./data.db
   db-mcp --transport http --oauth-enabled --oauth-issuer http://keycloak:8080/realms/mcp --oauth-audience db-mcp --sqlite ./data.db
+  db-mcp --help --json      Output command options schema as JSON for agents
 
 For more information, visit: https://github.com/neverinfamous/db-mcp
 `);

@@ -11,6 +11,7 @@ import type { McpServerConfig } from "./types/index.js";
 import { parseArgs } from "./cli/args.js";
 import { loadEnvConfig } from "./cli/env.js";
 import { loadConfigFile } from "./cli/config-loader.js";
+import { McpServerConfigSchema } from "./cli/schema.js";
 
 /**
  * Main entry point
@@ -37,12 +38,15 @@ async function main(): Promise<void> {
         ...(cliConfig.databases ?? []),
       ],
     };
-    
-    if (typeof merged.name !== 'string' || typeof merged.version !== 'string' || typeof merged.transport !== 'string' || !Array.isArray(merged.databases)) {
-      throw new Error("Invalid configuration: missing required fields (name, version, transport, databases)");
+    let config: McpServerConfig;
+    try {
+      config = McpServerConfigSchema.parse(merged) as unknown as McpServerConfig;
+    } catch (error) {
+      if (error instanceof Error) {
+        console.error(`Configuration Error: ${error.message}`);
+      }
+      process.exit(1);
     }
-    
-    const config: McpServerConfig = merged as McpServerConfig;
 
     if (dumpConfig) {
       // Redact sensitive values before dumping
