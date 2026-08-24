@@ -31,6 +31,7 @@ import {
   setupSecurityHeaders,
   setupCors,
   setupRateLimiting,
+  setupHostValidation,
 } from "./middleware.js";
 import {
   setupStatelessEndpoints,
@@ -134,6 +135,9 @@ export class HttpTransport {
 
     // Security headers on all responses
     setupSecurityHeaders(this.state);
+
+    // Host validation to protect against DNS rebinding
+    setupHostValidation(this.state);
 
     // Configure CORS
     setupCors(this.state);

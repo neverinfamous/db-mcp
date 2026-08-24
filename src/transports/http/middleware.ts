@@ -65,6 +65,47 @@ export function setupSecurityHeaders(state: HttpTransportState): void {
 }
 
 // =============================================================================
+// Host Validation (DNS Rebinding Protection)
+// =============================================================================
+
+/**
+ * Validates the Host header to prevent DNS rebinding attacks.
+ */
+export function setupHostValidation(state: HttpTransportState): void {
+  if (!state.app) return;
+
+  const allowedHosts = process.env["ALLOWED_HOSTS"]
+    ? process.env["ALLOWED_HOSTS"].split(",").map((h) => h.trim().toLowerCase())
+    : [];
+
+  state.app.use((req: Request, res: Response, next: () => void) => {
+    // req.hostname is derived from the Host header (or X-Forwarded-Host if trust proxy is on)
+    const host = req.hostname?.toLowerCase();
+
+    // Always allow localhost and loopback addresses
+    if (!host || host === "localhost" || host === "127.0.0.1" || host === "::1") {
+      next();
+      return;
+    }
+
+    // Check against allowed hosts
+    if (allowedHosts.length > 0 && allowedHosts.includes(host)) {
+      next();
+      return;
+    }
+
+    logger.warn(`Rejected request with unrecognized host: ${host}`, {
+      module: "HTTP",
+      code: "AUTH_HOST_REJECTED",
+    });
+    res.status(403).json({
+      error: "forbidden",
+      error_description: "Unrecognized Host header. Configure ALLOWED_HOSTS to allow this domain.",
+    });
+  });
+}
+
+// =============================================================================
 // CORS
 // =============================================================================
 
@@ -175,18 +216,27 @@ export function setupRateLimiting(state: HttpTransportState): void {
       sendCommand: (...args: string[]) => redisClient.sendCommand(args),
     });
     logger.info("Configured RedisStore for rate limiting", { module: "HTTP" });
-  } else if (process.env["FORCE_IN_MEMORY_RATE_LIMIT"] === "true") {
-    logger.warn(
-      "SECURITY WARNING: Using in-memory rate limit store due to FORCE_IN_MEMORY_RATE_LIMIT=true. In multi-instance deployments, rate limits will not be synchronized.",
-      { module: "HTTP" },
-    );
-  } else if (
-    process.env["NODE_ENV"] !== "development" &&
-    process.env["NODE_ENV"] !== "test"
-  ) {
-    throw new Error(
-      "CRITICAL: REDIS_URL is required for distributed rate limiting to prevent amplification attacks. If running a single instance or local dev, set FORCE_IN_MEMORY_RATE_LIMIT=true to bypass.",
-    );
+  } else {
+    // If we're in production, we MUST have REDIS_URL.
+    if (
+      process.env["NODE_ENV"] !== "development" &&
+      process.env["NODE_ENV"] !== "test"
+    ) {
+      throw new Error(
+        "CRITICAL: REDIS_URL is required for distributed rate limiting in production to prevent amplification attacks.",
+      );
+    }
+    
+    if (process.env["FORCE_IN_MEMORY_RATE_LIMIT"] === "true") {
+      logger.warn(
+        "SECURITY WARNING: Using in-memory rate limit store due to FORCE_IN_MEMORY_RATE_LIMIT=true. In multi-instance deployments, rate limits will not be synchronized.",
+        { module: "HTTP" },
+      );
+    } else {
+      throw new Error(
+        "CRITICAL: REDIS_URL is required. If running a single instance or local dev, set FORCE_IN_MEMORY_RATE_LIMIT=true to explicitly bypass.",
+      );
+    }
   }
 
   const limiter = rateLimit({
