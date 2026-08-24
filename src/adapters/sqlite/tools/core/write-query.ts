@@ -64,7 +64,7 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
         if (ast && typeof ast === "object" && Array.isArray(ast.statement) && ast.statement.length > 0) {
           const stmt = ast.statement[0];
           if (stmt && stmt.variant) {
-            leadingKeyword = stmt.variant.toUpperCase();
+            leadingKeyword = stmt.variant.split(" ")[0].toUpperCase();
             if (leadingKeyword === "INSERT" && stmt.action === "replace") {
               leadingKeyword = "REPLACE";
             }
