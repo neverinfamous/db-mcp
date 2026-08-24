@@ -20,7 +20,8 @@ export function registerInitCommand(program: Command): void {
     .action(async (rawOptions: unknown) => {
       const options = InitOptionsSchema.parse(rawOptions);
       const isCi = process.env["CI"] === "true" || process.env["CI"] === "1";
-      const isNonInteractive = options.yes ?? isCi;
+      const isTty = process.stdout.isTTY && process.stdin.isTTY;
+      const isNonInteractive = options.yes ?? (isCi || !isTty);
       
       const config: Partial<McpServerConfig> = { databases: [] };
 
@@ -121,10 +122,11 @@ export function registerInitCommand(program: Command): void {
           const errMsg = err instanceof Error ? err.message : String(err);
           process.stdout.write(JSON.stringify({ success: false, error: errMsg }, null, 2) + "\n");
         } else if (s) {
+          s.stop();
           if (err instanceof Error) {
-              s.stop(`Failed to write configuration: ${err.message}`);
+              console.error(pc.red(`Failed to write configuration: ${err.message}`));
           } else {
-              s.stop("Failed to write configuration.");
+              console.error(pc.red("Failed to write configuration."));
           }
         }
         process.exit(1);

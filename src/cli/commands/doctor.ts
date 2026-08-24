@@ -25,8 +25,10 @@ export function registerDoctorCommand(program: Command): void {
     .option("--json", "Output structured JSON results")
     .action(async (rawOptions: unknown) => {
       const options = DoctorOptionsSchema.parse(rawOptions);
+      const isTty = process.stdout.isTTY && process.stdin.isTTY;
+      const isInteractive = !options.json && isTty;
       
-      if (!options.json) p.intro(pc.bgCyan(pc.black(" db-mcp doctor ")));
+      if (isInteractive) p.intro(pc.bgCyan(pc.black(" db-mcp doctor ")));
 
       let hasErrors = false;
       const jsonReport = {
@@ -36,7 +38,7 @@ export function registerDoctorCommand(program: Command): void {
       };
 
       let s1;
-      if (!options.json) {
+      if (isInteractive) {
         s1 = p.spinner();
         s1.start("Loading configuration");
       }
@@ -65,7 +67,7 @@ export function registerDoctorCommand(program: Command): void {
       };
 
       let s2;
-      if (!options.json) {
+      if (isInteractive) {
         s2 = p.spinner();
         s2.start("Validating configuration schema");
       }
@@ -87,7 +89,7 @@ export function registerDoctorCommand(program: Command): void {
       }
 
       let s3;
-      if (!options.json) {
+      if (isInteractive) {
         s3 = p.spinner();
         s3.start("Checking database accessibility");
       }
@@ -126,10 +128,18 @@ export function registerDoctorCommand(program: Command): void {
         process.exit(hasErrors ? 1 : 0);
       } else {
         if (hasErrors) {
-          p.outro(pc.red("Doctor found issues with your setup. Please fix them before starting the server."));
+          if (isInteractive) {
+            p.outro(pc.red("Doctor found issues with your setup. Please fix them before starting the server."));
+          } else {
+            console.error(pc.red("Doctor found issues with your setup. Please fix them before starting the server."));
+          }
           process.exit(1);
         } else {
-          p.outro(pc.green("Your db-mcp setup looks healthy!"));
+          if (isInteractive) {
+            p.outro(pc.green("Your db-mcp setup looks healthy!"));
+          } else {
+            console.error(pc.green("Your db-mcp setup looks healthy!"));
+          }
         }
       }
     });

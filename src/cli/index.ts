@@ -14,6 +14,7 @@ export function createCli(): Command {
     .version(VERSION)
     .option("--debug", "Enable debug logging")
     .option("--verbose", "Enable verbose logging")
+    .option("-q, --quiet", "Suppress all non-error output")
     .option("--log-level <level>", "Set exact log level");
 
   // Register commands

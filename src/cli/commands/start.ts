@@ -35,6 +35,7 @@ const StartOptionsSchema = z.object({
   auditBackupData: z.boolean().optional(),
   config: z.string().optional(),
   dumpConfig: z.boolean().optional(),
+  dryRun: z.boolean().optional(),
   json: z.boolean().optional(),
   name: z.string().optional(),
   version: z.string().optional(),
@@ -83,6 +84,7 @@ export function registerStartCommand(program: Command): void {
     // Server Options
     .option("-c, --config <path>", "Load configuration from YAML/JSON file")
     .option("--dump-config", "Print the resolved configuration and exit")
+    .option("--dry-run", "Alias for --dump-config (print resolved configuration and exit)")
     .option("--json", "Alias for --dump-config (print resolved configuration and exit)")
     .option("--name <name>", "Server name")
     .option("--version <version>", "Server version")
@@ -94,7 +96,9 @@ export function registerStartCommand(program: Command): void {
         const config: Partial<McpServerConfig> = {};
         const globalOpts = command.parent?.opts() ?? {};
 
-        if (globalOpts["debug"] === true) {
+        if (globalOpts["quiet"] === true) {
+          logger.setLevel("error");
+        } else if (globalOpts["debug"] === true) {
           logger.setLevel("debug");
         } else if (globalOpts["verbose"] === true) {
           logger.setLevel("info");
@@ -216,7 +220,7 @@ export function registerStartCommand(program: Command): void {
           process.exit(4);
         }
 
-        if (options.dumpConfig || options.json) {
+        if (options.dumpConfig || options.json || options.dryRun) {
           const safeConfig: McpServerConfig = structuredClone(parsedConfig);
           if (typeof safeConfig.authToken === "string") {
             safeConfig.authToken = "***REDACTED***";
