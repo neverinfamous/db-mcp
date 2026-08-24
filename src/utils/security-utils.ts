@@ -268,7 +268,10 @@ export function sanitizePromptInjection(value: unknown): unknown {
       (Object.getPrototypeOf(obj) as object | null) ?? null
     ) as Record<string, unknown>;
     for (const key of Object.keys(obj)) {
-      result[key] = sanitizePromptInjection(obj[key]);
+      const sanitizedKey = typeof key === "string" 
+        ? sanitizePromptInjection(key) as string 
+        : key;
+      result[sanitizedKey] = sanitizePromptInjection(obj[key]);
     }
     return result;
   }
