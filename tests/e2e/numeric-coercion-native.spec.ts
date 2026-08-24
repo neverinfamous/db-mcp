@@ -33,7 +33,7 @@ async function assertNumericCoercion(
     expect(text, `${toolName}: no response content`).toBeDefined();
 
     try {
-      const parsed = JSON.parse(text);
+      const parsed = JSON.parse(text.replace(/[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/, '$1'));
       expect(
         typeof parsed.success,
         `${toolName}: missing success field. Got: ${JSON.stringify(parsed, null, 2)}`,
@@ -149,7 +149,7 @@ test.describe("Numeric Coercion Native: Transactions", () => {
 
       // Accept either structured handler error or raw Zod error for invalid enum
       try {
-        const parsed = JSON.parse(text);
+        const parsed = JSON.parse(text.replace(/[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/, '$1'));
         expect(typeof parsed.success).toBe("boolean");
         // Clean up any accidentally opened transaction
         if (parsed.success) {

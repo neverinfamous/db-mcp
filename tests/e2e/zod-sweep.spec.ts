@@ -31,7 +31,7 @@ async function assertZodHandlerError(baseURL: string, toolName: string) {
     // The response must be valid JSON (not a raw exception string)
     let parsed: Record<string, unknown>;
     try {
-      parsed = JSON.parse(text);
+      parsed = JSON.parse(text.replace(/[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/, '$1'));
     } catch {
       // If the response isn't JSON, it's a raw MCP error string
       throw new Error(

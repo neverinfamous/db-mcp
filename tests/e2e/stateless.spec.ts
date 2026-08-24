@@ -38,6 +38,7 @@ async function startStatelessServer(isNative: boolean = false): Promise<void> {
       env: {
         ...process.env,
         FORCE_IN_MEMORY_RATE_LIMIT: "true",
+        NODE_ENV: "test",
           ALLOWED_IO_ROOTS: process.cwd(),
       },
     },

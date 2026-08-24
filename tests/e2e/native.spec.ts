@@ -33,7 +33,7 @@ test.describe("Native-Only Tools (via MCP SDK Client)", () => {
       });
 
       expect(beginResponse.isError).toBeUndefined();
-      const beginParsed = JSON.parse((beginResponse.content[0] as any).text);
+      const beginParsed = JSON.parse(((beginResponse.content as any)[0] as { text: string }).text.replace(/[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/, '$1'));
       expect(beginParsed).toHaveProperty("success", true);
       expect(beginParsed).toHaveProperty("mode");
 

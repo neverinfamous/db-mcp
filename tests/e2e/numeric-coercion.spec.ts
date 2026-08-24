@@ -30,7 +30,7 @@ async function assertNumericCoercion(
     expect(text, `${toolName}: no response content`).toBeDefined();
 
     try {
-      const parsed = JSON.parse(text);
+      const parsed = JSON.parse(text.replace(/[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/, '$1'));
       expect(
         typeof parsed.success,
         `${toolName}: missing success field. Got: ${JSON.stringify(parsed, null, 2)}`,
@@ -60,7 +60,7 @@ test.describe("Numeric Coercion: Stats", () => {
       expect(text).toBeDefined();
 
       try {
-        const parsed = JSON.parse(text);
+        const parsed = JSON.parse(text.replace(/[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/, '$1'));
         expect(typeof parsed.success).toBe("boolean");
       } catch {
         // Raw MCP -32602 is acceptable for incompatible type coercion
@@ -92,7 +92,7 @@ test.describe("Numeric Coercion: Stats", () => {
       expect(text).toBeDefined();
       // Array params can't be coerced from string — accept either raw Zod or handler error
       try {
-        const parsed = JSON.parse(text);
+        const parsed = JSON.parse(text.replace(/[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/, '$1'));
         expect(parsed.success).toBe(false);
       } catch {
         // Raw MCP -32602 is acceptable for incompatible type coercion
@@ -150,7 +150,7 @@ test.describe("Numeric Coercion: Geo", () => {
       expect(text).toBeDefined();
       // Accept either structured handler error or raw Zod error
       try {
-        const parsed = JSON.parse(text);
+        const parsed = JSON.parse(text.replace(/[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/, '$1'));
         expect(parsed.success).toBe(false);
       } catch {
         expect(text.toLowerCase()).toContain("error");

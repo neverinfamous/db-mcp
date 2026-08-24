@@ -193,8 +193,10 @@ describe("registerToolImpl", () => {
     const result = await handler({}, { _meta: {} });
 
     expect(result.structuredContent).toEqual(mockResult);
-    // content[0].text includes _meta.tokenEstimate injected by registration layer
-    const parsed = JSON.parse(result.content[0].text) as Record<
+    // content[0].text includes XML boundaries and _meta.tokenEstimate injected by registration layer
+    const text = result.content[0].text as string;
+    const jsonStr = text.replace(/[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/, '$1');
+    const parsed = JSON.parse(jsonStr) as Record<
       string,
       unknown
     >;
@@ -216,8 +218,10 @@ describe("registerToolImpl", () => {
     const result = await handler({}, { _meta: {} });
 
     expect(result.structuredContent).toBeUndefined();
-    // content[0].text includes _meta.tokenEstimate injected by registration layer
-    const parsed = JSON.parse(result.content[0].text) as Record<
+    // content[0].text includes XML boundaries and _meta.tokenEstimate injected by registration layer
+    const text = result.content[0].text as string;
+    const jsonStr = text.replace(/[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/, '$1');
+    const parsed = JSON.parse(jsonStr) as Record<
       string,
       unknown
     >;
@@ -238,7 +242,9 @@ describe("registerToolImpl", () => {
     const handler = server.registerTool.mock.calls[0]?.[2] as Function;
     const result = await handler({}, { _meta: {} });
 
-    expect(result.content[0].text).toBe("plain string");
+    const text = result.content[0].text as string;
+    const str = text.replace(/[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/, '$1');
+    expect(str).toBe("plain string");
   });
 
   it("should return isError on handler exception", async () => {

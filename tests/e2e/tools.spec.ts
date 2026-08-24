@@ -50,7 +50,7 @@ test.describe("E2E Tool Execution (via MCP SDK Client)", () => {
       const textOutput = ((response.content as any)[0] as { text: string })
         .text as string;
       // Verify structured response format
-      const parsed = JSON.parse(textOutput);
+      const parsed = JSON.parse(textOutput.replace(/[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/, '$1'));
       expect(parsed).toHaveProperty("tables");
       expect(Array.isArray(parsed.tables)).toBe(true);
       expect(parsed).toHaveProperty("count");
@@ -128,7 +128,7 @@ test.describe("E2E Tool Execution (via MCP SDK Client)", () => {
 
       const textOutput = ((response.content as any)[0] as { text: string })
         .text as string;
-      const parsed = JSON.parse(textOutput);
+      const parsed = JSON.parse(textOutput.replace(/[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/, '$1'));
       expect(parsed).toHaveProperty("result");
       expect(parsed.result).toHaveProperty("tables");
     } finally {
@@ -149,7 +149,7 @@ test.describe("E2E Tool Execution (via MCP SDK Client)", () => {
 
       expect(response.isError).toBeUndefined();
       expect(Array.isArray((response.content as any))).toBe(true);
-      const parsed = JSON.parse(((response.content as any)[0] as { text: string }).text);
+      const parsed = JSON.parse(((response.content as any)[0] as { text: string }).text.replace(/[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/, '$1'));
       expect(parsed).toHaveProperty("columns");
       expect(Array.isArray(parsed.columns)).toBe(true);
     } finally {
@@ -168,7 +168,7 @@ test.describe("E2E Tool Execution (via MCP SDK Client)", () => {
 
       expect(response.isError).toBeUndefined();
       expect(Array.isArray((response.content as any))).toBe(true);
-      const parsed = JSON.parse(((response.content as any)[0] as { text: string }).text);
+      const parsed = JSON.parse(((response.content as any)[0] as { text: string }).text.replace(/[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/, '$1'));
       expect(parsed).toHaveProperty("indexes");
       expect(Array.isArray(parsed.indexes)).toBe(true);
     } finally {

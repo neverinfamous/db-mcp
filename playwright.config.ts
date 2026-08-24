@@ -60,6 +60,7 @@ export default defineConfig({
         MCP_RATE_LIMIT_MAX: "10000",
         MCP_CODEMODE_RATE_LIMIT: "10000",
         FORCE_IN_MEMORY_RATE_LIMIT: "true",
+        NODE_ENV: "test",
         ALLOWED_IO_ROOTS: process.cwd(),
       },
     },
@@ -77,6 +78,7 @@ export default defineConfig({
         MCP_RATE_LIMIT_MAX: "10000",
         MCP_CODEMODE_RATE_LIMIT: "10000",
         FORCE_IN_MEMORY_RATE_LIMIT: "true",
+        NODE_ENV: "test",
         ALLOWED_IO_ROOTS: process.cwd(),
         SPATIALITE_PATH:
           "./extensions/mod_spatialite-5.1.0-win-amd64/mod_spatialite.dll",

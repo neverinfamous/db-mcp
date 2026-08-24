@@ -82,7 +82,8 @@ export async function callToolAndParse(
   const response = await client.callTool({ name, arguments: args });
   console.log("Tool returned!");
   const text = (response.content as { type: string; text: string }[])[0].text;
-  return JSON.parse(text) as Record<string, unknown>;
+  const jsonStr = text.replace(/[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/, '$1');
+  return JSON.parse(jsonStr) as Record<string, unknown>;
 }
 
 /**
@@ -181,6 +182,7 @@ export async function startServer(
           ? undefined
           : "10000",
         FORCE_IN_MEMORY_RATE_LIMIT: "true",
+        NODE_ENV: "test",
         ALLOWED_IO_ROOTS: process.cwd(),
       },
     },

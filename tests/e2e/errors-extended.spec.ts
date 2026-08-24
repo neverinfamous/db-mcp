@@ -228,7 +228,7 @@ test.describe("Errors: Text", () => {
       expect(text).toBeDefined();
       // We just verify an error occurred — either raw MCP or structured
       try {
-        const parsed = JSON.parse(text);
+        const parsed = JSON.parse(text.replace(/[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/, '$1'));
         expect(parsed.success).toBe(false);
       } catch {
         // Raw MCP error string is also acceptable for invalid enum
@@ -480,7 +480,7 @@ test.describe("Errors: Admin", () => {
       // Handler may: (1) return {success: true, message: "did not exist"},
       // (2) return {success: false, error: "..."}, or (3) raw MCP error
       try {
-        const parsed = JSON.parse(text);
+        const parsed = JSON.parse(text.replace(/[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/, '$1'));
         expect(typeof parsed.success).toBe("boolean");
       } catch {
         // Raw error string is acceptable

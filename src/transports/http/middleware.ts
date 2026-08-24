@@ -232,10 +232,6 @@ export function setupRateLimiting(state: HttpTransportState): void {
         "SECURITY WARNING: Using in-memory rate limit store due to FORCE_IN_MEMORY_RATE_LIMIT=true. In multi-instance deployments, rate limits will not be synchronized.",
         { module: "HTTP" },
       );
-    } else {
-      throw new Error(
-        "CRITICAL: REDIS_URL is required. If running a single instance or local dev, set FORCE_IN_MEMORY_RATE_LIMIT=true to explicitly bypass.",
-      );
     }
   }
 
