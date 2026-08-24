@@ -91,6 +91,7 @@ export function registerStartCommand(program: Command): void {
     .option("--metrics-export <type>", "Export metrics at HTTP /metrics")
     .option("--tool-filter <filter>", "Tool filter string")
     .action(async (rawOptions: unknown, command: Command) => {
+      // eslint-disable-next-line no-useless-catch
       try {
         const options = StartOptionsSchema.parse(rawOptions);
         const config: Partial<McpServerConfig> = {};
@@ -288,8 +289,7 @@ export function registerStartCommand(program: Command): void {
 
         await server.start();
       } catch (error: unknown) {
-        logger.error("Fatal error", { error: error instanceof Error ? error : new Error(String(error)) });
-        process.exit(1);
+        throw error;
       }
     });
 }

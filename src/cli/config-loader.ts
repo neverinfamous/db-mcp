@@ -1,5 +1,4 @@
 import { cosmiconfigSync } from "cosmiconfig";
-import { logger } from "../utils/logger/index.js";
 import type { McpServerConfig } from "../types/index.js";
 
 /**
@@ -19,10 +18,7 @@ export function loadConfigFile(configPath?: string): Partial<McpServerConfig> {
     }
     return {};
   } catch (error) {
-    logger.error(`Failed to load config file${configPath ? `: ${configPath}` : ""}`, {
-      error: error instanceof Error ? error : new Error(String(error)),
-      module: "CLI",
-    });
-    process.exit(4);
+    const msg = error instanceof Error ? error.message : String(error);
+    throw new Error(`Failed to load config file${configPath ? `: ${configPath}` : ""}. Details: ${msg}`, { cause: error });
   }
 }

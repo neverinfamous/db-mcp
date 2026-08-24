@@ -21,6 +21,14 @@ async function main(): Promise<void> {
   try {
     await program.parseAsync(process.argv);
   } catch (err: unknown) {
+    const isJson = process.argv.includes('--json');
+    if (isJson) {
+      const msg = err instanceof Error ? err.message : String(err);
+      process.stdout.write(JSON.stringify({ valid: false, errors: [msg] }, null, 2) + "\n");
+      const exitCode = (err !== null && typeof err === 'object' && 'exitCode' in err && typeof err.exitCode === 'number') ? err.exitCode : 1;
+      process.exit(exitCode);
+    }
+
     if (err instanceof Error) {
       const commanderErr = err as Error & { code?: string; exitCode?: number };
       if (commanderErr.code?.startsWith('commander.')) {
@@ -46,6 +54,13 @@ async function main(): Promise<void> {
 
 // Run
 main().catch((error: unknown) => {
+  const isJson = process.argv.includes('--json');
+  if (isJson) {
+    const msg = error instanceof Error ? error.message : String(error);
+    process.stdout.write(JSON.stringify({ valid: false, errors: [msg] }, null, 2) + "\n");
+    process.exit(1);
+  }
+
   logger.error("Unhandled fatal error", {
     error: error instanceof Error ? error : new Error(String(error)),
   });
