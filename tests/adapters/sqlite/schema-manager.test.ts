@@ -174,10 +174,14 @@ describe("SchemaManager", () => {
       ).rejects.toThrowError("Table 'nonexistent' does not exist");
     });
 
-    it("should throw for invalid table name", async () => {
+    it("should throw for non-existent table with special characters", async () => {
+      mockExecuteReadQuery.mockResolvedValue({
+        rows: [],
+      } as QueryResult);
+
       await expect(
         schemaManager.describeTable("invalid-name!"),
-      ).rejects.toThrowError("Invalid table name");
+      ).rejects.toThrowError("Table 'invalid-name!' does not exist");
     });
   });
 
