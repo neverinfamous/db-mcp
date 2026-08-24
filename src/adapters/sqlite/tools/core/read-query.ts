@@ -76,9 +76,11 @@ export function createReadQueryTool(adapter: SqliteAdapter): ToolDefinition {
         // Strip comments before checking to prevent bypass
         const sqlWithoutComments = trimmedQuery
           .replace(/--.*$/gm, "")
-          .replace(/\/\*[\s\S]*?\*\//g, "");
+          .replace(/\/\*[\s\S]*?\*\//g, "")
+          .trim();
+
         // Assignment form (PRAGMA [schema.]name = ...) is always mutating
-        if (/^PRAGMA\s+(?:\w+\.)?\w+\s*=/i.test(sqlWithoutComments.trim())) {
+        if (/^PRAGMA\s+(?:\w+\.)?\w+\s*=/i.test(sqlWithoutComments)) {
           return {
             ...formatHandlerError(
               new ValidationError(
@@ -90,12 +92,10 @@ export function createReadQueryTool(adapter: SqliteAdapter): ToolDefinition {
           };
         }
 
-        // For function-call form PRAGMA [schema.]name(...), only allow known read-only PRAGMAs
-        const pragmaMatch = /^PRAGMA\s+(?:\w+\.)?(\w+)\s*\(/i.exec(
-          trimmedQuery,
-        );
-        if (pragmaMatch) {
-          const pragmaName = (pragmaMatch[1] ?? "").toLowerCase();
+        // Extract the pragma name regardless of whether it has arguments
+        const match = /^PRAGMA\s+(?:\w+\.)?(\w+)/i.exec(sqlWithoutComments);
+        if (match) {
+          const pragmaName = (match[1] ?? "").toLowerCase();
           const readOnlyPragmas = new Set([
             "table_info",
             "table_xinfo",
@@ -115,13 +115,24 @@ export function createReadQueryTool(adapter: SqliteAdapter): ToolDefinition {
             return {
               ...formatHandlerError(
                 new ValidationError(
-                  `PRAGMA ${pragmaName}(...) is not allowed in sqlite_read_query. Only read-only PRAGMAs are permitted. Use admin tools to change database settings.`,
+                  `PRAGMA ${pragmaName} is not allowed in sqlite_read_query. Only read-only PRAGMAs are permitted. Use admin tools to change database settings.`,
                 ),
               ),
               rowCount: 0,
               rows: [],
             };
           }
+        } else {
+          // Unrecognized PRAGMA syntax
+          return {
+            ...formatHandlerError(
+              new ValidationError(
+                "Invalid PRAGMA format in sqlite_read_query.",
+              ),
+            ),
+            rowCount: 0,
+            rows: [],
+          };
         }
       }
 

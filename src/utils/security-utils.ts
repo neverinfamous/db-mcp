@@ -238,7 +238,7 @@ export function sanitizePromptInjection(value: unknown): unknown {
       "&lt;$1&gt;"
     );
     sanitized = sanitized.replace(
-      /<\/\s*(system|script|instructions|tool_call|function_call|invoke|thought|ant_thinking|rule|agent_rules|img|image|picture|iframe|object|embed|form|audio|video|source|track|link|meta|style|base|body|table|svg|math|http|https|div|span|p|a|h1|h2|h3|h4|h5|h6)\s*>/gi,
+      /<\/\s*(system|script|instructions|tool_call|function_call|invoke|thought|ant_thinking|rule|agent_rules|img|image|picture|iframe|object|embed|form|audio|video|source|track|link|meta|style|base|body|table|svg|math|http|https|div|span|p|a|h1|h2|h3|h4|h5|h6)(?:(?:\s|\/)[^>]*)?(?:>|$)/gi,
       "&lt;/$1&gt;"
     );
     // Neutralize markdown links and images (e.g. [text](url) or ![alt](url)) to prevent blind SSRF and exfiltration

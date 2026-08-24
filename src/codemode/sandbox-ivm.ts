@@ -24,13 +24,17 @@ export async function executeIsolatedVm(ivmLib: typeof ivm, code: string, apiBin
       const jail = context.global;
       jail.setSync("global", jail.derefInto());
 
+      const MAX_LOGS = 1000;
+      const MAX_LOG_LENGTH = 1024;
       logRef = new ivmLib.Reference((level: string, ...args: unknown[]) => {
+        if (logs.length >= MAX_LOGS) return;
         const msg = args
           .map((a) =>
             typeof a === "object" && a !== null ? JSON.stringify(a) : String(a),
           )
           .join(" ");
-        logs.push(level === "LOG" ? msg : `[${level}] ${msg}`);
+        const truncatedMsg = msg.length > MAX_LOG_LENGTH ? msg.substring(0, MAX_LOG_LENGTH) + "... [TRUNCATED]" : msg;
+        logs.push(level === "LOG" ? truncatedMsg : `[${level}] ${truncatedMsg}`);
       });
 
       context.global.setSync("logRef", logRef);
