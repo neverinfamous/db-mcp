@@ -54,7 +54,7 @@ export function parseArgs(): {
   try {
     parsed = nodeParseArgs({
       options: CLI_OPTIONS,
-      strict: true,
+      strict: false,
       tokens: true,
     });
   } catch (error) {
