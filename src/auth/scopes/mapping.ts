@@ -203,6 +203,7 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = withSqlitePrefix([
   "geo_nearby",
   "geo_bounding_box",
   "geo_cluster",
+  "spatialite_query",
   // Introspection (all read-only)
   "dependency_graph",
   "topological_sort",
@@ -264,7 +265,6 @@ export const WRITE_TOOLS: ReadonlySet<string> = withSqlitePrefix([
   // Geo write operations
   "spatialite_load",
   "spatialite_create_table",
-  "spatialite_query",
   "spatialite_analyze",
   "spatialite_index",
   "spatialite_transform",
