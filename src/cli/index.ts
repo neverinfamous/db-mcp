@@ -3,6 +3,7 @@ import { VERSION } from "../version.js";
 import { registerStartCommand } from "./commands/start.js";
 import { registerInitCommand } from "./commands/init.js";
 import { registerDoctorCommand } from "./commands/doctor.js";
+import { registerAuthCommand } from "./commands/auth.js";
 
 export function createCli(): Command {
   const program = new Command();
@@ -19,6 +20,7 @@ export function createCli(): Command {
   registerStartCommand(program);
   registerInitCommand(program);
   registerDoctorCommand(program);
+  registerAuthCommand(program);
 
   return program;
 }

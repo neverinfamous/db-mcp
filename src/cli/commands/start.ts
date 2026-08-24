@@ -41,6 +41,11 @@ const StartOptionsSchema = z.object({
   metricsExport: z.string().optional(),
   toolFilter: z.string().optional(),
   allowedIoRoots: z.string().optional(),
+  sqlite: z.array(z.string()).optional(),
+  sqliteNative: z.array(z.string()).optional(),
+  csv: z.boolean().optional(),
+  spatialite: z.boolean().optional(),
+  encryptionKey: z.string().optional(),
 });
 
 export function registerStartCommand(program: Command): void {
@@ -97,40 +102,27 @@ export function registerStartCommand(program: Command): void {
           logger.setLevel(globalOpts["logLevel"] as LogLevel);
         }
 
-        // Reconstruct database array from process.argv to preserve exact interleaving
+        // Build database array from Commander options
         const databases: DatabaseConfig[] = [];
-        const args = process.argv;
-        for (let i = 0; i < args.length; i++) {
-          const arg = args[i];
-          if (!arg) continue;
-          
-          if (arg === '--sqlite' || arg.startsWith('--sqlite=')) {
-            const val = arg.includes('=') ? arg.split('=')[1] : args[++i];
-            if (val) databases.push({ type: "sqlite", connectionString: val });
-          } else if (arg === '--sqlite-native' || arg.startsWith('--sqlite-native=')) {
-            const val = arg.includes('=') ? arg.split('=')[1] : args[++i];
-            if (val) databases.push({ type: "sqlite", connectionString: val, options: { backend: "better-sqlite3" } });
-          } else if (arg === '--csv') {
-            const lastDb = databases[databases.length - 1];
-            if (lastDb?.options && "backend" in lastDb.options) {
-              (lastDb.options)["csv"] = true;
-            }
-          } else if (arg === '--spatialite') {
-            const lastDb = databases[databases.length - 1];
-            if (lastDb?.options && "backend" in lastDb.options) {
-              (lastDb.options)["spatialite"] = true;
-            }
-          } else if (arg === '--encryption-key' || arg.startsWith('--encryption-key=')) {
-            const val = arg.includes('=') ? arg.split('=')[1] : args[++i];
-            const lastDb = databases[databases.length - 1];
-            if (lastDb?.options && "backend" in lastDb.options && val !== undefined) {
-              (lastDb.options)["encryptionKey"] = val;
-            } else if (val === undefined) {
-              // Missing value
-            } else {
-              console.error(pc.red("Error: --encryption-key must be specified after --sqlite-native"));
-              process.exit(1);
-            }
+        
+        if (options.sqlite) {
+          for (const path of options.sqlite) {
+            databases.push({ type: "sqlite", connectionString: path });
+          }
+        }
+        
+        if (options.sqliteNative) {
+          for (const path of options.sqliteNative) {
+            const dbOpts: Record<string, unknown> = { backend: "better-sqlite3" };
+            if (options.csv) dbOpts["csv"] = true;
+            if (options.spatialite) dbOpts["spatialite"] = true;
+            if (options.encryptionKey) dbOpts["encryptionKey"] = options.encryptionKey;
+            
+            databases.push({ 
+              type: "sqlite", 
+              connectionString: path, 
+              options: dbOpts 
+            });
           }
         }
 
@@ -199,14 +191,27 @@ export function registerStartCommand(program: Command): void {
         try {
           parsedConfig = McpServerConfigSchema.parse(merged) as unknown as McpServerConfig;
         } catch (error) {
-          if (error instanceof ZodError) {
-            console.error(pc.red("Configuration Error:"));
-            error.issues.forEach(issue => {
-              const path = issue.path.join(".");
-              console.error(pc.red(`  - ${path ? `'${path}': ` : ""}${issue.message}`));
-            });
-          } else if (error instanceof Error) {
-            console.error(pc.red(`Configuration Error: ${error.message}`));
+          if (options.json) {
+            const errors: string[] = [];
+            if (error instanceof ZodError) {
+              error.issues.forEach(issue => {
+                const path = issue.path.join(".");
+                errors.push(`${path ? `'${path}': ` : ""}${issue.message}`);
+              });
+            } else if (error instanceof Error) {
+              errors.push(error.message);
+            }
+            process.stdout.write(JSON.stringify({ valid: false, errors }, null, 2) + "\n");
+          } else {
+            if (error instanceof ZodError) {
+              console.error(pc.red("Configuration Error:"));
+              error.issues.forEach(issue => {
+                const path = issue.path.join(".");
+                console.error(pc.red(`  - ${path ? `'${path}': ` : ""}${issue.message}`));
+              });
+            } else if (error instanceof Error) {
+              console.error(pc.red(`Configuration Error: ${error.message}`));
+            }
           }
           process.exit(4);
         }
