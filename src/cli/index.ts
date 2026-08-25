@@ -9,6 +9,19 @@ import { logger, type LogLevel } from "../utils/logger/index.js";
 export function createCli(): Command {
   const program = new Command();
 
+  program.configureOutput({
+    writeOut: (str) => {
+      if (!process.argv.includes("--json")) process.stdout.write(str);
+    },
+    writeErr: (str) => {
+      if (!process.argv.includes("--json")) process.stderr.write(str);
+    },
+    getOutHelpWidth: () => process.stdout.isTTY ? process.stdout.columns : undefined,
+    getErrHelpWidth: () => process.stderr.isTTY ? process.stderr.columns : undefined,
+  });
+
+  program.exitOverride();
+
   program
     .name("db-mcp")
     .description("SQLite MCP Server — Secure Database Administration & Observability")

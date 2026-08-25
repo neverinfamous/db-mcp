@@ -20,14 +20,23 @@ async function main(): Promise<void> {
 
   const program = createCli();
   
-  // Custom error handling for commander
-  program.exitOverride();
-  
   try {
     await program.parseAsync(process.argv);
   } catch (err: unknown) {
     const isJson = program.opts()['json'] === true || process.argv.includes('--json');
     if (isJson) {
+      const commanderErr = err as Error & { code?: string; exitCode?: number };
+      
+      if (commanderErr.code === 'commander.helpDisplayed') {
+        outputJson({ success: true, help: program.helpInformation() });
+        process.exit(commanderErr.exitCode ?? 0);
+      }
+      
+      if (commanderErr.code === 'commander.version') {
+        outputJson({ success: true, version: commanderErr.message });
+        process.exit(commanderErr.exitCode ?? 0);
+      }
+
       const msg = err instanceof Error ? err.message : String(err);
       outputJson({ valid: false, errors: [msg] });
       const exitCode = (err !== null && typeof err === 'object' && 'exitCode' in err && typeof err.exitCode === 'number') ? err.exitCode : ExitCode.ERROR;
