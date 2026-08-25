@@ -1,0 +1,124 @@
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { ExitCode } from "../../src/cli/constants.js";
+
+describe("CLI Commands (--json mode)", () => {
+  const tempDir = path.join(process.cwd(), "temp-cli-commands-tests");
+  const cliPath = path.join(process.cwd(), "dist", "cli.js");
+  
+  beforeAll(() => {
+    if (!fs.existsSync(cliPath)) {
+      throw new Error("dist/cli.js not found. Please run 'pnpm run build' before testing.");
+    }
+    if (!fs.existsSync(tempDir)) {
+      fs.mkdirSync(tempDir);
+    }
+  });
+
+  afterAll(() => {
+    if (fs.existsSync(tempDir)) {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  function runCli(args: string[], env: Record<string, string> = {}, expectedExitCode = 0): any {
+    try {
+      const output = execFileSync("node", [cliPath, ...args], {
+        encoding: "utf-8",
+        env: { ...process.env, ...env },
+        cwd: tempDir, // Run in tempDir so db-mcp.config.json gets created there
+      });
+      return JSON.parse(output);
+    } catch (err: any) {
+      if (err.status !== expectedExitCode) {
+        throw err;
+      }
+      return JSON.parse(err.stdout);
+    }
+  }
+
+  describe("auth generate-token", () => {
+    it("should generate a 32-byte hex token in JSON format", () => {
+      const result = runCli(["auth", "generate-token", "--json"]);
+      expect(result).toHaveProperty("token");
+      expect(typeof result.token).toBe("string");
+      expect(result.token.length).toBe(64); // 32 bytes = 64 hex chars
+      
+      // Ensure it's a valid hex string
+      const hexRegex = /^[0-9a-f]{64}$/i;
+      expect(hexRegex.test(result.token)).toBe(true);
+    });
+  });
+
+  describe("doctor", () => {
+    it("should output valid JSON report even when missing configs", () => {
+      // Running doctor in an empty directory without a config file
+      const result = runCli(["doctor", "--json"], {}, ExitCode.VALIDATION);
+      expect(result).toHaveProperty("valid");
+      expect(result.valid).toBe(false);
+      expect(result).toHaveProperty("errors");
+      expect(Array.isArray(result.errors)).toBe(true);
+      expect(result).toHaveProperty("warnings");
+      expect(Array.isArray(result.warnings)).toBe(true);
+      
+      // Should complain about no config file or no databases
+      expect(result.warnings.some((w: string) => w.includes("No configuration file found"))).toBe(true);
+      expect(result.errors.some((e: string) => e.includes("No databases configured"))).toBe(true);
+    });
+  });
+
+  describe("init", () => {
+    const configPath = path.join(tempDir, "db-mcp.config.json");
+
+    afterAll(() => {
+      if (fs.existsSync(configPath)) {
+        fs.rmSync(configPath);
+      }
+    });
+
+    it("should initialize a new configuration file", () => {
+      // Ensure file doesn't exist
+      if (fs.existsSync(configPath)) {
+        fs.rmSync(configPath);
+      }
+
+      const result = runCli(["init", "--json"]);
+      expect(result).toHaveProperty("success", true);
+      expect(result).toHaveProperty("path", configPath);
+      expect(result).toHaveProperty("config");
+      
+      // Defaults should be populated
+      expect(result.config.transport).toBe("stdio");
+      expect(result.config.databases[0].type).toBe("sqlite");
+      expect(result.config.databases[0].connectionString).toBe(":memory:");
+
+      // Ensure it actually created the file
+      expect(fs.existsSync(configPath)).toBe(true);
+      const content = JSON.parse(fs.readFileSync(configPath, "utf-8"));
+      expect(content.transport).toBe("stdio");
+    });
+
+    it("should fail gracefully when file already exists without --force", () => {
+      // File exists from previous test
+      expect(fs.existsSync(configPath)).toBe(true);
+
+      const result = runCli(["init", "--json"], {}, ExitCode.VALIDATION);
+      expect(result).toHaveProperty("valid", false);
+      expect(result).toHaveProperty("errors");
+      expect(result.errors.length).toBeGreaterThan(0);
+      expect(result.errors[0]).toContain("already exists");
+      expect(result.errors[0]).toContain("--force");
+    });
+
+    it("should overwrite file when --force is provided", () => {
+      expect(fs.existsSync(configPath)).toBe(true);
+
+      const result = runCli(["init", "--force", "--json"]);
+      expect(result).toHaveProperty("success", true);
+      expect(result).toHaveProperty("path", configPath);
+      expect(result).toHaveProperty("config");
+    });
+  });
+});

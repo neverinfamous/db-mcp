@@ -34,7 +34,7 @@ export function registerInitCommand(program: Command): void {
       const envState = getEnvironmentState(command, { json: options.json, yes: options.yes });
       const { isJson, isQuiet, isInteractive, isNonInteractive } = envState;
 
-      if (isNonInteractive && !options.yes && !options.json) {
+      if (isNonInteractive && !options.yes && !isJson) {
         handleCliError(
           new Error("Interactive prompts are unavailable in this environment. Please run with --yes to accept default configuration."),
           isJson,
