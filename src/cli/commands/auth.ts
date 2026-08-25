@@ -15,7 +15,8 @@ export function registerAuthCommand(program: Command): void {
     .description("Authentication utilities");
 
   auth
-    .command("generate-token")
+    .command("generate")
+    .alias("generate-token")
     .description("Generate a cryptographically secure 32-byte hex token")
     .action((_rawOptions: unknown, command: Command) => {
       try {

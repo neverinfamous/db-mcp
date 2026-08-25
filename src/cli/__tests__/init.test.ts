@@ -13,14 +13,14 @@ describe("init command core logic", () => {
     });
 
     it("should generate http config with specific port", () => {
-      const config = generateInitConfig("http", 8080);
+      const config = generateInitConfig({ transport: "http", port: 8080 });
       expect(config.transport).toBe("http");
       expect(config.port).toBe(8080);
       expect(config.databases).toHaveLength(1); // falls back to memory db if no db specified
     });
 
     it("should generate config with specific native database", () => {
-      const config = generateInitConfig("sse", 4000, "native", "./mydb.sqlite");
+      const config = generateInitConfig({ transport: "sse", port: 4000, dbType: "native", dbPath: "./mydb.sqlite" });
       expect(config.transport).toBe("sse");
       expect(config.port).toBe(4000);
       expect(config.databases).toHaveLength(1);

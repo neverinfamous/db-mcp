@@ -4,6 +4,7 @@ import pc from "picocolors";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { McpServerConfig, DatabaseConfig } from "../../types/index.js";
+import { generateSecureToken } from "./auth.js";
 import { z } from "zod";
 import { ExitCode } from "../constants.js";
 import { outputJson, handleCliError, getEnvironmentState } from "../utils.js";
@@ -13,29 +14,36 @@ const InitOptionsSchema = z.object({
   force: z.boolean().optional(),
 });
 
-export function generateInitConfig(
-  transport?: "stdio" | "http" | "sse",
-  port?: number,
-  dbType?: "wasm" | "native",
-  dbPath?: string
-): Partial<McpServerConfig> {
+export interface InitWizardState {
+  transport?: "stdio" | "http" | "sse";
+  port?: number;
+  dbType?: "wasm" | "native";
+  dbPath?: string;
+  authToken?: string;
+  oauthIssuer?: string;
+  toolFilter?: string;
+  auditLogPath?: string;
+  enableMetrics?: boolean;
+}
+
+export function generateInitConfig(state: InitWizardState = {}): Partial<McpServerConfig> {
   const config: Partial<McpServerConfig> = { databases: [] };
   
-  if (transport) {
-    config.transport = transport;
-    if (transport === "http" || transport === "sse") {
-      config.port = port ?? 3000;
+  if (state.transport) {
+    config.transport = state.transport;
+    if (state.transport === "http" || state.transport === "sse") {
+      config.port = state.port ?? 3000;
     }
   } else {
     config.transport = "stdio";
   }
 
-  if (dbType && dbPath) {
+  if (state.dbType && state.dbPath) {
     const dbObj: DatabaseConfig = {
       type: "sqlite",
-      connectionString: dbPath,
+      connectionString: state.dbPath,
     };
-    if (dbType === "native") {
+    if (state.dbType === "native") {
       dbObj.options = { backend: "better-sqlite3" };
     }
     config.databases?.push(dbObj);
@@ -45,6 +53,12 @@ export function generateInitConfig(
       connectionString: ":memory:",
     });
   }
+
+  if (state.authToken) config.authToken = state.authToken;
+  if (state.oauthIssuer) config.oauth = { enabled: true, issuer: state.oauthIssuer, authorizationServerUrl: state.oauthIssuer };
+  if (state.toolFilter) config.toolFilter = state.toolFilter;
+  if (state.auditLogPath) config.audit = { enabled: true, logPath: state.auditLogPath, redact: true, auditReads: false, maxSizeBytes: 10485760 };
+  if (state.enableMetrics) config.metricsExport = "prometheus";
 
   return config;
 }
@@ -89,10 +103,7 @@ export function registerInitCommand(program: Command): void {
         return;
       }
 
-      let transportVal: "stdio" | "http" | "sse" | undefined;
-      let portVal: number | undefined;
-      let dbTypeVal: "wasm" | "native" | undefined;
-      let dbPathVal: string | undefined;
+      const state: InitWizardState = {};
 
       if (isInteractive) {
         p.intro(pc.bgCyan(pc.black(" db-mcp configuration wizard ")));
@@ -110,17 +121,15 @@ export function registerInitCommand(program: Command): void {
           p.cancel("Wizard cancelled.");
           process.exit(ExitCode.SUCCESS);
         }
-        transportVal = transport;
+        state.transport = transport as "stdio" | "http" | "sse";
 
-        if (transportVal === "http" || transportVal === "sse") {
+        if (state.transport === "http" || state.transport === "sse") {
           const port = await p.text({
             message: "What port should the server listen on?",
             defaultValue: "3000",
           });
-          if (p.isCancel(port)) {
-            process.exit(ExitCode.SUCCESS);
-          }
-          portVal = parseInt(port, 10);
+          if (p.isCancel(port)) process.exit(ExitCode.SUCCESS);
+          state.port = parseInt(port, 10);
         }
 
         const dbType = await p.select({
@@ -131,23 +140,72 @@ export function registerInitCommand(program: Command): void {
           ],
         });
 
-        if (p.isCancel(dbType)) {
-            process.exit(ExitCode.SUCCESS);
-        }
-        dbTypeVal = dbType;
+        if (p.isCancel(dbType)) process.exit(ExitCode.SUCCESS);
+        state.dbType = dbType as "wasm" | "native";
 
         const dbPath = await p.text({
           message: "Path to your SQLite database (e.g. ./data.db):",
           placeholder: "./data.db",
         });
 
-        if (p.isCancel(dbPath)) {
-            process.exit(ExitCode.SUCCESS);
+        if (p.isCancel(dbPath)) process.exit(ExitCode.SUCCESS);
+        state.dbPath = dbPath;
+
+        const advanced = await p.confirm({
+          message: "Configure advanced settings? (Auth, Audit, Metrics, Tool Filter)",
+          initialValue: false,
+        });
+
+        if (p.isCancel(advanced)) process.exit(ExitCode.SUCCESS);
+
+        if (advanced) {
+          const authMode = await p.select({
+            message: "How should the server authenticate clients?",
+            options: [
+              { value: "none", label: "None (Open access)" },
+              { value: "token", label: "Static Bearer Token" },
+              { value: "oauth", label: "OAuth 2.1" },
+            ],
+          });
+          if (p.isCancel(authMode)) process.exit(ExitCode.SUCCESS);
+
+          if (authMode === "token") {
+            const token = generateSecureToken();
+            p.note(pc.green("Generated secure token: ") + token + pc.cyan("\nThis will be saved in your config."), "Auth");
+            state.authToken = token;
+          } else if (authMode === "oauth") {
+            const issuer = await p.text({
+              message: "OAuth Issuer URL (e.g., https://auth.example.com):",
+            });
+            if (p.isCancel(issuer)) process.exit(ExitCode.SUCCESS);
+            state.oauthIssuer = issuer;
+          }
+
+          const toolFilter = await p.text({
+            message: "Tool filter expression (leave blank for all tools):",
+            placeholder: "-admin,+core",
+          });
+          if (p.isCancel(toolFilter)) process.exit(ExitCode.SUCCESS);
+          if (toolFilter) state.toolFilter = toolFilter;
+
+          const audit = await p.confirm({ message: "Enable audit logging?", initialValue: false });
+          if (p.isCancel(audit)) process.exit(ExitCode.SUCCESS);
+          if (audit) {
+            const auditPath = await p.text({
+              message: "Audit log path:",
+              defaultValue: "./audit.jsonl",
+            });
+            if (p.isCancel(auditPath)) process.exit(ExitCode.SUCCESS);
+            state.auditLogPath = auditPath;
+          }
+
+          const metrics = await p.confirm({ message: "Enable Prometheus metrics export?", initialValue: false });
+          if (p.isCancel(metrics)) process.exit(ExitCode.SUCCESS);
+          if (metrics) state.enableMetrics = true;
         }
-        dbPathVal = dbPath;
       }
 
-      const config = generateInitConfig(transportVal, portVal, dbTypeVal, dbPathVal);
+      const config = generateInitConfig(state);
 
       const filename = "db-mcp.config.json";
       const fullPath = path.join(process.cwd(), filename);

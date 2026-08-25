@@ -127,7 +127,7 @@ export function registerDoctorCommand(program: Command): void {
       let s;
       if (isInteractive) {
         s = p.spinner();
-        s.start("Running doctor checks");
+        s.start("Analyzing configuration and environment");
       }
 
       let report: DoctorReport;
@@ -141,9 +141,9 @@ export function registerDoctorCommand(program: Command): void {
 
       if (s) {
         if (report.valid) {
-          s.stop(pc.green("All checks passed"));
+          s.stop(pc.green("Analysis complete"));
         } else {
-          s.stop(pc.red("Doctor found issues"));
+          s.stop(pc.red("Analysis complete - Issues detected"));
         }
       }
 
@@ -156,23 +156,35 @@ export function registerDoctorCommand(program: Command): void {
         process.exit(report.exitCode);
       } else {
         if (!isQuiet) {
-          for (const warning of report.warnings) {
-            console.error(pc.yellow(`⚠ ${warning}`));
-          }
-          for (const error of report.errors) {
-            console.error(pc.red(`✖ ${error}`));
+          if (isInteractive) {
+             if (report.warnings.length > 0 || report.errors.length > 0) {
+               p.log.step("Diagnostic Report");
+             }
+             for (const warning of report.warnings) {
+               p.log.warn(warning);
+             }
+             for (const error of report.errors) {
+               p.log.error(error);
+             }
+          } else {
+             for (const warning of report.warnings) {
+               console.error(pc.yellow(`⚠ ${warning}`));
+             }
+             for (const error of report.errors) {
+               console.error(pc.red(`✖ ${error}`));
+             }
           }
         }
 
         if (report.valid) {
           if (isInteractive) {
-            p.outro(pc.green("Your db-mcp setup looks healthy!"));
+            p.outro(pc.green("✔ Your db-mcp setup looks healthy!"));
           } else if (!isQuiet) {
             console.error(pc.green("Your db-mcp setup looks healthy!"));
           }
         } else {
           if (isInteractive) {
-            p.outro(pc.red("Please fix the issues above before starting the server."));
+            p.outro(pc.red("✖ Please fix the issues above before starting the server."));
           } else if (!isQuiet) {
             console.error(pc.red("Please fix the issues above before starting the server."));
           }

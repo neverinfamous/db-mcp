@@ -12,9 +12,16 @@ export async function checkDatabaseAccessibility(databases: DatabaseConfig[]): P
   for (const db of databases) {
     if (db.type === "sqlite" && db.connectionString && db.connectionString !== ":memory:") {
       try {
-        await fs.access(db.connectionString);
+        await fs.access(db.connectionString, fs.constants.F_OK);
       } catch {
-        errors.push(`Cannot access database at ${db.connectionString}`);
+        errors.push(`Cannot access database at ${db.connectionString} (File does not exist)`);
+        continue;
+      }
+      
+      try {
+        await fs.access(db.connectionString, fs.constants.R_OK | fs.constants.W_OK);
+      } catch {
+        errors.push(`Insufficient permissions for database at ${db.connectionString} (Needs Read/Write access)`);
       }
     }
   }
