@@ -34,6 +34,7 @@ export function registerDoctorCommand(program: Command): void {
       if (isInteractive) p.intro(pc.bgCyan(pc.black(" db-mcp doctor ")));
 
       let hasErrors = false;
+      let exitCode = 0;
       const jsonReport = {
         valid: false,
         warnings: [] as string[],
@@ -84,6 +85,7 @@ export function registerDoctorCommand(program: Command): void {
         else if (!isJson && !isQuiet) console.error(pc.green("Configuration schema is valid"));
       } catch (error) {
         hasErrors = true;
+        exitCode = Math.max(exitCode, 4); // VALIDATION
         if (s2) s2.stop(pc.red("Configuration schema validation failed"));
         else if (!isJson) console.error(pc.red("Configuration schema validation failed"));
         if (error instanceof ZodError) {
@@ -105,6 +107,7 @@ export function registerDoctorCommand(program: Command): void {
       const databases: DatabaseConfig[] = merged.databases ?? [];
       if (databases.length === 0) {
         hasErrors = true;
+        exitCode = Math.max(exitCode, 4); // VALIDATION
         if (s3) s3.stop(pc.yellow("No databases configured. Server will warn on startup."));
         else if (!isJson) console.error(pc.yellow("No databases configured. Server will warn on startup."));
         jsonReport.errors.push("No databases configured.");
@@ -116,6 +119,7 @@ export function registerDoctorCommand(program: Command): void {
               await fs.access(db.connectionString);
             } catch {
               dbErrors++;
+              exitCode = Math.max(exitCode, 3); // NOT_FOUND
               const errMsg = `Cannot access database at ${db.connectionString}`;
               if (!isJson) console.error(pc.red(`  - ${errMsg}`));
               jsonReport.errors.push(`database: ${errMsg}`);
@@ -133,10 +137,11 @@ export function registerDoctorCommand(program: Command): void {
       }
 
       jsonReport.valid = !hasErrors;
+      const finalExitCode = hasErrors ? (exitCode > 0 ? exitCode : 1) : 0;
 
       if (isJson) {
         process.stdout.write(JSON.stringify(jsonReport, null, 2) + "\n");
-        process.exit(hasErrors ? 1 : 0);
+        process.exit(finalExitCode);
       } else {
         if (hasErrors) {
           if (isInteractive) {
@@ -144,7 +149,7 @@ export function registerDoctorCommand(program: Command): void {
           } else {
             console.error(pc.red("Doctor found issues with your setup. Please fix them before starting the server."));
           }
-          process.exit(1);
+          process.exit(finalExitCode);
         } else {
           if (isInteractive) {
             p.outro(pc.green("Your db-mcp setup looks healthy!"));

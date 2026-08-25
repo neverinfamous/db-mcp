@@ -18,13 +18,17 @@ export function registerAuthCommand(program: Command): void {
     .option("--json", "Output structured JSON")
     .action((rawOptions: unknown, command: Command) => {
       const options = AuthGenerateOptionsSchema.parse(rawOptions);
-      const globalOpts = command.parent?.opts() ?? {};
+      // auth is a subcommand, so the root is parent.parent
+      const globalOpts = command.parent?.parent?.opts() ?? command.parent?.opts() ?? {};
       const isJson = options.json ?? globalOpts["json"] === true;
+      const isQuiet = globalOpts["quiet"] === true;
       
       const token = crypto.randomBytes(32).toString("hex");
 
       if (isJson) {
         process.stdout.write(JSON.stringify({ token }, null, 2) + "\n");
+      } else if (isQuiet) {
+        process.stdout.write(token + "\n");
       } else {
         // Decorative UI goes to stderr
         console.error(pc.green("✔ Generated secure bearer token:"));
