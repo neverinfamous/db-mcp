@@ -1,0 +1,82 @@
+import { describe, it, expect, vi } from "vitest";
+import { analyzeSetup } from "../commands/doctor.js";
+import { ExitCode } from "../constants.js";
+
+describe("CLI Doctor Command Logic", () => {
+  describe("analyzeSetup", () => {
+    it("should return a valid report when everything is configured properly", async () => {
+      const mockFileResolver = vi.fn().mockReturnValue({
+        databases: [{ type: "sqlite", connectionString: "/valid.db" }]
+      });
+      const mockEnvResolver = vi.fn().mockReturnValue({});
+      const mockDbChecker = vi.fn().mockResolvedValue([]); // No errors
+      
+      const report = await analyzeSetup(
+        {},
+        mockFileResolver,
+        mockEnvResolver,
+        mockDbChecker
+      );
+      
+      expect(report.valid).toBe(true);
+      expect(report.exitCode).toBe(ExitCode.SUCCESS);
+      expect(report.errors).toHaveLength(0);
+    });
+
+    it("should report missing databases as an error", async () => {
+      const mockFileResolver = vi.fn().mockReturnValue({});
+      const mockEnvResolver = vi.fn().mockReturnValue({});
+      const mockDbChecker = vi.fn().mockResolvedValue([]);
+      
+      const report = await analyzeSetup(
+        {},
+        mockFileResolver,
+        mockEnvResolver,
+        mockDbChecker
+      );
+      
+      expect(report.valid).toBe(false);
+      expect(report.exitCode).toBe(ExitCode.VALIDATION);
+      expect(report.errors).toContain("No databases configured.");
+    });
+
+    it("should report inaccessible databases as an error", async () => {
+      const mockFileResolver = vi.fn().mockReturnValue({
+        databases: [{ type: "sqlite", connectionString: "/bad.db" }]
+      });
+      const mockEnvResolver = vi.fn().mockReturnValue({});
+      const mockDbChecker = vi.fn().mockResolvedValue(["Cannot access database at /bad.db"]);
+      
+      const report = await analyzeSetup(
+        {},
+        mockFileResolver,
+        mockEnvResolver,
+        mockDbChecker
+      );
+      
+      expect(report.valid).toBe(false);
+      expect(report.exitCode).toBe(ExitCode.NOT_FOUND);
+      expect(report.errors).toContain("database: Cannot access database at /bad.db");
+    });
+
+    it("should catch and format schema validation errors", async () => {
+      const mockFileResolver = vi.fn().mockReturnValue({
+        databases: [{ type: "sqlite", connectionString: "/db.db" }],
+        transport: "invalid_transport_type", // Invalid enum
+      });
+      const mockEnvResolver = vi.fn().mockReturnValue({});
+      const mockDbChecker = vi.fn().mockResolvedValue([]);
+      
+      const report = await analyzeSetup(
+        {},
+        mockFileResolver,
+        mockEnvResolver,
+        mockDbChecker
+      );
+      
+      expect(report.valid).toBe(false);
+      expect(report.exitCode).toBe(ExitCode.VALIDATION);
+      expect(report.errors.some(e => e.includes("schema:"))).toBe(true);
+    });
+  });
+});

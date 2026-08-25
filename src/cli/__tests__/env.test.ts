@@ -1,0 +1,65 @@
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { loadEnvConfig } from "../env.js";
+
+describe("CLI Env Config Loader", () => {
+  let originalEnv: NodeJS.ProcessEnv;
+
+  beforeEach(() => {
+    originalEnv = process.env;
+    process.env = {};
+  });
+
+  afterEach(() => {
+    process.env = originalEnv;
+  });
+
+  it("should parse basic host configuration", () => {
+    process.env["MCP_HOST"] = "0.0.0.0";
+    const config = loadEnvConfig();
+    expect(config.host).toBe("0.0.0.0");
+  });
+
+  it("should parse fallback host configuration", () => {
+    process.env["HOST"] = "192.168.1.1";
+    const config = loadEnvConfig();
+    expect(config.host).toBe("192.168.1.1");
+  });
+
+  it("should load auth token", () => {
+    process.env["MCP_AUTH_TOKEN"] = "super-secret-token";
+    const config = loadEnvConfig();
+    expect(config.authToken).toBe("super-secret-token");
+  });
+
+  it("should disable auth enforcement if NO_AUTH_ENFORCEMENT=true", () => {
+    process.env["NO_AUTH_ENFORCEMENT"] = "true";
+    const config = loadEnvConfig();
+    expect(config.noAuthEnforcement).toBe(true);
+  });
+
+  it("should parse OAuth configuration", () => {
+    process.env["OAUTH_ENABLED"] = "true";
+    process.env["OAUTH_ISSUER"] = "https://auth.example.com";
+    process.env["OAUTH_AUDIENCE"] = "api";
+    process.env["OAUTH_JWKS_URI"] = "https://auth.example.com/.well-known/jwks.json";
+    process.env["OAUTH_CLOCK_TOLERANCE"] = "60";
+    
+    const config = loadEnvConfig();
+    
+    expect(config.oauth).toBeDefined();
+    expect(config.oauth?.enabled).toBe(true);
+    expect(config.oauth?.issuer).toBe("https://auth.example.com");
+    expect(config.oauth?.audience).toBe("api");
+    expect(config.oauth?.jwksUri).toBe("https://auth.example.com/.well-known/jwks.json");
+    expect(config.oauth?.clockTolerance).toBe(60);
+  });
+
+  it("should load single database from env", () => {
+    process.env["SQLITE_DATABASE"] = "/tmp/test.db";
+    const config = loadEnvConfig();
+    
+    expect(config.databases).toBeDefined();
+    expect(config.databases?.length).toBe(1);
+    expect(config.databases?.[0].connectionString).toBe("/tmp/test.db");
+  });
+});

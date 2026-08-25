@@ -18,6 +18,92 @@ const DoctorOptionsSchema = z.object({
   config: z.string().optional(),
 });
 
+export interface DoctorReport {
+  valid: boolean;
+  exitCode: number;
+  warnings: string[];
+  errors: string[];
+}
+
+export async function analyzeSetup(
+  rawOptions: unknown,
+  fileConfigResolver: (configPath?: string) => Partial<McpServerConfig> | null = loadConfigFile,
+  envConfigResolver: () => Partial<McpServerConfig> = loadEnvConfig,
+  dbAccessibilityChecker: (databases: DatabaseConfig[]) => Promise<string[]> = checkDatabaseAccessibility
+): Promise<DoctorReport> {
+  const options = DoctorOptionsSchema.parse(rawOptions);
+  
+  let hasErrors = false;
+  let exitCode: number = ExitCode.SUCCESS;
+  const report: DoctorReport = {
+    valid: false,
+    exitCode: ExitCode.SUCCESS,
+    warnings: [],
+    errors: [],
+  };
+
+  let fileConfig: Partial<McpServerConfig> = {};
+  try {
+    const loaded = fileConfigResolver(options.config);
+    if (loaded) {
+      fileConfig = loaded;
+    } else {
+      report.warnings.push("No configuration file found, using defaults and environment variables");
+    }
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    report.errors.push(`Error loading configuration file: ${msg}`);
+    hasErrors = true;
+    exitCode = Math.max(exitCode, ExitCode.VALIDATION);
+  }
+
+  const envConfig = envConfigResolver();
+  const merged = {
+    ...DEFAULT_CONFIG,
+    ...fileConfig,
+    ...envConfig,
+    databases: [
+      ...(fileConfig.databases ?? []),
+      ...(envConfig.databases ?? []),
+    ],
+  };
+
+  try {
+    McpServerConfigSchema.parse(merged);
+  } catch (error) {
+    hasErrors = true;
+    exitCode = Math.max(exitCode, ExitCode.VALIDATION);
+    if (error instanceof ZodError) {
+      error.issues.forEach(issue => {
+        const path = issue.path.join(".");
+        const errMsg = `${path ? `'${path}': ` : ""}${issue.message}`;
+        report.errors.push(`schema: ${errMsg}`);
+      });
+    }
+  }
+
+  const databases: DatabaseConfig[] = merged.databases ?? [];
+  if (databases.length === 0) {
+    hasErrors = true;
+    exitCode = Math.max(exitCode, ExitCode.VALIDATION);
+    report.errors.push("No databases configured.");
+  } else {
+    const accessibilityErrors = await dbAccessibilityChecker(databases);
+    if (accessibilityErrors.length > 0) {
+      exitCode = Math.max(exitCode, ExitCode.NOT_FOUND);
+      for (const errMsg of accessibilityErrors) {
+        report.errors.push(`database: ${errMsg}`);
+      }
+      hasErrors = true;
+    }
+  }
+
+  report.valid = !hasErrors;
+  report.exitCode = hasErrors ? (exitCode > 0 ? exitCode : ExitCode.ERROR) : ExitCode.SUCCESS;
+  
+  return report;
+}
+
 export function registerDoctorCommand(program: Command): void {
   program
     .command("doctor")
@@ -25,146 +111,73 @@ export function registerDoctorCommand(program: Command): void {
     .description("Validate current configuration and environment")
     .option("-c, --config <path>", "Path to config file to validate")
     .action(async (rawOptions: unknown, command: Command) => {
-      let options;
+      // Validate schema solely for proper error exit codes early
       try {
-        options = DoctorOptionsSchema.parse(rawOptions);
+        DoctorOptionsSchema.parse(rawOptions);
       } catch (error) {
         const { isJson } = getEnvironmentState(command);
         handleCliError(error, isJson, ExitCode.VALIDATION);
         return;
       }
+      
       const { isJson, isQuiet, isInteractive } = getEnvironmentState(command);
       
       if (isInteractive) p.intro(pc.bgCyan(pc.black(" db-mcp doctor ")));
 
-      let hasErrors = false;
-      let exitCode: number = ExitCode.SUCCESS;
-      const jsonReport = {
-        valid: false,
-        warnings: [] as string[],
-        errors: [] as string[],
-      };
-
-      let s1;
+      let s;
       if (isInteractive) {
-        s1 = p.spinner();
-        s1.start("Loading configuration");
+        s = p.spinner();
+        s.start("Running doctor checks");
       }
 
-      let fileConfig: Partial<McpServerConfig> = {};
+      let report: DoctorReport;
       try {
-        const loaded = loadConfigFile(options.config);
-        if (loaded) {
-          fileConfig = loaded;
-          if (s1) s1.stop("Configuration file loaded successfully");
-          else if (!isJson && !isQuiet) console.error(pc.green("Configuration file loaded successfully"));
-        } else {
-          if (s1) s1.stop(pc.yellow("No configuration file found, using defaults and environment variables"));
-          else if (!isJson && !isQuiet) console.error(pc.yellow("No configuration file found, using defaults and environment variables"));
-          jsonReport.warnings.push("No configuration file found, using defaults and environment variables");
-        }
-      } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : String(err);
-        if (s1) {
-            s1.stop(pc.red(`Error loading configuration file: ${msg}`));
-        } else if (!isJson) {
-            console.error(pc.red(`Error loading configuration file: ${msg}`));
-        }
-        jsonReport.errors.push(`Error loading configuration file: ${msg}`);
-        hasErrors = true;
-        exitCode = Math.max(exitCode, ExitCode.VALIDATION);
-      }
-
-      const envConfig = loadEnvConfig();
-      const merged = {
-        ...DEFAULT_CONFIG,
-        ...fileConfig,
-        ...envConfig,
-        databases: [
-          ...(fileConfig.databases ?? []),
-          ...(envConfig.databases ?? []),
-        ],
-      };
-
-      let s2;
-      if (isInteractive) {
-        s2 = p.spinner();
-        s2.start("Validating configuration schema");
-      }
-
-      try {
-        McpServerConfigSchema.parse(merged);
-        if (s2) s2.stop(pc.green("Configuration schema is valid"));
-        else if (!isJson && !isQuiet) console.error(pc.green("Configuration schema is valid"));
+        report = await analyzeSetup(rawOptions);
       } catch (error) {
-        hasErrors = true;
-        exitCode = Math.max(exitCode, ExitCode.VALIDATION); // VALIDATION
-        if (s2) s2.stop(pc.red("Configuration schema validation failed"));
-        else if (!isJson) console.error(pc.red("Configuration schema validation failed"));
-        if (error instanceof ZodError) {
-          error.issues.forEach(issue => {
-            const path = issue.path.join(".");
-            const errMsg = `${path ? `'${path}': ` : ""}${issue.message}`;
-            if (!isJson) console.error(pc.red(`  - ${errMsg}`));
-            jsonReport.errors.push(`schema: ${errMsg}`);
-          });
-        }
+        if (s) s.stop(pc.red("Doctor check failed unexpectedly"));
+        handleCliError(error, isJson, ExitCode.ERROR);
+        return;
       }
 
-      let s3;
-      if (isInteractive) {
-        s3 = p.spinner();
-        s3.start("Checking database accessibility");
-      }
-      
-      const databases: DatabaseConfig[] = merged.databases ?? [];
-      if (databases.length === 0) {
-        hasErrors = true;
-        exitCode = Math.max(exitCode, ExitCode.VALIDATION); // VALIDATION
-        if (s3) s3.stop(pc.yellow("No databases configured. Server will warn on startup."));
-        else if (!isJson) console.error(pc.yellow("No databases configured. Server will warn on startup."));
-        jsonReport.errors.push("No databases configured.");
-      } else {
-        const accessibilityErrors = await checkDatabaseAccessibility(databases);
-        const dbErrors = accessibilityErrors.length;
-        if (dbErrors > 0) {
-          exitCode = Math.max(exitCode, ExitCode.NOT_FOUND); // NOT_FOUND
-          for (const errMsg of accessibilityErrors) {
-            if (!isJson) console.error(pc.red(`  - ${errMsg}`));
-            jsonReport.errors.push(`database: ${errMsg}`);
-          }
-        }
-        if (dbErrors > 0) {
-          hasErrors = true;
-          if (s3) s3.stop(pc.red(`${dbErrors} databases are inaccessible`));
-          else if (!isJson) console.error(pc.red(`${dbErrors} databases are inaccessible`));
+      if (s) {
+        if (report.valid) {
+          s.stop(pc.green("All checks passed"));
         } else {
-          if (s3) s3.stop(pc.green(`All ${databases.length} configured databases are accessible`));
-          else if (!isJson && !isQuiet) console.error(pc.green(`All ${databases.length} configured databases are accessible`));
+          s.stop(pc.red("Doctor found issues"));
         }
       }
-
-      jsonReport.valid = !hasErrors;
-      const finalExitCode = hasErrors ? (exitCode > 0 ? exitCode : ExitCode.ERROR) : ExitCode.SUCCESS;
 
       if (isJson) {
-        outputJson(jsonReport);
-        process.exit(finalExitCode);
+        outputJson({
+          valid: report.valid,
+          warnings: report.warnings,
+          errors: report.errors
+        });
+        process.exit(report.exitCode);
       } else {
-        if (hasErrors) {
-          if (isInteractive) {
-            p.outro(pc.red("Doctor found issues with your setup. Please fix them before starting the server."));
-          } else {
-            console.error(pc.red("Doctor found issues with your setup. Please fix them before starting the server."));
+        if (!isQuiet) {
+          for (const warning of report.warnings) {
+            console.error(pc.yellow(`⚠ ${warning}`));
           }
-          process.exit(finalExitCode);
-        } else {
-          if (isInteractive) {
-            p.outro(pc.green("Your db-mcp setup looks healthy!"));
-          } else {
-            console.error(pc.green("Your db-mcp setup looks healthy!"));
+          for (const error of report.errors) {
+            console.error(pc.red(`✖ ${error}`));
           }
         }
+
+        if (report.valid) {
+          if (isInteractive) {
+            p.outro(pc.green("Your db-mcp setup looks healthy!"));
+          } else if (!isQuiet) {
+            console.error(pc.green("Your db-mcp setup looks healthy!"));
+          }
+        } else {
+          if (isInteractive) {
+            p.outro(pc.red("Please fix the issues above before starting the server."));
+          } else if (!isQuiet) {
+            console.error(pc.red("Please fix the issues above before starting the server."));
+          }
+        }
+        process.exit(report.exitCode);
       }
     });
 }

@@ -50,6 +50,101 @@ const StartOptionsSchema = z.object({
   encryptionKey: z.string().optional(),
 });
 
+export function resolveServerConfig(
+  rawOptions: unknown,
+  fileConfig: Partial<McpServerConfig>,
+  envConfig: Partial<McpServerConfig>
+): McpServerConfig {
+  const options = StartOptionsSchema.parse(rawOptions);
+  
+  const config: Partial<McpServerConfig> = {};
+
+  // Build database array from Commander options
+  const databases: DatabaseConfig[] = [];
+  
+  if (options.sqlite) {
+    for (const path of options.sqlite) {
+      databases.push({ type: "sqlite", connectionString: path });
+    }
+  }
+  
+  if (options.sqliteNative) {
+    for (const path of options.sqliteNative) {
+      const dbOpts: Record<string, unknown> = { backend: "better-sqlite3" };
+      if (options.csv) dbOpts["csv"] = true;
+      if (options.spatialite) dbOpts["spatialite"] = true;
+      if (options.encryptionKey) dbOpts["encryptionKey"] = options.encryptionKey;
+      
+      databases.push({ 
+        type: "sqlite", 
+        connectionString: path, 
+        options: dbOpts 
+      });
+    }
+  }
+
+  if (options.transport !== undefined) {
+    config.transport = options.transport as "stdio" | "http" | "sse";
+  }
+  if (options.port !== undefined) config.port = parseInt(options.port, 10);
+  if (options.serverHost !== undefined) config.host = options.serverHost;
+  if (options.stateless === true) config.statelessHttp = true;
+  if (options.enableHsts === true) config.enableHSTS = true;
+  if (options.authEnforcement === false) config.noAuthEnforcement = true;
+
+  if (options.oauthEnabled === true || options.oauthIssuer !== undefined || options.oauthAudience !== undefined || options.oauthJwksUri !== undefined || options.oauthClockTolerance !== undefined) {
+    config.oauth = { enabled: true };
+    if (options.oauthIssuer !== undefined) {
+      config.oauth.authorizationServerUrl = options.oauthIssuer;
+      config.oauth.issuer = options.oauthIssuer;
+    }
+    if (options.oauthAudience !== undefined) config.oauth.audience = options.oauthAudience;
+    if (options.oauthJwksUri !== undefined) config.oauth.jwksUri = options.oauthJwksUri;
+    if (options.oauthClockTolerance !== undefined) config.oauth.clockTolerance = parseInt(options.oauthClockTolerance, 10);
+  }
+
+  if (options.name !== undefined) config.name = options.name;
+  if (options.version !== undefined) config.version = options.version;
+  if (options.toolFilter !== undefined) config.toolFilter = options.toolFilter;
+  if (databases.length > 0) config.databases = databases;
+  if (options.metricsExport !== undefined) config.metricsExport = options.metricsExport as "prometheus";
+  if (options.allowedIoRoots !== undefined) config.allowedIoRoots = parseAllowedIoRoots(options.allowedIoRoots);
+
+  if (options.auditLog !== undefined) {
+    const auditBackup = options.auditBackup === true;
+    config.audit = {
+      enabled: true,
+      logPath: options.auditLog,
+      redact: options.auditNoRedact !== true,
+      auditReads: options.auditReads === true,
+      maxSizeBytes: DEFAULT_AUDIT_LOG_MAX_SIZE_BYTES,
+      ...(auditBackup && {
+        backup: {
+          enabled: true,
+          includeData: options.auditBackupData === true,
+          maxAgeDays: DEFAULT_AUDIT_BACKUP_MAX_AGE_DAYS,
+          maxCount: DEFAULT_AUDIT_BACKUP_MAX_COUNT,
+          maxDataSizeBytes: DEFAULT_AUDIT_BACKUP_MAX_DATA_SIZE_BYTES,
+        },
+      }),
+    };
+  }
+
+  const merged = {
+    ...DEFAULT_CONFIG,
+    ...fileConfig,
+    ...envConfig,
+    ...config,
+    databases: [
+      ...(fileConfig.databases ?? []),
+      ...(envConfig.databases ?? []),
+      ...(config.databases ?? []),
+    ],
+  };
+
+  return McpServerConfigSchema.parse(merged) as McpServerConfig;
+}
+
 export function registerStartCommand(program: Command): void {
   program
     .command("start", { isDefault: true })
@@ -93,110 +188,26 @@ export function registerStartCommand(program: Command): void {
     .action(async (rawOptions: unknown, command: Command) => {
       const { isJson } = getEnvironmentState(command);
       
-      let options;
+      let parsedOptions;
       try {
-        options = StartOptionsSchema.parse(rawOptions);
+        parsedOptions = StartOptionsSchema.parse(rawOptions);
       } catch (error) {
         handleCliError(error, isJson, ExitCode.VALIDATION);
         return;
       }
       
-      const config: Partial<McpServerConfig> = {};
-
-      // Build database array from Commander options
-      const databases: DatabaseConfig[] = [];
-      
-      if (options.sqlite) {
-        for (const path of options.sqlite) {
-          databases.push({ type: "sqlite", connectionString: path });
-        }
-      }
-      
-      if (options.sqliteNative) {
-        for (const path of options.sqliteNative) {
-          const dbOpts: Record<string, unknown> = { backend: "better-sqlite3" };
-          if (options.csv) dbOpts["csv"] = true;
-          if (options.spatialite) dbOpts["spatialite"] = true;
-          if (options.encryptionKey) dbOpts["encryptionKey"] = options.encryptionKey;
-          
-          databases.push({ 
-            type: "sqlite", 
-            connectionString: path, 
-            options: dbOpts 
-          });
-        }
-      }
-
-      if (options.transport !== undefined) {
-        config.transport = options.transport as "stdio" | "http" | "sse";
-      }
-      if (options.port !== undefined) config.port = parseInt(options.port, 10);
-      if (options.serverHost !== undefined) config.host = options.serverHost;
-      if (options.stateless === true) config.statelessHttp = true;
-      if (options.enableHsts === true) config.enableHSTS = true;
-      if (options.authEnforcement === false) config.noAuthEnforcement = true;
-
-      if (options.oauthEnabled === true || options.oauthIssuer !== undefined || options.oauthAudience !== undefined || options.oauthJwksUri !== undefined || options.oauthClockTolerance !== undefined) {
-        config.oauth = { enabled: true };
-        if (options.oauthIssuer !== undefined) {
-          config.oauth.authorizationServerUrl = options.oauthIssuer;
-          config.oauth.issuer = options.oauthIssuer;
-        }
-        if (options.oauthAudience !== undefined) config.oauth.audience = options.oauthAudience;
-        if (options.oauthJwksUri !== undefined) config.oauth.jwksUri = options.oauthJwksUri;
-        if (options.oauthClockTolerance !== undefined) config.oauth.clockTolerance = parseInt(options.oauthClockTolerance, 10);
-      }
-
-      if (options.name !== undefined) config.name = options.name;
-      if (options.version !== undefined) config.version = options.version;
-      if (options.toolFilter !== undefined) config.toolFilter = options.toolFilter;
-      if (databases.length > 0) config.databases = databases;
-      if (options.metricsExport !== undefined) config.metricsExport = options.metricsExport as "prometheus";
-      if (options.allowedIoRoots !== undefined) config.allowedIoRoots = parseAllowedIoRoots(options.allowedIoRoots);
-
-      if (options.auditLog !== undefined) {
-        const auditBackup = options.auditBackup === true;
-        config.audit = {
-          enabled: true,
-          logPath: options.auditLog,
-          redact: options.auditNoRedact !== true,
-          auditReads: options.auditReads === true,
-          maxSizeBytes: DEFAULT_AUDIT_LOG_MAX_SIZE_BYTES,
-          ...(auditBackup && {
-            backup: {
-              enabled: true,
-              includeData: options.auditBackupData === true,
-              maxAgeDays: DEFAULT_AUDIT_BACKUP_MAX_AGE_DAYS,
-              maxCount: DEFAULT_AUDIT_BACKUP_MAX_COUNT,
-              maxDataSizeBytes: DEFAULT_AUDIT_BACKUP_MAX_DATA_SIZE_BYTES,
-            },
-          }),
-        };
-      }
-
-      const fileConfig = loadConfigFile(options.config) ?? {};
+      const fileConfig = loadConfigFile(parsedOptions.config) ?? {};
       const envConfig = loadEnvConfig();
-      const merged = {
-        ...DEFAULT_CONFIG,
-        ...fileConfig,
-        ...envConfig,
-        ...config,
-        databases: [
-          ...(fileConfig.databases ?? []),
-          ...(envConfig.databases ?? []),
-          ...(config.databases ?? []),
-        ],
-      };
-
+      
       let parsedConfig: McpServerConfig;
       try {
-        parsedConfig = McpServerConfigSchema.parse(merged) as McpServerConfig;
+        parsedConfig = resolveServerConfig(rawOptions, fileConfig, envConfig);
       } catch (error) {
         handleCliError(error, isJson, ExitCode.VALIDATION);
         return; // handleCliError calls process.exit, but TS doesn't strictly know if it throws
       }
 
-      if (options.dumpConfig || options.dryRun) {
+      if (parsedOptions.dumpConfig || parsedOptions.dryRun) {
         const safeConfig: McpServerConfig = structuredClone(parsedConfig);
         if (typeof safeConfig.authToken === "string") {
           safeConfig.authToken = "***REDACTED***";
