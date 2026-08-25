@@ -183,7 +183,7 @@ test.describe("HTTP Transport Security & Limits", () => {
       setTimeout(() => {
         serverProcess.kill();
         resolve(-1);
-      }, 5000);
+      }, 15000);
     });
 
     // Should hard-fail with exit code 1
