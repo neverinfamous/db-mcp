@@ -7,7 +7,6 @@
 
 import { logger } from "./utils/logger/index.js";
 import { createCli } from "./cli/index.js";
-import pc from "picocolors";
 import { ExitCode } from "./cli/constants.js";
 import { outputJson } from "./cli/utils.js";
 
@@ -47,7 +46,6 @@ async function main(): Promise<void> {
       const commanderErr = err as Error & { code?: string; exitCode?: number };
       if (commanderErr.code?.startsWith('commander.')) {
         if (commanderErr.code !== 'commander.helpDisplayed' && commanderErr.code !== 'commander.version') {
-          console.error(pc.red(`\nError: ${commanderErr.message}\n`));
           program.outputHelp({ error: true });
         }
         process.exit(commanderErr.exitCode ?? ExitCode.VALIDATION);

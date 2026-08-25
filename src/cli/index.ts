@@ -16,8 +16,8 @@ export function createCli(): Command {
     writeErr: (str) => {
       if (!process.argv.includes("--json")) process.stderr.write(str);
     },
-    getOutHelpWidth: () => process.stdout.isTTY ? process.stdout.columns : undefined,
-    getErrHelpWidth: () => process.stderr.isTTY ? process.stderr.columns : undefined,
+    getOutHelpWidth: () => process.stdout.isTTY && process.stdout.columns ? process.stdout.columns : 80,
+    getErrHelpWidth: () => process.stderr.isTTY && process.stderr.columns ? process.stderr.columns : 80,
   });
 
   program.exitOverride();

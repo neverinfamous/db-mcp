@@ -17,8 +17,7 @@ const InitOptionsSchema = z.object({
 export interface InitWizardState {
   transport?: "stdio" | "http" | "sse";
   port?: number;
-  dbType?: "wasm" | "native";
-  dbPath?: string;
+  databases?: { type: "wasm" | "native"; path: string }[];
   authToken?: string;
   oauthIssuer?: string;
   toolFilter?: string;
@@ -38,15 +37,17 @@ export function generateInitConfig(state: InitWizardState = {}): Partial<McpServ
     config.transport = "stdio";
   }
 
-  if (state.dbType && state.dbPath) {
-    const dbObj: DatabaseConfig = {
-      type: "sqlite",
-      connectionString: state.dbPath,
-    };
-    if (state.dbType === "native") {
-      dbObj.options = { backend: "better-sqlite3" };
+  if (state.databases && state.databases.length > 0) {
+    for (const db of state.databases) {
+      const dbObj: DatabaseConfig = {
+        type: "sqlite",
+        connectionString: db.path,
+      };
+      if (db.type === "native") {
+        dbObj.options = { backend: "better-sqlite3" };
+      }
+      config.databases?.push(dbObj);
     }
-    config.databases?.push(dbObj);
   } else {
     config.databases?.push({
       type: "sqlite",
@@ -121,7 +122,7 @@ export function registerInitCommand(program: Command): void {
           p.cancel("Wizard cancelled.");
           process.exit(ExitCode.SUCCESS);
         }
-        state.transport = transport as "stdio" | "http" | "sse";
+        state.transport = transport;
 
         if (state.transport === "http" || state.transport === "sse") {
           const port = await p.text({
@@ -132,24 +133,38 @@ export function registerInitCommand(program: Command): void {
           state.port = parseInt(port, 10);
         }
 
-        const dbType = await p.select({
-          message: "Which SQLite backend do you want to use?",
-          options: [
-            { value: "wasm", label: "WASM (sql.js) - Sandbox friendly, lightweight" },
-            { value: "native", label: "Native (better-sqlite3) - Performant, extensions support" },
-          ],
-        });
+        state.databases = [];
+        let addAnotherDb = true;
+        let dbCount = 1;
+        while (addAnotherDb) {
+          const dbType = await p.select({
+            message: `Which SQLite backend do you want to use for database #${dbCount}?`,
+            options: [
+              { value: "wasm", label: "WASM (sql.js) - Sandbox friendly, lightweight" },
+              { value: "native", label: "Native (better-sqlite3) - Performant, extensions support" },
+            ],
+          });
 
-        if (p.isCancel(dbType)) process.exit(ExitCode.SUCCESS);
-        state.dbType = dbType as "wasm" | "native";
+          if (p.isCancel(dbType)) process.exit(ExitCode.SUCCESS);
 
-        const dbPath = await p.text({
-          message: "Path to your SQLite database (e.g. ./data.db):",
-          placeholder: "./data.db",
-        });
+          const dbPath = await p.text({
+            message: `Path to your SQLite database #${dbCount} (e.g. ./data.db):`,
+            placeholder: "./data.db",
+          });
 
-        if (p.isCancel(dbPath)) process.exit(ExitCode.SUCCESS);
-        state.dbPath = dbPath;
+          if (p.isCancel(dbPath)) process.exit(ExitCode.SUCCESS);
+          
+          state.databases.push({ type: dbType, path: dbPath });
+          
+          const confirmAddAnother = await p.confirm({
+            message: "Add another database?",
+            initialValue: false,
+          });
+          
+          if (p.isCancel(confirmAddAnother)) process.exit(ExitCode.SUCCESS);
+          addAnotherDb = confirmAddAnother;
+          dbCount++;
+        }
 
         const advanced = await p.confirm({
           message: "Configure advanced settings? (Auth, Audit, Metrics, Tool Filter)",

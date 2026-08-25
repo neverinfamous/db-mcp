@@ -20,12 +20,26 @@ describe("init command core logic", () => {
     });
 
     it("should generate config with specific native database", () => {
-      const config = generateInitConfig({ transport: "sse", port: 4000, dbType: "native", dbPath: "./mydb.sqlite" });
+      const config = generateInitConfig({ transport: "sse", port: 4000, databases: [{ type: "native", path: "./mydb.sqlite" }] });
       expect(config.transport).toBe("sse");
       expect(config.port).toBe(4000);
       expect(config.databases).toHaveLength(1);
       expect(config.databases?.[0].connectionString).toBe("./mydb.sqlite");
       expect(config.databases?.[0].options?.backend).toBe("better-sqlite3");
+    });
+
+    it("should generate config with multiple databases", () => {
+      const config = generateInitConfig({
+        databases: [
+          { type: "native", path: "./db1.sqlite" },
+          { type: "wasm", path: "./db2.sqlite" }
+        ]
+      });
+      expect(config.databases).toHaveLength(2);
+      expect(config.databases?.[0].connectionString).toBe("./db1.sqlite");
+      expect(config.databases?.[0].options?.backend).toBe("better-sqlite3");
+      expect(config.databases?.[1].connectionString).toBe("./db2.sqlite");
+      expect(config.databases?.[1].options?.backend).toBeUndefined();
     });
   });
 
