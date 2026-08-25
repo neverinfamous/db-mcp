@@ -55,5 +55,55 @@ describe("CLI Start Command Logic", () => {
       // Depending on how Zod is configured, it may fail to parse options or config
       expect(() => resolveServerConfig(rawOptions, {}, {})).toThrow();
     });
+
+    it("should deep merge oauth configuration", () => {
+      const fileConfig = { oauth: { enabled: true, audience: "my-api", jwksUri: "http://jwks" } };
+      const envConfig = { oauth: { issuer: "https://auth" } };
+      const rawOptions = { oauthClockTolerance: "120" };
+
+      const config = resolveServerConfig(rawOptions, fileConfig, envConfig);
+      
+      expect(config.oauth).toBeDefined();
+      expect(config.oauth?.enabled).toBe(true);
+      expect(config.oauth?.audience).toBe("my-api");
+      expect(config.oauth?.jwksUri).toBe("http://jwks");
+      expect(config.oauth?.issuer).toBe("https://auth");
+      expect(config.oauth?.clockTolerance).toBe(120);
+    });
+
+    it("should deep merge audit configuration", () => {
+      const fileConfig = { audit: { enabled: true, logPath: "./audit.json", auditReads: true, maxSizeBytes: 1024, backup: { enabled: true, maxAgeDays: 10, maxCount: 5, maxDataSizeBytes: 100, includeData: false } } };
+      const envConfig = { audit: { redact: false, backup: { includeData: true } } };
+      const rawOptions = { auditBackupData: true }; // CLI overrides backup includeData
+
+      const config = resolveServerConfig(rawOptions, fileConfig, envConfig);
+      
+      expect(config.audit).toBeDefined();
+      expect(config.audit?.enabled).toBe(true);
+      expect(config.audit?.logPath).toBe("./audit.json");
+      expect(config.audit?.auditReads).toBe(true);
+      expect(config.audit?.redact).toBe(false);
+      expect(config.audit?.backup?.maxAgeDays).toBe(10);
+      expect(config.audit?.backup?.includeData).toBe(true);
+    });
+
+    it("should merge CLI sub-flags properly if base config is valid", () => {
+      // Must include all required fields for AuditConfig to pass final validation
+      const fileConfig = { audit: { enabled: true, logPath: "./file.jsonl", redact: true, auditReads: false, maxSizeBytes: 1024 } };
+      const rawOptions = { auditNoRedact: true };
+
+      const config = resolveServerConfig(rawOptions, fileConfig, {});
+      
+      expect(config.audit).toBeDefined();
+      expect(config.audit?.logPath).toBe("./file.jsonl");
+      expect(config.audit?.redact).toBe(false); // Overridden by CLI
+    });
+
+    it("should trigger audit config creation from CLI sub-flags without auditLog, but fail final validation if logPath is missing globally", () => {
+      const fileConfig = { audit: { redact: true } as any }; // Bad file config
+      const rawOptions = { auditNoRedact: true };
+
+      expect(() => resolveServerConfig(rawOptions, fileConfig, {})).toThrow();
+    });
   });
 });

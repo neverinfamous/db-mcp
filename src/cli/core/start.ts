@@ -103,14 +103,26 @@ export function resolveServerConfig(
   if (options.metricsExport !== undefined) config.metricsExport = options.metricsExport as "prometheus";
   if (options.allowedIoRoots !== undefined) config.allowedIoRoots = parseAllowedIoRoots(options.allowedIoRoots);
 
-  if (options.auditLog !== undefined) {
+  if (
+    options.auditLog !== undefined ||
+    options.auditNoRedact !== undefined ||
+    options.auditRedact !== undefined ||
+    options.auditReads !== undefined ||
+    options.auditBackup !== undefined ||
+    options.auditBackupData !== undefined
+  ) {
     const auditBackup = options.auditBackup === true;
     config.audit = {
-      enabled: true,
-      logPath: options.auditLog,
-      redact: options.auditNoRedact !== true,
-      auditReads: options.auditReads === true,
-      maxSizeBytes: DEFAULT_AUDIT_LOG_MAX_SIZE_BYTES,
+      ...(options.auditLog !== undefined ? {
+        enabled: true,
+        logPath: options.auditLog,
+        redact: true,
+        auditReads: false,
+        maxSizeBytes: DEFAULT_AUDIT_LOG_MAX_SIZE_BYTES,
+      } : {}),
+      ...(options.auditNoRedact !== undefined ? { redact: options.auditNoRedact !== true } : {}),
+      ...(options.auditRedact !== undefined ? { redact: options.auditRedact === true } : {}),
+      ...(options.auditReads !== undefined ? { auditReads: options.auditReads === true } : {}),
       ...(auditBackup && {
         backup: {
           enabled: true,
@@ -120,14 +132,35 @@ export function resolveServerConfig(
           maxDataSizeBytes: DEFAULT_AUDIT_BACKUP_MAX_DATA_SIZE_BYTES,
         },
       }),
-    };
+    } as any;
   }
+
+  const mergedOauth = (fileConfig.oauth || envConfig.oauth || config.oauth) ? {
+    ...(fileConfig.oauth ?? {}),
+    ...(envConfig.oauth ?? {}),
+    ...(config.oauth ?? {})
+  } : undefined;
+
+  const mergedAuditBackup = (fileConfig.audit?.backup || envConfig.audit?.backup || config.audit?.backup) ? {
+    ...(fileConfig.audit?.backup ?? {}),
+    ...(envConfig.audit?.backup ?? {}),
+    ...(config.audit?.backup ?? {})
+  } : undefined;
+
+  const mergedAudit = (fileConfig.audit || envConfig.audit || config.audit) ? {
+    ...(fileConfig.audit ?? {}),
+    ...(envConfig.audit ?? {}),
+    ...(config.audit ?? {}),
+    ...(mergedAuditBackup ? { backup: mergedAuditBackup } : {})
+  } : undefined;
 
   const merged = {
     ...DEFAULT_CONFIG,
     ...fileConfig,
     ...envConfig,
     ...config,
+    ...(mergedOauth ? { oauth: mergedOauth } : {}),
+    ...(mergedAudit ? { audit: mergedAudit } : {}),
     databases: [
       ...(fileConfig.databases ?? []),
       ...(envConfig.databases ?? []),

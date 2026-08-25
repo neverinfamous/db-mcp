@@ -62,4 +62,22 @@ describe("CLI Env Config Loader", () => {
     expect(config.databases?.length).toBe(1);
     expect(config.databases?.[0].connectionString).toBe("/tmp/test.db");
   });
+
+  it("should trigger oauth config when only OAUTH_ISSUER is provided", () => {
+    process.env["OAUTH_ISSUER"] = "https://auth.example.com";
+    const config = loadEnvConfig();
+    
+    expect(config.oauth).toBeDefined();
+    expect(config.oauth?.issuer).toBe("https://auth.example.com");
+    expect(config.oauth?.enabled).toBe(false); // Default to false if not explicitly set
+  });
+
+  it("should trigger audit config when only AUDIT_REDACT is provided", () => {
+    process.env["AUDIT_REDACT"] = "false";
+    const config = loadEnvConfig();
+    
+    expect(config.audit).toBeDefined();
+    expect(config.audit?.redact).toBe(false);
+    expect(config.audit?.logPath).toBeUndefined();
+  });
 });

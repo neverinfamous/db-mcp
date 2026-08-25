@@ -52,10 +52,29 @@ export async function analyzeSetup(
   }
 
   const envConfig = envConfigResolver();
+  
+  const mergedOauth = (fileConfig.oauth || envConfig.oauth) ? {
+    ...(fileConfig.oauth ?? {}),
+    ...(envConfig.oauth ?? {})
+  } : undefined;
+
+  const mergedAuditBackup = (fileConfig.audit?.backup || envConfig.audit?.backup) ? {
+    ...(fileConfig.audit?.backup ?? {}),
+    ...(envConfig.audit?.backup ?? {})
+  } : undefined;
+
+  const mergedAudit = (fileConfig.audit || envConfig.audit) ? {
+    ...(fileConfig.audit ?? {}),
+    ...(envConfig.audit ?? {}),
+    ...(mergedAuditBackup ? { backup: mergedAuditBackup } : {})
+  } : undefined;
+
   const merged = {
     ...DEFAULT_CONFIG,
     ...fileConfig,
     ...envConfig,
+    ...(mergedOauth ? { oauth: mergedOauth } : {}),
+    ...(mergedAudit ? { audit: mergedAudit } : {}),
     databases: [
       ...(fileConfig.databases ?? []),
       ...(envConfig.databases ?? []),

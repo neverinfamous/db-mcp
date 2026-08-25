@@ -45,18 +45,19 @@ export function loadEnvConfig(): Partial<McpServerConfig> {
 
   // OAuth from environment
   const oauthEnabled = process.env["OAUTH_ENABLED"] === "true";
-  if (oauthEnabled) {
-    const oauth: OAuthConfig = { enabled: true };
-    const issuer = process.env["OAUTH_ISSUER"];
+  const issuer = process.env["OAUTH_ISSUER"];
+  const audience = process.env["OAUTH_AUDIENCE"];
+  const jwksUri = process.env["OAUTH_JWKS_URI"];
+  const clockTolerance = process.env["OAUTH_CLOCK_TOLERANCE"];
+
+  if (oauthEnabled || issuer || audience || jwksUri || clockTolerance) {
+    const oauth: OAuthConfig = { enabled: oauthEnabled || false };
     if (issuer) {
       oauth.authorizationServerUrl = issuer;
       oauth.issuer = issuer;
     }
-    const audience = process.env["OAUTH_AUDIENCE"];
     if (audience) oauth.audience = audience;
-    const jwksUri = process.env["OAUTH_JWKS_URI"];
     if (jwksUri) oauth.jwksUri = jwksUri;
-    const clockTolerance = process.env["OAUTH_CLOCK_TOLERANCE"];
     if (clockTolerance) oauth.clockTolerance = parseInt(clockTolerance, 10);
     config.oauth = oauth;
   }
@@ -70,23 +71,32 @@ export function loadEnvConfig(): Partial<McpServerConfig> {
 
   // Audit from environment
   const auditLog = process.env["AUDIT_LOG"];
-  if (auditLog) {
+  const auditRedact = process.env["AUDIT_REDACT"];
+  const auditReads = process.env["AUDIT_READS"];
+  const auditBackup = process.env["AUDIT_BACKUP"];
+  const auditBackupData = process.env["AUDIT_BACKUP_DATA"];
+
+  if (auditLog || auditRedact || auditReads || auditBackup || auditBackupData) {
     config.audit = {
-      enabled: true,
-      logPath: auditLog,
-      redact: process.env["AUDIT_REDACT"] !== "false",
-      auditReads: process.env["AUDIT_READS"] === "true",
-      maxSizeBytes: DEFAULT_AUDIT_LOG_MAX_SIZE_BYTES,
-      ...(process.env["AUDIT_BACKUP"] === "true" && {
+      ...(auditLog ? {
+        enabled: true,
+        logPath: auditLog,
+        redact: true,
+        auditReads: false,
+        maxSizeBytes: DEFAULT_AUDIT_LOG_MAX_SIZE_BYTES,
+      } : {}),
+      ...(auditRedact !== undefined ? { redact: auditRedact !== "false" } : {}),
+      ...(auditReads !== undefined ? { auditReads: auditReads === "true" } : {}),
+      ...(auditBackup === "true" && {
         backup: {
           enabled: true,
-          includeData: process.env["AUDIT_BACKUP_DATA"] === "true",
+          includeData: auditBackupData === "true",
           maxAgeDays: DEFAULT_AUDIT_BACKUP_MAX_AGE_DAYS,
           maxCount: DEFAULT_AUDIT_BACKUP_MAX_COUNT,
           maxDataSizeBytes: DEFAULT_AUDIT_BACKUP_MAX_DATA_SIZE_BYTES,
         },
       }),
-    };
+    } as any;
   }
 
   // SQLite database from environment
