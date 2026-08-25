@@ -125,7 +125,7 @@ export function registerInitCommand(program: Command): void {
       } catch (err: unknown) {
         if (isJson) {
           const errMsg = err instanceof Error ? err.message : String(err);
-          process.stdout.write(JSON.stringify({ success: false, error: errMsg }, null, 2) + "\n");
+          process.stdout.write(JSON.stringify({ valid: false, errors: [errMsg] }, null, 2) + "\n");
         } else {
           if (s) {
             s.stop();

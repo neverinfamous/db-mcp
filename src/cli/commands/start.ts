@@ -91,196 +91,191 @@ export function registerStartCommand(program: Command): void {
     .option("--metrics-export <type>", "Export metrics at HTTP /metrics")
     .option("--tool-filter <filter>", "Tool filter string")
     .action(async (rawOptions: unknown, command: Command) => {
-      // eslint-disable-next-line no-useless-catch
-      try {
-        const options = StartOptionsSchema.parse(rawOptions);
-        const config: Partial<McpServerConfig> = {};
-        const globalOpts = command.parent?.opts() ?? {};
-        const isJson = options.json ?? globalOpts["json"] === true;
+      const options = StartOptionsSchema.parse(rawOptions);
+      const config: Partial<McpServerConfig> = {};
+      const globalOpts = command.parent?.opts() ?? {};
+      const isJson = options.json ?? globalOpts["json"] === true;
 
-        // Build database array from Commander options
-        const databases: DatabaseConfig[] = [];
-        
-        if (options.sqlite) {
-          for (const path of options.sqlite) {
-            databases.push({ type: "sqlite", connectionString: path });
-          }
+      // Build database array from Commander options
+      const databases: DatabaseConfig[] = [];
+      
+      if (options.sqlite) {
+        for (const path of options.sqlite) {
+          databases.push({ type: "sqlite", connectionString: path });
         }
-        
-        if (options.sqliteNative) {
-          for (const path of options.sqliteNative) {
-            const dbOpts: Record<string, unknown> = { backend: "better-sqlite3" };
-            if (options.csv) dbOpts["csv"] = true;
-            if (options.spatialite) dbOpts["spatialite"] = true;
-            if (options.encryptionKey) dbOpts["encryptionKey"] = options.encryptionKey;
-            
-            databases.push({ 
-              type: "sqlite", 
-              connectionString: path, 
-              options: dbOpts 
-            });
-          }
-        }
-
-        if (options.transport === "stdio" || options.transport === "http" || options.transport === "sse") {
-          config.transport = options.transport;
-        }
-        if (options.port !== undefined) config.port = parseInt(options.port, 10);
-        if (options.serverHost !== undefined) config.host = options.serverHost;
-        if (options.stateless === true) config.statelessHttp = true;
-        if (options.enableHsts === true) config.enableHSTS = true;
-        if (options.authEnforcement === false) config.noAuthEnforcement = true;
-
-        if (options.oauthEnabled === true || options.oauthIssuer !== undefined || options.oauthAudience !== undefined || options.oauthJwksUri !== undefined || options.oauthClockTolerance !== undefined) {
-          config.oauth = { enabled: true };
-          if (options.oauthIssuer !== undefined) {
-            config.oauth.authorizationServerUrl = options.oauthIssuer;
-            config.oauth.issuer = options.oauthIssuer;
-          }
-          if (options.oauthAudience !== undefined) config.oauth.audience = options.oauthAudience;
-          if (options.oauthJwksUri !== undefined) config.oauth.jwksUri = options.oauthJwksUri;
-          if (options.oauthClockTolerance !== undefined) config.oauth.clockTolerance = parseInt(options.oauthClockTolerance, 10);
-        }
-
-        if (options.name !== undefined) config.name = options.name;
-        if (options.version !== undefined) config.version = options.version;
-        if (options.toolFilter !== undefined) config.toolFilter = options.toolFilter;
-        if (databases.length > 0) config.databases = databases;
-        if (options.metricsExport === "prometheus") config.metricsExport = "prometheus";
-        if (options.allowedIoRoots !== undefined) config.allowedIoRoots = parseAllowedIoRoots(options.allowedIoRoots);
-
-        if (options.auditLog !== undefined) {
-          const auditBackup = options.auditBackup === true;
-          config.audit = {
-            enabled: true,
-            logPath: options.auditLog,
-            redact: options.auditNoRedact !== true,
-            auditReads: options.auditReads === true,
-            maxSizeBytes: DEFAULT_AUDIT_LOG_MAX_SIZE_BYTES,
-            ...(auditBackup && {
-              backup: {
-                enabled: true,
-                includeData: options.auditBackupData === true,
-                maxAgeDays: DEFAULT_AUDIT_BACKUP_MAX_AGE_DAYS,
-                maxCount: DEFAULT_AUDIT_BACKUP_MAX_COUNT,
-                maxDataSizeBytes: DEFAULT_AUDIT_BACKUP_MAX_DATA_SIZE_BYTES,
-              },
-            }),
-          };
-        }
-
-        const fileConfig = loadConfigFile(options.config);
-        const envConfig = loadEnvConfig();
-        const merged = {
-          ...DEFAULT_CONFIG,
-          ...fileConfig,
-          ...envConfig,
-          ...config,
-          databases: [
-            ...(fileConfig.databases ?? []),
-            ...(envConfig.databases ?? []),
-            ...(config.databases ?? []),
-          ],
-        };
-
-        let parsedConfig: McpServerConfig;
-        try {
-          parsedConfig = McpServerConfigSchema.parse(merged) as unknown as McpServerConfig;
-        } catch (error) {
-          if (isJson) {
-            const errors: string[] = [];
-            if (error instanceof ZodError) {
-              error.issues.forEach(issue => {
-                const path = issue.path.join(".");
-                errors.push(`${path ? `'${path}': ` : ""}${issue.message}`);
-              });
-            } else if (error instanceof Error) {
-              errors.push(error.message);
-            }
-            process.stdout.write(JSON.stringify({ valid: false, errors }, null, 2) + "\n");
-          } else {
-            if (error instanceof ZodError) {
-              const details = error.issues.map(issue => {
-                const path = issue.path.join(".");
-                return `${path ? `'${path}': ` : ""}${issue.message}`;
-              });
-              logger.error("Configuration Error", { issues: details, module: "CLI" });
-            } else if (error instanceof Error) {
-              logger.error(`Configuration Error: ${error.message}`, { module: "CLI" });
-            }
-          }
-          process.exit(4);
-        }
-
-        if (options.dumpConfig || isJson || options.dryRun) {
-          const safeConfig: McpServerConfig = structuredClone(parsedConfig);
-          if (typeof safeConfig.authToken === "string") {
-            safeConfig.authToken = "***REDACTED***";
-          }
-          if (safeConfig.oauth && typeof safeConfig.oauth.jwksUri === "string") {
-            safeConfig.oauth.jwksUri = "***REDACTED***";
-          }
-          process.stdout.write(JSON.stringify(safeConfig, null, 2) + "\n");
-          process.exit(0);
-        }
-
-        if (
-          process.env["NODE_ENV"] === "production" &&
-          parsedConfig.transport === "http" &&
-          !parsedConfig.oauth?.enabled &&
-          !parsedConfig.authToken &&
-          !parsedConfig.noAuthEnforcement
-        ) {
-          logger.error(
-            "FATAL SECURITY ERROR: HTTP transport in production requires authentication (--oauth-enabled or --auth-token). If you intend to run without authentication, you must explicitly pass --no-auth-enforcement.",
-            { module: "SERVER" },
-          );
-          process.exit(2);
-        }
-
-        const server = createServer(parsedConfig);
-
-        process.on("SIGINT", () => {
-          void server.shutdown().then(() => { process.exit(0); });
-        });
-        process.on("SIGTERM", () => {
-          void server.shutdown().then(() => { process.exit(0); });
-        });
-
-        const globalEncryptionKey = process.env["DB_ENCRYPTION_KEY"];
-        for (const dbConfig of parsedConfig.databases) {
-          if (dbConfig.type === "sqlite") {
-            const dbOpts = (dbConfig.options ?? {}) as { backend?: string; encryptionKey?: string; };
-            if (globalEncryptionKey && !dbOpts.encryptionKey && dbOpts.backend === "better-sqlite3") {
-              dbOpts.encryptionKey = globalEncryptionKey;
-            }
-            dbConfig.options = dbOpts;
-
-            if (dbOpts.encryptionKey && dbOpts.backend !== "better-sqlite3") {
-              logger.error(
-                "FATAL: SQLCipher encryption is only supported with the native better-sqlite3 backend. Use --sqlite-native or specify backend: 'better-sqlite3' in config.",
-                { module: "CLI" },
-              );
-              process.exit(4);
-            }
-
-            if (dbOpts.backend === "better-sqlite3") {
-              const { NativeSqliteAdapter } = await import("../../adapters/sqlite-native/index.js");
-              await server.registerAdapter(new NativeSqliteAdapter(), dbConfig);
-            } else {
-              const { SqliteAdapter } = await import("../../adapters/sqlite/index.js");
-              await server.registerAdapter(new SqliteAdapter(), dbConfig);
-            }
-          }
-        }
-
-        if (parsedConfig.databases.length === 0) {
-          logger.warning("Warning: No databases configured. Use --sqlite or --sqlite-native, or set SQLITE_DATABASE");
-        }
-
-        await server.start();
-      } catch (error: unknown) {
-        throw error;
       }
+      
+      if (options.sqliteNative) {
+        for (const path of options.sqliteNative) {
+          const dbOpts: Record<string, unknown> = { backend: "better-sqlite3" };
+          if (options.csv) dbOpts["csv"] = true;
+          if (options.spatialite) dbOpts["spatialite"] = true;
+          if (options.encryptionKey) dbOpts["encryptionKey"] = options.encryptionKey;
+          
+          databases.push({ 
+            type: "sqlite", 
+            connectionString: path, 
+            options: dbOpts 
+          });
+        }
+      }
+
+      if (options.transport === "stdio" || options.transport === "http" || options.transport === "sse") {
+        config.transport = options.transport;
+      }
+      if (options.port !== undefined) config.port = parseInt(options.port, 10);
+      if (options.serverHost !== undefined) config.host = options.serverHost;
+      if (options.stateless === true) config.statelessHttp = true;
+      if (options.enableHsts === true) config.enableHSTS = true;
+      if (options.authEnforcement === false) config.noAuthEnforcement = true;
+
+      if (options.oauthEnabled === true || options.oauthIssuer !== undefined || options.oauthAudience !== undefined || options.oauthJwksUri !== undefined || options.oauthClockTolerance !== undefined) {
+        config.oauth = { enabled: true };
+        if (options.oauthIssuer !== undefined) {
+          config.oauth.authorizationServerUrl = options.oauthIssuer;
+          config.oauth.issuer = options.oauthIssuer;
+        }
+        if (options.oauthAudience !== undefined) config.oauth.audience = options.oauthAudience;
+        if (options.oauthJwksUri !== undefined) config.oauth.jwksUri = options.oauthJwksUri;
+        if (options.oauthClockTolerance !== undefined) config.oauth.clockTolerance = parseInt(options.oauthClockTolerance, 10);
+      }
+
+      if (options.name !== undefined) config.name = options.name;
+      if (options.version !== undefined) config.version = options.version;
+      if (options.toolFilter !== undefined) config.toolFilter = options.toolFilter;
+      if (databases.length > 0) config.databases = databases;
+      if (options.metricsExport === "prometheus") config.metricsExport = "prometheus";
+      if (options.allowedIoRoots !== undefined) config.allowedIoRoots = parseAllowedIoRoots(options.allowedIoRoots);
+
+      if (options.auditLog !== undefined) {
+        const auditBackup = options.auditBackup === true;
+        config.audit = {
+          enabled: true,
+          logPath: options.auditLog,
+          redact: options.auditNoRedact !== true,
+          auditReads: options.auditReads === true,
+          maxSizeBytes: DEFAULT_AUDIT_LOG_MAX_SIZE_BYTES,
+          ...(auditBackup && {
+            backup: {
+              enabled: true,
+              includeData: options.auditBackupData === true,
+              maxAgeDays: DEFAULT_AUDIT_BACKUP_MAX_AGE_DAYS,
+              maxCount: DEFAULT_AUDIT_BACKUP_MAX_COUNT,
+              maxDataSizeBytes: DEFAULT_AUDIT_BACKUP_MAX_DATA_SIZE_BYTES,
+            },
+          }),
+        };
+      }
+
+      const fileConfig = loadConfigFile(options.config);
+      const envConfig = loadEnvConfig();
+      const merged = {
+        ...DEFAULT_CONFIG,
+        ...fileConfig,
+        ...envConfig,
+        ...config,
+        databases: [
+          ...(fileConfig.databases ?? []),
+          ...(envConfig.databases ?? []),
+          ...(config.databases ?? []),
+        ],
+      };
+
+      let parsedConfig: McpServerConfig;
+      try {
+        parsedConfig = McpServerConfigSchema.parse(merged) as McpServerConfig;
+      } catch (error) {
+        if (isJson) {
+          const errors: string[] = [];
+          if (error instanceof ZodError) {
+            error.issues.forEach(issue => {
+              const path = issue.path.join(".");
+              errors.push(`${path ? `'${path}': ` : ""}${issue.message}`);
+            });
+          } else if (error instanceof Error) {
+            errors.push(error.message);
+          }
+          process.stdout.write(JSON.stringify({ valid: false, errors }, null, 2) + "\n");
+        } else {
+          if (error instanceof ZodError) {
+            const details = error.issues.map(issue => {
+              const path = issue.path.join(".");
+              return `${path ? `'${path}': ` : ""}${issue.message}`;
+            });
+            logger.error("Configuration Error", { issues: details, module: "CLI" });
+          } else if (error instanceof Error) {
+            logger.error(`Configuration Error: ${error.message}`, { module: "CLI" });
+          }
+        }
+        process.exit(4);
+      }
+
+      if (options.dumpConfig || isJson || options.dryRun) {
+        const safeConfig: McpServerConfig = structuredClone(parsedConfig);
+        if (typeof safeConfig.authToken === "string") {
+          safeConfig.authToken = "***REDACTED***";
+        }
+        if (safeConfig.oauth && typeof safeConfig.oauth.jwksUri === "string") {
+          safeConfig.oauth.jwksUri = "***REDACTED***";
+        }
+        process.stdout.write(JSON.stringify(safeConfig, null, 2) + "\n");
+        process.exit(0);
+      }
+
+      if (
+        process.env["NODE_ENV"] === "production" &&
+        parsedConfig.transport === "http" &&
+        !parsedConfig.oauth?.enabled &&
+        !parsedConfig.authToken &&
+        !parsedConfig.noAuthEnforcement
+      ) {
+        logger.error(
+          "FATAL SECURITY ERROR: HTTP transport in production requires authentication (--oauth-enabled or --auth-token). If you intend to run without authentication, you must explicitly pass --no-auth-enforcement.",
+          { module: "SERVER" },
+        );
+        process.exit(2);
+      }
+
+      const server = createServer(parsedConfig);
+
+      process.on("SIGINT", () => {
+        void server.shutdown().then(() => { process.exit(0); });
+      });
+      process.on("SIGTERM", () => {
+        void server.shutdown().then(() => { process.exit(0); });
+      });
+
+      const globalEncryptionKey = process.env["DB_ENCRYPTION_KEY"];
+      for (const dbConfig of parsedConfig.databases) {
+        if (dbConfig.type === "sqlite") {
+          const dbOpts = (dbConfig.options ?? {}) as { backend?: string; encryptionKey?: string; };
+          if (globalEncryptionKey && !dbOpts.encryptionKey && dbOpts.backend === "better-sqlite3") {
+            dbOpts.encryptionKey = globalEncryptionKey;
+          }
+          dbConfig.options = dbOpts;
+
+          if (dbOpts.encryptionKey && dbOpts.backend !== "better-sqlite3") {
+            logger.error(
+              "FATAL: SQLCipher encryption is only supported with the native better-sqlite3 backend. Use --sqlite-native or specify backend: 'better-sqlite3' in config.",
+              { module: "CLI" },
+            );
+            process.exit(4);
+          }
+
+          if (dbOpts.backend === "better-sqlite3") {
+            const { NativeSqliteAdapter } = await import("../../adapters/sqlite-native/index.js");
+            await server.registerAdapter(new NativeSqliteAdapter(), dbConfig);
+          } else {
+            const { SqliteAdapter } = await import("../../adapters/sqlite/index.js");
+            await server.registerAdapter(new SqliteAdapter(), dbConfig);
+          }
+        }
+      }
+
+      if (parsedConfig.databases.length === 0) {
+        logger.warning("Warning: No databases configured. Use --sqlite or --sqlite-native, or set SQLITE_DATABASE");
+      }
+
+      await server.start();
     });
 }
