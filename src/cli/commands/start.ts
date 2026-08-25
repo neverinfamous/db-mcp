@@ -2,7 +2,7 @@ import type { Command } from "commander";
 
 import { z, ZodError } from "zod";
 import { createServer, DEFAULT_CONFIG } from "../../server/mcp-server.js";
-import { logger, type LogLevel } from "../../utils/logger/index.js";
+import { logger } from "../../utils/logger/index.js";
 import type { McpServerConfig, DatabaseConfig } from "../../types/index.js";
 import { loadEnvConfig } from "../env.js";
 import { loadConfigFile } from "../config-loader.js";
@@ -97,16 +97,6 @@ export function registerStartCommand(program: Command): void {
         const config: Partial<McpServerConfig> = {};
         const globalOpts = command.parent?.opts() ?? {};
         const isJson = options.json ?? globalOpts["json"] === true;
-
-        if (globalOpts["quiet"] === true) {
-          logger.setLevel("error");
-        } else if (globalOpts["debug"] === true) {
-          logger.setLevel("debug");
-        } else if (globalOpts["verbose"] === true) {
-          logger.setLevel("info");
-        } else if (typeof globalOpts["logLevel"] === "string") {
-          logger.setLevel(globalOpts["logLevel"] as LogLevel);
-        }
 
         // Build database array from Commander options
         const databases: DatabaseConfig[] = [];

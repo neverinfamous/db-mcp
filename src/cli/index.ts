@@ -4,6 +4,7 @@ import { registerStartCommand } from "./commands/start.js";
 import { registerInitCommand } from "./commands/init.js";
 import { registerDoctorCommand } from "./commands/doctor.js";
 import { registerAuthCommand } from "./commands/auth.js";
+import { logger, type LogLevel } from "../utils/logger/index.js";
 
 export function createCli(): Command {
   const program = new Command();
@@ -16,7 +17,23 @@ export function createCli(): Command {
     .option("--verbose", "Enable verbose logging")
     .option("-q, --quiet", "Suppress all non-error output")
     .option("--log-level <level>", "Set exact log level")
-    .option("--json", "Output structured JSON on completion");
+    .option("--json", "Output structured JSON on completion")
+    .hook("preAction", () => {
+      const globalOpts = program.opts();
+
+      // Handle standard stream discipline and logger levels globally
+      if (globalOpts["quiet"] === true || globalOpts["json"] === true) {
+        logger.setLevel("error");
+      } else if (globalOpts["debug"] === true) {
+        logger.setLevel("debug");
+        logger.setIncludeStacks(true);
+      } else if (globalOpts["verbose"] === true) {
+        logger.setLevel("info");
+        logger.setIncludeStacks(true);
+      } else if (typeof globalOpts["logLevel"] === "string") {
+        logger.setLevel(globalOpts["logLevel"] as LogLevel);
+      }
+    });
 
   // Register commands
   registerStartCommand(program);

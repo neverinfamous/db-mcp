@@ -13,6 +13,9 @@ import pc from "picocolors";
  * Main entry point
  */
 async function main(): Promise<void> {
+  // Prevent raw stack traces from leaking to the terminal by default
+  logger.setIncludeStacks(false);
+
   const program = createCli();
   
   // Custom error handling for commander

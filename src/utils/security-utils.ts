@@ -11,6 +11,7 @@ import { realpathSync, existsSync, lstatSync } from "node:fs";
 import { DbMcpError } from "./errors/base.js";
 import { ErrorCategory } from "./errors/categories.js";
 import { ConfigurationError } from "./errors/classes.js";
+import { logger } from "./logger/index.js";
 
 /**
  * Thrown when a path validation fails the security boundaries.
@@ -215,7 +216,7 @@ export function parseAllowedIoRoots(
   for (const p of paths) {
     try {
       if (!existsSync(p)) {
-        console.warn(`\n[WARN] ALLOWED_IO_ROOTS path does not exist: ${p}\n`);
+        logger.warning(`ALLOWED_IO_ROOTS path does not exist: ${p}`);
       }
     } catch {
       // ignore
