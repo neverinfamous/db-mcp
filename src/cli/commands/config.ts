@@ -19,7 +19,7 @@ export function registerConfigCommand(program: Command): void {
     .command("dump")
     .description("Print the resolved configuration (merges file, env, and defaults)")
     .option("-c, --config <path>", "Path to config file to load")
-    .action(async (rawOptions: unknown, command: Command) => {
+    .action((rawOptions: unknown, command: Command) => {
       const { isJson } = getEnvironmentState(command);
 
       try {
@@ -50,7 +50,7 @@ export function registerConfigCommand(program: Command): void {
     .command("validate")
     .description("Validate the configuration schema without checking infrastructure")
     .option("-c, --config <path>", "Path to config file to validate")
-    .action(async (rawOptions: unknown, command: Command) => {
+    .action((rawOptions: unknown, command: Command) => {
       const { isJson, isInteractive, isQuiet } = getEnvironmentState(command);
 
       if (isInteractive) p.intro(pc.bgCyan(pc.black(" db-mcp config validate ")));
