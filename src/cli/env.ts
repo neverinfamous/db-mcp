@@ -97,8 +97,9 @@ export function loadEnvConfig(): Partial<McpServerConfig> {
   }
 
   // Metrics from environment
-  if (process.env["METRICS_EXPORT"] === "prometheus") {
-    config.metricsExport = "prometheus";
+  const metricsExport = process.env["METRICS_EXPORT"];
+  if (metricsExport) {
+    config.metricsExport = metricsExport as "prometheus";
   }
 
   // Allowed IO Roots from environment

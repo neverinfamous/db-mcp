@@ -43,7 +43,7 @@ export function registerAuthCommand(program: Command): void {
       } catch (err: unknown) {
         // auth global options parsing might fail
         const { isJson } = getEnvironmentState(command);
-        handleCliError(err, isJson, ExitCode.ERROR);
+        handleCliError(err, isJson, ExitCode.VALIDATION);
       }
     });
 }

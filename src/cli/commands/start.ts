@@ -127,8 +127,8 @@ export function registerStartCommand(program: Command): void {
         }
       }
 
-      if (options.transport === "stdio" || options.transport === "http" || options.transport === "sse") {
-        config.transport = options.transport;
+      if (options.transport !== undefined) {
+        config.transport = options.transport as "stdio" | "http" | "sse";
       }
       if (options.port !== undefined) config.port = parseInt(options.port, 10);
       if (options.serverHost !== undefined) config.host = options.serverHost;
@@ -151,7 +151,7 @@ export function registerStartCommand(program: Command): void {
       if (options.version !== undefined) config.version = options.version;
       if (options.toolFilter !== undefined) config.toolFilter = options.toolFilter;
       if (databases.length > 0) config.databases = databases;
-      if (options.metricsExport === "prometheus") config.metricsExport = "prometheus";
+      if (options.metricsExport !== undefined) config.metricsExport = options.metricsExport as "prometheus";
       if (options.allowedIoRoots !== undefined) config.allowedIoRoots = parseAllowedIoRoots(options.allowedIoRoots);
 
       if (options.auditLog !== undefined) {
