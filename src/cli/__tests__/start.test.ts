@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { resolveServerConfig } from "../commands/start.js";
+import { resolveServerConfig } from "../core/start.js";
 
 describe("CLI Start Command Logic", () => {
   describe("resolveServerConfig", () => {

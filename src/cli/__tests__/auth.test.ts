@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { generateSecureToken } from "../commands/auth.js";
+import { generateSecureToken } from "../core/auth.js";
 
 describe("generateSecureToken", () => {
   it("should generate a 64-character hex string", () => {

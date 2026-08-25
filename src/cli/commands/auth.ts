@@ -1,13 +1,9 @@
 import type { Command } from "commander";
 import pc from "picocolors";
 import * as p from "@clack/prompts";
-import crypto from "node:crypto";
+import { generateSecureToken } from "../core/auth.js";
 import { outputJson, handleCliError, getEnvironmentState } from "../utils.js";
 import { ExitCode } from "../constants.js";
-
-export function generateSecureToken(): string {
-  return crypto.randomBytes(32).toString("hex");
-}
 
 export function registerAuthCommand(program: Command): void {
   const auth = program

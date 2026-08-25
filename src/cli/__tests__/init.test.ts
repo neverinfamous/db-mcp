@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { generateInitConfig, checkConfigExists, writeInitConfig } from "../commands/init.js";
+import { generateInitConfig, checkConfigExists, writeInitConfig } from "../core/init.js";
 import type { McpServerConfig } from "../../types/index.js";
 
 describe("init command core logic", () => {
