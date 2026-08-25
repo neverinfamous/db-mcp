@@ -219,6 +219,15 @@ export function registerStartCommand(program: Command): void {
         });
 
         await server.start();
+        
+        if (isJson && parsedConfig.transport !== "stdio") {
+          outputJson({
+            success: true,
+            status: "started",
+            transport: parsedConfig.transport,
+            port: parsedConfig.port
+          });
+        }
       } catch (error) {
         handleCliError(error, isJson, ExitCode.ERROR);
       }

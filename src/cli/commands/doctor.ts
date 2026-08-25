@@ -1,7 +1,7 @@
 import type { Command } from "commander";
 import pc from "picocolors";
 import * as p from "@clack/prompts";
-import fs from "node:fs/promises";
+
 import { ZodError } from "zod";
 import { loadEnvConfig } from "../env.js";
 import { loadConfigFile } from "../config-loader.js";
@@ -11,6 +11,7 @@ import type { McpServerConfig, DatabaseConfig } from "../../types/index.js";
 import { ExitCode } from "../constants.js";
 import { outputJson, getEnvironmentState, handleCliError } from "../utils.js";
 
+import { checkDatabaseAccessibility } from "../../utils/index.js";
 import { z } from "zod";
 
 const DoctorOptionsSchema = z.object({
@@ -126,18 +127,13 @@ export function registerDoctorCommand(program: Command): void {
         else if (!isJson) console.error(pc.yellow("No databases configured. Server will warn on startup."));
         jsonReport.errors.push("No databases configured.");
       } else {
-        let dbErrors = 0;
-        for (const db of databases) {
-          if (db.type === "sqlite" && db.connectionString && db.connectionString !== ":memory:") {
-            try {
-              await fs.access(db.connectionString);
-            } catch {
-              dbErrors++;
-              exitCode = Math.max(exitCode, ExitCode.NOT_FOUND); // NOT_FOUND
-              const errMsg = `Cannot access database at ${db.connectionString}`;
-              if (!isJson) console.error(pc.red(`  - ${errMsg}`));
-              jsonReport.errors.push(`database: ${errMsg}`);
-            }
+        const accessibilityErrors = await checkDatabaseAccessibility(databases);
+        const dbErrors = accessibilityErrors.length;
+        if (dbErrors > 0) {
+          exitCode = Math.max(exitCode, ExitCode.NOT_FOUND); // NOT_FOUND
+          for (const errMsg of accessibilityErrors) {
+            if (!isJson) console.error(pc.red(`  - ${errMsg}`));
+            jsonReport.errors.push(`database: ${errMsg}`);
           }
         }
         if (dbErrors > 0) {

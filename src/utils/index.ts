@@ -44,3 +44,4 @@ export * from "./security-utils.js";
 export { sanitizePromptInjection } from "./security-utils.js";
 
 export { STREAM_CHUNK_SIZE, streamResultRows } from "./stream-utils.js";
+export { checkDatabaseAccessibility } from "./health.js";
