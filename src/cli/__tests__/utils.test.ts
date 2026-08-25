@@ -85,8 +85,9 @@ describe("CLI Utils", () => {
     });
 
     it("should format standard Errors", () => {
-      handleCliError(new Error("Test error"), false);
-      expect(errorSpy).toHaveBeenCalledWith("Error: Test error", { module: "CLI" });
+      const err = new Error("Test error");
+      handleCliError(err, false);
+      expect(errorSpy).toHaveBeenCalledWith("Error: Test error", { module: "CLI", error: err });
       expect(exitSpy).toHaveBeenCalledWith(ExitCode.ERROR);
     });
 
@@ -102,7 +103,7 @@ describe("CLI Utils", () => {
       
       handleCliError(error, false, ExitCode.VALIDATION);
       
-      expect(errorSpy).toHaveBeenCalledWith("Error: Invalid configuration at 'database.path': Required", { module: "CLI" });
+      expect(errorSpy).toHaveBeenCalledWith("Error: Invalid configuration at 'database.path': Required", { module: "CLI", error: expect.any(Error) });
       expect(exitSpy).toHaveBeenCalledWith(ExitCode.VALIDATION);
     });
 

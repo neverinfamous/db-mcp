@@ -63,8 +63,10 @@ export function handleCliError(err: unknown, isJson: boolean, exitCode: ExitCode
   if (isJson) {
     outputJson({ valid: false, errors });
   } else {
-    for (const msg of errors) {
-      logger.error(`Error: ${msg}`, { module: "CLI" });
+    const rootError = err instanceof Error ? err : new Error(String(err));
+    for (let i = 0; i < errors.length; i++) {
+      const msg = errors[i];
+      logger.error(`Error: ${msg}`, { module: "CLI", error: i === 0 ? rootError : undefined });
     }
   }
   
