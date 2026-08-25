@@ -34,7 +34,7 @@ async function main(): Promise<void> {
       if (commanderErr.code?.startsWith('commander.')) {
         if (commanderErr.code !== 'commander.helpDisplayed' && commanderErr.code !== 'commander.version') {
           console.error(pc.red(`\nError: ${commanderErr.message}\n`));
-          program.outputHelp();
+          program.outputHelp({ error: true });
         }
         process.exit(commanderErr.exitCode ?? 4);
       } else {

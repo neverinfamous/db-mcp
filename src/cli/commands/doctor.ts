@@ -26,9 +26,10 @@ export function registerDoctorCommand(program: Command): void {
     .action(async (rawOptions: unknown, command: Command) => {
       const options = DoctorOptionsSchema.parse(rawOptions);
       const globalOpts = command.parent?.opts() ?? {};
+      const isJson = options.json ?? globalOpts["json"] === true;
       const isQuiet = globalOpts["quiet"] === true;
       const isTty = process.stdout.isTTY && process.stdin.isTTY;
-      const isInteractive = !options.json && isTty && !isQuiet;
+      const isInteractive = !isJson && isTty && !isQuiet;
       
       if (isInteractive) p.intro(pc.bgCyan(pc.black(" db-mcp doctor ")));
 
@@ -49,12 +50,12 @@ export function registerDoctorCommand(program: Command): void {
       try {
         fileConfig = loadConfigFile(options.config);
         if (s1) s1.stop("Configuration file loaded successfully");
-        else if (!options.json && !isQuiet) console.error(pc.green("Configuration file loaded successfully"));
+        else if (!isJson && !isQuiet) console.error(pc.green("Configuration file loaded successfully"));
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err);
         if (s1) {
             s1.stop(pc.yellow(`No configuration file found or loaded: ${msg}`));
-        } else if (!options.json) {
+        } else if (!isJson) {
             console.error(pc.yellow(`No configuration file found or loaded: ${msg}`));
         }
         jsonReport.warnings.push(`No configuration file found or loaded: ${msg}`);
@@ -80,16 +81,16 @@ export function registerDoctorCommand(program: Command): void {
       try {
         McpServerConfigSchema.parse(merged);
         if (s2) s2.stop(pc.green("Configuration schema is valid"));
-        else if (!options.json && !isQuiet) console.error(pc.green("Configuration schema is valid"));
+        else if (!isJson && !isQuiet) console.error(pc.green("Configuration schema is valid"));
       } catch (error) {
         hasErrors = true;
         if (s2) s2.stop(pc.red("Configuration schema validation failed"));
-        else if (!options.json) console.error(pc.red("Configuration schema validation failed"));
+        else if (!isJson) console.error(pc.red("Configuration schema validation failed"));
         if (error instanceof ZodError) {
           error.issues.forEach(issue => {
             const path = issue.path.join(".");
             const errMsg = `${path ? `'${path}': ` : ""}${issue.message}`;
-            if (!options.json) console.error(pc.red(`  - ${errMsg}`));
+            if (!isJson) console.error(pc.red(`  - ${errMsg}`));
             jsonReport.errors.push(`schema: ${errMsg}`);
           });
         }
@@ -105,7 +106,7 @@ export function registerDoctorCommand(program: Command): void {
       if (databases.length === 0) {
         hasErrors = true;
         if (s3) s3.stop(pc.yellow("No databases configured. Server will warn on startup."));
-        else if (!options.json) console.error(pc.yellow("No databases configured. Server will warn on startup."));
+        else if (!isJson) console.error(pc.yellow("No databases configured. Server will warn on startup."));
         jsonReport.errors.push("No databases configured.");
       } else {
         let dbErrors = 0;
@@ -116,7 +117,7 @@ export function registerDoctorCommand(program: Command): void {
             } catch {
               dbErrors++;
               const errMsg = `Cannot access database at ${db.connectionString}`;
-              if (!options.json) console.error(pc.red(`  - ${errMsg}`));
+              if (!isJson) console.error(pc.red(`  - ${errMsg}`));
               jsonReport.errors.push(`database: ${errMsg}`);
             }
           }
@@ -124,16 +125,16 @@ export function registerDoctorCommand(program: Command): void {
         if (dbErrors > 0) {
           hasErrors = true;
           if (s3) s3.stop(pc.red(`${dbErrors} databases are inaccessible`));
-          else if (!options.json) console.error(pc.red(`${dbErrors} databases are inaccessible`));
+          else if (!isJson) console.error(pc.red(`${dbErrors} databases are inaccessible`));
         } else {
           if (s3) s3.stop(pc.green(`All ${databases.length} configured databases are accessible`));
-          else if (!options.json && !isQuiet) console.error(pc.green(`All ${databases.length} configured databases are accessible`));
+          else if (!isJson && !isQuiet) console.error(pc.green(`All ${databases.length} configured databases are accessible`));
         }
       }
 
       jsonReport.valid = !hasErrors;
 
-      if (options.json) {
+      if (isJson) {
         process.stdout.write(JSON.stringify(jsonReport, null, 2) + "\n");
         process.exit(hasErrors ? 1 : 0);
       } else {

@@ -16,12 +16,14 @@ export function registerAuthCommand(program: Command): void {
     .command("generate-token")
     .description("Generate a cryptographically secure 32-byte hex token")
     .option("--json", "Output structured JSON")
-    .action((rawOptions: unknown) => {
+    .action((rawOptions: unknown, command: Command) => {
       const options = AuthGenerateOptionsSchema.parse(rawOptions);
+      const globalOpts = command.parent?.opts() ?? {};
+      const isJson = options.json ?? globalOpts["json"] === true;
       
       const token = crypto.randomBytes(32).toString("hex");
 
-      if (options.json) {
+      if (isJson) {
         process.stdout.write(JSON.stringify({ token }, null, 2) + "\n");
       } else {
         // Decorative UI goes to stderr

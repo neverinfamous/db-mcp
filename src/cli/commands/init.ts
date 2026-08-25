@@ -20,6 +20,7 @@ export function registerInitCommand(program: Command): void {
     .action(async (rawOptions: unknown, command: Command) => {
       const options = InitOptionsSchema.parse(rawOptions);
       const globalOpts = command.parent?.opts() ?? {};
+      const isJson = options.json ?? globalOpts["json"] === true;
       const isQuiet = globalOpts["quiet"] === true;
       const isCi = process.env["CI"] === "true" || process.env["CI"] === "1";
       const isTty = process.stdout.isTTY && process.stdin.isTTY;
@@ -27,7 +28,7 @@ export function registerInitCommand(program: Command): void {
       
       const config: Partial<McpServerConfig> = { databases: [] };
 
-      if (!options.json && !isNonInteractive && !isQuiet) {
+      if (!isJson && !isNonInteractive && !isQuiet) {
         p.intro(pc.bgCyan(pc.black(" db-mcp configuration wizard ")));
       }
 
@@ -106,14 +107,14 @@ export function registerInitCommand(program: Command): void {
       const fullPath = path.join(process.cwd(), filename);
       
       let s;
-      if (!options.json && !isNonInteractive && !isQuiet) {
+      if (!isJson && !isNonInteractive && !isQuiet) {
         s = p.spinner();
         s.start("Writing configuration file...");
       }
       
       try {
         await fs.writeFile(fullPath, JSON.stringify(config, null, 2), "utf-8");
-        if (options.json) {
+        if (isJson) {
           process.stdout.write(JSON.stringify({ success: true, path: fullPath, config }, null, 2) + "\n");
         } else if (s) {
           s.stop(`Successfully wrote configuration to ${filename}`);
@@ -122,7 +123,7 @@ export function registerInitCommand(program: Command): void {
           console.error(pc.green(`Successfully wrote configuration to ${filename}`));
         }
       } catch (err: unknown) {
-        if (options.json) {
+        if (isJson) {
           const errMsg = err instanceof Error ? err.message : String(err);
           process.stdout.write(JSON.stringify({ success: false, error: errMsg }, null, 2) + "\n");
         } else {

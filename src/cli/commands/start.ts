@@ -96,6 +96,7 @@ export function registerStartCommand(program: Command): void {
         const options = StartOptionsSchema.parse(rawOptions);
         const config: Partial<McpServerConfig> = {};
         const globalOpts = command.parent?.opts() ?? {};
+        const isJson = options.json ?? globalOpts["json"] === true;
 
         if (globalOpts["quiet"] === true) {
           logger.setLevel("error");
@@ -196,7 +197,7 @@ export function registerStartCommand(program: Command): void {
         try {
           parsedConfig = McpServerConfigSchema.parse(merged) as unknown as McpServerConfig;
         } catch (error) {
-          if (options.json) {
+          if (isJson) {
             const errors: string[] = [];
             if (error instanceof ZodError) {
               error.issues.forEach(issue => {
@@ -221,7 +222,7 @@ export function registerStartCommand(program: Command): void {
           process.exit(4);
         }
 
-        if (options.dumpConfig || options.json || options.dryRun) {
+        if (options.dumpConfig || isJson || options.dryRun) {
           const safeConfig: McpServerConfig = structuredClone(parsedConfig);
           if (typeof safeConfig.authToken === "string") {
             safeConfig.authToken = "***REDACTED***";
