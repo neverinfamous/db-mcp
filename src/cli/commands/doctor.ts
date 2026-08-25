@@ -16,7 +16,6 @@ import { z } from "zod";
 
 const DoctorOptionsSchema = z.object({
   config: z.string().optional(),
-  json: z.boolean().optional(),
 });
 
 export function registerDoctorCommand(program: Command): void {
@@ -25,7 +24,6 @@ export function registerDoctorCommand(program: Command): void {
     .alias("check")
     .description("Validate current configuration and environment")
     .option("-c, --config <path>", "Path to config file to validate")
-    .option("--json", "Output structured JSON results")
     .action(async (rawOptions: unknown, command: Command) => {
       let options;
       try {
@@ -35,7 +33,7 @@ export function registerDoctorCommand(program: Command): void {
         handleCliError(error, isJson, ExitCode.VALIDATION);
         return;
       }
-      const { isJson, isQuiet, isInteractive } = getEnvironmentState(command, { json: options.json });
+      const { isJson, isQuiet, isInteractive } = getEnvironmentState(command);
       
       if (isInteractive) p.intro(pc.bgCyan(pc.black(" db-mcp doctor ")));
 

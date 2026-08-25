@@ -2,13 +2,8 @@ import type { Command } from "commander";
 import pc from "picocolors";
 import * as p from "@clack/prompts";
 import crypto from "node:crypto";
-import { z } from "zod";
 import { outputJson, handleCliError, getEnvironmentState } from "../utils.js";
 import { ExitCode } from "../constants.js";
-
-const AuthGenerateOptionsSchema = z.object({
-  json: z.boolean().optional(),
-});
 
 export function registerAuthCommand(program: Command): void {
   const auth = program
@@ -18,11 +13,9 @@ export function registerAuthCommand(program: Command): void {
   auth
     .command("generate-token")
     .description("Generate a cryptographically secure 32-byte hex token")
-    .option("--json", "Output structured JSON")
-    .action((rawOptions: unknown, command: Command) => {
+    .action((_rawOptions: unknown, command: Command) => {
       try {
-        const options = AuthGenerateOptionsSchema.parse(rawOptions);
-        const { isJson, isInteractive } = getEnvironmentState(command, { json: options.json });
+        const { isJson, isInteractive } = getEnvironmentState(command);
         
         const token = crypto.randomBytes(32).toString("hex");
 

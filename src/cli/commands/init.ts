@@ -10,7 +10,6 @@ import { outputJson, handleCliError, getEnvironmentState } from "../utils.js";
 
 const InitOptionsSchema = z.object({
   yes: z.boolean().optional(),
-  json: z.boolean().optional(),
   force: z.boolean().optional(),
 });
 
@@ -20,7 +19,6 @@ export function registerInitCommand(program: Command): void {
     .description("Interactive wizard to initialize db-mcp.config.json")
     .option("-y, --yes", "Skip interactive prompts and use defaults")
     .option("-f, --force", "Overwrite existing configuration file without prompting")
-    .option("--json", "Output structured JSON on completion (implies --yes)")
     .action(async (rawOptions: unknown, command: Command) => {
       let options;
       try {
@@ -31,7 +29,7 @@ export function registerInitCommand(program: Command): void {
         handleCliError(error, isJson, ExitCode.VALIDATION);
         return;
       }
-      const envState = getEnvironmentState(command, { json: options.json, yes: options.yes });
+      const envState = getEnvironmentState(command, { yes: options.yes });
       const { isJson, isQuiet, isInteractive, isNonInteractive } = envState;
 
       if (isNonInteractive && !options.yes && !isJson) {
