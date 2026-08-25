@@ -1,5 +1,5 @@
 import type { Command } from "commander";
-import pc from "picocolors";
+
 import { z, ZodError } from "zod";
 import { createServer, DEFAULT_CONFIG } from "../../server/mcp-server.js";
 import { logger, type LogLevel } from "../../utils/logger/index.js";
@@ -209,13 +209,13 @@ export function registerStartCommand(program: Command): void {
             process.stdout.write(JSON.stringify({ valid: false, errors }, null, 2) + "\n");
           } else {
             if (error instanceof ZodError) {
-              console.error(pc.red("Configuration Error:"));
-              error.issues.forEach(issue => {
+              const details = error.issues.map(issue => {
                 const path = issue.path.join(".");
-                console.error(pc.red(`  - ${path ? `'${path}': ` : ""}${issue.message}`));
+                return `${path ? `'${path}': ` : ""}${issue.message}`;
               });
+              logger.error("Configuration Error", { issues: details, module: "CLI" });
             } else if (error instanceof Error) {
-              console.error(pc.red(`Configuration Error: ${error.message}`));
+              logger.error(`Configuration Error: ${error.message}`, { module: "CLI" });
             }
           }
           process.exit(4);

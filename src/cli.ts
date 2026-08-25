@@ -21,7 +21,7 @@ async function main(): Promise<void> {
   try {
     await program.parseAsync(process.argv);
   } catch (err: unknown) {
-    const isJson = process.argv.includes('--json');
+    const isJson = program.opts()['json'] === true || process.argv.includes('--json');
     if (isJson) {
       const msg = err instanceof Error ? err.message : String(err);
       process.stdout.write(JSON.stringify({ valid: false, errors: [msg] }, null, 2) + "\n");

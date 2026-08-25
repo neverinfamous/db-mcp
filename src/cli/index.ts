@@ -15,7 +15,8 @@ export function createCli(): Command {
     .option("--debug", "Enable debug logging")
     .option("--verbose", "Enable verbose logging")
     .option("-q, --quiet", "Suppress all non-error output")
-    .option("--log-level <level>", "Set exact log level");
+    .option("--log-level <level>", "Set exact log level")
+    .option("--json", "Output structured JSON on completion");
 
   // Register commands
   registerStartCommand(program);
