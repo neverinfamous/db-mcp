@@ -1,0 +1,55 @@
+import { createServer, type DbMcpServer } from "./mcp-server.js";
+import { logger } from "../utils/logger/index.js";
+import type { McpServerConfig } from "../types/index.js";
+
+/**
+ * Encapsulates the domain logic of instantiating the DbMcpServer,
+ * validating server-level constraints, and dynamically loading database adapters.
+ * This separates the core domain orchestration from the CLI presentation layer.
+ */
+export async function bootstrapServer(config: McpServerConfig): Promise<DbMcpServer> {
+    if (
+      process.env["NODE_ENV"] === "production" &&
+      config.transport === "http" &&
+      !config.oauth?.enabled &&
+      !config.authToken &&
+      !config.noAuthEnforcement
+    ) {
+      throw new Error(
+        "FATAL SECURITY ERROR: HTTP transport in production requires authentication (--oauth-enabled or --auth-token). If you intend to run without authentication, you must explicitly pass --no-auth-enforcement."
+      );
+    }
+
+    const server = createServer(config);
+
+    const globalEncryptionKey = process.env["DB_ENCRYPTION_KEY"];
+    for (const dbConfig of config.databases) {
+      if (dbConfig.type === "sqlite") {
+        const dbOpts = (dbConfig.options ?? {}) as { backend?: string; encryptionKey?: string; };
+        if (globalEncryptionKey && !dbOpts.encryptionKey && dbOpts.backend === "better-sqlite3") {
+          dbOpts.encryptionKey = globalEncryptionKey;
+        }
+        dbConfig.options = dbOpts;
+
+        if (dbOpts.encryptionKey && dbOpts.backend !== "better-sqlite3") {
+          throw new Error(
+            "FATAL: SQLCipher encryption is only supported with the native better-sqlite3 backend. Use --sqlite-native or specify backend: 'better-sqlite3' in config."
+          );
+        }
+
+        if (dbOpts.backend === "better-sqlite3") {
+          const { NativeSqliteAdapter } = await import("../adapters/sqlite-native/index.js");
+          await server.registerAdapter(new NativeSqliteAdapter(), dbConfig);
+        } else {
+          const { SqliteAdapter } = await import("../adapters/sqlite/index.js");
+          await server.registerAdapter(new SqliteAdapter(), dbConfig);
+        }
+      }
+    }
+
+    if (config.databases.length === 0) {
+      logger.warning("Warning: No databases configured. Use --sqlite or --sqlite-native, or set SQLITE_DATABASE");
+    }
+
+    return server;
+}

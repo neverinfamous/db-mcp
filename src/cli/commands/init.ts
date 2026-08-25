@@ -5,6 +5,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import type { McpServerConfig, DatabaseConfig } from "../../types/index.js";
 import { z } from "zod";
+import { ExitCode } from "../constants.js";
+import { outputJson, handleCliError } from "../utils.js";
 
 const InitOptionsSchema = z.object({
   yes: z.boolean().optional(),
@@ -52,7 +54,7 @@ export function registerInitCommand(program: Command): void {
 
         if (p.isCancel(transport)) {
           p.cancel("Wizard cancelled.");
-          process.exit(0);
+          process.exit(ExitCode.SUCCESS);
         }
 
         config.transport = transport;
@@ -63,7 +65,7 @@ export function registerInitCommand(program: Command): void {
             defaultValue: "3000",
           });
           if (p.isCancel(port)) {
-            process.exit(0);
+            process.exit(ExitCode.SUCCESS);
           }
           config.port = parseInt(port, 10);
         }
@@ -77,7 +79,7 @@ export function registerInitCommand(program: Command): void {
         });
 
         if (p.isCancel(dbType)) {
-            process.exit(0);
+            process.exit(ExitCode.SUCCESS);
         }
 
         const dbPath = await p.text({
@@ -86,7 +88,7 @@ export function registerInitCommand(program: Command): void {
         });
 
         if (p.isCancel(dbPath)) {
-            process.exit(0);
+            process.exit(ExitCode.SUCCESS);
         }
 
         const dbObj: DatabaseConfig = {
@@ -115,7 +117,7 @@ export function registerInitCommand(program: Command): void {
       try {
         await fs.writeFile(fullPath, JSON.stringify(config, null, 2), "utf-8");
         if (isJson) {
-          process.stdout.write(JSON.stringify({ success: true, path: fullPath, config }, null, 2) + "\n");
+          outputJson({ success: true, path: fullPath, config });
         } else if (s) {
           s.stop(`Successfully wrote configuration to ${filename}`);
           p.outro(`You can now run ${pc.cyan("db-mcp start -c " + filename)}`);
@@ -123,20 +125,10 @@ export function registerInitCommand(program: Command): void {
           console.error(pc.green(`Successfully wrote configuration to ${filename}`));
         }
       } catch (err: unknown) {
-        if (isJson) {
-          const errMsg = err instanceof Error ? err.message : String(err);
-          process.stdout.write(JSON.stringify({ valid: false, errors: [errMsg] }, null, 2) + "\n");
-        } else {
-          if (s) {
-            s.stop();
-          }
-          if (err instanceof Error) {
-              console.error(pc.red(`Failed to write configuration: ${err.message}`));
-          } else {
-              console.error(pc.red("Failed to write configuration."));
-          }
+        if (s) {
+          s.stop();
         }
-        process.exit(1);
+        handleCliError(err, isJson, ExitCode.ERROR);
       }
     });
 }

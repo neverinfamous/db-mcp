@@ -1,9 +1,11 @@
 import type { Command } from "commander";
 
-import { z, ZodError } from "zod";
-import { createServer, DEFAULT_CONFIG } from "../../server/mcp-server.js";
-import { logger } from "../../utils/logger/index.js";
+import { z } from "zod";
+import { DEFAULT_CONFIG } from "../../server/mcp-server.js";
 import type { McpServerConfig, DatabaseConfig } from "../../types/index.js";
+import { bootstrapServer } from "../../server/bootstrap.js";
+import { ExitCode } from "../constants.js";
+import { outputJson, handleCliError } from "../utils.js";
 import { loadEnvConfig } from "../env.js";
 import { loadConfigFile } from "../config-loader.js";
 import { McpServerConfigSchema } from "../schema.js";
@@ -185,29 +187,8 @@ export function registerStartCommand(program: Command): void {
       try {
         parsedConfig = McpServerConfigSchema.parse(merged) as McpServerConfig;
       } catch (error) {
-        if (isJson) {
-          const errors: string[] = [];
-          if (error instanceof ZodError) {
-            error.issues.forEach(issue => {
-              const path = issue.path.join(".");
-              errors.push(`${path ? `'${path}': ` : ""}${issue.message}`);
-            });
-          } else if (error instanceof Error) {
-            errors.push(error.message);
-          }
-          process.stdout.write(JSON.stringify({ valid: false, errors }, null, 2) + "\n");
-        } else {
-          if (error instanceof ZodError) {
-            const details = error.issues.map(issue => {
-              const path = issue.path.join(".");
-              return `${path ? `'${path}': ` : ""}${issue.message}`;
-            });
-            logger.error("Configuration Error", { issues: details, module: "CLI" });
-          } else if (error instanceof Error) {
-            logger.error(`Configuration Error: ${error.message}`, { module: "CLI" });
-          }
-        }
-        process.exit(4);
+        handleCliError(error, isJson, ExitCode.VALIDATION);
+        return; // handleCliError calls process.exit, but TS doesn't strictly know if it throws
       }
 
       if (options.dumpConfig || isJson || options.dryRun) {
@@ -218,64 +199,23 @@ export function registerStartCommand(program: Command): void {
         if (safeConfig.oauth && typeof safeConfig.oauth.jwksUri === "string") {
           safeConfig.oauth.jwksUri = "***REDACTED***";
         }
-        process.stdout.write(JSON.stringify(safeConfig, null, 2) + "\n");
-        process.exit(0);
+        outputJson(safeConfig);
+        process.exit(ExitCode.SUCCESS);
       }
 
-      if (
-        process.env["NODE_ENV"] === "production" &&
-        parsedConfig.transport === "http" &&
-        !parsedConfig.oauth?.enabled &&
-        !parsedConfig.authToken &&
-        !parsedConfig.noAuthEnforcement
-      ) {
-        logger.error(
-          "FATAL SECURITY ERROR: HTTP transport in production requires authentication (--oauth-enabled or --auth-token). If you intend to run without authentication, you must explicitly pass --no-auth-enforcement.",
-          { module: "SERVER" },
-        );
-        process.exit(2);
+      try {
+        const server = await bootstrapServer(parsedConfig);
+
+        process.on("SIGINT", () => {
+          void server.shutdown().then(() => { process.exit(ExitCode.SUCCESS); });
+        });
+        process.on("SIGTERM", () => {
+          void server.shutdown().then(() => { process.exit(ExitCode.SUCCESS); });
+        });
+
+        await server.start();
+      } catch (error) {
+        handleCliError(error, isJson, ExitCode.ERROR);
       }
-
-      const server = createServer(parsedConfig);
-
-      process.on("SIGINT", () => {
-        void server.shutdown().then(() => { process.exit(0); });
-      });
-      process.on("SIGTERM", () => {
-        void server.shutdown().then(() => { process.exit(0); });
-      });
-
-      const globalEncryptionKey = process.env["DB_ENCRYPTION_KEY"];
-      for (const dbConfig of parsedConfig.databases) {
-        if (dbConfig.type === "sqlite") {
-          const dbOpts = (dbConfig.options ?? {}) as { backend?: string; encryptionKey?: string; };
-          if (globalEncryptionKey && !dbOpts.encryptionKey && dbOpts.backend === "better-sqlite3") {
-            dbOpts.encryptionKey = globalEncryptionKey;
-          }
-          dbConfig.options = dbOpts;
-
-          if (dbOpts.encryptionKey && dbOpts.backend !== "better-sqlite3") {
-            logger.error(
-              "FATAL: SQLCipher encryption is only supported with the native better-sqlite3 backend. Use --sqlite-native or specify backend: 'better-sqlite3' in config.",
-              { module: "CLI" },
-            );
-            process.exit(4);
-          }
-
-          if (dbOpts.backend === "better-sqlite3") {
-            const { NativeSqliteAdapter } = await import("../../adapters/sqlite-native/index.js");
-            await server.registerAdapter(new NativeSqliteAdapter(), dbConfig);
-          } else {
-            const { SqliteAdapter } = await import("../../adapters/sqlite/index.js");
-            await server.registerAdapter(new SqliteAdapter(), dbConfig);
-          }
-        }
-      }
-
-      if (parsedConfig.databases.length === 0) {
-        logger.warning("Warning: No databases configured. Use --sqlite or --sqlite-native, or set SQLITE_DATABASE");
-      }
-
-      await server.start();
     });
 }

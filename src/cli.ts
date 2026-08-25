@@ -8,6 +8,8 @@
 import { logger } from "./utils/logger/index.js";
 import { createCli } from "./cli/index.js";
 import pc from "picocolors";
+import { ExitCode } from "./cli/constants.js";
+import { outputJson } from "./cli/utils.js";
 
 /**
  * Main entry point
@@ -27,8 +29,8 @@ async function main(): Promise<void> {
     const isJson = program.opts()['json'] === true || process.argv.includes('--json');
     if (isJson) {
       const msg = err instanceof Error ? err.message : String(err);
-      process.stdout.write(JSON.stringify({ valid: false, errors: [msg] }, null, 2) + "\n");
-      const exitCode = (err !== null && typeof err === 'object' && 'exitCode' in err && typeof err.exitCode === 'number') ? err.exitCode : 1;
+      outputJson({ valid: false, errors: [msg] });
+      const exitCode = (err !== null && typeof err === 'object' && 'exitCode' in err && typeof err.exitCode === 'number') ? err.exitCode : ExitCode.ERROR;
       process.exit(exitCode);
     }
 
@@ -39,18 +41,18 @@ async function main(): Promise<void> {
           console.error(pc.red(`\nError: ${commanderErr.message}\n`));
           program.outputHelp({ error: true });
         }
-        process.exit(commanderErr.exitCode ?? 4);
+        process.exit(commanderErr.exitCode ?? ExitCode.VALIDATION);
       } else {
         logger.error("Unhandled fatal error", {
           error: commanderErr,
         });
-        process.exit(1);
+        process.exit(ExitCode.ERROR);
       }
     } else {
         logger.error("Unhandled fatal error", {
           error: new Error(String(err)),
         });
-        process.exit(1);
+        process.exit(ExitCode.ERROR);
     }
   }
 }
@@ -60,12 +62,12 @@ main().catch((error: unknown) => {
   const isJson = process.argv.includes('--json');
   if (isJson) {
     const msg = error instanceof Error ? error.message : String(error);
-    process.stdout.write(JSON.stringify({ valid: false, errors: [msg] }, null, 2) + "\n");
-    process.exit(1);
+    outputJson({ valid: false, errors: [msg] });
+    process.exit(ExitCode.ERROR);
   }
 
   logger.error("Unhandled fatal error", {
     error: error instanceof Error ? error : new Error(String(error)),
   });
-  process.exit(1);
+  process.exit(ExitCode.ERROR);
 });
