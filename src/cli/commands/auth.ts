@@ -25,12 +25,15 @@ export function registerAuthCommand(program: Command): void {
         const globalOpts = command.parent?.parent?.opts() ?? command.parent?.opts() ?? {};
         const isJson = options.json ?? globalOpts["json"] === true;
         const isQuiet = globalOpts["quiet"] === true;
+        const isCi = process.env["CI"] === "true" || process.env["CI"] === "1";
+        const isTty = process.stdout.isTTY && process.stdin.isTTY;
+        const isInteractive = !isJson && !isQuiet && isTty && !isCi;
         
         const token = crypto.randomBytes(32).toString("hex");
 
         if (isJson) {
           outputJson({ token });
-        } else if (isQuiet) {
+        } else if (!isInteractive) {
           process.stdout.write(token + "\n");
         } else {
           p.intro(pc.bgCyan(pc.black(" db-mcp auth ")));

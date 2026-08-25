@@ -18,7 +18,7 @@ export function registerInitCommand(program: Command): void {
     .command("init")
     .description("Interactive wizard to initialize db-mcp.config.json")
     .option("-y, --yes", "Skip interactive prompts and use defaults")
-    .option("--json", "Output structured JSON on completion (implies --yes if no TTY or CI)")
+    .option("--json", "Output structured JSON on completion (implies --yes)")
     .action(async (rawOptions: unknown, command: Command) => {
       const options = InitOptionsSchema.parse(rawOptions);
       const globalOpts = command.parent?.opts() ?? {};
@@ -26,7 +26,7 @@ export function registerInitCommand(program: Command): void {
       const isQuiet = globalOpts["quiet"] === true;
       const isCi = process.env["CI"] === "true" || process.env["CI"] === "1";
       const isTty = process.stdout.isTTY && process.stdin.isTTY;
-      const isNonInteractive = options.yes ?? (isCi || !isTty);
+      const isNonInteractive = options.yes === true || isJson || isCi || !isTty;
       
       const config: Partial<McpServerConfig> = { databases: [] };
 
