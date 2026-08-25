@@ -22,8 +22,7 @@ export function getEnvironmentState(
   const allOpts = command.optsWithGlobals();
   const isJson = localOptions.json ?? allOpts["json"] === true;
   const isQuiet = allOpts["quiet"] === true;
-  const isCi = process.env["CI"] === "true" || process.env["CI"] === "1" || 
-               process.env["NONINTERACTIVE"] === "true" || process.env["NONINTERACTIVE"] === "1";
+  const isCi = process.env["CI"] !== undefined || process.env["NONINTERACTIVE"] !== undefined;
   const isTty = (process.stdout.isTTY ?? false) && (process.stdin.isTTY ?? false);
   const isInteractive =
     !isJson && !isQuiet && isTty && !isCi && localOptions.yes !== true;
