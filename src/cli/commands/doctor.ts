@@ -9,7 +9,7 @@ import { McpServerConfigSchema } from "../schema.js";
 import { DEFAULT_CONFIG } from "../../server/mcp-server.js";
 import type { McpServerConfig, DatabaseConfig } from "../../types/index.js";
 import { ExitCode } from "../constants.js";
-import { outputJson, getEnvironmentState } from "../utils.js";
+import { outputJson, getEnvironmentState, handleCliError } from "../utils.js";
 
 import { z } from "zod";
 
@@ -26,7 +26,14 @@ export function registerDoctorCommand(program: Command): void {
     .option("-c, --config <path>", "Path to config file to validate")
     .option("--json", "Output structured JSON results")
     .action(async (rawOptions: unknown, command: Command) => {
-      const options = DoctorOptionsSchema.parse(rawOptions);
+      let options;
+      try {
+        options = DoctorOptionsSchema.parse(rawOptions);
+      } catch (error) {
+        const { isJson } = getEnvironmentState(command);
+        handleCliError(error, isJson, ExitCode.VALIDATION);
+        return;
+      }
       const { isJson, isQuiet, isInteractive } = getEnvironmentState(command, { json: options.json });
       
       if (isInteractive) p.intro(pc.bgCyan(pc.black(" db-mcp doctor ")));

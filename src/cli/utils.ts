@@ -1,6 +1,7 @@
 import { ExitCode } from "./constants.js";
 import type { Command } from "commander";
 import { logger } from "../utils/logger/index.js";
+import { ZodError } from "zod";
 
 export interface EnvironmentState {
   isJson: boolean;
@@ -21,7 +22,8 @@ export function getEnvironmentState(
   const allOpts = command.optsWithGlobals();
   const isJson = localOptions.json ?? allOpts["json"] === true;
   const isQuiet = allOpts["quiet"] === true;
-  const isCi = process.env["CI"] === "true" || process.env["CI"] === "1";
+  const isCi = process.env["CI"] === "true" || process.env["CI"] === "1" || 
+               process.env["NONINTERACTIVE"] === "true" || process.env["NONINTERACTIVE"] === "1";
   const isTty = process.stdout.isTTY && process.stdin.isTTY;
   const isInteractive =
     !isJson && !isQuiet && isTty && !isCi && localOptions.yes !== true;
@@ -48,12 +50,23 @@ export function outputJson(payload: unknown): void {
  * based on whether JSON mode is enabled.
  */
 export function handleCliError(err: unknown, isJson: boolean, exitCode: ExitCode = ExitCode.ERROR): void {
-  const msg = err instanceof Error ? err.message : String(err);
+  let errors: string[];
+
+  if (err instanceof ZodError) {
+    errors = err.issues.map(issue => {
+      const path = issue.path.join(".");
+      return `Validation failed: ${path ? `'${path}': ` : ""}${issue.message}`;
+    });
+  } else {
+    errors = [err instanceof Error ? err.message : String(err)];
+  }
   
   if (isJson) {
-    outputJson({ valid: false, errors: [msg] });
+    outputJson({ valid: false, errors });
   } else {
-    logger.error(`Error: ${msg}`, { module: "CLI" });
+    for (const msg of errors) {
+      logger.error(`Error: ${msg}`, { module: "CLI" });
+    }
   }
   
   process.exit(exitCode);

@@ -22,7 +22,15 @@ export function registerInitCommand(program: Command): void {
     .option("-f, --force", "Overwrite existing configuration file without prompting")
     .option("--json", "Output structured JSON on completion (implies --yes)")
     .action(async (rawOptions: unknown, command: Command) => {
-      const options = InitOptionsSchema.parse(rawOptions);
+      let options;
+      try {
+        options = InitOptionsSchema.parse(rawOptions);
+      } catch (error) {
+        // Need to parse options partially for JSON state, or fallback to global
+        const { isJson } = getEnvironmentState(command);
+        handleCliError(error, isJson, ExitCode.VALIDATION);
+        return;
+      }
       const envState = getEnvironmentState(command, { json: options.json, yes: options.yes });
       const { isJson, isQuiet, isInteractive, isNonInteractive } = envState;
 

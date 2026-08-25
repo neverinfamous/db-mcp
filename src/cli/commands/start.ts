@@ -5,7 +5,7 @@ import { DEFAULT_CONFIG } from "../../server/mcp-server.js";
 import type { McpServerConfig, DatabaseConfig } from "../../types/index.js";
 import { bootstrapServer } from "../../server/bootstrap.js";
 import { ExitCode } from "../constants.js";
-import { outputJson, handleCliError } from "../utils.js";
+import { outputJson, handleCliError, getEnvironmentState } from "../utils.js";
 import { loadEnvConfig } from "../env.js";
 import { loadConfigFile } from "../config-loader.js";
 import { McpServerConfigSchema } from "../schema.js";
@@ -91,10 +91,17 @@ export function registerStartCommand(program: Command): void {
     .option("--metrics-export <type>", "Export metrics at HTTP /metrics")
     .option("--tool-filter <filter>", "Tool filter string")
     .action(async (rawOptions: unknown, command: Command) => {
-      const options = StartOptionsSchema.parse(rawOptions);
+      const { isJson } = getEnvironmentState(command);
+      
+      let options;
+      try {
+        options = StartOptionsSchema.parse(rawOptions);
+      } catch (error) {
+        handleCliError(error, isJson, ExitCode.VALIDATION);
+        return;
+      }
+      
       const config: Partial<McpServerConfig> = {};
-      const globalOpts = command.parent?.opts() ?? {};
-      const isJson = globalOpts["json"] === true;
 
       // Build database array from Commander options
       const databases: DatabaseConfig[] = [];
