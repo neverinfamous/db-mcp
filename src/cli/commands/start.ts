@@ -42,8 +42,6 @@ export function registerStartCommand(program: Command): void {
     .option("--allowed-io-roots <paths>", "Allowlisted filesystem roots for IO operations")
     // Server Options
     .option("-c, --config <path>", "Load configuration from YAML/JSON file")
-    .option("--dump-config", "Print the resolved configuration and exit")
-    .option("--dry-run", "Alias for --dump-config (print resolved configuration and exit)")
     .option("--name <name>", "Server name")
     .option("--version <version>", "Server version")
     .option("--metrics-export <type>", "Export metrics at HTTP /metrics")
@@ -68,18 +66,6 @@ export function registerStartCommand(program: Command): void {
       } catch (error) {
         handleCliError(error, isJson, ExitCode.VALIDATION);
         return; // handleCliError calls process.exit, but TS doesn't strictly know if it throws
-      }
-
-      if (parsedOptions.dumpConfig || parsedOptions.dryRun) {
-        const safeConfig: McpServerConfig = structuredClone(parsedConfig);
-        if (typeof safeConfig.authToken === "string") {
-          safeConfig.authToken = "***REDACTED***";
-        }
-        if (safeConfig.oauth && typeof safeConfig.oauth.jwksUri === "string") {
-          safeConfig.oauth.jwksUri = "***REDACTED***";
-        }
-        outputJson(safeConfig);
-        process.exit(ExitCode.SUCCESS);
       }
 
       try {

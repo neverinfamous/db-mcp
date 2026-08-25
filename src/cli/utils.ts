@@ -53,8 +53,8 @@ export function handleCliError(err: unknown, isJson: boolean, exitCode: ExitCode
 
   if (err instanceof ZodError) {
     errors = err.issues.map(issue => {
-      const path = issue.path.join(".");
-      return `Validation failed: ${path ? `'${path}': ` : ""}${issue.message}`;
+      const path = issue.path.length > 0 ? issue.path.join(".") : "root";
+      return `Invalid configuration at '${path}': ${issue.message}`;
     });
   } else {
     errors = [err instanceof Error ? err.message : String(err)];

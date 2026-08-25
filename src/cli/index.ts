@@ -4,6 +4,7 @@ import { registerStartCommand } from "./commands/start.js";
 import { registerInitCommand } from "./commands/init.js";
 import { registerDoctorCommand } from "./commands/doctor.js";
 import { registerAuthCommand } from "./commands/auth.js";
+import { registerConfigCommand } from "./commands/config.js";
 import { logger, type LogLevel } from "../utils/logger/index.js";
 
 export function createCli(): Command {
@@ -53,6 +54,7 @@ export function createCli(): Command {
   registerInitCommand(program);
   registerDoctorCommand(program);
   registerAuthCommand(program);
+  registerConfigCommand(program);
 
   return program;
 }

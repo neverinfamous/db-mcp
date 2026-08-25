@@ -30,8 +30,6 @@ export const StartOptionsSchema = z.object({
   auditBackup: z.boolean().optional(),
   auditBackupData: z.boolean().optional(),
   config: z.string().optional(),
-  dumpConfig: z.boolean().optional(),
-  dryRun: z.boolean().optional(),
   name: z.string().optional(),
   version: z.string().optional(),
   metricsExport: z.string().optional(),

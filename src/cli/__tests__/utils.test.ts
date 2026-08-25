@@ -102,7 +102,7 @@ describe("CLI Utils", () => {
       
       handleCliError(error, false, ExitCode.VALIDATION);
       
-      expect(errorSpy).toHaveBeenCalledWith("Error: Validation failed: 'database.path': Required", { module: "CLI" });
+      expect(errorSpy).toHaveBeenCalledWith("Error: Invalid configuration at 'database.path': Required", { module: "CLI" });
       expect(exitSpy).toHaveBeenCalledWith(ExitCode.VALIDATION);
     });
 
