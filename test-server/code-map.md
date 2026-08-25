@@ -10,7 +10,17 @@
 
 ```
 src/
-├── cli.ts                          # CLI entry point (arg parsing, transport selection)
+├── cli/                            # CLI module and subcommands
+│   ├── commands/
+│   │   ├── auth.ts                 # Auth utilities (generate-token)
+│   │   ├── doctor.ts               # Validate environment/config
+│   │   ├── init.ts                 # Configuration wizard
+│   │   └── start.ts                # Main server start command
+│   ├── config-loader.ts            # cosmiconfig integration
+│   ├── env.ts                      # Environment variable loading
+│   ├── schema.ts                   # CLI configuration schemas
+│   └── index.ts                    # CLI orchestrator and routing
+├── cli.ts                          # CLI entry point (invokes cli/index.ts)
 ├── index.ts                        # Barrel re-export for library consumers
 ├── version.ts                      # SSoT version constant (reads package.json)
 │

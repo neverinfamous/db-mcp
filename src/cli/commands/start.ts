@@ -167,7 +167,7 @@ export function registerStartCommand(program: Command): void {
         };
       }
 
-      const fileConfig = loadConfigFile(options.config);
+      const fileConfig = loadConfigFile(options.config) ?? {};
       const envConfig = loadEnvConfig();
       const merged = {
         ...DEFAULT_CONFIG,

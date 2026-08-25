@@ -49,17 +49,26 @@ export function registerDoctorCommand(program: Command): void {
 
       let fileConfig: Partial<McpServerConfig> = {};
       try {
-        fileConfig = loadConfigFile(options.config);
-        if (s1) s1.stop("Configuration file loaded successfully");
-        else if (!isJson && !isQuiet) console.error(pc.green("Configuration file loaded successfully"));
+        const loaded = loadConfigFile(options.config);
+        if (loaded) {
+          fileConfig = loaded;
+          if (s1) s1.stop("Configuration file loaded successfully");
+          else if (!isJson && !isQuiet) console.error(pc.green("Configuration file loaded successfully"));
+        } else {
+          if (s1) s1.stop(pc.yellow("No configuration file found, using defaults and environment variables"));
+          else if (!isJson && !isQuiet) console.error(pc.yellow("No configuration file found, using defaults and environment variables"));
+          jsonReport.warnings.push("No configuration file found, using defaults and environment variables");
+        }
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err);
         if (s1) {
-            s1.stop(pc.yellow(`No configuration file found or loaded: ${msg}`));
+            s1.stop(pc.red(`Error loading configuration file: ${msg}`));
         } else if (!isJson) {
-            console.error(pc.yellow(`No configuration file found or loaded: ${msg}`));
+            console.error(pc.red(`Error loading configuration file: ${msg}`));
         }
-        jsonReport.warnings.push(`No configuration file found or loaded: ${msg}`);
+        jsonReport.errors.push(`Error loading configuration file: ${msg}`);
+        hasErrors = true;
+        exitCode = Math.max(exitCode, 4);
       }
 
       const envConfig = loadEnvConfig();

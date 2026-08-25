@@ -446,15 +446,22 @@ MCP prompts provide AI-assisted database workflows:
 ### CLI Reference
 
 ```
-db-mcp [options]
+db-mcp <command> [options]
 
-Transport:    --transport <stdio|http|sse>  --port <N>  --server-host <host>  --stateless
-Auth:         --oauth-enabled --oauth-issuer <url> --oauth-audience <aud>
-Database:     --sqlite <path>  |  --sqlite-native <path>  [--encryption-key <key>]
-Extensions:   --csv  --spatialite                         (native only)
-Security:     --allowed-io-roots <paths>
-Audit:        --audit-log <path>  --audit-no-redact  --audit-reads  --audit-backup  --audit-backup-data
-Server:       --name <name>  --version <ver>  --metrics-export <type>  --tool-filter <filter>
+Commands:
+  start [options]      Start the db-mcp server (default command)
+  init [options]       Interactive wizard to initialize db-mcp.config.json
+  doctor [options]     Validate current configuration and environment
+  auth                 Authentication utilities
+
+start command options:
+  Transport:    --transport <stdio|http|sse>  --port <N>  --server-host <host>  --stateless
+  Auth:         --oauth-enabled --oauth-issuer <url> --oauth-audience <aud>
+  Database:     --sqlite <path>  |  --sqlite-native <path>  [--encryption-key <key>]
+  Extensions:   --csv  --spatialite                         (native only)
+  Security:     --allowed-io-roots <paths>
+  Audit:        --audit-log <path>  --audit-no-redact  --audit-reads  --audit-backup  --audit-backup-data
+  Server:       --name <name>  --version <ver>  --metrics-export <type>  --tool-filter <filter>
 ```
 
 > CLI flags override environment variables. Run `node dist/cli.js --help` for full details.
