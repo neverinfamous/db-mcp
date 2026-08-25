@@ -13,6 +13,55 @@ const InitOptionsSchema = z.object({
   force: z.boolean().optional(),
 });
 
+export function generateInitConfig(
+  transport?: "stdio" | "http" | "sse",
+  port?: number,
+  dbType?: "wasm" | "native",
+  dbPath?: string
+): Partial<McpServerConfig> {
+  const config: Partial<McpServerConfig> = { databases: [] };
+  
+  if (transport) {
+    config.transport = transport;
+    if (transport === "http" || transport === "sse") {
+      config.port = port ?? 3000;
+    }
+  } else {
+    config.transport = "stdio";
+  }
+
+  if (dbType && dbPath) {
+    const dbObj: DatabaseConfig = {
+      type: "sqlite",
+      connectionString: dbPath,
+    };
+    if (dbType === "native") {
+      dbObj.options = { backend: "better-sqlite3" };
+    }
+    config.databases?.push(dbObj);
+  } else {
+    config.databases?.push({
+      type: "sqlite",
+      connectionString: ":memory:",
+    });
+  }
+
+  return config;
+}
+
+export async function checkConfigExists(fullPath: string, fsModule = fs): Promise<boolean> {
+  try {
+    await fsModule.access(fullPath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function writeInitConfig(config: Partial<McpServerConfig>, fullPath: string, fsModule = fs): Promise<void> {
+  await fsModule.writeFile(fullPath, JSON.stringify(config, null, 2), "utf-8");
+}
+
 export function registerInitCommand(program: Command): void {
   program
     .command("init")
@@ -24,7 +73,6 @@ export function registerInitCommand(program: Command): void {
       try {
         options = InitOptionsSchema.parse(rawOptions);
       } catch (error) {
-        // Need to parse options partially for JSON state, or fallback to global
         const { isJson } = getEnvironmentState(command);
         handleCliError(error, isJson, ExitCode.VALIDATION);
         return;
@@ -41,21 +89,14 @@ export function registerInitCommand(program: Command): void {
         return;
       }
 
-      const config: Partial<McpServerConfig> = { databases: [] };
+      let transportVal: "stdio" | "http" | "sse" | undefined;
+      let portVal: number | undefined;
+      let dbTypeVal: "wasm" | "native" | undefined;
+      let dbPathVal: string | undefined;
 
       if (isInteractive) {
         p.intro(pc.bgCyan(pc.black(" db-mcp configuration wizard ")));
-      }
-
-      if (isNonInteractive) {
-        config.transport = "stdio";
-        if (config.databases) {
-          config.databases.push({
-            type: "sqlite",
-            connectionString: ":memory:",
-          });
-        }
-      } else {
+        
         const transport = await p.select({
           message: "Which transport protocol will this server use?",
           options: [
@@ -69,10 +110,9 @@ export function registerInitCommand(program: Command): void {
           p.cancel("Wizard cancelled.");
           process.exit(ExitCode.SUCCESS);
         }
+        transportVal = transport;
 
-        config.transport = transport;
-
-        if (transport === "http" || transport === "sse") {
+        if (transportVal === "http" || transportVal === "sse") {
           const port = await p.text({
             message: "What port should the server listen on?",
             defaultValue: "3000",
@@ -80,7 +120,7 @@ export function registerInitCommand(program: Command): void {
           if (p.isCancel(port)) {
             process.exit(ExitCode.SUCCESS);
           }
-          config.port = parseInt(port, 10);
+          portVal = parseInt(port, 10);
         }
 
         const dbType = await p.select({
@@ -94,6 +134,7 @@ export function registerInitCommand(program: Command): void {
         if (p.isCancel(dbType)) {
             process.exit(ExitCode.SUCCESS);
         }
+        dbTypeVal = dbType;
 
         const dbPath = await p.text({
           message: "Path to your SQLite database (e.g. ./data.db):",
@@ -103,44 +144,30 @@ export function registerInitCommand(program: Command): void {
         if (p.isCancel(dbPath)) {
             process.exit(ExitCode.SUCCESS);
         }
-
-        const dbObj: DatabaseConfig = {
-          type: "sqlite",
-          connectionString: dbPath,
-        };
-
-        if (dbType === "native") {
-          dbObj.options = { backend: "better-sqlite3" };
-        }
-
-        if (config.databases) {
-          config.databases.push(dbObj);
-        }
+        dbPathVal = dbPath;
       }
+
+      const config = generateInitConfig(transportVal, portVal, dbTypeVal, dbPathVal);
 
       const filename = "db-mcp.config.json";
       const fullPath = path.join(process.cwd(), filename);
 
-      try {
-        await fs.access(fullPath);
-        // File exists
-        if (!options.force) {
-          if (isNonInteractive || isJson) {
-            handleCliError(new Error(`Configuration file ${filename} already exists. Use --force to overwrite.`), isJson, ExitCode.VALIDATION);
-            return;
-          } else {
-            const shouldOverwrite = await p.confirm({
-              message: `Configuration file ${filename} already exists. Overwrite?`,
-              initialValue: false,
-            });
-            if (shouldOverwrite === false || p.isCancel(shouldOverwrite)) {
-              p.cancel("Wizard cancelled.");
-              process.exit(ExitCode.SUCCESS);
-            }
+      const exists = await checkConfigExists(fullPath);
+      
+      if (exists && !options.force) {
+        if (isNonInteractive || isJson) {
+          handleCliError(new Error(`Configuration file ${filename} already exists. Use --force to overwrite.`), isJson, ExitCode.VALIDATION);
+          return;
+        } else {
+          const shouldOverwrite = await p.confirm({
+            message: `Configuration file ${filename} already exists. Overwrite?`,
+            initialValue: false,
+          });
+          if (shouldOverwrite === false || p.isCancel(shouldOverwrite)) {
+            p.cancel("Wizard cancelled.");
+            process.exit(ExitCode.SUCCESS);
           }
         }
-      } catch {
-        // File does not exist or cannot be accessed, proceed
       }
       
       let s;
@@ -150,7 +177,7 @@ export function registerInitCommand(program: Command): void {
       }
       
       try {
-        await fs.writeFile(fullPath, JSON.stringify(config, null, 2), "utf-8");
+        await writeInitConfig(config, fullPath);
         if (isJson) {
           outputJson({ success: true, path: fullPath, config });
         } else if (s) {

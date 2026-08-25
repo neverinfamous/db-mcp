@@ -5,6 +5,10 @@ import crypto from "node:crypto";
 import { outputJson, handleCliError, getEnvironmentState } from "../utils.js";
 import { ExitCode } from "../constants.js";
 
+export function generateSecureToken(): string {
+  return crypto.randomBytes(32).toString("hex");
+}
+
 export function registerAuthCommand(program: Command): void {
   const auth = program
     .command("auth")
@@ -17,7 +21,7 @@ export function registerAuthCommand(program: Command): void {
       try {
         const { isJson, isInteractive } = getEnvironmentState(command);
         
-        const token = crypto.randomBytes(32).toString("hex");
+        const token = generateSecureToken();
 
         if (isJson) {
           outputJson({ token });
