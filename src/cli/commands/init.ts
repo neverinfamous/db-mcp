@@ -6,7 +6,7 @@ import path from "node:path";
 import type { McpServerConfig, DatabaseConfig } from "../../types/index.js";
 import { z } from "zod";
 import { ExitCode } from "../constants.js";
-import { outputJson, handleCliError } from "../utils.js";
+import { outputJson, handleCliError, getEnvironmentState } from "../utils.js";
 
 const InitOptionsSchema = z.object({
   yes: z.boolean().optional(),
@@ -23,16 +23,21 @@ export function registerInitCommand(program: Command): void {
     .option("--json", "Output structured JSON on completion (implies --yes)")
     .action(async (rawOptions: unknown, command: Command) => {
       const options = InitOptionsSchema.parse(rawOptions);
-      const globalOpts = command.parent?.opts() ?? {};
-      const isJson = options.json ?? globalOpts["json"] === true;
-      const isQuiet = globalOpts["quiet"] === true;
-      const isCi = process.env["CI"] === "true" || process.env["CI"] === "1";
-      const isTty = process.stdout.isTTY && process.stdin.isTTY;
-      const isNonInteractive = options.yes === true || isJson || isCi || !isTty;
-      
+      const envState = getEnvironmentState(command, { json: options.json, yes: options.yes });
+      const { isJson, isQuiet, isInteractive, isNonInteractive } = envState;
+
+      if (isNonInteractive && !options.yes && !options.json) {
+        handleCliError(
+          new Error("Interactive prompts are unavailable in this environment. Please run with --yes to accept default configuration."),
+          isJson,
+          ExitCode.VALIDATION
+        );
+        return;
+      }
+
       const config: Partial<McpServerConfig> = { databases: [] };
 
-      if (!isJson && !isNonInteractive && !isQuiet) {
+      if (isInteractive) {
         p.intro(pc.bgCyan(pc.black(" db-mcp configuration wizard ")));
       }
 
@@ -133,7 +138,7 @@ export function registerInitCommand(program: Command): void {
       }
       
       let s;
-      if (!isJson && !isNonInteractive && !isQuiet) {
+      if (isInteractive) {
         s = p.spinner();
         s.start("Writing configuration file...");
       }

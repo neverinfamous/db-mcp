@@ -3,7 +3,7 @@ import pc from "picocolors";
 import * as p from "@clack/prompts";
 import crypto from "node:crypto";
 import { z } from "zod";
-import { outputJson, handleCliError } from "../utils.js";
+import { outputJson, handleCliError, getEnvironmentState } from "../utils.js";
 import { ExitCode } from "../constants.js";
 
 const AuthGenerateOptionsSchema = z.object({
@@ -22,12 +22,7 @@ export function registerAuthCommand(program: Command): void {
     .action((rawOptions: unknown, command: Command) => {
       try {
         const options = AuthGenerateOptionsSchema.parse(rawOptions);
-        const globalOpts = command.parent?.parent?.opts() ?? command.parent?.opts() ?? {};
-        const isJson = options.json ?? globalOpts["json"] === true;
-        const isQuiet = globalOpts["quiet"] === true;
-        const isCi = process.env["CI"] === "true" || process.env["CI"] === "1";
-        const isTty = process.stdout.isTTY && process.stdin.isTTY;
-        const isInteractive = !isJson && !isQuiet && isTty && !isCi;
+        const { isJson, isInteractive } = getEnvironmentState(command, { json: options.json });
         
         const token = crypto.randomBytes(32).toString("hex");
 
@@ -47,8 +42,7 @@ export function registerAuthCommand(program: Command): void {
         }
       } catch (err: unknown) {
         // auth global options parsing might fail
-        const globalOpts = command.parent?.parent?.opts() ?? command.parent?.opts() ?? {};
-        const isJson = globalOpts["json"] === true;
+        const { isJson } = getEnvironmentState(command);
         handleCliError(err, isJson, ExitCode.ERROR);
       }
     });

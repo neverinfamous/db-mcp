@@ -1,5 +1,40 @@
 import { ExitCode } from "./constants.js";
+import type { Command } from "commander";
 import { logger } from "../utils/logger/index.js";
+
+export interface EnvironmentState {
+  isJson: boolean;
+  isQuiet: boolean;
+  isCi: boolean;
+  isTty: boolean;
+  isInteractive: boolean;
+  isNonInteractive: boolean;
+}
+
+/**
+ * Standardize detection of CLI environment context
+ */
+export function getEnvironmentState(
+  command: Command,
+  localOptions: { json?: boolean | undefined; yes?: boolean | undefined } = {}
+): EnvironmentState {
+  const allOpts = command.optsWithGlobals();
+  const isJson = localOptions.json ?? allOpts["json"] === true;
+  const isQuiet = allOpts["quiet"] === true;
+  const isCi = process.env["CI"] === "true" || process.env["CI"] === "1";
+  const isTty = process.stdout.isTTY && process.stdin.isTTY;
+  const isInteractive =
+    !isJson && !isQuiet && isTty && !isCi && localOptions.yes !== true;
+
+  return {
+    isJson,
+    isQuiet,
+    isCi,
+    isTty,
+    isInteractive,
+    isNonInteractive: !isInteractive,
+  };
+}
 
 /**
  * Standardized JSON output for automation/agentic mode
