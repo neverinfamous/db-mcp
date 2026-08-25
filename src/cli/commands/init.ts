@@ -11,6 +11,7 @@ import { outputJson, handleCliError } from "../utils.js";
 const InitOptionsSchema = z.object({
   yes: z.boolean().optional(),
   json: z.boolean().optional(),
+  force: z.boolean().optional(),
 });
 
 export function registerInitCommand(program: Command): void {
@@ -18,6 +19,7 @@ export function registerInitCommand(program: Command): void {
     .command("init")
     .description("Interactive wizard to initialize db-mcp.config.json")
     .option("-y, --yes", "Skip interactive prompts and use defaults")
+    .option("-f, --force", "Overwrite existing configuration file without prompting")
     .option("--json", "Output structured JSON on completion (implies --yes)")
     .action(async (rawOptions: unknown, command: Command) => {
       const options = InitOptionsSchema.parse(rawOptions);
@@ -107,6 +109,28 @@ export function registerInitCommand(program: Command): void {
 
       const filename = "db-mcp.config.json";
       const fullPath = path.join(process.cwd(), filename);
+
+      try {
+        await fs.access(fullPath);
+        // File exists
+        if (!options.force) {
+          if (isNonInteractive || isJson) {
+            handleCliError(new Error(`Configuration file ${filename} already exists. Use --force to overwrite.`), isJson, ExitCode.VALIDATION);
+            return;
+          } else {
+            const shouldOverwrite = await p.confirm({
+              message: `Configuration file ${filename} already exists. Overwrite?`,
+              initialValue: false,
+            });
+            if (shouldOverwrite === false || p.isCancel(shouldOverwrite)) {
+              p.cancel("Wizard cancelled.");
+              process.exit(ExitCode.SUCCESS);
+            }
+          }
+        }
+      } catch {
+        // File does not exist or cannot be accessed, proceed
+      }
       
       let s;
       if (!isJson && !isNonInteractive && !isQuiet) {

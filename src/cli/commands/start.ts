@@ -38,7 +38,6 @@ const StartOptionsSchema = z.object({
   config: z.string().optional(),
   dumpConfig: z.boolean().optional(),
   dryRun: z.boolean().optional(),
-  json: z.boolean().optional(),
   name: z.string().optional(),
   version: z.string().optional(),
   metricsExport: z.string().optional(),
@@ -87,7 +86,6 @@ export function registerStartCommand(program: Command): void {
     .option("-c, --config <path>", "Load configuration from YAML/JSON file")
     .option("--dump-config", "Print the resolved configuration and exit")
     .option("--dry-run", "Alias for --dump-config (print resolved configuration and exit)")
-    .option("--json", "Alias for --dump-config (print resolved configuration and exit)")
     .option("--name <name>", "Server name")
     .option("--version <version>", "Server version")
     .option("--metrics-export <type>", "Export metrics at HTTP /metrics")
@@ -96,7 +94,7 @@ export function registerStartCommand(program: Command): void {
       const options = StartOptionsSchema.parse(rawOptions);
       const config: Partial<McpServerConfig> = {};
       const globalOpts = command.parent?.opts() ?? {};
-      const isJson = options.json ?? globalOpts["json"] === true;
+      const isJson = globalOpts["json"] === true;
 
       // Build database array from Commander options
       const databases: DatabaseConfig[] = [];
@@ -191,7 +189,7 @@ export function registerStartCommand(program: Command): void {
         return; // handleCliError calls process.exit, but TS doesn't strictly know if it throws
       }
 
-      if (options.dumpConfig || isJson || options.dryRun) {
+      if (options.dumpConfig || options.dryRun) {
         const safeConfig: McpServerConfig = structuredClone(parsedConfig);
         if (typeof safeConfig.authToken === "string") {
           safeConfig.authToken = "***REDACTED***";
