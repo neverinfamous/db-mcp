@@ -11,6 +11,7 @@ import {
   DEFAULT_AUDIT_BACKUP_MAX_AGE_DAYS,
   DEFAULT_AUDIT_BACKUP_MAX_COUNT,
 } from "../audit/types.js";
+import type { AuditConfig } from "../audit/types.js";
 
 /**
  * Load configuration from environment variables
@@ -96,7 +97,7 @@ export function loadEnvConfig(): Partial<McpServerConfig> {
           maxDataSizeBytes: DEFAULT_AUDIT_BACKUP_MAX_DATA_SIZE_BYTES,
         },
       }),
-    } as any;
+    } as unknown as AuditConfig;
   }
 
   // SQLite database from environment

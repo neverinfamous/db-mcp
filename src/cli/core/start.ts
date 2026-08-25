@@ -9,6 +9,7 @@ import {
   DEFAULT_AUDIT_BACKUP_MAX_AGE_DAYS,
   DEFAULT_AUDIT_BACKUP_MAX_COUNT,
 } from "../../audit/types.js";
+import type { AuditConfig } from "../../audit/types.js";
 
 export const StartOptionsSchema = z.object({
   transport: z.string().optional(),
@@ -111,7 +112,7 @@ export function resolveServerConfig(
     options.auditBackup !== undefined ||
     options.auditBackupData !== undefined
   ) {
-    const auditBackup = options.auditBackup === true;
+    const auditBackup = Boolean(options.auditBackup);
     config.audit = {
       ...(options.auditLog !== undefined ? {
         enabled: true,
@@ -120,19 +121,19 @@ export function resolveServerConfig(
         auditReads: false,
         maxSizeBytes: DEFAULT_AUDIT_LOG_MAX_SIZE_BYTES,
       } : {}),
-      ...(options.auditNoRedact !== undefined ? { redact: options.auditNoRedact !== true } : {}),
-      ...(options.auditRedact !== undefined ? { redact: options.auditRedact === true } : {}),
-      ...(options.auditReads !== undefined ? { auditReads: options.auditReads === true } : {}),
+      ...(options.auditNoRedact !== undefined ? { redact: !options.auditNoRedact } : {}),
+      ...(options.auditRedact !== undefined ? { redact: options.auditRedact } : {}),
+      ...(options.auditReads !== undefined ? { auditReads: options.auditReads } : {}),
       ...(auditBackup && {
         backup: {
           enabled: true,
-          includeData: options.auditBackupData === true,
+          includeData: Boolean(options.auditBackupData),
           maxAgeDays: DEFAULT_AUDIT_BACKUP_MAX_AGE_DAYS,
           maxCount: DEFAULT_AUDIT_BACKUP_MAX_COUNT,
           maxDataSizeBytes: DEFAULT_AUDIT_BACKUP_MAX_DATA_SIZE_BYTES,
         },
       }),
-    } as any;
+    } as unknown as AuditConfig;
   }
 
   const mergedOauth = (fileConfig.oauth || envConfig.oauth || config.oauth) ? {
