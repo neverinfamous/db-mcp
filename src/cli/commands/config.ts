@@ -6,8 +6,8 @@ import { ExitCode } from "../constants.js";
 import { outputJson, getEnvironmentState, handleCliError } from "../utils.js";
 import { loadEnvConfig } from "../env.js";
 import { loadConfigFile } from "../config-loader.js";
-import { resolveServerConfig } from "../core/start.js";
-import type { McpServerConfig } from "../../types/index.js";
+import { resolveServerConfig, getSafeConfig } from "../core/start.js";
+
 import { DoctorOptionsSchema } from "../core/doctor.js";
 import { registerInitCommand } from "./init.js";
 
@@ -32,13 +32,7 @@ export function registerConfigCommand(program: Command): void {
         // We cast because resolveServerConfig expects the CLI start options schema
         const parsedConfig = resolveServerConfig({}, fileConfig, envConfig);
 
-        const safeConfig: McpServerConfig = structuredClone(parsedConfig);
-        if (typeof safeConfig.authToken === "string") {
-          safeConfig.authToken = "***REDACTED***";
-        }
-        if (safeConfig.oauth && typeof safeConfig.oauth.jwksUri === "string") {
-          safeConfig.oauth.jwksUri = "***REDACTED***";
-        }
+        const safeConfig = getSafeConfig(parsedConfig);
         
         outputJson(safeConfig);
         process.exit(ExitCode.SUCCESS);

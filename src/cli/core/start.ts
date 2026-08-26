@@ -170,3 +170,18 @@ export function resolveServerConfig(
 
   return McpServerConfigSchema.parse(merged) as McpServerConfig;
 }
+
+/**
+ * Returns a deep clone of the configuration with sensitive fields redacted.
+ * Useful for --dry-run and config dumping.
+ */
+export function getSafeConfig(config: McpServerConfig): McpServerConfig {
+  const safeConfig: McpServerConfig = structuredClone(config);
+  if (typeof safeConfig.authToken === "string") {
+    safeConfig.authToken = "***REDACTED***";
+  }
+  if (safeConfig.oauth && typeof safeConfig.oauth.jwksUri === "string") {
+    safeConfig.oauth.jwksUri = "***REDACTED***";
+  }
+  return safeConfig;
+}

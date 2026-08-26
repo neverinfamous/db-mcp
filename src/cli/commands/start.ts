@@ -6,7 +6,7 @@ import { ExitCode } from "../constants.js";
 import { outputJson, handleCliError, getEnvironmentState } from "../utils.js";
 import { loadEnvConfig } from "../env.js";
 import { loadConfigFile } from "../config-loader.js";
-import { StartOptionsSchema, resolveServerConfig } from "../core/start.js";
+import { StartOptionsSchema, resolveServerConfig, getSafeConfig } from "../core/start.js";
 
 export function registerStartCommand(program: Command): void {
   program
@@ -68,9 +68,7 @@ export function registerStartCommand(program: Command): void {
       }
 
       if (parsedOptions.dryRun) {
-        const safeConfig: McpServerConfig = structuredClone(parsedConfig);
-        if (typeof safeConfig.authToken === "string") safeConfig.authToken = "***REDACTED***";
-        if (safeConfig.oauth && typeof safeConfig.oauth.jwksUri === "string") safeConfig.oauth.jwksUri = "***REDACTED***";
+        const safeConfig = getSafeConfig(parsedConfig);
         
         if (isJson) {
           outputJson({ success: true, dryRun: true, config: safeConfig });
