@@ -84,7 +84,7 @@ describe("CLI Commands (--json mode)", () => {
         fs.rmSync(configPath);
       }
 
-      const result = runCli(["init", "--json"]);
+      const result = runCli(["init", "--yes", "--json"]);
       expect(result).toHaveProperty("success", true);
       expect(result).toHaveProperty("path", configPath);
       expect(result).toHaveProperty("config");
@@ -104,7 +104,7 @@ describe("CLI Commands (--json mode)", () => {
       // File exists from previous test
       expect(fs.existsSync(configPath)).toBe(true);
 
-      const result = runCli(["init", "--json"], {}, ExitCode.VALIDATION);
+      const result = runCli(["init", "--yes", "--json"], {}, ExitCode.VALIDATION);
       expect(result).toHaveProperty("valid", false);
       expect(result).toHaveProperty("errors");
       expect(result.errors.length).toBeGreaterThan(0);
@@ -115,7 +115,7 @@ describe("CLI Commands (--json mode)", () => {
     it("should overwrite file when --force is provided", () => {
       expect(fs.existsSync(configPath)).toBe(true);
 
-      const result = runCli(["init", "--force", "--json"]);
+      const result = runCli(["init", "--yes", "--force", "--json"]);
       expect(result).toHaveProperty("success", true);
       expect(result).toHaveProperty("path", configPath);
       expect(result).toHaveProperty("config");
