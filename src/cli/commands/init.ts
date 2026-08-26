@@ -31,7 +31,7 @@ export function registerInitCommand(program: Command): void {
         const envState = getEnvironmentState(command, { yes: options.yes });
         const { isQuiet, isInteractive, isNonInteractive } = envState;
 
-        if (isNonInteractive && !options.yes && !isJson) {
+        if (isNonInteractive && !options.yes) {
           handleCliError(
             new Error("Interactive prompts are unavailable in this environment. Please run with --yes to accept default configuration."),
             isJson,
@@ -100,7 +100,7 @@ export function registerInitCommand(program: Command): void {
 
             if (p.isCancel(dbPath)) process.exit(ExitCode.SUCCESS);
             
-            state.databases.push({ type: dbType, path: dbPath });
+            state.databases.push({ type: dbType, path: dbPath.trim() });
             
             const confirmAddAnother = await p.confirm({
               message: "Add another database?",
