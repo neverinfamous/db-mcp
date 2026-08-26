@@ -84,8 +84,9 @@ export function loadEnvConfig(): Partial<McpServerConfig> {
   const auditBackup = process.env["AUDIT_BACKUP"];
   const auditBackupData = process.env["AUDIT_BACKUP_DATA"];
 
+  let auditConfig: Partial<AuditConfig> | undefined;
   if (auditLog || auditRedact || auditReads || auditBackup || auditBackupData) {
-    config.audit = {
+    auditConfig = {
       ...(auditLog ? {
         enabled: true,
         logPath: auditLog,
@@ -104,7 +105,10 @@ export function loadEnvConfig(): Partial<McpServerConfig> {
           maxDataSizeBytes: DEFAULT_AUDIT_BACKUP_MAX_DATA_SIZE_BYTES,
         },
       }),
-    } as unknown as AuditConfig;
+    };
+    
+    // @ts-expect-error - Partial<AuditConfig> is valid because resolveServerConfig merges and validates it
+    config.audit = auditConfig;
   }
 
   // SQLite database from environment

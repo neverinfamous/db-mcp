@@ -7,7 +7,7 @@ import { ExitCode } from "../constants.js";
 import { loadEnvConfig } from "../env.js";
 import { loadConfigFile } from "../config-loader.js";
 import { resolveServerConfig } from "../core/start.js";
-import { DoctorOptionsSchema } from "../core/doctor.js";
+import { AuthStatusOptionsSchema } from "../core/auth.js";
 
 export function registerAuthCommand(program: Command): void {
   const auth = program
@@ -55,7 +55,7 @@ export function registerAuthCommand(program: Command): void {
       if (isInteractive) p.intro(pc.bgCyan(pc.black(" db-mcp auth status ")));
 
       try {
-        const options = DoctorOptionsSchema.parse(rawOptions);
+        const options = AuthStatusOptionsSchema.parse(rawOptions);
         const fileConfig = loadConfigFile(options.config) ?? {};
         const envConfig = loadEnvConfig();
         const parsedConfig = resolveServerConfig({}, fileConfig, envConfig);

@@ -105,6 +105,7 @@ export function resolveServerConfig(
   if (options.metricsExport !== undefined) config.metricsExport = options.metricsExport;
   if (options.allowedIoRoots !== undefined) config.allowedIoRoots = parseAllowedIoRoots(options.allowedIoRoots);
 
+  let auditConfig: Partial<AuditConfig> | undefined;
   if (
     options.auditLog !== undefined ||
     options.auditNoRedact !== undefined ||
@@ -114,7 +115,7 @@ export function resolveServerConfig(
     options.auditBackupData !== undefined
   ) {
     const auditBackup = Boolean(options.auditBackup);
-    config.audit = {
+    auditConfig = {
       ...(options.auditLog !== undefined ? {
         enabled: true,
         logPath: options.auditLog,
@@ -134,7 +135,7 @@ export function resolveServerConfig(
           maxDataSizeBytes: DEFAULT_AUDIT_BACKUP_MAX_DATA_SIZE_BYTES,
         },
       }),
-    } as unknown as AuditConfig;
+    };
   }
 
   const mergedOauth = (fileConfig.oauth || envConfig.oauth || config.oauth) ? {
@@ -143,16 +144,16 @@ export function resolveServerConfig(
     ...(config.oauth ?? {})
   } : undefined;
 
-  const mergedAuditBackup = (fileConfig.audit?.backup || envConfig.audit?.backup || config.audit?.backup) ? {
+  const mergedAuditBackup = (fileConfig.audit?.backup || envConfig.audit?.backup || auditConfig?.backup) ? {
     ...(fileConfig.audit?.backup ?? {}),
     ...(envConfig.audit?.backup ?? {}),
-    ...(config.audit?.backup ?? {})
+    ...(auditConfig?.backup ?? {})
   } : undefined;
 
-  const mergedAudit = (fileConfig.audit || envConfig.audit || config.audit) ? {
+  const mergedAudit = (fileConfig.audit || envConfig.audit || auditConfig) ? {
     ...(fileConfig.audit ?? {}),
     ...(envConfig.audit ?? {}),
-    ...(config.audit ?? {}),
+    ...(auditConfig ?? {}),
     ...(mergedAuditBackup ? { backup: mergedAuditBackup } : {})
   } : undefined;
 
