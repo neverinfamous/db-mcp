@@ -1,5 +1,6 @@
 import { cosmiconfigSync } from "cosmiconfig";
 import type { McpServerConfig } from "../types/index.js";
+import path from "node:path";
 
 /**
  * Load configuration from file (auto-discovered or explicit)
@@ -13,7 +14,27 @@ export function loadConfigFile(configPath?: string): Partial<McpServerConfig> | 
 
     if (result && !result.isEmpty) {
       if (typeof result.config === "object" && result.config !== null && !Array.isArray(result.config)) {
-        return result.config as Partial<McpServerConfig>;
+        const config = result.config as Partial<McpServerConfig>;
+        
+        // Resolve relative database paths against the config file's directory
+        if (config.databases && Array.isArray(config.databases)) {
+          const configDir = path.dirname(result.filepath);
+          config.databases = config.databases.map(db => {
+            if (
+              db.connectionString && 
+              db.connectionString !== ":memory:" && 
+              !path.isAbsolute(db.connectionString)
+            ) {
+              return {
+                ...db,
+                connectionString: path.resolve(configDir, db.connectionString)
+              };
+            }
+            return db;
+          });
+        }
+        
+        return config;
       }
     }
     return null;
