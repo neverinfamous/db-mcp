@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
-import { analyzeSetup } from "../core/doctor.js";
-import { ExitCode } from "../constants.js";
+import { analyzeSetup } from "../doctor.js";
+import { ExitCode } from "../../constants.js";
 
 describe("CLI Doctor Command Logic", () => {
   describe("analyzeSetup", () => {

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { createCli } from "../index.js";
+import { createCli } from "../../index.js";
 
 // Mock the process.exit to prevent tests from stopping
 vi.spyOn(process, "exit").mockImplementation((code?: number) => {
