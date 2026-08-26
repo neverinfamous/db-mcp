@@ -9,6 +9,7 @@ import { logger } from "./utils/logger/index.js";
 import { createCli } from "./cli/index.js";
 import { ExitCode } from "./cli/constants.js";
 import { outputJson } from "./cli/utils.js";
+import pc from "picocolors";
 
 /**
  * Main entry point
@@ -50,16 +51,18 @@ async function main(): Promise<void> {
         }
         process.exit(commanderErr.exitCode ?? ExitCode.VALIDATION);
       } else {
-        logger.error("Unhandled fatal error", {
-          error: commanderErr,
-        });
+        console.error(pc.red(`✖ Unhandled fatal error: ${commanderErr.message}`));
+        if (process.argv.includes("--debug") || process.argv.includes("--verbose")) {
+          logger.error("Unhandled fatal error", { error: commanderErr });
+        }
         process.exit(ExitCode.ERROR);
       }
     } else {
-        logger.error("Unhandled fatal error", {
-          error: new Error(String(err)),
-        });
-        process.exit(ExitCode.ERROR);
+      console.error(pc.red(`✖ Unhandled fatal error: ${String(err)}`));
+      if (process.argv.includes("--debug") || process.argv.includes("--verbose")) {
+        logger.error("Unhandled fatal error", { error: new Error(String(err)) });
+      }
+      process.exit(ExitCode.ERROR);
     }
   }
 }
@@ -73,8 +76,10 @@ main().catch((error: unknown) => {
     process.exit(ExitCode.ERROR);
   }
 
-  logger.error("Unhandled fatal error", {
-    error: error instanceof Error ? error : new Error(String(error)),
-  });
+  const rootError = error instanceof Error ? error : new Error(String(error));
+  console.error(pc.red(`✖ Unhandled fatal error: ${rootError.message}`));
+  if (process.argv.includes("--debug") || process.argv.includes("--verbose")) {
+    logger.error("Unhandled fatal error", { error: rootError });
+  }
   process.exit(ExitCode.ERROR);
 });

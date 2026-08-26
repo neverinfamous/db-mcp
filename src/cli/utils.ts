@@ -2,6 +2,7 @@ import { ExitCode } from "./constants.js";
 import type { Command } from "commander";
 import { logger } from "../utils/logger/index.js";
 import { ZodError } from "zod";
+import pc from "picocolors";
 
 export interface EnvironmentState {
   isJson: boolean;
@@ -66,9 +67,13 @@ export function handleCliError(err: unknown, isJson: boolean, exitCode?: ExitCod
     outputJson({ valid: false, errors });
   } else {
     const rootError = err instanceof Error ? err : new Error(String(err));
-    for (let i = 0; i < errors.length; i++) {
-      const msg = errors[i];
-      logger.error(`Error: ${msg}`, { module: "CLI", error: i === 0 ? rootError : undefined });
+    for (const msg of errors) {
+      console.error(pc.red(`✖ Error: ${msg}`));
+    }
+    
+    // Only dump raw stack traces if explicitly requested
+    if (process.argv.includes("--debug") || process.argv.includes("--verbose")) {
+      logger.error("Detailed error context:", { module: "CLI", error: rootError });
     }
   }
   

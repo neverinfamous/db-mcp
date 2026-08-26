@@ -72,11 +72,13 @@ describe("CLI Utils", () => {
   describe("handleCliError", () => {
     let writeSpy: any;
     let errorSpy: any;
+    let consoleErrorSpy: any;
     let exitSpy: any;
 
     beforeEach(() => {
       writeSpy = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
       errorSpy = vi.spyOn(logger, "error").mockImplementation(() => {});
+      consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
       exitSpy = vi.spyOn(process, "exit").mockImplementation((() => {}) as any);
     });
 
@@ -87,7 +89,8 @@ describe("CLI Utils", () => {
     it("should format standard Errors", () => {
       const err = new Error("Test error");
       handleCliError(err, false);
-      expect(errorSpy).toHaveBeenCalledWith("Error: Test error", { module: "CLI", error: err });
+      expect(consoleErrorSpy).toHaveBeenCalled();
+      expect(consoleErrorSpy.mock.calls[0][0]).toContain("Error: Test error");
       expect(exitSpy).toHaveBeenCalledWith(ExitCode.ERROR);
     });
 
@@ -103,7 +106,8 @@ describe("CLI Utils", () => {
       
       handleCliError(error, false, ExitCode.VALIDATION);
       
-      expect(errorSpy).toHaveBeenCalledWith("Error: Invalid configuration at 'database.path': Required", { module: "CLI", error: expect.any(Error) });
+      expect(consoleErrorSpy).toHaveBeenCalled();
+      expect(consoleErrorSpy.mock.calls[0][0]).toContain("Error: Invalid configuration at 'database.path': Required");
       expect(exitSpy).toHaveBeenCalledWith(ExitCode.VALIDATION);
     });
 
