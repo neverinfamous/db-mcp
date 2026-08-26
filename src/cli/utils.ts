@@ -3,6 +3,7 @@ import type { Command } from "commander";
 import { logger } from "../utils/logger/index.js";
 import { ZodError } from "zod";
 import pc from "picocolors";
+import { parseArgs } from "node:util";
 
 export interface EnvironmentState {
   isJson: boolean;
@@ -46,6 +47,36 @@ export function outputJson(payload: unknown): void {
 }
 
 /**
+ * Safely parse global CLI flags before Commander completes its pass.
+ * Never throws, safe for fatal error boundaries.
+ */
+export function getGlobalCliFlags(): { isJson: boolean; isDebug: boolean; isVerbose: boolean } {
+  try {
+    const { values } = parseArgs({
+      args: process.argv.slice(2),
+      options: {
+        json: { type: "boolean" },
+        debug: { type: "boolean" },
+        verbose: { type: "boolean" },
+      },
+      strict: false,
+    });
+    return {
+      isJson: values.json === true,
+      isDebug: values.debug === true,
+      isVerbose: values.verbose === true,
+    };
+  } catch {
+    // Ultimate fallback if parseArgs fails (which it shouldn't with strict: false)
+    return {
+      isJson: process.argv.includes("--json"),
+      isDebug: process.argv.includes("--debug"),
+      isVerbose: process.argv.includes("--verbose"),
+    };
+  }
+}
+
+/**
  * Handle unhandled errors in CLI commands, formatting appropriately
  * based on whether JSON mode is enabled.
  */
@@ -72,7 +103,8 @@ export function handleCliError(err: unknown, isJson: boolean, exitCode?: ExitCod
     }
     
     // Only dump raw stack traces if explicitly requested
-    if (process.argv.includes("--debug") || process.argv.includes("--verbose")) {
+    const flags = getGlobalCliFlags();
+    if (flags.isDebug || flags.isVerbose) {
       logger.error("Detailed error context:", { module: "CLI", error: rootError });
     }
   }

@@ -6,16 +6,19 @@ import { registerDoctorCommand } from "./commands/doctor.js";
 import { registerAuthCommand } from "./commands/auth.js";
 import { registerConfigCommand } from "./commands/config.js";
 import { logger, type LogLevel } from "../utils/logger/index.js";
+import { getGlobalCliFlags } from "./utils.js";
 
 export function createCli(): Command {
   const program = new Command();
 
   program.configureOutput({
     writeOut: (str) => {
-      if (!process.argv.includes("--json")) process.stdout.write(str);
+      const flags = getGlobalCliFlags();
+      if (!flags.isJson) process.stdout.write(str);
     },
     writeErr: (str) => {
-      if (!process.argv.includes("--json")) process.stderr.write(str);
+      const flags = getGlobalCliFlags();
+      if (!flags.isJson) process.stderr.write(str);
     },
     getOutHelpWidth: () => process.stdout.isTTY && process.stdout.columns ? process.stdout.columns : 80,
     getErrHelpWidth: () => process.stderr.isTTY && process.stderr.columns ? process.stderr.columns : 80,

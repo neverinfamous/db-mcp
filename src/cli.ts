@@ -8,7 +8,7 @@
 import { logger } from "./utils/logger/index.js";
 import { createCli } from "./cli/index.js";
 import { ExitCode } from "./cli/constants.js";
-import { outputJson } from "./cli/utils.js";
+import { outputJson, getGlobalCliFlags } from "./cli/utils.js";
 import pc from "picocolors";
 
 /**
@@ -23,7 +23,8 @@ async function main(): Promise<void> {
   try {
     await program.parseAsync(process.argv);
   } catch (err: unknown) {
-    const isJson = program.opts()['json'] === true || process.argv.includes('--json');
+    const flags = getGlobalCliFlags();
+    const isJson = program.opts()['json'] === true || flags.isJson;
     if (isJson) {
       const commanderErr = err as Error & { code?: string; exitCode?: number };
       
@@ -52,14 +53,14 @@ async function main(): Promise<void> {
         process.exit(commanderErr.exitCode ?? ExitCode.VALIDATION);
       } else {
         console.error(pc.red(`✖ Unhandled fatal error: ${commanderErr.message}`));
-        if (process.argv.includes("--debug") || process.argv.includes("--verbose")) {
+        if (flags.isDebug || flags.isVerbose) {
           logger.error("Unhandled fatal error", { error: commanderErr });
         }
         process.exit(ExitCode.ERROR);
       }
     } else {
       console.error(pc.red(`✖ Unhandled fatal error: ${String(err)}`));
-      if (process.argv.includes("--debug") || process.argv.includes("--verbose")) {
+      if (flags.isDebug || flags.isVerbose) {
         logger.error("Unhandled fatal error", { error: new Error(String(err)) });
       }
       process.exit(ExitCode.ERROR);
@@ -69,7 +70,8 @@ async function main(): Promise<void> {
 
 // Run
 main().catch((error: unknown) => {
-  const isJson = process.argv.includes('--json');
+  const flags = getGlobalCliFlags();
+  const isJson = flags.isJson;
   if (isJson) {
     const msg = error instanceof Error ? error.message : String(error);
     outputJson({ valid: false, errors: [msg] });
@@ -78,7 +80,7 @@ main().catch((error: unknown) => {
 
   const rootError = error instanceof Error ? error : new Error(String(error));
   console.error(pc.red(`✖ Unhandled fatal error: ${rootError.message}`));
-  if (process.argv.includes("--debug") || process.argv.includes("--verbose")) {
+  if (flags.isDebug || flags.isVerbose) {
     logger.error("Unhandled fatal error", { error: rootError });
   }
   process.exit(ExitCode.ERROR);
