@@ -70,7 +70,7 @@ databases:
     expect(config.port).toBe(4567);
     expect(config.metricsExport).toBe("prometheus");
     expect(config.databases).toBeDefined();
-    expect(config.databases[0].connectionString).toBe("yaml-db.sqlite");
+    expect(config.databases[0].connectionString).toBe(path.resolve(tempDir, "yaml-db.sqlite"));
   });
 
   it("should load configuration from a JSON file", () => {
