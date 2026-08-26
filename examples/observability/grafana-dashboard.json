@@ -9,9 +9,11 @@
     {
       "title": "Tool Call Rate",
       "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
       "targets": [
         {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
           "expr": "rate(db_mcp_tool_calls_total[5m])",
           "legendFormat": "{{tool}}"
         }
@@ -26,13 +28,16 @@
     {
       "title": "Error Rate & Success Ratio",
       "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
       "targets": [
         {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
           "expr": "rate(db_mcp_tool_errors_total[5m])",
           "legendFormat": "errors/s {{tool}}"
         },
         {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
           "expr": "1 - (rate(db_mcp_tool_errors_total[5m]) / rate(db_mcp_tool_calls_total[5m]))",
           "legendFormat": "success % {{tool}}"
         }
@@ -44,9 +49,11 @@
     {
       "title": "P95 Latency (ms)",
       "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
       "targets": [
         {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
           "expr": "db_mcp_tool_latency_ms_p95",
           "legendFormat": "{{tool}}"
         }
@@ -58,13 +65,16 @@
     {
       "title": "Token Usage (gen_ai.*)",
       "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
       "targets": [
         {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
           "expr": "rate(gen_ai_usage_prompt_tokens_total[5m])",
           "legendFormat": "input {{tool}}"
         },
         {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
           "expr": "rate(gen_ai_usage_completion_tokens_total[5m])",
           "legendFormat": "output {{tool}}"
         }
@@ -76,9 +86,11 @@
     {
       "title": "Cache Hit Ratio",
       "type": "gauge",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
       "gridPos": { "h": 6, "w": 6, "x": 0, "y": 16 },
       "targets": [
         {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
           "expr": "rate(db_mcp_cache_hits_total[5m]) / (rate(db_mcp_cache_hits_total[5m]) + rate(db_mcp_cache_misses_total[5m]))",
           "legendFormat": "hit ratio"
         }
@@ -101,9 +113,11 @@
     {
       "title": "HTTP Errors",
       "type": "stat",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
       "gridPos": { "h": 6, "w": 6, "x": 6, "y": 16 },
       "targets": [
         {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
           "expr": "sum(rate(db_mcp_http_errors_total[5m])) by (status_code)",
           "legendFormat": "{{status_code}}"
         }
@@ -115,13 +129,16 @@
     {
       "title": "Node.js Memory",
       "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
       "gridPos": { "h": 6, "w": 12, "x": 12, "y": 16 },
       "targets": [
         {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
           "expr": "nodejs_heap_size_used_bytes",
           "legendFormat": "heap used"
         },
         {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
           "expr": "nodejs_rss_bytes",
           "legendFormat": "RSS"
         }

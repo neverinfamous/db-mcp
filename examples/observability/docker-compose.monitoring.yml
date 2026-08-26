@@ -1,36 +1,79 @@
 # Optional Monitoring Sidecar for db-mcp
 #
 # Adds Prometheus and Grafana alongside db-mcp for self-hosted monitoring.
+# Grafana auto-provisions the Prometheus datasource and db-mcp dashboard.
 #
-# Usage:
+# Usage (standalone — builds db-mcp from source):
+#   docker compose -f examples/observability/docker-compose.monitoring.yml up -d
+#
+# Usage (extending prod compose):
 #   docker compose -f docker-compose.prod.yml -f examples/observability/docker-compose.monitoring.yml up -d
 #
 # Access:
+#   - db-mcp:    http://localhost:3100/health
+#   - Metrics:   http://localhost:3100/metrics
 #   - Prometheus: http://localhost:9090
-#   - Grafana: http://localhost:3001 (admin/admin)
+#   - Grafana:   http://localhost:3001 (admin/admin)
 
 services:
+  db-mcp:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    container_name: db-mcp-monitoring
+    environment:
+      - NODE_ENV=development
+    command: >
+      --transport http --port 3100
+      --metrics-export prometheus
+      --no-auth-enforcement
+      --allowed-io-roots /data
+    ports:
+      - "127.0.0.1:3110:3100"
+    networks:
+      - db-mcp-net
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://localhost:3100/health').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
   prometheus:
-    image: prom/prometheus:v3.13.2
+    image: prom/prometheus:latest
     volumes:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus_data:/prometheus
     ports:
-      - "127.0.0.1:9090:9090"
+      - "127.0.0.1:9099:9090"
     restart: unless-stopped
+    depends_on:
+      db-mcp:
+        condition: service_healthy
     networks:
       - db-mcp-net
 
   grafana:
-    image: grafana/grafana:12.6.1
+    image: grafana/grafana:latest
     environment:
       - GF_SECURITY_ADMIN_PASSWORD=admin
       - GF_USERS_ALLOW_SIGN_UP=false
     volumes:
       - grafana_data:/var/lib/grafana
+      - ./provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./grafana-dashboard.json:/var/lib/grafana/dashboards/db-mcp.json:ro
     ports:
-      - "127.0.0.1:3001:3000"
+      - "127.0.0.1:3011:3000"
     restart: unless-stopped
+    depends_on:
+      - prometheus
     networks:
       - db-mcp-net
 
