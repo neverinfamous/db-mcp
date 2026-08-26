@@ -30,8 +30,8 @@ export const StartOptionsSchema = z.object({
   auditBackup: z.boolean().optional(),
   auditBackupData: z.boolean().optional(),
   config: z.string().optional(),
-  name: z.string().optional(),
-  version: z.string().optional(),
+  serverName: z.string().optional(),
+  serverVersion: z.string().optional(),
   metricsExport: z.string().optional(),
   toolFilter: z.string().optional(),
   allowedIoRoots: z.string().optional(),
@@ -96,8 +96,8 @@ export function resolveServerConfig(
     if (options.oauthClockTolerance !== undefined) config.oauth.clockTolerance = parseInt(options.oauthClockTolerance, 10);
   }
 
-  if (options.name !== undefined) config.name = options.name;
-  if (options.version !== undefined) config.version = options.version;
+  if (options.serverName !== undefined) config.name = options.serverName;
+  if (options.serverVersion !== undefined) config.version = options.serverVersion;
   if (options.toolFilter !== undefined) config.toolFilter = options.toolFilter;
   if (databases.length > 0) config.databases = databases;
   if (options.metricsExport !== undefined) config.metricsExport = options.metricsExport as "prometheus";

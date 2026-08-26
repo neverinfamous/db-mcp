@@ -11,12 +11,14 @@ describe("CLI Start Command Logic", () => {
     });
 
     it("should prioritize CLI options over env and file configs", () => {
-      const rawOptions = { port: "8080" };
-      const fileConfig = { port: 4000 };
-      const envConfig = { port: 5000 };
+      const rawOptions = { port: "8080", serverName: "my-server", serverVersion: "2.0.0" };
+      const fileConfig = { port: 4000, name: "file-server", version: "1.0.0" };
+      const envConfig = { port: 5000, name: "env-server", version: "1.5.0" };
       
       const config = resolveServerConfig(rawOptions, fileConfig, envConfig);
       expect(config.port).toBe(8080);
+      expect(config.name).toBe("my-server");
+      expect(config.version).toBe("2.0.0");
     });
 
     it("should map sqlite arguments to databases array", () => {

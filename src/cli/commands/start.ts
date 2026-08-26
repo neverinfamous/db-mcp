@@ -42,8 +42,8 @@ export function registerStartCommand(program: Command): void {
     .option("--allowed-io-roots <paths>", "Allowlisted filesystem roots for IO operations")
     // Server Options
     .option("-c, --config <path>", "Load configuration from YAML/JSON file")
-    .option("--name <name>", "Server name")
-    .option("--version <version>", "Server version")
+    .option("--server-name <name>", "Server name")
+    .option("--server-version <version>", "Server version")
     .option("--metrics-export <type>", "Export metrics at HTTP /metrics")
     .option("--tool-filter <filter>", "Tool filter string")
     .option("--dry-run", "Preview resolved configuration without starting")
