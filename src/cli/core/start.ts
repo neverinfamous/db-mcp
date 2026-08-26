@@ -102,7 +102,7 @@ export function resolveServerConfig(
   if (options.serverVersion !== undefined) config.version = options.serverVersion;
   if (options.toolFilter !== undefined) config.toolFilter = options.toolFilter;
   if (databases.length > 0) config.databases = databases;
-  if (options.metricsExport !== undefined) config.metricsExport = options.metricsExport as "prometheus";
+  if (options.metricsExport !== undefined) config.metricsExport = options.metricsExport;
   if (options.allowedIoRoots !== undefined) config.allowedIoRoots = parseAllowedIoRoots(options.allowedIoRoots);
 
   if (
