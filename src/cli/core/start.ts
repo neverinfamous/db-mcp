@@ -185,5 +185,12 @@ export function getSafeConfig(config: McpServerConfig): McpServerConfig {
   if (safeConfig.oauth && typeof safeConfig.oauth.jwksUri === "string") {
     safeConfig.oauth.jwksUri = "***REDACTED***";
   }
+  if (Array.isArray(safeConfig.databases)) {
+    for (const db of safeConfig.databases) {
+      if (db.options && typeof db.options["encryptionKey"] === "string") {
+        db.options["encryptionKey"] = "***REDACTED***";
+      }
+    }
+  }
   return safeConfig;
 }

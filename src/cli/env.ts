@@ -59,7 +59,14 @@ export function loadEnvConfig(): Partial<McpServerConfig> {
     }
     if (audience) oauth.audience = audience;
     if (jwksUri) oauth.jwksUri = jwksUri;
-    if (clockTolerance) oauth.clockTolerance = parseInt(clockTolerance, 10);
+    if (clockTolerance) {
+      const parsedTolerance = parseInt(clockTolerance, 10);
+      if (!Number.isNaN(parsedTolerance)) {
+        oauth.clockTolerance = parsedTolerance;
+      } else {
+        logger.warning(`Invalid OAUTH_CLOCK_TOLERANCE value: '${clockTolerance}'. Expected an integer.`);
+      }
+    }
     config.oauth = oauth;
   }
 

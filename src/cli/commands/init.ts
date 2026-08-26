@@ -64,6 +64,13 @@ export function registerInitCommand(program: Command): void {
           const port = await p.text({
             message: "What port should the server listen on?",
             defaultValue: "3000",
+            validate: (val: string | undefined) => {
+              if (!val) return;
+              if (!/^\d+$/.test(val)) return "Please enter a valid numeric port";
+              const num = parseInt(val, 10);
+              if (num < 1 || num > 65535) return "Port must be between 1 and 65535";
+              return;
+            },
           });
           if (p.isCancel(port)) process.exit(ExitCode.SUCCESS);
           state.port = parseInt(port, 10);
@@ -86,6 +93,10 @@ export function registerInitCommand(program: Command): void {
           const dbPath = await p.text({
             message: `Path to your SQLite database #${dbCount} (e.g. ./data.db):`,
             placeholder: "./data.db",
+            validate: (val: string | undefined) => {
+              if (!val || val.trim() === "") return "Database path cannot be empty";
+              return;
+            }
           });
 
           if (p.isCancel(dbPath)) process.exit(ExitCode.SUCCESS);
