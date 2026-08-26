@@ -1,6 +1,5 @@
 import type { Command } from "commander";
 
-import type { McpServerConfig } from "../../types/index.js";
 import { bootstrapServer } from "../../server/bootstrap.js";
 import { ExitCode } from "../constants.js";
 import { outputJson, handleCliError, getEnvironmentState } from "../utils.js";
@@ -50,35 +49,23 @@ export function registerStartCommand(program: Command): void {
     .action(async (rawOptions: unknown, command: Command) => {
       const { isJson } = getEnvironmentState(command);
       
-      let parsedOptions;
       try {
-        parsedOptions = StartOptionsSchema.parse(rawOptions);
-      } catch (error) {
-        handleCliError(error, isJson, ExitCode.VALIDATION);
-      }
-      
-      const fileConfig = loadConfigFile(parsedOptions.config) ?? {};
-      const envConfig = loadEnvConfig();
-      
-      let parsedConfig: McpServerConfig;
-      try {
-        parsedConfig = resolveServerConfig(rawOptions, fileConfig, envConfig);
-      } catch (error) {
-        handleCliError(error, isJson, ExitCode.VALIDATION);
-      }
+        const parsedOptions = StartOptionsSchema.parse(rawOptions);
+        const fileConfig = loadConfigFile(parsedOptions.config) ?? {};
+        const envConfig = loadEnvConfig();
+        const parsedConfig = resolveServerConfig(rawOptions, fileConfig, envConfig);
 
-      if (parsedOptions.dryRun) {
-        const safeConfig = getSafeConfig(parsedConfig);
-        
-        if (isJson) {
-          outputJson({ success: true, dryRun: true, config: safeConfig });
-        } else {
-          process.stdout.write(JSON.stringify(safeConfig, null, 2) + "\n");
+        if (parsedOptions.dryRun) {
+          const safeConfig = getSafeConfig(parsedConfig);
+          
+          if (isJson) {
+            outputJson({ success: true, dryRun: true, config: safeConfig });
+          } else {
+            process.stdout.write(JSON.stringify(safeConfig, null, 2) + "\n");
+          }
+          process.exit(ExitCode.SUCCESS);
         }
-        process.exit(ExitCode.SUCCESS);
-      }
 
-      try {
         const server = await bootstrapServer(parsedConfig);
 
         process.on("SIGINT", () => {
@@ -99,7 +86,7 @@ export function registerStartCommand(program: Command): void {
           });
         }
       } catch (error) {
-        handleCliError(error, isJson, ExitCode.ERROR);
+        handleCliError(error, isJson);
       }
     });
 }

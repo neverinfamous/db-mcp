@@ -48,14 +48,16 @@ export function outputJson(payload: unknown): void {
  * Handle unhandled errors in CLI commands, formatting appropriately
  * based on whether JSON mode is enabled.
  */
-export function handleCliError(err: unknown, isJson: boolean, exitCode: ExitCode = ExitCode.ERROR): never {
+export function handleCliError(err: unknown, isJson: boolean, exitCode?: ExitCode): never {
   let errors: string[];
+  let finalExitCode = exitCode ?? ExitCode.ERROR;
 
   if (err instanceof ZodError) {
     errors = err.issues.map(issue => {
       const path = issue.path.length > 0 ? issue.path.join(".") : "root";
       return `Invalid configuration at '${path}': ${issue.message}`;
     });
+    if (exitCode === undefined) finalExitCode = ExitCode.VALIDATION;
   } else {
     errors = [err instanceof Error ? err.message : String(err)];
   }
@@ -70,5 +72,5 @@ export function handleCliError(err: unknown, isJson: boolean, exitCode: ExitCode
     }
   }
   
-  process.exit(exitCode);
+  process.exit(finalExitCode);
 }
