@@ -11,6 +11,7 @@ import { type InitWizardState, generateInitConfig, checkConfigExists, writeInitC
 const InitOptionsSchema = z.object({
   yes: z.boolean().optional(),
   force: z.boolean().optional(),
+  dryRun: z.boolean().optional(),
 });
 
 export function registerInitCommand(program: Command): void {
@@ -19,6 +20,7 @@ export function registerInitCommand(program: Command): void {
     .description("Interactive wizard to initialize db-mcp.config.json")
     .option("-y, --yes", "Skip interactive prompts and use defaults")
     .option("-f, --force", "Overwrite existing configuration file without prompting")
+    .option("--dry-run", "Preview the generated configuration without writing it to disk")
     .action(async (rawOptions: unknown, command: Command) => {
       let options;
       try {
@@ -157,6 +159,15 @@ export function registerInitCommand(program: Command): void {
       }
 
       const config = generateInitConfig(state);
+
+      if (options.dryRun) {
+        if (isJson) {
+          outputJson({ success: true, dryRun: true, config });
+        } else {
+          process.stdout.write(JSON.stringify(config, null, 2) + "\n");
+        }
+        return;
+      }
 
       const filename = "db-mcp.config.json";
       const fullPath = path.join(process.cwd(), filename);

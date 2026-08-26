@@ -4,6 +4,10 @@ import * as p from "@clack/prompts";
 import { generateSecureToken } from "../core/auth.js";
 import { outputJson, handleCliError, getEnvironmentState } from "../utils.js";
 import { ExitCode } from "../constants.js";
+import { loadEnvConfig } from "../env.js";
+import { loadConfigFile } from "../config-loader.js";
+import { resolveServerConfig } from "../core/start.js";
+import { DoctorOptionsSchema } from "../core/doctor.js";
 
 export function registerAuthCommand(program: Command): void {
   const auth = program
@@ -38,6 +42,56 @@ export function registerAuthCommand(program: Command): void {
         // auth global options parsing might fail
         const { isJson } = getEnvironmentState(command);
         handleCliError(err, isJson, ExitCode.VALIDATION);
+      }
+    });
+
+  auth
+    .command("status")
+    .description("Check the authentication status based on current configuration")
+    .option("-c, --config <path>", "Path to config file to load")
+    .action((rawOptions: unknown, command: Command) => {
+      const { isJson, isInteractive, isQuiet } = getEnvironmentState(command);
+
+      if (isInteractive) p.intro(pc.bgCyan(pc.black(" db-mcp auth status ")));
+
+      try {
+        const options = DoctorOptionsSchema.parse(rawOptions);
+        const fileConfig = loadConfigFile(options.config) ?? {};
+        const envConfig = loadEnvConfig();
+        const parsedConfig = resolveServerConfig({}, fileConfig, envConfig);
+
+        let authMode = "none";
+        if (parsedConfig.authToken) {
+          authMode = "token";
+        } else if (parsedConfig.oauth) {
+          authMode = "oauth";
+        }
+
+        if (isJson) {
+          outputJson({ mode: authMode });
+        } else if (isInteractive) {
+          if (authMode === "token") {
+            p.log.success("Authentication mode: " + pc.green("Static Bearer Token"));
+            p.note("A static token is configured and active.", "Status");
+          } else if (authMode === "oauth") {
+            p.log.success("Authentication mode: " + pc.green("OAuth 2.1"));
+            p.note(`Configured with issuer: ${parsedConfig.oauth?.issuer}`, "Status");
+          } else {
+            p.log.warn("Authentication mode: " + pc.yellow("None (Open Access)"));
+            p.note("The server is currently running with NO authentication.", "Status");
+          }
+          p.outro("Status check complete.");
+        } else if (!isQuiet) {
+          if (authMode === "none") {
+            console.error(pc.yellow("Warning: The server is currently configured for Open Access (No Authentication)."));
+          } else {
+            console.error(pc.green(`Authentication mode: ${authMode}`));
+          }
+        }
+        
+        process.exit(ExitCode.SUCCESS);
+      } catch (error) {
+        handleCliError(error, isJson, ExitCode.VALIDATION);
       }
     });
 }

@@ -9,6 +9,7 @@ import { loadConfigFile } from "../config-loader.js";
 import { resolveServerConfig } from "../core/start.js";
 import type { McpServerConfig } from "../../types/index.js";
 import { DoctorOptionsSchema } from "../core/doctor.js";
+import { registerInitCommand } from "./init.js";
 
 export function registerConfigCommand(program: Command): void {
   const configCmd = program
@@ -86,4 +87,7 @@ export function registerConfigCommand(program: Command): void {
         handleCliError(error, isJson, ExitCode.VALIDATION);
       }
     });
+
+  // Alias `config init` to the global `init` command
+  registerInitCommand(configCmd);
 }
