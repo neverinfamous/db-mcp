@@ -176,6 +176,17 @@ export function createAuditInterceptor(
       let error: string | undefined;
       let backupRef: string | undefined;
       let tokenEstimate: number | undefined;
+      let inputTokenEstimate: number | undefined;
+
+      // Estimate input tokens from serialized args (~4 bytes per token)
+      if (args !== null && args !== undefined) {
+        try {
+          const argsJson = JSON.stringify(args);
+          inputTokenEstimate = estimateTokens(argsJson, "json");
+        } catch {
+          // Serialization failure must not block tool execution
+        }
+      }
 
       // Pre-mutation snapshot (before tool executes)
       if (
@@ -261,6 +272,7 @@ export function createAuditInterceptor(
           options?.logAs ?? toolName,
           durationMs,
           success,
+          inputTokenEstimate ?? 0,
           tokenEstimate ?? 0,
         );
 

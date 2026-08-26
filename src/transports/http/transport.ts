@@ -232,6 +232,16 @@ export class HttpTransport {
       });
     }
 
+    // Track HTTP error responses (4xx/5xx) for observability
+    this.state.app.use((_req, res, next) => {
+      res.on("finish", () => {
+        if (res.statusCode >= 400) {
+          metrics.recordHttpError(res.statusCode);
+        }
+      });
+      next();
+    });
+
     // Bind authenticated context to AsyncLocalStorage for audit identity capture.
     // Must be AFTER auth middleware (which sets req.auth) and BEFORE endpoint
     const oauthEnabled = this.state.config.oauth?.enabled ?? false;

@@ -253,6 +253,18 @@ export class DbMcpServer {
     logger.info(`Registered adapter: ${adapter.name} (${adapterId})`, {
       module: "SERVER",
     });
+
+    // Pre-register all enabled tools and resources for metrics (Datadog monotonic_diff)
+    const enabledToolNames = toolDefs
+      .filter((t) => isToolEnabled(t, this.toolFilter))
+      .map((t) => t.name);
+    metrics.preRegisterTools(enabledToolNames);
+
+    const resourceDefs = adapter.getResourceDefinitions?.() ?? [];
+    const resourceUris = resourceDefs.map(
+      (r: { uri: string }) => r.uri,
+    );
+    metrics.preRegisterResources(resourceUris);
   }
 
   /**

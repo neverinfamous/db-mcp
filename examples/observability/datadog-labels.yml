@@ -1,0 +1,38 @@
+# Datadog OpenMetrics Autodiscovery Labels for db-mcp
+#
+# Add these labels to your db-mcp Docker Compose service definition
+# to enable automatic Datadog metric collection.
+#
+# Prerequisites:
+#   - Datadog Agent container running in the same Docker network
+#   - db-mcp started with --metrics-export prometheus
+#
+# Datadog automatically translates Prometheus _total suffixes:
+#   db_mcp_tool_calls_total → db_mcp.db_mcp_tool_calls.count
+
+services:
+  db-mcp:
+    image: neverinfamous/db-mcp:latest
+    command: >
+      --transport http --port 3100
+      --metrics-export prometheus
+      --audit-log /data/audit.db
+      --audit-reads
+    labels:
+      com.datadoghq.ad.check_names: '["openmetrics"]'
+      com.datadoghq.ad.init_configs: '[{}]'
+      com.datadoghq.ad.instances: |-
+        [{
+          "openmetrics_endpoint": "http://%%host%%:3100/metrics",
+          "namespace": "db_mcp",
+          "metrics": ["db_mcp*", "gen_ai*", "nodejs*"],
+          "send_monotonic_counter": true,
+          "timeout": 10,
+          "min_collection_interval": 15,
+          "tags": ["service:db_mcp", "env:development"]
+        }]
+      com.datadoghq.ad.logs: |-
+        [{
+          "source": "db_mcp",
+          "service": "db_mcp"
+        }]

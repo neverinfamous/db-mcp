@@ -14,6 +14,7 @@ import type {
 } from "../../types/index.js";
 import { DbMcpError, ErrorCategory } from "../../utils/errors/index.js";
 import { quoteIdentifier } from "../../utils/index.js";
+import { metrics } from "../../observability/metrics.js";
 
 export interface QueryExecutor {
   executeReadQuery(sql: string, params?: unknown[]): Promise<QueryResult>;
@@ -48,11 +49,17 @@ export class SchemaManager {
    */
   private getCached(key: string): unknown {
     const entry = this.metadataCache.get(key);
-    if (!entry) return undefined;
-    if (Date.now() - entry.timestamp > this.cacheTtlMs) {
-      this.metadataCache.delete(key);
+    if (!entry) {
+      metrics.recordCacheMiss();
       return undefined;
     }
+    if (Date.now() - entry.timestamp > this.cacheTtlMs) {
+      this.metadataCache.delete(key);
+      metrics.recordCacheEviction();
+      metrics.setCacheItems(this.metadataCache.size);
+      return undefined;
+    }
+    metrics.recordCacheHit();
     return entry.data;
   }
 
@@ -61,13 +68,21 @@ export class SchemaManager {
    */
   private setCache(key: string, data: unknown): void {
     this.metadataCache.set(key, { data, timestamp: Date.now() });
+    metrics.setCacheItems(this.metadataCache.size);
   }
 
   /**
    * Clear all cached metadata (useful after DDL operations)
    */
   clearCache(): void {
+    const evicted = this.metadataCache.size;
     this.metadataCache.clear();
+    if (evicted > 0) {
+      for (let i = 0; i < evicted; i++) {
+        metrics.recordCacheEviction();
+      }
+      metrics.setCacheItems(0);
+    }
   }
 
   /**
