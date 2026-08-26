@@ -1,8 +1,7 @@
 import { ZodError } from "zod";
 import { loadEnvConfig } from "../env.js";
 import { loadConfigFile } from "../config-loader.js";
-import { McpServerConfigSchema } from "../schema.js";
-import { DEFAULT_CONFIG } from "../../server/mcp-server.js";
+import { resolveServerConfig } from "./start.js";
 import type { McpServerConfig, DatabaseConfig } from "../../types/index.js";
 import { ExitCode } from "../constants.js";
 import { checkDatabaseAccessibility } from "../../utils/index.js";
@@ -50,39 +49,13 @@ export async function analyzeSetup(
     hasErrors = true;
     exitCode = Math.max(exitCode, ExitCode.VALIDATION);
   }
-
-  const envConfig = envConfigResolver();
   
-  const mergedOauth = (fileConfig.oauth || envConfig.oauth) ? {
-    ...(fileConfig.oauth ?? {}),
-    ...(envConfig.oauth ?? {})
-  } : undefined;
+  const envConfig = envConfigResolver();
 
-  const mergedAuditBackup = (fileConfig.audit?.backup || envConfig.audit?.backup) ? {
-    ...(fileConfig.audit?.backup ?? {}),
-    ...(envConfig.audit?.backup ?? {})
-  } : undefined;
-
-  const mergedAudit = (fileConfig.audit || envConfig.audit) ? {
-    ...(fileConfig.audit ?? {}),
-    ...(envConfig.audit ?? {}),
-    ...(mergedAuditBackup ? { backup: mergedAuditBackup } : {})
-  } : undefined;
-
-  const merged = {
-    ...DEFAULT_CONFIG,
-    ...fileConfig,
-    ...envConfig,
-    ...(mergedOauth ? { oauth: mergedOauth } : {}),
-    ...(mergedAudit ? { audit: mergedAudit } : {}),
-    databases: [
-      ...(fileConfig.databases ?? []),
-      ...(envConfig.databases ?? []),
-    ],
-  };
-
+  let parsedConfig: McpServerConfig | undefined;
+  
   try {
-    McpServerConfigSchema.parse(merged);
+    parsedConfig = resolveServerConfig({}, fileConfig, envConfig);
   } catch (error) {
     hasErrors = true;
     exitCode = Math.max(exitCode, ExitCode.VALIDATION);
@@ -92,22 +65,26 @@ export async function analyzeSetup(
         const errMsg = `${path ? `'${path}': ` : ""}${issue.message}`;
         report.errors.push(`schema: ${errMsg}`);
       });
+    } else {
+      report.errors.push(`config: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
 
-  const databases: DatabaseConfig[] = merged.databases ?? [];
-  if (databases.length === 0) {
-    hasErrors = true;
-    exitCode = Math.max(exitCode, ExitCode.VALIDATION);
-    report.errors.push("No databases configured.");
-  } else {
-    const accessibilityErrors = await dbAccessibilityChecker(databases);
-    if (accessibilityErrors.length > 0) {
-      exitCode = Math.max(exitCode, ExitCode.NOT_FOUND);
-      for (const errMsg of accessibilityErrors) {
-        report.errors.push(`database: ${errMsg}`);
-      }
+  if (parsedConfig) {
+    const databases: DatabaseConfig[] = parsedConfig.databases ?? [];
+    if (databases.length === 0) {
       hasErrors = true;
+      exitCode = Math.max(exitCode, ExitCode.VALIDATION);
+      report.errors.push("No databases configured.");
+    } else {
+      const accessibilityErrors = await dbAccessibilityChecker(databases);
+      if (accessibilityErrors.length > 0) {
+        exitCode = Math.max(exitCode, ExitCode.NOT_FOUND);
+        for (const errMsg of accessibilityErrors) {
+          report.errors.push(`database: ${errMsg}`);
+        }
+        hasErrors = true;
+      }
     }
   }
 
