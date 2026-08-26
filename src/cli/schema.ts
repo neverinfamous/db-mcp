@@ -52,3 +52,9 @@ export const McpServerConfigSchema = z.object({
   metricsExport: z.literal("prometheus").optional(),
   allowedIoRoots: z.array(z.string()).optional(),
 });
+
+export type DatabaseConfigType = z.infer<typeof DatabaseConfigSchema>;
+export type OAuthConfigType = z.infer<typeof OAuthConfigSchema>;
+export type BackupConfigType = z.infer<typeof BackupConfigSchema>;
+export type AuditConfigType = z.infer<typeof AuditConfigSchema>;
+export type McpServerConfigType = z.infer<typeof McpServerConfigSchema>;

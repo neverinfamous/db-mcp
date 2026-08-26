@@ -12,8 +12,8 @@ import {
 import type { AuditConfig } from "../../audit/types.js";
 
 export const StartOptionsSchema = z.object({
-  transport: z.string().optional(),
-  port: z.string().optional(),
+  transport: z.enum(["stdio", "http", "sse"]).optional(),
+  port: z.coerce.number().int().positive().max(65535).optional(),
   serverHost: z.string().optional(),
   stateless: z.boolean().optional(),
   enableHsts: z.boolean().optional(),
@@ -22,7 +22,7 @@ export const StartOptionsSchema = z.object({
   oauthIssuer: z.string().optional(),
   oauthAudience: z.string().optional(),
   oauthJwksUri: z.string().optional(),
-  oauthClockTolerance: z.string().optional(),
+  oauthClockTolerance: z.coerce.number().int().positive().optional(),
   auditLog: z.string().optional(),
   auditRedact: z.boolean().optional(),
   auditNoRedact: z.boolean().optional(),
@@ -32,7 +32,7 @@ export const StartOptionsSchema = z.object({
   config: z.string().optional(),
   serverName: z.string().optional(),
   serverVersion: z.string().optional(),
-  metricsExport: z.string().optional(),
+  metricsExport: z.literal("prometheus").optional(),
   toolFilter: z.string().optional(),
   allowedIoRoots: z.string().optional(),
   sqlite: z.array(z.string()).optional(),
@@ -42,6 +42,8 @@ export const StartOptionsSchema = z.object({
   encryptionKey: z.string().optional(),
   dryRun: z.boolean().optional(),
 });
+
+export type StartOptions = z.infer<typeof StartOptionsSchema>;
 
 export function resolveServerConfig(
   rawOptions: unknown,
@@ -77,9 +79,9 @@ export function resolveServerConfig(
   }
 
   if (options.transport !== undefined) {
-    config.transport = options.transport as "stdio" | "http" | "sse";
+    config.transport = options.transport;
   }
-  if (options.port !== undefined) config.port = parseInt(options.port, 10);
+  if (options.port !== undefined) config.port = options.port;
   if (options.serverHost !== undefined) config.host = options.serverHost;
   if (options.stateless === true) config.statelessHttp = true;
   if (options.enableHsts === true) config.enableHSTS = true;
@@ -93,7 +95,7 @@ export function resolveServerConfig(
     }
     if (options.oauthAudience !== undefined) config.oauth.audience = options.oauthAudience;
     if (options.oauthJwksUri !== undefined) config.oauth.jwksUri = options.oauthJwksUri;
-    if (options.oauthClockTolerance !== undefined) config.oauth.clockTolerance = parseInt(options.oauthClockTolerance, 10);
+    if (options.oauthClockTolerance !== undefined) config.oauth.clockTolerance = options.oauthClockTolerance;
   }
 
   if (options.serverName !== undefined) config.name = options.serverName;
