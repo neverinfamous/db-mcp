@@ -116,14 +116,17 @@ export function registerConfigCommand(program: Command): void {
         const parts = key.split(".");
         let current = configObj;
         for (let i = 0; i < parts.length - 1; i++) {
-          const part = parts[i] as string;
+          const part = parts[i];
+          if (part === undefined) continue;
           if (typeof current[part] !== "object" || current[part] === null) {
             current[part] = {};
           }
           current = current[part] as Record<string, unknown>;
         }
-        const lastPart = parts[parts.length - 1] as string;
-        current[lastPart] = parsedValue;
+        const lastPart = parts[parts.length - 1];
+        if (lastPart !== undefined) {
+          current[lastPart] = parsedValue;
+        }
 
         if (filepath) {
           await fs.writeFile(filepath, JSON.stringify(configObj, null, 2), "utf-8");
