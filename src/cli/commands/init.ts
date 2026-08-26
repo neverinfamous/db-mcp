@@ -32,7 +32,11 @@ export function registerInitCommand(program: Command): void {
         const { isQuiet, isInteractive, isNonInteractive } = envState;
 
         if (isNonInteractive && !options.yes && !isJson) {
-          throw new Error("Interactive prompts are unavailable in this environment. Please run with --yes to accept default configuration.");
+          handleCliError(
+            new Error("Interactive prompts are unavailable in this environment. Please run with --yes to accept default configuration."),
+            isJson,
+            ExitCode.VALIDATION
+          );
         }
 
         const state: InitWizardState = {};
@@ -180,7 +184,7 @@ export function registerInitCommand(program: Command): void {
         
         if (exists && !options.force) {
           if (isNonInteractive || isJson) {
-            throw new Error(`Configuration file ${filename} already exists. Use --force to overwrite.`);
+            handleCliError(new Error(`Configuration file ${filename} already exists. Use --force to overwrite.`), isJson, ExitCode.VALIDATION);
           } else {
             const shouldOverwrite = await p.confirm({
               message: `Configuration file ${filename} already exists. Overwrite?`,
