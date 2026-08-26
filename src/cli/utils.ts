@@ -48,7 +48,7 @@ export function outputJson(payload: unknown): void {
  * Handle unhandled errors in CLI commands, formatting appropriately
  * based on whether JSON mode is enabled.
  */
-export function handleCliError(err: unknown, isJson: boolean, exitCode: ExitCode = ExitCode.ERROR): void {
+export function handleCliError(err: unknown, isJson: boolean, exitCode: ExitCode = ExitCode.ERROR): never {
   let errors: string[];
 
   if (err instanceof ZodError) {

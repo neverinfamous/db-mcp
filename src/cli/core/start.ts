@@ -40,6 +40,7 @@ export const StartOptionsSchema = z.object({
   csv: z.boolean().optional(),
   spatialite: z.boolean().optional(),
   encryptionKey: z.string().optional(),
+  dryRun: z.boolean().optional(),
 });
 
 export function resolveServerConfig(

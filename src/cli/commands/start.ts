@@ -46,6 +46,7 @@ export function registerStartCommand(program: Command): void {
     .option("--version <version>", "Server version")
     .option("--metrics-export <type>", "Export metrics at HTTP /metrics")
     .option("--tool-filter <filter>", "Tool filter string")
+    .option("--dry-run", "Preview resolved configuration without starting")
     .action(async (rawOptions: unknown, command: Command) => {
       const { isJson } = getEnvironmentState(command);
       
@@ -54,7 +55,6 @@ export function registerStartCommand(program: Command): void {
         parsedOptions = StartOptionsSchema.parse(rawOptions);
       } catch (error) {
         handleCliError(error, isJson, ExitCode.VALIDATION);
-        return;
       }
       
       const fileConfig = loadConfigFile(parsedOptions.config) ?? {};
@@ -65,7 +65,19 @@ export function registerStartCommand(program: Command): void {
         parsedConfig = resolveServerConfig(rawOptions, fileConfig, envConfig);
       } catch (error) {
         handleCliError(error, isJson, ExitCode.VALIDATION);
-        return; // handleCliError calls process.exit, but TS doesn't strictly know if it throws
+      }
+
+      if (parsedOptions.dryRun) {
+        const safeConfig: McpServerConfig = structuredClone(parsedConfig);
+        if (typeof safeConfig.authToken === "string") safeConfig.authToken = "***REDACTED***";
+        if (safeConfig.oauth && typeof safeConfig.oauth.jwksUri === "string") safeConfig.oauth.jwksUri = "***REDACTED***";
+        
+        if (isJson) {
+          outputJson({ success: true, dryRun: true, config: safeConfig });
+        } else {
+          process.stdout.write(JSON.stringify(safeConfig, null, 2) + "\n");
+        }
+        process.exit(ExitCode.SUCCESS);
       }
 
       try {

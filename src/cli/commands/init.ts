@@ -28,7 +28,6 @@ export function registerInitCommand(program: Command): void {
       } catch (error) {
         const { isJson } = getEnvironmentState(command);
         handleCliError(error, isJson, ExitCode.VALIDATION);
-        return;
       }
       const envState = getEnvironmentState(command, { yes: options.yes });
       const { isJson, isQuiet, isInteractive, isNonInteractive } = envState;
@@ -39,7 +38,6 @@ export function registerInitCommand(program: Command): void {
           isJson,
           ExitCode.VALIDATION
         );
-        return;
       }
 
       const state: InitWizardState = {};
@@ -177,7 +175,6 @@ export function registerInitCommand(program: Command): void {
       if (exists && !options.force) {
         if (isNonInteractive || isJson) {
           handleCliError(new Error(`Configuration file ${filename} already exists. Use --force to overwrite.`), isJson, ExitCode.VALIDATION);
-          return;
         } else {
           const shouldOverwrite = await p.confirm({
             message: `Configuration file ${filename} already exists. Overwrite?`,

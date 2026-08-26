@@ -20,7 +20,6 @@ export function registerDoctorCommand(program: Command): void {
       } catch (error) {
         const { isJson } = getEnvironmentState(command);
         handleCliError(error, isJson, ExitCode.VALIDATION);
-        return;
       }
       
       const { isJson, isQuiet, isInteractive } = getEnvironmentState(command);
@@ -39,7 +38,6 @@ export function registerDoctorCommand(program: Command): void {
       } catch (error) {
         if (s) s.stop(pc.red("Doctor check failed unexpectedly"));
         handleCliError(error, isJson, ExitCode.ERROR);
-        return;
       }
 
       if (s) {
