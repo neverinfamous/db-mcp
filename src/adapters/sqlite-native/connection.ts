@@ -55,13 +55,11 @@ export async function connectNativeDb(
       });
 
       // Apply the encryption key immediately
-      const keyStr = sqliteConfig.options.encryptionKey;
-      if (keyStr.toLowerCase().startsWith("x'") && keyStr.endsWith("'")) {
-        db.pragma(`key = ${keyStr}`);
-      } else {
-        const escapedKey = keyStr.replace(/"/g, '""');
-        db.pragma(`key = "${escapedKey}"`);
-      }
+      const escapedKey = sqliteConfig.options.encryptionKey.replace(
+        /"/g,
+        '""',
+      );
+      db.pragma(`key = "${escapedKey}"`);
 
       log.info(`Connected to SQLite database (native encrypted): ${filePath}`, {
         code: "SQLITE_CONNECT_ENCRYPTED",
