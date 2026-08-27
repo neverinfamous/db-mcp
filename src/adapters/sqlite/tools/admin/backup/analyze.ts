@@ -4,7 +4,7 @@ import type {
   RequestContext,
 } from "../../../../../types/index.js";
 import { admin } from "../../../../../utils/annotations.js";
-import { formatHandlerError } from "../../../../../utils/errors/index.js";
+import { formatHandlerError, ValidationError } from "../../../../../utils/errors/index.js";
 import { sanitizeIdentifier } from "../../../../../utils/index.js";
 import { AnalyzeOutputSchema } from "../../../schemas/admin.js";
 import { AnalyzeSchema } from "../../../schemas/admin.js";
@@ -27,8 +27,12 @@ export function createAnalyzeTool(adapter: SqliteAdapter): ToolDefinition {
 
         let sql: string;
         if (input.table) {
-          const table = sanitizeIdentifier(input.table);
-          sql = `ANALYZE ${table}`;
+          const parts = input.table.split(".");
+          if (parts.length > 2) {
+            throw new ValidationError("Invalid table identifier. Use 'table' or 'schema.table'");
+          }
+          const sanitized = parts.map((p) => sanitizeIdentifier(p)).join(".");
+          sql = `ANALYZE ${sanitized}`;
         } else {
           sql = "ANALYZE";
         }

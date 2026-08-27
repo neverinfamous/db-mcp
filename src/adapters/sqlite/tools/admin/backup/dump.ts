@@ -88,12 +88,10 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
         );
 
         // Hard reject any path traversal attempts (F04 defense in depth)
-        if (input.outputPath.includes("..") || !pathCheck.valid) {
+        if (!pathCheck.valid) {
           return {
             success: false,
-            error: !pathCheck.valid
-              ? pathCheck.error
-              : "Invalid path: must not contain '..'",
+            error: pathCheck.error,
             code: "SECURITY_ERROR",
             path: input.outputPath,
           };
