@@ -159,7 +159,7 @@ test.describe("Audit Log", () => {
       expect(resource.contents.length).toBeGreaterThan(0);
 
       const text = (resource.contents[0] as any).text!;
-      const body = JSON.parse(text.replace(/[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/, '$1')) as {
+      const body = yaml.parse(text) as {
         entries: Array<Record<string, unknown>>;
         stats: { totalEntries: number };
       };

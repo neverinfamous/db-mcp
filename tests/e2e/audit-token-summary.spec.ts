@@ -83,7 +83,7 @@ test.describe("Audit Token Summary Accuracy", () => {
       const resource = await client.readResource({ uri: "sqlite://audit" });
       expect(resource.contents).toBeDefined();
 
-      const body = JSON.parse((resource.contents[0] as any).text!) as {
+      const body = yaml.parse((resource.contents[0] as any).text!) as {
         entries: Array<{
           tool: string;
           tokenEstimate?: number;
@@ -151,7 +151,7 @@ test.describe("Audit Token Summary Accuracy", () => {
       await new Promise((r) => setTimeout(r, 600));
 
       const resource = await client.readResource({ uri: "sqlite://audit" });
-      const body = JSON.parse((resource.contents[0] as any).text!) as any;
+      const body = yaml.parse((resource.contents[0] as any).text!) as any;
 
       // Compute topTools distribution locally
       const aggregatedTokens: Record<string, number> = {};

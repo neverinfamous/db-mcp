@@ -5,6 +5,7 @@
  * via Legacy SSE transport and read resources end-to-end.
  */
 
+import yaml from "yaml";
 import { test, expect } from "@playwright/test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -51,9 +52,7 @@ test.describe("E2E Resource Reads (via MCP SDK Client)", () => {
     expect(response.contents.length).toBeGreaterThan(0);
 
     const text = (response.contents[0] as { text: string }).text;
-    const wrapper = JSON.parse(text);
-    // Handler returns {contents: [{text: JSON.stringify(schema)}]}
-    const schema = JSON.parse(wrapper.contents[0].text);
+    const schema = yaml.parse(text);
     expect(schema).toHaveProperty("tables");
     expect(Array.isArray(schema.tables)).toBe(true);
   });
@@ -65,8 +64,7 @@ test.describe("E2E Resource Reads (via MCP SDK Client)", () => {
     expect(response.contents.length).toBeGreaterThan(0);
 
     const text = (response.contents[0] as { text: string }).text;
-    const wrapper = JSON.parse(text);
-    const tables = JSON.parse(wrapper.contents[0].text);
+    const tables = yaml.parse(text);
     // Tables response is an array of TableInfo objects
     expect(Array.isArray(tables)).toBe(true);
   });
@@ -78,8 +76,7 @@ test.describe("E2E Resource Reads (via MCP SDK Client)", () => {
     expect(response.contents.length).toBeGreaterThan(0);
 
     const text = (response.contents[0] as { text: string }).text;
-    const wrapper = JSON.parse(text);
-    const health = JSON.parse(wrapper.contents[0].text);
+    const health = yaml.parse(text);
     expect(health).toHaveProperty("connected");
     expect(health.connected).toBe(true);
   });
@@ -91,8 +88,7 @@ test.describe("E2E Resource Reads (via MCP SDK Client)", () => {
     expect(response.contents.length).toBeGreaterThan(0);
 
     const text = (response.contents[0] as { text: string }).text;
-    const wrapper = JSON.parse(text);
-    const indexes = JSON.parse(wrapper.contents[0].text);
+    const indexes = yaml.parse(text);
     // Indexes response should be valid JSON (may be empty object if no user indexes)
     expect(indexes).toBeDefined();
   });
@@ -104,8 +100,7 @@ test.describe("E2E Resource Reads (via MCP SDK Client)", () => {
     expect(response.contents.length).toBeGreaterThan(0);
 
     const text = (response.contents[0] as { text: string }).text;
-    const wrapper = JSON.parse(text);
-    const views = JSON.parse(wrapper.contents[0].text);
+    const views = yaml.parse(text);
     expect(views).toBeDefined();
   });
 
@@ -116,8 +111,7 @@ test.describe("E2E Resource Reads (via MCP SDK Client)", () => {
     expect(response.contents.length).toBeGreaterThan(0);
 
     const text = (response.contents[0] as { text: string }).text;
-    const wrapper = JSON.parse(text);
-    const meta = JSON.parse(wrapper.contents[0].text);
+    const meta = yaml.parse(text);
     expect(meta).toHaveProperty("adapter");
   });
 
@@ -130,8 +124,7 @@ test.describe("E2E Resource Reads (via MCP SDK Client)", () => {
     expect(response.contents.length).toBeGreaterThan(0);
 
     const text = (response.contents[0] as { text: string }).text;
-    const wrapper = JSON.parse(text);
-    const compileOptions = JSON.parse(wrapper.contents[0].text);
+    const compileOptions = yaml.parse(text);
     expect(compileOptions).toHaveProperty("options");
     expect(Array.isArray(compileOptions.options)).toBe(true);
     expect(compileOptions.options.length).toBeGreaterThan(0);
@@ -144,8 +137,7 @@ test.describe("E2E Resource Reads (via MCP SDK Client)", () => {
     expect(response.contents.length).toBeGreaterThan(0);
 
     const text = (response.contents[0] as { text: string }).text;
-    const wrapper = JSON.parse(text);
-    const pragma = JSON.parse(wrapper.contents[0].text);
+    const pragma = yaml.parse(text);
     expect(pragma).toHaveProperty("settings");
     expect(pragma.settings).toHaveProperty("journal_mode");
   });
@@ -168,8 +160,7 @@ test.describe("E2E Resource Reads (via MCP SDK Client)", () => {
   test("sqlite://schema contains ≥11 tables with expected names", async () => {
     const response = await client.readResource({ uri: "sqlite://schema" });
     const text = (response.contents[0] as { text: string }).text;
-    const wrapper = JSON.parse(text);
-    const schema = JSON.parse(wrapper.contents[0].text);
+    const schema = yaml.parse(text);
     const tables = schema.tables as { name: string }[];
 
     expect(tables.length).toBeGreaterThanOrEqual(10);
@@ -201,8 +192,7 @@ test.describe("E2E Resource Reads (via MCP SDK Client)", () => {
     expect(response.contents.length).toBeGreaterThan(0);
 
     const text = (response.contents[0] as { text: string }).text;
-    const wrapper = JSON.parse(text);
-    const tableSchema = JSON.parse(wrapper.contents[0].text);
+    const tableSchema = yaml.parse(text);
 
     expect(tableSchema).toHaveProperty("columns");
     const columns = tableSchema.columns as { name: string }[];
@@ -221,8 +211,7 @@ test.describe("E2E Resource Reads (via MCP SDK Client)", () => {
     expect(response.contents).toBeDefined();
 
     const text = (response.contents[0] as { text: string }).text;
-    const wrapper = JSON.parse(text);
-    const tableSchema = JSON.parse(wrapper.contents[0].text);
+    const tableSchema = yaml.parse(text);
 
     expect(tableSchema).toHaveProperty("columns");
     const columns = tableSchema.columns as { name: string }[];
@@ -261,8 +250,7 @@ test.describe("E2E Resource Reads (via MCP SDK Client)", () => {
   test("sqlite://indexes contains known test indexes", async () => {
     const response = await client.readResource({ uri: "sqlite://indexes" });
     const text = (response.contents[0] as { text: string }).text;
-    const wrapper = JSON.parse(text);
-    const indexes = JSON.parse(wrapper.contents[0].text);
+    const indexes = yaml.parse(text);
     const serialized = JSON.stringify(indexes);
 
     // Verify known indexes exist somewhere in the response
@@ -277,8 +265,7 @@ test.describe("E2E Resource Reads (via MCP SDK Client)", () => {
   test("sqlite://health includes backend info", async () => {
     const response = await client.readResource({ uri: "sqlite://health" });
     const text = (response.contents[0] as { text: string }).text;
-    const wrapper = JSON.parse(text);
-    const health = JSON.parse(wrapper.contents[0].text);
+    const health = yaml.parse(text);
 
     expect(health.connected).toBe(true);
     // Health should contain more than just {connected} — e.g. version, path, etc.
@@ -292,8 +279,7 @@ test.describe("E2E Resource Reads (via MCP SDK Client)", () => {
   test("sqlite://meta contains PRAGMA values", async () => {
     const response = await client.readResource({ uri: "sqlite://meta" });
     const text = (response.contents[0] as { text: string }).text;
-    const wrapper = JSON.parse(text);
-    const meta = JSON.parse(wrapper.contents[0].text);
+    const meta = yaml.parse(text);
 
     expect(meta).toHaveProperty("adapter");
     // PRAGMA values should be present — the exact shape varies by handler
@@ -308,8 +294,7 @@ test.describe("E2E Resource Reads (via MCP SDK Client)", () => {
   test("sqlite://views returns valid array", async () => {
     const response = await client.readResource({ uri: "sqlite://views" });
     const text = (response.contents[0] as { text: string }).text;
-    const wrapper = JSON.parse(text);
-    const views = JSON.parse(wrapper.contents[0].text);
+    const views = yaml.parse(text);
 
     expect(Array.isArray(views)).toBe(true);
   });
