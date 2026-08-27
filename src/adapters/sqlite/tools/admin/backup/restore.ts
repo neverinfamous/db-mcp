@@ -9,6 +9,7 @@ import type {
 import {
   formatHandlerError,
   ValidationError,
+  PermissionError,
 } from "../../../../../utils/errors/index.js";
 import {
   validateSameDirPath,
@@ -127,6 +128,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
               ...formatHandlerError(
                 new ValidationError(
                   `Source file not found: ${input.sourcePath}`,
+                  "FILE_NOT_FOUND"
                 ),
               ),
               sourcePath: input.sourcePath,
@@ -135,9 +137,12 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
           escapedPath = resolvedPath.replace(/'/g, "''");
         } catch (error: unknown) {
           return {
-            success: false,
-            error: error instanceof Error ? error.message : "Security error",
-            code: "SECURITY_ERROR",
+            ...formatHandlerError(
+              new PermissionError(
+                error instanceof Error ? error.message : "Security error",
+                "SECURITY_ERROR"
+              )
+            ),
             sourcePath: input.sourcePath,
           };
         }
@@ -182,7 +187,15 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
           undefined,
         );
       } catch (error: unknown) {
-        return { ...formatHandlerError(error), sourcePath: input.sourcePath };
+        return {
+          ...formatHandlerError(
+            new ValidationError(
+              error instanceof Error ? error.message : String(error),
+              "ATTACH_FAILED",
+            ),
+          ),
+          sourcePath: input.sourcePath,
+        };
       }
 
       try {

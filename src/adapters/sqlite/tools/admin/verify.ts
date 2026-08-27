@@ -21,6 +21,7 @@ import {
 import {
   formatHandlerError,
   ValidationError,
+  PermissionError,
 } from "../../../../utils/errors/index.js";
 import { isSpatialiteSystemIndex } from "../core/index.js";
 import {
@@ -86,9 +87,12 @@ export function createVerifyBackupTool(adapter: SqliteAdapter): ToolDefinition {
             escapedPath = resolvedPath.replace(/'/g, "''");
           } catch (error: unknown) {
             return {
-              success: false,
-              error: error instanceof Error ? error.message : "Security error",
-              code: "SECURITY_ERROR",
+              ...formatHandlerError(
+                new PermissionError(
+                  error instanceof Error ? error.message : "Security error",
+                  "SECURITY_ERROR"
+                )
+              ),
               backupPath: input.backupPath,
             };
           }
