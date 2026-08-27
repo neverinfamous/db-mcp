@@ -13,12 +13,12 @@ import { startServer, stopServer, createClient } from "./helpers.js";
 // Force sequential execution to prevent parallel workers from colliding on manual ports/files
 test.describe.configure({ mode: "serial" });
 
-let FILTER_PORT_BASE = 3110;
+let FILTER_PORT_BASE = 3310;
 
 test.describe("Tool Filter Runtime Behavior", () => {
   test.beforeAll(({}, testInfo) => {
     const isNative = testInfo.project.name === "native";
-    FILTER_PORT_BASE = isNative ? 3210 : 3110;
+    FILTER_PORT_BASE = isNative ? 3410 : 3310;
   });
 
   test("--tool-filter core exposes only core + codemode tools", async () => {
