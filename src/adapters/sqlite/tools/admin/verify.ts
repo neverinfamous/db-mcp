@@ -24,6 +24,7 @@ import {
   PermissionError,
 } from "../../../../utils/errors/index.js";
 import { isSpatialiteSystemIndex } from "../core/index.js";
+import { validateTableExists } from "../column-validation.js";
 import {
   VerifyBackupOutputSchema,
   IndexStatsOutputSchema,
@@ -206,6 +207,10 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         const queryParams: unknown[] = [];
         const input = IndexStatsSchema.parse(params);
+
+        if (input.table) {
+          await validateTableExists(adapter, input.table);
+        }
 
         // Query for indexes
         let sql = `
