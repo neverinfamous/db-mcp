@@ -119,9 +119,6 @@ export function resolveServerConfig(
       ...(options.auditLog !== undefined ? {
         enabled: true,
         logPath: options.auditLog,
-        redact: true,
-        auditReads: false,
-        maxSizeBytes: DEFAULT_AUDIT_LOG_MAX_SIZE_BYTES,
       } : {}),
       ...(options.auditNoRedact !== undefined ? { redact: !options.auditNoRedact } : {}),
       ...(options.auditRedact !== undefined ? { redact: options.auditRedact } : {}),
@@ -151,6 +148,9 @@ export function resolveServerConfig(
   } : undefined;
 
   const mergedAudit = (fileConfig.audit || envConfig.audit || auditConfig) ? {
+    redact: true,
+    auditReads: false,
+    maxSizeBytes: DEFAULT_AUDIT_LOG_MAX_SIZE_BYTES,
     ...(fileConfig.audit ?? {}),
     ...(envConfig.audit ?? {}),
     ...(auditConfig ?? {}),

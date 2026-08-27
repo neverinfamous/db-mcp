@@ -24,11 +24,15 @@ services:
     restart: unless-stopped
     environment:
       - NODE_ENV=development
+      - ALLOWED_HOSTS=db-mcp,localhost,127.0.0.1
     command: >
       --transport http --port 3100
       --metrics-export prometheus
       --no-auth-enforcement
-      --allowed-io-roots /data
+      --allowed-io-roots /tmp
+      --sqlite /tmp/test.db
+      --audit-log /tmp/audit.db
+      --audit-reads
     ports:
       - "3110:3100"
     networks:
@@ -77,6 +81,19 @@ services:
     restart: unless-stopped
     depends_on:
       - prometheus
+    networks:
+      - db-mcp-net
+
+  traffic-generator:
+    image: node:20-alpine
+    container_name: db-mcp-traffic-gen
+    restart: unless-stopped
+    volumes:
+      - ./traffic-gen.js:/app/traffic-gen.js:ro
+    command: node /app/traffic-gen.js
+    depends_on:
+      db-mcp:
+        condition: service_healthy
     networks:
       - db-mcp-net
 

@@ -73,61 +73,72 @@ function collectProcessMetrics(): {
 export function formatPrometheus(registry: MetricsRegistry): string {
   const lines: string[] = [];
 
-  // ── Project-specific tool metrics ──
-  lines.push("# HELP db_mcp_tool_calls_total Total tool calls");
-  lines.push("# TYPE db_mcp_tool_calls_total counter");
-  lines.push("# HELP db_mcp_tool_errors_total Total tool errors");
-  lines.push("# TYPE db_mcp_tool_errors_total counter");
-  lines.push(
-    "# HELP db_mcp_tool_tokens_total Total tokens estimated (input + output combined)",
-  );
-  lines.push("# TYPE db_mcp_tool_tokens_total counter");
-  lines.push("# HELP db_mcp_tool_latency_ms_p50 P50 Latency (ms)");
-  lines.push("# TYPE db_mcp_tool_latency_ms_p50 gauge");
-  lines.push("# HELP db_mcp_tool_latency_ms_p95 P95 Latency (ms)");
-  lines.push("# TYPE db_mcp_tool_latency_ms_p95 gauge");
-  lines.push("# HELP db_mcp_tool_latency_ms_p99 P99 Latency (ms)");
-  lines.push("# TYPE db_mcp_tool_latency_ms_p99 gauge");
-
-  // ── OTel gen_ai.* semantic conventions ──
-  lines.push(
-    "# HELP gen_ai_usage_prompt_tokens_total Approximate input token count (gen_ai semantic convention)",
-  );
-  lines.push("# TYPE gen_ai_usage_prompt_tokens_total counter");
-  lines.push(
-    "# HELP gen_ai_usage_completion_tokens_total Approximate output token count (gen_ai semantic convention)",
-  );
-  lines.push("# TYPE gen_ai_usage_completion_tokens_total counter");
-  lines.push(
-    "# HELP gen_ai_usage_completion_tokens_per_call Average output tokens per call (derived gauge)",
-  );
-  lines.push("# TYPE gen_ai_usage_completion_tokens_per_call gauge");
-
   const toolSnapshot = registry.getToolSnapshot();
+  const metricFamilies = {
+    calls: [] as string[],
+    errors: [] as string[],
+    tokens: [] as string[],
+    p50: [] as string[],
+    p95: [] as string[],
+    p99: [] as string[],
+    inputTokens: [] as string[],
+    outputTokens: [] as string[],
+    tokensPerCall: [] as string[]
+  };
+
   for (const [name, summary] of toolSnapshot) {
     const labels = `{tool="${name}"}`;
-    lines.push(`db_mcp_tool_calls_total${labels} ${summary.calls}`);
-    lines.push(`db_mcp_tool_errors_total${labels} ${summary.errors}`);
-    lines.push(`db_mcp_tool_tokens_total${labels} ${summary.tokens}`);
-    lines.push(`db_mcp_tool_latency_ms_p50${labels} ${summary.p50}`);
-    lines.push(`db_mcp_tool_latency_ms_p95${labels} ${summary.p95}`);
-    lines.push(`db_mcp_tool_latency_ms_p99${labels} ${summary.p99}`);
-
-    // gen_ai.* conventions
-    lines.push(
-      `gen_ai_usage_prompt_tokens_total${labels} ${summary.inputTokens}`,
-    );
-    lines.push(
-      `gen_ai_usage_completion_tokens_total${labels} ${summary.outputTokens}`,
-    );
     const tokensPerCall =
       summary.calls > 0
         ? Math.round(summary.outputTokens / summary.calls)
         : 0;
-    lines.push(
-      `gen_ai_usage_completion_tokens_per_call${labels} ${tokensPerCall}`,
-    );
+
+    metricFamilies.calls.push(`db_mcp_tool_calls_total${labels} ${summary.calls}`);
+    metricFamilies.errors.push(`db_mcp_tool_errors_total${labels} ${summary.errors}`);
+    metricFamilies.tokens.push(`db_mcp_tool_tokens_total${labels} ${summary.tokens}`);
+    metricFamilies.p50.push(`db_mcp_tool_latency_ms_p50${labels} ${summary.p50}`);
+    metricFamilies.p95.push(`db_mcp_tool_latency_ms_p95${labels} ${summary.p95}`);
+    metricFamilies.p99.push(`db_mcp_tool_latency_ms_p99${labels} ${summary.p99}`);
+    metricFamilies.inputTokens.push(`gen_ai_usage_prompt_tokens_total${labels} ${summary.inputTokens}`);
+    metricFamilies.outputTokens.push(`gen_ai_usage_completion_tokens_total${labels} ${summary.outputTokens}`);
+    metricFamilies.tokensPerCall.push(`gen_ai_usage_completion_tokens_per_call${labels} ${tokensPerCall}`);
   }
+
+  lines.push("# HELP db_mcp_tool_calls_total Total tool calls");
+  lines.push("# TYPE db_mcp_tool_calls_total counter");
+  lines.push(...metricFamilies.calls);
+
+  lines.push("# HELP db_mcp_tool_errors_total Total tool errors");
+  lines.push("# TYPE db_mcp_tool_errors_total counter");
+  lines.push(...metricFamilies.errors);
+
+  lines.push("# HELP db_mcp_tool_tokens_total Total tokens estimated (input + output combined)");
+  lines.push("# TYPE db_mcp_tool_tokens_total counter");
+  lines.push(...metricFamilies.tokens);
+
+  lines.push("# HELP db_mcp_tool_latency_ms_p50 P50 Latency (ms)");
+  lines.push("# TYPE db_mcp_tool_latency_ms_p50 gauge");
+  lines.push(...metricFamilies.p50);
+
+  lines.push("# HELP db_mcp_tool_latency_ms_p95 P95 Latency (ms)");
+  lines.push("# TYPE db_mcp_tool_latency_ms_p95 gauge");
+  lines.push(...metricFamilies.p95);
+
+  lines.push("# HELP db_mcp_tool_latency_ms_p99 P99 Latency (ms)");
+  lines.push("# TYPE db_mcp_tool_latency_ms_p99 gauge");
+  lines.push(...metricFamilies.p99);
+
+  lines.push("# HELP gen_ai_usage_prompt_tokens_total Approximate input token count (gen_ai semantic convention)");
+  lines.push("# TYPE gen_ai_usage_prompt_tokens_total counter");
+  lines.push(...metricFamilies.inputTokens);
+
+  lines.push("# HELP gen_ai_usage_completion_tokens_total Approximate output token count (gen_ai semantic convention)");
+  lines.push("# TYPE gen_ai_usage_completion_tokens_total counter");
+  lines.push(...metricFamilies.outputTokens);
+
+  lines.push("# HELP gen_ai_usage_completion_tokens_per_call Average output tokens per call (derived gauge)");
+  lines.push("# TYPE gen_ai_usage_completion_tokens_per_call gauge");
+  lines.push(...metricFamilies.tokensPerCall);
 
   // ── Resource metrics ──
   lines.push("# HELP db_mcp_resource_reads_total Total resource reads");

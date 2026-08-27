@@ -222,6 +222,17 @@ export function createAuditInterceptor(
       try {
         const result = await fn();
 
+        // If the tool handler gracefully caught an error and returned a payload with success=false, 
+        // we must bubble that up to the metrics/audit layer.
+        if (typeof result === "object" && result !== null && "success" in result && result.success === false) {
+          success = false;
+          if ("error" in result && typeof result.error === "string") {
+            error = sanitizeErrorMessage(result.error);
+          } else {
+            error = "Tool execution failed";
+          }
+        }
+
         // Compute token estimate from result (~4 bytes per token)
         if (typeof result === "object" && result !== null) {
           try {

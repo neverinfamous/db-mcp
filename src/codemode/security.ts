@@ -40,7 +40,8 @@ export class CodeModeSecurityManager {
       });
     } else if (
       process.env["NODE_ENV"] !== "development" &&
-      process.env["NODE_ENV"] !== "test"
+      process.env["NODE_ENV"] !== "test" &&
+      process.env["FORCE_IN_MEMORY_RATE_LIMIT"] !== "true"
     ) {
       throw new Error(
         "CRITICAL: REDIS_URL is required for Code Mode rate limiting in production to prevent amplification attacks."

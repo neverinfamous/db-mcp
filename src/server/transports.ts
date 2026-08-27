@@ -15,7 +15,7 @@ export async function startServerTransport(
 ): Promise<void> {
   switch (config.transport) {
     case "stdio":
-      await startStdio(server);
+      await startStdio(config, server);
       break;
     case "http":
       await startHttp(config, server);
@@ -30,6 +30,7 @@ export async function startServerTransport(
 }
 
 async function startStdio(
+  config: McpServerConfig,
   server: McpServer,
 ): Promise<void> {
   const transport = new StdioServerTransport();
@@ -37,6 +38,25 @@ async function startStdio(
   logger.info(`db-mcp server started (stdio transport)`, {
     module: "SERVER",
   });
+
+  if (config.metricsExport === "prometheus") {
+    const express = await import("express");
+    const { metrics } = await import("../observability/metrics.js");
+    const app = express.default();
+    const port = config.port ?? 3105;
+    const host = config.host ?? "0.0.0.0";
+    
+    app.get("/metrics", (_req, res) => {
+      res.set("Content-Type", "text/plain");
+      res.send(metrics.toPrometheus());
+    });
+    
+    app.listen(port, host, () => {
+      logger.info(`Prometheus metrics exported on http://${host}:${port}/metrics`, {
+        module: "SERVER"
+      });
+    });
+  }
 
   logger.warning(
     "SECURITY WARNING: Running in STDIO mode grants blanket 'admin' access to all tools. " +
