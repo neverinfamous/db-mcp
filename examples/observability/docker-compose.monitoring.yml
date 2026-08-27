@@ -21,6 +21,7 @@ services:
       context: ../..
       dockerfile: Dockerfile
     container_name: db-mcp-monitoring
+    restart: unless-stopped
     environment:
       - NODE_ENV=development
     command: >
@@ -29,7 +30,7 @@ services:
       --no-auth-enforcement
       --allowed-io-roots /data
     ports:
-      - "127.0.0.1:3110:3100"
+      - "3110:3100"
     networks:
       - db-mcp-net
     healthcheck:
@@ -47,11 +48,13 @@ services:
 
   prometheus:
     image: prom/prometheus:latest
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus_data:/prometheus
     ports:
-      - "127.0.0.1:9099:9090"
+      - "9099:9090"
     restart: unless-stopped
     depends_on:
       db-mcp:
@@ -70,7 +73,7 @@ services:
       - ./provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
       - ./grafana-dashboard.json:/var/lib/grafana/dashboards/db-mcp.json:ro
     ports:
-      - "127.0.0.1:3011:3000"
+      - "3011:3000"
     restart: unless-stopped
     depends_on:
       - prometheus
