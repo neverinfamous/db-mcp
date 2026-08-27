@@ -1,9 +1,12 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpError, ErrorCode } from "@modelcontextprotocol/sdk/types.js";
 import type { BackupManager } from "../../../audit/backup-manager.js";
 import type { AuditLogger } from "../../../audit/logger.js";
 import { metrics } from "../../../observability/metrics.js";
 import { redactSqlLiterals } from "./helpers.js";
 import { sanitizePromptInjection } from "../../../utils/index.js";
+import { ASSISTANT_FOCUSED } from "../../../utils/resource-annotations.js";
+import * as yaml from "yaml";
 
 /**
  * Register the sqlite://audit resource for agent access to audit log.
@@ -21,35 +24,48 @@ export function registerAuditResource(
     {
       description:
         "Recent audit log entries and backup statistics. Shows the last 50 tool invocations with timing, outcomes, and token estimates.",
-      mimeType: "application/json",
+      mimeType: "text/yaml",
+      annotations: ASSISTANT_FOCUSED,
     },
     async () => {
-      metrics.recordResourceRead("sqlite://audit");
-      const recent = await auditLogger.recent(50);
-      const backupStats = backupManager
-        ? await backupManager.getStats()
-        : undefined;
+      try {
+        metrics.recordResourceRead("sqlite://audit");
+        const recent = await auditLogger.recent(50);
+        const backupStats = backupManager
+          ? await backupManager.getStats()
+          : undefined;
 
-      const payload = {
-        entries: recent,
-        stats: {
-          totalEntries: recent.length,
-          ...(backupStats && { backups: backupStats }),
-        },
-      };
-
-      const sanitizedPayload = sanitizePromptInjection(payload);
-      const payloadStr = JSON.stringify(sanitizedPayload, null, 2);
-
-      return {
-        contents: [
-          {
-            uri: "sqlite://audit",
-            mimeType: "application/json",
-            text: redactSqlLiterals(payloadStr),
+        const payload: Record<string, unknown> = {
+          entries: recent,
+          stats: {
+            totalEntries: recent.length,
+            ...(backupStats && { backups: backupStats }),
           },
-        ],
-      };
+        };
+
+        const sanitizedPayload = sanitizePromptInjection(payload);
+        const yamlStr = yaml.stringify(sanitizedPayload);
+        const tokenEstimate = Math.ceil(yamlStr.length / 3);
+        (sanitizedPayload as Record<string, unknown>)["_meta"] = { tokenEstimate };
+        
+        const finalYamlStr = yaml.stringify(sanitizedPayload);
+
+        return {
+          contents: [
+            {
+              uri: "sqlite://audit",
+              mimeType: "text/yaml",
+              text: redactSqlLiterals(finalYamlStr),
+            },
+          ],
+        };
+      } catch (error) {
+        if (error instanceof McpError) throw error;
+        throw new McpError(
+          ErrorCode.InternalError,
+          `Failed to read audit resource: ${error instanceof Error ? error.message : String(error)}`
+        );
+      }
     },
   );
 }

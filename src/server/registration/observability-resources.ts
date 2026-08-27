@@ -5,7 +5,10 @@
  */
 
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { stringify } from "yaml";
 import { metrics } from "../../observability/metrics.js";
+import { ASSISTANT_FOCUSED, withTimestamp } from "../../utils/resource-annotations.js";
+import { estimateTokens } from "../../utils/tokens.js";
 
 /**
  * Register the metrics resource
@@ -17,18 +20,22 @@ export function registerObservabilityResources(server: McpServer): void {
     {
       description:
         "Returns in-memory streaming metrics including p50/p95/p99 latency percentiles and token usage.",
-      mimeType: "application/json",
+      mimeType: "application/yaml",
+      annotations: withTimestamp(ASSISTANT_FOCUSED),
     },
     () => {
       const summary = metrics.getSummary();
+      const yamlText = stringify(summary);
+      
       return {
         contents: [
           {
             uri: "sqlite://metrics",
-            mimeType: "application/json",
-            text: JSON.stringify(summary, null, 2),
+            mimeType: "application/yaml",
+            text: yamlText,
           },
         ],
+        _meta: { tokenEstimate: estimateTokens(yamlText, "text") },
       };
     },
   );

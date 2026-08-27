@@ -13,7 +13,8 @@ import {
   LOW_PRIORITY,
   ASSISTANT_FOCUSED,
 } from "../../utils/resource-annotations.js";
-import { DbMcpError, ErrorCategory } from "../../utils/errors/index.js";
+import { McpError } from "@modelcontextprotocol/sdk/types.js";
+import yaml from "yaml";
 import {
   isSpatialiteSystemTable,
   isSpatialiteSystemView,
@@ -26,7 +27,7 @@ import {
 export function getResourceDefinitions(
   adapter: SqliteAdapter,
 ): ResourceDefinition[] {
-  return [
+  const definitions = [
     createSchemaResource(adapter),
     createTablesResource(adapter),
     createTableSchemaResource(adapter),
@@ -37,6 +38,16 @@ export function getResourceDefinitions(
     createCompileOptionsResource(adapter),
     createPragmaResource(adapter),
   ];
+
+  return definitions.map((def) => ({
+    ...def,
+    icons: [
+      {
+        src: "https://sqlite.org/images/sqlite370_banner.gif",
+        mimeType: "image/gif",
+      },
+    ],
+  }));
 }
 
 /**
@@ -48,7 +59,7 @@ function createSchemaResource(adapter: SqliteAdapter): ResourceDefinition {
     uri: "sqlite://schema",
     description:
       "Get the full database schema including all tables, columns, and indexes",
-    mimeType: "application/json",
+    mimeType: "text/yaml",
     annotations: HIGH_PRIORITY,
     handler: async () => {
       const rawSchema = await adapter.getSchema();
@@ -68,15 +79,11 @@ function createSchemaResource(adapter: SqliteAdapter): ResourceDefinition {
         ),
       };
 
-      return {
-        contents: [
-          {
-            uri: "sqlite://schema",
-            mimeType: "application/json",
-            text: JSON.stringify(schema, null, 2),
-          },
-        ],
-      };
+      const yamlText = yaml.stringify(schema);
+      return yaml.stringify({
+        ...schema,
+        _meta: { tokenEstimate: Math.ceil(yamlText.length / 3) },
+      });
     },
   };
 }
@@ -89,7 +96,7 @@ function createTablesResource(adapter: SqliteAdapter): ResourceDefinition {
     name: "sqlite_tables",
     uri: "sqlite://tables",
     description: "List all tables in the database",
-    mimeType: "application/json",
+    mimeType: "text/yaml",
     annotations: MEDIUM_PRIORITY,
     handler: async () => {
       const tables = (await adapter.listTables()).filter(
@@ -99,15 +106,11 @@ function createTablesResource(adapter: SqliteAdapter): ResourceDefinition {
           !t.name.startsWith("_mcp_"),
       );
 
-      return {
-        contents: [
-          {
-            uri: "sqlite://tables",
-            mimeType: "application/json",
-            text: JSON.stringify(tables, null, 2),
-          },
-        ],
-      };
+      const yamlText = yaml.stringify(tables);
+      return yaml.stringify({
+        tables,
+        _meta: { tokenEstimate: Math.ceil(yamlText.length / 3) },
+      });
     },
   };
 }
@@ -120,42 +123,29 @@ function createTableSchemaResource(adapter: SqliteAdapter): ResourceDefinition {
     name: "sqlite_table_schema",
     uri: "sqlite://table/{tableName}/schema",
     description: "Get the schema for a specific table",
-    mimeType: "application/json",
+    mimeType: "text/yaml",
     annotations: MEDIUM_PRIORITY,
     handler: async (uri: string) => {
       // Extract table name from URI
       const regex = /sqlite:\/\/table\/([^/]+)\/schema/;
       const match = regex.exec(uri);
       if (!match?.[1]) {
-        throw new DbMcpError(
-          "Invalid table URI format",
-          "RESOURCE_INVALID_URI",
-          ErrorCategory.VALIDATION,
-        );
+        throw new McpError(-32002, "Invalid table URI format");
       }
       const tableName = decodeURIComponent(match[1]);
       try {
         const tableInfo = await adapter.describeTable(tableName);
-        return {
-          contents: [
-            {
-              uri,
-              mimeType: "application/json",
-              text: JSON.stringify(tableInfo, null, 2),
-            },
-          ],
-        };
+        const yamlText = yaml.stringify(tableInfo);
+        return yaml.stringify({
+          ...tableInfo,
+          _meta: { tokenEstimate: Math.ceil(yamlText.length / 3) },
+        });
       } catch (error) {
         const msg = error instanceof Error ? error.message : String(error);
-        return {
-          contents: [
-            {
-              uri,
-              mimeType: "application/json",
-              text: JSON.stringify({ success: false, error: msg }, null, 2),
-            },
-          ],
-        };
+        if (msg.toLowerCase().includes("not found")) {
+            throw new McpError(-32002, msg);
+        }
+        throw new McpError(-32603, msg);
       }
     },
   };
@@ -169,7 +159,7 @@ function createIndexesResource(adapter: SqliteAdapter): ResourceDefinition {
     name: "sqlite_indexes",
     uri: "sqlite://indexes",
     description: "List all indexes in the database",
-    mimeType: "application/json",
+    mimeType: "text/yaml",
     annotations: MEDIUM_PRIORITY,
     handler: async () => {
       // Use single cached query via SchemaManager (eliminates N+1)
@@ -190,15 +180,11 @@ function createIndexesResource(adapter: SqliteAdapter): ResourceDefinition {
         arr.push(idx);
       }
 
-      return {
-        contents: [
-          {
-            uri: "sqlite://indexes",
-            mimeType: "application/json",
-            text: JSON.stringify(allIndexes, null, 2),
-          },
-        ],
-      };
+      const yamlText = yaml.stringify(allIndexes);
+      return yaml.stringify({
+        ...allIndexes,
+        _meta: { tokenEstimate: Math.ceil(yamlText.length / 3) },
+      });
     },
   };
 }
@@ -211,7 +197,7 @@ function createViewsResource(adapter: SqliteAdapter): ResourceDefinition {
     name: "sqlite_views",
     uri: "sqlite://views",
     description: "List all views in the database",
-    mimeType: "application/json",
+    mimeType: "text/yaml",
     annotations: MEDIUM_PRIORITY,
     handler: async () => {
       const result = await adapter.executeReadQuery(
@@ -225,15 +211,11 @@ function createViewsResource(adapter: SqliteAdapter): ResourceDefinition {
           !(row["name"] as string).startsWith("_mcp_"),
       );
 
-      return {
-        contents: [
-          {
-            uri: "sqlite://views",
-            mimeType: "application/json",
-            text: JSON.stringify(views, null, 2),
-          },
-        ],
-      };
+      const yamlText = yaml.stringify(views);
+      return yaml.stringify({
+        views,
+        _meta: { tokenEstimate: Math.ceil(yamlText.length / 3) },
+      });
     },
   };
 }
@@ -246,19 +228,15 @@ function createHealthResource(adapter: SqliteAdapter): ResourceDefinition {
     name: "sqlite_health",
     uri: "sqlite://health",
     description: "Get database health and connection status",
-    mimeType: "application/json",
+    mimeType: "text/yaml",
     annotations: HIGH_PRIORITY,
     handler: async () => {
       const health = await adapter.getHealth();
-      return {
-        contents: [
-          {
-            uri: "sqlite://health",
-            mimeType: "application/json",
-            text: JSON.stringify(health, null, 2),
-          },
-        ],
-      };
+      const yamlText = yaml.stringify(health);
+      return yaml.stringify({
+        ...health,
+        _meta: { tokenEstimate: Math.ceil(yamlText.length / 3) },
+      });
     },
   };
 }
@@ -271,7 +249,7 @@ function createMetaResource(adapter: SqliteAdapter): ResourceDefinition {
     name: "sqlite_meta",
     uri: "sqlite://meta",
     description: "Get database metadata and configuration",
-    mimeType: "application/json",
+    mimeType: "text/yaml",
     annotations: LOW_PRIORITY,
     handler: async () => {
       // Get various pragma values
@@ -308,15 +286,11 @@ function createMetaResource(adapter: SqliteAdapter): ResourceDefinition {
         }
       }
 
-      return {
-        contents: [
-          {
-            uri: "sqlite://meta",
-            mimeType: "application/json",
-            text: JSON.stringify(meta, null, 2),
-          },
-        ],
-      };
+      const yamlText = yaml.stringify(meta);
+      return yaml.stringify({
+        ...meta,
+        _meta: { tokenEstimate: Math.ceil(yamlText.length / 3) },
+      });
     },
   };
 }
@@ -331,7 +305,7 @@ function createCompileOptionsResource(
     name: "sqlite_compile_options",
     uri: "sqlite://compile_options",
     description: "SQLite compile-time build options",
-    mimeType: "application/json",
+    mimeType: "text/yaml",
     annotations: ASSISTANT_FOCUSED,
     handler: async () => {
       const result = await adapter.executeReadQuery("PRAGMA compile_options");
@@ -360,23 +334,16 @@ function createCompileOptionsResource(
         }
       }
 
-      return {
-        contents: [
-          {
-            uri: "sqlite://compile_options",
-            mimeType: "application/json",
-            text: JSON.stringify(
-              {
-                options,
-                count: options.length,
-                highlights,
-              },
-              null,
-              2,
-            ),
-          },
-        ],
+      const payload = {
+        options,
+        count: options.length,
+        highlights,
       };
+      const yamlText = yaml.stringify(payload);
+      return yaml.stringify({
+        ...payload,
+        _meta: { tokenEstimate: Math.ceil(yamlText.length / 3) },
+      });
     },
   };
 }
@@ -389,7 +356,7 @@ function createPragmaResource(adapter: SqliteAdapter): ResourceDefinition {
     name: "sqlite_pragma",
     uri: "sqlite://pragma",
     description: "Runtime PRAGMA configuration snapshot",
-    mimeType: "application/json",
+    mimeType: "text/yaml",
     annotations: ASSISTANT_FOCUSED,
     handler: async () => {
       // Group PRAGMAs by category
@@ -449,22 +416,15 @@ function createPragmaResource(adapter: SqliteAdapter): ResourceDefinition {
         }
       }
 
-      return {
-        contents: [
-          {
-            uri: "sqlite://pragma",
-            mimeType: "application/json",
-            text: JSON.stringify(
-              {
-                settings,
-                settingsCount: Object.keys(settings).length,
-              },
-              null,
-              2,
-            ),
-          },
-        ],
+      const payload = {
+        settings,
+        settingsCount: Object.keys(settings).length,
       };
+      const yamlText = yaml.stringify(payload);
+      return yaml.stringify({
+        ...payload,
+        _meta: { tokenEstimate: Math.ceil(yamlText.length / 3) },
+      });
     },
   };
 }

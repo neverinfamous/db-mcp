@@ -4,6 +4,7 @@ import { HELP_CONTENT } from "../../constants/server-instructions/index.js";
 import { logger } from "../../utils/logger/index.js";
 import { ASSISTANT_FOCUSED } from "../../utils/resource-annotations.js";
 import { metrics } from "../../observability/metrics.js";
+import { getToolGroupIcon } from "../../utils/icons.js";
 
 /**
  * Register sqlite://help resources for on-demand reference documentation.
@@ -23,6 +24,12 @@ export function registerHelpResources(
           "Critical gotchas, WASM vs Native comparison, and Code Mode API reference",
         mimeType: "text/markdown",
         annotations: ASSISTANT_FOCUSED,
+        icons: [
+          {
+            src: "https://cdn.jsdelivr.net/npm/@mdi/svg@7.4.47/svg/help-circle.svg",
+            mimeType: "image/svg+xml",
+          },
+        ],
       },
       () => {
         metrics.recordResourceRead("sqlite://help");
@@ -34,6 +41,7 @@ export function registerHelpResources(
               text: gotchasContent,
             },
           ],
+          _meta: { tokenEstimate: Math.ceil(gotchasContent.length / 3) },
         };
       },
     );
@@ -72,6 +80,7 @@ export function registerHelpResources(
         description: `Tool reference for the ${group} tool group`,
         mimeType: "text/markdown",
         annotations: ASSISTANT_FOCUSED,
+        icons: getToolGroupIcon(group),
       },
       () => {
         metrics.recordResourceRead(`sqlite://help/${key}`);
@@ -83,6 +92,7 @@ export function registerHelpResources(
               text: content,
             },
           ],
+          _meta: { tokenEstimate: Math.ceil(content.length / 3) },
         };
       },
     );
