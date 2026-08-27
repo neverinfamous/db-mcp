@@ -168,7 +168,11 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
         escapedPath = pathCheck.resolvedPath.replace(/'/g, "''");
       }
 
-      await adapter.executeReadQuery("PRAGMA integrity_check(1)");
+      try {
+        await adapter.executeReadQuery("PRAGMA integrity_check(1)");
+      } catch (error: unknown) {
+        return { ...formatHandlerError(error), sourcePath: input.sourcePath };
+      }
 
       await sendProgress(progress, 2, 5, "Attaching backup database...");
 
@@ -407,6 +411,8 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
               ? "Some virtual tables could not be restored because their modules are not available in this environment (e.g., FTS5, R-Tree in WASM mode)."
               : undefined,
         };
+      } catch (error: unknown) {
+        return { ...formatHandlerError(error), sourcePath: input.sourcePath };
       } finally {
         await adapter
           .rawQuery("PRAGMA foreign_keys = ON", undefined)
