@@ -6,6 +6,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import yaml from "yaml";
 import {
   createTestAdapter,
   type TestAdapter,
@@ -88,13 +89,10 @@ describe("SQLite Resources", () => {
       const result = (await schemaResource!.handler(
         "sqlite://schema",
         ctx,
-      )) as {
-        contents: { mimeType: string; text: string }[];
-      };
-      expect(result.contents).toHaveLength(1);
-      expect(result.contents[0].mimeType).toBe("application/json");
+      )) as string;
+      expect(typeof result).toBe("string");
 
-      const schema = JSON.parse(result.contents[0].text);
+      const schema = yaml.parse(result);
       expect(schema.tables).toBeDefined();
     });
   });
@@ -108,12 +106,10 @@ describe("SQLite Resources", () => {
       const result = (await tablesResource!.handler(
         "sqlite://tables",
         ctx,
-      )) as {
-        contents: { text: string }[];
-      };
-      expect(result.contents).toHaveLength(1);
+      )) as string;
+      expect(typeof result).toBe("string");
 
-      const tables = JSON.parse(result.contents[0].text);
+      const tables = yaml.parse(result).tables;
       expect(tables.length).toBeGreaterThanOrEqual(2);
       expect(tables.some((t: { name: string }) => t.name === "users")).toBe(
         true,
@@ -132,10 +128,10 @@ describe("SQLite Resources", () => {
       const result = (await tableSchemaResource!.handler(
         "sqlite://table/users/schema",
         ctx,
-      )) as { contents: { text: string }[] };
-      expect(result.contents).toHaveLength(1);
+      )) as string;
+      expect(typeof result).toBe("string");
 
-      const tableInfo = JSON.parse(result.contents[0].text);
+      const tableInfo = yaml.parse(result);
       expect(tableInfo.name).toBe("users");
       expect(tableInfo.columns).toBeDefined();
     });
@@ -162,14 +158,7 @@ describe("SQLite Resources", () => {
         new Error("Table not found"),
       );
 
-      const result = (await tableSchemaResource!.handler(
-        "sqlite://table/missing/schema",
-        ctx,
-      )) as { contents: { text: string }[] };
-
-      const response = JSON.parse(result.contents[0].text);
-      expect(response.success).toBe(false);
-      expect(response.error).toBe("Table not found");
+      await expect(tableSchemaResource!.handler("sqlite://table/missing/schema", ctx)).rejects.toThrow("Table not found");
     });
   });
 
@@ -184,10 +173,10 @@ describe("SQLite Resources", () => {
       const result = (await indexesResource!.handler(
         "sqlite://indexes",
         ctx,
-      )) as { contents: { text: string }[] };
-      expect(result.contents).toHaveLength(1);
+      )) as string;
+      expect(typeof result).toBe("string");
 
-      const indexes = JSON.parse(result.contents[0].text);
+      const indexes = yaml.parse(result);
       // Should have indexes grouped by table
       expect(typeof indexes).toBe("object");
       expect(indexes.users).toBeDefined();
@@ -200,12 +189,10 @@ describe("SQLite Resources", () => {
       const viewsResource = resources.find((r) => r.name === "sqlite_views");
       expect(viewsResource).toBeDefined();
 
-      const result = (await viewsResource!.handler("sqlite://views", ctx)) as {
-        contents: { text: string }[];
-      };
-      expect(result.contents).toHaveLength(1);
+      const result = (await viewsResource!.handler("sqlite://views", ctx)) as string;
+      expect(typeof result).toBe("string");
 
-      const views = JSON.parse(result.contents[0].text);
+      const views = yaml.parse(result).views;
       expect(
         views.some((v: { name: string }) => v.name === "active_users"),
       ).toBe(true);
@@ -221,10 +208,10 @@ describe("SQLite Resources", () => {
       const result = (await healthResource!.handler(
         "sqlite://health",
         ctx,
-      )) as { contents: { text: string }[] };
-      expect(result.contents).toHaveLength(1);
+      )) as string;
+      expect(typeof result).toBe("string");
 
-      const health = JSON.parse(result.contents[0].text);
+      const health = yaml.parse(result);
       expect(health.connected).toBe(true);
     });
   });
@@ -235,12 +222,10 @@ describe("SQLite Resources", () => {
       const metaResource = resources.find((r) => r.name === "sqlite_meta");
       expect(metaResource).toBeDefined();
 
-      const result = (await metaResource!.handler("sqlite://meta", ctx)) as {
-        contents: { text: string }[];
-      };
-      expect(result.contents).toHaveLength(1);
+      const result = (await metaResource!.handler("sqlite://meta", ctx)) as string;
+      expect(typeof result).toBe("string");
 
-      const meta = JSON.parse(result.contents[0].text);
+      const meta = yaml.parse(result);
       expect(meta.adapter).toBeDefined();
       expect(meta.page_size).toBeDefined();
     });
@@ -253,11 +238,9 @@ describe("SQLite Resources", () => {
         new Error("Query failed"),
       );
 
-      const result = (await metaResource!.handler("sqlite://meta", ctx)) as {
-        contents: { text: string }[];
-      };
+      const result = (await metaResource!.handler("sqlite://meta", ctx)) as string;
 
-      const meta = JSON.parse(result.contents[0].text);
+      const meta = yaml.parse(result);
       expect(meta.database_list).toBeNull();
     });
   });
@@ -273,11 +256,9 @@ describe("SQLite Resources", () => {
       const result = (await compileOptionsResource!.handler(
         "sqlite://compile_options",
         ctx,
-      )) as {
-        contents: { text: string }[];
-      };
+      )) as string;
 
-      const data = JSON.parse(result.contents[0].text);
+      const data = yaml.parse(result);
       expect(data.options).toBeDefined();
       expect(data.count).toBeDefined();
       expect(data.highlights).toBeDefined();
@@ -293,11 +274,9 @@ describe("SQLite Resources", () => {
       const result = (await pragmaResource!.handler(
         "sqlite://pragma",
         ctx,
-      )) as {
-        contents: { text: string }[];
-      };
+      )) as string;
 
-      const data = JSON.parse(result.contents[0].text);
+      const data = yaml.parse(result);
       expect(data.settings).toBeDefined();
       expect(data.settingsCount).toBeGreaterThan(0);
     });
@@ -313,11 +292,9 @@ describe("SQLite Resources", () => {
       const result = (await pragmaResource!.handler(
         "sqlite://pragma",
         ctx,
-      )) as {
-        contents: { text: string }[];
-      };
+      )) as string;
 
-      const data = JSON.parse(result.contents[0].text);
+      const data = yaml.parse(result);
       expect(data.settings.page_size.value).toBeNull(); // Falls back to null on error
     });
   });
