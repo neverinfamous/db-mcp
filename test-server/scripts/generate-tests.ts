@@ -140,10 +140,45 @@ function generateFiles() {
     fs.writeFileSync(outPath, rendered);
   }
 }
+function generateCoordinators() {
+  const byDir = new Map<TestDirectory, Map<string, string[]>>();
+  
+  for (const entry of TEST_FILES) {
+    if (!byDir.has(entry.directory)) {
+      byDir.set(entry.directory, new Map());
+    }
+    const dirMap = byDir.get(entry.directory)!;
+    if (!dirMap.has(entry.group)) {
+      dirMap.set(entry.group, []);
+    }
+    dirMap.get(entry.group)!.push(entry.filename);
+  }
+
+  for (const [directory, groups] of byDir.entries()) {
+    let content = `# Workflow Coordinator\n\nTrack progress here.\nRun each of these test files sequentially. Only proceed to the next phase when all tests in the current phase pass.\n\n`;
+    
+    // Sort groups for stable output
+    const sortedGroups = Array.from(groups.keys()).sort();
+    
+    for (const group of sortedGroups) {
+      content += `## Phase: ${group}\n`;
+      const files = groups.get(group)!;
+      for (const file of files) {
+        content += `- [ ] \`${file}\`\n`;
+      }
+      content += `\n`;
+    }
+
+    const outPath = path.join(TEST_DIR, directory, 'coordinator-workflow.md');
+    fs.mkdirSync(path.dirname(outPath), { recursive: true });
+    fs.writeFileSync(outPath, content);
+  }
+}
 
 async function main() {
   validateSSoT();
   generateFiles();
+  generateCoordinators();
   console.log("Tests generated successfully.");
 }
 
