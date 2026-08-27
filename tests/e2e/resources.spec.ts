@@ -64,7 +64,7 @@ test.describe("E2E Resource Reads (via MCP SDK Client)", () => {
     expect(response.contents.length).toBeGreaterThan(0);
 
     const text = (response.contents[0] as { text: string }).text;
-    const tables = yaml.parse(text);
+    const tables = yaml.parse(text).tables;
     // Tables response is an array of TableInfo objects
     expect(Array.isArray(tables)).toBe(true);
   });
@@ -100,7 +100,7 @@ test.describe("E2E Resource Reads (via MCP SDK Client)", () => {
     expect(response.contents.length).toBeGreaterThan(0);
 
     const text = (response.contents[0] as { text: string }).text;
-    const views = yaml.parse(text);
+    const views = yaml.parse(text).views;
     expect(views).toBeDefined();
   });
 
@@ -294,7 +294,7 @@ test.describe("E2E Resource Reads (via MCP SDK Client)", () => {
   test("sqlite://views returns valid array", async () => {
     const response = await client.readResource({ uri: "sqlite://views" });
     const text = (response.contents[0] as { text: string }).text;
-    const views = yaml.parse(text);
+    const views = yaml.parse(text).views;
 
     expect(Array.isArray(views)).toBe(true);
   });

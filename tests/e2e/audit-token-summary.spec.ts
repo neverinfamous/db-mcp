@@ -10,6 +10,7 @@ import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
+import yaml from "yaml";
 import { test, expect } from "@playwright/test";
 import {
   startServer,

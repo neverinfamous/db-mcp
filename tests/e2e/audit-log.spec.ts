@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 
+import yaml from "yaml";
 import { test, expect } from "@playwright/test";
 import {
   startServer,
