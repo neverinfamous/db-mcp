@@ -1,7 +1,10 @@
 # Workflow Coordinator
 
-Track progress here.
-Run each of these test files sequentially. Only proceed to the next phase when all tests in the current phase pass.
+> **Agent Directives for Execution:**
+> 1. **Act as Orchestrator:** Do not execute the test files yourself in the main thread.
+> 2. **Delegate via Subagents:** For each file below, use the `invoke_subagent` tool to spawn a `self` subagent. Instruct it to: "Execute the test plan in [test file path]. Perform tests using sqlite_execute_code. Fix any logic bugs, commit changes using the commit.ts script, and provide a final summary."
+> 3. **Run Sequentially:** Run one test at a time. Wait for the subagent to finish before proceeding to the next file. Only proceed to the next phase when all tests in the current phase pass.
+> 4. **Track Progress:** Update the `[ ]` checkboxes to `[x]` directly in THIS file as each subagent completes its task.
 
 ## Phase: admin
 - [ ] `test-advanced-admin-part1.md`

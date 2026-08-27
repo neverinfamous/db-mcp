@@ -155,7 +155,7 @@ function generateCoordinators() {
   }
 
   for (const [directory, groups] of byDir.entries()) {
-    let content = `# Workflow Coordinator\n\nTrack progress here.\nRun each of these test files sequentially. Only proceed to the next phase when all tests in the current phase pass.\n\n`;
+    let content = `# Workflow Coordinator\n\n> **Agent Directives for Execution:**\n> 1. **Act as Orchestrator:** Do not execute the test files yourself in the main thread.\n> 2. **Delegate via Subagents:** For each file below, use the \`invoke_subagent\` tool to spawn a \`self\` subagent. Instruct it to: "Execute the test plan in [test file path]. Perform tests using sqlite_execute_code. Fix any logic bugs, commit changes using the commit.ts script, and provide a final summary."\n> 3. **Run Sequentially:** Run one test at a time. Wait for the subagent to finish before proceeding to the next file. Only proceed to the next phase when all tests in the current phase pass.\n> 4. **Track Progress:** Update the \`[ ]\` checkboxes to \`[x]\` directly in THIS file as each subagent completes its task.\n\n`;
     
     // Sort groups for stable output
     const sortedGroups = Array.from(groups.keys()).sort();
