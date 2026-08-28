@@ -1,4 +1,4 @@
-import { VacuumOutputSchema } from "../../schemas/admin.js";
+import { VacuumOutputSchema, VacuumSchema } from "../../schemas/admin.js";
 /**
  * Database Analysis Tools
  *
@@ -11,7 +11,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly, admin } from "../../../../utils/annotations.js";
-import { sanitizeIdentifier, validateSameDirPath, assertSafeIoPath } from "../../../../utils/index.js";
+import { sanitizeIdentifier } from "../../../../utils/index.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
 import { DbstatOutputSchema } from "../../schemas/virtual.js";
 import {
@@ -22,7 +22,7 @@ import {
   isSpatialiteSystemTable,
   isSpatialiteSystemIndex,
 } from "../core/index.js";
-import { DbStatSchema, VacuumIntoSchema } from "../../schemas/virtual.js";
+import { DbStatSchema } from "../../schemas/virtual.js";
 
 export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
   return {
@@ -197,14 +197,14 @@ export function createVacuumTool(adapter: SqliteAdapter): ToolDefinition {
     description:
       "Rebuild the database to reclaim space and optimize structure.",
     group: "admin",
-    inputSchema: VacuumIntoSchema,
+    inputSchema: VacuumSchema,
     outputSchema: VacuumOutputSchema,
     requiredScopes: ["admin"],
     annotations: admin("Vacuum Database"),
     handler: async (params: unknown, context: RequestContext) => {
       let input;
       try {
-        input = VacuumIntoSchema.parse(params);
+        input = VacuumSchema.parse(params);
       } catch (error: unknown) {
         return {
           ...formatHandlerError(error),
@@ -214,71 +214,19 @@ export function createVacuumTool(adapter: SqliteAdapter): ToolDefinition {
       }
       const progress = buildProgressContext(context);
 
-      // VACUUM INTO requires file system access — not available in WASM
-      if (input.into && !adapter.isNativeBackend()) {
-        return {
-          success: false,
-          error:
-            "VACUUM INTO not available: file system access is not supported in WASM mode.",
-          code: "VALIDATION_ERROR" as const,
-          category: "validation" as const,
-          recoverable: false,
-          wasmLimitation: true,
-          message: "",
-          durationMs: 0,
-        };
-      }
-
-      if (input.into) {
-        const allowedIoRoots = adapter.getAllowedIoRoots();
-
-        if (allowedIoRoots !== undefined) {
-          try {
-            assertSafeIoPath(input.into, allowedIoRoots, true);
-          } catch (error: unknown) {
-            return {
-              success: false,
-              error: error instanceof Error ? error.message : "Security error",
-              code: "SECURITY_ERROR" as const,
-              category: "security" as const,
-              recoverable: false,
-              message: "",
-              durationMs: 0,
-            };
-          }
-        } else {
-          // Security: validate into is within the same directory as the primary DB
-          const pathCheck = validateSameDirPath(
-            input.into,
-            adapter.getConfiguredPath(),
-          );
-          if (!pathCheck.valid) {
-            return {
-              success: false,
-              error: pathCheck.error,
-              code: "SECURITY_ERROR" as const,
-              category: "security" as const,
-              recoverable: false,
-              message: "",
-              durationMs: 0,
-            };
-          }
-        }
-      }
-
       // Phase 1: Starting vacuum
       await sendProgress(progress, 1, 2, "Starting vacuum operation...");
 
-      let sql = "VACUUM";
-      if (input.into) {
-        // VACUUM INTO creates a compacted copy
-        const escapedPath = input.into.replace(/'/g, "''");
-        sql = `VACUUM INTO '${escapedPath}'`;
-      }
+      const sql = "VACUUM";
 
       try {
         const start = Date.now();
         await adapter.executeQuery(sql);
+        
+        if (input.analyze) {
+          await adapter.executeQuery("ANALYZE");
+        }
+        
         const duration = Date.now() - start;
 
         // Phase 2: Complete
@@ -286,9 +234,7 @@ export function createVacuumTool(adapter: SqliteAdapter): ToolDefinition {
 
         return {
           success: true,
-          message: input.into
-            ? `Database vacuumed into '${input.into}'`
-            : "Database vacuumed",
+          message: input.analyze ? "Database vacuumed and analyzed" : "Database vacuumed",
           durationMs: duration,
         };
       } catch (error: unknown) {
