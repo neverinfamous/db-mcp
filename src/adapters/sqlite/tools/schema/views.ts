@@ -157,8 +157,8 @@ export function createListViewsTool(adapter: SqliteAdapter): ToolDefinition {
 
         let sql = `SELECT name, sql FROM sqlite_master WHERE type = 'view'`;
         if (input.pattern) {
-          const escapedPattern = input.pattern.replace(/'/g, "''");
-          sql += ` AND name LIKE '${escapedPattern}'`;
+          sql += ` AND name LIKE ?`;
+          queryParams.push(input.pattern);
         }
         sql += ` ORDER BY name`;
 
@@ -213,15 +213,14 @@ export function createDropViewTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       try {
         const input = DropViewSchema.parse(params);
-        //       const queryParams: unknown[] = [];
 
         // Validate and quote view name
         const viewName = sanitizeIdentifier(input.viewName);
 
         // Check if the view exists before dropping
-        const escapedName = input.viewName.replace(/'/g, "''");
         const existsResult = await adapter.executeReadQuery(
-          `SELECT name FROM sqlite_master WHERE type='view' AND name='${escapedName}'`,
+          `SELECT name FROM sqlite_master WHERE type='view' AND name=?`,
+          [input.viewName]
         );
         const viewExists = (existsResult.rows?.length ?? 0) > 0;
 
