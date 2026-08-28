@@ -92,6 +92,8 @@ export function createDetectBloatRiskTool(adapter: SqliteAdapter): ToolDefinitio
           excludeSystem,
         );
 
+        const totalAnalyzed = tables.length;
+
         if (!input.includeZeroRisk) {
           tables = tables.filter((t) => t.riskScore >= 10);
         }
@@ -102,8 +104,8 @@ export function createDetectBloatRiskTool(adapter: SqliteAdapter): ToolDefinitio
         const highRiskCount = tables.filter((t) => t.riskScore >= 60).length;
         const summary =
           highRiskCount === 0
-            ? `No high-risk bloat detected across ${String(tables.length)} tables (db fragmentation: ${String(dbFragPct)}%)`
-            : `${String(highRiskCount)} table(s) at elevated bloat risk out of ${String(tables.length)} analyzed (db fragmentation: ${String(dbFragPct)}%)`;
+            ? `No high-risk bloat detected across ${String(totalAnalyzed)} tables (db fragmentation: ${String(dbFragPct)}%)`
+            : `${String(highRiskCount)} table(s) at elevated bloat risk out of ${String(totalAnalyzed)} analyzed (db fragmentation: ${String(dbFragPct)}%)`;
 
         return {
           success: true,
@@ -118,7 +120,7 @@ export function createDetectBloatRiskTool(adapter: SqliteAdapter): ToolDefinitio
           },
           tables,
           highRiskCount,
-          totalAnalyzed: tables.length,
+          totalAnalyzed,
           summary,
         };
       } catch (error: unknown) {

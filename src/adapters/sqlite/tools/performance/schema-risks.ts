@@ -327,6 +327,8 @@ export function createDetectSchemaRisksTool(
           });
         }
 
+        const totalAnalyzed = tables.length;
+
         // Sort by risk score descending, then limit
         if (!input.includeZeroRisk) {
           tables = tables.filter((t) => t.riskScore > 0);
@@ -339,14 +341,14 @@ export function createDetectSchemaRisksTool(
 
         const summary =
           highRiskCount === 0
-            ? `No high-risk schema issues detected across ${String(tables.length)} tables`
-            : `${String(highRiskCount)} table(s) with schema health risks out of ${String(tables.length)} analyzed`;
+            ? `No high-risk schema issues detected across ${String(totalAnalyzed)} tables`
+            : `${String(highRiskCount)} table(s) with schema health risks out of ${String(totalAnalyzed)} analyzed`;
 
         return {
           success: true,
           tables,
           highRiskCount,
-          totalAnalyzed: tables.length,
+          totalAnalyzed,
           summary,
         };
       } catch (error: unknown) {
