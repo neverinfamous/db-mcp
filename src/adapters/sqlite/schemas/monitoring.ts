@@ -20,7 +20,7 @@ export const PragmaCompileOptionsSchema = z.object({
     .describe(
       "Optional filter pattern (case-insensitive substring match) to limit returned options",
     ),
-});
+}).strict();
 
 // =============================================================================
 // Output Schemas
