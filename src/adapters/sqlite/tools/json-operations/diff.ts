@@ -51,11 +51,13 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
         const column = sanitizeIdentifier(input.column);
 
         // Build query comparing two JSON paths within each row
+        // Filter out malformed JSON to prevent the query from throwing MALFORMED_JSON errors
         let sql = `SELECT rowid,
           json_extract(${column}, ?) as path1_value,
           json_extract(${column}, ?) as path2_value,
           json_extract(${column}, ?) IS json_extract(${column}, ?) as identical
-        FROM ${table}`;
+        FROM ${table}
+        WHERE json_error_position(${column}) = 0`;
 
         const queryParams: unknown[] = [
           input.path1,
@@ -64,26 +66,19 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
           input.path2,
         ];
 
-        let hasWhere = false;
-
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(
             input.conditions,
             input.whereClause,
           );
           if (whereSql !== "") {
-            sql += ` WHERE ${whereSql}`;
+            sql += ` AND (${whereSql})`;
             queryParams.push(...whereParams);
-            hasWhere = true;
           }
         }
 
         if (input.onlyDifferences) {
-          if (hasWhere) {
-            sql += ` AND json_extract(${column}, ?) IS NOT json_extract(${column}, ?)`;
-          } else {
-            sql += ` WHERE json_extract(${column}, ?) IS NOT json_extract(${column}, ?)`;
-          }
+          sql += ` AND json_extract(${column}, ?) IS NOT json_extract(${column}, ?)`;
           queryParams.push(input.path1, input.path2);
         }
 
