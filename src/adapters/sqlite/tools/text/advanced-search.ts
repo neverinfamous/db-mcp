@@ -93,12 +93,26 @@ export function createAdvancedSearchTool(
 
         for (const row of result.rows) {
           const rawValue: unknown = row["value"];
-          const text =
-            typeof rawValue === "string"
-              ? rawValue
-              : typeof rawValue === "number"
-                ? String(rawValue)
-                : "";
+          let text = "";
+          if (typeof rawValue === "string") {
+            text = rawValue;
+          } else if (typeof rawValue === "number" || typeof rawValue === "boolean") {
+            text = String(rawValue);
+          } else if (rawValue !== null && rawValue !== undefined) {
+            if (Buffer.isBuffer(rawValue) || rawValue instanceof Uint8Array) {
+              try {
+                text = new TextDecoder().decode(rawValue);
+              } catch {
+                text = "";
+              }
+            } else if (typeof rawValue === "object") {
+              try {
+                text = JSON.stringify(rawValue);
+              } catch {
+                text = "";
+              }
+            }
+          }
           const textLower = text.toLowerCase();
           const matches: { type: string; score: number }[] = [];
 

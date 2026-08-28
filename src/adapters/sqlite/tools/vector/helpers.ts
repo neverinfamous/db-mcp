@@ -63,7 +63,7 @@ export function dotProduct(a: number[], b: number[]): number {
 
 export function normalizeVector(v: number[]): number[] {
   const norm = Math.sqrt(v.reduce((sum, x) => sum + x * x, 0));
-  if (norm === 0) return v;
+  if (norm === 0 || Number.isNaN(norm) || !Number.isFinite(norm)) return v;
   return v.map((x) => x / norm);
 }
 
@@ -81,6 +81,32 @@ export function parseVector(value: unknown): number[] {
       // Not valid JSON
     }
   }
+  if (value instanceof Float32Array || value instanceof Float64Array) {
+    return Array.from(value);
+  }
+  if (value !== null && typeof value === "object" && (Buffer.isBuffer(value) || value instanceof Uint8Array)) {
+    // Try to parse as JSON string first
+    try {
+      const str = new TextDecoder().decode(value);
+      const parsed: unknown = JSON.parse(str);
+      if (Array.isArray(parsed)) {
+        return parsed.map(Number);
+      }
+    } catch {
+      // Try to read as Float32Array (sqlite-vss format)
+      try {
+        // Need to ensure the buffer is aligned or copy it
+        const buffer = value instanceof Uint8Array ? value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength) : value;
+        const floatArray = new Float32Array(buffer);
+        if (floatArray.length > 0) {
+          return Array.from(floatArray);
+        }
+      } catch {
+        // Ignore
+      }
+    }
+  }
+  
   throw new DbMcpError(
     "Invalid vector format",
     "VECTOR_INVALID",
