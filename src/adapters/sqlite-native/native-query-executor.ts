@@ -27,6 +27,18 @@ export function nativeExecuteRead(
   try {
     const stmt = db.prepare(sql);
     const normalizedParams = normalizeSqliteParams(params);
+    
+    // Some PRAGMAs might not return data (reader is false), calling .all() on them throws
+    if (!stmt.reader) {
+      if (normalizedParams) stmt.run(...normalizedParams);
+      else stmt.run();
+      return Promise.resolve({
+        rows: [],
+        columns: [],
+        executionTimeMs: Date.now() - start,
+      });
+    }
+
     const rows = normalizedParams ? stmt.all(...normalizedParams) : stmt.all();
 
     return Promise.resolve({
