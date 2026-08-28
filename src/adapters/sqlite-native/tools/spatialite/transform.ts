@@ -39,6 +39,17 @@ export function createGeometryTransformTool(adapter: NativeSqliteAdapter): ToolD
           };
         }
 
+        const binaryOps = ["intersection", "union", "difference"];
+        if (binaryOps.includes(input.operation) && !input.geometry2) {
+          return {
+            success: false,
+            error: `Operation '${input.operation}' requires 'geometry2'`,
+            code: "VALIDATION_ERROR",
+            category: "validation" as const,
+            recoverable: false,
+          };
+        }
+
         // M-1b: Use parameterized queries for WKT geometry strings (CWE-89 remediation)
         let query: string;
 
@@ -126,9 +137,13 @@ export function createGeometryTransformTool(adapter: NativeSqliteAdapter): ToolD
 
         // Check for null result indicating invalid geometry input
         if (wktResult === null || wktResult === undefined) {
+          const errorMsg = binaryOps.includes(input.operation)
+            ? `Invalid geometry: Could not parse '${input.geometry1}' or '${input.geometry2}' as WKT`
+            : `Invalid geometry: '${input.geometry1}' could not be parsed as WKT`;
+
           return {
             success: false,
-            error: `Invalid geometry: '${input.geometry1}' could not be parsed as WKT`,
+            error: errorMsg,
             code: "VALIDATION_ERROR",
             category: "validation" as const,
             recoverable: false,
