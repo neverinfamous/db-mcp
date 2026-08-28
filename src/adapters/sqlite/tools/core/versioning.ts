@@ -263,6 +263,17 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
 }
 
 /**
+ * Normalize JS values for SQLite parameter binding.
+ */
+function normalizeValue(v: unknown): unknown {
+  if (v === null || v === undefined) return null;
+  if (v instanceof Date) return v.toISOString();
+  if (Buffer.isBuffer(v) || v instanceof Uint8Array) return v;
+  if (typeof v === 'object') return JSON.stringify(v);
+  return v;
+}
+
+/**
  * Conditionally update a row if the version matches.
  */
 export function createConditionalUpdateTool(
@@ -305,7 +316,7 @@ export function createConditionalUpdateTool(
       try {
         const queryParams: unknown[] = [];
         const setClauses = columns.map((c) => `${sanitizeIdentifier(c)} = ?`).join(", ");
-        queryParams.push(...Object.values(input.data));
+        queryParams.push(...Object.values(input.data).map(normalizeValue));
 
         const { sql: whereSql, params: whereParams } = buildWhereClause(
           input.conditions,
