@@ -22,7 +22,6 @@ import type {
 import { readOnly } from "../../../../utils/annotations.js";
 import {
   formatHandlerError,
-  ResourceNotFoundError,
 } from "../../../../utils/errors/index.js";
 import { quoteIdentifier } from "../../../../utils/index.js";
 import {
@@ -80,22 +79,6 @@ export function createDetectQueryAnomaliesTool(
 
         const threshold = Math.max(0.5, Math.min(100, input.threshold));
         const limit = Math.max(1, Math.min(500, input.limit));
-
-        // Validate table exists
-        const tableCheck = await adapter.executeReadQuery(
-          `SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name='${input.table.replace(/'/g, "''")}'`,
-        );
-        if (!tableCheck.rows || tableCheck.rows.length === 0) {
-          throw new ResourceNotFoundError(
-            `Table '${input.table}' does not exist`,
-            "TABLE_NOT_FOUND",
-            {
-              suggestion: "Run sqlite_list_tables to see available tables.",
-              resourceType: "table",
-              resourceName: input.table,
-            },
-          );
-        }
 
         // Determine columns to analyze
         const tableInfo = await adapter.describeTable(input.table);

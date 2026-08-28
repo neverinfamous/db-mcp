@@ -43,7 +43,10 @@ export function createIndexHitRateTool(adapter: SqliteAdapter): ToolDefinition {
           } else {
             message = "No data in sqlite_stat1. Try running ANALYZE.";
           }
-        } catch {
+        } catch (err: unknown) {
+          if (err instanceof Error && !err.message.includes("no such table")) {
+            throw err;
+          }
           // If sqlite_stat1 doesn't exist
           message = "sqlite_stat1 table not found. Analytics not available.";
         }
