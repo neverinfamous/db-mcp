@@ -18,6 +18,7 @@ export function createActiveLocksTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Active Locks"),
     handler: async (_params: unknown, _context: RequestContext) => {
       try {
+        ActiveLocksSchema.parse(_params);
         const result = await adapter.executeReadQuery("PRAGMA lock_status");
         
         const rows = result.rows ?? [];

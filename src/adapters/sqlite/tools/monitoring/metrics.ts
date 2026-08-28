@@ -26,6 +26,7 @@ export function createWalSizeTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("WAL Size"),
     handler: async (_params: unknown, _context: RequestContext) => {
       try {
+        WalSizeSchema.parse(_params);
         let walSizeBytes = 0;
         let checkpointedPages = 0;
 
@@ -79,6 +80,7 @@ export function createMemoryUsageTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Memory Usage"),
     handler: async (_params: unknown, _context: RequestContext) => {
       try {
+        MemoryUsageSchema.parse(_params);
         const pageCountResult = await adapter.executeReadQuery("PRAGMA page_count");
         const pageSizeResult = await adapter.executeReadQuery("PRAGMA page_size");
         const cacheSizeResult = await adapter.executeReadQuery("PRAGMA cache_size");
@@ -126,6 +128,7 @@ export function createDatabaseStatsTool(adapter: SqliteAdapter): ToolDefinition 
     annotations: readOnly("Database Stats"),
     handler: async (_params: unknown, _context: RequestContext) => {
       try {
+        DatabaseStatsSchema.parse(_params);
         const dbPath = adapter.getConfiguredPath();
         let dbSizeBytes = 0;
         if (dbPath !== ":memory:") {
