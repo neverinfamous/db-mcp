@@ -35,11 +35,10 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       try {
         const input = HistogramSchema.parse(params);
-        const queryParams: unknown[] = [];
-
-        if (input.buckets < 1) {
+        const queryParams1: unknown[] = [];
+        if (input.buckets < 1 || input.buckets > 100) {
           throw new ValidationError(
-            `'buckets' must be at least 1 for column '${input.column}' in table '${input.table}'`,
+            `'buckets' must be between 1 and 100 for column '${input.column}' in table '${input.table}'`,
             "INVALID_INPUT",
             {
               details: {
@@ -65,13 +64,13 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
           );
           if (whereSql !== "") {
             minMaxSql += ` WHERE ${whereSql}`;
-            queryParams.push(...whereParams);
+            queryParams1.push(...whereParams);
           }
         }
 
         const minMaxResult = await adapter.executeReadQuery(
           minMaxSql,
-          queryParams,
+          queryParams1,
         );
         const rawMin = minMaxResult.rows?.[0]?.["min_val"];
         const rawMax = minMaxResult.rows?.[0]?.["max_val"];
@@ -115,6 +114,7 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         let sql = `SELECT ${bucketCases.join(", ")} FROM ${table}`;
+        const queryParams2: unknown[] = [];
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(
             input.conditions,
@@ -122,11 +122,11 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
           );
           if (whereSql !== "") {
             sql += ` WHERE ${whereSql}`;
-            queryParams.push(...whereParams);
+            queryParams2.push(...whereParams);
           }
         }
 
-        const result = await adapter.executeReadQuery(sql, queryParams);
+        const result = await adapter.executeReadQuery(sql, queryParams2);
 
         const buckets = [];
         for (let i = 0; i < input.buckets; i++) {

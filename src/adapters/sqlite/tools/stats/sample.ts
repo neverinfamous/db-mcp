@@ -74,6 +74,7 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Get random sample
         let sql = `SELECT ${columns} FROM ${table}`;
+        const queryParams2: unknown[] = [];
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(
             input.conditions,
@@ -81,12 +82,12 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
           );
           if (whereSql !== "") {
             sql += ` WHERE ${whereSql}`;
-            queryParams.push(...whereParams);
+            queryParams2.push(...whereParams);
           }
         }
         sql += ` ORDER BY RANDOM() LIMIT ${effectiveSize}`;
 
-        const result = await adapter.executeReadQuery(sql, queryParams);
+        const result = await adapter.executeReadQuery(sql, queryParams2);
 
         return {
           success: true,
