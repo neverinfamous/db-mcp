@@ -90,7 +90,7 @@ export const TextSplitSchema = z.object({
 
 export const TextConcatSchema = z.object({
   table: z.string().describe("Table name"),
-  columns: z.array(z.string()).describe("Columns to concatenate"),
+  columns: z.array(z.string()).min(1).describe("Columns to concatenate"),
   separator: z
     .string()
     .optional()
