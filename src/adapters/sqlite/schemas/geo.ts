@@ -87,17 +87,16 @@ const coerceNumber = (val: unknown): unknown => {
   return val;
 };
 
-const VALID_UNITS = ["km", "miles", "meters"] as const;
-
 /**
- * Coerce invalid unit values to undefined
+ * Coerce empty string units to undefined, but keep invalid units so Zod can reject them
  */
-const coerceUnit = (val: unknown): unknown =>
-  typeof val === "string" && (VALID_UNITS as readonly string[]).includes(val)
-    ? val
-    : typeof val === "string"
-      ? undefined
-      : val;
+const coerceUnit = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    if (val.trim() === "") return undefined;
+    return val;
+  }
+  return val;
+};
 
 export const GeoDistanceSchema = z.object({
   lat1: z.preprocess(

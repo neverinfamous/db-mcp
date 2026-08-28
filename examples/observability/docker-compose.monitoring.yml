@@ -24,7 +24,7 @@ services:
     restart: unless-stopped
     environment:
       - NODE_ENV=development
-      - ALLOWED_HOSTS=db-mcp,localhost,127.0.0.1
+      - ALLOWED_HOSTS=db-mcp,db-mcp:3100,localhost,127.0.0.1
     command: >
       --transport http --port 3100
       --metrics-export prometheus
