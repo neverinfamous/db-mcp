@@ -5,7 +5,7 @@ import type {
 } from "../../../../../types/index.js";
 import { destructive } from "../../../../../utils/annotations.js";
 import { sanitizeIdentifier } from "../../../../../utils/index.js";
-import { formatHandlerError } from "../../../../../utils/errors/index.js";
+import { formatHandlerError, ValidationError } from "../../../../../utils/errors/index.js";
 import { DropVirtualTableSchema } from "../../../schemas/virtual.js";
 import { DropVirtualTableOutputSchema } from "../../../schemas/virtual.js";
 
@@ -39,12 +39,11 @@ export function createDropVirtualTableTool(
           sqlValue.toUpperCase().includes("CREATE VIRTUAL TABLE");
 
         if (tableExists && !isVirtualTable) {
-          return {
-            success: false,
-            error: `'${input.tableName}' is a regular table, not a virtual table. Use sqlite_drop_table instead.`,
-            code: "VALIDATION_ERROR",
-            message: "",
-          };
+          throw new ValidationError(
+            `'${input.tableName}' is a regular table, not a virtual table. Use sqlite_drop_table instead.`,
+            "VALIDATION_ERROR",
+            { suggestion: "Use sqlite_drop_table for regular tables" }
+          );
         }
 
         const sql = input.ifExists
@@ -70,10 +69,7 @@ export function createDropVirtualTableTool(
           };
         }
       } catch (error: unknown) {
-        return {
-          ...formatHandlerError(error),
-          message: "",
-        };
+        return formatHandlerError(error);
       }
     },
   };

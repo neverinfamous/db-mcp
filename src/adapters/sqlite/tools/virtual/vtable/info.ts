@@ -5,7 +5,7 @@ import type {
 } from "../../../../../types/index.js";
 import { readOnly } from "../../../../../utils/annotations.js";
 import { sanitizeIdentifier } from "../../../../../utils/index.js";
-import { formatHandlerError } from "../../../../../utils/errors/index.js";
+import { formatHandlerError, ResourceNotFoundError, ValidationError } from "../../../../../utils/errors/index.js";
 import { VirtualTableInfoSchema } from "../../../schemas/virtual.js";
 import { VirtualTableInfoOutputSchema } from "../../../schemas/virtual.js";
 
@@ -32,16 +32,24 @@ export function createVirtualTableInfoTool(
         );
 
         if (!sqlResult.rows || sqlResult.rows.length === 0) {
-          return {
-            success: false,
-            name: input.tableName,
-            module: "unknown",
-            sql: "",
-            error: `Virtual table '${input.tableName}' not found`,
-            code: "TABLE_NOT_FOUND",
-            category: "resource",
-            recoverable: false,
-          };
+          // Check if it's a regular table first
+          const existsResult = await adapter.executeReadQuery(
+            `SELECT name FROM sqlite_master WHERE type='table' AND name=?`,
+            [input.tableName]
+          );
+          if (existsResult.rows && existsResult.rows.length > 0) {
+            throw new ValidationError(
+              `'${input.tableName}' is a regular table, not a virtual table.`,
+              "VALIDATION_ERROR",
+              { suggestion: "Use sqlite.core.describeTable for regular tables" }
+            );
+          }
+
+          throw new ResourceNotFoundError(
+            `Virtual table '${input.tableName}' not found`,
+            "TABLE_NOT_FOUND",
+            { resourceType: "table", resourceName: input.tableName }
+          );
         }
 
         const sqlStr =
@@ -88,12 +96,7 @@ export function createVirtualTableInfoTool(
           throw error;
         }
       } catch (error: unknown) {
-        return {
-          ...formatHandlerError(error),
-          name: "",
-          module: "unknown",
-          sql: "",
-        };
+        return formatHandlerError(error);
       }
     },
   };
