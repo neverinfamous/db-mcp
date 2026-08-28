@@ -217,8 +217,7 @@ export function setupRateLimiting(state: HttpTransportState): void {
     });
     logger.info("Configured RedisStore for rate limiting", { module: "HTTP" });
   } else if (
-    process.env["NODE_ENV"] !== "development" &&
-    process.env["NODE_ENV"] !== "test" &&
+    process.env["NODE_ENV"] === "production" &&
     process.env["FORCE_IN_MEMORY_RATE_LIMIT"] !== "true"
   ) {
     throw new Error(

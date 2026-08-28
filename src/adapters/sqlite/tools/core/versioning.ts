@@ -62,11 +62,11 @@ export function createEnableVersioningTool(
           (col: Record<string, unknown>) => col["name"] === "_version",
         );
 
-        const statements: string[] = [];
+
 
         if (!hasVersionColumn) {
-          statements.push(
-            `ALTER TABLE ${safeTable} ADD COLUMN _version INTEGER NOT NULL DEFAULT 1;`,
+          await adapter.executeWriteQuery(
+            `ALTER TABLE ${safeTable} ADD COLUMN _version INTEGER NOT NULL DEFAULT 1;`
           );
         }
 
@@ -78,10 +78,11 @@ FOR EACH ROW
 BEGIN
   UPDATE ${safeTable} SET _version = OLD._version + 1 WHERE rowid = OLD.rowid;
 END;`;
-        statements.push(triggerSql.trim());
+        await adapter.executeWriteQuery(triggerSql.trim());
 
-        const sql = statements.join("\n");
-        await adapter.executeScript(sql);
+        const sql = !hasVersionColumn ? 
+          `ALTER TABLE ${safeTable} ADD COLUMN _version INTEGER NOT NULL DEFAULT 1;\n${triggerSql.trim()}` : 
+          triggerSql.trim();
 
         return {
           success: true,
@@ -152,15 +153,15 @@ export function createDisableVersioningTool(
           (col: Record<string, unknown>) => col["name"] === "_version",
         );
 
-        const statements: string[] = [];
-        statements.push(`DROP TRIGGER IF EXISTS ${triggerName};`);
+        await adapter.executeWriteQuery(`DROP TRIGGER IF EXISTS ${triggerName};`);
 
         if (hasVersionColumn) {
-          statements.push(`ALTER TABLE ${safeTable} DROP COLUMN _version;`);
+          await adapter.executeWriteQuery(`ALTER TABLE ${safeTable} DROP COLUMN _version;`);
         }
 
-        const sql = statements.join("\n");
-        await adapter.executeScript(sql);
+        const sql = hasVersionColumn ? 
+          `DROP TRIGGER IF EXISTS ${triggerName};\nALTER TABLE ${safeTable} DROP COLUMN _version;` :
+          `DROP TRIGGER IF EXISTS ${triggerName};`;
 
         return {
           success: true,

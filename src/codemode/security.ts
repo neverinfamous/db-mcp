@@ -39,8 +39,7 @@ export class CodeModeSecurityManager {
         });
       });
     } else if (
-      process.env["NODE_ENV"] !== "development" &&
-      process.env["NODE_ENV"] !== "test" &&
+      process.env["NODE_ENV"] === "production" &&
       process.env["FORCE_IN_MEMORY_RATE_LIMIT"] !== "true"
     ) {
       throw new Error(

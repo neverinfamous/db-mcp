@@ -167,6 +167,23 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
             // Ignore table lookup errors here, they will fail naturally during execution
           }
         }
+      } else {
+        // If expectedVersion is provided, ensure the query actually checks for it
+        if (!input.query.toLowerCase().includes('_version')) {
+          return {
+            ...formatHandlerError(
+              new ValidationError(
+                "When providing expectedVersion, you must include '_version = ?' (or expectedVersion) in your query's WHERE clause to enforce optimistic concurrency.",
+                "VALIDATION_ERROR",
+                {
+                  suggestion: "Add 'AND _version = ?' to your query's WHERE clause and pass the expected version in your params.",
+                  details: {}
+                }
+              )
+            ),
+            rowsAffected: 0,
+          };
+        }
       }
 
       try {
