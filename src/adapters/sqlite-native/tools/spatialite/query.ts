@@ -48,7 +48,7 @@ export function createSpatialQueryTool(
 
         ensureSpatialite(adapter);
 
-        const result = await adapter.executeReadQuery(input.query);
+        const result = await adapter.executeReadQuery(input.query, input.params);
 
         return {
           success: true,
