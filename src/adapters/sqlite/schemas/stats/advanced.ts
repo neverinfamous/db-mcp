@@ -127,11 +127,13 @@ export const OutlierSchema = z.object({
     .string()
     .optional()
     .describe("Deprecated: Use conditions instead"),
-  limit: z.preprocess(coerceNumber, z.number().optional().default(100)),
+  limit: z.preprocess(coerceNumber, z.number().int().min(1).optional().default(100)),
   maxOutliers: z.preprocess(
     coerceNumber,
     z
       .number()
+      .int()
+      .min(1)
       .optional()
       .default(50)
       .describe(
