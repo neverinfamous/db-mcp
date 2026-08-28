@@ -26,26 +26,15 @@ import {
   DropTriggerOutputSchema,
 } from "../../schemas/schema.js";
 
-/**
- * Parse trigger timing from DDL (BEFORE, AFTER, INSTEAD OF).
- */
-function parseTriggerTiming(sql: string): string {
-  const upper = sql.toUpperCase();
-  if (upper.includes("INSTEAD OF")) return "INSTEAD OF";
-  if (upper.includes("BEFORE")) return "BEFORE";
-  if (upper.includes("AFTER")) return "AFTER";
-  return "UNKNOWN";
-}
-
-/**
- * Parse trigger event from DDL (INSERT, UPDATE, DELETE).
- */
-function parseTriggerEvent(sql: string): string {
-  const upper = sql.toUpperCase();
-  if (upper.includes("INSERT")) return "INSERT";
-  if (upper.includes("UPDATE")) return "UPDATE";
-  if (upper.includes("DELETE")) return "DELETE";
-  return "UNKNOWN";
+function parseTriggerDetails(sql: string): { event: string; timing: string } {
+  const regex = /CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TRIGGER\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:".*?"|'.*?'|\[.*?\]|`.*?`|[^\s]+)\s+(BEFORE|AFTER|INSTEAD\s+OF)?\s*(DELETE|INSERT|UPDATE)\b/i;
+  const match = regex.exec(sql);
+  if (match) {
+    const timing = match[1] ? match[1].toUpperCase().replace(/\s+/g, ' ') : "UNKNOWN";
+    const event = match[2] ? match[2].toUpperCase() : "UNKNOWN";
+    return { timing, event };
+  }
+  return { timing: "UNKNOWN", event: "UNKNOWN" };
 }
 
 export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
@@ -114,11 +103,12 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
           if (isSpatialiteSystemTable(tblName)) continue;
           
           const triggerSql = (row["sql"] as string) ?? "";
+          const { event, timing } = parseTriggerDetails(triggerSql);
           triggers.push({
             name: row["name"] as string,
             table: tblName,
-            event: parseTriggerEvent(triggerSql),
-            timing: parseTriggerTiming(triggerSql),
+            event,
+            timing,
             sql: triggerSql,
           });
         }
