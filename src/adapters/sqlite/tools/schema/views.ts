@@ -98,11 +98,16 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
         // Validate and quote view name
         const viewName = sanitizeIdentifier(input.viewName);
 
-        // Basic validation that it's a SELECT
-        if (!input.selectQuery.trim().toUpperCase().startsWith("SELECT")) {
+        // Basic validation that it's a SELECT, WITH, or VALUES
+        const queryUpper = input.selectQuery.trim().toUpperCase();
+        if (
+          !queryUpper.startsWith("SELECT") &&
+          !queryUpper.startsWith("WITH") &&
+          !queryUpper.startsWith("VALUES")
+        ) {
           return {
             success: false,
-            error: "View definition must be a SELECT query",
+            error: "View definition must be a SELECT, WITH, or VALUES query",
             code: "VALIDATION_ERROR",
             sql: "",
           };

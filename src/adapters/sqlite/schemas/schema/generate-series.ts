@@ -26,12 +26,19 @@ export const GenerateSeriesSchema = z.object({
   stop: z.number().describe("Stop value"),
   step: z.preprocess(
     coerceNumber,
-    z.number().optional().default(1).describe("Step value"),
+    z
+      .number()
+      .refine((val) => val !== 0, { message: "Step cannot be zero" })
+      .optional()
+      .default(1)
+      .describe("Step value"),
   ),
   limit: z.preprocess(
     coerceNumber,
     z
       .number()
+      .min(1)
+      .max(1000)
       .optional()
       .default(100)
       .describe("Maximum number of values to return (default: 100, max: 1000)"),
