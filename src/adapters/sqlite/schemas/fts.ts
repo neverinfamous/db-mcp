@@ -114,7 +114,7 @@ export const FtsSearchSchema = z.object({
       return isNaN(parsed) ? val : parsed;
     }
     return val;
-  }, z.number().optional().default(100)),
+  }, z.number().int().nonnegative().max(1000).optional().default(100)),
   highlight: z
     .boolean()
     .optional()

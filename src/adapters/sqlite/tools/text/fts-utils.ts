@@ -57,3 +57,27 @@ export function buildFts5SearchUnavailableError(): {
     hint: "FTS5 requires native SQLite backend (--sqlite-native). WASM mode (sql.js) does not include this module.",
   };
 }
+
+/**
+ * Verify a table is actually an FTS5 virtual table
+ * @throws ValidationError if it is not an FTS5 table
+ */
+export async function verifyFts5Table(adapter: SqliteAdapter, tableName: string): Promise<void> {
+  const sql = `SELECT sql FROM sqlite_master WHERE type='table' AND name=?`;
+  const result = await adapter.executeReadQuery(sql, [tableName]);
+  const row = result.rows ? result.rows[0] : undefined;
+  if (!row) {
+    const { ValidationError } = await import("../../../../utils/errors/index.js");
+    throw new ValidationError(`Table '${tableName}' does not exist`, "TABLE_NOT_FOUND", {
+      suggestion: "Run sqlite_list_tables to see available tables."
+    });
+  }
+  const rawSql = row["sql"];
+  const tableSql = (typeof rawSql === "string" ? rawSql : "").toLowerCase();
+  if (!tableSql.includes("using fts5")) {
+    const { ValidationError } = await import("../../../../utils/errors/index.js");
+    throw new ValidationError(`Table '${tableName}' is not an FTS5 virtual table`, "VALIDATION_ERROR", {
+      suggestion: "This tool can only be used with FTS5 virtual tables."
+    });
+  }
+}

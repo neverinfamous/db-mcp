@@ -43,6 +43,8 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
         // Validate FTS table name and existence
         const safeTable = sanitizeIdentifier(input.table);
         await validateTableExists(adapter, input.table);
+        const { verifyFts5Table } = await import("./fts-utils.js");
+        await verifyFts5Table(adapter, input.table);
 
         let offset = 0;
         if (input.cursor) {
@@ -54,8 +56,14 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
             const cursorOffset = Reflect.get(cursorData, "offset") as unknown;
             if (typeof cursorOffset === "number")
               offset = cursorOffset;
+            else {
+              throw new Error("Invalid offset in cursor");
+            }
           } catch {
-            /* ignore invalid cursor */
+            const { ValidationError } = await import("../../../../utils/errors/index.js");
+            throw new ValidationError("Invalid pagination cursor provided", "VALIDATION_ERROR", {
+              suggestion: "Ensure cursor is properly passed from a previous search result."
+            });
           }
         }
 
@@ -204,6 +212,8 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
         // Validate FTS table name
         const safeTable = sanitizeIdentifier(input.table);
         await validateTableExists(adapter, input.table);
+        const { verifyFts5Table } = await import("./fts-utils.js");
+        await verifyFts5Table(adapter, input.table);
 
         // Use single quotes for FTS5 MATCH strings
         const sanitizedQuery = sanitizeFtsQuery(input.query);
@@ -268,6 +278,8 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
         // Validate FTS table name and existence
         const safeTable = sanitizeIdentifier(input.table);
         await validateTableExists(adapter, input.table);
+        const { verifyFts5Table } = await import("./fts-utils.js");
+        await verifyFts5Table(adapter, input.table);
 
         // Escape single quotes in query
         const sanitizedQuery = sanitizeFtsQuery(input.query);

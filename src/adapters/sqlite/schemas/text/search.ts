@@ -246,7 +246,7 @@ export const FtsHeadlineSchema = z.object({
       .default(10)
       .describe("Number of context words around match for snippet()"),
   ),
-  limit: z.preprocess(coerceNumber, z.number().optional().default(100)),
+  limit: z.preprocess(coerceNumber, z.number().int().nonnegative().max(1000).optional().default(100)),
 });
 
 export type FuzzyMatchInput = z.infer<typeof FuzzyMatchSchema>;
