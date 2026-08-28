@@ -71,11 +71,11 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
           // validateWhereClause() removed
         }
 
-        const { sql: whereSql, params: whereParams } = input.conditions
+        const { sql: whereSql, params: whereParams } = (input.conditions || input.whereClause)
           ? buildWhereClause(input.conditions, input.whereClause)
           : { sql: "", params: [] };
 
-        const conditions = input.conditions
+        const conditions = (input.conditions || input.whereClause)
           ? ` AND ${whereSql}`
           : "";
 
@@ -88,7 +88,7 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
                         (${safeColumn} - (SELECT AVG(${safeColumn}) FROM ${safeTable} WHERE ${safeColumn} IS NOT NULL${conditions}))) /
                     (COUNT(*) - 1) as variance
              FROM ${safeTable} WHERE ${safeColumn} IS NOT NULL${conditions}`,
-             [...whereParams, ...whereParams, ...whereParams]
+             [...whereParams, ...whereParams, ...whereParams, ...whereParams, ...whereParams, ...whereParams, ...whereParams, ...whereParams, ...whereParams, ...whereParams]
           );
 
           const n = Number(statsResult.rows?.[0]?.["n"] ?? 0);
