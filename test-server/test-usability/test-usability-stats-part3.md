@@ -68,8 +68,8 @@
 
 | Tool | Fuzz Call | Hallucination Found | Fix Applied |
 |---|---|---|---|
-| `sqlite.stats.percentile` |   |   |   |
-| `sqlite.stats.correlation` |   |   |   |
+| `sqlite.stats.statsPercentile` |   |   |   |
+| `sqlite.stats.statsCorrelation` |   |   |   |
 
 ---
 
@@ -77,8 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite.stats.percentile`
-- `sqlite.stats.correlation`
+- `sqlite.stats.statsPercentile`
+- `sqlite.stats.statsCorrelation`
 
 
 ## Hallucination & Usability Fuzzing
@@ -90,8 +90,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite.stats.percentile
-- [ ] Ensure full coverage for sqlite.stats.correlation
+- [ ] Ensure full coverage for sqlite.stats.statsPercentile
+- [ ] Ensure full coverage for sqlite.stats.statsCorrelation
 
 
 ---

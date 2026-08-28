@@ -68,8 +68,8 @@
 
 | Tool | Code Mode (Happy Path) | Code Mode (Domain Error/Zod Error) |
 |---|---|---|
-| `sqlite.stats.topN` |   |   |
-| `sqlite.stats.distinct` |   |   |
+| `sqlite.stats.statsTopN` |   |   |
+| `sqlite.stats.statsDistinct` |   |   |
 
 ---
 
@@ -77,8 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite.stats.topN`
-- `sqlite.stats.distinct`
+- `sqlite.stats.statsTopN`
+- `sqlite.stats.statsDistinct`
 
 
 ## Advanced Stress Testing
@@ -90,8 +90,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite.stats.topN
-- [ ] Ensure full coverage for sqlite.stats.distinct
+- [ ] Ensure full coverage for sqlite.stats.statsTopN
+- [ ] Ensure full coverage for sqlite.stats.statsDistinct
 
 
 ---

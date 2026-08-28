@@ -68,8 +68,8 @@
 
 | Tool | Fuzz Call | Hallucination Found | Fix Applied |
 |---|---|---|---|
-| `sqlite.stats.summary` |   |   |   |
-| `sqlite.stats.frequency` |   |   |   |
+| `sqlite.stats.statsSummary` |   |   |   |
+| `sqlite.stats.statsFrequency` |   |   |   |
 
 ---
 
@@ -77,8 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite.stats.summary`
-- `sqlite.stats.frequency`
+- `sqlite.stats.statsSummary`
+- `sqlite.stats.statsFrequency`
 
 
 ## Hallucination & Usability Fuzzing
@@ -90,8 +90,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite.stats.summary
-- [ ] Ensure full coverage for sqlite.stats.frequency
+- [ ] Ensure full coverage for sqlite.stats.statsSummary
+- [ ] Ensure full coverage for sqlite.stats.statsFrequency
 
 
 ---

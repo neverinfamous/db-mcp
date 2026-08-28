@@ -68,8 +68,8 @@
 
 | Tool | Fuzz Call | Hallucination Found | Fix Applied |
 |---|---|---|---|
-| `sqlite.stats.groupBy` |   |   |   |
-| `sqlite.stats.histogram` |   |   |   |
+| `sqlite.stats.statsGroupBy` |   |   |   |
+| `sqlite.stats.statsHistogram` |   |   |   |
 
 ---
 
@@ -77,8 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite.stats.groupBy`
-- `sqlite.stats.histogram`
+- `sqlite.stats.statsGroupBy`
+- `sqlite.stats.statsHistogram`
 
 
 ## Hallucination & Usability Fuzzing
@@ -90,8 +90,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite.stats.groupBy
-- [ ] Ensure full coverage for sqlite.stats.histogram
+- [ ] Ensure full coverage for sqlite.stats.statsGroupBy
+- [ ] Ensure full coverage for sqlite.stats.statsHistogram
 
 
 ---

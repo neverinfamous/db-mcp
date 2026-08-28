@@ -68,8 +68,8 @@
 
 | Tool | Fuzz Call | Hallucination Found | Fix Applied |
 |---|---|---|---|
-| `sqlite.stats.basic` |   |   |   |
-| `sqlite.stats.count` |   |   |   |
+| `sqlite.stats.statsBasic` |   |   |   |
+| `sqlite.stats.statsCount` |   |   |   |
 
 ---
 
@@ -77,8 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite.stats.basic`
-- `sqlite.stats.count`
+- `sqlite.stats.statsBasic`
+- `sqlite.stats.statsCount`
 
 
 ## Hallucination & Usability Fuzzing
@@ -90,8 +90,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite.stats.basic
-- [ ] Ensure full coverage for sqlite.stats.count
+- [ ] Ensure full coverage for sqlite.stats.statsBasic
+- [ ] Ensure full coverage for sqlite.stats.statsCount
 
 
 ---

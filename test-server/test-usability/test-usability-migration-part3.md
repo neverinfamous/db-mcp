@@ -68,8 +68,8 @@
 
 | Tool | Fuzz Call | Hallucination Found | Fix Applied |
 |---|---|---|---|
-| `sqlite.migration.history` |   |   |   |
-| `sqlite.migration.status` |   |   |   |
+| `sqlite.migration.migrationHistory` |   |   |   |
+| `sqlite.migration.migrationStatus` |   |   |   |
 
 ---
 
@@ -77,8 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite.migration.history`
-- `sqlite.migration.status`
+- `sqlite.migration.migrationHistory`
+- `sqlite.migration.migrationStatus`
 
 
 ## Hallucination & Usability Fuzzing
@@ -90,8 +90,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite.migration.history
-- [ ] Ensure full coverage for sqlite.migration.status
+- [ ] Ensure full coverage for sqlite.migration.migrationHistory
+- [ ] Ensure full coverage for sqlite.migration.migrationStatus
 
 
 ---

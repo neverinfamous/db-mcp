@@ -68,8 +68,8 @@
 
 | Tool | Code Mode (Happy Path) | Code Mode (Domain Error/Zod Error) |
 |---|---|---|
-| `sqlite.migration.history` |   |   |
-| `sqlite.migration.status` |   |   |
+| `sqlite.migration.migrationHistory` |   |   |
+| `sqlite.migration.migrationStatus` |   |   |
 
 ---
 
@@ -77,8 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite.migration.history`
-- `sqlite.migration.status`
+- `sqlite.migration.migrationHistory`
+- `sqlite.migration.migrationStatus`
 
 
 ## Advanced Stress Testing
@@ -90,8 +90,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite.migration.history
-- [ ] Ensure full coverage for sqlite.migration.status
+- [ ] Ensure full coverage for sqlite.migration.migrationHistory
+- [ ] Ensure full coverage for sqlite.migration.migrationStatus
 
 
 ---

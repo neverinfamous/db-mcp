@@ -68,8 +68,8 @@
 
 | Tool | Code Mode (Happy Path) | Code Mode (Domain Error/Zod Error) |
 |---|---|---|
-| `sqlite.migration.init` |   |   |
-| `sqlite.migration.record` |   |   |
+| `sqlite.migration.migrationInit` |   |   |
+| `sqlite.migration.migrationRecord` |   |   |
 
 ---
 
@@ -77,8 +77,8 @@
 
 **CRITICAL**: You MUST rigorously test every single tool listed below in this test pass. Ensure that realistic data scenarios, edge cases, and all error paths are validated for each tool:
 
-- `sqlite.migration.init`
-- `sqlite.migration.record`
+- `sqlite.migration.migrationInit`
+- `sqlite.migration.migrationRecord`
 
 
 ## Advanced Stress Testing
@@ -90,8 +90,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite.migration.init
-- [ ] Ensure full coverage for sqlite.migration.record
+- [ ] Ensure full coverage for sqlite.migration.migrationInit
+- [ ] Ensure full coverage for sqlite.migration.migrationRecord
 
 
 ---

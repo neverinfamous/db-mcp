@@ -4,9 +4,16 @@ export const GROUP_PREFIX_MAP: Record<string, string> = {
   docstore: "doc_",
   transactions: "transaction_",
   shell: "sqlitesh_",
+  stats: "stats_",
+  vector: "vector_",
+  geo: "geo_",
+  admin: "",
+  introspection: "",
+  migration: "migration_",
+  codemode: "execute_",
 };
 
-export const KEEP_PREFIX_GROUPS = new Set(["replication"]);
+export const KEEP_PREFIX_GROUPS = new Set(["stats", "admin", "migration"]);
 
 export function toCodeModeName(toolName: string, groupName: string): string {
   // Explicit mappings
