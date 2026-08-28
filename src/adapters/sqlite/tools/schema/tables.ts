@@ -153,6 +153,12 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
               defaultVal = String(col.defaultValue);
             } else if (col.defaultValue === null) {
               defaultVal = "NULL";
+            } else if (col.defaultValue instanceof Uint8Array || (typeof Buffer !== 'undefined' && Buffer.isBuffer(col.defaultValue))) {
+              // Convert Buffer/Uint8Array to SQLite hex literal X'...'
+              const hex = Buffer.from(col.defaultValue as Uint8Array).toString("hex").toUpperCase();
+              defaultVal = `X'${hex}'`;
+            } else if (col.defaultValue instanceof Date) {
+              defaultVal = `'${col.defaultValue.toISOString()}'`;
             } else {
               // For objects and other types, use JSON
               defaultVal = `'${JSON.stringify(col.defaultValue).replace(/'/g, "''")}'`;

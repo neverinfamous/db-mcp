@@ -28,7 +28,7 @@ const MAX_IDENTIFIER_LENGTH = 255;
  * Allows letters, digits, underscores, spaces, parentheses, and commas
  * Prevents arbitrary SQL injection in DDL operations
  */
-const COLUMN_TYPE_PATTERN = /^[a-zA-Z0-9_ (),]*$/;
+const COLUMN_TYPE_PATTERN = /^[a-zA-Z0-9_ (),\[\]]*$/;
 
 
 /**
@@ -220,7 +220,7 @@ export function validateColumnType(type: string): string {
   if (!COLUMN_TYPE_PATTERN.test(type)) {
     throw new InvalidIdentifierError(
       type,
-      "Column type contains invalid characters. Only letters, digits, spaces, underscores, parentheses, and commas are allowed",
+      "Column type contains invalid characters. Only letters, digits, spaces, underscores, parentheses, brackets, and commas are allowed",
     );
   }
   return type;
