@@ -274,6 +274,18 @@ const ERROR_SUGGESTIONS: {
     code: "INVALID_IDENTIFIER",
   },
   {
+    pattern: /converting circular structure to json/i,
+    suggestion: "Cannot stringify circular objects to JSON.",
+    category: ErrorCategory.VALIDATION,
+    code: "JSON_SERIALIZATION_ERROR",
+  },
+  {
+    pattern: /do not know how to serialize a bigint/i,
+    suggestion: "BigInt values cannot be serialized to JSON. Convert them to string or number first.",
+    category: ErrorCategory.VALIDATION,
+    code: "JSON_SERIALIZATION_ERROR",
+  },
+  {
     pattern:
       /(expected property name|unexpected token|in JSON at position|Expected double-quoted property name)/i,
     suggestion:
