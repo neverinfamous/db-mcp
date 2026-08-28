@@ -96,12 +96,6 @@ export function createBackupTool(adapter: SqliteAdapter): ToolDefinition {
         }
         resolvedPath = pathCheck.resolvedPath;
       }
-      interface AdapterWithConfig {
-        config?: { options?: { encryptionKey?: string } };
-      }
-      const adapterConfig = (adapter as unknown as AdapterWithConfig).config;
-      const encryptionKey = adapterConfig?.options?.encryptionKey;
-      const isEncrypted = encryptionKey !== undefined && encryptionKey !== "";
       const escapedPath = resolvedPath.replace(/'/g, "''");
       
       const start = Date.now();
@@ -114,18 +108,8 @@ export function createBackupTool(adapter: SqliteAdapter): ToolDefinition {
           `Creating backup at ${nodePath.basename(resolvedPath)}...`,
         );
 
-        if (isEncrypted && encryptionKey) {
-          // SQLCipher does not support VACUUM INTO for encrypted databases directly
-          // We must use ATTACH DATABASE and sqlcipher_export
-          const escapedKey = encryptionKey.replace(/"/g, '""');
-          try { await adapter.rawQuery(`ATTACH DATABASE '${escapedPath}' AS backup_db`); } catch (err) { return { success: false, error: "DEBUG: " + (err instanceof Error ? err.stack : String(err)), code: "DEBUG" }; }
-          await adapter.rawQuery(`PRAGMA backup_db.key = "${escapedKey}"`);
-          await adapter.rawQuery(`SELECT sqlcipher_export('backup_db')`);
-          await adapter.rawQuery(`DETACH DATABASE backup_db`);
-        } else {
-          const sql = `VACUUM INTO '${escapedPath}'`;
-          await adapter.rawQuery(sql);
-        }
+        const sql = `VACUUM INTO '${escapedPath}'`;
+        await adapter.rawQuery(sql);
 
         await sendProgress(progress, 2, 2, "Backup complete");
         const duration = Date.now() - start;
@@ -218,28 +202,12 @@ export function createVacuumIntoTool(adapter: SqliteAdapter): ToolDefinition {
         }
         resolvedPath = pathCheck.resolvedPath;
       }
-      interface AdapterWithConfig {
-        config?: { options?: { encryptionKey?: string } };
-      }
-      const adapterConfig = (adapter as unknown as AdapterWithConfig).config;
-      const encryptionKey = adapterConfig?.options?.encryptionKey;
-      const isEncrypted = encryptionKey !== undefined && encryptionKey !== "";
       const escapedPath = resolvedPath.replace(/'/g, "''");
       
       const start = Date.now();
       try {
-        if (isEncrypted && encryptionKey) {
-          // SQLCipher does not support VACUUM INTO for encrypted databases directly
-          // We must use ATTACH DATABASE and sqlcipher_export
-          const escapedKey = encryptionKey.replace(/"/g, '""');
-          try { await adapter.rawQuery(`ATTACH DATABASE '${escapedPath}' AS backup_db`); } catch (err) { return { success: false, error: "DEBUG: " + (err instanceof Error ? err.stack : String(err)), code: "DEBUG" }; }
-          await adapter.rawQuery(`PRAGMA backup_db.key = "${escapedKey}"`);
-          await adapter.rawQuery(`SELECT sqlcipher_export('backup_db')`);
-          await adapter.rawQuery(`DETACH DATABASE backup_db`);
-        } else {
-          const sql = `VACUUM INTO '${escapedPath}'`;
-          await adapter.rawQuery(sql);
-        }
+        const sql = `VACUUM INTO '${escapedPath}'`;
+        await adapter.rawQuery(sql);
 
         const duration = Date.now() - start;
 
