@@ -17,6 +17,7 @@ import {
 import { isModuleAvailable, isCsvModuleAvailable } from "../analysis.js";
 import { CreateCsvTableSchema } from "../../../schemas/virtual.js";
 import { CreateCsvTableOutputSchema } from "../../../schemas/virtual.js";
+import { getAuthContext } from "../../../../../auth/auth-context.js";
 
 export function createCsvTableTool(adapter: SqliteAdapter): ToolDefinition {
   return {
@@ -29,6 +30,28 @@ export function createCsvTableTool(adapter: SqliteAdapter): ToolDefinition {
     requiredScopes: ["admin"],
     annotations: adminFs("Create CSV Table"),
     handler: async (params: unknown, _context: RequestContext) => {
+      // Enforce admin scope at handler level for defense-in-depth against Code Mode bypass
+      const authCtx = getAuthContext();
+      if (authCtx?.authenticated) {
+        const scopes = authCtx.scopes;
+        if (
+          Array.isArray(scopes) &&
+          !scopes.includes("admin") &&
+          !scopes.includes("full")
+        ) {
+          return {
+            success: false,
+            error:
+              "Admin scope is required for creating CSV tables (modifies schema and reads filesystem)",
+            code: "AUTHORIZATION_ERROR",
+            category: "authorization",
+            message: "",
+            sql: "",
+            columns: [],
+          };
+        }
+      }
+
       try {
         const input = CreateCsvTableSchema.parse(params);
 

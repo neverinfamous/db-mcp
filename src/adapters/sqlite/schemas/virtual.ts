@@ -194,7 +194,7 @@ export const AnalyzeCsvSchemaSchema = z.object({
   filePath: z.string().describe("Path to the CSV file"),
   sampleRows: z.preprocess(
     coerceNumber,
-    z.number().optional().default(100).describe("Rows to sample"),
+    z.number().int().min(1, "sampleRows must be at least 1").max(1000, "sampleRows cannot exceed 1000").optional().default(100).describe("Rows to sample (1-1000)"),
   ),
   delimiter: z
     .string()
