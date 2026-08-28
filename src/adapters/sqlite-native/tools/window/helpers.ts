@@ -34,9 +34,6 @@ export const coerceEnumValues =
   (val: unknown): unknown =>
     typeof val === "string" && allowed.includes(val) ? val : undefined;
 
-/** Valid direction values for handler-side validation (required enum). */
-export const VALID_DIRECTIONS = ["lag", "lead"] as const;
-
 /**
  * Validate table exists in database (format + existence check)
  */
@@ -232,10 +229,22 @@ export function sanitizePartitionBy(partitionBy: string): string {
     .split(",")
     .map((c) => c.trim())
     .filter(Boolean);
+  
+  const sanitized: string[] = [];
   for (const col of columns) {
-    validateIdentifier(col);
+    const colName = col.replace(/^"|"$/g, "");
+    if (colName.includes(".")) {
+      const segments = colName.split(".");
+      for (const segment of segments) {
+        validateIdentifier(segment);
+      }
+      sanitized.push(segments.map(s => sanitizeIdentifier(s)).join("."));
+    } else {
+      validateIdentifier(colName);
+      sanitized.push(sanitizeIdentifier(colName));
+    }
   }
-  return columns.map((c) => sanitizeIdentifier(c)).join(", ");
+  return sanitized.join(", ");
 }
 
 /**
@@ -250,14 +259,26 @@ export function sanitizeOrderByExpr(orderBy: string): string {
     const colToken = tokens[0];
     if (!colToken) continue;
     const colName = colToken.replace(/^"|"$/g, "");
-    validateIdentifier(colName);
+    
+    let sanitizedColName: string;
+    if (colName.includes(".")) {
+      const segments = colName.split(".");
+      for (const segment of segments) {
+        validateIdentifier(segment);
+      }
+      sanitizedColName = segments.map(s => sanitizeIdentifier(s)).join(".");
+    } else {
+      validateIdentifier(colName);
+      sanitizedColName = sanitizeIdentifier(colName);
+    }
+
     const direction = tokens[1];
     if (direction && /^(ASC|DESC)$/i.test(direction)) {
       sanitized.push(
-        `${sanitizeIdentifier(colName)} ${direction.toUpperCase()}`,
+        `${sanitizedColName} ${direction.toUpperCase()}`,
       );
     } else {
-      sanitized.push(sanitizeIdentifier(colName));
+      sanitized.push(sanitizedColName);
     }
   }
   return sanitized.join(", ");

@@ -18,7 +18,6 @@ import {
   sanitizePartitionBy,
   validateDefaultValue,
   sanitizeOrderByExpr,
-  VALID_DIRECTIONS,
 } from "./helpers.js";
 
 /**
@@ -45,21 +44,6 @@ export function createLagLeadTool(
 
         // Normalize direction to lowercase (schema describes as LAG/LEAD uppercase)
         const normalizedDirection = input.direction.toLowerCase();
-
-        // Handler-side validation for required enum (z.string() in schema)
-        if (
-          !VALID_DIRECTIONS.includes(
-            normalizedDirection as (typeof VALID_DIRECTIONS)[number],
-          )
-        ) {
-          return {
-            success: false,
-            error: `Invalid direction '${input.direction}'. Must be one of: ${VALID_DIRECTIONS.join(", ")}`,
-            code: "VALIDATION_ERROR",
-            category: "validation",
-            recoverable: false,
-          };
-        }
 
         await validateTableExists(adapter, input.table);
         await validateColumnInTable(adapter, input.table, input.column);
