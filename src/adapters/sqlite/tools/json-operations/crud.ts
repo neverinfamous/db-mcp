@@ -413,8 +413,8 @@ export function createJsonArrayAppendTool(
         const valueJson = JSON.stringify(input.value);
         // validateWhereClause() removed
         // Append by using [#] which means "end of array"
-        const appendPath = input.path.endsWith("]")
-          ? input.path.replace(/\]$/, "#]")
+        const appendPath = input.path.endsWith("[#]")
+          ? input.path
           : `${input.path}[#]`;
 
         const { sql: whereSql, params: whereParams } = buildWhereClause(
