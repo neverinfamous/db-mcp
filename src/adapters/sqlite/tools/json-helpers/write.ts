@@ -352,14 +352,27 @@ export function createJsonCollectionTool(
         let indexCount = 0;
         if (input.indexes) {
           for (const idx of input.indexes) {
-            const indexName =
-              idx.name ??
-              `idx_${input.tableName}_${idx.path.replace(/[^a-zA-Z0-9_]/g, "_")}`;
-            const safeIndexName = quoteIdentifier(indexName);
-            const indexSql = `CREATE INDEX IF NOT EXISTS ${safeIndexName} ON ${safeTableName}(json_extract(${quoteIdentifier(dataCol)}, '${idx.path}'))`;
-            sqls.push(indexSql);
-            await adapter.executeWriteQuery(indexSql, queryParams);
-            indexCount++;
+            try {
+              const indexName =
+                idx.name ??
+                `idx_${input.tableName}_${idx.path.replace(/[^a-zA-Z0-9_]/g, "_")}`;
+              const safeIndexName = quoteIdentifier(indexName);
+              const indexSql = `CREATE INDEX IF NOT EXISTS ${safeIndexName} ON ${safeTableName}(json_extract(${quoteIdentifier(dataCol)}, '${idx.path}'))`;
+              sqls.push(indexSql);
+              await adapter.executeWriteQuery(indexSql, queryParams);
+              indexCount++;
+            } catch (err) {
+              // Rollback table creation on index failure
+              await adapter.executeWriteQuery(`DROP TABLE IF EXISTS ${safeTableName}`);
+              throw new QueryError(
+                `Failed to create index for path '${idx.path}': ${(err as Error).message}. Table creation rolled back.`,
+                "INDEX_CREATION_FAILED",
+                {
+                  suggestion: "Check your JSON paths and index names.",
+                  details: { path: idx.path, error: (err as Error).message }
+                }
+              );
+            }
           }
         }
 

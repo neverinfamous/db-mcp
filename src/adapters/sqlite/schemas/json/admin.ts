@@ -116,6 +116,7 @@ export const AnalyzeJsonSchemaSchema = z.object({
     coerceNumber,
     z
       .number()
+      .min(1)
       .max(10000)
       .optional()
       .default(100)
@@ -157,6 +158,7 @@ export const JsonSecurityScanSchema = z.object({
     coerceNumber,
     z
       .number()
+      .min(1)
       .max(10000)
       .optional()
       .default(100)
