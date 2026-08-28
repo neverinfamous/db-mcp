@@ -164,6 +164,20 @@ const ERROR_SUGGESTIONS: {
     code: "CONSTRAINT_VIOLATION",
   },
   {
+    pattern: /cannot drop (PRIMARY KEY|UNIQUE) column/i,
+    suggestion:
+      "Cannot drop a column that is part of a PRIMARY KEY or UNIQUE constraint. Drop the constraint or table first.",
+    category: ErrorCategory.VALIDATION,
+    code: "DROP_COLUMN_FAILED",
+  },
+  {
+    pattern: /error in table .* after drop column/i,
+    suggestion:
+      "Cannot drop a column that is referenced by a CHECK constraint, foreign key, view, or trigger. Drop those dependent objects first.",
+    category: ErrorCategory.VALIDATION,
+    code: "DROP_COLUMN_FAILED",
+  },
+  {
     pattern: /NOT NULL constraint failed/i,
     suggestion:
       "A required column is missing a value. Provide a value or set a default.",
