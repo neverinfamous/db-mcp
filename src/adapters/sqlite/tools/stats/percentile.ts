@@ -114,7 +114,7 @@ export function createPercentileTool(adapter: SqliteAdapter): ToolDefinition {
         return {
           success: true,
           column: input.column,
-          count: rows.length,
+          count: count,
           percentiles,
         };
       } catch (error: unknown) {
