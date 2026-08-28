@@ -86,7 +86,6 @@ export function createJsonbConvertTool(adapter: SqliteAdapter): ToolDefinition {
     requiredScopes: ["write"],
     annotations: write("JSONB Convert"),
     handler: async (params: unknown, _context: RequestContext) => {
-      const queryParams: unknown[] = [];
       let input;
       try {
         input = JsonbConvertSchema.parse(params);
@@ -111,24 +110,49 @@ export function createJsonbConvertTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
-        let sql = `UPDATE ${table} SET ${column} = jsonb(${column})`;
+        // First, check for invalid JSON to provide a better hint
+        let countSql = `SELECT count(*) as total, sum(CASE WHEN json_valid(${column}) = 1 THEN 0 ELSE 1 END) as invalidCount FROM ${table}`;
+        const countParams: unknown[] = [];
+        let baseWhere = "";
+        
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(
             input.conditions,
             input.whereClause,
           );
           if (whereSql !== "") {
-            sql += ` WHERE ${whereSql}`;
-            queryParams.push(...whereParams);
+            baseWhere = whereSql;
+            countSql += ` WHERE ${whereSql}`;
+            countParams.push(...whereParams);
           }
         }
 
-        const result = await adapter.executeWriteQuery(sql, queryParams);
+        let invalidCount = 0;
+        try {
+          const countResult = await adapter.executeReadQuery(countSql, countParams);
+          const rawInvalid = countResult.rows?.[0]?.["invalidCount"];
+          invalidCount = rawInvalid != null ? Number(rawInvalid) : 0;
+        } catch {
+          // Ignore count errors, e.g., if column doesn't exist, the update will throw
+        }
+
+        let sql = `UPDATE ${table} SET ${column} = jsonb(${column}) WHERE json_valid(${column}) = 1 AND typeof(${column}) != 'blob'`;
+        if (baseWhere !== "") {
+          sql += ` AND (${baseWhere})`;
+        }
+
+        const result = await adapter.executeWriteQuery(sql, countParams);
+
+        let hint = undefined;
+        if (invalidCount > 0) {
+          hint = `Skipped ${invalidCount} rows with malformed JSON.`;
+        }
 
         return {
           success: true,
           message: `Converted ${result.rowsAffected} rows to JSONB format`,
           rowsAffected: result.rowsAffected,
+          hint,
         };
       } catch (error: unknown) {
         return formatHandlerError(error);
