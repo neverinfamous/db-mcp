@@ -71,8 +71,12 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
           // validateWhereClause() removed
         }
 
+        const { sql: whereSql, params: whereParams } = input.conditions
+          ? buildWhereClause(input.conditions, input.whereClause)
+          : { sql: "", params: [] };
+
         const conditions = input.conditions
-          ? ` AND ${buildWhereClause(input.conditions, input.whereClause).sql}`
+          ? ` AND ${whereSql}`
           : "";
 
         if (input.testType === "ttest_one") {
@@ -84,6 +88,7 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
                         (${safeColumn} - (SELECT AVG(${safeColumn}) FROM ${safeTable} WHERE ${safeColumn} IS NOT NULL${conditions}))) /
                     (COUNT(*) - 1) as variance
              FROM ${safeTable} WHERE ${safeColumn} IS NOT NULL${conditions}`,
+             [...whereParams, ...whereParams, ...whereParams]
           );
 
           const n = Number(statsResult.rows?.[0]?.["n"] ?? 0);
@@ -149,6 +154,7 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
                    (${safeColumn2} - (SELECT AVG(${safeColumn2}) FROM ${safeTable} WHERE ${safeColumn2} IS NOT NULL${conditions}))) /
                (COUNT(${safeColumn2}) - 1) as var2
              FROM ${safeTable} WHERE 1=1${conditions}`,
+             [...whereParams, ...whereParams, ...whereParams, ...whereParams, ...whereParams]
           );
 
           const n1 = Number(statsResult.rows?.[0]?.["n1"] ?? 0);
@@ -215,6 +221,7 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
              FROM ${safeTable}
              WHERE ${safeColumn} IS NOT NULL AND ${safeGroupColumn} IS NOT NULL${conditions}
              GROUP BY ${safeColumn}, ${safeGroupColumn}`,
+            [...whereParams]
           );
 
           const rowTotals = new Map<string, number>();

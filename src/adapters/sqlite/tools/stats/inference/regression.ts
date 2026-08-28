@@ -60,8 +60,12 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
           // validateWhereClause() removed
         }
 
+        const { sql: whereSql, params: whereParams } = input.conditions
+          ? buildWhereClause(input.conditions, input.whereClause)
+          : { sql: "", params: [] };
+
         const andClause = input.conditions
-          ? ` AND ${buildWhereClause(input.conditions, input.whereClause).sql}`
+          ? ` AND ${whereSql}`
           : "";
         const degree = input.degree ?? 1;
 
@@ -71,7 +75,7 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
           WHERE ${safeXColumn} IS NOT NULL AND ${safeYColumn} IS NOT NULL${andClause}
         `;
 
-        const result = await adapter.executeReadQuery(sql);
+        const result = await adapter.executeReadQuery(sql, whereParams);
         const rows = result.rows ?? [];
         const n = rows.length;
 

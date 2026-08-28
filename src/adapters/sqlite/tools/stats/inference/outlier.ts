@@ -52,8 +52,12 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
           // validateWhereClause() removed
         }
 
+        const { sql: whereSql, params: whereParams } = input.conditions
+          ? buildWhereClause(input.conditions, input.whereClause)
+          : { sql: "", params: [] };
+
         const conditions = input.conditions
-          ? ` AND ${buildWhereClause(input.conditions, input.whereClause).sql}`
+          ? ` AND ${whereSql}`
           : "";
 
         if (input.method === "zscore") {
@@ -66,6 +70,7 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
                      (COUNT(*) - 1)) as variance,
                     COUNT(*) as total
              FROM ${safeTable} WHERE ${safeColumn} IS NOT NULL${conditions}`,
+             [...whereParams, ...whereParams, ...whereParams]
           );
 
           const mean = Number(statsResult.rows?.[0]?.["mean"] ?? 0);
@@ -81,6 +86,7 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
              WHERE ${safeColumn} IS NOT NULL${conditions}
                AND (${safeColumn} < ${lowerBound} OR ${safeColumn} > ${upperBound})
              LIMIT ${input.limit}`,
+            [...whereParams]
           );
 
           const outliers = (outlierResult.rows ?? []).map((row) => {
@@ -112,6 +118,7 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
             `SELECT ${safeColumn} as value FROM ${safeTable}
              WHERE ${safeColumn} IS NOT NULL${conditions}
              ORDER BY ${safeColumn}`,
+            [...whereParams]
           );
 
           const values = (allResult.rows ?? []).map((r) => Number(r["value"]));
@@ -142,6 +149,7 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
              WHERE ${safeColumn} IS NOT NULL${conditions}
                AND (${safeColumn} < ${lowerBound} OR ${safeColumn} > ${upperBound})
              LIMIT ${input.limit}`,
+            [...whereParams]
           );
 
           const outliers = (outlierResult.rows ?? []).map((row) => {
