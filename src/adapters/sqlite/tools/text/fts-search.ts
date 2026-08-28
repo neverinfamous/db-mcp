@@ -234,7 +234,7 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const selectCols = input.includeRowData ? "*" : "rowid";
-        const sql = `SELECT ${selectCols}, ${rankExpr} as score FROM ${safeTable} WHERE ${safeTable} MATCH '${queryEscaped}' ORDER BY score`;
+        const sql = `SELECT ${selectCols}, ${rankExpr} as score FROM ${safeTable} WHERE ${safeTable} MATCH '${queryEscaped}' ORDER BY score LIMIT ${String(input.limit)}`;
         const result = await adapter.executeReadQuery(sql, queryParams);
 
         return {
@@ -325,7 +325,7 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Handle wildcard query — return all rows without MATCH
         if (input.query === "*" || input.query.trim() === "") {
-          const sql = `SELECT *, NULL as headline, NULL as snippet, NULL as rank FROM ${safeTable} ORDER BY rowid LIMIT ${String(input.limit)}`;
+          const sql = `SELECT NULL as headline, NULL as snippet, NULL as rank FROM ${safeTable} ORDER BY rowid LIMIT ${String(input.limit)}`;
           const result = await adapter.executeReadQuery(sql, queryParams);
           return {
             success: true,

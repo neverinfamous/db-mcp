@@ -153,5 +153,12 @@ export const FtsMatchInfoSchema = z.object({
     .optional()
     .default(true)
     .describe("Include full row data in results"),
+  limit: z.preprocess((val) => {
+    if (typeof val === "string") {
+      const parsed = Number(val);
+      return isNaN(parsed) ? val : parsed;
+    }
+    return val;
+  }, z.number().int().nonnegative().max(1000).optional().default(100)),
 });
 export type FtsMatchInfoInput = z.infer<typeof FtsMatchInfoSchema>;

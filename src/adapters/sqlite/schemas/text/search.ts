@@ -242,9 +242,12 @@ export const FtsHeadlineSchema = z.object({
     coerceNumber,
     z
       .number()
+      .int()
+      .min(1)
+      .max(64)
       .optional()
       .default(10)
-      .describe("Number of context words around match for snippet()"),
+      .describe("Number of context words around match for snippet() (1-64)"),
   ),
   limit: z.preprocess(coerceNumber, z.number().int().nonnegative().max(1000).optional().default(100)),
 });
