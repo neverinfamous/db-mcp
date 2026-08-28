@@ -292,7 +292,7 @@ export function createJsonGroupObjectTool(
 
           // Build the key column expression
           const keyCol = input.keyColumn
-              ? sanitizeIdentifier(input.keyColumn)
+              ? (input.allowExpressions ? input.keyColumn : sanitizeIdentifier(input.keyColumn))
               : "rowid";
 
           // Build subquery that computes the aggregate grouped by key
