@@ -51,6 +51,7 @@ export function createPragmaDatabaseListTool(
     annotations: readOnly("Database List"),
     handler: async (_params: unknown, _context: RequestContext) => {
       try {
+        PragmaDatabaseListSchema.parse(_params);
         const result = await adapter.executeReadQuery("PRAGMA database_list");
         const rows = result.rows ?? [];
         const n = rows.length;

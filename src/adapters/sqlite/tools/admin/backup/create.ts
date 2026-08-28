@@ -118,7 +118,7 @@ export function createBackupTool(adapter: SqliteAdapter): ToolDefinition {
           // SQLCipher does not support VACUUM INTO for encrypted databases directly
           // We must use ATTACH DATABASE and sqlcipher_export
           const escapedKey = encryptionKey.replace(/"/g, '""');
-          try { await adapter.rawQuery(`ATTACH DATABASE '${escapedPath}' AS backup_db`); } catch (err) { return { success: false, error: "DEBUG: " + err.stack, code: "DEBUG" }; }
+          try { await adapter.rawQuery(`ATTACH DATABASE '${escapedPath}' AS backup_db`); } catch (err) { return { success: false, error: "DEBUG: " + (err instanceof Error ? err.stack : String(err)), code: "DEBUG" }; }
           await adapter.rawQuery(`PRAGMA backup_db.key = "${escapedKey}"`);
           await adapter.rawQuery(`SELECT sqlcipher_export('backup_db')`);
           await adapter.rawQuery(`DETACH DATABASE backup_db`);
@@ -232,7 +232,7 @@ export function createVacuumIntoTool(adapter: SqliteAdapter): ToolDefinition {
           // SQLCipher does not support VACUUM INTO for encrypted databases directly
           // We must use ATTACH DATABASE and sqlcipher_export
           const escapedKey = encryptionKey.replace(/"/g, '""');
-          try { await adapter.rawQuery(`ATTACH DATABASE '${escapedPath}' AS backup_db`); } catch (err) { return { success: false, error: "DEBUG: " + err.stack, code: "DEBUG" }; }
+          try { await adapter.rawQuery(`ATTACH DATABASE '${escapedPath}' AS backup_db`); } catch (err) { return { success: false, error: "DEBUG: " + (err instanceof Error ? err.stack : String(err)), code: "DEBUG" }; }
           await adapter.rawQuery(`PRAGMA backup_db.key = "${escapedKey}"`);
           await adapter.rawQuery(`SELECT sqlcipher_export('backup_db')`);
           await adapter.rawQuery(`DETACH DATABASE backup_db`);
