@@ -111,6 +111,13 @@ const ERROR_SUGGESTIONS: {
     category: ErrorCategory.RESOURCE,
     code: "INDEX_ALREADY_EXISTS",
   },
+  {
+    pattern: /no such database/i,
+    suggestion:
+      "Database alias not found. Check if the database was attached or if the alias is correct.",
+    category: ErrorCategory.RESOURCE,
+    code: "DATABASE_NOT_FOUND",
+  },
 
   // JSON-specific errors — often caused by wrong column name
   {

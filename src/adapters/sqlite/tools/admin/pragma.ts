@@ -4,6 +4,7 @@
  * SQLite pragma queries, settings management, and data insights.
  */
 
+import { resolve } from "node:path";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
   ToolDefinition,
@@ -380,7 +381,7 @@ export function createAttachDatabaseTool(
             assertSafeIoPath(input.filepath, allowedIoRoots);
             // In attach, we need the raw path or resolved path? It should be passed to sqlite.
             // If they passed a relative path, we resolve it.
-            const resolvedPath = input.filepath; // or path.resolve
+            const resolvedPath = resolve(input.filepath);
             escapedPath = resolvedPath.replace(/'/g, "''");
             finalResolvedPath = resolvedPath;
           } catch (error: unknown) {
