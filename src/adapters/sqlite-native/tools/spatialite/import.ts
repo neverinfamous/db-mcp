@@ -57,56 +57,6 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
           try {
             // Validate JSON to ensure it's valid GeoJSON
             JSON.parse(input.data);
-
-            // Validate GeoJSON by attempting to parse it in SQLite
-            const geojsonCheck = await adapter.executeReadQuery(
-              `SELECT ST_IsValid(GeomFromGeoJSON(?)) as valid`,
-              [input.data],
-            );
-            const isValid = geojsonCheck.rows?.[0]?.["valid"];
-            if (isValid !== 1) {
-              return {
-                success: false,
-                error: `Invalid GeoJSON geometry: could not be parsed by SpatiaLite (must be a valid Geometry object)`,
-                code: "VALIDATION_ERROR",
-                category: "validation" as const,
-                recoverable: false,
-              };
-            }
-
-            // Build INSERT with parameterized values
-            // Use SetSRID(GeomFromGeoJSON(...), srid) to ensure SRID is set correctly
-            const columns = ["geom"];
-            const placeholders = [`SetSRID(GeomFromGeoJSON(?), ?)`];
-            const insertParams: unknown[] = [input.data, input.srid];
-
-            if (input.additionalData) {
-              for (const [key, value] of Object.entries(input.additionalData)) {
-                if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(key)) {
-                  return {
-                    success: false,
-                    error: `Invalid column name: '${key}'`,
-                    code: "VALIDATION_ERROR",
-                    category: "validation" as const,
-                    recoverable: false,
-                  };
-                }
-                columns.push(sanitizeIdentifier(key));
-                placeholders.push("?");
-                insertParams.push(value);
-              }
-            }
-
-            const sql = `INSERT INTO ${sanitizeIdentifier(input.tableName)} (${columns.join(", ")}) VALUES (${placeholders.join(", ")})`;
-            const insertResult = await adapter.executeWriteQuery(
-              sql,
-              insertParams,
-            );
-            return {
-              success: true,
-              message: "GeoJSON geometry imported",
-              rowsAffected: insertResult.rowsAffected ?? 1,
-            };
           } catch (e) {
             return {
               success: false,
@@ -116,6 +66,56 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
               recoverable: false,
             };
           }
+
+          // Validate GeoJSON by attempting to parse it in SQLite
+          const geojsonCheck = await adapter.executeReadQuery(
+            `SELECT ST_IsValid(GeomFromGeoJSON(?)) as valid`,
+            [input.data],
+          );
+          const isValid = geojsonCheck.rows?.[0]?.["valid"];
+          if (isValid !== 1) {
+            return {
+              success: false,
+              error: `Invalid GeoJSON geometry: could not be parsed by SpatiaLite (must be a valid Geometry object)`,
+              code: "VALIDATION_ERROR",
+              category: "validation" as const,
+              recoverable: false,
+            };
+          }
+
+          // Build INSERT with parameterized values
+          // Use SetSRID(GeomFromGeoJSON(...), srid) to ensure SRID is set correctly
+          const columns = ["geom"];
+          const placeholders = [`SetSRID(GeomFromGeoJSON(?), ?)`];
+          const insertParams: unknown[] = [input.data, input.srid];
+
+          if (input.additionalData) {
+            for (const [key, value] of Object.entries(input.additionalData)) {
+              if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(key)) {
+                return {
+                  success: false,
+                  error: `Invalid column name: '${key}'`,
+                  code: "VALIDATION_ERROR",
+                  category: "validation" as const,
+                  recoverable: false,
+                };
+              }
+              columns.push(sanitizeIdentifier(key));
+              placeholders.push("?");
+              insertParams.push(value);
+            }
+          }
+
+          const sql = `INSERT INTO ${sanitizeIdentifier(input.tableName)} (${columns.join(", ")}) VALUES (${placeholders.join(", ")})`;
+          const insertResult = await adapter.executeWriteQuery(
+            sql,
+            insertParams,
+          );
+          return {
+            success: true,
+            message: "GeoJSON geometry imported",
+            rowsAffected: insertResult.rowsAffected ?? 1,
+          };
         } else {
           wkt = input.data;
         }
