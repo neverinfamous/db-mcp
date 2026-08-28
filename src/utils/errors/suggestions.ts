@@ -119,6 +119,13 @@ const ERROR_SUGGESTIONS: {
     code: "INDEX_ALREADY_EXISTS",
   },
   {
+    pattern: /trigger .* already exists/i,
+    suggestion:
+      "Trigger already exists. Use IF NOT EXISTS or drop the existing trigger first.",
+    category: ErrorCategory.RESOURCE,
+    code: "TRIGGER_ALREADY_EXISTS",
+  },
+  {
     pattern: /no such database/i,
     suggestion:
       "Database alias not found. Check if the database was attached or if the alias is correct.",
