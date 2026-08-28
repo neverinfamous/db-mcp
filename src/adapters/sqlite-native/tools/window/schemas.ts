@@ -17,7 +17,7 @@ export const RowNumberSchema = z.object({
     .describe("Optional WHERE clause conditions"),
   limit: z.preprocess(
     coerceNumber,
-    z.number().optional().default(20).describe("Maximum rows to return"),
+    z.number().int().min(1).optional().default(20).describe("Maximum rows to return"),
   ),
 });
 
@@ -43,7 +43,7 @@ export const RankSchema = z.object({
     .describe("Optional WHERE clause conditions"),
   limit: z.preprocess(
     coerceNumber,
-    z.number().optional().default(20).describe("Maximum rows to return"),
+    z.number().int().min(1).optional().default(20).describe("Maximum rows to return"),
   ),
 });
 
@@ -78,7 +78,7 @@ export const LagLeadSchema = z.object({
     .describe("Optional WHERE clause conditions"),
   limit: z.preprocess(
     coerceNumber,
-    z.number().optional().default(20).describe("Maximum rows to return"),
+    z.number().int().min(1).optional().default(20).describe("Maximum rows to return"),
   ),
 });
 
@@ -100,7 +100,7 @@ export const RunningTotalSchema = z.object({
     .describe("Optional WHERE clause conditions"),
   limit: z.preprocess(
     coerceNumber,
-    z.number().optional().default(20).describe("Maximum rows to return"),
+    z.number().int().min(1).optional().default(20).describe("Maximum rows to return"),
   ),
 });
 
@@ -123,7 +123,7 @@ export const MovingAverageSchema = z.object({
     .describe("Optional WHERE clause conditions"),
   limit: z.preprocess(
     coerceNumber,
-    z.number().optional().default(20).describe("Maximum rows to return"),
+    z.number().int().min(1).optional().default(20).describe("Maximum rows to return"),
   ),
 });
 
@@ -145,6 +145,6 @@ export const NtileSchema = z.object({
     .describe("Optional WHERE clause conditions"),
   limit: z.preprocess(
     coerceNumber,
-    z.number().optional().default(20).describe("Maximum rows to return"),
+    z.number().int().min(1).optional().default(20).describe("Maximum rows to return"),
   ),
 });

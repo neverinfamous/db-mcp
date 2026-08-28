@@ -8,7 +8,6 @@ import { readOnly } from "../../../../utils/annotations.js";
 import { sanitizeIdentifier } from "../../../../utils/index.js";
 import {
   formatHandlerError,
-  ValidationError,
 } from "../../../../utils/errors/index.js";
 import {
   StatsSampleOutputSchema,
@@ -36,13 +35,6 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
         const input = StatsSampleSchema.parse(params);
         const queryParams: unknown[] = [];
         const effectiveSize = Math.min(input.sampleSize, MAX_SAMPLE_SIZE);
-
-        if (effectiveSize < 1) {
-          throw new ValidationError(
-            "sampleSize must be at least 1",
-            "INVALID_INPUT",
-          );
-        }
 
         const table = sanitizeIdentifier(input.table);
 

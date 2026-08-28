@@ -191,6 +191,8 @@ export const StatsSampleSchema = z.object({
     coerceNumber,
     z
       .number()
+      .int()
+      .min(1)
       .optional()
       .default(20)
       .describe(
