@@ -99,7 +99,7 @@ export function createJsonSecurityScanTool(
 
         // Build query — wrap column with json() to handle both text and JSONB
         const queryParams: unknown[] = [];
-        let sql = `SELECT json(${column}) as json_data FROM ${table}`;
+        let sql = `SELECT CASE WHEN json_error_position(${column}) = 0 THEN json(${column}) ELSE NULL END as json_data FROM ${table}`;
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(
             input.conditions,

@@ -292,7 +292,7 @@ export function createJsonNormalizeColumnTool(
         // representation via json(). This allows us to:
         // 1. Detect if original storage is JSONB (binary blob)
         // 2. Get text JSON for normalization processing
-        let selectSql = `SELECT _rowid_ AS _rid_, ${column} as raw_data, json(${column}) as json_data FROM ${table}`;
+        let selectSql = `SELECT _rowid_ AS _rid_, ${column} as raw_data, CASE WHEN json_error_position(${column}) = 0 THEN json(${column}) ELSE NULL END as json_data, CASE WHEN json_error_position(${column}) = 0 THEN 1 ELSE 0 END as is_valid FROM ${table}`;
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(
             input.conditions,
@@ -322,8 +322,17 @@ export function createJsonNormalizeColumnTool(
           const rawData = row["raw_data"];
           const jsonData = row["json_data"];
 
+          const is_valid = row["is_valid"];
+
           if (jsonData === null || jsonData === undefined) {
-            unchangedCount++;
+            if (is_valid === 0 && rawData !== null && rawData !== undefined) {
+              errorCount++;
+              if (errorCount === 1) {
+                firstError = "Malformed JSON data in column";
+              }
+            } else {
+              unchangedCount++;
+            }
             continue;
           }
 
