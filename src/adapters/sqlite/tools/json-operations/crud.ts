@@ -107,7 +107,8 @@ export function createJsonExtractTool(adapter: SqliteAdapter): ToolDefinition {
         const column = sanitizeIdentifier(input.column);
         validateJsonPath(input.path);
 
-        let sql = `SELECT json_extract(${column}, '${input.path.replace(/'/g, "''")}') as value FROM ${table}`;
+        let sql = `SELECT json_extract(${column}, ?) as value FROM ${table}`;
+        queryParams.push(input.path);
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(
             input.conditions,
@@ -177,8 +178,8 @@ export function createJsonSetTool(adapter: SqliteAdapter): ToolDefinition {
           input.conditions,
           input.whereClause,
         );
-        const sql = `UPDATE ${table} SET ${column} = json_set(${column}, '${input.path.replace(/'/g, "''")}', json('${valueJson.replace(/'/g, "''")}'))${whereSql ? " WHERE " + whereSql : ""}`;
-        queryParams.push(...whereParams);
+        const sql = `UPDATE ${table} SET ${column} = json_set(${column}, ?, json(?))${whereSql ? " WHERE " + whereSql : ""}`;
+        queryParams.push(input.path, valueJson, ...whereParams);
 
         const result = await adapter.executeWriteQuery(sql, queryParams);
 
@@ -232,8 +233,8 @@ export function createJsonRemoveTool(adapter: SqliteAdapter): ToolDefinition {
           input.conditions,
           input.whereClause,
         );
-        const sql = `UPDATE ${table} SET ${column} = json_remove(${column}, '${input.path.replace(/'/g, "''")}')${whereSql ? " WHERE " + whereSql : ""}`;
-        queryParams.push(...whereParams);
+        const sql = `UPDATE ${table} SET ${column} = json_remove(${column}, ?)${whereSql ? " WHERE " + whereSql : ""}`;
+        queryParams.push(input.path, ...whereParams);
 
         const result = await adapter.executeWriteQuery(sql, queryParams);
 
@@ -285,7 +286,8 @@ export function createJsonTypeTool(adapter: SqliteAdapter): ToolDefinition {
         const path = input.path ?? "$";
         validateJsonPath(path);
 
-        let sql = `SELECT json_type(${column}, '${path.replace(/'/g, "''")}') as type FROM ${table}`;
+        let sql = `SELECT json_type(${column}, ?) as type FROM ${table}`;
+        queryParams.push(path);
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(
             input.conditions,
@@ -342,7 +344,8 @@ export function createJsonArrayLengthTool(
         const path = input.path ?? "$";
         validateJsonPath(path);
 
-        let sql = `SELECT json_array_length(${column}, '${path.replace(/'/g, "''")}') as length FROM ${table}`;
+        let sql = `SELECT json_array_length(${column}, ?) as length FROM ${table}`;
+        queryParams.push(path);
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(
             input.conditions,
@@ -418,8 +421,8 @@ export function createJsonArrayAppendTool(
           input.conditions,
           input.whereClause,
         );
-        const sql = `UPDATE ${table} SET ${column} = json_insert(${column}, '${appendPath.replace(/'/g, "''")}', json('${valueJson.replace(/'/g, "''")}'))${whereSql ? " WHERE " + whereSql : ""}`;
-        queryParams.push(...whereParams);
+        const sql = `UPDATE ${table} SET ${column} = json_insert(${column}, ?, json(?))${whereSql ? " WHERE " + whereSql : ""}`;
+        queryParams.push(appendPath, valueJson, ...whereParams);
 
         const result = await adapter.executeWriteQuery(sql, queryParams);
 

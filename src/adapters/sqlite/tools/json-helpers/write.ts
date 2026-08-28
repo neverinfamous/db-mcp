@@ -74,7 +74,8 @@ export function createJsonInsertTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const valueJson = JSON.stringify(input.data);
-        const sql = `INSERT INTO ${safeTable} (${safeColumn}) VALUES (json('${valueJson.replace(/'/g, "''")}'))`;
+        const sql = `INSERT INTO ${safeTable} (${safeColumn}) VALUES (json(?))`;
+        queryParams.push(valueJson);
 
         const result = await adapter.executeWriteQuery(sql, queryParams);
 
@@ -147,11 +148,11 @@ export function createJsonUpdateTool(adapter: SqliteAdapter): ToolDefinition {
           input.conditions,
           input.whereClause,
         );
-        let sql = `UPDATE ${safeTable} SET ${safeColumn} = json_replace(${safeColumn}, '${input.path}', json('${valueJson.replace(/'/g, "''")}'))`;
+        let sql = `UPDATE ${safeTable} SET ${safeColumn} = json_replace(${safeColumn}, ?, json(?))`;
         if (whereSql) {
           sql += ` WHERE ${whereSql}`;
         }
-        queryParams.push(...whereParams);
+        queryParams.push(input.path, valueJson, ...whereParams);
 
         const result = await adapter.executeWriteQuery(sql, queryParams);
 
@@ -222,7 +223,8 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
         
         // Deep merge or non-object primitives -> use json_patch
         if (input.deep || typeof input.mergeData !== "object" || input.mergeData === null || Array.isArray(input.mergeData)) {
-          sql = `UPDATE ${safeTable} SET ${safeColumn} = json_patch(${safeColumn}, '${mergeJson.replace(/'/g, "''")}')`;
+          sql = `UPDATE ${safeTable} SET ${safeColumn} = json_patch(${safeColumn}, json(?))`;
+          queryParams.push(mergeJson);
         } else {
           // Shallow merge -> use json_set on top-level keys
           const keys = Object.keys(input.mergeData);
@@ -236,9 +238,10 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
           let setExpr = `json_set(${safeColumn}`;
           for (const key of keys) {
             const val = (input.mergeData as Record<string, unknown>)[key];
-            const valJson = JSON.stringify(val).replace(/'/g, "''");
+            const valJson = JSON.stringify(val);
             const safeKey = key.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-            setExpr += `, '$."${safeKey}"', json('${valJson}')`;
+            setExpr += `, '$."${safeKey}"', json(?)`;
+            queryParams.push(valJson);
           }
           setExpr += `)`;
           sql = `UPDATE ${safeTable} SET ${safeColumn} = ${setExpr}`;
