@@ -258,6 +258,13 @@ const ERROR_SUGGESTIONS: {
       "Write operations are not allowed. Check database configuration.",
     category: ErrorCategory.PERMISSION,
   },
+  {
+    pattern: /invalid regular expression/i,
+    suggestion:
+      "The regular expression pattern provided is invalid. Ensure it is well-formed.",
+    category: ErrorCategory.VALIDATION,
+    code: "INVALID_REGEX",
+  },
 
   // Codemode errors
   {

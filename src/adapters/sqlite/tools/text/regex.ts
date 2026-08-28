@@ -71,7 +71,9 @@ export function createRegexExtractTool(adapter: SqliteAdapter): ToolDefinition {
             const value =
               typeof rawValue === "string"
                 ? rawValue.substring(0, 10000)
-                : JSON.stringify(rawValue ?? "").substring(0, 10000);
+                : rawValue === null || rawValue === undefined
+                  ? ""
+                  : JSON.stringify(rawValue).substring(0, 10000);
             const match = regex.exec(value);
             // Safely coerce rowid to number, defaulting to row index or 0
             const rawRowid = row["id"];
@@ -145,7 +147,9 @@ export function createRegexMatchTool(adapter: SqliteAdapter): ToolDefinition {
             const value =
               typeof rawValue === "string"
                 ? rawValue.substring(0, 10000)
-                : JSON.stringify(rawValue ?? "").substring(0, 10000);
+                : rawValue === null || rawValue === undefined
+                  ? ""
+                  : JSON.stringify(rawValue).substring(0, 10000);
             return regex.test(value);
           })
           .map((row) => {
