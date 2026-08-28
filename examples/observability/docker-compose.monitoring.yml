@@ -84,18 +84,7 @@ services:
     networks:
       - db-mcp-net
 
-  traffic-generator:
-    image: node:20-alpine
-    container_name: db-mcp-traffic-gen
-    restart: unless-stopped
-    volumes:
-      - ./traffic-gen.js:/app/traffic-gen.js:ro
-    command: node /app/traffic-gen.js
-    depends_on:
-      db-mcp:
-        condition: service_healthy
-    networks:
-      - db-mcp-net
+
 
 volumes:
   prometheus_data:
