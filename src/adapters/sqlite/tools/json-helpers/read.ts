@@ -162,13 +162,16 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
         ) {
           for (const [path, value] of Object.entries(input.filterPaths)) {
             validateJsonPath(path);
-            const valueStr =
-              typeof value === "string"
-                ? `'${value.replace(/'/g, "''")}'`
-                : JSON.stringify(value);
-            conditions.push(
-              `json_extract(${safeColumn}, '${path}') = ${valueStr}`,
-            );
+            if (value === null) {
+              conditions.push(`json_extract(${safeColumn}, '${path}') IS NULL`);
+            } else if (typeof value === "string") {
+              conditions.push(`json_extract(${safeColumn}, '${path}') = '${value.replace(/'/g, "''")}'`);
+            } else if (typeof value === "number" || typeof value === "boolean") {
+              conditions.push(`json_extract(${safeColumn}, '${path}') = ${value}`);
+            } else {
+              const jsonStr = JSON.stringify(value).replace(/'/g, "''");
+              conditions.push(`json_extract(${safeColumn}, '${path}') = json('${jsonStr}')`);
+            }
           }
         }
 
