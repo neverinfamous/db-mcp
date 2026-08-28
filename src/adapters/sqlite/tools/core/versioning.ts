@@ -62,7 +62,14 @@ export function createEnableVersioningTool(
           (col: Record<string, unknown>) => col["name"] === "_version",
         );
 
+        const pkColumns = (pragmaCheck.rows ?? [])
+          .filter((col: Record<string, unknown>) => Number(col["pk"]) > 0)
+          .sort((a: Record<string, unknown>, b: Record<string, unknown>) => Number(a["pk"]) - Number(b["pk"]))
+          .map((col: Record<string, unknown>) => sanitizeIdentifier(String(col["name"])));
 
+        const whereClause = pkColumns.length > 0
+          ? pkColumns.map((col: string) => `${col} = OLD.${col}`).join(" AND ")
+          : `rowid = OLD.rowid`;
 
         if (!hasVersionColumn) {
           await adapter.executeWriteQuery(
@@ -76,7 +83,7 @@ CREATE TRIGGER IF NOT EXISTS ${triggerName}
 BEFORE UPDATE ON ${safeTable}
 FOR EACH ROW
 BEGIN
-  UPDATE ${safeTable} SET _version = OLD._version + 1 WHERE rowid = OLD.rowid;
+  UPDATE ${safeTable} SET _version = OLD._version + 1 WHERE ${whereClause};
 END;`;
         await adapter.executeWriteQuery(triggerSql.trim());
 
