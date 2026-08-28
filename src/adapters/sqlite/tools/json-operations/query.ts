@@ -200,15 +200,20 @@ export function createJsonGroupArrayTool(
         // Validate table name (always required)
         const table = sanitizeIdentifier(input.table);
 
-        // Validate as identifier (default, safe behavior)
-        const valueColumn = sanitizeIdentifier(input.valueColumn);
+        // Validate as identifier unless allowExpressions is true
+        const valueColumn = input.allowExpressions
+          ? input.valueColumn
+          : sanitizeIdentifier(input.valueColumn);
 
         let selectClause = `json_group_array(${valueColumn}) as array_result`;
         let groupByClause = "";
 
         if (input.groupByColumn) {
-          const groupByCol = sanitizeIdentifier(input.groupByColumn);
-          const groupAlias = input.groupByColumn;
+          const groupByCol = input.allowExpressions
+            ? input.groupByColumn
+            : sanitizeIdentifier(input.groupByColumn);
+          // Use a safe alias if it's an expression
+          const groupAlias = input.allowExpressions ? '"group_val"' : sanitizeIdentifier(input.groupByColumn);
           selectClause = `${groupByCol} AS ${groupAlias}, ${selectClause}`;
           groupByClause = ` GROUP BY ${groupByCol}`;
         }
@@ -346,18 +351,22 @@ export function createJsonGroupObjectTool(
           );
         }
 
-        // Validate as identifiers (default, safe behavior)
+        // Validate as identifiers unless allowExpressions is true
         const keyColumn = input.keyColumn
-            ? sanitizeIdentifier(input.keyColumn)
+            ? (input.allowExpressions ? input.keyColumn : sanitizeIdentifier(input.keyColumn))
             : "rowid";
-        const valueColumn = sanitizeIdentifier(input.valueColumn);
+        const valueColumn = input.allowExpressions
+          ? input.valueColumn
+          : sanitizeIdentifier(input.valueColumn);
 
         let selectClause = `json_group_object(${keyColumn}, ${valueColumn}) as object_result`;
         let groupByClause = "";
 
         if (input.groupByColumn) {
-          const groupByCol = sanitizeIdentifier(input.groupByColumn);
-          const groupAlias = input.groupByColumn;
+          const groupByCol = input.allowExpressions
+            ? input.groupByColumn
+            : sanitizeIdentifier(input.groupByColumn);
+          const groupAlias = input.allowExpressions ? '"group_val"' : sanitizeIdentifier(input.groupByColumn);
           selectClause = `${groupByCol} AS ${groupAlias}, ${selectClause}`;
           groupByClause = ` GROUP BY ${groupByCol}`;
         }

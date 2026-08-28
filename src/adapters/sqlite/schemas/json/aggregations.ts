@@ -83,6 +83,11 @@ export const JsonGroupArraySchema = z.object({
     .string()
     .optional()
     .describe("Deprecated: Use conditions instead"),
+  allowExpressions: z
+    .boolean()
+    .optional()
+    .default(false)
+    .describe("Allow SQL expressions (like json_extract) instead of strict column identifiers"),
 });
 
 export const JsonGroupObjectSchema = z.object({
@@ -119,5 +124,10 @@ export const JsonGroupObjectSchema = z.object({
     .describe(
       "Aggregate function to use for values (e.g., 'COUNT(*)', 'SUM(amount)', 'AVG(price)'). When provided, builds object from pre-aggregated subquery results.",
     ),
+  allowExpressions: z
+    .boolean()
+    .optional()
+    .default(false)
+    .describe("Allow SQL expressions (like json_extract) instead of strict column identifiers"),
 });
 
