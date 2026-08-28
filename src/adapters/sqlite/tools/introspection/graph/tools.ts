@@ -341,8 +341,7 @@ export function createCascadeSimulatorTool(
               action = "ORPHANED (parent table dropped)";
               cascadeActions++;
             } else {
-              const onAction =
-                operation === "DELETE" ? fk.onDelete : fk.onUpdate;
+              const onAction = fk.onDelete;
               switch (onAction.toUpperCase()) {
                 case "CASCADE":
                   action = `CASCADE ${operation}`;
