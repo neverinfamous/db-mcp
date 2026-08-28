@@ -64,6 +64,13 @@ const ERROR_SUGGESTIONS: {
     code: "TABLE_NOT_FOUND",
   },
   {
+    pattern: /unable to identify the object to be reindexed/i,
+    suggestion:
+      "Object not found for reindexing. Verify the table, index, or collation exists.",
+    category: ErrorCategory.RESOURCE,
+    code: "TABLE_NOT_FOUND",
+  },
+  {
     pattern: /no such column[:\s]*(['"]?)([\w.]+)\1/i,
     suggestion:
       "Column not found. Use sqlite_describe_table to see available columns.",
