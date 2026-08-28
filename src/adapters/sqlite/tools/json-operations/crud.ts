@@ -430,6 +430,12 @@ export function createJsonArrayAppendTool(
           success: true,
           message: `Appended to ${input.path} in ${table}.${column}`,
           rowsAffected: result.rowsAffected,
+          ...(result.rowsAffected === 0
+            ? {
+                warning:
+                  "No rows matched the WHERE clause — no changes were made",
+              }
+            : {}),
         };
       } catch (error: unknown) {
         return formatHandlerError(error);

@@ -12,6 +12,7 @@ export const JsonExtractOutputSchema = z
 export const JsonSetOutputSchema = z
   .object({
     success: z.boolean(),
+    message: z.string().optional(),
     rowsAffected: z.number().optional(),
     warning: z.string().optional(),
   })
@@ -20,6 +21,7 @@ export const JsonSetOutputSchema = z
 export const JsonRemoveOutputSchema = z
   .object({
     success: z.boolean(),
+    message: z.string().optional(),
     rowsAffected: z.number().optional(),
     warning: z.string().optional(),
   })
