@@ -212,24 +212,12 @@ export const MigrationHistorySchema = z
     sourceSystem: z.string().optional().describe("Filter by source system"),
     limit: z.preprocess(
       coerceNumber,
-      z
-        .union([z.number(), z.string()])
-        .refine((v) => v === undefined || typeof v === "number", {
-          message: "Expected number, received string",
-        })
-        .optional()
-        .describe("Maximum records to return (default: 50)"),
-    ),
+      z.number().min(1).max(1000).optional()
+    ).describe("Maximum records to return (default: 50)"),
     offset: z.preprocess(
       coerceNumber,
-      z
-        .union([z.number(), z.string()])
-        .refine((v) => v === undefined || typeof v === "number", {
-          message: "Expected number, received string",
-        })
-        .optional()
-        .describe("Offset for pagination (default: 0)"),
-    ),
+      z.number().min(0).optional()
+    ).describe("Offset for pagination (default: 0)"),
     compact: z
       .boolean()
       .optional()
