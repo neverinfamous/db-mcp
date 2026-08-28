@@ -213,13 +213,37 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
 
         const mergeJson = JSON.stringify(input.mergeData);
 
-        // validateWhereClause() removed
-        // Use json_patch for merging (shallow merge)
+        // Use json_patch for deep merge (RFC 7396) or json_set for shallow merge
         const { sql: whereSql, params: whereParams } = buildWhereClause(
           input.conditions,
           input.whereClause,
         );
-        let sql = `UPDATE ${safeTable} SET ${safeColumn} = json_patch(${safeColumn}, '${mergeJson.replace(/'/g, "''")}')`;
+        let sql: string;
+        
+        // Deep merge or non-object primitives -> use json_patch
+        if (input.deep || typeof input.mergeData !== "object" || input.mergeData === null || Array.isArray(input.mergeData)) {
+          sql = `UPDATE ${safeTable} SET ${safeColumn} = json_patch(${safeColumn}, '${mergeJson.replace(/'/g, "''")}')`;
+        } else {
+          // Shallow merge -> use json_set on top-level keys
+          const keys = Object.keys(input.mergeData);
+          if (keys.length === 0) {
+            return {
+              success: true,
+              message: `No keys to merge into ${input.table}.${input.column}`,
+              rowsAffected: 0,
+            };
+          }
+          let setExpr = `json_set(${safeColumn}`;
+          for (const key of keys) {
+            const val = (input.mergeData as Record<string, unknown>)[key];
+            const valJson = JSON.stringify(val).replace(/'/g, "''");
+            const safeKey = key.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+            setExpr += `, '$."${safeKey}"', json('${valJson}')`;
+          }
+          setExpr += `)`;
+          sql = `UPDATE ${safeTable} SET ${safeColumn} = ${setExpr}`;
+        }
+        
         if (whereSql) {
           sql += ` WHERE ${whereSql}`;
         }

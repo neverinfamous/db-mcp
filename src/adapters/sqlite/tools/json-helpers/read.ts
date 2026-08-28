@@ -234,10 +234,15 @@ export function createJsonValidatePathTool(): ToolDefinition {
         issues.push("Path must start with $");
       }
 
-      // Check for valid path syntax
-      const validPattern = /^\$(\.[a-zA-Z_][a-zA-Z0-9_]*|\[\d+\]|\[\*\])*$/;
-      if (!validPattern.test(path)) {
-        issues.push("Invalid path syntax. Use $.key, $[0], or $[*] patterns");
+      // Check for valid path syntax using the shared utility
+      try {
+        validateJsonPath(path, "path");
+      } catch (e: unknown) {
+        if (e instanceof Error) {
+          issues.push(e.message);
+        } else {
+          issues.push(String(e));
+        }
       }
 
       return Promise.resolve({

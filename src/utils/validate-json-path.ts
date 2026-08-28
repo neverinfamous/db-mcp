@@ -33,7 +33,7 @@ import { ValidationError } from "./errors/index.js";
  * (covers common JSON property naming conventions).
  */
 const VALID_JSON_PATH_PATTERN =
-  /^\$(\.[a-zA-Z_][a-zA-Z0-9_ -]*|\[\d+\]|\[#\]|\[\*\])*$/;
+  /^\$(\.[a-zA-Z_][a-zA-Z0-9_ -]*|\."[^"]*"|\[\d+\]|\[#\]|\[\*\])*$/;
 
 /**
  * Maximum JSON path length to prevent ReDoS on the regex.
