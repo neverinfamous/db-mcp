@@ -195,12 +195,21 @@ export function createPragmaSettingsTool(
       );
 
       try {
+        const getPragmaValue = (rows: Record<string, unknown>[] | undefined, pragmaName: string) => {
+          if (!rows || rows.length === 0 || !rows[0]) return undefined;
+          const target = pragmaName.toLowerCase();
+          for (const [k, v] of Object.entries(rows[0])) {
+            if (k.toLowerCase() === target) return v;
+          }
+          return undefined;
+        };
+
         if (input.value !== undefined) {
           // Get old value first
           const oldResult = await adapter.executeReadQuery(
             `PRAGMA ${input.pragma}`,
           );
-          const oldValue = oldResult.rows?.[0]?.[input.pragma];
+          const oldValue = getPragmaValue(oldResult.rows, input.pragma);
 
           // Set new value
           const safeValue =
@@ -220,7 +229,7 @@ export function createPragmaSettingsTool(
           const newResult = await adapter.executeReadQuery(
             `PRAGMA ${input.pragma}`,
           );
-          const newValue = newResult.rows?.[0]?.[input.pragma];
+          const newValue = getPragmaValue(newResult.rows, input.pragma);
 
           return {
             success: true,
@@ -234,7 +243,8 @@ export function createPragmaSettingsTool(
           const result = await adapter.executeReadQuery(
             `PRAGMA ${input.pragma}`,
           );
-          const value = result.rows?.[0]?.[input.pragma];
+          console.log("PRAGMA read raw result:", result);
+          const value = getPragmaValue(result.rows, input.pragma);
 
           return {
             success: true,
