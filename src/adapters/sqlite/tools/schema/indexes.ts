@@ -113,7 +113,7 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
             name: row["name"] as string,
             table: row["tbl_name"] as string,
             unique:
-              (row["sql"] as string)?.toUpperCase().includes("UNIQUE") ?? false,
+              /^\s*CREATE\s+UNIQUE\s+INDEX\b/i.test((row["sql"] as string) ?? ""),
             sql: row["sql"] as string,
           });
         }
