@@ -212,7 +212,7 @@ export const CreateRtreeTableSchema = z.object({
   tableName: z.string().describe("Name for the R-Tree table"),
   dimensions: z.preprocess(
     coerceNumber,
-    z.number().optional().default(2).describe("Number of dimensions (2-5)"),
+    z.number().int().min(1, "Dimensions must be at least 1").max(5, "Dimensions cannot exceed 5").optional().default(2).describe("Number of dimensions (1-5)"),
   ),
   idColumn: z.string().optional().default("id").describe("ID column name"),
 });
@@ -223,7 +223,7 @@ export const CreateSeriesTableSchema = z.object({
   stop: z.number().describe("Stop value"),
   step: z.preprocess(
     coerceNumber,
-    z.number().optional().default(1).describe("Step value"),
+    z.number().refine(val => val !== 0, { message: "Step cannot be zero" }).optional().default(1).describe("Step value"),
   ),
   columnName: z.string().optional().default("value").describe("Column name"),
 });

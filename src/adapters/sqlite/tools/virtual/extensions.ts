@@ -29,7 +29,7 @@ export function createRtreeTableTool(adapter: SqliteAdapter): ToolDefinition {
   return {
     name: "sqlite_create_rtree_table",
     description:
-      "Create an R-Tree virtual table for spatial indexing. Supports 2-5 dimensions.",
+      "Create an R-Tree virtual table for spatial indexing. Supports 1-5 dimensions.",
     group: "admin",
     inputSchema: CreateRtreeTableSchema,
     outputSchema: CreateRtreeTableOutputSchema,
@@ -41,19 +41,6 @@ export function createRtreeTableTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Validate table name
         sanitizeIdentifier(input.tableName);
-
-        // Validate dimensions range (handler-level since schema refinements leak)
-        if (input.dimensions < 2 || input.dimensions > 5) {
-          return {
-            success: false,
-            error: `Dimensions must be between 2 and 5, got ${input.dimensions}`,
-            code: "VALIDATION_ERROR",
-            category: "validation",
-            message: "",
-            sql: "",
-            columns: [],
-          };
-        }
 
         // Check if rtree module is available
         const rtreeAvailable = await isModuleAvailable(adapter, "rtree");
@@ -116,8 +103,10 @@ export function createSeriesTableTool(adapter: SqliteAdapter): ToolDefinition {
         const columnName = sanitizeIdentifier(input.columnName);
 
         const MAX_SERIES_LENGTH = 100000;
-        const estimatedLength =
-          Math.abs((input.stop - input.start) / input.step) + 1;
+        const estimatedLength = Math.max(
+          0,
+          Math.floor((input.stop - input.start) / input.step) + 1
+        );
         if (estimatedLength > MAX_SERIES_LENGTH) {
           return {
             success: false,
@@ -142,7 +131,11 @@ export function createSeriesTableTool(adapter: SqliteAdapter): ToolDefinition {
         } catch {
           // Fallback: insert values manually
           let insertValues = "";
-          for (let v = input.start; v <= input.stop; v += input.step) {
+          for (
+            let v = input.start;
+            input.step > 0 ? v <= input.stop : v >= input.stop;
+            v += input.step
+          ) {
             if (insertValues.length > 0) insertValues += ",";
             insertValues += `(${v})`;
           }
