@@ -39,15 +39,6 @@ export function createMigrationRisksTool(
     handler: async (params: unknown, _context: RequestContext) => {
       try {
         const input = MigrationRisksSchema.parse(params);
-        if (input.statements.length === 0) {
-          return {
-            success: false,
-            error: "statements array cannot be empty",
-            code: "VALIDATION_ERROR",
-            category: "validation",
-            recoverable: false,
-          };
-        }
 
         interface Risk {
           statement: string;
@@ -113,7 +104,13 @@ export function createMigrationRisksTool(
         for (let i = 0; i < input.statements.length; i++) {
           const rawStmt = input.statements[i];
           if (!rawStmt) continue;
-          const stmt = rawStmt.trim();
+          
+          // Remove SQL comments (single-line and multi-line) from the beginning
+          // so that validKeywords check doesn't fail on commented statements.
+          const cleanedStmt = rawStmt.replace(/^(--[^\n]*\n|\/\*[\s\S]*?\*\/|\s)+/g, '').trim();
+          if (!cleanedStmt) continue; // Skip if it was only comments/whitespace
+
+          const stmt = cleanedStmt;
           const upper = stmt.toUpperCase();
 
           const addRisk = (

@@ -155,7 +155,7 @@ export const StorageAnalysisSchema = z
         "Exclude SpatiaLite system tables from per-table breakdown (default: true)",
       ),
     limit: z
-      .preprocess(coerceNumber, z.number().optional())
+      .preprocess(coerceNumber, z.number().min(1).max(500).optional())
       .describe("Maximum number of tables to include (default: 50)"),
   })
   .default({});
@@ -214,12 +214,10 @@ export type IndexAuditInput = z.infer<typeof IndexAuditSchema>;
 export const MigrationRisksSchema = z
   .object({
     statements: z
-      .array(z.string())
-      .optional()
-      .default([])
+      .array(z.string().min(1, "statement cannot be empty string"))
+      .min(1, "statements array cannot be empty")
       .describe("Array of DDL statements to analyze for risks"),
-  })
-  .default({ statements: [] });
+  });
 
 export type MigrationRisksInput = z.infer<typeof MigrationRisksSchema>;
 

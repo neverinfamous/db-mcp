@@ -13,7 +13,6 @@ import type {
 import { readOnly } from "../../../../../utils/annotations.js";
 import { formatHandlerError } from "../../../../../utils/errors/index.js";
 import { quoteIdentifier } from "../../../../../utils/index.js";
-import { ValidationError } from "../../../../../utils/errors/classes.js";
 import {
   StorageAnalysisOutputSchema,
   StorageAnalysisSchema,
@@ -75,9 +74,6 @@ export function createStorageAnalysisTool(
         const includeDetails = input.includeTableDetails !== false;
         const excludeSystem = input.excludeSystemTables !== false;
         const limit = input.limit ?? 50;
-        if (limit < 1 || limit > 500) {
-          throw new ValidationError("limit must be between 1 and 500");
-        }
         // Gather database-level metrics
         const pageSize = await getPragmaNumber(adapter, "page_size");
         const totalPages = await getPragmaNumber(adapter, "page_count");
@@ -248,7 +244,7 @@ export function createStorageAnalysisTool(
                 name: tableName,
                 sizeBytes: estSizeBytes,
                 pctOfTotal: 0, // Cannot calculate without dbstat
-                pageCount: Math.max(1, Math.ceil(estSizeBytes / pageSize)),
+                pageCount: Math.max(1, Math.ceil(estSizeBytes / (pageSize || 4096))),
                 rowCount,
                 avgRowBytes: rowCount > 0 ? 100 : 0,
               });
