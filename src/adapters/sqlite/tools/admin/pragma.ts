@@ -195,7 +195,10 @@ export function createPragmaSettingsTool(
       );
 
       try {
-        const getPragmaValue = (rows: Record<string, unknown>[] | undefined, pragmaName: string) => {
+        const getPragmaValue = (
+          rows: Record<string, unknown>[] | undefined,
+          pragmaName: string,
+        ): unknown => {
           if (!rows || rows.length === 0 || !rows[0]) return undefined;
           const target = pragmaName.toLowerCase();
           for (const [k, v] of Object.entries(rows[0])) {
@@ -243,7 +246,6 @@ export function createPragmaSettingsTool(
           const result = await adapter.executeReadQuery(
             `PRAGMA ${input.pragma}`,
           );
-          console.log("PRAGMA read raw result:", result);
           const value = getPragmaValue(result.rows, input.pragma);
 
           return {
