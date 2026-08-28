@@ -57,7 +57,7 @@ const ERROR_SUGGESTIONS: {
 
   // Resource errors — specific codes for table/column not found
   {
-    pattern: /no such table[:\s]*(['"]?)([\w.]+)\1/i,
+    pattern: /no such table[:\s]*(['"]?)(.+?)\1(?:$|\n)/i,
     suggestion:
       "Table not found. Run sqlite_list_tables to see available tables.",
     category: ErrorCategory.RESOURCE,

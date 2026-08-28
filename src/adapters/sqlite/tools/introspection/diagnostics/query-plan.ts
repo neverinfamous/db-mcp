@@ -122,11 +122,11 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
 
           if (detailUpper.includes("SCAN")) {
             // Extract table name: "SCAN table_name" or "SCAN TABLE table_name"
-            const scanMatch = /SCAN\s+(?:TABLE\s+)?([^\s(]+)/i.exec(detail);
+            const scanMatch = /SCAN\s+(?:TABLE\s+)?(.*?)(?:\s+USING\s+|\s*\(|$)/i.exec(detail);
             table = scanMatch?.[1];
 
             const indexMatch =
-              /USING\s+(?:COVERING\s+)?INDEX\s+([^\s(]+)/i.exec(detail);
+              /USING\s+(?:COVERING\s+)?INDEX\s+(.*?)(?:\s*\(|$)/i.exec(detail);
             const indexName = indexMatch?.[1] ?? table;
 
             if (detailUpper.includes("COVERING INDEX")) {
@@ -144,10 +144,10 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
             }
           } else if (detailUpper.includes("SEARCH")) {
             scanType = "search";
-            const searchMatch = /SEARCH\s+(?:TABLE\s+)?([^\s(]+)/i.exec(detail);
+            const searchMatch = /SEARCH\s+(?:TABLE\s+)?(.*?)(?:\s+USING\s+|\s*\(|$)/i.exec(detail);
             table = searchMatch?.[1];
             const indexMatch =
-              /USING\s+(?:COVERING\s+)?INDEX\s+([^\s(]+)/i.exec(detail);
+              /USING\s+(?:COVERING\s+)?INDEX\s+(.*?)(?:\s*\(|$)/i.exec(detail);
             const indexName = indexMatch?.[1] ?? table;
             if (indexName && !SYNTHETIC_TABLES.has(indexName.toUpperCase())) {
               if (detailUpper.includes("COVERING INDEX")) {

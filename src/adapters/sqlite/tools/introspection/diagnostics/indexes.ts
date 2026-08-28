@@ -350,7 +350,7 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
                     detail.startsWith("SCAN TABLE") ||
                     detail.startsWith("SCAN ")
                   ) {
-                    const match = /SCAN (?:TABLE )?([\w_]+)/i.exec(detail);
+                    const match = /SCAN\s+(?:TABLE\s+)?(.*?)(?:\s+USING\s+|\s*\(|$)/i.exec(detail);
                     const tableName = match ? match[1] : "unknown";
                     if (tableName && tableName !== "unknown") {
                       findings.push({
