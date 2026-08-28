@@ -96,9 +96,9 @@ export function createBackupTool(adapter: SqliteAdapter): ToolDefinition {
         }
         resolvedPath = pathCheck.resolvedPath;
       }
+      const isEncrypted = !!(adapter as any).config?.options?.encryptionKey;
       const escapedPath = resolvedPath.replace(/'/g, "''");
-      const sql = `VACUUM INTO '${escapedPath}'`;
-
+      
       const start = Date.now();
       try {
         const progress = buildProgressContext(_context);
@@ -108,7 +108,21 @@ export function createBackupTool(adapter: SqliteAdapter): ToolDefinition {
           2,
           `Creating backup at ${nodePath.basename(resolvedPath)}...`,
         );
-        await adapter.executeQuery(sql);
+
+        if (isEncrypted) {
+          // SQLCipher does not support VACUUM INTO for encrypted databases directly
+          // We must use ATTACH DATABASE and sqlcipher_export
+          const encryptionKey = (adapter as any).config.options.encryptionKey;
+          const escapedKey = encryptionKey.replace(/"/g, '""');
+          await adapter.executeQuery(`ATTACH DATABASE '${escapedPath}' AS backup_db`);
+          await adapter.executeQuery(`PRAGMA backup_db.key = "${escapedKey}"`);
+          await adapter.executeQuery(`SELECT sqlcipher_export('backup_db')`);
+          await adapter.executeQuery(`DETACH DATABASE backup_db`);
+        } else {
+          const sql = `VACUUM INTO '${escapedPath}'`;
+          await adapter.executeQuery(sql);
+        }
+
         await sendProgress(progress, 2, 2, "Backup complete");
         const duration = Date.now() - start;
 
@@ -200,12 +214,25 @@ export function createVacuumIntoTool(adapter: SqliteAdapter): ToolDefinition {
         }
         resolvedPath = pathCheck.resolvedPath;
       }
+      const isEncrypted = !!(adapter as any).config?.options?.encryptionKey;
       const escapedPath = resolvedPath.replace(/'/g, "''");
-      const sql = `VACUUM INTO '${escapedPath}'`;
-
+      
       const start = Date.now();
       try {
-        await adapter.executeQuery(sql);
+        if (isEncrypted) {
+          // SQLCipher does not support VACUUM INTO for encrypted databases directly
+          // We must use ATTACH DATABASE and sqlcipher_export
+          const encryptionKey = (adapter as any).config.options.encryptionKey;
+          const escapedKey = encryptionKey.replace(/"/g, '""');
+          await adapter.executeQuery(`ATTACH DATABASE '${escapedPath}' AS backup_db`);
+          await adapter.executeQuery(`PRAGMA backup_db.key = "${escapedKey}"`);
+          await adapter.executeQuery(`SELECT sqlcipher_export('backup_db')`);
+          await adapter.executeQuery(`DETACH DATABASE backup_db`);
+        } else {
+          const sql = `VACUUM INTO '${escapedPath}'`;
+          await adapter.executeQuery(sql);
+        }
+
         const duration = Date.now() - start;
 
         // Try to get file size

@@ -324,15 +324,32 @@ if (!skipVerify) {
     
     try { copyFileSync(dbPath, encryptedDbPath); } catch (e) { writeErr(`Failed to copy for encryption: ${e.message}`); }
     
-    let key = process.env.DB_ENCRYPTION_KEY;
+    let key = process.env.DB_ENCRYPTION_KEY || process.env.DB_ENCRYPTION_KEY_HEX;
+    
+    // Check mcp_config.json first as it's the source of truth for the server
+    if (!key) {
+        try {
+            const mcpConfigPath = 'C:\\Users\\chris\\.gemini\\config\\mcp_config.json';
+            if (existsSync(mcpConfigPath)) {
+                const content = readFileSync(mcpConfigPath, 'utf8');
+                const config = JSON.parse(content);
+                if (config.mcpServers && config.mcpServers['db-mcp'] && config.mcpServers['db-mcp'].env) {
+                    const env = config.mcpServers['db-mcp'].env;
+                    if (env.DB_ENCRYPTION_KEY) key = env.DB_ENCRYPTION_KEY;
+                    else if (env.DB_ENCRYPTION_KEY_HEX) key = env.DB_ENCRYPTION_KEY_HEX;
+                }
+            }
+        } catch (e) {}
+    }
+
     if (!key) {
         try {
             const secretsPath = 'C:\\Users\\chris\\Desktop\\adamic\\secrets.env';
             if (existsSync(secretsPath)) {
                 const content = readFileSync(secretsPath, 'utf8');
-                const matches = content.match(/^DB_ENCRYPTION_KEY=(.+)$/gm);
+                const matches = content.match(/^DB_ENCRYPTION_KEY(_HEX)?=(.+)$/gm);
                 if (matches) {
-                    const keys = matches.map(m => m.replace(/^DB_ENCRYPTION_KEY=/, '').replace(/^"|"$/g, '').trim());
+                    const keys = matches.map(m => m.replace(/^DB_ENCRYPTION_KEY(_HEX)?=/, '').replace(/^"|"$/g, '').replace(/^'|'$/g, '').trim());
                     const validKeys = keys.filter(k => k !== "x''" && k !== "''" && k !== "");
                     if (validKeys.length > 0) key = validKeys[validKeys.length - 1];
                 }
