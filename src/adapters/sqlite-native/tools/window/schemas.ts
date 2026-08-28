@@ -110,7 +110,7 @@ export const MovingAverageSchema = z.object({
   orderBy: z.string().describe("Column(s) to order by"),
   windowSize: z.preprocess(
     coerceNumber,
-    z.number().describe("Number of rows in the moving window"),
+    z.number().int().min(1).describe("Number of rows in the moving window"),
   ),
   partitionBy: z.string().optional().describe("Column(s) to partition by"),
   selectColumns: z
@@ -132,7 +132,7 @@ export const NtileSchema = z.object({
   orderBy: z.string().describe("Column(s) to order by"),
   buckets: z.preprocess(
     coerceNumber,
-    z.number().describe("Number of buckets (e.g., 4 for quartiles)"),
+    z.number().int().min(1).describe("Number of buckets (e.g., 4 for quartiles)"),
   ),
   partitionBy: z.string().optional().describe("Column(s) to partition by"),
   selectColumns: z
