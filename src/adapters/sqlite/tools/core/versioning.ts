@@ -49,6 +49,19 @@ export function createEnableVersioningTool(
 
       const validationError = await validateTableExists(adapter, input.table);
       if (validationError) return { ...validationError, sql: "" };
+      
+      const tableCheck = await adapter.executeReadQuery(
+        `SELECT type FROM pragma_table_list(?) LIMIT 1`,
+        [input.table],
+      );
+      if (tableCheck.rows && tableCheck.rows.length > 0 && tableCheck.rows[0]?.["type"] === "view") {
+        return {
+          ...formatHandlerError(
+            new ValidationError(`Cannot enable versioning on a view ('${input.table}'). Versioning is only supported on tables.`),
+          ),
+          sql: "",
+        };
+      }
 
       const safeTable = sanitizeIdentifier(input.table);
       const triggerName = sanitizeIdentifier(`_mcp_version_${input.table}`);
@@ -133,7 +146,7 @@ export function createDisableVersioningTool(
       const triggerName = sanitizeIdentifier(`_mcp_version_${input.table}`);
 
       const tableCheck = await adapter.executeReadQuery(
-        `SELECT 1 FROM pragma_table_list(?) WHERE type IN ('table', 'view') LIMIT 1`,
+        `SELECT type FROM pragma_table_list(?) LIMIT 1`,
         [input.table],
       );
       if (!tableCheck.rows || tableCheck.rows.length === 0) {
@@ -147,6 +160,15 @@ export function createDisableVersioningTool(
         return {
           ...formatHandlerError(
             new ValidationError(`Table '${input.table}' does not exist.`),
+          ),
+          sql: "",
+        };
+      }
+      
+      if (tableCheck.rows[0]?.["type"] === "view") {
+        return {
+          ...formatHandlerError(
+            new ValidationError(`Cannot disable versioning on a view ('${input.table}'). Versioning is only supported on tables.`),
           ),
           sql: "",
         };
