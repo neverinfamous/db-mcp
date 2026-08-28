@@ -59,24 +59,31 @@ export function createPercentileTool(adapter: SqliteAdapter): ToolDefinition {
         const table = sanitizeIdentifier(input.table);
         const column = sanitizeIdentifier(input.column);
 
-        let sql = `SELECT ${column} as value FROM ${table} WHERE ${column} IS NOT NULL`;
+        let whereSql = "";
         if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(
+          const { sql: wSql, params: wParams } = buildWhereClause(
             input.conditions,
             input.whereClause,
           );
-          if (whereSql !== "") {
-            sql += ` AND ${whereSql}`;
-            queryParams.push(...whereParams);
+          if (wSql !== "") {
+            whereSql = wSql;
+            queryParams.push(...wParams);
           }
         }
-        sql += ` ORDER BY ${column}`;
 
-        const result = await adapter.executeReadQuery(sql, queryParams);
-        const rows = result.rows ?? [];
-        if (rows.length === 0) {
+        let countSql = `SELECT COUNT(${column}) as count FROM ${table} WHERE ${column} IS NOT NULL`;
+        if (whereSql !== "") {
+          countSql += ` AND ${whereSql}`;
+        }
+        
+        const countResult = await adapter.executeReadQuery(countSql, queryParams);
+        const count = Number(countResult.rows?.[0]?.["count"] ?? 0);
+        
+        if (count === 0) {
           return {
             success: true,
+            column: input.column,
+            count: 0,
             percentiles: input.percentiles.map((p) => ({
               percentile: p,
               value: null,
@@ -84,15 +91,25 @@ export function createPercentileTool(adapter: SqliteAdapter): ToolDefinition {
           };
         }
 
-        const percentiles = input.percentiles.map((p) => {
-          const index = Math.ceil((p / 100) * rows.length) - 1;
-          const safeIndex = Math.max(0, Math.min(index, rows.length - 1));
-          const row = rows[safeIndex];
-          return {
+        const percentiles = [];
+        for (const p of input.percentiles) {
+          const index = Math.ceil((p / 100) * count) - 1;
+          const safeIndex = Math.max(0, Math.min(index, count - 1));
+          
+          let pSql = `SELECT ${column} as value FROM ${table} WHERE ${column} IS NOT NULL`;
+          if (whereSql !== "") {
+            pSql += ` AND ${whereSql}`;
+          }
+          pSql += ` ORDER BY ${column} LIMIT 1 OFFSET ${safeIndex}`;
+          
+          const pResult = await adapter.executeReadQuery(pSql, queryParams);
+          const pRow = pResult.rows?.[0];
+          
+          percentiles.push({
             percentile: p,
-            value: row ? Number(row["value"]) : null,
-          };
-        });
+            value: pRow ? Number(pRow["value"]) : null,
+          });
+        }
 
         return {
           success: true,

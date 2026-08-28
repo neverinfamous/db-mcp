@@ -74,9 +74,15 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
         const col1 = sanitizeIdentifier(input.column1);
         const col2 = sanitizeIdentifier(input.column2);
 
-        let sql = `SELECT ${col1} as x, ${col2} as y
-                  FROM ${table}
-                  WHERE ${col1} IS NOT NULL AND ${col2} IS NOT NULL`;
+        let sql = `SELECT 
+          COUNT(*) as n,
+          SUM(CAST(${col1} AS REAL)) as sumX,
+          SUM(CAST(${col2} AS REAL)) as sumY,
+          SUM(CAST(${col1} AS REAL) * CAST(${col2} AS REAL)) as sumXY,
+          SUM(CAST(${col1} AS REAL) * CAST(${col1} AS REAL)) as sumX2,
+          SUM(CAST(${col2} AS REAL) * CAST(${col2} AS REAL)) as sumY2
+          FROM ${table}
+          WHERE ${col1} IS NOT NULL AND ${col2} IS NOT NULL`;
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(
             input.conditions,
@@ -89,29 +95,25 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const result = await adapter.executeReadQuery(sql, queryParams);
-        const rows = result.rows ?? [];
-        const n = rows.length;
+        const row = result.rows?.[0];
 
-        if (n < 2) {
+        if (!row || Number(row["n"]) < 2) {
           return {
             success: true,
+            column1: input.column1,
+            column2: input.column2,
+            n: row ? Number(row["n"]) : 0,
             correlation: null,
             message: "Need at least 2 data points",
           };
         }
 
-        let sumX = 0, sumY = 0, sumXY = 0, sumX2 = 0, sumY2 = 0;
-        for (let i = 0; i < n; i++) {
-          const row = rows[i];
-          if (!row) continue;
-          const x = Number(row["x"]);
-          const y = Number(row["y"]);
-          sumX += x;
-          sumY += y;
-          sumXY += x * y;
-          sumX2 += x * x;
-          sumY2 += y * y;
-        }
+        const n = Number(row["n"]);
+        const sumX = Number(row["sumX"]);
+        const sumY = Number(row["sumY"]);
+        const sumXY = Number(row["sumXY"]);
+        const sumX2 = Number(row["sumX2"]);
+        const sumY2 = Number(row["sumY2"]);
 
         const numerator = n * sumXY - sumX * sumY;
         const denominator = Math.sqrt(
