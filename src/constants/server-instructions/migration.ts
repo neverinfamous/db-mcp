@@ -15,7 +15,7 @@ export const MIGRATION_HELP = `# db-mcp Help — Migration Tracking (6 tools)
 // Initialize tracking table (idempotent — safe to call multiple times)
 sqlite_migration_init();
 
-// Apply migration: executes SQL and records atomically. If SQL fails, no record is created
+// Apply migration: executes SQL and records atomically. If SQL fails, a tracking record is still created with status 'failed'
 // SHA-256 dedup — submitting the same SQL twice is rejected as a duplicate
 sqlite_migration_apply({
   version: "2024-01-15-add-users",

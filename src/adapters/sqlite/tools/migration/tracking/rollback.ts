@@ -150,7 +150,18 @@ export function createMigrationRollbackTool(
         }
 
         validateMigrationSql(rollbackSql);
-        await adapter.executeScript(rollbackSql);
+        try {
+          await adapter.executeScript(rollbackSql);
+        } catch (execError) {
+          const structured = formatHandlerError(execError);
+          return {
+            success: false,
+            error: `Rollback execution failed: ${structured.error}`,
+            code: "ROLLBACK_EXECUTION_FAILED",
+            category: "domain",
+            recoverable: false,
+          };
+        }
 
         await adapter.executeQuery(
           `UPDATE "${MIGRATIONS_TABLE}" SET status = 'rolled_back', rolled_back_at = datetime('now') WHERE id = ?`,

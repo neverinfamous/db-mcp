@@ -69,6 +69,13 @@ export async function isMigrationTableInitialized(
  */
 export function validateMigrationSql(sql: string): void {
   const cleanSql = sql.replace(/\/\*[\s\S]*?\*\//g, "").replace(/--.*$/gm, "");
+  
+  if (!cleanSql.trim()) {
+    throw new ValidationError(
+      `Migration validation failed: SQL contains no executable statements`,
+    );
+  }
+
   const upperSql = cleanSql.toUpperCase();
   if (
     upperSql.includes("ATTACH ") ||
