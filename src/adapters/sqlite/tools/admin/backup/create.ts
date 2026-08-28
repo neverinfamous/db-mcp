@@ -114,13 +114,13 @@ export function createBackupTool(adapter: SqliteAdapter): ToolDefinition {
           // We must use ATTACH DATABASE and sqlcipher_export
           const encryptionKey = (adapter as any).config.options.encryptionKey;
           const escapedKey = encryptionKey.replace(/"/g, '""');
-          await adapter.executeQuery(`ATTACH DATABASE '${escapedPath}' AS backup_db`);
-          await adapter.executeQuery(`PRAGMA backup_db.key = "${escapedKey}"`);
-          await adapter.executeQuery(`SELECT sqlcipher_export('backup_db')`);
-          await adapter.executeQuery(`DETACH DATABASE backup_db`);
+          await adapter.rawQuery(`ATTACH DATABASE '${escapedPath}' AS backup_db`);
+          await adapter.rawQuery(`PRAGMA backup_db.key = "${escapedKey}"`);
+          await adapter.rawQuery(`SELECT sqlcipher_export('backup_db')`);
+          await adapter.rawQuery(`DETACH DATABASE backup_db`);
         } else {
           const sql = `VACUUM INTO '${escapedPath}'`;
-          await adapter.executeQuery(sql);
+          await adapter.rawQuery(sql);
         }
 
         await sendProgress(progress, 2, 2, "Backup complete");
@@ -224,13 +224,13 @@ export function createVacuumIntoTool(adapter: SqliteAdapter): ToolDefinition {
           // We must use ATTACH DATABASE and sqlcipher_export
           const encryptionKey = (adapter as any).config.options.encryptionKey;
           const escapedKey = encryptionKey.replace(/"/g, '""');
-          await adapter.executeQuery(`ATTACH DATABASE '${escapedPath}' AS backup_db`);
-          await adapter.executeQuery(`PRAGMA backup_db.key = "${escapedKey}"`);
-          await adapter.executeQuery(`SELECT sqlcipher_export('backup_db')`);
-          await adapter.executeQuery(`DETACH DATABASE backup_db`);
+          await adapter.rawQuery(`ATTACH DATABASE '${escapedPath}' AS backup_db`);
+          await adapter.rawQuery(`PRAGMA backup_db.key = "${escapedKey}"`);
+          await adapter.rawQuery(`SELECT sqlcipher_export('backup_db')`);
+          await adapter.rawQuery(`DETACH DATABASE backup_db`);
         } else {
           const sql = `VACUUM INTO '${escapedPath}'`;
-          await adapter.executeQuery(sql);
+          await adapter.rawQuery(sql);
         }
 
         const duration = Date.now() - start;
