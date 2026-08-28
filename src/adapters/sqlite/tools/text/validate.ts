@@ -88,10 +88,13 @@ export function createTextNormalizeTool(
                   ? parseInt(rawRowid, 10) || 0
                   : 0;
             const rawOriginal = row["value"];
+            if (rawOriginal === null || rawOriginal === undefined) {
+              continue;
+            }
             const original =
               typeof rawOriginal === "string"
                 ? rawOriginal
-                : JSON.stringify(rawOriginal ?? "");
+                : JSON.stringify(rawOriginal);
             let normalized: string;
 
             if (normalizedMode === "strip_accents") {

@@ -19,7 +19,9 @@ export const TextNormalizeOutputSchema = z
       .array(
         z.object({
           rowid: z.number(),
+          original: z.string().optional(),
           normalized: z.string(),
+          matches: z.boolean().optional(),
         }),
       )
       .optional(),
