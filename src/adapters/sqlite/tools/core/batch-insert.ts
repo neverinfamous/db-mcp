@@ -17,6 +17,17 @@ import { validateTableExists } from "./convenience-schemas.js";
 import { sanitizeIdentifier } from "../../../../utils/identifiers.js";
 
 /**
+ * Normalize JS values for SQLite parameter binding.
+ */
+function normalizeValue(v: unknown): unknown {
+  if (v === null || v === undefined) return null;
+  if (v instanceof Date) return v.toISOString();
+  if (Buffer.isBuffer(v) || v instanceof Uint8Array) return v;
+  if (typeof v === 'object') return JSON.stringify(v);
+  return v;
+}
+
+/**
  * Execute a batch insert
  */
 export function createBatchInsertTool(adapter: SqliteAdapter): ToolDefinition {
@@ -66,7 +77,7 @@ export function createBatchInsertTool(adapter: SqliteAdapter): ToolDefinition {
 
       for (const row of input.rows) {
         for (const col of columns) {
-          queryParams.push(row[col] ?? null);
+          queryParams.push(normalizeValue(row[col] ?? null));
         }
         valueGroups.push(placeholderGroup);
       }

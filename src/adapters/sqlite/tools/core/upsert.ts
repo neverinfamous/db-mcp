@@ -19,6 +19,17 @@ import { validateTableExists } from "./convenience-schemas.js";
 import { sanitizeIdentifier } from "../../../../utils/identifiers.js";
 
 /**
+ * Normalize JS values for SQLite parameter binding.
+ */
+function normalizeValue(v: unknown): unknown {
+  if (v === null || v === undefined) return null;
+  if (v instanceof Date) return v.toISOString();
+  if (Buffer.isBuffer(v) || v instanceof Uint8Array) return v;
+  if (typeof v === 'object') return JSON.stringify(v);
+  return v;
+}
+
+/**
  * Execute an upsert (INSERT ... ON CONFLICT DO UPDATE)
  */
 export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
@@ -90,7 +101,7 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       const columns = Object.keys(input.data);
-      const values = Object.values(input.data);
+      const values = Object.values(input.data).map(normalizeValue);
       const placeholders = columns.map(() => "?").join(", ");
 
       const safeTable = sanitizeIdentifier(input.table);
