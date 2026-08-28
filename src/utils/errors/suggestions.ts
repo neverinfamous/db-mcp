@@ -68,7 +68,7 @@ const ERROR_SUGGESTIONS: {
     suggestion:
       "Object not found for reindexing. Verify the table, index, or collation exists.",
     category: ErrorCategory.RESOURCE,
-    code: "TABLE_NOT_FOUND",
+    code: "OBJECT_NOT_FOUND",
   },
   {
     pattern: /no such column[:\s]*(['"]?)([\w.]+)\1/i,

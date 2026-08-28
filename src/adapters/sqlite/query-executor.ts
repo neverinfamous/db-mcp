@@ -37,13 +37,13 @@ export function translateSqliteError(
   const improvedMessage = `${operation} failed: ${message}`;
   const details: Record<string, unknown> = { sql };
 
-  if (match?.code === "TABLE_NOT_FOUND") {
+  if (match?.code === "TABLE_NOT_FOUND" || match?.code === "OBJECT_NOT_FOUND") {
     const tableName = match.match?.[2] ?? "unknown";
     throw new ResourceNotFoundError(
-      `Table '${tableName}' not found`,
-      "TABLE_NOT_FOUND",
+      match?.code === "OBJECT_NOT_FOUND" ? "Object not found" : `Table '${tableName}' not found`,
+      match.code,
       {
-        resourceType: "table",
+        resourceType: match?.code === "OBJECT_NOT_FOUND" ? "object" : "table",
         resourceName: tableName,
         details,
         suggestion: match.suggestion,
