@@ -84,7 +84,7 @@ export const FtsCreateSchema = z.object({
     .optional()
     .describe("Name of the FTS table to create (alias)"),
   sourceTable: z.string().describe("Source table to index"),
-  columns: z.array(z.string()).describe("Columns to include in the index"),
+  columns: z.array(z.string()).min(1, "Must provide at least one column").describe("Columns to include in the index"),
   contentTable: z
     .string()
     .optional()
