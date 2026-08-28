@@ -98,6 +98,15 @@ export function createSpatialTableTool(
         // Build column definitions
         const columns = ["id INTEGER PRIMARY KEY AUTOINCREMENT"];
         for (const col of input.additionalColumns) {
+          if (col.name === input.geometryColumn) {
+            return {
+              success: false,
+              error: `Additional column name '${col.name}' conflicts with geometry column name.`,
+              code: "VALIDATION_ERROR",
+              category: "validation" as const,
+              recoverable: false,
+            };
+          }
           try {
             validateIdentifier(col.name);
           } catch {
@@ -120,8 +129,27 @@ export function createSpatialTableTool(
         // Add geometry column using SpatiaLite
         // NOTE: AddGeometryColumn is a SELECT function, must use executeReadQuery
         const addResult = await adapter.executeReadQuery(
-          `SELECT AddGeometryColumn('${input.tableName}', '${input.geometryColumn}', ${input.srid}, '${input.geometryType}', 'XY')`,
+          `SELECT AddGeometryColumn('${input.tableName}', '${input.geometryColumn}', ${input.srid}, '${input.geometryType}', 'XY') as res`,
         );
+        
+        const successVal = addResult.rows?.[0]?.["res"];
+        if (successVal === 0) {
+          // Attempt cleanup
+          try {
+            await adapter.executeWriteQuery(
+              `DROP TABLE ${sanitizeIdentifier(input.tableName)}`,
+            );
+          } catch {
+            // Ignore cleanup errors
+          }
+          return {
+            success: false,
+            error: `Failed to create geometry column '${input.geometryColumn}'. Table creation rolled back.`,
+            code: "SPATIALITE_CREATE_FAILED",
+            category: "internal" as const,
+            recoverable: false,
+          };
+        }
 
         // Verify the geometry column was created
         const verifyResult = await adapter.executeReadQuery(
@@ -130,7 +158,7 @@ export function createSpatialTableTool(
         if (!verifyResult.rows || verifyResult.rows.length === 0) {
           return {
             success: false,
-            error: `Failed to create geometry column '${input.geometryColumn}'. AddGeometryColumn returned: ${JSON.stringify(addResult.rows)}`,
+            error: `Failed to verify geometry column '${input.geometryColumn}'.`,
             code: "SPATIALITE_CREATE_FAILED",
             category: "internal" as const,
             recoverable: false,
