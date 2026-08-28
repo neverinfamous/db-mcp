@@ -19,6 +19,13 @@ const ERROR_SUGGESTIONS: {
 }[] = [
   // Validation errors
   {
+    pattern: /unknown datatype/i,
+    suggestion:
+      "The specified data type is not recognized. If using STRICT mode, only INT, INTEGER, REAL, TEXT, BLOB, or ANY are allowed.",
+    category: ErrorCategory.VALIDATION,
+    code: "INVALID_DATATYPE",
+  },
+  {
     pattern: /invalid table name/i,
     suggestion:
       "Table names must start with a letter or underscore, followed by letters, numbers, or underscores only.",
