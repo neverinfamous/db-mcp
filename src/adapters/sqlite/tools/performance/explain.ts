@@ -23,7 +23,7 @@ export function createExplainQueryTool(adapter: SqliteAdapter): ToolDefinition {
         const input = ExplainQuerySchema.parse(params);
         
         // Use EXPLAIN QUERY PLAN
-        const result = await adapter.executeReadQuery(`EXPLAIN QUERY PLAN ${input.query}`);
+        const result = await adapter.executeReadQuery(`EXPLAIN QUERY PLAN ${input.query}`, input.parameters);
         
         return {
           success: true,
@@ -51,7 +51,7 @@ export function createQueryCostTool(adapter: SqliteAdapter): ToolDefinition {
         const input = QueryCostSchema.parse(params);
         
         // Use EXPLAIN QUERY PLAN
-        const result = await adapter.executeReadQuery(`EXPLAIN QUERY PLAN ${input.query}`);
+        const result = await adapter.executeReadQuery(`EXPLAIN QUERY PLAN ${input.query}`, input.parameters);
         
         // Very basic heuristic for cost based on operations:
         // Table scans are expensive, index lookups are cheaper.
@@ -59,9 +59,9 @@ export function createQueryCostTool(adapter: SqliteAdapter): ToolDefinition {
         for (const row of result.rows ?? []) {
           const detailValue = row["detail"];
           const detail = (typeof detailValue === "string" ? detailValue : "").toLowerCase();
-          if (detail.includes("scan table")) {
+          if (detail.includes("scan ")) {
             cost += 1000;
-          } else if (detail.includes("search table")) {
+          } else if (detail.includes("search ")) {
             if (detail.includes("using index")) {
               cost += 10;
             } else if (detail.includes("using covering index")) {
