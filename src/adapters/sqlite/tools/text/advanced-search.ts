@@ -111,8 +111,9 @@ export function createAdvancedSearchTool(
 
           // Fuzzy match (Levenshtein ratio)
           if (input.techniques.includes("fuzzy")) {
-            const distance = levenshtein(input.searchTerm, text);
             const maxLen = Math.max(input.searchTerm.length, text.length);
+            const maxDist = Math.ceil(maxLen * (1 - input.fuzzyThreshold));
+            const distance = levenshtein(input.searchTerm, text, maxDist);
             const similarity = maxLen === 0 ? 1 : 1 - distance / maxLen;
             if (similarity >= input.fuzzyThreshold) {
               matches.push({ type: "fuzzy", score: similarity });

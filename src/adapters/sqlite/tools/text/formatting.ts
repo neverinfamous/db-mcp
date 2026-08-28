@@ -267,7 +267,11 @@ export { createTextSubstringTool } from "./substring.js";
 /**
  * Calculate Levenshtein distance between two strings
  */
-export function levenshtein(a: string, b: string): number {
+export function levenshtein(
+  a: string,
+  b: string,
+  maxDistance?: number,
+): number {
   const aLower = a.toLowerCase();
   const bLower = b.toLowerCase();
 
@@ -275,6 +279,19 @@ export function levenshtein(a: string, b: string): number {
   if (aLower === bLower) return 0;
   if (aLower.length === 0) return bLower.length;
   if (bLower.length === 0) return aLower.length;
+
+  // Early exit if length difference exceeds maxDistance
+  if (
+    maxDistance !== undefined &&
+    Math.abs(aLower.length - bLower.length) > maxDistance
+  ) {
+    return Math.abs(aLower.length - bLower.length);
+  }
+
+  // Guard against massive strings to prevent OOM / CPU exhaustion
+  if (aLower.length > 255 || bLower.length > 255) {
+    return Math.max(aLower.length, bLower.length);
+  }
 
   // Create matrix with proper initialization
   const rows = bLower.length + 1;

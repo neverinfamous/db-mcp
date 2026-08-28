@@ -74,7 +74,7 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
             let bestDistance = Infinity;
 
             for (const token of tokens) {
-              const dist = levenshtein(input.search, token);
+              const dist = levenshtein(input.search, token, input.maxDistance);
               if (dist < bestDistance) {
                 bestDistance = dist;
                 bestToken = token;
@@ -91,7 +91,7 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
             }
           } else {
             // Legacy behavior: match against entire column value
-            const distance = levenshtein(input.search, value);
+            const distance = levenshtein(input.search, value, input.maxDistance);
             if (distance <= input.maxDistance) {
               matches.push({ value, distance });
             }
