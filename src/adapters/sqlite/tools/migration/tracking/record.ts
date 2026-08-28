@@ -39,6 +39,8 @@ export function createMigrationRecordTool(
             error:
               "Migration tracking not initialized. Run sqlite_migration_init first.",
             code: "MIGRATION_NOT_INITIALIZED",
+            category: "domain",
+            recoverable: false,
           };
         }
 
@@ -55,6 +57,8 @@ export function createMigrationRecordTool(
             success: false,
             error: `Duplicate migration: SQL matches existing migration #${String(existing?.["id"])} (version: ${String(existing?.["version"])})`,
             code: "DUPLICATE_MIGRATION",
+            category: "domain",
+            recoverable: false,
           };
         }
 
@@ -69,6 +73,8 @@ export function createMigrationRecordTool(
             success: false,
             error: `Duplicate version: '${input.version}' already exists (id=${String(existing?.["id"])}, status=${String(existing?.["status"])}). Use a unique version identifier.`,
             code: "DUPLICATE_VERSION",
+            category: "domain",
+            recoverable: false,
           };
         }
 

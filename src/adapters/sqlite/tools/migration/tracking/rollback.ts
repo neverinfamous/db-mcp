@@ -39,6 +39,8 @@ export function createMigrationRollbackTool(
             error:
               "Migration tracking not initialized. Run sqlite_migration_init first.",
             code: "MIGRATION_NOT_INITIALIZED",
+          category: "domain",
+          recoverable: false,
           };
         }
 
@@ -58,6 +60,8 @@ export function createMigrationRollbackTool(
             success: false,
             error: `Migration not found: ${input.id !== undefined ? `id=${input.id}` : `version=${input.version}`}`,
             code: "MIGRATION_NOT_FOUND",
+          category: "domain",
+          recoverable: false,
           };
         }
 
@@ -67,6 +71,8 @@ export function createMigrationRollbackTool(
             success: false,
             error: "Migration record not found",
             code: "MIGRATION_NOT_FOUND",
+          category: "domain",
+          recoverable: false,
           };
         }
 
@@ -76,6 +82,8 @@ export function createMigrationRollbackTool(
             success: false,
             error: `Migration '${migration["version"] as string}' (id=${String(migration["id"])}) is already rolled back`,
             code: "ALREADY_ROLLED_BACK",
+          category: "domain",
+          recoverable: false,
           };
         }
 
@@ -111,6 +119,8 @@ export function createMigrationRollbackTool(
             rollbackSql: null,
             error: `No rollback SQL recorded for migration '${migration["version"] as string}' (id=${String(migration["id"])})`,
             code: "ROLLBACK_SQL_MISSING",
+          category: "domain",
+          recoverable: false,
           };
         }
 
@@ -126,6 +136,8 @@ export function createMigrationRollbackTool(
             rollbackSql,
             error: `Rollback SQL contains only comments — no executable statements. SQL: "${rollbackSql}"`,
             code: "ROLLBACK_SQL_INVALID",
+          category: "domain",
+          recoverable: false,
           };
         }
 

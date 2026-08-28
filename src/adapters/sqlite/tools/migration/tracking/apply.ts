@@ -44,6 +44,8 @@ export function createMigrationApplyTool(
             error:
               "Migration tracking not initialized. Run sqlite_migration_init first.",
             code: "MIGRATION_NOT_INITIALIZED",
+          category: "domain",
+          recoverable: false,
           };
         }
 
@@ -61,6 +63,8 @@ export function createMigrationApplyTool(
             success: false,
             error: `Duplicate migration: SQL matches existing applied migration #${String(existing?.["id"])} (version: ${String(existing?.["version"])})`,
             code: "DUPLICATE_MIGRATION",
+          category: "domain",
+          recoverable: false,
           };
         }
 
@@ -78,6 +82,8 @@ export function createMigrationApplyTool(
               success: false,
               error: `Duplicate version: '${input.version}' already exists (id=${String(existing?.["id"])}, status=${existing?.["status"] as string}). Use a unique version identifier.`,
               code: "DUPLICATE_VERSION",
+            category: "domain",
+            recoverable: false,
             };
           }
           existingId = existing?.["id"] as number;
@@ -126,6 +132,8 @@ export function createMigrationApplyTool(
             success: false,
             error: `Migration execution failed: ${structured.error}`,
             code: "MIGRATION_EXECUTION_FAILED",
+          category: "domain",
+          recoverable: false,
           };
         }
 

@@ -37,6 +37,8 @@ export function createMigrationHistoryTool(
             error:
               "Migration tracking not initialized. Run sqlite_migration_init first.",
             code: "MIGRATION_NOT_INITIALIZED",
+          category: "domain",
+          recoverable: false,
           };
         }
 

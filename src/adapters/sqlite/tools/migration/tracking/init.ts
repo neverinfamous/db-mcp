@@ -30,7 +30,7 @@ export function createMigrationInitTool(
 
         if (!exists) {
           await adapter.executeQuery(
-            `CREATE TABLE "${MIGRATIONS_TABLE}" (
+            `CREATE TABLE IF NOT EXISTS "${MIGRATIONS_TABLE}" (
               id INTEGER PRIMARY KEY AUTOINCREMENT,
               version TEXT NOT NULL,
               description TEXT,
