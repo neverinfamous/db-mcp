@@ -38,6 +38,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
 
       try {
         input = DbStatSchema.parse(params);
+        if (input.table) sanitizeIdentifier(input.table);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
@@ -55,7 +56,6 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
             FROM dbstat`;
 
           if (input.table) {
-            sanitizeIdentifier(input.table);
             sql += ` WHERE name = '${input.table.replace(/'/g, "''")}'`;
           }
 
@@ -99,8 +99,6 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
                     FROM dbstat`;
 
         if (input.table) {
-          // Validate table name
-          sanitizeIdentifier(input.table);
           // For WHERE clause, we need raw table name without quotes for string comparison
           sql += ` WHERE name = '${input.table.replace(/'/g, "''")}'`;
         }
@@ -141,7 +139,6 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
 
         // If a specific table is requested, provide table-specific estimate
         if (input.table) {
-          sanitizeIdentifier(input.table);
           const escapedTable = input.table.replace(/'/g, "''");
 
           // Check if table exists
