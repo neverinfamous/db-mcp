@@ -71,14 +71,14 @@ export function createJsonKeysTool(adapter: SqliteAdapter): ToolDefinition {
             input.whereClause,
           );
           if (whereSql !== "") {
-            sql = `SELECT DISTINCT json_each.key FROM (SELECT * FROM ${table} WHERE ${whereSql}) AS t CROSS JOIN json_each(t.${column}, '${path}')`;
+            sql = `SELECT DISTINCT json_each.key FROM (SELECT * FROM ${table} WHERE ${whereSql}) AS t CROSS JOIN json_each(t.${column}, '${path.replace(/'/g, "''")}')`;
             queryParams.push(...whereParams);
           } else {
-            sql = `SELECT DISTINCT json_each.key FROM ${table} AS t CROSS JOIN json_each(t.${column}, '${path}')`;
+            sql = `SELECT DISTINCT json_each.key FROM ${table} AS t CROSS JOIN json_each(t.${column}, '${path.replace(/'/g, "''")}')`;
           }
         } else {
           // Without WHERE, simpler query avoids 'key' column ambiguity
-          sql = `SELECT DISTINCT json_each.key FROM ${table} AS t CROSS JOIN json_each(t.${column}, '${path}')`;
+          sql = `SELECT DISTINCT json_each.key FROM ${table} AS t CROSS JOIN json_each(t.${column}, '${path.replace(/'/g, "''")}')`;
         }
 
         const result = await adapter.executeReadQuery(sql, queryParams);
@@ -138,13 +138,13 @@ export function createJsonEachTool(adapter: SqliteAdapter): ToolDefinition {
           if (whereSql !== "") {
             // Apply the WHERE clause in a subquery on the base table to completely avoid
             // column ambiguity when joining against json_each
-            sql = `SELECT t.rowid as row_id, je.key, je.value, je.type FROM (SELECT rowid, * FROM ${table} WHERE ${whereSql}) AS t CROSS JOIN json_each(t.${column}, '${path}') AS je`;
+            sql = `SELECT t.rowid as row_id, je.key, je.value, je.type FROM (SELECT rowid, * FROM ${table} WHERE ${whereSql}) AS t CROSS JOIN json_each(t.${column}, '${path.replace(/'/g, "''")}') AS je`;
             queryParams.push(...whereParams);
           } else {
-            sql = `SELECT t.rowid as row_id, je.key, je.value, je.type FROM ${table} AS t CROSS JOIN json_each(t.${column}, '${path}') AS je`;
+            sql = `SELECT t.rowid as row_id, je.key, je.value, je.type FROM ${table} AS t CROSS JOIN json_each(t.${column}, '${path.replace(/'/g, "''")}') AS je`;
           }
         } else {
-          sql = `SELECT t.rowid as row_id, je.key, je.value, je.type FROM ${table} AS t CROSS JOIN json_each(t.${column}, '${path}') AS je`;
+          sql = `SELECT t.rowid as row_id, je.key, je.value, je.type FROM ${table} AS t CROSS JOIN json_each(t.${column}, '${path.replace(/'/g, "''")}') AS je`;
         }
         sql += ` LIMIT ${input.limit}`;
 
