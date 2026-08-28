@@ -101,19 +101,19 @@ const coerceUnit = (val: unknown): unknown => {
 export const GeoDistanceSchema = z.object({
   lat1: z.preprocess(
     coerceNumber,
-    z.number().optional().describe("Latitude of point 1"),
+    z.number().min(-90).max(90).describe("Latitude of point 1"),
   ),
   lon1: z.preprocess(
     coerceNumber,
-    z.number().optional().describe("Longitude of point 1"),
+    z.number().min(-180).max(180).describe("Longitude of point 1"),
   ),
   lat2: z.preprocess(
     coerceNumber,
-    z.number().optional().describe("Latitude of point 2"),
+    z.number().min(-90).max(90).describe("Latitude of point 2"),
   ),
   lon2: z.preprocess(
     coerceNumber,
-    z.number().optional().describe("Longitude of point 2"),
+    z.number().min(-180).max(180).describe("Longitude of point 2"),
   ),
   unit: z.preprocess(
     coerceUnit,
@@ -128,13 +128,13 @@ export const GeoNearbySchema = z.object({
   lonColumn: z.string().describe("Longitude column"),
   centerLat: z.preprocess(
     coerceNumber,
-    z.number().optional().describe("Center latitude"),
+    z.number().min(-90).max(90).describe("Center latitude"),
   ),
   centerLon: z.preprocess(
     coerceNumber,
-    z.number().optional().describe("Center longitude"),
+    z.number().min(-180).max(180).describe("Center longitude"),
   ),
-  radius: z.preprocess(coerceNumber, z.number().optional().describe("Radius")),
+  radius: z.preprocess(coerceNumber, z.number().positive().describe("Radius")),
   unit: z.preprocess(
     coerceUnit,
     z.enum(["km", "miles", "meters"]).optional().default("km"),
@@ -148,10 +148,10 @@ export const GeoBoundingBoxSchema = z.object({
   table: z.string().describe("Table name"),
   latColumn: z.string().describe("Latitude column"),
   lonColumn: z.string().describe("Longitude column"),
-  minLat: z.preprocess(coerceNumber, z.number().optional()),
-  maxLat: z.preprocess(coerceNumber, z.number().optional()),
-  minLon: z.preprocess(coerceNumber, z.number().optional()),
-  maxLon: z.preprocess(coerceNumber, z.number().optional()),
+  minLat: z.preprocess(coerceNumber, z.number().min(-90).max(90)),
+  maxLat: z.preprocess(coerceNumber, z.number().min(-90).max(90)),
+  minLon: z.preprocess(coerceNumber, z.number().min(-180).max(180)),
+  maxLon: z.preprocess(coerceNumber, z.number().min(-180).max(180)),
   limit: z.preprocess(coerceNumber, z.number().optional().default(100)),
   returnColumns: z.array(z.string()).optional(),
 });
@@ -163,7 +163,7 @@ export const GeoClusterSchema = z.object({
   lonColumn: z.string().describe("Longitude column"),
   gridSize: z.preprocess(
     coerceNumber,
-    z.number().optional().default(0.1).describe("Grid size in degrees"),
+    z.number().positive().optional().default(0.1).describe("Grid size in degrees"),
   ),
   conditions: z
     .array(WhereConditionSchema)
