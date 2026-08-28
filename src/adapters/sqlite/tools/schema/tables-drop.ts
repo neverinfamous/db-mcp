@@ -3,7 +3,7 @@ import { logger } from "../../../../utils/logger/index.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type { ToolDefinition, RequestContext } from "../../../../types/index.js";
 import { destructive } from "../../../../utils/annotations.js";
-import { sanitizeIdentifier } from "../../../../utils/index.js";
+import { sanitizeIdentifier, quoteIdentifier } from "../../../../utils/index.js";
 import { formatHandlerError, ValidationError } from "../../../../utils/errors/index.js";
 import { resolveAliases } from "../../types.js";
 
@@ -33,11 +33,11 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
       // Validate table name
       let safeTable: string;
       try {
-        safeTable = sanitizeIdentifier(input.table);
-      } catch {
+        safeTable = quoteIdentifier(input.table);
+      } catch (err: unknown) {
         return formatHandlerError(
           new ValidationError(
-            `Invalid table name '${input.table}': must be a non-empty string starting with a letter or underscore`,
+            `Invalid table name '${input.table}': ${err instanceof Error ? err.message : String(err)}`,
           ),
         );
       }
@@ -57,7 +57,9 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
           };
         }
         return formatHandlerError(
-          new ValidationError(`Table '${input.table}' does not exist`),
+          new ValidationError(`Table '${input.table}' does not exist`, "TABLE_NOT_FOUND", {
+            suggestion: "Table not found. Run sqlite_list_tables to see available tables."
+          }),
         );
       }
 

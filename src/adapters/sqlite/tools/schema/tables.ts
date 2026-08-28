@@ -357,7 +357,7 @@ export function createDescribeTableTool(
         // Enrich with generated column info from PRAGMA table_xinfo
         // table_xinfo returns 'hidden' field: 0=normal, 2=virtual generated, 3=stored generated
         try {
-          const quotedTable = sanitizeIdentifier(input.table);
+          const quotedTable = quoteIdentifier(input.table);
           const xinfoResult = await adapter.executeReadQuery(
             `PRAGMA table_xinfo(${quotedTable})`,
           );
