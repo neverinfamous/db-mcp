@@ -179,6 +179,8 @@ export function createTopologicalSortTool(
         }
 
         for (const edge of edges) {
+          if (!adjacency.has(edge.to)) continue; // ignore edges to excluded/missing nodes
+
           // from depends on to: from -> to is a dependency
           adjacency.get(edge.to)?.push(edge.from);
           inDegree.set(edge.from, (inDegree.get(edge.from) ?? 0) + 1);
