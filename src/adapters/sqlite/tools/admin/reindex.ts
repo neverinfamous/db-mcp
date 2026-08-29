@@ -32,16 +32,27 @@ export function createReindexTool(adapter: SqliteAdapter): ToolDefinition {
 
         let sql: string;
         if (input.target) {
-          // Validate target is alphanumeric/underscore (prevent injection)
-          if (!/^[a-zA-Z_]\w*$/.test(input.target)) {
+          try {
+            // Support optional schema prefix (e.g. main.my_table)
+            const parts = input.target.split(".");
+            if (parts.length > 2) {
+              return {
+                success: false,
+                error: `Invalid target '${input.target}': too many parts`,
+                code: "VALIDATION_ERROR",
+                sql: "",
+              };
+            }
+            const quotedTarget = parts.map(quoteIdentifier).join(".");
+            sql = `REINDEX ${quotedTarget}`;
+          } catch (e: unknown) {
             return {
               success: false,
-              error: `Invalid target '${input.target}': must be a valid identifier`,
+              error: e instanceof Error ? e.message : String(e),
               code: "VALIDATION_ERROR",
               sql: "",
             };
           }
-          sql = `REINDEX ${quoteIdentifier(input.target)}`;
         } else {
           sql = "REINDEX";
         }

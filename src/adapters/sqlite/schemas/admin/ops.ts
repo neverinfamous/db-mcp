@@ -93,18 +93,18 @@ export const ReindexOutputSchema = z
   .extend(ErrorResponseFields.shape);
 
 export const WalSchema = z.object({
-  action: z
-    .enum(["status", "enable", "disable", "checkpoint"])
-    .describe(
-      "WAL action: 'status' = check journal_mode, 'enable' = switch to WAL, 'disable' = switch to DELETE (default journal mode), 'checkpoint' = force WAL checkpoint",
-    ),
-  checkpointMode: z
-    .enum(["PASSIVE", "FULL", "RESTART", "TRUNCATE"])
-    .optional()
-    .default("PASSIVE")
-    .describe(
-      "Checkpoint mode (only used with 'checkpoint' action). PASSIVE = checkpoint without blocking readers (default). FULL = wait for readers to finish. RESTART = same as FULL but restart WAL file. TRUNCATE = same as RESTART but truncate WAL file to zero bytes.",
-    ),
+  action: z.preprocess(
+    (val) => (typeof val === "string" ? val.toLowerCase() : val),
+    z.enum(["status", "enable", "disable", "checkpoint"])
+  ).describe(
+    "WAL action: 'status' = check journal_mode, 'enable' = switch to WAL, 'disable' = switch to DELETE (default journal mode), 'checkpoint' = force WAL checkpoint",
+  ),
+  checkpointMode: z.preprocess(
+    (val) => (typeof val === "string" ? val.toUpperCase() : val),
+    z.enum(["PASSIVE", "FULL", "RESTART", "TRUNCATE"]).optional().default("PASSIVE")
+  ).describe(
+    "Checkpoint mode (only used with 'checkpoint' action). PASSIVE = checkpoint without blocking readers (default). FULL = wait for readers to finish. RESTART = same as FULL but restart WAL file. TRUNCATE = same as RESTART but truncate WAL file to zero bytes.",
+  ),
 });
 
 export const WalOutputSchema = z
