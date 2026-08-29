@@ -19,7 +19,7 @@ const coerceNumberArray = (val: unknown): unknown => {
     return Array.from(val);
   } else if (val !== null && typeof val === "object" && ((typeof Buffer !== "undefined" && Buffer.isBuffer(val)) || val instanceof Uint8Array)) {
     try {
-      const str = new TextDecoder().decode(val as any);
+      const str = new TextDecoder().decode(val);
       const parsed = JSON.parse(str) as unknown;
       if (Array.isArray(parsed)) return parsed;
     } catch {

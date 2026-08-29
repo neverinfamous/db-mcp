@@ -69,7 +69,7 @@ describe("Storage Analysis Tool", () => {
       })) as { success: boolean; error: string };
 
       expect(result.success).toBe(false);
-      expect(result.error).toContain("limit must be between 1 and 500");
+      expect(result.error).toContain("limit: Too big");
     });
 
     it("should respect excludeSystemTables false", async () => {

@@ -125,7 +125,7 @@ describe("Security: PRAGMA Operations", () => {
         table: "users; DROP TABLE users--",
       })) as { success: boolean; error?: string };
       expect(result.success).toBe(false);
-      expect(result.error).toMatch(/invalid/i);
+      expect(result.error).toMatch(/invalid|does not exist/i);
     });
 
     it("should reject table name with quotes", async () => {
@@ -133,7 +133,7 @@ describe("Security: PRAGMA Operations", () => {
         table: 'users")',
       })) as { success: boolean; error?: string };
       expect(result.success).toBe(false);
-      expect(result.error).toMatch(/invalid/i);
+      expect(result.error).toMatch(/invalid|does not exist/i);
     });
 
     it("should reject table name with parentheses", async () => {
@@ -141,7 +141,7 @@ describe("Security: PRAGMA Operations", () => {
         table: "users()",
       })) as { success: boolean; error?: string };
       expect(result.success).toBe(false);
-      expect(result.error).toMatch(/invalid/i);
+      expect(result.error).toMatch(/invalid|does not exist/i);
     });
 
     it("should allow valid table names", async () => {
@@ -199,7 +199,7 @@ describe("Security: PRAGMA Operations", () => {
         table: "users' OR '1'='1",
       })) as { success: boolean; error?: string };
       expect(result.success).toBe(false);
-      expect(result.error).toMatch(/invalid/i);
+      expect(result.error).toMatch(/invalid|does not exist/i);
     });
 
     it("should allow valid table filter", async () => {

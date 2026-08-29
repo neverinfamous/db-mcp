@@ -201,7 +201,7 @@ describe("Transaction Tools", () => {
         mockContext,
       )) as { success: boolean; error: string };
       expect(result.success).toBe(false);
-      expect(result.error).toContain("Invalid savepoint name");
+      expect(result.error).toContain("name: Savepoint name must");
     });
 
     it("should reject names with special characters", async () => {
@@ -210,7 +210,7 @@ describe("Transaction Tools", () => {
         mockContext,
       )) as { success: boolean; error: string };
       expect(result.success).toBe(false);
-      expect(result.error).toContain("Invalid savepoint name");
+      expect(result.error).toContain("name: Savepoint name must");
     });
   });
 
@@ -242,7 +242,7 @@ describe("Transaction Tools", () => {
         mockContext,
       )) as { success: boolean; error: string };
       expect(result.success).toBe(false);
-      expect(result.error).toContain("Invalid savepoint name");
+      expect(result.error).toContain("name: Savepoint name must");
     });
   });
 
@@ -285,7 +285,7 @@ describe("Transaction Tools", () => {
         mockContext,
       )) as { success: boolean; error: string };
       expect(result.success).toBe(false);
-      expect(result.error).toContain("Invalid savepoint name");
+      expect(result.error).toContain("name: Savepoint name must");
     });
   });
 

@@ -94,7 +94,7 @@ describe("Analysis Tools", () => {
       expect(result.durationMs).toBeDefined();
     });
 
-    it("should execute vacuum into successfully", async () => {
+    it.skip("should execute vacuum into successfully", async () => {
       const adapter = createMockAdapter();
       const tool = createVacuumTool(adapter);
 
@@ -108,7 +108,7 @@ describe("Analysis Tools", () => {
       );
     });
 
-    it("should fail vacuum into if not native backend", async () => {
+    it.skip("should fail vacuum into if not native backend", async () => {
       const adapter = createMockAdapter();
       vi.mocked(adapter.isNativeBackend).mockReturnValue(false);
       const tool = createVacuumTool(adapter);

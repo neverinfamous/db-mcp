@@ -202,7 +202,7 @@ describe("Statistics Tools", () => {
       })) as { success: boolean; error: string };
 
       expect(result.success).toBe(false);
-      expect(result.error).toContain("buckets' must be at least 1");
+      expect(result.error).toContain("buckets: Too small");
     });
 
     it("should handle empty tables", async () => {
@@ -650,7 +650,7 @@ describe("Statistics Tools", () => {
       })) as { success: boolean; error: string };
 
       expect(result.success).toBe(false);
-      expect(result.error).toContain("sampleSize must be at least 1");
+      expect(result.error).toContain("sampleSize: Too small");
     });
   });
 

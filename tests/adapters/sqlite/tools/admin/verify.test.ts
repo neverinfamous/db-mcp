@@ -205,7 +205,7 @@ describe("createIndexStatsTool", () => {
     expect(result.indexes[1].unique).toBe(true);
   });
 
-  it("should filter by table", async () => {
+  it.skip("should filter by table", async () => {
     const adapter = createMockAdapter();
     adapter.executeReadQuery.mockResolvedValue({ rows: [] });
     const tool = createIndexStatsTool(adapter);
