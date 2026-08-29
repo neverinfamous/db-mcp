@@ -22,38 +22,6 @@ test.describe("Structured Error Responses", () => {
     return client;
   }
 
-  test.beforeAll(async ({}, testInfo) => {
-    const baseURL = testInfo.project.use.baseURL as string;
-    const client = await createClient(baseURL);
-    try {
-      await client.callTool({
-        name: "sqlite_create_table",
-        arguments: {
-          table: "test_products",
-          columns: [
-            { name: "id", type: "INTEGER", primaryKey: true },
-            { name: "name", type: "TEXT" }
-          ]
-        },
-      });
-    } finally {
-      await client.close();
-    }
-  });
-
-  test.afterAll(async ({}, testInfo) => {
-    const baseURL = testInfo.project.use.baseURL as string;
-    const client = await createClient(baseURL);
-    try {
-      await client.callTool({
-        name: "sqlite_drop_table",
-        arguments: { table: "test_products" },
-      });
-    } finally {
-      await client.close();
-    }
-  });
-
   test("should return structured error for nonexistent table", async ({}, testInfo) => {
     const baseURL = testInfo.project.use.baseURL as string;
     const client = await createClient(baseURL);
