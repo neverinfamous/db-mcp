@@ -45,7 +45,7 @@ export function createDependencyGraphTool(
 
         if (input.table) {
           const tableCheck = await adapter.executeReadQuery(
-            `SELECT 1 FROM sqlite_master WHERE type='table' AND name=?`,
+            `SELECT name FROM sqlite_master WHERE type='table' AND name=? COLLATE NOCASE`,
             [input.table],
           );
           if ((tableCheck.rows?.length ?? 0) === 0) {
@@ -59,6 +59,8 @@ export function createDependencyGraphTool(
               recoverable: false,
             };
           }
+          const canonicalName = (tableCheck.rows ?? [])[0]?.["name"] as string;
+          input.table = canonicalName;
         }
 
         const includeRowCounts = input.includeRowCounts !== false;
@@ -275,19 +277,10 @@ export function createCascadeSimulatorTool(
     handler: async (params: unknown, _context: RequestContext) => {
       try {
         const input = CascadeSimulatorSchema.parse(params);
-        if (!input.table) {
-          return {
-            success: false,
-            error: "Validation error: 'table' is required",
-            code: "VALIDATION_ERROR",
-            category: "validation",
-            recoverable: false,
-          };
-        }
         const operation = input.operation ?? "DELETE";
         // Verify table exists
         const tableCheck = await adapter.executeReadQuery(
-          `SELECT 1 FROM sqlite_master WHERE type='table' AND name=?`,
+          `SELECT name FROM sqlite_master WHERE type='table' AND name=? COLLATE NOCASE`,
           [input.table],
         );
         if ((tableCheck.rows?.length ?? 0) === 0) {
@@ -301,6 +294,8 @@ export function createCascadeSimulatorTool(
             recoverable: false,
           };
         }
+        const canonicalName = (tableCheck.rows ?? [])[0]?.["name"] as string;
+        input.table = canonicalName;
 
         const { nodes, fkInfo } = await buildForeignKeyGraph(adapter, {
           includeRowCounts: true,

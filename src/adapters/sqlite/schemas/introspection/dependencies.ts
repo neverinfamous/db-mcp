@@ -128,8 +128,7 @@ export const CascadeSimulatorSchema = z
   .object({
     table: z
       .string()
-      .optional()
-      .default("")
+      .min(1, "Table name is required")
       .describe("Table name to simulate deletion from"),
     operation: z
       .preprocess(
@@ -144,8 +143,7 @@ export const CascadeSimulatorSchema = z
       .describe(
         "Omit path arrays from affected entries to reduce payload (default: false)",
       ),
-  })
-  .default({ table: "" });
+  });
 
 export type CascadeSimulatorInput = z.infer<typeof CascadeSimulatorSchema>;
 
