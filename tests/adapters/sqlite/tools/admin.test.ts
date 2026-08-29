@@ -375,7 +375,7 @@ describe("Admin Tools", () => {
       expect(result.error).toBe("Invalid PRAGMA name");
     });
 
-    it.skip("should return structured error for nonexistent pragma", async () => {
+    it("should return structured error for nonexistent pragma", async () => {
       const result = (await tools.get("sqlite_pragma_settings")?.({
         pragma: "nonexistent_pragma_xyz",
       })) as { success: boolean; error: string };

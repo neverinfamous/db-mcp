@@ -71,6 +71,8 @@ test.describe("Payload Contracts: SpatiaLite", () => {
         },
       );
 
+      console.log("PAYLOAD CREATION FAILED WITH:", payload);
+
       expectSuccess(payload);
       expect(typeof payload.message).toBe("string");
       expect(payload.tableName).toBe("_e2e_spatial_test");
@@ -273,6 +275,9 @@ test.describe("Payload Contracts: SpatiaLite", () => {
       // Otherwise geometry_columns gets corrupted and subsequent test runs fail
       await callToolAndParse(client, "sqlite_spatialite_query", {
         query: "SELECT DropGeoTable('_e2e_spatial_test')",
+      });
+      await callToolAndParse(client, "sqlite_spatialite_query", {
+        query: "SELECT DropGeoTable('_e2e_import_test')",
       });
     } finally {
       await client.close();

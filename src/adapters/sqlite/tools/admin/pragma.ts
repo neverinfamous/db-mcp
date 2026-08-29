@@ -249,6 +249,15 @@ export function createPragmaSettingsTool(
           );
           const value = getPragmaValue(result.rows, input.pragma);
 
+          // SQLite returns 0 rows for unknown or write-only PRAGMAs
+          if (value === undefined && (!result.rows || result.rows.length === 0)) {
+            return {
+              success: false,
+              error: `Unknown or write-only PRAGMA: '${input.pragma}'`,
+              code: "VALIDATION_ERROR",
+            };
+          }
+
           return {
             success: true,
             pragma: input.pragma,

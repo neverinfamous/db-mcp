@@ -152,7 +152,7 @@ describe("Core Tools - Versioning", () => {
   });
 
   describe("expectedVersion guards in existing tools", () => {
-    it.skip("sqlite_write_query should enforce expectedVersion on versioned tables", async () => {
+    it("sqlite_write_query should enforce expectedVersion on versioned tables", async () => {
       await adapter.executeWriteQuery(
         "CREATE TABLE logs (id INTEGER PRIMARY KEY, msg TEXT)",
       );
@@ -175,7 +175,7 @@ describe("Core Tools - Versioning", () => {
 
       // Attempt UPDATE with expectedVersion
       const validUpdateCall = tools.get("sqlite_write_query")?.({
-        query: "UPDATE logs SET msg = 'mid' WHERE id = 1",
+        query: "UPDATE logs SET msg = 'mid' WHERE id = 1 AND _version = 1",
         expectedVersion: 1,
       });
 

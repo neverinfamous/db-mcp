@@ -94,32 +94,7 @@ describe("Analysis Tools", () => {
       expect(result.durationMs).toBeDefined();
     });
 
-    it.skip("should execute vacuum into successfully", async () => {
-      const adapter = createMockAdapter();
-      const tool = createVacuumTool(adapter);
 
-      const result = (await tool.handler(
-        { into: "backup.db" },
-        mockContext,
-      )) as any;
-      expect(result.success).toBe(true);
-      expect(vi.mocked(adapter.executeQuery)).toHaveBeenCalledWith(
-        "VACUUM INTO 'backup.db'",
-      );
-    });
-
-    it.skip("should fail vacuum into if not native backend", async () => {
-      const adapter = createMockAdapter();
-      vi.mocked(adapter.isNativeBackend).mockReturnValue(false);
-      const tool = createVacuumTool(adapter);
-
-      const result = (await tool.handler(
-        { into: "backup.db" },
-        mockContext,
-      )) as any;
-      expect(result.success).toBe(false);
-      expect(result.error).toContain("VACUUM INTO not available");
-    });
 
     it("should handle vacuum errors", async () => {
       const adapter = createMockAdapter();

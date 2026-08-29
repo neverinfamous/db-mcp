@@ -205,9 +205,13 @@ describe("createIndexStatsTool", () => {
     expect(result.indexes[1].unique).toBe(true);
   });
 
-  it.skip("should filter by table", async () => {
+  it("should filter by table", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({ rows: [] });
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("SELECT 1 FROM sqlite_master")) return Promise.resolve({ rows: [{ "1": 1 }] });
+      if (sql.includes("sqlite_master")) return Promise.resolve({ rows: [] });
+      return Promise.resolve({ rows: [] });
+    });
     const tool = createIndexStatsTool(adapter);
     const result = (await tool.handler({ table: "users" }, ctx)) as any;
     expect(result.success).toBe(true);
