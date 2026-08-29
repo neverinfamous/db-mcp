@@ -63,15 +63,15 @@ export function dotProduct(a: number[], b: number[]): number {
 
 export function vectorMagnitude(v: number[]): number {
   let max = 0;
-  for (let i = 0; i < v.length; i++) {
-    const abs = Math.abs(v[i] ?? 0);
+  for (const val of v) {
+    const abs = Math.abs(val ?? 0);
     if (abs > max) max = abs;
   }
   if (max === 0) return 0;
   
   let sum = 0;
-  for (let i = 0; i < v.length; i++) {
-    const scaled = (v[i] ?? 0) / max;
+  for (const val of v) {
+    const scaled = (val ?? 0) / max;
     sum += scaled * scaled;
   }
   return max * Math.sqrt(sum);
