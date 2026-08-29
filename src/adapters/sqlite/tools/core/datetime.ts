@@ -58,7 +58,7 @@ export function createDateAddTool(adapter: SqliteAdapter): ToolDefinition {
               .map((c: string) => quoteIdentifier(c))
               .join(", ") + ", "
           : "";
-      let query = `SELECT ${selectCols}datetime(${quotedColumn}, '${modifier}') as date_add_result FROM ${quotedTable}`;
+      let query = `SELECT ${selectCols}${quotedColumn} as __original_date, datetime(${quotedColumn}, '${modifier}') as date_add_result FROM ${quotedTable}`;
 
       const clauses: string[] = [];
       if (input.whereClause) {
@@ -91,8 +91,13 @@ export function createDateAddTool(adapter: SqliteAdapter): ToolDefinition {
         if (result.rows && result.rows.length > 0) {
           const outOfBounds = result.rows.some(
             (row: Record<string, unknown>) =>
-              row[column] !== null && row["date_add_result"] === null,
+              row["__original_date"] !== null && row["date_add_result"] === null,
           );
+          
+          for (const row of result.rows) {
+            delete row["__original_date"];
+          }
+
           if (outOfBounds) {
             return formatHandlerError(
               new ValidationError(
