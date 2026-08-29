@@ -15,6 +15,22 @@ const coerceNumberArray = (val: unknown): unknown => {
     } catch {
       /* ignore */
     }
+  } else if (val instanceof Float32Array || val instanceof Float64Array) {
+    return Array.from(val);
+  } else if (val !== null && typeof val === "object" && ((typeof Buffer !== "undefined" && Buffer.isBuffer(val)) || val instanceof Uint8Array)) {
+    try {
+      const str = new TextDecoder().decode(val as any);
+      const parsed = JSON.parse(str) as unknown;
+      if (Array.isArray(parsed)) return parsed;
+    } catch {
+      try {
+        const buffer = val instanceof Uint8Array ? val.buffer.slice(val.byteOffset, val.byteOffset + val.byteLength) : (val as unknown as ArrayBufferLike);
+        const floatArray = new Float32Array(buffer);
+        if (floatArray.length > 0) return Array.from(floatArray);
+      } catch {
+        // ignore
+      }
+    }
   }
   return val;
 };
@@ -202,7 +218,7 @@ export const VectorSearchSchema = z.object({
     coerceNumberArray,
     z.array(z.number()).describe("Query vector"),
   ),
-  metric: z.string().optional().default("cosine").describe("Distance metric"),
+  metric: z.preprocess((val) => typeof val === "string" ? val.toLowerCase() : val, z.string().optional().default("cosine").describe("Distance metric")),
   limit: z.preprocess(
     coerceNumber,
     z.number().optional().default(10).describe("Max results"),
@@ -252,7 +268,7 @@ export const VectorDistanceSchema = z.object({
     coerceNumberArray,
     z.array(z.number()).describe("Second vector"),
   ),
-  metric: z.string().optional().default("cosine"),
+  metric: z.preprocess((val) => typeof val === "string" ? val.toLowerCase() : val, z.string().optional().default("cosine")),
 });
 
 export const VectorBatchStoreSchema = z.object({
