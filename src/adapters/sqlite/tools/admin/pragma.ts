@@ -381,6 +381,8 @@ export function createAttachDatabaseTool(
             success: false,
             error: `Cannot attach using reserved alias '${input.alias}'`,
             code: "VALIDATION_ERROR",
+            category: "validation",
+            recoverable: false,
           };
         }
 
@@ -389,20 +391,12 @@ export function createAttachDatabaseTool(
         const allowedIoRoots = adapter.getAllowedIoRoots();
 
         if (allowedIoRoots !== undefined) {
-          try {
-            assertSafeIoPath(input.filepath, allowedIoRoots);
-            // In attach, we need the raw path or resolved path? It should be passed to sqlite.
-            // If they passed a relative path, we resolve it.
-            const resolvedPath = resolve(input.filepath);
-            escapedPath = resolvedPath.replace(/'/g, "''");
-            finalResolvedPath = resolvedPath;
-          } catch (error: unknown) {
-            return {
-              success: false,
-              error: error instanceof Error ? error.message : "Security error",
-              code: "SECURITY_ERROR",
-            };
-          }
+          assertSafeIoPath(input.filepath, allowedIoRoots);
+          // In attach, we need the raw path or resolved path? It should be passed to sqlite.
+          // If they passed a relative path, we resolve it.
+          const resolvedPath = resolve(input.filepath);
+          escapedPath = resolvedPath.replace(/'/g, "''");
+          finalResolvedPath = resolvedPath;
         } else {
           // Security: validate filepath is within the same directory as the primary DB
           const pathCheck = validateSameDirPath(
@@ -414,6 +408,8 @@ export function createAttachDatabaseTool(
               success: false,
               error: pathCheck.error,
               code: "SECURITY_ERROR",
+              category: "validation",
+              recoverable: false,
             };
           }
 
@@ -463,6 +459,8 @@ export function createDetachDatabaseTool(
             success: false,
             error: `Cannot detach reserved schema '${input.alias}'`,
             code: "VALIDATION_ERROR",
+            category: "validation",
+            recoverable: false,
           };
         }
 
