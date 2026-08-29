@@ -84,15 +84,14 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
         }
       }
 
-      const safeTable = sanitizeIdentifier(input.table);
-      const column =
-        input.column && input.column !== "*"
-          ? sanitizeIdentifier(input.column)
-          : "*";
-      const distinctStr = input.distinct && column !== "*" ? "DISTINCT " : "";
-      let sql = `SELECT COUNT(${distinctStr}${column}) as count FROM ${safeTable}`;
-
       try {
+        const safeTable = sanitizeIdentifier(input.table);
+        const column =
+          input.column && input.column !== "*"
+            ? sanitizeIdentifier(input.column)
+            : "*";
+        const distinctStr = input.distinct && column !== "*" ? "DISTINCT " : "";
+        let sql = `SELECT COUNT(${distinctStr}${column}) as count FROM ${safeTable}`;
         const clauses: string[] = [];
         if (input.whereClause) {
           clauses.push(`(${sanitizeWhereClause(input.whereClause)})`);
@@ -154,10 +153,9 @@ export function createExistsTool(adapter: SqliteAdapter): ToolDefinition {
       const validationError = await validateTableExists(adapter, input.table);
       if (validationError) return validationError;
 
-      const safeTable = sanitizeIdentifier(input.table);
-      let sql = `SELECT 1 FROM ${safeTable}`;
-
       try {
+        const safeTable = sanitizeIdentifier(input.table);
+        let sql = `SELECT 1 FROM ${safeTable}`;
         const clauses: string[] = [];
         if (input.whereClause) {
           clauses.push(`(${sanitizeWhereClause(input.whereClause)})`);
@@ -215,9 +213,8 @@ export function createTruncateTool(adapter: SqliteAdapter): ToolDefinition {
       const validationError = await validateTableExists(adapter, input.table);
       if (validationError) return { ...validationError, rowsAffected: 0 };
 
-      const safeTable = sanitizeIdentifier(input.table);
-
       try {
+        const safeTable = sanitizeIdentifier(input.table);
         // SQLite does not have TRUNCATE TABLE. We use DELETE FROM.
         const sql = `DELETE FROM ${safeTable}`;
         const result = await adapter.executeWriteQuery(sql, queryParams);

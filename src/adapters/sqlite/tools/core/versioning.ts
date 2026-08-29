@@ -63,10 +63,9 @@ export function createEnableVersioningTool(
         };
       }
 
-      const safeTable = sanitizeIdentifier(input.table);
-      const triggerName = sanitizeIdentifier(`_mcp_version_${input.table}`);
-
       try {
+        const safeTable = sanitizeIdentifier(input.table);
+        const triggerName = sanitizeIdentifier(`_mcp_version_${input.table}`);
         // Check if _version already exists
         const pragmaCheck = await adapter.executeReadQuery(
           `PRAGMA table_info(${safeTable})`,
@@ -143,39 +142,39 @@ export function createDisableVersioningTool(
         return { ...formatHandlerError(error), sql: "" };
       }
 
-      const safeTable = sanitizeIdentifier(input.table);
-      const triggerName = sanitizeIdentifier(`_mcp_version_${input.table}`);
+      try {
+        const safeTable = sanitizeIdentifier(input.table);
+        const triggerName = sanitizeIdentifier(`_mcp_version_${input.table}`);
 
-      const tableCheck = await adapter.executeReadQuery(
-        `SELECT type FROM pragma_table_list(?) LIMIT 1`,
-        [input.table],
-      );
-      if (!tableCheck.rows || tableCheck.rows.length === 0) {
-        if (input.ifExists) {
+        const tableCheck = await adapter.executeReadQuery(
+          `SELECT type FROM pragma_table_list(?) LIMIT 1`,
+          [input.table],
+        );
+        if (!tableCheck.rows || tableCheck.rows.length === 0) {
+          if (input.ifExists) {
+            return {
+              success: true,
+              message: `Table '${input.table}' does not exist (no changes made).`,
+              sql: "",
+            };
+          }
           return {
-            success: true,
-            message: `Table '${input.table}' does not exist (no changes made).`,
+            ...formatHandlerError(
+              new ValidationError(`Table '${input.table}' does not exist.`),
+            ),
             sql: "",
           };
         }
-        return {
-          ...formatHandlerError(
-            new ValidationError(`Table '${input.table}' does not exist.`),
-          ),
-          sql: "",
-        };
-      }
-      
-      if (tableCheck.rows[0]?.["type"] === "view") {
-        return {
-          ...formatHandlerError(
-            new ValidationError(`Cannot disable versioning on a view ('${input.table}'). Versioning is only supported on tables.`),
-          ),
-          sql: "",
-        };
-      }
+        
+        if (tableCheck.rows[0]?.["type"] === "view") {
+          return {
+            ...formatHandlerError(
+              new ValidationError(`Cannot disable versioning on a view ('${input.table}'). Versioning is only supported on tables.`),
+            ),
+            sql: "",
+          };
+        }
 
-      try {
         const pragmaCheck = await adapter.executeReadQuery(
           `PRAGMA table_info(${safeTable})`,
         );
@@ -231,10 +230,9 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
       const validationError = await validateTableExists(adapter, input.table);
       if (validationError) return validationError;
 
-      const safeTable = sanitizeIdentifier(input.table);
-      const safeIdCol = sanitizeIdentifier(input.idColumn ?? "rowid");
-
       try {
+        const safeTable = sanitizeIdentifier(input.table);
+        const safeIdCol = sanitizeIdentifier(input.idColumn ?? "rowid");
         const sql = `SELECT * FROM ${safeTable} WHERE ${safeIdCol} = ? LIMIT 1`;
         const result = await adapter.executeReadQuery(sql, [input.rowId]);
 
@@ -305,7 +303,6 @@ export function createConditionalUpdateTool(
       const validationError = await validateTableExists(adapter, input.table);
       if (validationError) return validationError;
 
-      const safeTable = sanitizeIdentifier(input.table);
       const columns = Object.keys(input.data);
       if (columns.length === 0) {
         return formatHandlerError(
@@ -320,6 +317,7 @@ export function createConditionalUpdateTool(
       }
 
       try {
+        const safeTable = sanitizeIdentifier(input.table);
         const queryParams: unknown[] = [];
         const setClauses = columns.map((c) => `${sanitizeIdentifier(c)} = ?`).join(", ");
         queryParams.push(...Object.values(input.data).map(normalizeValue));
