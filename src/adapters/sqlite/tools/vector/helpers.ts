@@ -15,16 +15,12 @@ export function cosineSimilarity(a: number[], b: number[]): number {
     );
   }
   let dotProd = 0;
-  let normA = 0;
-  let normB = 0;
   for (let i = 0; i < a.length; i++) {
-    const aVal = a[i] ?? 0;
-    const bVal = b[i] ?? 0;
-    dotProd += aVal * bVal;
-    normA += aVal * aVal;
-    normB += bVal * bVal;
+    dotProd += (a[i] ?? 0) * (b[i] ?? 0);
   }
-  const magnitude = Math.sqrt(normA) * Math.sqrt(normB);
+  const magnitudeA = vectorMagnitude(a);
+  const magnitudeB = vectorMagnitude(b);
+  const magnitude = magnitudeA * magnitudeB;
   return magnitude === 0 ? 0 : dotProd / magnitude;
 }
 
@@ -36,14 +32,18 @@ export function euclideanDistance(a: number[], b: number[]): number {
       ErrorCategory.VALIDATION,
     );
   }
+  let max = 0;
+  for (let i = 0; i < a.length; i++) {
+    const diff = Math.abs((a[i] ?? 0) - (b[i] ?? 0));
+    if (diff > max) max = diff;
+  }
+  if (max === 0) return 0;
   let sum = 0;
   for (let i = 0; i < a.length; i++) {
-    const aVal = a[i] ?? 0;
-    const bVal = b[i] ?? 0;
-    const diff = aVal - bVal;
-    sum += diff * diff;
+    const scaled = ((a[i] ?? 0) - (b[i] ?? 0)) / max;
+    sum += scaled * scaled;
   }
-  return Math.sqrt(sum);
+  return max * Math.sqrt(sum);
 }
 
 export function dotProduct(a: number[], b: number[]): number {
@@ -61,8 +61,24 @@ export function dotProduct(a: number[], b: number[]): number {
   return sum;
 }
 
+export function vectorMagnitude(v: number[]): number {
+  let max = 0;
+  for (let i = 0; i < v.length; i++) {
+    const abs = Math.abs(v[i] ?? 0);
+    if (abs > max) max = abs;
+  }
+  if (max === 0) return 0;
+  
+  let sum = 0;
+  for (let i = 0; i < v.length; i++) {
+    const scaled = (v[i] ?? 0) / max;
+    sum += scaled * scaled;
+  }
+  return max * Math.sqrt(sum);
+}
+
 export function normalizeVector(v: number[]): number[] {
-  const norm = Math.sqrt(v.reduce((sum, x) => sum + x * x, 0));
+  const norm = vectorMagnitude(v);
   if (norm === 0 || Number.isNaN(norm) || !Number.isFinite(norm)) return v;
   return v.map((x) => x / norm);
 }

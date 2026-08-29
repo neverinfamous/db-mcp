@@ -1,5 +1,5 @@
 import { euclideanDistance, dotProduct, cosineSimilarity } from "./helpers.js";
-import { normalizeVector, parseVector } from "./helpers.js";
+import { normalizeVector, parseVector, vectorMagnitude } from "./helpers.js";
 /**
  * Vector Metadata Tool Implementations
  *
@@ -127,9 +127,7 @@ export function createVectorStatsTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const dimensions = firstVector.length;
-        const magnitudes = vectors.map((v) =>
-          Math.sqrt(v.reduce((s, x) => s + x * x, 0)),
-        );
+        const magnitudes = vectors.map((v) => vectorMagnitude(v));
 
         return {
           success: true,
@@ -232,9 +230,7 @@ export function createVectorNormalizeTool(): ToolDefinition {
           success: true,
           original: input.vector,
           normalized,
-          originalMagnitude: Math.sqrt(
-            input.vector.reduce((s, x) => s + x * x, 0),
-          ),
+          originalMagnitude: vectorMagnitude(input.vector),
         });
       } catch (error: unknown) {
         return Promise.resolve(formatHandlerError(error));
