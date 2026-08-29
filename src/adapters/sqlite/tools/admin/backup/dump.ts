@@ -105,8 +105,23 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
       await sendProgress(progress, 1, 4, "Preparing dump file...");
 
       const stream = fs.createWriteStream(resolvedPath, { encoding: "utf8" });
+      
+      let streamError: Error | null = null;
+      stream.on("error", (err) => {
+        streamError = err;
+      });
 
       try {
+        await new Promise<void>((resolve, reject): void => {
+          if (streamError) {
+            reject(streamError);
+            return;
+          }
+          stream.once("ready", (): void => {
+            resolve();
+          });
+        });
+
         stream.write("PRAGMA foreign_keys=OFF;\nBEGIN TRANSACTION;\n");
 
         await sendProgress(progress, 2, 4, "Exporting schema...");
@@ -280,7 +295,21 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
                   `INSERT INTO ${quotedTable} (${insertKeys}) VALUES `
                 );
                 if (!canWrite) {
-                  await new Promise<void>((resolve) => stream.once("drain", resolve));
+                  await new Promise<void>((resolve, reject): void => {
+                    if (streamError) {
+                      reject(streamError);
+                      return;
+                    }
+                    const cleanup = (): void => {
+                      stream.removeListener("drain", onDrain);
+                      stream.removeListener("error", onError);
+                    };
+                    const onDrain = (): void => { cleanup(); resolve(); };
+                    const onError = (e: Error): void => { cleanup(); reject(e); };
+                    
+                    stream.once("drain", onDrain);
+                    stream.once("error", onError);
+                  });
                 }
               } else {
                 stream.write(", ");
@@ -319,7 +348,21 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
                 const canWrite = stream.write(";\n");
                 
                 if (!canWrite) {
-                  await new Promise<void>((resolve) => stream.once("drain", resolve));
+                  await new Promise<void>((resolve, reject): void => {
+                    if (streamError) {
+                      reject(streamError);
+                      return;
+                    }
+                    const cleanup = (): void => {
+                      stream.removeListener("drain", onDrain);
+                      stream.removeListener("error", onError);
+                    };
+                    const onDrain = (): void => { cleanup(); resolve(); };
+                    const onError = (e: Error): void => { cleanup(); reject(e); };
+                    
+                    stream.once("drain", onDrain);
+                    stream.once("error", onError);
+                  });
                 }
                 valuesInBatch = 0;
               }
@@ -328,7 +371,21 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
             if (valuesInBatch > 0) {
               const canWrite = stream.write(";\n");
               if (!canWrite) {
-                await new Promise<void>((resolve) => stream.once("drain", resolve));
+                await new Promise<void>((resolve, reject): void => {
+                  if (streamError) {
+                    reject(streamError);
+                    return;
+                  }
+                  const cleanup = (): void => {
+                    stream.removeListener("drain", onDrain);
+                    stream.removeListener("error", onError);
+                  };
+                  const onDrain = (): void => { cleanup(); resolve(); };
+                  const onError = (e: Error): void => { cleanup(); reject(e); };
+                  
+                  stream.once("drain", onDrain);
+                  stream.once("error", onError);
+                });
               }
             }
 
@@ -342,10 +399,14 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
 
         stream.write("COMMIT;\n");
 
-        await new Promise<void>((resolve, reject) => {
-          stream.end((err: Error | null | undefined) =>
-            err ? reject(err) : resolve(),
-          );
+        await new Promise<void>((resolve, reject): void => {
+          stream.end((err: Error | null | undefined): void => {
+            if (err) {
+              reject(err);
+            } else {
+              resolve();
+            }
+          });
         });
       } catch (err) {
         stream.end();
