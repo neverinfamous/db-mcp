@@ -97,6 +97,22 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
         const coveringIndexes: string[] = [];
         const suggestions: string[] = [];
 
+        const localSyntheticTables = new Set(SYNTHETIC_TABLES);
+        localSyntheticTables.add("CONSTANT ROW");
+        for (const row of result.rows ?? []) {
+          const rawDetail = row["detail"];
+          const detail =
+            typeof rawDetail === "string"
+              ? rawDetail
+              : typeof rawDetail === "number" || typeof rawDetail === "boolean"
+                ? String(rawDetail)
+                : "";
+          const coMatch = /^CO-ROUTINE\s+(.*)$/i.exec(detail);
+          if (coMatch && coMatch[1]) {
+            localSyntheticTables.add(coMatch[1].toUpperCase());
+          }
+        }
+
         for (const row of result.rows ?? []) {
           const id = Number(row["id"] ?? row["selectid"] ?? 0);
           const parent = Number(row["parent"] ?? row["order"] ?? 0);
@@ -131,15 +147,15 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
 
             if (detailUpper.includes("COVERING INDEX")) {
               scanType = "covering_index";
-              if (indexName && !SYNTHETIC_TABLES.has(indexName.toUpperCase()))
+              if (indexName && !localSyntheticTables.has(indexName.toUpperCase()))
                 coveringIndexes.push(indexName);
             } else if (detailUpper.includes("USING INDEX")) {
               scanType = "index_scan";
-              if (indexName && !SYNTHETIC_TABLES.has(indexName.toUpperCase()))
+              if (indexName && !localSyntheticTables.has(indexName.toUpperCase()))
                 indexScans.push(indexName);
             } else {
               scanType = "full_scan";
-              if (table && !SYNTHETIC_TABLES.has(table.toUpperCase()))
+              if (table && !localSyntheticTables.has(table.toUpperCase()))
                 fullScans.push(table);
             }
           } else if (detailUpper.includes("SEARCH")) {
@@ -149,7 +165,7 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
             const indexMatch =
               /USING\s+(?:COVERING\s+)?INDEX\s+(.*?)(?:\s*\(|$)/i.exec(detail);
             const indexName = indexMatch?.[1] ?? table;
-            if (indexName && !SYNTHETIC_TABLES.has(indexName.toUpperCase())) {
+            if (indexName && !localSyntheticTables.has(indexName.toUpperCase())) {
               if (detailUpper.includes("COVERING INDEX")) {
                 scanType = "covering_index";
                 coveringIndexes.push(indexName);

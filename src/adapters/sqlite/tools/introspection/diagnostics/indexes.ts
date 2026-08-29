@@ -342,6 +342,15 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
                 );
                 const planRows = planResult.rows ?? [];
 
+                const localSyntheticTables = new Set(["CONSTANT", "CONSTANT ROW", "SUBQUERY", "LIST", "MATERIALIZED"]);
+                for (const row of planRows) {
+                  const detail = typeof row["detail"] === "string" ? row["detail"] : "";
+                  const coMatch = /^CO-ROUTINE\s+(.*)$/i.exec(detail);
+                  if (coMatch && coMatch[1]) {
+                    localSyntheticTables.add(coMatch[1].toUpperCase());
+                  }
+                }
+
                 // Simple heuristic: look for "SCAN TABLE" or "SEARCH TABLE" without a covering index.
                 for (const row of planRows) {
                   const detailVal = row["detail"];
@@ -352,7 +361,7 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
                   ) {
                     const match = /SCAN\s+(?:TABLE\s+)?(.*?)(?:\s+USING\s+|\s*\(|$)/i.exec(detail);
                     const tableName = match ? match[1] : "unknown";
-                    if (tableName && tableName !== "unknown") {
+                    if (tableName && tableName !== "unknown" && !localSyntheticTables.has(tableName.toUpperCase())) {
                       findings.push({
                         type: "missing_composite_index",
                         severity: "warning",
