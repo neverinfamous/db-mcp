@@ -270,12 +270,11 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
                 columnsByIndex.set(idxName, cols);
               }
               const colName = cRow["colName"];
-              if (typeof colName === "string" && colName !== "") {
-                cols.push({
-                  name: colName,
-                  seqno: Number(cRow["seqno"] ?? 0)
-                });
-              }
+              const finalColName = (typeof colName === "string" && colName !== "") ? colName : "<expression>";
+              cols.push({
+                name: finalColName,
+                seqno: Number(cRow["seqno"] ?? 0)
+              });
             }
           } catch {
             // Fallback to sequential if UNION ALL table-valued functions fail on older SQLite
@@ -285,10 +284,13 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
                 const infoRes = await adapter.executeReadQuery(
                   `PRAGMA index_info(${quoteIdentifier(idxName)})`
                 );
-                const cols = (infoRes.rows ?? []).map((col) => ({
-                  name: col["name"] as string,
-                  seqno: Number(col["seqno"] ?? 0),
-                }));
+                const cols = (infoRes.rows ?? []).map((col) => {
+                  const cName = col["name"];
+                  return {
+                    name: (typeof cName === "string" && cName !== "") ? cName : "<expression>",
+                    seqno: Number(col["seqno"] ?? 0),
+                  };
+                });
                 columnsByIndex.set(idxName, cols);
               } catch {
                 // Ignore errors for individual indexes
