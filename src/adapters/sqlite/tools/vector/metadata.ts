@@ -136,8 +136,8 @@ export function createVectorStatsTool(adapter: SqliteAdapter): ToolDefinition {
           sampleSize: vectors.length,
           dimensions,
           magnitudeStats: {
-            min: Math.min(...magnitudes),
-            max: Math.max(...magnitudes),
+            min: magnitudes.reduce((min, val) => Math.min(min, val), Infinity),
+            max: magnitudes.reduce((max, val) => Math.max(max, val), -Infinity),
             avg: magnitudes.reduce((s, m) => s + m, 0) / magnitudes.length,
           },
         };
