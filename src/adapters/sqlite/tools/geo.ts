@@ -210,10 +210,18 @@ function createGeoNearbyTool(adapter: SqliteAdapter): ToolDefinition {
             : input.unit === "meters"
               ? radius / 1000
               : radius;
-        const latDelta = radiusKm / KM_PER_DEGREE_LAT;
-        const lonDelta =
-          radiusKm /
-          (KM_PER_DEGREE_LAT * Math.cos((centerLat * Math.PI) / 180));
+        let latDelta = radiusKm / KM_PER_DEGREE_LAT;
+        if (latDelta > 90 || !isFinite(latDelta)) latDelta = 90;
+
+        let lonDelta: number;
+        if (Math.abs(centerLat) === 90) {
+          lonDelta = 180;
+        } else {
+          lonDelta =
+            radiusKm /
+            (KM_PER_DEGREE_LAT * Math.cos((centerLat * Math.PI) / 180));
+          if (lonDelta > 180 || !isFinite(lonDelta)) lonDelta = 180;
+        }
 
         const sql = `SELECT ${selectCols} FROM ${table}
                   WHERE ${latColumn} BETWEEN ${centerLat - latDelta} AND ${centerLat + latDelta}
