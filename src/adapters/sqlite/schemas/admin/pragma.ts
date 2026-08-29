@@ -29,7 +29,6 @@ export const PragmaOptimizeSchema = z.object({
     coerceNumber,
     z
       .number()
-      .int()
       .optional()
       .describe("Optional optimization mask (default: 0xfffe)"),
   ),
@@ -40,7 +39,7 @@ export const PragmaSettingsSchema = z.object({
     .string()
     .describe("PRAGMA name (e.g., 'cache_size', 'journal_mode')"),
   value: z
-    .union([z.string(), z.number().int()])
+    .union([z.string(), z.number()])
     .optional()
     .describe("Value to set (omit to only read)"),
 });
