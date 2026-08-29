@@ -55,12 +55,32 @@ export function createGeometryTransformTool(adapter: NativeSqliteAdapter): ToolD
 
         switch (input.operation) {
           case "buffer": {
+            if (input.distance > 1e6 || input.distance < -1e6) {
+              return {
+                success: false,
+                error: `Invalid distance: '${input.distance}'. Buffer distance must be between -1e6 and 1e6.`,
+                code: "VALIDATION_ERROR",
+                category: "validation" as const,
+                recoverable: false,
+              };
+            }
             const bufferGeom = `Buffer(GeomFromText(?, CAST(? AS INTEGER)), ?)`;
             // Auto-simplify buffer output with adaptive tolerance based on buffer distance
             // Tolerance scales with distance (1% of buffer distance) for effective vertex reduction
             // Use simplifyTolerance: 0 to disable, or specify custom tolerance
-            const defaultTolerance = Math.max(0.0001, input.distance * 0.01);
+            const defaultTolerance = Math.max(0.0001, Math.abs(input.distance) * 0.01);
             const tolerance = input.simplifyTolerance ?? defaultTolerance;
+            
+            if (tolerance < 0) {
+              return {
+                success: false,
+                error: `Invalid simplifyTolerance: '${tolerance}'. Simplify tolerance must be non-negative.`,
+                code: "VALIDATION_ERROR",
+                category: "validation" as const,
+                recoverable: false,
+              };
+            }
+
             const finalGeom =
               tolerance > 0
                 ? `Simplify(${bufferGeom}, ${String(tolerance)})`
@@ -121,6 +141,15 @@ export function createGeometryTransformTool(adapter: NativeSqliteAdapter): ToolD
           }
 
           case "simplify": {
+            if (input.distance < 0) {
+              return {
+                success: false,
+                error: `Invalid distance: '${input.distance}'. Simplify tolerance must be non-negative.`,
+                code: "VALIDATION_ERROR",
+                category: "validation" as const,
+                recoverable: false,
+              };
+            }
             const simplifyGeom = `Simplify(GeomFromText(?, CAST(? AS INTEGER)), ?)`;
             query = `SELECT AsText(${simplifyGeom}) as result`;
             queryParams.push(input.geometry1, input.srid, input.distance);
