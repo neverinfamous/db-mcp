@@ -112,7 +112,7 @@ export function createBackupTool(adapter: SqliteAdapter): ToolDefinition {
         if ("getDatabase" in adapter && typeof adapter.getDatabase === "function") {
           const db = adapter.getDatabase();
           if (typeof db === "object" && db !== null && "backup" in db && typeof db.backup === "function") {
-            const backupFn = db.backup as (path: string) => Promise<void>;
+            const backupFn = (db.backup as (path: string) => Promise<void>).bind(db);
             await backupFn(resolvedPath);
           } else {
             const sql = `VACUUM INTO '${escapedPath}'`;
