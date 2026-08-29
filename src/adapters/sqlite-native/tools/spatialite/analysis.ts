@@ -132,13 +132,13 @@ export function createSpatialAnalysisTool(
             // Exclude self-matches when tables are the same and excludeSelf is true
             const sameTable = input.sourceTable === input.targetTable;
             const selfFilter =
-              sameTable && input.excludeSelf ? "WHERE s.id != t.id" : "";
+              sameTable && input.excludeSelf ? "WHERE s.rowid != t.rowid" : "";
             // Conditionally include WKT geometry based on includeGeometry param
             const geomColumns = input.includeGeometry
               ? `, AsText(s.${geomCol}) as source_geom, AsText(t.${geomCol}) as target_geom`
               : "";
             query = `SELECT
-              s.id as source_id, t.id as target_id,
+              s.rowid as source_id, t.rowid as target_id,
               ST_Distance(s.${geomCol}, t.${geomCol}) as distance${geomColumns}
             FROM ${srcTable} s, ${tgtTable} t
             ${selfFilter}
@@ -165,7 +165,7 @@ export function createSpatialAnalysisTool(
               ? `, AsText(s.${geomCol}) as source_geom, AsText(t.${geomCol}) as target_geom`
               : "";
             query = `SELECT
-              s.id as source_id, t.id as target_id${geomCols}
+              s.rowid as source_id, t.rowid as target_id${geomCols}
             FROM ${srcTable} s, ${tgtTable} t
             WHERE ST_Within(s.${geomCol}, t.${geomCol})
             LIMIT ${input.limit}`;
@@ -175,11 +175,11 @@ export function createSpatialAnalysisTool(
           case "distance_matrix": {
             const dmTarget = input.targetTable ?? input.sourceTable;
             const dmSameTable = dmTarget === input.sourceTable;
-            const dmFilter = dmSameTable ? "WHERE a.id < b.id" : "";
+            const dmFilter = dmSameTable ? "WHERE a.rowid < b.rowid" : "";
             const geomCol = sanitizeIdentifier(input.geometryColumn);
             const srcTable = sanitizeIdentifier(input.sourceTable);
             const dmTgtTable = sanitizeIdentifier(dmTarget);
-            query = `SELECT a.id as id1, b.id as id2,
+            query = `SELECT a.rowid as id1, b.rowid as id2,
               ST_Distance(a.${geomCol}, b.${geomCol}) as distance
             FROM ${srcTable} a, ${dmTgtTable} b
             ${dmFilter}
