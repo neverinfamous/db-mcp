@@ -95,6 +95,7 @@ export function createEnableVersioningTool(
 CREATE TRIGGER IF NOT EXISTS ${triggerName}
 BEFORE UPDATE ON ${safeTable}
 FOR EACH ROW
+WHEN NEW._version = OLD._version
 BEGIN
   UPDATE ${safeTable} SET _version = OLD._version + 1 WHERE ${whereClause};
 END;`;

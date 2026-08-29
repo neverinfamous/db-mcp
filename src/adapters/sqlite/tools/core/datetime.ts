@@ -188,7 +188,7 @@ export function createDateDiffTool(adapter: SqliteAdapter): ToolDefinition {
               .map((c: string) => quoteIdentifier(c))
               .join(", ") + ", "
           : "";
-      let query = `SELECT ${selectCols}${diffExpr} as date_diff_result FROM ${quotedTable}`;
+      let query = `SELECT ${selectCols}${quotedCol1} as __original_col1, ${quotedCol2} as __original_col2, ${diffExpr} as date_diff_result FROM ${quotedTable}`;
       const clauses: string[] = [];
       if (input.whereClause) {
         clauses.push(`(${sanitizeWhereClause(input.whereClause)})`);
@@ -213,6 +213,34 @@ export function createDateDiffTool(adapter: SqliteAdapter): ToolDefinition {
 
       try {
         const result = await adapter.executeReadQuery(query, queryParams);
+
+        if (result.rows && result.rows.length > 0) {
+          const invalidDate = result.rows.some(
+            (row: Record<string, unknown>) =>
+              row["__original_col1"] !== null &&
+              row["__original_col2"] !== null &&
+              row["date_diff_result"] === null,
+          );
+          
+          for (const row of result.rows) {
+            delete row["__original_col1"];
+            delete row["__original_col2"];
+          }
+
+          if (invalidDate) {
+            return formatHandlerError(
+              new ValidationError(
+                "Date calculation failed. One or both dates are invalid or outside SQLite's supported range (0000-01-01 to 9999-12-31).",
+                "VALIDATION_ERROR",
+                {
+                  suggestion:
+                    "Ensure both dates are in a valid format (e.g., YYYY-MM-DD HH:MM:SS) and within the supported 0000-9999 year range.",
+                },
+              ),
+            );
+          }
+        }
+
         return {
           success: true,
           rows: result.rows,
