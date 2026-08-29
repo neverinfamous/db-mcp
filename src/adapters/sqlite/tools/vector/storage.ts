@@ -210,23 +210,16 @@ export function createVectorStoreTool(adapter: SqliteAdapter): ToolDefinition {
 
         const vectorJson = JSON.stringify(input.vector);
 
-        // Try update first, then insert (parameterized to prevent SQL injection)
-        const updateSql = `UPDATE ${table} SET ${vectorColumn} = ? WHERE ${idColumn} = ?`;
-        const updateResult = await adapter.executeWriteQuery(updateSql, [
-          vectorJson,
-          input.id,
-        ]);
+        // Use UPSERT to atomically insert or update, preserving other columns and avoiding race conditions
+        const sql = hasDimsColumn
+          ? `INSERT INTO ${table} (${idColumn}, ${vectorColumn}, dimensions) VALUES (?, ?, ?) ON CONFLICT(${idColumn}) DO UPDATE SET ${vectorColumn} = excluded.${vectorColumn}`
+          : `INSERT INTO ${table} (${idColumn}, ${vectorColumn}) VALUES (?, ?) ON CONFLICT(${idColumn}) DO UPDATE SET ${vectorColumn} = excluded.${vectorColumn}`;
+          
+        const sqlParams = hasDimsColumn
+          ? [input.id, vectorJson, input.vector.length]
+          : [input.id, vectorJson];
 
-        if (updateResult.rowsAffected === 0) {
-          // Only include dimensions column if the table has it
-          const insertSql = hasDimsColumn
-            ? `INSERT INTO ${table} (${idColumn}, ${vectorColumn}, dimensions) VALUES (?, ?, ?)`
-            : `INSERT INTO ${table} (${idColumn}, ${vectorColumn}) VALUES (?, ?)`;
-          const insertParams = hasDimsColumn
-            ? [input.id, vectorJson, input.vector.length]
-            : [input.id, vectorJson];
-          await adapter.executeWriteQuery(insertSql, insertParams);
-        }
+        await adapter.executeWriteQuery(sql, sqlParams);
 
         return {
           success: true,
@@ -322,8 +315,8 @@ export function createVectorBatchStoreTool(
             .join(", ");
             
           const sql = hasDimsColumn
-            ? `INSERT OR REPLACE INTO ${table} (${idColumn}, ${vectorColumn}, dimensions) VALUES ${placeholders}`
-            : `INSERT OR REPLACE INTO ${table} (${idColumn}, ${vectorColumn}) VALUES ${placeholders}`;
+            ? `INSERT INTO ${table} (${idColumn}, ${vectorColumn}, dimensions) VALUES ${placeholders} ON CONFLICT(${idColumn}) DO UPDATE SET ${vectorColumn} = excluded.${vectorColumn}`
+            : `INSERT INTO ${table} (${idColumn}, ${vectorColumn}) VALUES ${placeholders} ON CONFLICT(${idColumn}) DO UPDATE SET ${vectorColumn} = excluded.${vectorColumn}`;
             
           const sqlParams: unknown[] = [];
           for (const item of chunk) {
