@@ -56,15 +56,16 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
           // Parse GeoJSON and convert with SRID
           try {
             // Validate JSON to ensure it's valid GeoJSON
-            const parsed = JSON.parse(input.data);
-            if (!parsed || typeof parsed !== 'object') {
+            const parsed = JSON.parse(input.data) as unknown;
+            if (parsed === null || typeof parsed !== 'object') {
               throw new Error("Must be a JSON object");
             }
+            const obj = parsed as Record<string, unknown>;
             const validTypes = ['Point', 'MultiPoint', 'LineString', 'MultiLineString', 'Polygon', 'MultiPolygon', 'GeometryCollection'];
-            if (typeof parsed.type !== 'string' || !validTypes.includes(parsed.type)) {
+            if (typeof obj["type"] !== 'string' || !validTypes.includes(obj["type"])) {
               throw new Error("Invalid or missing GeoJSON type");
             }
-            if (parsed.type !== 'GeometryCollection' && !Array.isArray(parsed.coordinates)) {
+            if (obj["type"] !== 'GeometryCollection' && !Array.isArray(obj["coordinates"])) {
               throw new Error("Missing or invalid coordinates array");
             }
           } catch (e) {

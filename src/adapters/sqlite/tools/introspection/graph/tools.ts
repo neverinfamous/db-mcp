@@ -227,6 +227,18 @@ export function createTopologicalSortTool(
             )
           : [];
 
+        if (hasCycles) {
+          const sortedTables = new Set(sorted.map((s) => s.table));
+          const remaining = nodes.filter((n) => !sortedTables.has(n.table));
+          for (const r of remaining) {
+            sorted.push({
+              table: r.table,
+              level, // Place remaining cyclic nodes at the final level
+              dependencies: deps.get(r.table) ?? [],
+            });
+          }
+        }
+
         const result = direction === "drop" ? [...sorted].reverse() : sorted;
 
         return {
@@ -375,7 +387,7 @@ export function createCascadeSimulatorTool(
             affected.push(entry);
 
             // Continue BFS for CASCADE actions
-            if (action.startsWith("CASCADE") || action.startsWith("ORPHANED")) {
+            if (action.startsWith("CASCADE")) {
               queue.push({
                 table: fk.fromTable,
                 path: entry.path,
