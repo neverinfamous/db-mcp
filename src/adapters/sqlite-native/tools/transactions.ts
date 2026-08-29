@@ -106,8 +106,9 @@ function createTransactionStatusTool(
     outputSchema: TransactionStatusOutputSchema,
     annotations: readOnly("Transaction Status"),
     requiredScopes: ["read"],
-    handler: (_params: unknown, _context: RequestContext) => {
+    handler: (params: unknown, _context: RequestContext) => {
       try {
+        z.object({}).strict().parse(params);
         const db = adapter.getDatabase();
         const active = db.inTransaction;
 
@@ -141,8 +142,9 @@ function createCommitTransactionTool(
     outputSchema: TransactionCommitOutputSchema,
     annotations: write("Commit Transaction"),
     requiredScopes: ["write"],
-    handler: (_params: unknown, _context: RequestContext) => {
+    handler: (params: unknown, _context: RequestContext) => {
       try {
+        z.object({}).strict().parse(params);
         adapter.commitTransaction();
 
         return Promise.resolve({
@@ -170,8 +172,9 @@ function createRollbackTransactionTool(
     inputSchema: z.object({}).strict(),
     annotations: write("Rollback Transaction"),
     requiredScopes: ["write"],
-    handler: (_params: unknown, _context: RequestContext) => {
+    handler: (params: unknown, _context: RequestContext) => {
       try {
+        z.object({}).strict().parse(params);
         adapter.rollbackTransaction();
 
         return Promise.resolve({
