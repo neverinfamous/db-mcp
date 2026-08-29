@@ -68,43 +68,46 @@ export function normalizeVector(v: number[]): number[] {
 }
 
 export function parseVector(value: unknown): number[] {
+  let result: number[] | undefined;
+
   if (Array.isArray(value)) {
-    return value.map(Number);
-  }
-  if (typeof value === "string") {
+    result = value.map(Number);
+  } else if (typeof value === "string") {
     try {
       const parsed: unknown = JSON.parse(value);
       if (Array.isArray(parsed)) {
-        return parsed.map(Number);
+        result = parsed.map(Number);
       }
     } catch {
       // Not valid JSON
     }
-  }
-  if (value instanceof Float32Array || value instanceof Float64Array) {
-    return Array.from(value);
-  }
-  if (value !== null && typeof value === "object" && (Buffer.isBuffer(value) || value instanceof Uint8Array)) {
-    // Try to parse as JSON string first
+  } else if (value instanceof Float32Array || value instanceof Float64Array) {
+    result = Array.from(value);
+  } else if (value !== null && typeof value === "object" && (Buffer.isBuffer(value) || value instanceof Uint8Array)) {
     try {
       const str = new TextDecoder().decode(value);
       const parsed: unknown = JSON.parse(str);
       if (Array.isArray(parsed)) {
-        return parsed.map(Number);
+        result = parsed.map(Number);
       }
     } catch {
-      // Try to read as Float32Array (sqlite-vss format)
       try {
-        // Need to ensure the buffer is aligned or copy it
-        const buffer = value instanceof Uint8Array ? value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength) : value;
+        const buffer = value instanceof Uint8Array ? value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength) : (value as unknown as ArrayBufferLike);
         const floatArray = new Float32Array(buffer);
         if (floatArray.length > 0) {
-          return Array.from(floatArray);
+          result = Array.from(floatArray);
         }
       } catch {
         // Ignore
       }
     }
+  }
+
+  if (result !== undefined) {
+    if (result.some(n => Number.isNaN(n) || !Number.isFinite(n))) {
+      throw new DbMcpError("Invalid vector format: contains non-finite numbers", "VECTOR_INVALID", ErrorCategory.VALIDATION);
+    }
+    return result;
   }
   
   throw new DbMcpError(
