@@ -139,7 +139,7 @@ export const GeoNearbySchema = z.object({
     coerceUnit,
     z.enum(["km", "miles", "meters"]).optional().default("km"),
   ),
-  limit: z.preprocess(coerceNumber, z.number().int().nonnegative().finite().optional().default(100)),
+  limit: z.preprocess(coerceNumber, z.number().int().nonnegative().optional().default(100)),
   returnColumns: z.array(z.string()).optional(),
 });
 export type GeoNearbyInput = z.infer<typeof GeoNearbySchema>;
@@ -152,7 +152,7 @@ export const GeoBoundingBoxSchema = z.object({
   maxLat: z.preprocess(coerceNumber, z.number().min(-90).max(90)),
   minLon: z.preprocess(coerceNumber, z.number().min(-180).max(180)),
   maxLon: z.preprocess(coerceNumber, z.number().min(-180).max(180)),
-  limit: z.preprocess(coerceNumber, z.number().int().nonnegative().finite().optional().default(100)),
+  limit: z.preprocess(coerceNumber, z.number().int().nonnegative().optional().default(100)),
   returnColumns: z.array(z.string()).optional(),
 });
 export type GeoBoundingBoxInput = z.infer<typeof GeoBoundingBoxSchema>;
