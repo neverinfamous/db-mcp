@@ -50,8 +50,10 @@ test.describe("Payload Contracts: SpatiaLite", () => {
     const client = await createClient(getBaseURL(testInfo));
     try {
       // Clean up from prior runs
-      await callToolAndParse(client, "sqlite_drop_table", {
-        table: "_e2e_spatial_test",
+      // Use DropGeoTable to properly clean up spatial metadata
+      // If table doesn't exist or isn't a geo table, this safely returns 0
+      await callToolAndParse(client, "sqlite_spatialite_query", {
+        query: "SELECT DropGeoTable('_e2e_spatial_test')",
       });
 
       const payload = await callToolAndParse(
@@ -267,11 +269,14 @@ test.describe("Payload Contracts: SpatiaLite", () => {
         action: "drop",
       });
 
-      await callToolAndParse(client, "sqlite_drop_table", {
-        table: "_e2e_spatial_test",
+      // Use DropGeoTable to properly clean up spatial metadata
+      // Otherwise geometry_columns gets corrupted and subsequent test runs fail
+      await callToolAndParse(client, "sqlite_spatialite_query", {
+        query: "SELECT DropGeoTable('_e2e_spatial_test')",
       });
     } finally {
       await client.close();
     }
   });
 });
+
