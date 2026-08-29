@@ -27,24 +27,11 @@ export function createVirtualTableInfoTool(
         sanitizeIdentifier(input.tableName);
 
         const sqlResult = await adapter.executeReadQuery(
-          `SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ? AND sql LIKE 'CREATE VIRTUAL TABLE%'`,
+          `SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?`,
           [input.tableName],
         );
 
         if (!sqlResult.rows || sqlResult.rows.length === 0) {
-          // Check if it's a regular table first
-          const existsResult = await adapter.executeReadQuery(
-            `SELECT name FROM sqlite_master WHERE type='table' AND name=?`,
-            [input.tableName]
-          );
-          if (existsResult.rows && existsResult.rows.length > 0) {
-            throw new ValidationError(
-              `'${input.tableName}' is a regular table, not a virtual table.`,
-              "VALIDATION_ERROR",
-              { suggestion: "Use sqlite.core.describeTable for regular tables" }
-            );
-          }
-
           throw new ResourceNotFoundError(
             `Virtual table '${input.tableName}' not found`,
             "TABLE_NOT_FOUND",
@@ -56,7 +43,17 @@ export function createVirtualTableInfoTool(
           typeof sqlResult.rows[0]?.["sql"] === "string"
             ? sqlResult.rows[0]["sql"]
             : "";
-        const match = /USING\s+(\w+)/i.exec(sqlStr);
+            
+        if (!/CREATE\s+VIRTUAL\s+TABLE/i.test(sqlStr)) {
+          throw new ValidationError(
+            `'${input.tableName}' is a regular table, not a virtual table.`,
+            "VALIDATION_ERROR",
+            { suggestion: "Use sqlite.core.describeTable for regular tables" }
+          );
+        }
+
+        // Match module name, handling possible quotes around the identifier
+        const match = /USING\s+(?:"|'|`|\[)?([^"'`[\]\s(]+)/i.exec(sqlStr);
         const moduleName = match?.[1] ?? "unknown";
 
         try {

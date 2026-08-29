@@ -36,7 +36,7 @@ export function createDropVirtualTableTool(
         const isVirtualTable =
           tableExists &&
           typeof sqlValue === "string" &&
-          sqlValue.toUpperCase().includes("CREATE VIRTUAL TABLE");
+          /CREATE\s+VIRTUAL\s+TABLE/i.test(sqlValue);
 
         if (tableExists && !isVirtualTable) {
           throw new ValidationError(
