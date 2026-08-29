@@ -89,6 +89,25 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
           [];
         const rows = result.rows ?? [];
 
+        // Validate metric and select scoring function before the loop
+        let scoreFn: (v1: number[], v2: number[]) => number;
+        switch (input.metric) {
+          case "euclidean":
+            scoreFn = (v1, v2) => 1 / (1 + euclideanDistance(v1, v2));
+            break;
+          case "dot":
+            scoreFn = dotProduct;
+            break;
+          case "cosine":
+            scoreFn = cosineSimilarity;
+            break;
+          default:
+            throw new ValidationError(
+              `Invalid metric '${input.metric}'. Valid values: cosine, euclidean, dot`,
+              "VALIDATION_ERROR"
+            );
+        }
+
         for (let i = 0; i < rows.length; i++) {
           // Yield event loop every 500 rows to prevent blocking
           if (i > 0 && i % 500 === 0) {
@@ -99,24 +118,7 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
           if (!row) continue;
           try {
             const storedVector = parseVector(row[input.vectorColumn]);
-            let score: number;
-
-            switch (input.metric) {
-              case "euclidean":
-                // Invert so lower distance = higher score
-                score = 1 / (1 + euclideanDistance(queryVector, storedVector));
-                break;
-              case "dot":
-                score = dotProduct(queryVector, storedVector);
-                break;
-              case "cosine":
-                score = cosineSimilarity(queryVector, storedVector);
-                break;
-              default:
-                throw new ValidationError(
-                  `Invalid metric '${input.metric}'. Valid values: cosine, euclidean, dot`
-                );
-            }
+            const score = scoreFn(queryVector, storedVector);
 
             scored.push({
               ...row,
