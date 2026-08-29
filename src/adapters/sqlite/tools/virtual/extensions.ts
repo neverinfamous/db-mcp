@@ -39,8 +39,9 @@ export function createRtreeTableTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         const input = CreateRtreeTableSchema.parse(params);
 
-        // Validate table name
-        sanitizeIdentifier(input.tableName);
+        // Validate and sanitize identifiers
+        const tableName = sanitizeIdentifier(input.tableName);
+        const idColumn = sanitizeIdentifier(input.idColumn);
 
         // Check if rtree module is available
         const rtreeAvailable = await isModuleAvailable(adapter, "rtree");
@@ -53,14 +54,14 @@ export function createRtreeTableTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Build column list based on dimensions
-        const columns = [input.idColumn];
+        const columns = [idColumn];
         const dimNames = ["X", "Y", "Z", "W", "V"];
         for (let i = 0; i < input.dimensions; i++) {
           const dim = dimNames[i] ?? `D${i}`;
           columns.push(`min${dim}`, `max${dim}`);
         }
 
-        const sql = `CREATE VIRTUAL TABLE "${input.tableName}" USING rtree(${columns.join(", ")})`;
+        const sql = `CREATE VIRTUAL TABLE ${tableName} USING rtree(${columns.join(", ")})`;
         await adapter.executeWriteQuery(sql);
 
         return {
