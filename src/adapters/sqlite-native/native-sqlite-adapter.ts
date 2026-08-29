@@ -191,7 +191,7 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
   /**
    * Execute a read query
    */
-  override executeReadQuery(
+  override async executeReadQuery(
     sql: string,
     params?: unknown[],
   ): Promise<QueryResult> {
@@ -203,13 +203,13 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
   /**
    * Execute a write query
    */
-  override executeWriteQuery(
+  override async executeWriteQuery(
     sql: string,
     params?: unknown[],
   ): Promise<QueryResult> {
     this.ensureConnected();
     this.validateQuery(sql, false);
-    const result = nativeExecuteWrite(this.ensureDb(), sql, params, log);
+    const result = await nativeExecuteWrite(this.ensureDb(), sql, params, log);
 
     // Auto-invalidate schema cache on DDL operations
     if (isDDL(sql)) {
@@ -223,7 +223,7 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
   /**
    * Execute any query
    */
-  override executeQuery(sql: string, params?: unknown[]): Promise<QueryResult> {
+  override async executeQuery(sql: string, params?: unknown[]): Promise<QueryResult> {
     const trimmed = sql.trim().toUpperCase();
 
     // PRAGMAs that mutate state must go through write validation
@@ -416,16 +416,16 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
   /**
    * Execute raw SQL and return results (for tools)
    */
-  rawQuery(sql: string, params?: unknown[]): Promise<QueryResult> {
+  async rawQuery(sql: string, params?: unknown[]): Promise<QueryResult> {
     const trimmed = sql.trim().toUpperCase();
     if (
       trimmed.startsWith("SELECT") ||
       trimmed.startsWith("EXPLAIN") ||
       (trimmed.startsWith("PRAGMA") && !sql.includes("=") && !sql.includes("("))
     ) {
-      return nativeExecuteRead(this.ensureDb(), sql, params, log);
+      return await nativeExecuteRead(this.ensureDb(), sql, params, log);
     }
-    return nativeExecuteWrite(this.ensureDb(), sql, params, log);
+    return await nativeExecuteWrite(this.ensureDb(), sql, params, log);
   }
 
   /**

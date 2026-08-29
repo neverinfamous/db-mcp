@@ -108,8 +108,19 @@ export function createBackupTool(adapter: SqliteAdapter): ToolDefinition {
           `Creating backup at ${nodePath.basename(resolvedPath)}...`,
         );
 
-        const sql = `VACUUM INTO '${escapedPath}'`;
-        await adapter.rawQuery(sql);
+        // Use better-sqlite3's native online backup if available
+        if (typeof (adapter as any).getDatabase === "function") {
+          const db = (adapter as any).getDatabase();
+          if (typeof db.backup === "function") {
+            await db.backup(resolvedPath);
+          } else {
+            const sql = `VACUUM INTO '${escapedPath}'`;
+            await adapter.rawQuery(sql);
+          }
+        } else {
+          const sql = `VACUUM INTO '${escapedPath}'`;
+          await adapter.rawQuery(sql);
+        }
 
         await sendProgress(progress, 2, 2, "Backup complete");
         const duration = Date.now() - start;
