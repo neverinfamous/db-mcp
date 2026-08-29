@@ -21,8 +21,13 @@ import { sanitizeIdentifier } from "../../../../utils/identifiers.js";
  */
 function normalizeValue(v: unknown): unknown {
   if (v === null || v === undefined) return null;
-  if (v instanceof Date) return v.toISOString();
+  if (v instanceof Date) {
+    if (isNaN(v.getTime())) throw new Error("Invalid Date provided to normalizeValue");
+    return v.toISOString();
+  }
   if (Buffer.isBuffer(v) || v instanceof Uint8Array) return v;
+  if (ArrayBuffer.isView(v)) return Buffer.from(v.buffer, v.byteOffset, v.byteLength);
+  if (v instanceof ArrayBuffer) return Buffer.from(v);
   if (typeof v === 'object') return JSON.stringify(v);
   return v;
 }
@@ -75,11 +80,15 @@ export function createBatchInsertTool(adapter: SqliteAdapter): ToolDefinition {
       const valueGroups: string[] = [];
       const placeholderGroup = `(${columns.map(() => "?").join(", ")})`;
 
-      for (const row of input.rows) {
-        for (const col of columns) {
-          queryParams.push(normalizeValue(row[col] ?? null));
+      try {
+        for (const row of input.rows) {
+          for (const col of columns) {
+            queryParams.push(normalizeValue(row[col] ?? null));
+          }
+          valueGroups.push(placeholderGroup);
         }
-        valueGroups.push(placeholderGroup);
+      } catch (error: unknown) {
+        return { ...formatHandlerError(error), rowsAffected: 0 };
       }
 
       let sql = `INSERT INTO ${safeTable} (${safeColumns.join(", ")}) VALUES ${valueGroups.join(", ")}`;

@@ -267,8 +267,13 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
  */
 function normalizeValue(v: unknown): unknown {
   if (v === null || v === undefined) return null;
-  if (v instanceof Date) return v.toISOString();
+  if (v instanceof Date) {
+    if (isNaN(v.getTime())) throw new Error("Invalid Date provided to normalizeValue");
+    return v.toISOString();
+  }
   if (Buffer.isBuffer(v) || v instanceof Uint8Array) return v;
+  if (ArrayBuffer.isView(v)) return Buffer.from(v.buffer, v.byteOffset, v.byteLength);
+  if (v instanceof ArrayBuffer) return Buffer.from(v);
   if (typeof v === 'object') return JSON.stringify(v);
   return v;
 }

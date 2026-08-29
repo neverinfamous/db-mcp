@@ -23,8 +23,13 @@ import { sanitizeIdentifier } from "../../../../utils/identifiers.js";
  */
 function normalizeValue(v: unknown): unknown {
   if (v === null || v === undefined) return null;
-  if (v instanceof Date) return v.toISOString();
+  if (v instanceof Date) {
+    if (isNaN(v.getTime())) throw new Error("Invalid Date provided to normalizeValue");
+    return v.toISOString();
+  }
   if (Buffer.isBuffer(v) || v instanceof Uint8Array) return v;
+  if (ArrayBuffer.isView(v)) return Buffer.from(v.buffer, v.byteOffset, v.byteLength);
+  if (v instanceof ArrayBuffer) return Buffer.from(v);
   if (typeof v === 'object') return JSON.stringify(v);
   return v;
 }
@@ -101,7 +106,12 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       const columns = Object.keys(input.data);
-      const values = Object.values(input.data).map(normalizeValue);
+      let values: unknown[];
+      try {
+        values = Object.values(input.data).map(normalizeValue);
+      } catch (error: unknown) {
+        return { ...formatHandlerError(error), rowsAffected: 0 };
+      }
       const placeholders = columns.map(() => "?").join(", ");
 
       const safeTable = sanitizeIdentifier(input.table);
