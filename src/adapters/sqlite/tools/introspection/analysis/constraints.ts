@@ -171,6 +171,14 @@ export function createConstraintAnalysisTool(
                 }
               }
 
+              // Also treat primary key columns as indexed (SQLite auto-indexes them)
+              for (const col of columns) {
+                if (col.pk !== 0) {
+                  indexedColumns.add(col.name);
+                }
+              }
+
+
               for (const fk of fks) {
                 const fromCol = fk["from"] as string;
                 if (!indexedColumns.has(fromCol)) {
