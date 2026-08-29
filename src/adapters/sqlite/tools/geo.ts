@@ -319,9 +319,14 @@ function createGeoBoundingBoxTool(adapter: SqliteAdapter): ToolDefinition {
           selectCols = createColumnList(input.returnColumns);
         }
 
+        let lonCondition = `${lonColumn} BETWEEN ${minLon} AND ${maxLon}`;
+        if (minLon > maxLon) {
+          lonCondition = `(${lonColumn} >= ${minLon} OR ${lonColumn} <= ${maxLon})`;
+        }
+
         const sql = `SELECT ${selectCols} FROM ${table}
                   WHERE ${latColumn} BETWEEN ${minLat} AND ${maxLat}
-                  AND ${lonColumn} BETWEEN ${minLon} AND ${maxLon}
+                  AND ${lonCondition}
                   LIMIT ${input.limit}`;
 
         const result = await adapter.executeReadQuery(sql, queryParams);
@@ -389,7 +394,8 @@ function createGeoClusterTool(adapter: SqliteAdapter): ToolDefinition {
                 return "";
               })()}
               GROUP BY grid_lat, grid_lon
-              ORDER BY point_count DESC`;
+              ORDER BY point_count DESC
+              LIMIT ${input.limit}`;
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 

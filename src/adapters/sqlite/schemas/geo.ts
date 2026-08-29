@@ -154,6 +154,9 @@ export const GeoBoundingBoxSchema = z.object({
   maxLon: z.preprocess(coerceNumber, z.number().min(-180).max(180)),
   limit: z.preprocess(coerceNumber, z.number().int().nonnegative().optional().default(100)),
   returnColumns: z.array(z.string()).optional(),
+}).refine(data => data.minLat <= data.maxLat, {
+  message: "minLat must be less than or equal to maxLat",
+  path: ["minLat"],
 });
 export type GeoBoundingBoxInput = z.infer<typeof GeoBoundingBoxSchema>;
 
@@ -173,5 +176,6 @@ export const GeoClusterSchema = z.object({
     .string()
     .optional()
     .describe("Deprecated: Use conditions instead"),
+  limit: z.preprocess(coerceNumber, z.number().int().nonnegative().optional().default(100)),
 });
 export type GeoClusterInput = z.infer<typeof GeoClusterSchema>;
