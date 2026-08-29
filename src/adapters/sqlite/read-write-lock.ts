@@ -137,7 +137,7 @@ export class ReadWriteLock {
       writersWaiting &&
       this.activeReaders === 0 &&
       !this.isWriting &&
-      this.consecutiveWriters < this.MAX_CONSECUTIVE_WRITERS
+      (!readersWaiting || this.consecutiveWriters < this.MAX_CONSECUTIVE_WRITERS)
     ) {
       const nextWriter = this.popWriter();
       nextWriter?.resolve(() => undefined); // resolve is actually the grantWrite closure which handles the arg internally

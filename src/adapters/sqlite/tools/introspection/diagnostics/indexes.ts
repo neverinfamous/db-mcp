@@ -346,7 +346,7 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
                 for (const row of planRows) {
                   const detail = typeof row["detail"] === "string" ? row["detail"] : "";
                   const coMatch = /^CO-ROUTINE\s+(.*)$/i.exec(detail);
-                  if (coMatch && coMatch[1]) {
+                  if (coMatch?.[1]) {
                     localSyntheticTables.add(coMatch[1].toUpperCase());
                   }
                 }

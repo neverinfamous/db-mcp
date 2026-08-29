@@ -108,7 +108,7 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
                 ? String(rawDetail)
                 : "";
           const coMatch = /^CO-ROUTINE\s+(.*)$/i.exec(detail);
-          if (coMatch && coMatch[1]) {
+          if (coMatch?.[1]) {
             localSyntheticTables.add(coMatch[1].toUpperCase());
           }
         }
