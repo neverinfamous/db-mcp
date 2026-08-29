@@ -110,11 +110,10 @@ test.describe("Structured Error Responses", () => {
         arguments: { lat1: 91, lon1: 0, lat2: 0, lon2: 0 },
       });
 
-      expect(response.isError).toBeFalsy();
+      expect(response.isError).toBe(true);
       expect(Array.isArray(response.content)).toBe(true);
-      const parsed = JSON.parse(((response.content as any)[0] as { text: string }).text.replace(/[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/, '$1'));
-      expect(parsed.success).toBe(false);
-      expect(parsed.error).toMatch(/lat1|latitude|invalid/i);
+      const text = ((response.content as any)[0] as { text: string }).text;
+      expect(text).toMatch(/lat1|latitude|invalid/i);
     } finally {
       await client.close();
     }
