@@ -303,6 +303,12 @@ export function createConditionalUpdateTool(
       const validationError = await validateTableExists(adapter, input.table);
       if (validationError) return validationError;
 
+      if ("_version" in input.data) {
+        return formatHandlerError(
+          new ValidationError("Cannot manually update _version column. It is managed automatically by OCC triggers.")
+        );
+      }
+
       const columns = Object.keys(input.data);
       if (columns.length === 0) {
         return formatHandlerError(
