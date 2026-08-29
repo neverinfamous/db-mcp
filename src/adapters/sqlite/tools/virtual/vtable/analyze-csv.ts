@@ -132,7 +132,7 @@ export function createAnalyzeCsvSchemaTool(
         }
 
         await adapter.executeWriteQuery(
-          `CREATE VIRTUAL TABLE "${tempName}" USING csv(${options.join(", ")})`,
+          `CREATE VIRTUAL TABLE temp."${tempName}" USING csv(${options.join(", ")})`,
         );
 
         const colResult = await adapter.executeReadQuery(
@@ -203,7 +203,7 @@ export function createAnalyzeCsvSchemaTool(
         };
       } finally {
         try {
-          await adapter.executeWriteQuery(`DROP TABLE IF EXISTS "${tempName}"`);
+          await adapter.executeWriteQuery(`DROP TABLE IF EXISTS temp."${tempName}"`);
         } catch {
           /* ignore */
         }
