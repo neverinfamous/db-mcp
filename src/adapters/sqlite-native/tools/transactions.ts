@@ -9,7 +9,6 @@ import type { RequestContext, ToolDefinition } from "../../../types/index.js";
 import { readOnly, write } from "../../../utils/annotations.js";
 import {
     formatHandlerError,
-    ValidationError,
 } from "../../../utils/errors/index.js";
 import {
     TransactionBeginOutputSchema,
@@ -35,7 +34,15 @@ const BeginTransactionSchema = z.object({
 }).strict();
 
 const SavepointSchema = z.object({
-  name: z.string().describe("Savepoint name"),
+  name: z
+    .string()
+    .min(1)
+    .max(255)
+    .regex(
+      /^[a-zA-Z_][a-zA-Z0-9_]*$/,
+      "Savepoint name must start with a letter or underscore and contain only alphanumeric characters",
+    )
+    .describe("Savepoint name"),
 }).strict();
 
 /**
@@ -206,16 +213,6 @@ function createSavepointTool(adapter: NativeSqliteAdapter): ToolDefinition {
         const input = SavepointSchema.parse(params);
         //       const queryParams: unknown[] = [];
 
-        if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(input.name)) {
-          return Promise.resolve(
-            formatHandlerError(
-              new ValidationError(
-                `Invalid savepoint name '${input.name}': must start with a letter or underscore and contain only alphanumeric characters`,
-              ),
-            ),
-          );
-        }
-
         adapter.savepoint(input.name);
 
         return Promise.resolve({
@@ -250,16 +247,6 @@ function createReleaseSavepointTool(
         const input = SavepointSchema.parse(params);
         //       const queryParams: unknown[] = [];
 
-        if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(input.name)) {
-          return Promise.resolve(
-            formatHandlerError(
-              new ValidationError(
-                `Invalid savepoint name '${input.name}': must start with a letter or underscore and contain only alphanumeric characters`,
-              ),
-            ),
-          );
-        }
-
         adapter.releaseSavepoint(input.name);
 
         return Promise.resolve({
@@ -293,16 +280,6 @@ function createRollbackToSavepointTool(
       try {
         const input = SavepointSchema.parse(params);
         //       const queryParams: unknown[] = [];
-
-        if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(input.name)) {
-          return Promise.resolve(
-            formatHandlerError(
-              new ValidationError(
-                `Invalid savepoint name '${input.name}': must start with a letter or underscore and contain only alphanumeric characters`,
-              ),
-            ),
-          );
-        }
 
         adapter.rollbackToSavepoint(input.name);
 
