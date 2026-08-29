@@ -9,7 +9,7 @@ import {
   buildProgressContext,
   sendProgress,
 } from "../../../../../utils/progress-utils.js";
-import { formatHandlerError } from "../../../../../utils/errors/index.js";
+import { formatHandlerError, ValidationError } from "../../../../../utils/errors/index.js";
 import { OptimizeOutputSchema } from "../../../schemas/admin.js";
 import { OptimizeSchema } from "../../../schemas/admin.js";
 
@@ -44,11 +44,19 @@ export function createOptimizeTool(adapter: SqliteAdapter): ToolDefinition {
           "Starting optimization...",
         );
 
+        let targetSql = "";
+        if (input.table) {
+          const parts = input.table.split(".");
+          if (parts.length > 2) {
+            throw new ValidationError("Invalid table identifier. Use 'table' or 'schema.table'");
+          }
+          targetSql = " " + parts.map((p) => sanitizeIdentifier(p)).join(".");
+        }
+
         if (input.reindex) {
           await sendProgress(progress, ++step, totalSteps, "Reindexing...");
           if (input.table) {
-            const table = sanitizeIdentifier(input.table);
-            await adapter.executeQuery(`REINDEX ${table}`);
+            await adapter.executeQuery(`REINDEX${targetSql}`);
             operations.push(`reindexed ${input.table}`);
           } else {
             await adapter.executeQuery("REINDEX");
@@ -59,8 +67,7 @@ export function createOptimizeTool(adapter: SqliteAdapter): ToolDefinition {
         if (input.analyze) {
           await sendProgress(progress, ++step, totalSteps, "Analyzing...");
           if (input.table) {
-            const table = sanitizeIdentifier(input.table);
-            await adapter.executeQuery(`ANALYZE ${table}`);
+            await adapter.executeQuery(`ANALYZE${targetSql}`);
             operations.push(`analyzed ${input.table}`);
           } else {
             await adapter.executeQuery("ANALYZE");

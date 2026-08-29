@@ -1,0 +1,7 @@
+name: "yaml-server-name"
+port: 4567
+authToken: "super-secret-yaml-token"
+metricsExport: "prometheus"
+databases:
+  - type: "sqlite"
+    connectionString: "yaml-db.sqlite"

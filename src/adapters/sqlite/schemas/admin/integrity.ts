@@ -28,6 +28,7 @@ export const IntegrityCheckSchema = z.object({
     z
       .number()
       .int()
+      .min(1)
       .optional()
       .default(100)
       .describe("Maximum errors to report"),

@@ -109,10 +109,11 @@ export function createBackupTool(adapter: SqliteAdapter): ToolDefinition {
         );
 
         // Use better-sqlite3's native online backup if available
-        if (typeof (adapter as any).getDatabase === "function") {
-          const db = (adapter as any).getDatabase();
-          if (typeof db.backup === "function") {
-            await db.backup(resolvedPath);
+        if ("getDatabase" in adapter && typeof adapter.getDatabase === "function") {
+          const db = adapter.getDatabase();
+          if (typeof db === "object" && db !== null && "backup" in db && typeof db.backup === "function") {
+            const backupFn = db.backup as (path: string) => Promise<void>;
+            await backupFn(resolvedPath);
           } else {
             const sql = `VACUUM INTO '${escapedPath}'`;
             await adapter.rawQuery(sql);
