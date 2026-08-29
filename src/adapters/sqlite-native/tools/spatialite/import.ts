@@ -56,7 +56,17 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
           // Parse GeoJSON and convert with SRID
           try {
             // Validate JSON to ensure it's valid GeoJSON
-            JSON.parse(input.data);
+            const parsed = JSON.parse(input.data);
+            if (!parsed || typeof parsed !== 'object') {
+              throw new Error("Must be a JSON object");
+            }
+            const validTypes = ['Point', 'MultiPoint', 'LineString', 'MultiLineString', 'Polygon', 'MultiPolygon', 'GeometryCollection'];
+            if (typeof parsed.type !== 'string' || !validTypes.includes(parsed.type)) {
+              throw new Error("Invalid or missing GeoJSON type");
+            }
+            if (parsed.type !== 'GeometryCollection' && !Array.isArray(parsed.coordinates)) {
+              throw new Error("Missing or invalid coordinates array");
+            }
           } catch (e) {
             return {
               success: false,
@@ -118,6 +128,17 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
           };
         } else {
           wkt = input.data;
+          const trimmedData = wkt.trim().toUpperCase();
+          const validWktTypes = ['POINT', 'LINESTRING', 'POLYGON', 'MULTIPOINT', 'MULTILINESTRING', 'MULTIPOLYGON', 'GEOMETRYCOLLECTION'];
+          if (!validWktTypes.some(t => trimmedData.startsWith(t))) {
+            return {
+              success: false,
+              error: `Invalid WKT geometry: missing valid geometry type`,
+              code: "VALIDATION_ERROR",
+              category: "validation" as const,
+              recoverable: false,
+            };
+          }
         }
 
         // Validate WKT by attempting to parse it
