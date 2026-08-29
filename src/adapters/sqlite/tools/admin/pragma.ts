@@ -332,6 +332,9 @@ export function createPragmaTableInfoTool(
             columns: [],
             error: `Table '${input.table}' not found or has no columns`,
             code: "TABLE_NOT_FOUND",
+            category: "resource",
+            recoverable: false,
+            suggestion: "Verify the table name exists using sqlite.core.listTables()",
           };
         }
 

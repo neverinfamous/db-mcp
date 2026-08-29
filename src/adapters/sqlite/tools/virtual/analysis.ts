@@ -86,6 +86,23 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
             }
           }
 
+          if (input.table && tables.length === 0) {
+            const tableCheck = await adapter.executeReadQuery(
+              `SELECT name FROM sqlite_master WHERE type='table' AND name='${input.table.replace(/'/g, "''")}'`,
+            );
+            if (!tableCheck.rows || tableCheck.rows.length === 0) {
+              return {
+                success: false,
+                message: `Table '${input.table}' not found`,
+                error: `Table '${input.table}' not found`,
+                code: "TABLE_NOT_FOUND",
+                category: "resource",
+                recoverable: false,
+                suggestion: "Run sqlite_list_tables to see available tables",
+              };
+            }
+          }
+
           return {
             success: true,
             summarized: true,
@@ -119,6 +136,23 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
+        if (input.table && stats.length === 0) {
+          const tableCheck = await adapter.executeReadQuery(
+            `SELECT name FROM sqlite_master WHERE type='table' AND name='${input.table.replace(/'/g, "''")}'`,
+          );
+          if (!tableCheck.rows || tableCheck.rows.length === 0) {
+            return {
+              success: false,
+              message: `Table '${input.table}' not found`,
+              error: `Table '${input.table}' not found`,
+              code: "TABLE_NOT_FOUND",
+              category: "resource",
+              recoverable: false,
+              suggestion: "Run sqlite_list_tables to see available tables",
+            };
+          }
+        }
+
         return {
           success: true,
           rowCount: stats.length,
@@ -149,6 +183,11 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
             return {
               success: false,
               message: `Table '${input.table}' not found`,
+              error: `Table '${input.table}' not found`,
+              code: "TABLE_NOT_FOUND",
+              category: "resource",
+              recoverable: false,
+              suggestion: "Run sqlite_list_tables to see available tables",
             };
           }
 
