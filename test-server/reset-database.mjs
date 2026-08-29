@@ -5,6 +5,37 @@ import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
 import CipherDatabase from 'better-sqlite3-multiple-ciphers';
 
+import { execSync } from 'node:child_process';
+
+function killDbMcpProcesses() {
+    try {
+        if (process.platform === 'win32') {
+            const output = execSync('wmic process where "name=\'node.exe\'" get ProcessId,CommandLine /format:csv', { encoding: 'utf-8' });
+            if (output && output.trim()) {
+                const lines = output.trim().split('\n');
+                let killed = 0;
+                for (const line of lines) {
+                    if (line.includes('db-mcp/dist/cli.js') || line.includes('db-mcp\\dist\\cli.js')) {
+                        const parts = line.trim().split(',');
+                        if (parts.length >= 3) {
+                            const pid = parts[parts.length - 1]; // PID is the last column
+                            if (pid && !isNaN(parseInt(pid))) {
+                                try {
+                                    execSync(`taskkill /F /PID ${pid}`, { stdio: 'ignore' });
+                                    killed++;
+                                } catch(e) {}
+                            }
+                        }
+                    }
+                }
+                if (killed > 0) writeWarn(`Killed ${killed} orphaned db-mcp node process(es) holding file locks`);
+            }
+        }
+    } catch(e) {
+        // Silently fail if we can't fetch processes
+    }
+}
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 const projectRoot = dirname(__dirname);
@@ -129,13 +160,21 @@ for (const file of filesToDelete) {
             deletedCount++;
             if (verbose) writeInfo(`Deleted: ${file}`);
         } catch (e) {
-            if (file === dbPath) {
-                writeWarn("Database file is locked by another process (likely your IDE or an MCP server).");
-                writeWarn("The database cannot be safely reset while in use.");
-                writeWarn("Please close any active connections and try again.");
-                process.exit(1);
-            } else {
-                writeInfo(`Could not delete ${file} (may be in use): ${e.message}`);
+            writeWarn(`Could not delete ${file} (may be locked). Attempting to kill db-mcp processes...`);
+            killDbMcpProcesses();
+            try {
+                rmSync(file, { force: true });
+                deletedCount++;
+                if (verbose) writeInfo(`Deleted: ${file}`);
+            } catch (e2) {
+                if (file === dbPath) {
+                    writeWarn("Database file is STILL locked by another process (likely your IDE or an MCP server).");
+                    writeWarn("The database cannot be safely reset while in use.");
+                    writeWarn("Please close any active connections and try again.");
+                    process.exit(1);
+                } else {
+                    writeInfo(`Could not delete ${file} (may be in use): ${e2.message}`);
+                }
             }
         }
     }
@@ -318,11 +357,20 @@ if (!skipVerify) {
     const encryptFilesToDelete = [encryptedDbPath, `${encryptedDbPath}-shm`, `${encryptedDbPath}-wal`, `${encryptedDbPath}-journal`];
     for (const f of encryptFilesToDelete) {
         if (existsSync(f)) {
-            try { rmSync(f, { force: true }); } catch (e) {}
+            try { 
+                rmSync(f, { force: true }); 
+            } catch (e) {
+                writeWarn(`Could not delete ${f} (may be locked). Attempting to kill db-mcp processes...`);
+                killDbMcpProcesses();
+                try {
+                    rmSync(f, { force: true });
+                } catch(e2) {
+                    writeErr(`Failed to delete existing encrypted database (it is STILL locked by your IDE/MCP server). Please stop the server and try again.`);
+                    process.exit(1);
+                }
+            }
         }
     }
-    
-    try { copyFileSync(dbPath, encryptedDbPath); } catch (e) { writeErr(`Failed to copy for encryption: ${e.message}`); }
     
     let key = process.env.DB_ENCRYPTION_KEY || process.env.DB_ENCRYPTION_KEY_HEX;
     
@@ -362,7 +410,9 @@ if (!skipVerify) {
     } else {
         try {
             const cipherDb = new CipherDatabase(encryptedDbPath);
-            cipherDb.pragma(`rekey = "${key}"`);
+            cipherDb.pragma(`key = "${key}"`);
+            const sql = readFileSync(sqlFile, 'utf-8');
+            cipherDb.exec(sql);
             cipherDb.close();
             writeSuccess(`Created encrypted database copy at: ${encryptedDbPath}`);
         } catch (e) {
