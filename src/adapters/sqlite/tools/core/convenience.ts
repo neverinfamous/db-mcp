@@ -92,25 +92,25 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
       const distinctStr = input.distinct && column !== "*" ? "DISTINCT " : "";
       let sql = `SELECT COUNT(${distinctStr}${column}) as count FROM ${safeTable}`;
 
-      const clauses: string[] = [];
-      if (input.whereClause) {
-        clauses.push(`(${sanitizeWhereClause(input.whereClause)})`);
-      }
-      if (input.conditions !== undefined && input.conditions.length > 0) {
-        const { sql: whereSql, params: whereParams } = buildWhereClause(
-          input.conditions,
-          input.whereClause,
-        );
-        if (whereSql !== "") {
-          clauses.push(`(${whereSql})`);
-          queryParams.push(...whereParams);
-        }
-      }
-      if (clauses.length > 0) {
-        sql += ` WHERE ` + clauses.join(" AND ");
-      }
-
       try {
+        const clauses: string[] = [];
+        if (input.whereClause) {
+          clauses.push(`(${sanitizeWhereClause(input.whereClause)})`);
+        }
+        if (input.conditions !== undefined && input.conditions.length > 0) {
+          const { sql: whereSql, params: whereParams } = buildWhereClause(
+            input.conditions,
+            input.whereClause,
+          );
+          if (whereSql !== "") {
+            clauses.push(`(${whereSql})`);
+            queryParams.push(...whereParams);
+          }
+        }
+        if (clauses.length > 0) {
+          sql += ` WHERE ` + clauses.join(" AND ");
+        }
+
         const result = await adapter.executeReadQuery(sql, queryParams);
         return {
           success: true,
@@ -157,27 +157,27 @@ export function createExistsTool(adapter: SqliteAdapter): ToolDefinition {
       const safeTable = sanitizeIdentifier(input.table);
       let sql = `SELECT 1 FROM ${safeTable}`;
 
-      const clauses: string[] = [];
-      if (input.whereClause) {
-        clauses.push(`(${sanitizeWhereClause(input.whereClause)})`);
-      }
-      if (input.conditions !== undefined && input.conditions.length > 0) {
-        const { sql: whereSql, params: whereParams } = buildWhereClause(
-          input.conditions,
-          input.whereClause,
-        );
-        if (whereSql !== "") {
-          clauses.push(`(${whereSql})`);
-          queryParams.push(...whereParams);
-        }
-      }
-      if (clauses.length > 0) {
-        sql += ` WHERE ` + clauses.join(" AND ");
-      }
-
-      sql += " LIMIT 1";
-
       try {
+        const clauses: string[] = [];
+        if (input.whereClause) {
+          clauses.push(`(${sanitizeWhereClause(input.whereClause)})`);
+        }
+        if (input.conditions !== undefined && input.conditions.length > 0) {
+          const { sql: whereSql, params: whereParams } = buildWhereClause(
+            input.conditions,
+            input.whereClause,
+          );
+          if (whereSql !== "") {
+            clauses.push(`(${whereSql})`);
+            queryParams.push(...whereParams);
+          }
+        }
+        if (clauses.length > 0) {
+          sql += ` WHERE ` + clauses.join(" AND ");
+        }
+
+        sql += " LIMIT 1";
+
         const result = await adapter.executeReadQuery(sql, queryParams);
         return {
           success: true,
