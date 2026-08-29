@@ -31,19 +31,6 @@ const coerceBoolean = (val: unknown): unknown =>
         : undefined
     : val;
 
-/**
- * Generic enum coercion factory.
- * Returns undefined for invalid enum values so the schema default kicks in.
- * Prevents raw MCP -32602 errors from enum validation.
- */
-function createEnumCoercer(validValues: readonly string[]) {
-  return (val: unknown): unknown =>
-    typeof val === "string" && validValues.includes(val)
-      ? val
-      : typeof val === "string"
-        ? undefined
-        : val;
-}
 
 const VALID_GEOMETRY_TYPES = [
   "POINT",
@@ -85,7 +72,6 @@ const VALID_COLUMN_TYPES = [
   "TIMESTAMP",
 ] as const;
 
-const coerceGeometryType = createEnumCoercer(VALID_GEOMETRY_TYPES);
 
 // Required enum constants exported for handler-level validation.
 // Required enums can't use z.preprocess coercion because the SDK's .partial()
@@ -93,6 +79,7 @@ const coerceGeometryType = createEnumCoercer(VALID_GEOMETRY_TYPES);
 // undefined — producing raw MCP -32602 errors. Instead, use z.string() in
 // the schema and validate in the handler's try/catch.
 export {
+  VALID_GEOMETRY_TYPES,
   VALID_ANALYSIS_TYPES,
   VALID_INDEX_ACTIONS,
   VALID_FORMATS,
@@ -118,22 +105,11 @@ export const CreateSpatialTableSchema = z.object({
     .optional()
     .default("geom")
     .describe("Name of the geometry column"),
-  geometryType: z.preprocess(
-    coerceGeometryType,
-    z
-      .enum([
-        "POINT",
-        "LINESTRING",
-        "POLYGON",
-        "MULTIPOINT",
-        "MULTILINESTRING",
-        "MULTIPOLYGON",
-        "GEOMETRY",
-      ])
-      .optional()
-      .default("POINT")
-      .describe("Type of geometry to store"),
-  ),
+  geometryType: z
+    .string()
+    .optional()
+    .default("POINT")
+    .describe("Type of geometry to store"),
   srid: z.preprocess(
     coerceNumber,
     z

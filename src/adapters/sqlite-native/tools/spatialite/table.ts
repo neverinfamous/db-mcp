@@ -23,6 +23,7 @@ import {
 } from "../../../../utils/index.js";
 import {
   CreateSpatialTableSchema,
+  VALID_GEOMETRY_TYPES,
 } from "./schemas.js";
 import {
   ensureSpatialite,
@@ -59,6 +60,16 @@ export function createSpatialTableTool(
           return {
             success: false,
             error: `Invalid table name: '${input.tableName}'`,
+            code: "VALIDATION_ERROR",
+            category: "validation" as const,
+            recoverable: false,
+          };
+        }
+
+        if (!(VALID_GEOMETRY_TYPES as readonly string[]).includes(input.geometryType)) {
+          return {
+            success: false,
+            error: `Invalid geometry type: '${input.geometryType}'. Must be one of: ${VALID_GEOMETRY_TYPES.join(", ")}`,
             code: "VALIDATION_ERROR",
             category: "validation" as const,
             recoverable: false,
