@@ -217,11 +217,19 @@ export function createVectorNormalizeTool(): ToolDefinition {
 
         const normalized = normalizeVector(input.vector);
 
+        const originalMagnitude = vectorMagnitude(input.vector);
+        if (!Number.isFinite(originalMagnitude)) {
+          throw new ValidationError(
+            "Vector magnitude resulted in a non-finite value (e.g. overflow)",
+            "VECTOR_CALCULATION_ERROR"
+          );
+        }
+
         return Promise.resolve({
           success: true,
           original: input.vector,
           normalized,
-          originalMagnitude: vectorMagnitude(input.vector),
+          originalMagnitude,
         });
       } catch (error: unknown) {
         return Promise.resolve(formatHandlerError(error));
@@ -272,6 +280,13 @@ export function createVectorDistanceTool(): ToolDefinition {
             throw new ValidationError(
               `Invalid metric '${input.metric}'. Valid values: cosine, euclidean, dot`
             );
+        }
+
+        if (!Number.isFinite(result)) {
+          throw new ValidationError(
+            "Distance calculation resulted in a non-finite value (e.g. overflow)",
+            "VECTOR_CALCULATION_ERROR"
+          );
         }
 
         return Promise.resolve({
