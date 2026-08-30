@@ -210,6 +210,7 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
   normalizeColumn: ["table", "column"],
   jsonbConvert: ["table", "column"],
   createJsonCollection: "tableName",
+  securityScan: ["table", "column"],
 
   // Text
   sentiment: "text",
