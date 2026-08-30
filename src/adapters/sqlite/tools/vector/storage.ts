@@ -96,7 +96,7 @@ export function createVectorCreateTableTool(
  * Validate vector dimensions against table schema.
  * Returns expected dimensions and whether the table has a dimensions column.
  */
-async function validateDimensions(
+export async function validateDimensions(
   adapter: SqliteAdapter,
   tableName: string,
   quotedTable: string,

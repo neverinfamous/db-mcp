@@ -1,5 +1,6 @@
 import { euclideanDistance, dotProduct, cosineSimilarity } from "./helpers.js";
 import { normalizeVector, parseVector, vectorMagnitude } from "./helpers.js";
+import { validateDimensions } from "./storage.js";
 /**
  * Vector Metadata Tool Implementations
  *
@@ -164,47 +165,25 @@ export function createVectorDimensionsTool(
     handler: async (params: unknown, _context: RequestContext) => {
       try {
         const input = VectorDimensionsSchema.parse(params);
-        const queryParams: unknown[] = [];
 
-        // Validate and quote identifiers
-        const table = sanitizeIdentifier(input.table);
-        const vectorColumn = sanitizeIdentifier(input.vectorColumn);
+        const { expectedDims } = await validateDimensions(
+          adapter,
+          input.table,
+          sanitizeIdentifier(input.table),
+          input.vectorColumn,
+        );
 
-        const sql = `SELECT ${vectorColumn} FROM ${table} LIMIT 50`;
-        const result = await adapter.executeReadQuery(sql, queryParams);
-
-        if (!result.rows || result.rows.length === 0) {
+        if (expectedDims === undefined) {
           return {
             success: true,
             dimensions: null,
-            message: "No vectors found",
-          };
-        }
-
-        let validVector: number[] | null = null;
-        for (const row of result.rows) {
-          try {
-            const vectorKey = Object.keys(row).find(k => k.toLowerCase() === input.vectorColumn.toLowerCase());
-            const rawVector = vectorKey ? row[vectorKey] : undefined;
-            const vector = parseVector(rawVector);
-            validVector = vector;
-            break;
-          } catch {
-            // Ignore malformed, try next
-          }
-        }
-
-        if (!validVector) {
-          return {
-            success: true,
-            dimensions: null,
-            message: "No valid vectors found",
+            message: "No vectors found and no default dimensions specified in schema",
           };
         }
 
         return {
           success: true,
-          dimensions: validVector.length,
+          dimensions: expectedDims,
         };
       } catch (error: unknown) {
         return formatHandlerError(error);
