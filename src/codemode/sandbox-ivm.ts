@@ -51,6 +51,7 @@ export async function executeIsolatedVm(ivmLib: typeof ivm, code: string, apiBin
       context.evalSync(setupScript);
 
       let rpcCount = 0;
+      let activeRpcCount = 0;
       // Security (CWE-400): Limit host tool calls per execution to prevent
       // malicious code from flooding the host via rapid RPC requests.
       const MAX_RPC_CALLS = 15;
@@ -68,6 +69,7 @@ export async function executeIsolatedVm(ivmLib: typeof ivm, code: string, apiBin
                     `QuotaExceededError: Maximum number of host tool calls (${MAX_RPC_CALLS}) exceeded (attempted call ${rpcCount}).`,
                   );
                 }
+                activeRpcCount++;
                 try {
                   return await methodFn(...args);
                 } catch (e) {
@@ -78,6 +80,8 @@ export async function executeIsolatedVm(ivmLib: typeof ivm, code: string, apiBin
                       cause: e instanceof Error ? e : undefined,
                     },
                   );
+                } finally {
+                  activeRpcCount--;
                 }
               });
               refCleanup.push(fnRef);
@@ -95,6 +99,7 @@ export async function executeIsolatedVm(ivmLib: typeof ivm, code: string, apiBin
                 `QuotaExceededError: Maximum number of host tool calls (${MAX_RPC_CALLS}) exceeded (attempted call ${rpcCount}).`,
               );
             }
+            activeRpcCount++;
             try {
               return await groupValue(...args);
             } catch (e) {
@@ -105,6 +110,8 @@ export async function executeIsolatedVm(ivmLib: typeof ivm, code: string, apiBin
                   cause: e instanceof Error ? e : undefined,
                 },
               );
+            } finally {
+              activeRpcCount--;
             }
           });
           refCleanup.push(fnRef);
@@ -153,6 +160,12 @@ export async function executeIsolatedVm(ivmLib: typeof ivm, code: string, apiBin
       success = false;
       errorMsg = error instanceof Error ? error.message : String(error);
     } finally {
+      // Wait for all active RPCs to finish to prevent isolated-vm from crashing the process
+      // if an isolate is disposed while host promises are still pending.
+      while (activeRpcCount > 0) {
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+
       // Cleanup references and isolate robustly
       for (const ref of refCleanup) {
         try {
