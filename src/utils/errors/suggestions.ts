@@ -44,7 +44,7 @@ const ERROR_SUGGESTIONS: {
     category: ErrorCategory.VALIDATION,
   },
   {
-    pattern: /json path must start with \$/i,
+    pattern: /json path must start with \$|bad json path/i,
     suggestion:
       "JSON paths use $ as the root. Example: $.name, $.items[0], $.nested.property",
     category: ErrorCategory.VALIDATION,
