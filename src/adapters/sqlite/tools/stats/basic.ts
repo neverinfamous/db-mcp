@@ -65,11 +65,10 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
 
         let sql = `SELECT
                   COUNT(${column}) as count,
-                  SUM(${column}) as sum,
-                  AVG(${column}) as avg,
-                  MIN(${column}) as min,
-                  MAX(${column}) as max,
-                  MAX(${column}) - MIN(${column}) as range
+                  SUM(CASE WHEN typeof(${column}) IN ('integer', 'real') THEN ${column} END) as sum,
+                  AVG(CASE WHEN typeof(${column}) IN ('integer', 'real') THEN ${column} END) as avg,
+                  MIN(CASE WHEN typeof(${column}) IN ('integer', 'real') THEN ${column} END) as min,
+                  MAX(CASE WHEN typeof(${column}) IN ('integer', 'real') THEN ${column} END) as max
               FROM ${table}`;
 
         if (input.conditions || input.whereClause) {
@@ -93,6 +92,10 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
           return Number.isNaN(num) ? null : num;
         };
 
+        const minVal = toNumberOrNull(row?.["min"]);
+        const maxVal = toNumberOrNull(row?.["max"]);
+        const rangeVal = minVal !== null && maxVal !== null ? maxVal - minVal : null;
+
         return {
           success: true,
           column: input.column,
@@ -100,9 +103,9 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
             count: Number(row?.["count"] ?? 0),
             sum: toNumberOrNull(row?.["sum"]),
             avg: toNumberOrNull(row?.["avg"]),
-            min: toNumberOrNull(row?.["min"]),
-            max: toNumberOrNull(row?.["max"]),
-            range: toNumberOrNull(row?.["range"]),
+            min: minVal,
+            max: maxVal,
+            range: rangeVal,
           },
         };
       } catch (error: unknown) {
