@@ -54,18 +54,32 @@ export function createMigrationApplyTool(
         const hash = hashMigration(actualSql);
 
         const dupCheck = await adapter.executeReadQuery(
-          `SELECT id, version, status FROM "${MIGRATIONS_TABLE}" WHERE migration_hash = ? AND status = 'applied'`,
+          `SELECT id, version, status FROM "${MIGRATIONS_TABLE}" WHERE migration_hash = ?`,
           [hash],
         );
         if ((dupCheck.rows?.length ?? 0) > 0) {
           const existing = dupCheck.rows?.[0];
-          return {
-            success: false,
-            error: `Duplicate migration: SQL matches existing applied migration #${String(existing?.["id"])} (version: ${String(existing?.["version"])})`,
-            code: "DUPLICATE_MIGRATION",
-          category: "domain",
-          recoverable: false,
-          };
+          
+          // Allow retrying the exact same version if it's failed, recorded, or rolled_back
+          if (existing?.["version"] !== input.version) {
+             return {
+               success: false,
+               error: `Duplicate migration: SQL matches existing migration #${String(existing?.["id"])} (version: ${existing?.["version"] as string}, status: ${existing?.["status"] as string}). Use the existing version identifier.`,
+               code: "DUPLICATE_MIGRATION",
+               category: "domain",
+               recoverable: false,
+             };
+          }
+          
+          if (existing?.["status"] === "applied") {
+             return {
+               success: false,
+               error: `Duplicate migration: SQL matches existing applied migration #${String(existing?.["id"])} (version: ${existing?.["version"]})`,
+               code: "DUPLICATE_MIGRATION",
+               category: "domain",
+               recoverable: false,
+             };
+          }
         }
 
         // Block duplicate version names to prevent rollback ambiguity, UNLESS it's just 'recorded' or 'failed'
