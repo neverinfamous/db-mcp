@@ -88,7 +88,7 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
                         (${safeColumn} - (SELECT AVG(${safeColumn}) FROM ${safeTable} WHERE ${safeColumn} IS NOT NULL${conditions}))) /
                     (COUNT(*) - 1) as variance
              FROM ${safeTable} WHERE ${safeColumn} IS NOT NULL${conditions}`,
-             [...whereParams, ...whereParams, ...whereParams, ...whereParams, ...whereParams, ...whereParams, ...whereParams, ...whereParams, ...whereParams, ...whereParams]
+             [...whereParams, ...whereParams, ...whereParams]
           );
 
           const n = Number(statsResult.rows?.[0]?.["n"] ?? 0);
