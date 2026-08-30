@@ -4,9 +4,9 @@ import { coerceNumber, coerceEnumValues } from "./helpers.js";
 
 // Schemas
 export const RowNumberSchema = z.object({
-  table: z.string().describe("Table name"),
-  orderBy: z.string().describe("Column(s) to order by"),
-  partitionBy: z.string().optional().describe("Column(s) to partition by"),
+  table: z.string().min(1).describe("Table name"),
+  orderBy: z.string().min(1).describe("Column(s) to order by"),
+  partitionBy: z.string().min(1).optional().describe("Column(s) to partition by"),
   selectColumns: z
     .array(z.string())
     .optional()
@@ -22,9 +22,9 @@ export const RowNumberSchema = z.object({
 });
 
 export const RankSchema = z.object({
-  table: z.string().describe("Table name"),
-  orderBy: z.string().describe("Column(s) to order by (determines rank)"),
-  partitionBy: z.string().optional().describe("Column(s) to partition by"),
+  table: z.string().min(1).describe("Table name"),
+  orderBy: z.string().min(1).describe("Column(s) to order by (determines rank)"),
+  partitionBy: z.string().min(1).optional().describe("Column(s) to partition by"),
   selectColumns: z
     .array(z.string())
     .optional()
@@ -48,9 +48,9 @@ export const RankSchema = z.object({
 });
 
 export const LagLeadSchema = z.object({
-  table: z.string().describe("Table name"),
-  column: z.string().describe("Column to get lag/lead value from"),
-  orderBy: z.string().describe("Column(s) to order by"),
+  table: z.string().min(1).describe("Table name"),
+  column: z.string().min(1).describe("Column to get lag/lead value from"),
+  orderBy: z.string().min(1).describe("Column(s) to order by"),
   direction: z.preprocess(
     (val) => typeof val === "string" ? val.toLowerCase() : val,
     z.enum(["lag", "lead"]).describe("LAG (previous) or LEAD (next) row")
@@ -67,7 +67,7 @@ export const LagLeadSchema = z.object({
     .string()
     .optional()
     .describe("Default value if no row exists"),
-  partitionBy: z.string().optional().describe("Column(s) to partition by"),
+  partitionBy: z.string().min(1).optional().describe("Column(s) to partition by"),
   selectColumns: z
     .array(z.string())
     .optional()
@@ -83,11 +83,11 @@ export const LagLeadSchema = z.object({
 });
 
 export const RunningTotalSchema = z.object({
-  table: z.string().describe("Table name"),
-  column: z.string().describe("Column to sum"),
-  orderBy: z.string().describe("Column(s) to order by"),
+  table: z.string().min(1).describe("Table name"),
+  column: z.string().min(1).describe("Column to sum"),
+  orderBy: z.string().min(1).describe("Column(s) to order by"),
   partitionBy: z
-    .string()
+    .string().min(1)
     .optional()
     .describe("Reset running total for each partition"),
   selectColumns: z
@@ -105,14 +105,14 @@ export const RunningTotalSchema = z.object({
 });
 
 export const MovingAverageSchema = z.object({
-  table: z.string().describe("Table name"),
-  column: z.string().describe("Column to average"),
-  orderBy: z.string().describe("Column(s) to order by"),
+  table: z.string().min(1).describe("Table name"),
+  column: z.string().min(1).describe("Column to average"),
+  orderBy: z.string().min(1).describe("Column(s) to order by"),
   windowSize: z.preprocess(
     coerceNumber,
     z.number().int().min(1).describe("Number of rows in the moving window"),
   ),
-  partitionBy: z.string().optional().describe("Column(s) to partition by"),
+  partitionBy: z.string().min(1).optional().describe("Column(s) to partition by"),
   selectColumns: z
     .array(z.string())
     .optional()
@@ -128,13 +128,13 @@ export const MovingAverageSchema = z.object({
 });
 
 export const NtileSchema = z.object({
-  table: z.string().describe("Table name"),
-  orderBy: z.string().describe("Column(s) to order by"),
+  table: z.string().min(1).describe("Table name"),
+  orderBy: z.string().min(1).describe("Column(s) to order by"),
   buckets: z.preprocess(
     coerceNumber,
     z.number().int().min(1).describe("Number of buckets (e.g., 4 for quartiles)"),
   ),
-  partitionBy: z.string().optional().describe("Column(s) to partition by"),
+  partitionBy: z.string().min(1).optional().describe("Column(s) to partition by"),
   selectColumns: z
     .array(z.string())
     .optional()
