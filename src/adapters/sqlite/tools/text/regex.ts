@@ -233,7 +233,9 @@ export function createTextSplitTool(adapter: SqliteAdapter): ToolDefinition {
                 : rawValue === null || rawValue === undefined
                   ? ""
                   : JSON.stringify(rawValue);
-            const parts = original.split(input.delimiter);
+            const parts = input.delimiter === "" 
+              ? Array.from(original) 
+              : original.split(input.delimiter);
             rows.push({
               rowid,
               parts,
