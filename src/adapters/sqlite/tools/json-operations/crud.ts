@@ -1,5 +1,4 @@
 import { buildWhereClause } from "../../../../utils/where-clause.js";
-import { parseJsonValue } from "../../json-utils.js";
 import {
   JsonSetOutputSchema,
   JsonRemoveOutputSchema,
@@ -107,8 +106,8 @@ export function createJsonExtractTool(adapter: SqliteAdapter): ToolDefinition {
         const column = sanitizeIdentifier(input.column);
         validateJsonPath(input.path);
 
-        let sql = `SELECT json_extract(${column}, ?) as value FROM ${table}`;
-        queryParams.push(input.path);
+        let sql = `SELECT json_extract(${column}, ?) as value, json_type(${column}, ?) as type FROM ${table}`;
+        queryParams.push(input.path, input.path);
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(
             input.conditions,
@@ -125,7 +124,24 @@ export function createJsonExtractTool(adapter: SqliteAdapter): ToolDefinition {
         return {
           success: true,
           rowCount: result.rows?.length ?? 0,
-          values: result.rows?.map((r) => parseJsonValue(r["value"])),
+          values: result.rows?.map((r) => {
+            const type = r["type"];
+            const val = r["value"];
+            
+            if (type === null) return null;
+            if (type === "null") return null;
+            if (type === "true") return true;
+            if (type === "false") return false;
+            if (type === "text") return val;
+            if (type === "object" || type === "array") {
+              try {
+                return typeof val === "string" ? (JSON.parse(val) as unknown) : val;
+              } catch {
+                return val;
+              }
+            }
+            return val;
+          }),
         };
       } catch (error: unknown) {
         return formatHandlerError(error);
