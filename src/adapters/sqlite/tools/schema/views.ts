@@ -19,7 +19,7 @@ import {
   destructive,
 } from "../../../../utils/annotations.js";
 import { sanitizeIdentifier } from "../../../../utils/index.js";
-import { formatHandlerError } from "../../../../utils/errors/index.js";
+import { formatHandlerError, ValidationError } from "../../../../utils/errors/index.js";
 import {
   GenerateSeriesOutputSchema,
   ListViewsOutputSchema,
@@ -211,7 +211,26 @@ export function createDropViewTool(adapter: SqliteAdapter): ToolDefinition {
         const input = DropViewSchema.parse(params);
 
         // Validate and quote view name
-        const viewName = sanitizeIdentifier(input.viewName);
+        let viewName: string;
+        try {
+          viewName = sanitizeIdentifier(input.viewName);
+        } catch (err: unknown) {
+          return formatHandlerError(
+            new ValidationError(
+              `Invalid view name '${input.viewName}': ${err instanceof Error ? err.message : String(err)}`,
+            ),
+          );
+        }
+
+        // Check for SpatiaLite system views
+        if (isSpatialiteSystemView(input.viewName)) {
+          return formatHandlerError(
+            new ValidationError(
+              `Cannot drop SpatiaLite system view '${input.viewName}'`,
+              "SYSTEM_VIEW_PROTECTED",
+            )
+          );
+        }
 
         // Check if the view exists before dropping
         const existsResult = await adapter.executeReadQuery(
@@ -220,33 +239,30 @@ export function createDropViewTool(adapter: SqliteAdapter): ToolDefinition {
         );
         const viewExists = (existsResult.rows?.length ?? 0) > 0;
 
-        const ifExists = input.ifExists ? "IF EXISTS " : "";
-        const sql = `DROP VIEW ${ifExists}${viewName}`;
+        if (!viewExists) {
+          if (input.ifExists) {
+            return {
+              success: true,
+              message: `View '${input.viewName}' did not exist (no action taken)`,
+            };
+          }
+          return formatHandlerError(
+            new ValidationError(`View '${input.viewName}' does not exist`, "VIEW_NOT_FOUND", {
+              suggestion: "View not found. Run sqlite_list_views to see available views."
+            })
+          );
+        }
+
+        const sql = `DROP VIEW ${viewName}`;
 
         await adapter.executeQuery(sql);
-
-        // Return accurate message based on whether view existed
-        if (viewExists) {
-          return {
-            success: true,
-            message: `View '${input.viewName}' dropped`,
-          };
-        } else if (input.ifExists) {
-          return {
-            success: true,
-            message: `View '${input.viewName}' did not exist (no action taken)`,
-          };
-        }
 
         return {
           success: true,
           message: `View '${input.viewName}' dropped`,
         };
       } catch (error: unknown) {
-        return {
-          ...formatHandlerError(error),
-          message: "",
-        };
+        return formatHandlerError(error);
       }
     },
   };
