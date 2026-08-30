@@ -12,7 +12,7 @@ import type {
 } from "../../../../types/index.js";
 import { readOnly, write, destructive } from "../../../../utils/annotations.js";
 import { sanitizeIdentifier, quoteIdentifier } from "../../../../utils/index.js";
-import { isSpatialiteSystemTable } from "./system-filters.js";
+import { isSpatialiteSystemTable, isSpatialiteSystemTrigger } from "./system-filters.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -53,6 +53,15 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
         const input = ListTriggersSchema.parse(params);
 
         if (input.table) {
+          try {
+            sanitizeIdentifier(input.table);
+          } catch {
+            return formatHandlerError(
+              new ValidationError(
+                `Invalid table name '${input.table}': must be a non-empty string starting with a letter or underscore`,
+              ),
+            );
+          }
           const tableCheck = await adapter.executeReadQuery(
             `SELECT 1 FROM sqlite_master WHERE name=? AND type IN ('table', 'view') UNION ALL SELECT 1 FROM sqlite_temp_master WHERE name=? AND type IN ('table', 'view')`,
             [input.table, input.table],
@@ -102,10 +111,15 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
           const tblName = row["tbl_name"] as string;
           if (isSpatialiteSystemTable(tblName)) continue;
           
+          const triggerName = row["name"] as string;
+          if (input.excludeSystemTriggers && isSpatialiteSystemTrigger(triggerName)) {
+            continue;
+          }
+          
           const triggerSql = (row["sql"] as string) ?? "";
           const { event, timing } = parseTriggerDetails(triggerSql);
           triggers.push({
-            name: row["name"] as string,
+            name: triggerName,
             table: tblName,
             event,
             timing,
@@ -327,6 +341,15 @@ export function createDropTriggerTool(adapter: SqliteAdapter): ToolDefinition {
         return formatHandlerError(
           new ValidationError(
             `Invalid trigger name '${input.name}': must be a non-empty string starting with a letter or underscore`,
+          ),
+        );
+      }
+
+      if (isSpatialiteSystemTrigger(input.name)) {
+        return formatHandlerError(
+          new ValidationError(
+            `Cannot drop system trigger '${input.name}'`,
+            "SYSTEM_TRIGGER_PROTECTED",
           ),
         );
       }

@@ -259,6 +259,15 @@ export function createDropIndexTool(adapter: SqliteAdapter): ToolDefinition {
         );
       }
 
+      if (isSpatialiteSystemIndex(input.indexName)) {
+        return formatHandlerError(
+          new ValidationError(
+            `Cannot drop system index '${input.indexName}'`,
+            "SYSTEM_INDEX_PROTECTED",
+          ),
+        );
+      }
+
       // Check if index exists before dropping
       const checkResult = await adapter.executeReadQuery(
         `SELECT 1 FROM sqlite_master WHERE type='index' AND name=? UNION ALL SELECT 1 FROM sqlite_temp_master WHERE type='index' AND name=?`,
@@ -274,7 +283,13 @@ export function createDropIndexTool(adapter: SqliteAdapter): ToolDefinition {
           };
         }
         return formatHandlerError(
-          new ValidationError(`Index '${input.indexName}' does not exist`),
+          new ValidationError(
+            `Index '${input.indexName}' does not exist`,
+            "INDEX_NOT_FOUND",
+            {
+              suggestion: "Index not found. Run sqlite_get_indexes to see available indexes.",
+            }
+          ),
         );
       }
 

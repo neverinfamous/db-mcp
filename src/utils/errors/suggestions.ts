@@ -171,6 +171,13 @@ const ERROR_SUGGESTIONS: {
     code: "DROP_COLUMN_FAILED",
   },
   {
+    pattern: /index associated with UNIQUE or PRIMARY KEY constraint cannot be dropped/i,
+    suggestion:
+      "Cannot drop an index that is automatically created for a PRIMARY KEY or UNIQUE constraint. Drop the constraint or table instead.",
+    category: ErrorCategory.VALIDATION,
+    code: "DROP_INDEX_FAILED",
+  },
+  {
     pattern: /error in table .* after drop column/i,
     suggestion:
       "Cannot drop a column that is referenced by a CHECK constraint, foreign key, view, or trigger. Drop those dependent objects first.",

@@ -67,3 +67,23 @@ const SPATIALITE_SYSTEM_VIEWS = [
 export function isSpatialiteSystemView(name: string): boolean {
   return SPATIALITE_SYSTEM_VIEWS.includes(name);
 }
+
+/**
+ * SpatiaLite system trigger prefixes to exclude when filtering
+ */
+const SPATIALITE_SYSTEM_TRIGGER_PREFIXES = [
+  "ggi_",
+  "ggu_",
+  "tmd_",
+  "tmi_",
+  "tmu_",
+];
+
+/**
+ * Check if a trigger name is a SpatiaLite system trigger
+ */
+export function isSpatialiteSystemTrigger(name: string): boolean {
+  return SPATIALITE_SYSTEM_TRIGGER_PREFIXES.some((prefix) =>
+    name.toLowerCase().startsWith(prefix)
+  );
+}

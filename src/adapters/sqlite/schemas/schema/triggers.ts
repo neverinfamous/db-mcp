@@ -10,6 +10,13 @@ export const ListTriggersSchema = z.object({
     .string()
     .optional()
     .describe("Filter triggers by associated table name"),
+  excludeSystemTriggers: z
+    .boolean()
+    .optional()
+    .default(true)
+    .describe(
+      "Exclude SpatiaLite system triggers (e.g., ggi_, tmd_)",
+    ),
 });
 
 const TriggerEntrySchema = z.object({
