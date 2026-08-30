@@ -159,6 +159,8 @@ export const AdvancedSearchSchema = z.object({
     coerceNumber,
     z
       .number()
+      .min(0)
+      .max(1)
       .optional()
       .default(0.6)
       .describe(
@@ -185,7 +187,7 @@ export const HybridSearchSchema = z.object({
   table: z.string().describe("Table name"),
   query: z.string().describe("Text search query (FTS5)"),
   vectorColumn: z.string().describe("Vector column to search"),
-  queryVector: z.array(z.number()).describe("Vector embedding of the query"),
+  queryVector: z.array(z.number()).min(1).describe("Vector embedding of the query"),
   limit: z.preprocess(coerceNumber, z.number().optional().default(100)),
   rrfK: z.preprocess(
     coerceNumber,
