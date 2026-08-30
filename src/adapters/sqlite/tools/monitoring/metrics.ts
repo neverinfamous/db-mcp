@@ -118,7 +118,29 @@ export function createMemoryUsageTool(adapter: SqliteAdapter): ToolDefinition {
           cacheSizeBytes = cacheSize * pageSize;
         }
 
-        const estimatedMemoryBytes = pageCount * pageSize;
+        let isMemoryDb = false;
+        try {
+          const dbListResult = await adapter.executeReadQuery("PRAGMA database_list");
+          if (dbListResult.rows !== undefined && dbListResult.rows.length > 0) {
+            const mainDb = dbListResult.rows.find((r) => r["name"] === "main");
+            const fileVal = mainDb?.["file"];
+            if (fileVal === "" || fileVal === undefined) {
+              isMemoryDb = true;
+            }
+          }
+        } catch {
+          // ignore
+        }
+
+        if (!isMemoryDb) {
+          const configuredPath = adapter.getConfiguredPath();
+          if (configuredPath === ":memory:" || configuredPath === "") {
+            isMemoryDb = true;
+          }
+        }
+
+        const dbSizeBytes = pageCount * pageSize;
+        const estimatedMemoryBytes = isMemoryDb ? dbSizeBytes : Math.min(dbSizeBytes, cacheSizeBytes);
 
         return {
           success: true,
@@ -176,6 +198,18 @@ export function createDatabaseStatsTool(adapter: SqliteAdapter): ToolDefinition 
           try {
             const stats = fs.statSync(dbPath);
             dbSizeBytes = stats.size;
+          } catch {
+            // Ignore
+          }
+        }
+
+        if (dbSizeBytes === 0) {
+          try {
+            const pageCountResult = await adapter.executeReadQuery("PRAGMA page_count");
+            const pageSizeResult = await adapter.executeReadQuery("PRAGMA page_size");
+            const pageCount = (pageCountResult.rows?.[0]?.["page_count"] as number) || 0;
+            const pageSize = (pageSizeResult.rows?.[0]?.["page_size"] as number) || 0;
+            dbSizeBytes = pageCount * pageSize;
           } catch {
             // Ignore
           }
