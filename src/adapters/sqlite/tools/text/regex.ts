@@ -85,7 +85,7 @@ export function createRegexExtractTool(adapter: SqliteAdapter): ToolDefinition {
                   : 0;
             return {
               rowid,
-              extracted: match ? (match[input.groupIndex] ?? match[0]) : null,
+              extracted: match ? (match[input.groupIndex] ?? null) : null,
             };
           })
           .filter((r) => r.extracted !== null);

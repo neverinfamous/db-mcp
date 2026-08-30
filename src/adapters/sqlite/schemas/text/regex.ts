@@ -29,7 +29,17 @@ export const RegexReplaceOutputSchema = z
 export const RegexExtractSchema = z.object({
   table: z.string().describe("Table name"),
   column: z.string().describe("Column to extract from"),
-  pattern: z.string().max(200).describe("Regular expression pattern"),
+  pattern: z.string().max(200).describe("Regular expression pattern").refine(
+    (val) => {
+      try {
+        new RegExp(val);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    { message: "Invalid regular expression pattern" }
+  ),
   groupIndex: z.preprocess(
     coerceNumber,
     z.number().optional().default(0).describe("Capture group index"),
@@ -51,7 +61,17 @@ export const RegexExtractSchema = z.object({
 export const RegexMatchSchema = z.object({
   table: z.string().describe("Table name"),
   column: z.string().describe("Column to match"),
-  pattern: z.string().max(200).describe("Regular expression pattern"),
+  pattern: z.string().max(200).describe("Regular expression pattern").refine(
+    (val) => {
+      try {
+        new RegExp(val);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    { message: "Invalid regular expression pattern" }
+  ),
   conditions: z
     .array(WhereConditionSchema)
     .optional()
