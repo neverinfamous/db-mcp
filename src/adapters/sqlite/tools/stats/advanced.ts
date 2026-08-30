@@ -69,7 +69,7 @@ export function createDistinctValuesTool(
             queryParams.push(...whereParams);
           }
         }
-        sql += ` LIMIT ${input.limit}`;
+        sql += ` ORDER BY ${column} ASC LIMIT ${input.limit}`;
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 
@@ -228,19 +228,19 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
                     ? avg
                     : avg === null
                       ? null
-                      : Number(avg) || null,
+                      : (Number.isNaN(Number(avg)) ? null : Number(avg)),
                 min:
                   typeof min === "number"
                     ? min
                     : min === null
                       ? null
-                      : Number(min) || null,
+                      : (Number.isNaN(Number(min)) ? null : Number(min)),
                 max:
                   typeof max === "number"
                     ? max
                     : max === null
                       ? null
-                      : Number(max) || null,
+                      : (Number.isNaN(Number(max)) ? null : Number(max)),
               });
             }
           } catch {
