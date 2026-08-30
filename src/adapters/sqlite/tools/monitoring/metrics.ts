@@ -43,8 +43,28 @@ export function createWalSizeTool(adapter: SqliteAdapter): ToolDefinition {
           // ignore error if wal_checkpoint fails
         }
 
-        const dbPath = adapter.getConfiguredPath();
-        if (dbPath !== ":memory:") {
+        let dbPath = "";
+        try {
+          const dbListResult = await adapter.executeReadQuery("PRAGMA database_list");
+          if (dbListResult.rows !== undefined && dbListResult.rows.length > 0) {
+            const mainDb = dbListResult.rows.find((r) => r["name"] === "main");
+            const fileVal = mainDb?.["file"];
+            if (typeof fileVal === "string") {
+              dbPath = fileVal;
+            }
+          }
+        } catch {
+          // ignore
+        }
+
+        if (!dbPath) {
+          const configuredPath = adapter.getConfiguredPath();
+          if (configuredPath !== ":memory:") {
+            dbPath = configuredPath.split("?")[0] || "";
+          }
+        }
+
+        if (dbPath && dbPath !== ":memory:" && dbPath !== "") {
           const walPath = `${dbPath}-wal`;
           try {
             const stats = fs.statSync(walPath);
@@ -129,9 +149,30 @@ export function createDatabaseStatsTool(adapter: SqliteAdapter): ToolDefinition 
     handler: async (_params: unknown, _context: RequestContext) => {
       try {
         DatabaseStatsSchema.parse(_params);
-        const dbPath = adapter.getConfiguredPath();
         let dbSizeBytes = 0;
-        if (dbPath !== ":memory:") {
+        let dbPath = "";
+
+        try {
+          const dbListResult = await adapter.executeReadQuery("PRAGMA database_list");
+          if (dbListResult.rows !== undefined && dbListResult.rows.length > 0) {
+            const mainDb = dbListResult.rows.find((r) => r["name"] === "main");
+            const fileVal = mainDb?.["file"];
+            if (typeof fileVal === "string") {
+              dbPath = fileVal;
+            }
+          }
+        } catch {
+          // ignore
+        }
+
+        if (!dbPath) {
+          const configuredPath = adapter.getConfiguredPath();
+          if (configuredPath !== ":memory:") {
+            dbPath = configuredPath.split("?")[0] || "";
+          }
+        }
+
+        if (dbPath && dbPath !== ":memory:" && dbPath !== "") {
           try {
             const stats = fs.statSync(dbPath);
             dbSizeBytes = stats.size;
