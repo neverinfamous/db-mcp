@@ -116,6 +116,7 @@ export function createDetectQueryAnomaliesTool(
           threshold,
           limit,
           input.conditions,
+          input.whereClause,
         );
       } catch (error: unknown) {
         return formatHandlerError(error);
@@ -132,6 +133,7 @@ async function analyzeColumns(
   threshold: number,
   limit: number,
   conditions?: WhereCondition[],
+  whereClause?: string,
 ): Promise<Record<string, unknown>> {
   interface ColumnAnomaly {
     column: string;
@@ -149,12 +151,14 @@ async function analyzeColumns(
 
   let extraWhere = "";
   let whereParams: unknown[] = [];
-  if (conditions) {
+  if (conditions && conditions.length > 0) {
     const { sql, params } = buildWhereClause(conditions);
     if (sql !== "") {
       extraWhere = ` AND ${sql}`;
       whereParams = params;
     }
+  } else if (whereClause) {
+    extraWhere = ` AND (${whereClause})`;
   }
 
   // 1. Batch Compute Mean and Count
