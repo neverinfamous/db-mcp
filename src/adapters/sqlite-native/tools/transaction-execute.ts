@@ -57,6 +57,8 @@ export function createExecuteInTransactionTool(adapter: NativeSqliteAdapter): To
       let success = true;
 
       let transactionStarted = false;
+      let savepointCreated = false;
+      const savepointName = `txn_exec_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
       const db = adapter.getDatabase();
       const originallyInTransaction = db.inTransaction;
 
@@ -64,6 +66,9 @@ export function createExecuteInTransactionTool(adapter: NativeSqliteAdapter): To
         if (!originallyInTransaction) {
           adapter.beginTransaction();
           transactionStarted = true;
+        } else {
+          adapter.savepoint(savepointName);
+          savepointCreated = true;
         }
 
         for (const statement of input.statements) {
@@ -132,6 +137,8 @@ export function createExecuteInTransactionTool(adapter: NativeSqliteAdapter): To
 
         if (transactionStarted) {
           adapter.commitTransaction();
+        } else if (savepointCreated) {
+          adapter.releaseSavepoint(savepointName);
         }
 
         if (results.length > 50) {
@@ -161,9 +168,9 @@ export function createExecuteInTransactionTool(adapter: NativeSqliteAdapter): To
             rollbackFailure =
               rbError instanceof Error ? rbError.message : String(rbError);
           }
-        } else if (originallyInTransaction && input.rollbackOnError) {
+        } else if (savepointCreated && input.rollbackOnError) {
           try {
-            adapter.rollbackTransaction();
+            adapter.rollbackToSavepoint(savepointName);
           } catch (rbError) {
             rollbackFailure =
               rbError instanceof Error ? rbError.message : String(rbError);
@@ -174,7 +181,7 @@ export function createExecuteInTransactionTool(adapter: NativeSqliteAdapter): To
         let rollbackMessage = `Transaction rolled back: ${message}`;
         if (rollbackFailure) {
           rollbackMessage += ` (rollback error: ${rollbackFailure})`;
-        } else if (!transactionStarted && !originallyInTransaction) {
+        } else if (!transactionStarted && !savepointCreated) {
           rollbackMessage = `Transaction failed to start: ${message}`;
         }
 

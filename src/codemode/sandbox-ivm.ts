@@ -18,6 +18,7 @@ export async function executeIsolatedVm(ivmLib: typeof ivm, code: string, apiBin
     let result: unknown;
     let success = true;
     let errorMsg: string | undefined;
+    let activeRpcCount = 0;
 
     try {
       context = isolate.createContextSync();
@@ -51,7 +52,6 @@ export async function executeIsolatedVm(ivmLib: typeof ivm, code: string, apiBin
       context.evalSync(setupScript);
 
       let rpcCount = 0;
-      let activeRpcCount = 0;
       // Security (CWE-400): Limit host tool calls per execution to prevent
       // malicious code from flooding the host via rapid RPC requests.
       const MAX_RPC_CALLS = 15;
