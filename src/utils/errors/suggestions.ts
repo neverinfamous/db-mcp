@@ -211,6 +211,13 @@ const ERROR_SUGGESTIONS: {
     category: ErrorCategory.QUERY,
   },
   {
+    pattern: /fts5: syntax error near/i,
+    suggestion:
+      "FTS5 query syntax error. Check for unbalanced quotes, parentheses, or invalid boolean operators (AND, OR, NOT).",
+    category: ErrorCategory.VALIDATION,
+    code: "FTS_SYNTAX_ERROR",
+  },
+  {
     pattern: /too few parameter/i,
     suggestion:
       "Not enough parameter values provided for the prepared statement placeholders (?). Ensure params array matches the number of ? placeholders in the query.",

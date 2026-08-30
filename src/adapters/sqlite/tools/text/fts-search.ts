@@ -215,6 +215,18 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
         const { verifyFts5Table } = await import("./fts-utils.js");
         await verifyFts5Table(adapter, input.table);
 
+        // Handle wildcard/list-all query - skip MATCH and return all rows with 0 score
+        if (input.query === "*" || input.query.trim() === "") {
+          const selectCols = input.includeRowData ? "*" : "rowid";
+          const sql = `SELECT ${selectCols}, 0 as score FROM ${safeTable} ORDER BY rowid LIMIT ${String(input.limit)}`;
+          const result = await adapter.executeReadQuery(sql, queryParams);
+          return {
+            success: true,
+            rowCount: result.rows?.length ?? 0,
+            results: result.rows,
+          };
+        }
+
         // Use single quotes for FTS5 MATCH strings
         const sanitizedQuery = sanitizeFtsQuery(input.query);
         if (!sanitizedQuery) {
@@ -312,6 +324,13 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
           if (found >= 0) {
             columnIndex = found;
             snippetColumnIndex = found;
+          } else {
+            const { ValidationError } = await import("../../../../utils/errors/index.js");
+            throw new ValidationError(
+              `Column '${input.column}' not found in FTS table '${input.table}'`,
+              "VALIDATION_ERROR",
+              { suggestion: "Ensure the column exists in the FTS table schema." }
+            );
           }
         }
 
