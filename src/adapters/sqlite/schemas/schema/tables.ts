@@ -82,6 +82,8 @@ export const CreateTableSchema = z.object({
         primaryKey: z.boolean().optional().default(false),
         unique: z.boolean().optional().default(false),
         defaultValue: z.unknown().optional(),
+        generatedAs: z.string().optional().describe("Expression for generated column (e.g. 'price * quantity')"),
+        generatedType: z.enum(["VIRTUAL", "STORED"]).optional().describe("Type of generated column (defaults to VIRTUAL)"),
       }),
     )
     .describe("Column definitions"),

@@ -128,20 +128,37 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
           if (col.primaryKey) parts.push("PRIMARY KEY");
           if (col.unique && !col.primaryKey) parts.push("UNIQUE");
           if (!col.nullable) parts.push("NOT NULL");
-          if (col.defaultValue !== undefined) {
+          if (col.generatedAs) {
+            try {
+              validateQuery(`SELECT 1 WHERE (${col.generatedAs})`, true);
+            } catch (error: unknown) {
+              throw new ValidationError(
+                `Invalid expression for generated column '${col.name}': ${error instanceof Error ? error.message : String(error)}`,
+              );
+            }
+            const type = col.generatedType === "STORED" ? "STORED" : "VIRTUAL";
+            parts.push(`GENERATED ALWAYS AS (${col.generatedAs}) ${type}`);
+          } else if (col.defaultValue !== undefined) {
             let defaultVal: string;
             if (typeof col.defaultValue === "string") {
               // Check if it's a SQL expression (contains function call or keywords)
-              // Expressions like datetime('now'), CURRENT_TIMESTAMP, etc.
-              const normalized = col.defaultValue.toUpperCase().replace(/\s+/g, "");
+              const normalized = col.defaultValue.toUpperCase().trim();
               const isSqlExpression =
                 normalized === "DATETIME('NOW')" ||
                 normalized === "(DATETIME('NOW'))" ||
                 /^(CURRENT_TIMESTAMP|CURRENT_DATE|CURRENT_TIME|NULL)$/.test(normalized);
               
               if (isSqlExpression) {
-                // Only allow known-safe SQL expressions for DEFAULT to prevent injection
                 defaultVal = normalized.startsWith("(") ? col.defaultValue : `(${col.defaultValue})`;
+              } else if (normalized.startsWith("(") && normalized.endsWith(")")) {
+                // If it starts and ends with parentheses, assume it's an expression like (strftime('%s','now'))
+                try {
+                   validateQuery(`SELECT 1 WHERE ${col.defaultValue}`, true);
+                   defaultVal = col.defaultValue;
+                } catch {
+                   // Fallback to literal string if it doesn't validate as an expression
+                   defaultVal = `'${col.defaultValue.replace(/'/g, "''")}'`;
+                }
               } else {
                 // Literal string value - quote it
                 defaultVal = `'${col.defaultValue.replace(/'/g, "''")}'`;
@@ -154,13 +171,11 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
             } else if (col.defaultValue === null) {
               defaultVal = "NULL";
             } else if (col.defaultValue instanceof Uint8Array || (typeof Buffer !== 'undefined' && Buffer.isBuffer(col.defaultValue))) {
-              // Convert Buffer/Uint8Array to SQLite hex literal X'...'
               const hex = Buffer.from(col.defaultValue as Uint8Array).toString("hex").toUpperCase();
               defaultVal = `X'${hex}'`;
             } else if (col.defaultValue instanceof Date) {
               defaultVal = `'${col.defaultValue.toISOString()}'`;
             } else {
-              // For objects and other types, use JSON
               defaultVal = `'${JSON.stringify(col.defaultValue).replace(/'/g, "''")}'`;
             }
             parts.push(`DEFAULT ${defaultVal}`);
