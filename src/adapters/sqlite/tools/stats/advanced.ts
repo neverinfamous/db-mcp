@@ -303,7 +303,7 @@ export function createFrequencyTool(adapter: SqliteAdapter): ToolDefinition {
         const distinctSql = `SELECT COUNT(DISTINCT ${column}) as cnt FROM ${table}` + 
           (input.conditions || input.whereClause ? ` WHERE ${buildWhereClause(input.conditions, input.whereClause).sql}` : "");
         const distinctResult = await adapter.executeReadQuery(distinctSql, queryParams);
-        const distinctValues = Number(distinctResult.rows?.[0]?.cnt ?? 0);
+        const distinctValues = Number(distinctResult.rows?.[0]?.["cnt"] ?? 0);
 
         return {
           success: true,
