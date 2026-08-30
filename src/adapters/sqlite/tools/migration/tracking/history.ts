@@ -4,7 +4,7 @@ import type {
   RequestContext,
 } from "../../../../../types/index.js";
 import { readOnly } from "../../../../../utils/annotations.js";
-import { formatHandlerError } from "../../../../../utils/errors/index.js";
+import { formatHandlerError, ConfigurationError } from "../../../../../utils/errors/index.js";
 import {
   MigrationHistorySchema,
   MigrationHistoryOutputSchema,
@@ -32,14 +32,13 @@ export function createMigrationHistoryTool(
         const queryParams: unknown[] = [];
         const input = MigrationHistorySchema.parse(params);
         if (!(await isMigrationTableInitialized(adapter))) {
-          return {
-            success: false,
-            error:
+          return formatHandlerError(
+            new ConfigurationError(
               "Migration tracking not initialized. Run sqlite_migration_init first.",
-            code: "MIGRATION_NOT_INITIALIZED",
-          category: "domain",
-          recoverable: false,
-          };
+              "MIGRATION_NOT_INITIALIZED",
+              { suggestion: "Run sqlite_migration_init first." }
+            )
+          );
         }
 
         const limit = input.limit ?? 50;
