@@ -428,17 +428,14 @@ export function createJsonArrayAppendTool(
 
         const valueJson = JSON.stringify(input.value);
         // validateWhereClause() removed
-        // Append by using [#] which means "end of array"
-        const appendPath = input.path.endsWith("[#]")
-          ? input.path
-          : `${input.path}[#]`;
-
+        // Use json_set and json_insert to create the array if it doesn't exist
+        // ifnull(json_extract(col, path), '[]') ensures we have an array to append to
         const { sql: whereSql, params: whereParams } = buildWhereClause(
           input.conditions,
           input.whereClause,
         );
-        const sql = `UPDATE ${table} SET ${column} = json_insert(${column}, ?, json(?))${whereSql ? " WHERE " + whereSql : ""}`;
-        queryParams.push(appendPath, valueJson, ...whereParams);
+        const sql = `UPDATE ${table} SET ${column} = json_set(${column}, ?, json_insert(ifnull(json_extract(${column}, ?), '[]'), '$[#]', json(?)))${whereSql ? " WHERE " + whereSql : ""}`;
+        queryParams.push(input.path, input.path, valueJson, ...whereParams);
 
         const result = await adapter.executeWriteQuery(sql, queryParams);
 
