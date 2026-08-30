@@ -110,7 +110,7 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
             sanitizeIdentifier(col);
           }
           const colFilter = input.columns
-            .map((c) => `${c}:${queryEscaped}`)
+            .map((c) => `${c}:(${queryEscaped})`)
             .join(" OR ");
           matchExpr = `${safeTable} MATCH '${colFilter}'`;
         }
