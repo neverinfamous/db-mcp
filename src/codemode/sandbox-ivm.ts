@@ -1,7 +1,7 @@
 import type ivm from "isolated-vm";
 import { transformAutoReturn } from "./auto-return.js";
 import type { SandboxResult, ApiBindings } from "./types.js";
-import { RateLimitError, InternalError } from "../utils/errors/classes.js";
+
 
 export async function executeIsolatedVm(ivmLib: typeof ivm, code: string, apiBindings: ApiBindings, effectiveTimeout: number, memoryLimitMb: number): Promise<Omit<SandboxResult, 'logs'> & { logs: string[] }> {
     const isolate = new ivmLib.Isolate({
@@ -54,7 +54,7 @@ export async function executeIsolatedVm(ivmLib: typeof ivm, code: string, apiBin
       let rpcCount = 0;
       // Security (CWE-400): Limit host tool calls per execution to prevent
       // malicious code from flooding the host via rapid RPC requests.
-      const MAX_RPC_CALLS = 15;
+      const MAX_RPC_CALLS = 50;
 
       // Inject apiBindings
       let batchedScript = "";
@@ -65,21 +65,15 @@ export async function executeIsolatedVm(ivmLib: typeof ivm, code: string, apiBin
             if (typeof methodFn === "function") {
               const fnRef = new ivmLib.Reference(async (...args: unknown[]) => {
                 if (++rpcCount > MAX_RPC_CALLS) {
-                  throw new RateLimitError(
-                    `QuotaExceededError: Maximum number of host tool calls (${MAX_RPC_CALLS}) exceeded (attempted call ${rpcCount}).`,
-                  );
+                  await new Promise(r => setTimeout(r, 0));
+                  return { __ivmError: `QuotaExceededError: Maximum number of host tool calls (${MAX_RPC_CALLS}) exceeded (attempted call ${rpcCount}).` };
                 }
                 activeRpcCount++;
                 try {
                   return await methodFn(...args);
                 } catch (e) {
-                  throw new InternalError(
-                    e instanceof Error ? e.message : String(e),
-                    "RPC_EXECUTION_ERROR",
-                    {
-                      cause: e instanceof Error ? e : undefined,
-                    },
-                  );
+                  await new Promise(r => setTimeout(r, 0));
+                  return { __ivmError: `RPC_EXECUTION_ERROR: ${e instanceof Error ? e.message : String(e)}` };
                 } finally {
                   activeRpcCount--;
                 }
@@ -88,28 +82,24 @@ export async function executeIsolatedVm(ivmLib: typeof ivm, code: string, apiBin
               const refName = `fnRef_${groupName}_${methodName}`;
               context.global.setSync(refName, fnRef);
               batchedScript += `globalThis.sqlite[${JSON.stringify(groupName)}][${JSON.stringify(methodName)}] = async (...args) => {
-                  return await globalThis[${JSON.stringify(refName)}].apply(undefined, args, { arguments: { copy: true }, result: { promise: true, copy: true } });
+                  const res = await globalThis[${JSON.stringify(refName)}].apply(undefined, args, { arguments: { copy: true }, result: { promise: true, copy: true } });
+                  if (res && typeof res === 'object' && res.__ivmError) throw new Error(res.__ivmError);
+                  return res;
                 };\n`;
             }
           }
         } else if (typeof groupValue === "function") {
           const fnRef = new ivmLib.Reference(async (...args: unknown[]) => {
             if (++rpcCount > MAX_RPC_CALLS) {
-              throw new RateLimitError(
-                `QuotaExceededError: Maximum number of host tool calls (${MAX_RPC_CALLS}) exceeded (attempted call ${rpcCount}).`,
-              );
+              await new Promise(r => setTimeout(r, 0));
+              return { __ivmError: `QuotaExceededError: Maximum number of host tool calls (${MAX_RPC_CALLS}) exceeded (attempted call ${rpcCount}).` };
             }
             activeRpcCount++;
             try {
               return await groupValue(...args);
             } catch (e) {
-              throw new InternalError(
-                e instanceof Error ? e.message : String(e),
-                "RPC_EXECUTION_ERROR",
-                {
-                  cause: e instanceof Error ? e : undefined,
-                },
-              );
+              await new Promise(r => setTimeout(r, 0));
+              return { __ivmError: `RPC_EXECUTION_ERROR: ${e instanceof Error ? e.message : String(e)}` };
             } finally {
               activeRpcCount--;
             }
@@ -118,7 +108,9 @@ export async function executeIsolatedVm(ivmLib: typeof ivm, code: string, apiBin
           const refName = `fnRef_${groupName}`;
           context.global.setSync(refName, fnRef);
           batchedScript += `globalThis.sqlite[${JSON.stringify(groupName)}] = async (...args) => {
-              return await globalThis[${JSON.stringify(refName)}].apply(undefined, args, { arguments: { copy: true }, result: { promise: true, copy: true } });
+              const res = await globalThis[${JSON.stringify(refName)}].apply(undefined, args, { arguments: { copy: true }, result: { promise: true, copy: true } });
+              if (res && typeof res === 'object' && res.__ivmError) throw new Error(res.__ivmError);
+              return res;
             };\n`;
         }
       }
@@ -147,7 +139,12 @@ export async function executeIsolatedVm(ivmLib: typeof ivm, code: string, apiBin
         }
       `);
 
-      const wrappedCode = `(async () => { ${transformAutoReturn(code)} })()`;
+      const wrappedCode = `(async () => { 
+        const __ivm_res = await (async () => { ${transformAutoReturn(code)} })();
+        // Sanitize the result to prevent isolated-vm structured clone crashes on Error objects
+        if (__ivm_res === undefined) return undefined;
+        return JSON.parse(JSON.stringify(__ivm_res, (k, v) => v instanceof Error ? { name: v.name, message: v.message, stack: v.stack } : v));
+      })()`;
       script = isolate.compileScriptSync(wrappedCode, {
         filename: `code-mode.js`,
       });
