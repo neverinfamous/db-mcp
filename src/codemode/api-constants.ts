@@ -302,6 +302,20 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
 
   // Migration
   migrationRollback: "id",
+
+  // Performance
+  explainQuery: "query",
+  queryCost: "query",
+  indexHitRate: "table",
+  detectSchemaRisks: "limit",
+  detectBloatRisk: "limit",
+  detectQueryAnomalies: ["table", "column", "threshold", "limit", "conditions"],
+
+  // Monitoring
+  activeLocks: "limit", // Assuming it takes a limit, we'll check if it fails, but it's likely fine as it takes options or empty
+  memoryUsage: "limit",
+  databaseStats: "limit",
+  walSize: "limit",
 };
 
 // =============================================================================

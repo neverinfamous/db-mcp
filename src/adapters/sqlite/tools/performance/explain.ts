@@ -60,7 +60,11 @@ export function createQueryCostTool(adapter: SqliteAdapter): ToolDefinition {
           const detailValue = row["detail"];
           const detail = (typeof detailValue === "string" ? detailValue : "").toLowerCase();
           if (detail.includes("scan ")) {
-            cost += 1000;
+            if (detail.includes("constant row")) {
+              cost += 1;
+            } else {
+              cost += 1000;
+            }
           } else if (detail.includes("search ")) {
             if (detail.includes("using index")) {
               cost += 10;
@@ -77,6 +81,9 @@ export function createQueryCostTool(adapter: SqliteAdapter): ToolDefinition {
             cost += 10;
           }
         }
+        
+        // Ensure minimum cost of 1 for any valid query
+        if (cost === 0) cost = 1;
         
         return {
           success: true,

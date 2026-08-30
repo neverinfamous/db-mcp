@@ -182,8 +182,9 @@ export function validateQuery(sql: string, isReadOnly: boolean): void {
   if (isReadOnly) {
     const isSafeRead = SAFE_READ_PATTERN.test(rootStmt);
     const writeMatch = WRITE_MATCH_PATTERN.exec(rootStmt);
+    const isExplain = /^\s*(?:WITH\s+[\s\S]+?)?EXPLAIN\b/i.test(rootStmt);
 
-    if (writeMatch) {
+    if (writeMatch && !isExplain) {
       throw new ValidationError(
         `Read-only mode: ${writeMatch[1]?.toUpperCase() ?? "WRITE"} statements are not allowed`,
         "DB_READ_ONLY_VIOLATION",
