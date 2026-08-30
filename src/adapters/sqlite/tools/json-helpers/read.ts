@@ -65,7 +65,8 @@ export function createJsonSelectTool(adapter: SqliteAdapter): ToolDefinition {
           const columnNames = getUniqueColumnNames(input.paths);
           const extracts = input.paths.map((path, i) => {
             validateJsonPath(path);
-            return `json_extract(${safeColumn}, '${path}') as "${columnNames[i]}"`;
+            queryParams.push(path);
+            return `json_extract(${safeColumn}, ?) as "${columnNames[i]}"`;
           });
           selectClause = extracts.join(", ");
         } else {
@@ -144,7 +145,8 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
           const columnNames = getUniqueColumnNames(input.selectPaths);
           const extracts = input.selectPaths.map((path, i) => {
             validateJsonPath(path);
-            return `json_extract(${safeColumn}, '${path}') as "${columnNames[i]}"`;
+            queryParams.push(path);
+            return `json_extract(${safeColumn}, ?) as "${columnNames[i]}"`;
           });
           selectClause = extracts.join(", ");
         } else {

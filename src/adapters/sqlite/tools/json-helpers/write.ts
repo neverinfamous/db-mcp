@@ -240,7 +240,8 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
             const val = (input.mergeData as Record<string, unknown>)[key];
             const valJson = JSON.stringify(val);
             const safeKey = key.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-            setExpr += `, '$."${safeKey}"', json(?)`;
+            setExpr += `, ?, json(?)`;
+            queryParams.push(`$."${safeKey}"`);
             queryParams.push(valJson);
           }
           setExpr += `)`;
