@@ -15,6 +15,7 @@ import {
   hashMigration,
   isMigrationTableInitialized,
   toMigrationRecord,
+  validateMigrationSql,
 } from "../helpers.js";
 
 export function createMigrationRecordTool(
@@ -45,6 +46,7 @@ export function createMigrationRecordTool(
         }
 
         const actualSql = input.migrationSql ?? input.sql ?? "";
+        validateMigrationSql(actualSql);
         const hash = hashMigration(actualSql);
 
         const dupCheck = await adapter.executeReadQuery(

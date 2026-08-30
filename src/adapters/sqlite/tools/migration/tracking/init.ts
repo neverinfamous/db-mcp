@@ -32,11 +32,11 @@ export function createMigrationInitTool(
           await adapter.executeQuery(
             `CREATE TABLE IF NOT EXISTS "${MIGRATIONS_TABLE}" (
               id INTEGER PRIMARY KEY AUTOINCREMENT,
-              version TEXT NOT NULL,
+              version TEXT NOT NULL UNIQUE,
               description TEXT,
               migration_sql TEXT NOT NULL,
               rollback_sql TEXT,
-              migration_hash TEXT NOT NULL,
+              migration_hash TEXT NOT NULL UNIQUE,
               source_system TEXT DEFAULT 'manual',
               applied_by TEXT,
               applied_at TEXT NOT NULL DEFAULT (datetime('now')),
