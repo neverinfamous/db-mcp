@@ -80,12 +80,12 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
       // Validate table name
       let safeTable: string;
       try {
-        safeTable = sanitizeIdentifier(input.table);
-      } catch {
+        safeTable = quoteIdentifier(input.table);
+      } catch (err: unknown) {
         return {
           ...formatHandlerError(
             new ValidationError(
-              `Invalid table name '${input.table}': must be a non-empty string starting with a letter or underscore`,
+              `Invalid table name '${input.table}': ${err instanceof Error ? err.message : String(err)}`,
             ),
           ),
           sql: "",
