@@ -117,7 +117,9 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
           const row = rows[i];
           if (!row) continue;
           try {
-            const storedVector = parseVector(row[input.vectorColumn]);
+            const vectorKey = Object.keys(row).find(k => k.toLowerCase() === input.vectorColumn.toLowerCase());
+            const rawVector = vectorKey ? row[vectorKey] : undefined;
+            const storedVector = parseVector(rawVector);
             const score = scoreFn(queryVector, storedVector);
 
             scored.push({
@@ -142,8 +144,9 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
             // Build filtered result with only requested columns
             const filtered: Record<string, unknown> = {};
             for (const col of input.returnColumns) {
-              if (col in rowData) {
-                filtered[col] = rowData[col];
+              const colKey = Object.keys(rowData).find(k => k.toLowerCase() === col.toLowerCase());
+              if (colKey) {
+                filtered[colKey] = rowData[colKey];
               }
             }
             filtered["_similarity"] = row._similarity;
@@ -152,8 +155,9 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
           // No returnColumns specified: include all except vector column (for cleaner output)
           if (!includeVectorInResults) {
             const cleanRow = { ...rowData };
+            const vectorKey = Object.keys(cleanRow).find(k => k.toLowerCase() === input.vectorColumn.toLowerCase());
             // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
-            delete cleanRow[input.vectorColumn];
+            if (vectorKey) delete cleanRow[vectorKey];
             return cleanRow;
           }
           return row;
@@ -217,7 +221,8 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Check if the vector column exists in the row data
-        const rawVector = row[input.vectorColumn];
+        const vectorKey = Object.keys(row).find(k => k.toLowerCase() === input.vectorColumn.toLowerCase());
+        const rawVector = vectorKey ? row[vectorKey] : undefined;
         if (rawVector === undefined || rawVector === null) {
           throw new ValidationError(
             `Column '${input.vectorColumn}' not found or contains NULL. Available columns: ${Object.keys(row).join(", ")}`
@@ -227,7 +232,7 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
 
         const metadata = { ...row };
         // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
-        delete metadata[input.vectorColumn];
+        if (vectorKey) delete metadata[vectorKey];
 
         return {
           success: true,

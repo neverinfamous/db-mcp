@@ -98,14 +98,15 @@ export function createVectorStatsTool(adapter: SqliteAdapter): ToolDefinition {
           if (i > 0 && i % 500 === 0) {
             await new Promise((resolve) => setTimeout(resolve, 0));
           }
-
+          const row = rows[i];
+          if (!row) continue;
           try {
-            const row = rows[i];
-            if (row) {
-              vectors.push(parseVector(row[input.vectorColumn]));
-            }
+            const vectorKey = Object.keys(row).find(k => k.toLowerCase() === input.vectorColumn.toLowerCase());
+            const rawVector = vectorKey ? row[vectorKey] : undefined;
+            const v = parseVector(rawVector);
+            vectors.push(v);
           } catch {
-            // Skip invalid vectors
+            // Ignore malformed vectors in stats
           }
         }
 
@@ -188,7 +189,10 @@ export function createVectorDimensionsTool(
             message: "No vectors found",
           };
         }
-        const vector = parseVector(firstRow[input.vectorColumn]);
+        
+        const vectorKey = Object.keys(firstRow).find(k => k.toLowerCase() === input.vectorColumn.toLowerCase());
+        const rawVector = vectorKey ? firstRow[vectorKey] : undefined;
+        const vector = parseVector(rawVector);
 
         return {
           success: true,
