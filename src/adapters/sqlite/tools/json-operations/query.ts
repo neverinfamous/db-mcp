@@ -287,6 +287,13 @@ export function createJsonGroupObjectTool(
         // Handle aggregate function mode - uses subquery pattern
         // This enables COUNT(*), SUM(x), AVG(x), etc. as values
         if (input.aggregateFunction) {
+          if (input.valueColumn) {
+            throw new ValidationError(
+              "Cannot specify both valueColumn and aggregateFunction. Use aggregateFunction for aggregates or valueColumn for standard grouping.",
+              "VALIDATION_ERROR"
+            );
+          }
+
           // Validate aggregate function against whitelist (C-2 mitigation)
           validateAggregateFunction(input.aggregateFunction);
 
