@@ -117,7 +117,7 @@ export function createAdvancedSearchTool(
           const matches: { type: string; score: number }[] = [];
 
           // Exact match (case-insensitive substring)
-          if (input.techniques.includes("exact")) {
+          if (input.techniques.includes("exact") && searchLower.length > 0) {
             if (textLower.includes(searchLower)) {
               matches.push({ type: "exact", score: 1.0 });
             }
@@ -135,7 +135,7 @@ export function createAdvancedSearchTool(
           }
 
           // Phonetic match (Soundex)
-          if (input.techniques.includes("phonetic")) {
+          if (input.techniques.includes("phonetic") && searchSoundex !== "0000") {
             const words = text.split(/\s+/);
             for (const word of words) {
               if (soundex(word) === searchSoundex) {

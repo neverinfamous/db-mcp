@@ -157,6 +157,20 @@ export function createPhoneticMatchTool(
             ? metaphone(input.search)
             : soundex(input.search); // Compute locally to ensure it's always available
 
+        // If the search string contains no letters, it produces a null phonetic code.
+        // Return 0 matches instead of falsely matching all numbers/symbols in the database.
+        if (
+          (input.algorithm === "soundex" && searchCode === "0000") ||
+          (input.algorithm === "metaphone" && searchCode === "")
+        ) {
+          return {
+            success: true,
+            searchCode,
+            matchCount: 0,
+            matches: [],
+          };
+        }
+
         // Use JS-based word splitting for both native and WASM to match
         // against individual words (consistent with advanced_search behavior).
         // SQLite's native soundex() computes on the full string, which doesn't
