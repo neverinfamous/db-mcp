@@ -170,7 +170,7 @@ export function createVectorDimensionsTool(
         const table = sanitizeIdentifier(input.table);
         const vectorColumn = sanitizeIdentifier(input.vectorColumn);
 
-        const sql = `SELECT ${vectorColumn} FROM ${table} LIMIT 1`;
+        const sql = `SELECT ${vectorColumn} FROM ${table} LIMIT 50`;
         const result = await adapter.executeReadQuery(sql, queryParams);
 
         if (!result.rows || result.rows.length === 0) {
@@ -181,22 +181,30 @@ export function createVectorDimensionsTool(
           };
         }
 
-        const firstRow = result.rows[0];
-        if (!firstRow) {
+        let validVector: number[] | null = null;
+        for (const row of result.rows) {
+          try {
+            const vectorKey = Object.keys(row).find(k => k.toLowerCase() === input.vectorColumn.toLowerCase());
+            const rawVector = vectorKey ? row[vectorKey] : undefined;
+            const vector = parseVector(rawVector);
+            validVector = vector;
+            break;
+          } catch {
+            // Ignore malformed, try next
+          }
+        }
+
+        if (!validVector) {
           return {
             success: true,
             dimensions: null,
-            message: "No vectors found",
+            message: "No valid vectors found",
           };
         }
-        
-        const vectorKey = Object.keys(firstRow).find(k => k.toLowerCase() === input.vectorColumn.toLowerCase());
-        const rawVector = vectorKey ? firstRow[vectorKey] : undefined;
-        const vector = parseVector(rawVector);
 
         return {
           success: true,
-          dimensions: vector.length,
+          dimensions: validVector.length,
         };
       } catch (error: unknown) {
         return formatHandlerError(error);

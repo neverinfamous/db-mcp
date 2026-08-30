@@ -313,7 +313,7 @@ export const VectorCountSchema = z.object({
 export const VectorStatsSchema = z.object({
   table: z.string().describe("Table name"),
   vectorColumn: z.string().describe("Vector column name"),
-  sampleSize: z.preprocess(coerceNumber, z.number().int().min(1).optional().default(100)),
+  sampleSize: z.preprocess(coerceNumber, z.number().int().min(1).max(100000).optional().default(100)),
 });
 
 export const VectorDimensionsSchema = z.object({
