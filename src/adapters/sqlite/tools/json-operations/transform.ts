@@ -111,7 +111,7 @@ export function createJsonbConvertTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // First, check for invalid JSON to provide a better hint
-        let countSql = `SELECT count(*) as total, sum(CASE WHEN json_valid(${column}) = 1 THEN 0 ELSE 1 END) as invalidCount FROM ${table}`;
+        let countSql = `SELECT count(*) as total, sum(CASE WHEN json_error_position(${column}) > 0 THEN 1 ELSE 0 END) as invalidCount FROM ${table}`;
         const countParams: unknown[] = [];
         let baseWhere = "";
         
