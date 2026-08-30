@@ -193,8 +193,8 @@ export function createCreateTriggerTool(
 
       // Verify table exists
       const tableCheck = await adapter.executeReadQuery(
-        `SELECT type FROM sqlite_master WHERE name=? AND type IN ('table', 'view')`,
-        [input.table],
+        `SELECT type FROM sqlite_master WHERE name=? AND type IN ('table', 'view') UNION ALL SELECT type FROM sqlite_temp_master WHERE name=? AND type IN ('table', 'view')`,
+        [input.table, input.table],
       );
       if ((tableCheck.rows?.length ?? 0) === 0) {
         return {
