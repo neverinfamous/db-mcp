@@ -229,27 +229,30 @@ export function createDetectSchemaRisksTool(
           const tableIndexes = indexesByTable.get(tableName) ?? [];
           const indexCount = tableIndexes.length;
           
-          const indexedColumns = new Set<string>();
+          const indexedFirstColumns = new Set<string>();
           for (const idx of tableIndexes) {
-             for (const col of idx.columns) {
-                indexedColumns.add(col.toLowerCase());
+             const firstCol = idx.columns[0];
+             if (firstCol !== undefined) {
+                // For FK lookups, the column must be the first column in the index
+                indexedFirstColumns.add(firstCol.toLowerCase());
              }
           }
 
           // Get foreign keys and check if their columns are indexed
           const foreignKeys = fkMap.get(tableName) ?? [];
           const foreignKeyCount = foreignKeys.length;
-          const unindexedForeignKeys: string[] = [];
+          const unindexedFkSet = new Set<string>();
 
           for (const fk of foreignKeys) {
             const fkCol = fk["from"];
             if (
               typeof fkCol === "string" &&
-              !indexedColumns.has(fkCol.toLowerCase())
+              !indexedFirstColumns.has(fkCol.toLowerCase())
             ) {
-              unindexedForeignKeys.push(fkCol);
+              unindexedFkSet.add(fkCol);
             }
           }
+          const unindexedForeignKeys = Array.from(unindexedFkSet);
 
           // Risk scoring
           // Factor 1: Missing indexes on FK columns (30%)
