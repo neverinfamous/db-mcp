@@ -349,7 +349,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
 
             // Check new name doesn't exist
             const newTableCheck = await adapter.executeReadQuery(
-              `SELECT 1 FROM sqlite_master WHERE type='table' AND name=? UNION ALL SELECT 1 FROM sqlite_temp_master WHERE type='table' AND name=?`,
+              `SELECT 1 FROM sqlite_master WHERE name=? UNION ALL SELECT 1 FROM sqlite_temp_master WHERE name=?`,
               [input.newName, input.newName],
             );
             if ((newTableCheck.rows?.length ?? 0) > 0) {

@@ -28,14 +28,82 @@ import { SQLITE_PRAGMA_INDEX_UNIQUE } from "../../../../constants/sqlite-pragmas
  */
 function parseCheckConstraints(ddl: string): string[] {
   const checks: string[] = [];
-  // Match CHECK(...) — handles nested parentheses one level deep
-  const pattern = /CHECK\s*\(([^()]*(?:\([^()]*\)[^()]*)*)\)/gi;
-  let match: RegExpExecArray | null;
-  while ((match = pattern.exec(ddl)) !== null) {
-    if (match[1]) {
-      checks.push(match[1].trim());
+  const upperDdl = ddl.toUpperCase();
+  let searchIdx = 0;
+
+  while (true) {
+    const checkIdx = upperDdl.indexOf("CHECK", searchIdx);
+    if (checkIdx === -1) break;
+
+    // Find the first '(' after CHECK
+    const openParenIdx = ddl.indexOf("(", checkIdx + 5);
+    if (openParenIdx === -1) {
+      searchIdx = checkIdx + 5;
+      continue;
+    }
+
+    // Verify only whitespace between CHECK and (
+    const between = ddl.slice(checkIdx + 5, openParenIdx);
+    if (between.trim() !== "") {
+      searchIdx = checkIdx + 5;
+      continue;
+    }
+
+    let parenCount = 1;
+    let i = openParenIdx + 1;
+    let inString = false;
+    let stringChar = '';
+    let inLineComment = false;
+    let inBlockComment = false;
+
+    while (i < ddl.length && parenCount > 0) {
+      const char = ddl[i];
+      const nextChar = i + 1 < ddl.length ? ddl[i + 1] : '';
+
+      if (inLineComment) {
+        if (char === '\n') {
+          inLineComment = false;
+        }
+      } else if (inBlockComment) {
+        if (char === '*' && nextChar === '/') {
+          inBlockComment = false;
+          i++; // skip '/'
+        }
+      } else if (inString) {
+        if (char === stringChar) {
+          if (nextChar === stringChar) {
+            i++; // skip escaped quote
+          } else {
+            inString = false;
+          }
+        }
+      } else {
+        if (char === '-' && nextChar === '-') {
+          inLineComment = true;
+          i++; // skip second '-'
+        } else if (char === '/' && nextChar === '*') {
+          inBlockComment = true;
+          i++; // skip '*'
+        } else if (char === "'" || char === '"' || char === '`' || char === '[') {
+          inString = true;
+          stringChar = char === '[' ? ']' : char;
+        } else if (char === '(') {
+          parenCount++;
+        } else if (char === ')') {
+          parenCount--;
+        }
+      }
+      i++;
+    }
+
+    if (parenCount === 0) {
+      checks.push(ddl.slice(openParenIdx + 1, i - 1).trim());
+      searchIdx = i;
+    } else {
+      searchIdx = checkIdx + 5;
     }
   }
+
   return checks;
 }
 
