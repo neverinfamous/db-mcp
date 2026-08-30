@@ -59,9 +59,7 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
 
         const targetTableName = input.tableName || input.ftsTable;
         if (!targetTableName) {
-          throw new ValidationError(
-            "Must provide either tableName or ftsTable",
-          );
+          throw new ValidationError("Must provide either tableName or ftsTable");
         }
 
         // Validate identifiers (FTS5 uses raw column names, not quoted)

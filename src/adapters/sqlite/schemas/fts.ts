@@ -98,6 +98,9 @@ export const FtsCreateSchema = z.object({
     .optional()
     .default(true)
     .describe("Create triggers"),
+}).refine(data => data.tableName || data.ftsTable, {
+  message: "Must provide either tableName or ftsTable",
+  path: []
 });
 export type FtsCreateInput = z.infer<typeof FtsCreateSchema>;
 
