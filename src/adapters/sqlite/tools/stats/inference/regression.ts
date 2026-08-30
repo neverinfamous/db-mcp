@@ -72,7 +72,8 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
         const sql = `
           SELECT ${safeXColumn} as x, ${safeYColumn} as y
           FROM ${safeTable}
-          WHERE ${safeXColumn} IS NOT NULL AND ${safeYColumn} IS NOT NULL${andClause}
+          WHERE ${safeXColumn} IS NOT NULL AND typeof(${safeXColumn}) IN ('integer', 'real') 
+            AND ${safeYColumn} IS NOT NULL AND typeof(${safeYColumn}) IN ('integer', 'real')${andClause}
         `;
 
         const result = await adapter.executeReadQuery(sql, whereParams);
