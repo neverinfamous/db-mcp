@@ -221,7 +221,7 @@ export const VectorSearchSchema = z.object({
   metric: z.preprocess((val) => typeof val === "string" ? val.toLowerCase() : val, z.string().optional().default("cosine").describe("Distance metric")),
   limit: z.preprocess(
     coerceNumber,
-    z.number().optional().default(10).describe("Max results"),
+    z.number().int().min(1).optional().default(10).describe("Max results"),
   ),
   conditions: z
     .array(WhereConditionSchema)
@@ -313,7 +313,7 @@ export const VectorCountSchema = z.object({
 export const VectorStatsSchema = z.object({
   table: z.string().describe("Table name"),
   vectorColumn: z.string().describe("Vector column name"),
-  sampleSize: z.preprocess(coerceNumber, z.number().optional().default(100)),
+  sampleSize: z.preprocess(coerceNumber, z.number().int().min(1).optional().default(100)),
 });
 
 export const VectorDimensionsSchema = z.object({
