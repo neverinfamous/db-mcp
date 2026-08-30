@@ -56,7 +56,11 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
         const table = sanitizeIdentifier(input.table);
         const column = sanitizeIdentifier(input.column);
 
-        let minMaxSql = `SELECT MIN(${column}) as min_val, MAX(${column}) as max_val, COUNT(${column}) as cnt FROM ${table}`;
+        let minMaxSql = `SELECT 
+          MIN(CASE WHEN typeof(${column}) IN ('integer', 'real') THEN ${column} END) as min_val, 
+          MAX(CASE WHEN typeof(${column}) IN ('integer', 'real') THEN ${column} END) as max_val, 
+          COUNT(CASE WHEN typeof(${column}) IN ('integer', 'real') THEN ${column} END) as cnt 
+        FROM ${table}`;
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(
             input.conditions,
@@ -109,7 +113,7 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
           const bucketMax = minVal + (i + 1) * bucketSize;
           const upperOp = i === input.buckets - 1 ? "<=" : "<";
           bucketCases.push(
-            `SUM(CASE WHEN ${column} >= ${bucketMin} AND ${column} ${upperOp} ${bucketMax} THEN 1 ELSE 0 END) as bucket_${i}`,
+            `SUM(CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} >= ${bucketMin} AND ${column} ${upperOp} ${bucketMax} THEN 1 ELSE 0 END) as bucket_${i}`,
           );
         }
 

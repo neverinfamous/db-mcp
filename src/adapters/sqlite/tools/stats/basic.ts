@@ -237,8 +237,13 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
         const orderCol =
           input.orderBy === "value" ? "stat_value" : groupByColumn;
 
-        let sql = `SELECT ${groupByColumn}, ${statFunc}(${valueColumn}) as stat_value
-                  FROM ${table}`;
+        let sql = `SELECT ${groupByColumn}, `;
+        if (input.stat !== "count") {
+          sql += `${statFunc}(CASE WHEN typeof(${valueColumn}) IN ('integer', 'real') THEN ${valueColumn} END) as stat_value`;
+        } else {
+          sql += `${statFunc}(${valueColumn}) as stat_value`;
+        }
+        sql += `\n                  FROM ${table}`;
 
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(
