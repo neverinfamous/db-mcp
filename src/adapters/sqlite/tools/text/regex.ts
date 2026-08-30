@@ -68,12 +68,16 @@ export function createRegexExtractTool(adapter: SqliteAdapter): ToolDefinition {
         const extracts = (result.rows ?? [])
           .map((row) => {
             const rawValue = row["value"];
-            const value =
-              typeof rawValue === "string"
-                ? rawValue.substring(0, 10000)
-                : rawValue === null || rawValue === undefined
-                  ? ""
-                  : JSON.stringify(rawValue).substring(0, 10000);
+            let value: string;
+            if (typeof rawValue === "string") {
+              value = rawValue.substring(0, 10000);
+            } else if (rawValue === null || rawValue === undefined) {
+              value = "";
+            } else if (rawValue instanceof Uint8Array) {
+              value = new TextDecoder().decode(rawValue).substring(0, 10000);
+            } else {
+              value = JSON.stringify(rawValue).substring(0, 10000);
+            }
             const match = regex.exec(value);
             // Safely coerce rowid to number, defaulting to row index or 0
             const rawRowid = row["id"];
@@ -144,12 +148,16 @@ export function createRegexMatchTool(adapter: SqliteAdapter): ToolDefinition {
         const matches = (result.rows ?? [])
           .filter((row) => {
             const rawValue = row["value"];
-            const value =
-              typeof rawValue === "string"
-                ? rawValue.substring(0, 10000)
-                : rawValue === null || rawValue === undefined
-                  ? ""
-                  : JSON.stringify(rawValue).substring(0, 10000);
+            let value: string;
+            if (typeof rawValue === "string") {
+              value = rawValue.substring(0, 10000);
+            } else if (rawValue === null || rawValue === undefined) {
+              value = "";
+            } else if (rawValue instanceof Uint8Array) {
+              value = new TextDecoder().decode(rawValue).substring(0, 10000);
+            } else {
+              value = JSON.stringify(rawValue).substring(0, 10000);
+            }
             return regex.test(value);
           })
           .map((row) => {
@@ -227,12 +235,16 @@ export function createTextSplitTool(adapter: SqliteAdapter): ToolDefinition {
                   ? parseInt(rawRowid, 10) || 0
                   : 0;
             const rawValue = row["value"];
-            const original =
-              typeof rawValue === "string"
-                ? rawValue
-                : rawValue === null || rawValue === undefined
-                  ? ""
-                  : JSON.stringify(rawValue);
+            let original: string;
+            if (typeof rawValue === "string") {
+              original = rawValue;
+            } else if (rawValue === null || rawValue === undefined) {
+              original = "";
+            } else if (rawValue instanceof Uint8Array) {
+              original = new TextDecoder().decode(rawValue);
+            } else {
+              original = JSON.stringify(rawValue);
+            }
             const parts = input.delimiter === "" 
               ? Array.from(original) 
               : original.split(input.delimiter);

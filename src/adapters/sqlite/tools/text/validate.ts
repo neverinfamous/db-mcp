@@ -76,7 +76,7 @@ export function createTextNormalizeTool(
 
         const rawRows = result.rows ?? [];
         const n = rawRows.length;
-        const rows: { rowid: number; original: string; normalized: string; matches: boolean }[] = [];
+        const rows: { rowid: number; original?: string; normalized: string; matches: boolean }[] = [];
         for (let i = 0; i < n; i++) {
           const row = rawRows[i];
           if (row) {
@@ -91,10 +91,14 @@ export function createTextNormalizeTool(
             if (rawOriginal === null || rawOriginal === undefined) {
               continue;
             }
-            const original =
-              typeof rawOriginal === "string"
-                ? rawOriginal
-                : JSON.stringify(rawOriginal);
+            let original: string;
+            if (typeof rawOriginal === "string") {
+              original = rawOriginal;
+            } else if (rawOriginal instanceof Uint8Array) {
+              original = new TextDecoder().decode(rawOriginal);
+            } else {
+              original = JSON.stringify(rawOriginal);
+            }
             let normalized: string;
 
             if (normalizedMode === "strip_accents") {
@@ -104,11 +108,12 @@ export function createTextNormalizeTool(
                 normalizedMode.toUpperCase() as "NFC" | "NFD" | "NFKC" | "NFKD",
               );
             }
+            const matches = original === normalized;
             rows.push({
               rowid,
-              original,
+              ...(matches ? {} : { original }),
               normalized,
-              matches: original === normalized,
+              matches,
             });
           }
         }
@@ -210,12 +215,16 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
         for (const row of result.rows ?? []) {
           const rawValue = row["value"];
           // Handle null/empty values with user-friendly display
-          const value =
-            rawValue === null || rawValue === undefined
-              ? ""
-              : typeof rawValue === "string"
-                ? rawValue
-                : JSON.stringify(rawValue);
+          let value: string;
+          if (rawValue === null || rawValue === undefined) {
+            value = "";
+          } else if (typeof rawValue === "string") {
+            value = rawValue;
+          } else if (rawValue instanceof Uint8Array) {
+            value = new TextDecoder().decode(rawValue);
+          } else {
+            value = JSON.stringify(rawValue);
+          }
           // Display actual value: null for null/undefined, otherwise the value (truncated if long)
           const displayValue =
             rawValue === null || rawValue === undefined
