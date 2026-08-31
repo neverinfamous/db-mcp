@@ -110,59 +110,62 @@ export function createMigrationRisksTool(
           const cleanedStmt = rawStmt.replace(/^(--[^\n]*\n|\/\*[\s\S]*?\*\/|\s)+/g, '').trim();
           if (!cleanedStmt) continue; // Skip if it was only comments/whitespace
 
-          const stmt = cleanedStmt;
-          const upper = stmt.toUpperCase();
+          // Split by semicolon to handle multiple statements in a single string
+          const parts = cleanedStmt.split(';').map(p => p.trim()).filter(Boolean);
+          
+          for (const stmtPart of parts) {
+            const upper = stmtPart.toUpperCase();
 
-          const addRisk = (
-            riskLevel: Risk["riskLevel"],
-            category: string,
-            description: string,
-            mitigation?: string,
-          ): void => {
-            risks.push({
-              statement:
-                stmt.substring(0, 100) + (stmt.length > 100 ? "..." : ""),
-              statementIndex: i,
-              riskLevel,
-              category,
-              description,
-              mitigation,
-            });
-            if (riskOrder[riskLevel] > riskOrder[highestRisk]) {
-              highestRisk = riskLevel;
+            const addRisk = (
+              riskLevel: Risk["riskLevel"],
+              category: string,
+              description: string,
+              mitigation?: string,
+            ): void => {
+              risks.push({
+                statement:
+                  stmtPart.substring(0, 100) + (stmtPart.length > 100 ? "..." : ""),
+                statementIndex: i, // keep original array index
+                riskLevel,
+                category,
+                description,
+                mitigation,
+              });
+              if (riskOrder[riskLevel] > riskOrder[highestRisk]) {
+                highestRisk = riskLevel;
+              }
+            };
+
+            const validKeywords = [
+              "CREATE",
+              "ALTER",
+              "DROP",
+              "VACUUM",
+              "BEGIN",
+              "COMMIT",
+              "ROLLBACK",
+              "PRAGMA",
+              "INSERT",
+              "UPDATE",
+              "DELETE",
+              "REPLACE",
+              "SELECT",
+              "WITH",
+              "ATTACH",
+              "DETACH",
+              "REINDEX",
+              "ANALYZE",
+            ];
+
+            if (!validKeywords.some((kw) => upper.startsWith(kw))) {
+              addRisk(
+                "high",
+                "syntax",
+                "Statement does not appear to begin with a recognized SQLite command.",
+                "Verify SQL syntax. Commands should start with valid SQLite keywords like CREATE, ALTER, etc.",
+              );
+              continue; // Skip further analysis for this part
             }
-          };
-
-          const validKeywords = [
-            "CREATE",
-            "ALTER",
-            "DROP",
-            "VACUUM",
-            "BEGIN",
-            "COMMIT",
-            "ROLLBACK",
-            "PRAGMA",
-            "INSERT",
-            "UPDATE",
-            "DELETE",
-            "REPLACE",
-            "SELECT",
-            "WITH",
-            "ATTACH",
-            "DETACH",
-            "REINDEX",
-            "ANALYZE",
-          ];
-
-          if (!validKeywords.some((kw) => upper.startsWith(kw))) {
-            addRisk(
-              "high",
-              "syntax",
-              "Statement does not appear to begin with a recognized SQLite command.",
-              "Verify SQL syntax. Commands should start with valid SQLite keywords like CREATE, ALTER, etc.",
-            );
-            continue; // Skip further analysis for this statement
-          }
 
           // ALTER TABLE limitations
           if (upper.startsWith("ALTER TABLE")) {
@@ -222,7 +225,7 @@ export function createMigrationRisksTool(
           if (upper.startsWith("DROP TABLE")) {
             const dropTableRegex =
               /DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:"([^"]+)"|(\w+))/i;
-            const tableMatch = dropTableRegex.exec(stmt);
+            const tableMatch = dropTableRegex.exec(stmtPart);
             const tableName = tableMatch?.[1] ?? tableMatch?.[2];
             if (tableName && existingTables.has(tableName)) {
               // Check for FK dependents (tables that reference this one)
@@ -302,7 +305,8 @@ export function createMigrationRisksTool(
               "DDL in SQLite is automatically transactional. Explicit transactions are supported but not required for single statements.",
             );
           }
-        }
+        } // close parts loop
+        } // close statements loop
 
         return {
           success: true,
