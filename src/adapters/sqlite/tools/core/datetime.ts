@@ -41,6 +41,9 @@ export function createDateAddTool(adapter: SqliteAdapter): ToolDefinition {
 
       try {
         await validateColumnExists(adapter, table, column);
+        if (selectColumns && selectColumns.length > 0) {
+          await validateColumnsExist(adapter, table, selectColumns);
+        }
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
@@ -156,6 +159,9 @@ export function createDateDiffTool(adapter: SqliteAdapter): ToolDefinition {
         const colsToValidate: string[] = [];
         if (!isLiteral(column1)) colsToValidate.push(column1);
         if (!isLiteral(column2)) colsToValidate.push(column2);
+        if (selectColumns && selectColumns.length > 0) {
+          colsToValidate.push(...selectColumns);
+        }
         
         if (colsToValidate.length > 0) {
           await validateColumnsExist(adapter, table, colsToValidate);
