@@ -40,6 +40,9 @@ export function createReindexTool(adapter: SqliteAdapter): ToolDefinition {
                 success: false,
                 error: `Invalid target '${input.target}': too many parts`,
                 code: "VALIDATION_ERROR",
+                category: "validation",
+                recoverable: false,
+                suggestion: "Specify a table or index name, optionally prefixed with a schema name (e.g. 'main.my_table')",
                 sql: "",
               };
             }
@@ -50,6 +53,8 @@ export function createReindexTool(adapter: SqliteAdapter): ToolDefinition {
               success: false,
               error: e instanceof Error ? e.message : String(e),
               code: "VALIDATION_ERROR",
+              category: "validation",
+              recoverable: false,
               sql: "",
             };
           }

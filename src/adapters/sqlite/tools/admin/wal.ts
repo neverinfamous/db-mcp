@@ -122,6 +122,9 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
                 success: false,
                 error: `Cannot checkpoint: database is not in WAL mode (current mode: ${currentMode})`,
                 code: "VALIDATION_ERROR",
+                category: "validation",
+                recoverable: true,
+                suggestion: "Switch to WAL mode using action: 'enable' before checkpointing",
                 journalMode: currentMode,
               };
             }
