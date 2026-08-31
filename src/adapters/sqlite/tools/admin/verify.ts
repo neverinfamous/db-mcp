@@ -208,7 +208,7 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
         const queryParams: unknown[] = [];
         const input = IndexStatsSchema.parse(params);
 
-        if (input.table) {
+        if (input.table !== undefined) {
           await validateTableExists(adapter, input.table);
         }
 
@@ -219,7 +219,7 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
           WHERE type = 'index' AND sql IS NOT NULL
         `;
 
-        if (input.table) {
+        if (input.table !== undefined) {
           // Validate table name using centralized utility
           sanitizeIdentifier(input.table);
           sql += ` AND "tbl_name" = ?`;
