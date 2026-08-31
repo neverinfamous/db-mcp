@@ -299,7 +299,7 @@ export function createPragmaTableInfoTool(
         //       const queryParams: unknown[] = [];
 
         // Validate and quote table name
-        const table = sanitizeIdentifier(input.table);
+        const table = quoteIdentifier(input.table);
 
         const result = await adapter.executeReadQuery(
           `PRAGMA table_info(${table})`,

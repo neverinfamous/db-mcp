@@ -11,7 +11,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly, admin } from "../../../../utils/annotations.js";
-import { sanitizeIdentifier } from "../../../../utils/index.js";
+import { sanitizeIdentifier, quoteIdentifier } from "../../../../utils/index.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
 import { DbstatOutputSchema } from "../../schemas/virtual.js";
 import {
@@ -38,7 +38,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
 
       try {
         input = DbStatSchema.parse(params);
-        if (input.table) sanitizeIdentifier(input.table);
+        if (input.table) quoteIdentifier(input.table);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
