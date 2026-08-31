@@ -23,6 +23,7 @@ import { sanitizeIdentifier, validateColumnType, quoteIdentifier } from "../../.
 import {
   formatHandlerError,
   ValidationError,
+  ResourceNotFoundError,
 } from "../../../../utils/errors/index.js";
 import { resolveAliases } from "../../types.js";
 import {
@@ -330,12 +331,14 @@ export function createDescribeTableTool(
       if ((checkResult.rows?.length ?? 0) === 0) {
         return {
           ...formatHandlerError(
-            new ValidationError(
+            new ResourceNotFoundError(
               `Table '${input.table}' does not exist`,
               "TABLE_NOT_FOUND",
               {
                 suggestion:
                   "Table not found. Run sqlite_list_tables to see available tables.",
+                resourceType: "table",
+                resourceName: input.table,
               },
             ),
           ),

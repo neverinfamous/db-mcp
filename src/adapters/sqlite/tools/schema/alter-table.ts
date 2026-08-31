@@ -16,6 +16,8 @@ import { sanitizeIdentifier, validateColumnType, quoteIdentifier } from "../../.
 import {
   formatHandlerError,
   ValidationError,
+  ResourceNotFoundError,
+  ConflictError,
 } from "../../../../utils/errors/index.js";
 import { resolveAliases } from "../../types.js";
 import {
@@ -90,12 +92,14 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
       if ((tableCheck.rows?.length ?? 0) === 0) {
         return {
           ...formatHandlerError(
-            new ValidationError(
+            new ResourceNotFoundError(
               `Table '${input.table}' does not exist`,
               "TABLE_NOT_FOUND",
               {
                 suggestion:
                   "Table not found. Run sqlite_list_tables to see available tables.",
+                resourceType: "table",
+                resourceName: input.table,
               },
             ),
           ),
@@ -103,8 +107,9 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
         };
       }
 
+      let sql = "";
       try {
-        let sql: string;
+
 
         switch (input.operation) {
           case "add_column": {
@@ -139,7 +144,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
             if (existingCols.includes(input.column)) {
               return {
                 ...formatHandlerError(
-                  new ValidationError(
+                  new ConflictError(
                     `Column '${input.column}' already exists in table '${input.table}'`,
                     "COLUMN_EXISTS",
                   ),
@@ -244,9 +249,13 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
             if (!colNames.includes(input.column)) {
               return {
                 ...formatHandlerError(
-                  new ValidationError(
+                  new ResourceNotFoundError(
                     `Column '${input.column}' does not exist in table '${input.table}'`,
                     "COLUMN_NOT_FOUND",
+                    {
+                      resourceType: "column",
+                      resourceName: input.column,
+                    },
                   ),
                 ),
                 sql: "",
@@ -257,7 +266,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
             if (colNames.includes(input.newName)) {
               return {
                 ...formatHandlerError(
-                  new ValidationError(
+                  new ConflictError(
                     `Column '${input.newName}' already exists in table '${input.table}'`,
                     "COLUMN_EXISTS",
                   ),
@@ -294,9 +303,13 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
             if (!dropColNames.includes(input.column)) {
               return {
                 ...formatHandlerError(
-                  new ValidationError(
+                  new ResourceNotFoundError(
                     `Column '${input.column}' does not exist in table '${input.table}'`,
                     "COLUMN_NOT_FOUND",
+                    {
+                      resourceType: "column",
+                      resourceName: input.column,
+                    },
                   ),
                 ),
                 sql: "",
@@ -355,7 +368,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
             if ((newTableCheck.rows?.length ?? 0) > 0) {
               return {
                 ...formatHandlerError(
-                  new ValidationError(
+                  new ConflictError(
                     `Table '${input.newName}' already exists`,
                     "TABLE_EXISTS",
                   ),
