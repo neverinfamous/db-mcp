@@ -142,6 +142,14 @@ const ERROR_SUGGESTIONS: {
     code: "MALFORMED_JSON",
   },
 
+  // FTS5 syntax errors (must come before general syntax error)
+  {
+    pattern: /fts5: syntax error near/i,
+    suggestion:
+      "FTS5 query syntax error. Check for unbalanced quotes, parentheses, or invalid boolean operators (AND, OR, NOT).",
+    category: ErrorCategory.VALIDATION,
+    code: "FTS_SYNTAX_ERROR",
+  },
   // Query errors
   {
     pattern: /syntax error/i,
@@ -209,13 +217,6 @@ const ERROR_SUGGESTIONS: {
     suggestion:
       "Only one SQL statement per call is allowed. Split multiple statements into separate calls or use sqlite_execute_code for multi-step operations.",
     category: ErrorCategory.QUERY,
-  },
-  {
-    pattern: /fts5: syntax error near/i,
-    suggestion:
-      "FTS5 query syntax error. Check for unbalanced quotes, parentheses, or invalid boolean operators (AND, OR, NOT).",
-    category: ErrorCategory.VALIDATION,
-    code: "FTS_SYNTAX_ERROR",
   },
   {
     pattern: /too few parameter/i,
