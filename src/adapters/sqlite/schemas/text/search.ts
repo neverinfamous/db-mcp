@@ -117,7 +117,7 @@ export const FuzzyMatchSchema = z.object({
   search: z.string().describe("Search string"),
   maxDistance: z.preprocess(
     coerceNumber,
-    z.number().optional().default(3).describe("Maximum Levenshtein distance"),
+    z.number().int().min(0).max(100).optional().default(3).describe("Maximum Levenshtein distance"),
   ),
   tokenize: z
     .boolean()
@@ -126,7 +126,7 @@ export const FuzzyMatchSchema = z.object({
     .describe(
       "Split column values into words and match against tokens (default: true). Set false to match entire column value.",
     ),
-  limit: z.preprocess(coerceNumber, z.number().optional().default(10)),
+  limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(10)),
 });
 
 export const PhoneticMatchSchema = z.object({
@@ -138,7 +138,7 @@ export const PhoneticMatchSchema = z.object({
     .optional()
     .default("soundex")
     .describe("Phonetic algorithm: 'soundex' or 'metaphone'"),
-  limit: z.preprocess(coerceNumber, z.number().optional().default(100)),
+  limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(100)),
   includeRowData: z
     .boolean()
     .optional()
