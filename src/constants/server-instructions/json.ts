@@ -19,7 +19,7 @@ export const JSON_HELP = `# db-mcp Help — JSON Operations (25 tools)
 
 ## Path Operations
 
-- \`sqlite_json_extract({ table, column, path: "$.title" })\` — extract value at path. Returns null if path doesn't exist
+- \`sqlite_json_extract({ table, column, path: "$.title", limit?: 100 })\` — extract value at path. Returns null if path doesn't exist. Use \`limit\` for large tables (default: 100).
 - \`sqlite_json_set({ table, column, path: "$.views", value: 100, whereClause: "id = 1" })\` — set value at path (creates if missing)
 - \`sqlite_json_merge({ table, column, mergeData: { featured: true }, whereClause: "id = 1" })\` — merge object into existing JSON
 - \`sqlite_json_remove({ table, column, path, whereClause })\` — remove key at path
