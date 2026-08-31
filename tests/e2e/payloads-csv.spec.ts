@@ -7,7 +7,7 @@
  * These tools require the CSV extension to be available.
  * If the CSV extension is not available, tests are skipped gracefully.
  *
- * Uses test-server/fixtures/sample.csv as the fixture file.
+ * Uses test-server/sample.csv as the fixture file.
  */
 
 import * as path from "node:path";
@@ -69,7 +69,7 @@ test.describe("Payload Contracts: CSV Tools", () => {
 
       const columns = payload.columns as string[];
       expect(columns.length).toBeGreaterThan(0);
-      // CSV fixture has: id, name, category, price, in_stock
+      // CSV fixture has: id, name, category, price, quantity, created_at
       expect(columns).toContain("id");
       expect(columns).toContain("name");
     } finally {

@@ -388,7 +388,6 @@ catch (error) {
 | `test-server/test-agent-experience.md`       | 20 open-ended scenarios — validates help resource sufficiency                                                                                              |
 | `test-server/test-help-resources.mjs`        | Integration test — slim instructions + help resource filtering                                                                                             |
 | `test-server/test-tool-annotations.mjs`      | Integration test — openWorldHint annotation verification                                                                                                   |
-| `test-server/fixtures/`                      | Test fixture files (e.g., `sample.csv`)                                                                                                                    |
 | `tests/adapters/tool-annotations.test.ts`    | Vitest invariant — every tool has `annotations` with explicit `readOnlyHint`, per-group checks, title validation                                           |
 | `tests/adapters/tool-output-schemas.test.ts` | Vitest invariant — every tool has `outputSchema`, error response acceptance, centralized schema wiring, no orphans                                         |
 | `tests/`                                     | Vitest unit tests (per-module)                                                                                                                             |
