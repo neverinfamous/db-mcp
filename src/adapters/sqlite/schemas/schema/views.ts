@@ -20,10 +20,19 @@ export const ListViewsOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
+const coerceBoolean = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    const lower = val.trim().toLowerCase();
+    if (lower === "true" || lower === "1") return true;
+    if (lower === "false" || lower === "0") return false;
+  }
+  return val;
+};
+
 export const CreateViewSchema = z.object({
   viewName: z.string().describe("Name of the view"),
   selectQuery: z.string().describe("SELECT query for view definition"),
-  replace: z.boolean().optional().default(false),
+  replace: z.preprocess(coerceBoolean, z.boolean().optional().default(false)),
 });
 
 export const ListViewsSchema = z.object({

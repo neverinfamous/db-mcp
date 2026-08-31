@@ -22,8 +22,8 @@ export const GenerateSeriesOutputSchema = z
   .extend(ErrorFieldsMixin.shape);
 
 export const GenerateSeriesSchema = z.object({
-  start: z.number().describe("Start value"),
-  stop: z.number().describe("Stop value"),
+  start: z.preprocess(coerceNumber, z.number().describe("Start value")),
+  stop: z.preprocess(coerceNumber, z.number().describe("Stop value")),
   step: z.preprocess(
     coerceNumber,
     z
