@@ -337,8 +337,9 @@ export function createCascadeSimulatorTool(
           const referencing = reverseAdj.get(current.table) ?? [];
 
           for (const fk of referencing) {
-            if (visited.has(fk.fromTable)) continue;
-            visited.add(fk.fromTable);
+            const fkId = `${fk.fromTable}:${fk.fromColumn}->${fk.toTable}:${fk.toColumn}`;
+            if (visited.has(fkId)) continue;
+            visited.add(fkId);
 
             const depth = current.depth + 1;
             maxDepth = Math.max(maxDepth, depth);
