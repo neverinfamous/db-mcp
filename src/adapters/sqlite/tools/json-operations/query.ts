@@ -71,15 +71,15 @@ export function createJsonKeysTool(adapter: SqliteAdapter): ToolDefinition {
             input.whereClause,
           );
           if (whereSql !== "") {
-            sql = `SELECT DISTINCT json_each.key FROM (SELECT * FROM ${table} WHERE ${whereSql}) AS t CROSS JOIN json_each(t.${column}, ?)`;
+            sql = `SELECT DISTINCT json_each.key FROM (SELECT * FROM ${table} WHERE ${whereSql}) AS t CROSS JOIN json_each(t.${column}, ?) WHERE json_each.key IS NOT NULL`;
             queryParams.push(...whereParams, path);
           } else {
-            sql = `SELECT DISTINCT json_each.key FROM ${table} AS t CROSS JOIN json_each(t.${column}, ?)`;
+            sql = `SELECT DISTINCT json_each.key FROM ${table} AS t CROSS JOIN json_each(t.${column}, ?) WHERE json_each.key IS NOT NULL`;
             queryParams.push(path);
           }
         } else {
           // Without WHERE, simpler query avoids 'key' column ambiguity
-          sql = `SELECT DISTINCT json_each.key FROM ${table} AS t CROSS JOIN json_each(t.${column}, ?)`;
+          sql = `SELECT DISTINCT json_each.key FROM ${table} AS t CROSS JOIN json_each(t.${column}, ?) WHERE json_each.key IS NOT NULL`;
           queryParams.push(path);
         }
 

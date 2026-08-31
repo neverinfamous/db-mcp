@@ -431,12 +431,23 @@ export function createJsonArrayAppendTool(
 
         const valueJson = JSON.stringify(input.value);
         // validateWhereClause() removed
-        // Use json_set and json_insert to create the array if it doesn't exist
-        // ifnull(json_extract(col, path), '[]') ensures we have an array to append to
         const { sql: whereSql, params: whereParams } = buildWhereClause(
           input.conditions,
           input.whereClause,
         );
+
+        const checkSql = `SELECT count(*) as count FROM ${table} WHERE (json_type(${column}, ?) NOT IN ('array') AND json_type(${column}, ?) IS NOT NULL)${whereSql ? " AND (" + whereSql + ")" : ""}`;
+        const checkParams = [input.path, input.path, ...whereParams];
+        const checkResult = await adapter.executeReadQuery(checkSql, checkParams);
+        const rowCountValue = (checkResult.rows?.[0] as Record<string, unknown>)?.['count'] as number;
+        if (rowCountValue > 0) {
+          throw new ValidationError(
+            `Target path ${input.path} is not an array in one or more matching rows`,
+            "VALIDATION_ERROR",
+            { suggestion: "Ensure the path points to a JSON array or does not exist." }
+          );
+        }
+
         const sql = `UPDATE ${table} SET ${column} = json_set(${column}, ?, json_insert(ifnull(json_extract(${column}, ?), '[]'), '$[#]', json(?)))${whereSql ? " WHERE " + whereSql : ""}`;
         queryParams.push(input.path, input.path, valueJson, ...whereParams);
 
