@@ -26,6 +26,13 @@ const ERROR_SUGGESTIONS: {
     code: "INVALID_DATATYPE",
   },
   {
+    pattern: /datatype mismatch/i,
+    suggestion:
+      "Data type mismatch. Ensure the inserted value matches the column's defined type, especially for primary keys or STRICT tables.",
+    category: ErrorCategory.VALIDATION,
+    code: "DATATYPE_MISMATCH",
+  },
+  {
     pattern: /invalid table name/i,
     suggestion:
       "Table names must start with a letter or underscore, followed by letters, numbers, or underscores only.",
