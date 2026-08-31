@@ -74,8 +74,8 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
 
         try {
           const triggersResult = await adapter.executeReadQuery(
-            `SELECT name, sql FROM sqlite_master WHERE type='trigger' AND name IN (?, ?, ?)`,
-            triggerNames,
+            `SELECT name, sql FROM sqlite_master WHERE type='trigger' AND name IN (?, ?, ?) UNION ALL SELECT name, sql FROM sqlite_temp_master WHERE type='trigger' AND name IN (?, ?, ?)`,
+            [...triggerNames, ...triggerNames],
           );
 
           if (triggersResult.rows && triggersResult.rows.length > 0) {
