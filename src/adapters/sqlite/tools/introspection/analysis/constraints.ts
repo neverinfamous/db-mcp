@@ -166,7 +166,7 @@ export function createConstraintAnalysisTool(
               const indexedColumns = new Set<string>();
               
               for (const idx of tableIndexes) {
-                if (idx.columns.length > 0) {
+                if (idx.columns.length > 0 && idx.columns[0] !== undefined) {
                   indexedColumns.add(idx.columns[0]); // Only the first column of an index can satisfy an FK check
                 }
               }
