@@ -62,6 +62,16 @@ export function createJsonPrettyTool(): ToolDefinition {
           formatted: pretty,
         });
       } catch (error: unknown) {
+        if (error instanceof Error && error.message === "Maximum call stack size exceeded") {
+          return Promise.resolve({
+            success: false,
+            error: "JSON is too deeply nested and exceeded the parsing stack limits.",
+            code: "MALFORMED_JSON",
+            category: "validation",
+            suggestion: "The JSON data provided is too deeply nested. Ensure the input string is not excessively deep.",
+            recoverable: false
+          });
+        }
         return Promise.resolve(formatHandlerError(error));
       }
     },

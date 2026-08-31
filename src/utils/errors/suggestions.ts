@@ -336,9 +336,9 @@ const ERROR_SUGGESTIONS: {
   },
   {
     pattern:
-      /(expected property name|unexpected token|JSON at position|Expected double-quoted property name)/i,
+      /(expected property name|unexpected token|JSON at position|Expected double-quoted property name|Maximum call stack size exceeded)/i,
     suggestion:
-      "The JSON data provided is malformed. Ensure the input string is valid JSON.",
+      "The JSON data provided is malformed or too deeply nested. Ensure the input string is valid JSON and not excessively deep.",
     category: ErrorCategory.VALIDATION,
     code: "MALFORMED_JSON",
   },
