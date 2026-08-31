@@ -19,8 +19,8 @@ export const MigrationRecordEntry = z.object({
   description: z.string().nullable(),
   appliedAt: z.string(),
   appliedBy: z.string().nullable(),
-  migrationHash: z.string(),
-  sourceSystem: z.string().nullable(),
+  migrationHash: z.string().optional(),
+  sourceSystem: z.string().nullable().optional(),
   status: z.string(),
 });
 
