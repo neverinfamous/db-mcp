@@ -113,7 +113,15 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
               }
               columns.push(sanitizeIdentifier(key));
               placeholders.push("?");
-              insertParams.push(value);
+              let finalValue = value;
+              if (finalValue !== null && typeof finalValue === "object" && !Buffer.isBuffer(finalValue)) {
+                if (finalValue instanceof Date) {
+                  finalValue = finalValue.toISOString();
+                } else {
+                  finalValue = JSON.stringify(finalValue);
+                }
+              }
+              insertParams.push(finalValue);
             }
           }
 
@@ -176,7 +184,15 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
             }
             columns.push(sanitizeIdentifier(key));
             placeholders.push("?");
-            insertParams.push(value);
+            let finalValue = value;
+            if (finalValue !== null && typeof finalValue === "object" && !Buffer.isBuffer(finalValue)) {
+              if (finalValue instanceof Date) {
+                finalValue = finalValue.toISOString();
+              } else {
+                finalValue = JSON.stringify(finalValue);
+              }
+            }
+            insertParams.push(finalValue);
           }
         }
 
