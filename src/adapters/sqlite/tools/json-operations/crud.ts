@@ -439,8 +439,9 @@ export function createJsonArrayAppendTool(
         const checkSql = `SELECT count(*) as count FROM ${table} WHERE (json_type(${column}, ?) NOT IN ('array') AND json_type(${column}, ?) IS NOT NULL)${whereSql ? " AND (" + whereSql + ")" : ""}`;
         const checkParams = [input.path, input.path, ...whereParams];
         const checkResult = await adapter.executeReadQuery(checkSql, checkParams);
-        const rowCountValue = (checkResult.rows?.[0] as Record<string, unknown>)?.['count'] as number;
-        if (rowCountValue > 0) {
+        const row = checkResult.rows?.[0];
+        
+        if (row && typeof row === "object" && "count" in row && typeof (row as { count?: unknown }).count === "number" && (row as { count: number }).count > 0) {
           throw new ValidationError(
             `Target path ${input.path} is not an array in one or more matching rows`,
             "VALIDATION_ERROR",
