@@ -124,27 +124,33 @@ export function createSeriesTableTool(adapter: SqliteAdapter): ToolDefinition {
           `CREATE TABLE IF NOT EXISTS ${tableName} (${columnName} INTEGER PRIMARY KEY)`,
         );
 
-        // Insert series using generate_series if available, otherwise loop
-        try {
-          await adapter.executeWriteQuery(
-            `INSERT OR IGNORE INTO ${tableName} (${columnName}) SELECT value FROM generate_series(${input.start}, ${input.stop}, ${input.step})`,
-          );
-        } catch {
-          // Fallback: insert values manually
-          let insertValues = "";
-          for (
-            let v = input.start;
-            input.step > 0 ? v <= input.stop : v >= input.stop;
-            v += input.step
-          ) {
-            if (insertValues.length > 0) insertValues += ",";
-            insertValues += `(${v})`;
-          }
-          if (insertValues.length > 0) {
+        // Insert values using fast manual batched inserts instead of the slow JS-based generate_series virtual table
+        const BATCH_SIZE = 10000;
+        let insertValues = "";
+        let batchCount = 0;
+        
+        for (
+          let v = input.start;
+          input.step > 0 ? v <= input.stop : v >= input.stop;
+          v += input.step
+        ) {
+          if (insertValues.length > 0) insertValues += ",";
+          insertValues += `(${v})`;
+          batchCount++;
+          
+          if (batchCount >= BATCH_SIZE) {
             await adapter.executeWriteQuery(
               `INSERT OR IGNORE INTO ${tableName} (${columnName}) VALUES ${insertValues}`,
             );
+            insertValues = "";
+            batchCount = 0;
           }
+        }
+        
+        if (batchCount > 0) {
+          await adapter.executeWriteQuery(
+            `INSERT OR IGNORE INTO ${tableName} (${columnName}) VALUES ${insertValues}`,
+          );
         }
 
         // Count rows
