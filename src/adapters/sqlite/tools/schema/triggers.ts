@@ -25,6 +25,7 @@ import {
   DropTriggerSchema,
   DropTriggerOutputSchema,
 } from "../../schemas/schema.js";
+import { resolveAliases } from "../../types.js";
 
 function parseTriggerDetails(sql: string): { event: string; timing: string } {
   const regex = /CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TRIGGER\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:".*?"|'.*?'|\[.*?\]|`.*?`|[^\s]+)\s+(BEFORE|AFTER|INSTEAD\s+OF)?\s*(DELETE|INSERT|UPDATE)\b/i;
@@ -50,7 +51,9 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       try {
         const queryParams: unknown[] = [];
-        const input = ListTriggersSchema.parse(params);
+        const input = ListTriggersSchema.parse(
+          resolveAliases(params, { tableName: "table" }),
+        );
 
         if (input.table) {
           try {
@@ -157,7 +160,9 @@ export function createCreateTriggerTool(
     handler: async (params: unknown, _context: RequestContext) => {
       let input;
       try {
-        input = CreateTriggerSchema.parse(params);
+        input = CreateTriggerSchema.parse(
+          resolveAliases(params, { triggerName: "name", tableName: "table" }),
+        );
       } catch (error: unknown) {
         return { ...formatHandlerError(error), sql: "" };
       }
@@ -329,7 +334,9 @@ export function createDropTriggerTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       let input;
       try {
-        input = DropTriggerSchema.parse(params);
+        input = DropTriggerSchema.parse(
+          resolveAliases(params, { triggerName: "name" }),
+        );
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
