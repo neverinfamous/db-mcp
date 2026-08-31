@@ -68,20 +68,28 @@ export async function isMigrationTableInitialized(
  * Validates migration SQL to prevent unauthorized commands
  */
 export function validateMigrationSql(sql: string): void {
-  const cleanSql = sql.replace(/\/\*[\s\S]*?\*\//g, "").replace(/--.*$/gm, "");
+  const noComments = sql.replace(/\/\*[\s\S]*?\*\//g, "").replace(/--.*$/gm, "");
   
-  if (!cleanSql.trim()) {
+  if (!noComments.trim()) {
     throw new ValidationError(
       `Migration validation failed: SQL contains no executable statements`,
     );
   }
 
+  // Strip string literals and quoted identifiers to avoid false positives
+  const cleanSql = noComments
+    .replace(/'(?:[^']|'')*'/g, "")
+    .replace(/"(?:[^"]|"")*"/g, "")
+    .replace(/`[^`]*`/g, "")
+    .replace(/\[[^\]]*\]/g, "");
+
   const upperSql = cleanSql.toUpperCase();
+  
   if (
-    upperSql.includes("ATTACH ") ||
-    upperSql.includes("DETACH ") ||
-    upperSql.includes("PRAGMA ") ||
-    upperSql.includes("LOAD_EXTENSION(")
+    /\bATTACH\b/.test(upperSql) ||
+    /\bDETACH\b/.test(upperSql) ||
+    /\bPRAGMA\b/.test(upperSql) ||
+    /\bLOAD_EXTENSION\b/.test(upperSql)
   ) {
     throw new ValidationError(
       `Migration validation failed: unauthorized command or function call`,
