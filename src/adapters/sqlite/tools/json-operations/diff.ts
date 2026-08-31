@@ -50,6 +50,20 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
         const table = sanitizeIdentifier(input.table);
         const column = sanitizeIdentifier(input.column);
 
+        if (!input.path1.startsWith("$")) {
+          throw new ValidationError(
+            "JSON path1 must start with $",
+            "INVALID_JSON_PATH"
+          );
+        }
+        if (!input.path2.startsWith("$")) {
+          throw new ValidationError(
+            "JSON path2 must start with $",
+            "INVALID_JSON_PATH"
+          );
+        }
+
+
         // Build query comparing two JSON paths within each row
         // Filter out malformed JSON to prevent the query from throwing MALFORMED_JSON errors
         let sql = `SELECT rowid,
