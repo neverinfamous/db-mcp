@@ -159,7 +159,7 @@ export const SpatialAnalysisSchema = z.object({
     .describe("Geometry column name"),
   limit: z.preprocess(
     coerceNumber,
-    z.number().optional().default(100).describe("Limit results"),
+    z.number().int().nonnegative().optional().default(100).describe("Limit results"),
   ),
   excludeSelf: z.preprocess(
     coerceBoolean,
