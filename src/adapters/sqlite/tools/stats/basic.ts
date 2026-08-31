@@ -64,7 +64,7 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
         const column = sanitizeIdentifier(input.column);
 
         let sql = `SELECT
-                  COUNT(${column}) as count,
+                  COUNT(CASE WHEN typeof(${column}) IN ('integer', 'real') THEN ${column} END) as count,
                   SUM(CASE WHEN typeof(${column}) IN ('integer', 'real') THEN ${column} END) as sum,
                   AVG(CASE WHEN typeof(${column}) IN ('integer', 'real') THEN ${column} END) as avg,
                   MIN(CASE WHEN typeof(${column}) IN ('integer', 'real') THEN ${column} END) as min,
@@ -157,6 +157,14 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const table = sanitizeIdentifier(input.table);
+
+        if (input.distinct && !input.column) {
+          throw new ValidationError(
+            "Distinct count requires a column name to be specified",
+            "INVALID_INPUT",
+            { suggestion: "Provide a column name when distinct is true" }
+          );
+        }
 
         let countExpr: string;
         if (input.column) {
