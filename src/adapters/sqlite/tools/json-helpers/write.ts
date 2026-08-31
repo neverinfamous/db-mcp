@@ -237,7 +237,7 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
           }
           let setExpr = `json_set(${safeColumn}`;
           for (const key of keys) {
-            const val = (input.mergeData as Record<string, unknown>)[key];
+            const val = input.mergeData[key];
             const valJson = JSON.stringify(val);
             const safeKey = key.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
             setExpr += `, ?, json(?)`;
