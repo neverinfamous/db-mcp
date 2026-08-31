@@ -181,7 +181,7 @@ export function createAdvancedSearchTool(
 
         return {
           success: true,
-          searchTerm: input.searchTerm,
+          searchTerm: input.searchTerm.length > 100 ? input.searchTerm.slice(0, 100) + "..." : input.searchTerm,
           techniques: input.techniques,
           matchCount: limited.length,
           matches: limited,

@@ -157,7 +157,7 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
 
         return {
           success: true,
-          query: input.query,
+          query: input.query.length > 100 ? input.query.slice(0, 100) + "..." : input.query,
           matchCount: sortedCombined.length,
           results: sortedCombined,
         };
