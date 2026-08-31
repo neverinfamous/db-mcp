@@ -5,6 +5,7 @@ import {
   dotProduct,
   parseVector,
 } from "./helpers.js";
+import { validateDimensions } from "./storage.js";
 /**
  * Vector Search Tool Implementations
  *
@@ -52,6 +53,30 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
         // Validate and quote identifiers
         const table = sanitizeIdentifier(input.table);
         const vectorColumn = sanitizeIdentifier(input.vectorColumn);
+
+        // Validate dimensions against table schema
+        let expectedDims: number | undefined;
+        try {
+          const dims = await validateDimensions(
+            adapter,
+            input.table,
+            table,
+            input.vectorColumn,
+          );
+          expectedDims = dims.expectedDims;
+        } catch {
+          // Table lacks dimensions column — skip validation
+        }
+
+        if (
+          expectedDims !== undefined &&
+          input.queryVector.length !== expectedDims
+        ) {
+          throw new ValidationError(
+            `Dimension mismatch: queryVector has ${input.queryVector.length} dimensions but table expects ${expectedDims}`,
+            "DIMENSION_MISMATCH"
+          );
+        }
 
         // Build select clause
         // Determine if vector column should be included in final results
