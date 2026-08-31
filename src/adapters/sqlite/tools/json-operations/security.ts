@@ -141,81 +141,87 @@ export function createJsonSecurityScanTool(
             continue;
           }
 
-          // Only scan objects (not arrays or primitives)
-          if (
-            typeof parsed !== "object" ||
-            parsed === null ||
-            Array.isArray(parsed)
-          ) {
-            continue;
-          }
-
-          for (const key in parsed) {
-            if (!Object.prototype.hasOwnProperty.call(parsed, key)) continue;
-            const value = (parsed as Record<string, unknown>)[key];
-            // 1. Sensitive key detection
-            if (SENSITIVE_KEYS.has(key.toLowerCase())) {
-              const mapKey = `sensitive_key:${key}`;
-              const existing = issueMap.get(mapKey);
-              if (existing) {
-                existing.count++;
-              } else {
-                issueMap.set(mapKey, {
-                  type: "sensitive_key",
-                  key,
-                  count: 1,
-                });
-              }
+          // Recursive scan function
+          const scanObject = (obj: unknown) => {
+            if (typeof obj !== "object" || obj === null) return;
+            if (Array.isArray(obj)) {
+              for (const item of obj) scanObject(item);
+              return;
             }
 
-            // Only test string values for injection/XSS patterns
-            if (typeof value !== "string") continue;
+            for (const key in obj) {
+              if (!Object.prototype.hasOwnProperty.call(obj, key)) continue;
+              const value = (obj as Record<string, unknown>)[key];
 
-            // 2. SQL injection pattern detection
-            if (SQL_INJECTION_PATTERN.test(value)) {
-              const mapKey = `sql_injection_pattern:${key}`;
-              const existing = issueMap.get(mapKey);
-              if (existing) {
-                existing.count++;
-              } else {
-                issueMap.set(mapKey, {
-                  type: "sql_injection_pattern",
-                  key,
-                  count: 1,
-                });
+              // 1. Sensitive key detection
+              if (SENSITIVE_KEYS.has(key.toLowerCase())) {
+                const mapKey = `sensitive_key:${key}`;
+                const existing = issueMap.get(mapKey);
+                if (existing) {
+                  existing.count++;
+                } else {
+                  issueMap.set(mapKey, {
+                    type: "sensitive_key",
+                    key,
+                    count: 1,
+                  });
+                }
+              }
+
+              if (typeof value === "string") {
+                // 2. SQL injection pattern detection
+                if (SQL_INJECTION_PATTERN.test(value)) {
+                  const mapKey = `sql_injection_pattern:${key}`;
+                  const existing = issueMap.get(mapKey);
+                  if (existing) {
+                    existing.count++;
+                  } else {
+                    issueMap.set(mapKey, {
+                      type: "sql_injection_pattern",
+                      key,
+                      count: 1,
+                    });
+                  }
+                }
+
+                // 3. XSS pattern detection
+                if (XSS_PATTERN.test(value)) {
+                  const mapKey = `xss_pattern:${key}`;
+                  const existing = issueMap.get(mapKey);
+                  if (existing) {
+                    existing.count++;
+                  } else {
+                    issueMap.set(mapKey, {
+                      type: "xss_pattern",
+                      key,
+                      count: 1,
+                    });
+                  }
+                }
+
+                // 4. Command injection pattern detection
+                if (CMD_INJECTION_PATTERN.test(value)) {
+                  const mapKey = `cmd_injection_pattern:${key}`;
+                  const existing = issueMap.get(mapKey);
+                  if (existing) {
+                    existing.count++;
+                  } else {
+                    issueMap.set(mapKey, {
+                      type: "cmd_injection_pattern",
+                      key,
+                      count: 1,
+                    });
+                  }
+                }
+              } else if (typeof value === "object" && value !== null) {
+                // Recurse into nested objects and arrays
+                scanObject(value);
               }
             }
+          };
 
-            // 3. XSS pattern detection
-            if (XSS_PATTERN.test(value)) {
-              const mapKey = `xss_pattern:${key}`;
-              const existing = issueMap.get(mapKey);
-              if (existing) {
-                existing.count++;
-              } else {
-                issueMap.set(mapKey, {
-                  type: "xss_pattern",
-                  key,
-                  count: 1,
-                });
-              }
-            }
-
-            // 4. Command injection pattern detection
-            if (CMD_INJECTION_PATTERN.test(value)) {
-              const mapKey = `cmd_injection_pattern:${key}`;
-              const existing = issueMap.get(mapKey);
-              if (existing) {
-                existing.count++;
-              } else {
-                issueMap.set(mapKey, {
-                  type: "cmd_injection_pattern",
-                  key,
-                  count: 1,
-                });
-              }
-            }
-          }
+          // Initiate scan
+          scanObject(parsed);
         }
 
         const issues = [...issueMap.values()];
