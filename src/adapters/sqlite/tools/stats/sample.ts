@@ -39,11 +39,75 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
         const table = sanitizeIdentifier(input.table);
 
         // Build column list
-        let columns = "*";
+        let columnList = "*";
+        let hint: string | undefined;
         if (input.selectColumns && input.selectColumns.length > 0) {
-          columns = input.selectColumns
+          columnList = input.selectColumns
             .map((c) => sanitizeIdentifier(c))
             .join(", ");
+        } else {
+          // Auto-limit: exclude TEXT/BLOB columns likely to hold long content
+          const tableInfo = await adapter.describeTable(input.table);
+          const TEXT_TYPES = new Set([
+            "text",
+            "blob",
+            "clob",
+            "varchar",
+            "nvarchar",
+            "char",
+          ]);
+          const LONG_CONTENT_PATTERNS = [
+            "description",
+            "body",
+            "bio",
+            "content",
+            "notes",
+            "summary",
+            "comment",
+            "details",
+            "html",
+            "markdown",
+            "text",
+            "message",
+            "payload",
+            "raw",
+            "data",
+            "log",
+            "blob",
+            "doc",
+            "json",
+            "jsonb"
+          ];
+          const cols = tableInfo.columns ?? [];
+          const excluded: string[] = [];
+          const included: string[] = [];
+
+          for (const c of cols) {
+            const typeLower = (c.type ?? "").toLowerCase();
+            const nameLower = c.name.toLowerCase();
+            const isText = [...TEXT_TYPES].some(
+              (t) => typeLower === t || typeLower.startsWith(t),
+            );
+            const isLongContent = LONG_CONTENT_PATTERNS.some(
+              (p) =>
+                nameLower === p ||
+                nameLower.endsWith(`_${p}`) ||
+                nameLower.startsWith(`${p}_`),
+            );
+
+            if (isText && isLongContent) {
+              excluded.push(c.name);
+            } else {
+              included.push(c.name);
+            }
+          }
+
+          if (excluded.length > 0 && included.length > 0) {
+            columnList = included
+              .map((col) => sanitizeIdentifier(col))
+              .join(", ");
+            hint = `Excluded ${excluded.length} long-content column(s) (${excluded.join(", ")}) to reduce payload. Use selectColumns to override.`;
+          }
         }
 
         // Get total row count for context
@@ -65,7 +129,7 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
         const totalRows = (countResult.rows?.[0]?.["total"] as number) ?? 0;
 
         // Get random sample
-        let sql = `SELECT ${columns} FROM ${table}`;
+        let sql = `SELECT ${columnList} FROM ${table}`;
         const queryParams2: unknown[] = [];
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(
@@ -81,13 +145,18 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
 
         const result = await adapter.executeReadQuery(sql, queryParams2);
 
-        return {
+        const response: Record<string, unknown> = {
           success: true,
           table: input.table,
           sampleSize: result.rows?.length ?? 0,
           totalRows,
           rows: result.rows,
         };
+        if (hint) {
+          response["hint"] = hint;
+        }
+
+        return response;
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
