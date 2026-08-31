@@ -81,7 +81,7 @@ export const JsonSelectSchema = z.object({
     .describe("Deprecated: Use conditions instead"),
   limit: z.preprocess(
     coerceNumber,
-    z.number().max(10000).optional().default(100),
+    z.number().min(1).max(10000).optional().default(100),
   ),
 });
 
@@ -90,11 +90,17 @@ export const JsonQuerySchema = z.object({
   column: z.string().describe("JSON column name"),
   filterPaths: z
     .union([
-      z.string().transform((val) => {
+      z.string().transform((val, ctx) => {
         try {
-          return JSON.parse(val) as unknown;
-        } catch {
-          return val;
+          const parsed = JSON.parse(val);
+          if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+            ctx.addIssue({ code: z.ZodIssueCode.custom, message: "filterPaths string must parse to a JSON object" });
+            return z.NEVER;
+          }
+          return parsed as Record<string, unknown>;
+        } catch (e) {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Invalid JSON string for filterPaths" });
+          return z.NEVER;
         }
       }),
       z.record(z.string(), z.unknown()),
@@ -104,7 +110,7 @@ export const JsonQuerySchema = z.object({
   selectPaths: z.array(z.string()).optional().describe("Paths to select"),
   limit: z.preprocess(
     coerceNumber,
-    z.number().max(10000).optional().default(100),
+    z.number().min(1).max(10000).optional().default(100),
   ),
 });
 
