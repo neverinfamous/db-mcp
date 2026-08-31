@@ -222,6 +222,23 @@ function createExecuteCodeTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
+        // Cleanup leaked transactions if any
+        if (adapter.isNativeBackend()) {
+          const nativeAdapter = adapter as any;
+          const db = nativeAdapter.getDatabase();
+          if (db.inTransaction) {
+            logger.warn("Code Mode leaked an active transaction. Automatically rolling back.", {
+              module: "CODEMODE" as const,
+              operation: "executeCode",
+            });
+            try {
+              nativeAdapter.rollbackTransaction();
+            } catch (e) {
+              // ignore
+            }
+          }
+        }
+
         return {
           success: result.success,
           result: sanitizedResult,
@@ -237,12 +254,30 @@ function createExecuteCodeTool(adapter: SqliteAdapter): ToolDefinition {
           },
         };
       } catch (error: unknown) {
+        // Cleanup leaked transactions if any
+        if (adapter.isNativeBackend()) {
+          const nativeAdapter = adapter as any;
+          try {
+            const db = nativeAdapter.getDatabase();
+            if (db && db.inTransaction) {
+              logger.warn("Code Mode leaked an active transaction on error. Automatically rolling back.", {
+                module: "CODEMODE" as const,
+                operation: "executeCode",
+              });
+              nativeAdapter.rollbackTransaction();
+            }
+          } catch (e) {
+            // ignore
+          }
+        }
+
         const errorMsg = error instanceof Error ? error.message : String(error);
         logger.error(`Code execution error: ${errorMsg}`, {
           module: "CODEMODE" as const,
           operation: "executeCode",
           error: error instanceof Error ? error : undefined,
         });
+
 
         // Detect sandbox timeout errors and wrap as TimeoutError
         if (
