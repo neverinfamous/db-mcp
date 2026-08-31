@@ -17,7 +17,7 @@ import {
   assertSafeIoPath,
   quoteIdentifier,
 } from "../../../../utils/index.js";
-import { formatHandlerError } from "../../../../utils/errors/index.js";
+import { formatHandlerError, ValidationError } from "../../../../utils/errors/index.js";
 
 import {
   PragmaDatabaseListOutputSchema,
@@ -154,49 +154,44 @@ export function createPragmaSettingsTool(
     requiredScopes: ["admin"],
     annotations: admin("PRAGMA Settings"),
     handler: async (_params: unknown, _context: RequestContext) => {
-      let input;
       try {
-        input = PragmaSettingsSchema.parse(_params);
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
+        const input = PragmaSettingsSchema.parse(_params);
 
-      // Validate pragma name (alphanumeric + underscore only)
-      if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(input.pragma)) {
-        return {
-          success: false,
-          error: "Invalid PRAGMA name",
-          code: "VALIDATION_ERROR",
-        };
-      }
+        // Validate pragma name (alphanumeric + underscore only)
+        if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(input.pragma)) {
+          throw new ValidationError(
+            "Invalid PRAGMA name",
+            "VALIDATION_ERROR",
+            { suggestion: "PRAGMA names must be alphanumeric and underscores only" }
+          );
+        }
 
-      const ALLOWED_WRITE_PRAGMAS = new Set([
-        "journal_mode",
-        "synchronous",
-        "temp_store",
-        "mmap_size",
-        "page_size",
-        "busy_timeout",
-        "cache_size",
-        "wal_autocheckpoint",
-      ]);
+        const ALLOWED_WRITE_PRAGMAS = new Set([
+          "journal_mode",
+          "synchronous",
+          "temp_store",
+          "mmap_size",
+          "page_size",
+          "busy_timeout",
+          "cache_size",
+          "wal_autocheckpoint",
+        ]);
 
-      if (
-        input.value !== undefined &&
-        !ALLOWED_WRITE_PRAGMAS.has(input.pragma.toLowerCase())
-      ) {
-        return {
-          success: false,
-          error: `Mutating PRAGMA '${input.pragma}' is not permitted for security reasons`,
-          code: "SECURITY_ERROR",
-        };
-      }
+        if (
+          input.value !== undefined &&
+          !ALLOWED_WRITE_PRAGMAS.has(input.pragma.toLowerCase())
+        ) {
+          throw new ValidationError(
+            `Mutating PRAGMA '${input.pragma}' is not permitted for security reasons`,
+            "SECURITY_ERROR",
+            { suggestion: "Only a specific allowlist of PRAGMAs can be modified" }
+          );
+        }
 
-      const isSensitive = ["key", "cipher_key", "hexkey", "rekey"].includes(
-        input.pragma.toLowerCase(),
-      );
+        const isSensitive = ["key", "cipher_key", "hexkey", "rekey"].includes(
+          input.pragma.toLowerCase(),
+        );
 
-      try {
         const getPragmaValue = (
           rows: Record<string, unknown>[] | undefined,
           pragmaName: string,
@@ -252,11 +247,11 @@ export function createPragmaSettingsTool(
 
           // SQLite returns 0 rows for unknown or write-only PRAGMAs
           if (value === undefined && (!result.rows || result.rows.length === 0)) {
-            return {
-              success: false,
-              error: `Unknown or write-only PRAGMA: '${input.pragma}'`,
-              code: "VALIDATION_ERROR",
-            };
+            throw new ValidationError(
+              `Unknown or write-only PRAGMA: '${input.pragma}'`,
+              "VALIDATION_ERROR",
+              { suggestion: "Verify the PRAGMA name is correct" }
+            );
           }
 
           return {
@@ -270,11 +265,13 @@ export function createPragmaSettingsTool(
         // Unknown PRAGMAs: better-sqlite3 treats them as statements (no cursor),
         // so executeReadQuery throws "does not return data"
         if (msg.includes("does not return data")) {
-          return {
-            success: false,
-            error: `Unknown or write-only PRAGMA: '${input.pragma}'`,
-            code: "VALIDATION_ERROR",
-          };
+          return formatHandlerError(
+            new ValidationError(
+              "Unknown or write-only PRAGMA",
+              "VALIDATION_ERROR",
+              { suggestion: "Verify the PRAGMA name is correct" }
+            )
+          );
         }
         return formatHandlerError(error);
       }
