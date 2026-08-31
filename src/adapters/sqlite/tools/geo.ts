@@ -111,7 +111,8 @@ function haversineDistance(
       Math.cos((lat2 * Math.PI) / 180) *
       Math.sin(dLon / 2) *
       Math.sin(dLon / 2);
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  const clampedA = Math.min(1, Math.max(0, a));
+  const c = 2 * Math.atan2(Math.sqrt(clampedA), Math.sqrt(1 - clampedA));
   return R * c;
 }
 
@@ -223,9 +224,23 @@ function createGeoNearbyTool(adapter: SqliteAdapter): ToolDefinition {
           if (lonDelta > 180 || !isFinite(lonDelta)) lonDelta = 180;
         }
 
+        const minLon = centerLon - lonDelta;
+        const maxLon = centerLon + lonDelta;
+        let lonCondition = `${lonColumn} BETWEEN ${minLon} AND ${maxLon}`;
+        
+        if (minLon < -180 || maxLon > 180) {
+          const nMin = minLon < -180 ? minLon + 360 : minLon;
+          const nMax = maxLon > 180 ? maxLon - 360 : maxLon;
+          if (nMin > nMax) {
+            lonCondition = `(${lonColumn} >= ${nMin} OR ${lonColumn} <= ${nMax})`;
+          } else {
+            lonCondition = `${lonColumn} BETWEEN ${nMin} AND ${nMax}`;
+          }
+        }
+
         const sql = `SELECT ${selectCols} FROM ${table}
                   WHERE ${latColumn} BETWEEN ${centerLat - latDelta} AND ${centerLat + latDelta}
-                  AND ${lonColumn} BETWEEN ${centerLon - lonDelta} AND ${centerLon + lonDelta}`;
+                  AND ${lonCondition}`;
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 
