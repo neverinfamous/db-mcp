@@ -301,6 +301,8 @@ export function createAnalyzeJsonSchemaTool(
         > = {};
         let nullCount = 0;
         let errorCount = 0;
+        let rootType = "unknown";
+        let rootItemType: string | undefined;
 
         const rows = result.rows ?? [];
         for (let i = 0; i < rows.length; i++) {
@@ -318,6 +320,29 @@ export function createAnalyzeJsonSchemaTool(
           try {
             const parsed: unknown =
               typeof jsonData === "string" ? JSON.parse(jsonData) : jsonData;
+
+            let currentRootType: string;
+            if (parsed === null) {
+              currentRootType = "null";
+            } else if (Array.isArray(parsed)) {
+              currentRootType = "array";
+              if (parsed.length > 0) {
+                const typeOfFirst = typeof parsed[0];
+                if (!rootItemType) {
+                  rootItemType = typeOfFirst;
+                } else if (rootItemType !== typeOfFirst) {
+                  rootItemType = "mixed";
+                }
+              }
+            } else {
+              currentRootType = typeof parsed;
+            }
+
+            if (rootType === "unknown") {
+              rootType = currentRootType;
+            } else if (rootType !== currentRootType && currentRootType !== "null") {
+              rootType = "mixed";
+            }
 
             if (
               typeof parsed === "object" &&
@@ -376,7 +401,7 @@ export function createAnalyzeJsonSchemaTool(
         return {
           success: true,
           schema: {
-            type: "object",
+            type: rootType === "unknown" ? "object" : rootType,
             properties,
             sampleSize,
             nullCount,
