@@ -224,7 +224,10 @@ function createExecuteCodeTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Cleanup leaked transactions if any
         if (adapter.isNativeBackend()) {
-          const nativeAdapter = adapter as any;
+          const nativeAdapter = adapter as unknown as {
+            getDatabase: () => { inTransaction: boolean };
+            rollbackTransaction: () => void;
+          };
           const db = nativeAdapter.getDatabase();
           if (db.inTransaction) {
             logger.warn("Code Mode leaked an active transaction. Automatically rolling back.", {
@@ -233,7 +236,7 @@ function createExecuteCodeTool(adapter: SqliteAdapter): ToolDefinition {
             });
             try {
               nativeAdapter.rollbackTransaction();
-            } catch (e) {
+            } catch {
               // ignore
             }
           }
@@ -256,17 +259,20 @@ function createExecuteCodeTool(adapter: SqliteAdapter): ToolDefinition {
       } catch (error: unknown) {
         // Cleanup leaked transactions if any
         if (adapter.isNativeBackend()) {
-          const nativeAdapter = adapter as any;
+          const nativeAdapter = adapter as unknown as {
+            getDatabase: () => { inTransaction: boolean };
+            rollbackTransaction: () => void;
+          };
           try {
             const db = nativeAdapter.getDatabase();
-            if (db && db.inTransaction) {
+            if (db?.inTransaction) {
               logger.warn("Code Mode leaked an active transaction on error. Automatically rolling back.", {
                 module: "CODEMODE" as const,
                 operation: "executeCode",
               });
               nativeAdapter.rollbackTransaction();
             }
-          } catch (e) {
+          } catch {
             // ignore
           }
         }

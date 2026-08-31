@@ -152,7 +152,12 @@ export function createExecuteInTransactionTool(adapter: NativeSqliteAdapter): To
 
         return {
           success,
-          error: success ? undefined : "Transaction completed with errors",
+          ...(success ? {} : {
+            error: "Transaction completed with errors",
+            code: "TRANSACTION_ERROR",
+            category: "query",
+            recoverable: false,
+          }),
           message: success
             ? "Transaction completed successfully"
             : "Transaction completed with errors",
