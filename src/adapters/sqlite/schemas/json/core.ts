@@ -92,14 +92,14 @@ export const JsonQuerySchema = z.object({
     .union([
       z.string().transform((val, ctx) => {
         try {
-          const parsed = JSON.parse(val);
+          const parsed = JSON.parse(val) as unknown;
           if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-            ctx.addIssue({ code: z.ZodIssueCode.custom, message: "filterPaths string must parse to a JSON object" });
+            ctx.addIssue({ code: "custom", message: "filterPaths string must parse to a JSON object" });
             return z.NEVER;
           }
           return parsed as Record<string, unknown>;
-        } catch (e) {
-          ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Invalid JSON string for filterPaths" });
+        } catch {
+          ctx.addIssue({ code: "custom", message: "Invalid JSON string for filterPaths" });
           return z.NEVER;
         }
       }),
