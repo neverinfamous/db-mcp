@@ -32,7 +32,7 @@ export const coerceNumber = (val: unknown): unknown => {
 export const coerceEnumValues =
   (allowed: readonly string[]) =>
   (val: unknown): unknown =>
-    typeof val === "string" && allowed.includes(val) ? val : undefined;
+    typeof val === "string" && allowed.includes(val.toLowerCase()) ? val.toLowerCase() : undefined;
 
 /**
  * Validate table exists in database (format + existence check)
