@@ -12,7 +12,6 @@ import type {
 } from "../../../../types/index.js";
 import { admin, adminFs, readOnly } from "../../../../utils/annotations.js";
 import {
-  sanitizeIdentifier,
   validateSameDirPath,
   assertSafeIoPath,
   quoteIdentifier,

@@ -5,7 +5,7 @@ import type {
 } from "../../../../../types/index.js";
 import { destructive } from "../../../../../utils/annotations.js";
 import { sanitizeIdentifier } from "../../../../../utils/index.js";
-import { formatHandlerError, ValidationError } from "../../../../../utils/errors/index.js";
+import { formatHandlerError, ValidationError, ResourceNotFoundError } from "../../../../../utils/errors/index.js";
 import { DropVirtualTableSchema } from "../../../schemas/virtual.js";
 import { DropVirtualTableOutputSchema } from "../../../schemas/virtual.js";
 
@@ -38,6 +38,14 @@ export function createDropVirtualTableTool(
           typeof sqlValue === "string" &&
           /CREATE\s+VIRTUAL\s+TABLE/i.test(sqlValue);
 
+        if (!tableExists && !input.ifExists) {
+          throw new ResourceNotFoundError(
+            `Virtual table '${input.tableName}' not found`,
+            "TABLE_NOT_FOUND",
+            { resourceType: "table", resourceName: input.tableName }
+          );
+        }
+
         if (tableExists && !isVirtualTable) {
           throw new ValidationError(
             `'${input.tableName}' is a regular table, not a virtual table. Use sqlite_drop_table instead.`,
@@ -46,28 +54,21 @@ export function createDropVirtualTableTool(
           );
         }
 
-        const sql = input.ifExists
-          ? `DROP TABLE IF EXISTS ${tableName}`
-          : `DROP TABLE ${tableName}`;
-
-        await adapter.executeWriteQuery(sql);
-
         if (tableExists) {
+          const sql = `DROP TABLE ${tableName}`;
+          await adapter.executeWriteQuery(sql);
+
           return {
             success: true,
             message: `Dropped virtual table '${input.tableName}'`,
-          };
-        } else if (input.ifExists) {
-          return {
-            success: true,
-            message: `Virtual table '${input.tableName}' did not exist (no action taken)`,
           };
         } else {
           return {
             success: true,
-            message: `Dropped virtual table '${input.tableName}'`,
+            message: `Virtual table '${input.tableName}' did not exist (no action taken)`,
           };
         }
+
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
