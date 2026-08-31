@@ -9,6 +9,7 @@ import { adminFs } from "../../../../../utils/annotations.js";
 import {
   formatHandlerError,
   ValidationError,
+  PermissionError,
 } from "../../../../../utils/errors/index.js";
 import nodePath from "node:path";
 import {
@@ -74,9 +75,12 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
           resolvedPath = nodePath.resolve(input.outputPath);
         } catch (error: unknown) {
           return {
-            success: false,
-            error: error instanceof Error ? error.message : "Security error",
-            code: "SECURITY_ERROR",
+            ...formatHandlerError(
+              new PermissionError(
+                error instanceof Error ? error.message : "Security error",
+                "SECURITY_ERROR"
+              )
+            ),
             path: input.outputPath,
           };
         }
@@ -90,9 +94,9 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
         // Hard reject any path traversal attempts (F04 defense in depth)
         if (!pathCheck.valid) {
           return {
-            success: false,
-            error: pathCheck.error,
-            code: "SECURITY_ERROR",
+            ...formatHandlerError(
+              new PermissionError(pathCheck.error, "SECURITY_ERROR")
+            ),
             path: input.outputPath,
           };
         }
