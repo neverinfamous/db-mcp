@@ -59,13 +59,15 @@ export function createDistinctValuesTool(
         const column = sanitizeIdentifier(input.column);
 
         let sql = `SELECT DISTINCT ${column} as value FROM ${table}`;
+        let whereSqlStr = "";
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(
             input.conditions,
             input.whereClause,
           );
           if (whereSql !== "") {
-            sql += ` WHERE ${whereSql}`;
+            whereSqlStr = ` WHERE ${whereSql}`;
+            sql += whereSqlStr;
             queryParams.push(...whereParams);
           }
         }
@@ -73,10 +75,14 @@ export function createDistinctValuesTool(
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 
+        const distinctSql = `SELECT COUNT(DISTINCT ${column}) as cnt FROM ${table}${whereSqlStr}`;
+        const distinctResult = await adapter.executeReadQuery(distinctSql, queryParams);
+        const distinctCount = Number(distinctResult.rows?.[0]?.["cnt"] ?? 0);
+
         return {
           success: true,
           column: input.column,
-          distinctCount: result.rows?.length ?? 0,
+          distinctCount: distinctCount,
           values: result.rows?.map((r) => r["value"]),
         };
       } catch (error: unknown) {
