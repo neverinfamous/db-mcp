@@ -91,7 +91,7 @@ export function createConstraintAnalysisTool(
               `WITH user_tables AS (
                  SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
                )
-               SELECT t.name as tableName, f."table" as referencedTable, f."from" as fromCol 
+               SELECT t.name as tableName, f."table" as referencedTable, f."from" as fromCol, f.seq as seq 
                FROM user_tables t 
                JOIN pragma_foreign_key_list(t.name) f`
             );
@@ -100,7 +100,7 @@ export function createConstraintAnalysisTool(
               if (!fkMap.has(tName)) fkMap.set(tName, []);
               const arr = fkMap.get(tName);
               if (arr) {
-                arr.push({ table: row["referencedTable"], from: row["fromCol"] });
+                arr.push({ table: row["referencedTable"], from: row["fromCol"], seq: row["seq"] });
               }
             }
           } catch {
@@ -166,20 +166,21 @@ export function createConstraintAnalysisTool(
               const indexedColumns = new Set<string>();
               
               for (const idx of tableIndexes) {
-                for (const col of idx.columns) {
-                  indexedColumns.add(col);
+                if (idx.columns.length > 0) {
+                  indexedColumns.add(idx.columns[0]); // Only the first column of an index can satisfy an FK check
                 }
               }
 
-              // Also treat primary key columns as indexed (SQLite auto-indexes them)
+              // Also treat primary key columns as indexed (SQLite auto-indexes them, and we treat any PK col as passing for simplicity since we don't know the exact PK order here)
               for (const col of columns) {
                 if (col.pk !== 0) {
                   indexedColumns.add(col.name);
                 }
               }
 
-
               for (const fk of fks) {
+                if (fk["seq"] !== 0) continue; // Only the first column of a composite FK needs to be the leading column of an index
+                
                 const fromCol = fk["from"] as string;
                 if (!indexedColumns.has(fromCol)) {
                   findings.push({

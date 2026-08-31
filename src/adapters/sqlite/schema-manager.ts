@@ -200,7 +200,7 @@ export class SchemaManager {
               name: columnName,
               type: (row["dataType"] as string | null) ?? "UNKNOWN",
               nullable: row["notnull"] === 0,
-              primaryKey: row["pk"] === 1,
+              primaryKey: (row["pk"] as number) > 0,
               defaultValue: row["dflt_value"],
             });
           }
@@ -240,7 +240,7 @@ export class SchemaManager {
                 name: columnName,
                 type: (row["dataType"] as string | null) ?? "UNKNOWN",
                 nullable: row["notnull"] === 0,
-                primaryKey: row["pk"] === 1,
+                primaryKey: (row["pk"] as number) > 0,
                 defaultValue: row["dflt_value"],
               });
             }
@@ -261,7 +261,7 @@ export class SchemaManager {
                   name: row["name"] as string,
                   type: (row["type"] as string | null) ?? "UNKNOWN",
                   nullable: row["notnull"] === 0,
-                  primaryKey: row["pk"] === 1,
+                  primaryKey: (row["pk"] as number) > 0,
                   defaultValue: row["dflt_value"],
                 });
               }
@@ -319,7 +319,7 @@ export class SchemaManager {
           name: row["name"] as string,
           type: row["type"] as string,
           nullable: row["notnull"] === 0,
-          primaryKey: row["pk"] === 1,
+          primaryKey: (row["pk"] as number) > 0,
           defaultValue: row["dflt_value"],
         });
       }
