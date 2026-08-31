@@ -16,9 +16,11 @@ import { quoteIdentifier } from "./identifiers.js";
 /**
  * Error thrown when an unsafe WHERE clause is detected
  */
-export class UnsafeWhereClauseError extends Error {
+export class UnsafeWhereClauseError extends ValidationError {
   constructor(reason: string) {
-    super(`Unsafe WHERE clause: ${reason}`);
+    super(`Unsafe WHERE clause: ${reason}`, "UNSAFE_WHERE_CLAUSE", { 
+      suggestion: "Avoid statement terminators, subqueries, and conditional blind injection oracles." 
+    });
     this.name = "UnsafeWhereClauseError";
   }
 }
