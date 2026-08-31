@@ -67,7 +67,7 @@ describe("Admin Tools - Reindex", () => {
       })) as { success: boolean; code: string; error: string };
       expect(res.success).toBe(false);
       expect(res.code).toBe("VALIDATION_ERROR");
-      expect(res.error).toContain("must be a valid identifier");
+      expect(res.error).toContain("Invalid identifier");
     });
 
     it("should fail gracefully on nonexistent target", async () => {

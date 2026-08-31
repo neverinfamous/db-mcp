@@ -3,7 +3,7 @@ import { logger } from "../../../../utils/logger/index.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type { ToolDefinition, RequestContext } from "../../../../types/index.js";
 import { destructive } from "../../../../utils/annotations.js";
-import { quoteIdentifier } from "../../../../utils/index.js";
+import { sanitizeIdentifier } from "../../../../utils/index.js";
 import { formatHandlerError, ValidationError } from "../../../../utils/errors/index.js";
 import { resolveAliases } from "../../types.js";
 
@@ -33,7 +33,7 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
       // Validate table name
       let safeTable: string;
       try {
-        safeTable = quoteIdentifier(input.table);
+        safeTable = sanitizeIdentifier(input.table);
       } catch (err: unknown) {
         return formatHandlerError(
           new ValidationError(

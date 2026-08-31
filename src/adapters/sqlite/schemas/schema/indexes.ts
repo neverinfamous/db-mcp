@@ -44,9 +44,9 @@ export const DropIndexOutputSchema = z
   .extend(ErrorFieldsMixin.shape);
 
 export const CreateIndexSchema = z.object({
-  indexName: z.string().describe("Name of the index"),
+  indexName: z.string().default("").describe("Name of the index"),
   name: z.string().optional().describe("Alias for indexName"),
-  table: z.string().describe("Table to create index on"),
+  table: z.string().default("").describe("Table to create index on"),
   tableName: z.string().optional().describe("Alias for table"),
   columns: z.array(z.string()).describe("Columns to index"),
   unique: z.boolean().optional().default(false).describe("Create unique index"),
@@ -66,7 +66,7 @@ export const GetIndexesSchema = z.object({
 });
 
 export const DropIndexSchema = z.object({
-  indexName: z.string().describe("Name of the index to drop"),
+  indexName: z.string().default("").describe("Name of the index to drop"),
   name: z.string().optional().describe("Alias for indexName"),
   ifExists: z
     .boolean()

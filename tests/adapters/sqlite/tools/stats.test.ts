@@ -114,9 +114,7 @@ describe("Statistics Tools", () => {
       })) as { success: boolean; stats: any };
 
       expect(result.success).toBe(true);
-      // SQLite sum() on strings usually returns 0 or null depending on data/version.
-      // Our JS logic does toNumberOrNull which checks Number.isNaN
-      expect(result.stats.sum).toBe(0); // SUM('not a number') in SQLite returns 0.0, which JS sees as 0
+      expect(result.stats.sum).toBe(null); // Hardened CASE WHEN typeof filters out strings
     });
   });
 

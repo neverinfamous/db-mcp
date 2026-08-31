@@ -310,8 +310,7 @@ describe("NativeSqliteAdapter", () => {
 
     it("should throw for query when not connected", async () => {
       await adapter.disconnect();
-      // ensureConnected throws synchronously
-      expect(() => adapter.executeQuery("SELECT 1")).toThrow("Not connected");
+      await expect(adapter.executeQuery("SELECT 1")).rejects.toThrow("Not connected");
     });
   });
 

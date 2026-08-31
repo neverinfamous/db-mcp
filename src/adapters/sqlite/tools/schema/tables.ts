@@ -80,7 +80,7 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
       // Validate table name
       let safeTable: string;
       try {
-        safeTable = quoteIdentifier(input.table);
+        safeTable = sanitizeIdentifier(input.table);
       } catch (err: unknown) {
         return {
           ...formatHandlerError(

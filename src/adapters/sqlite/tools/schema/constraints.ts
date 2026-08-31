@@ -28,24 +28,21 @@ import { SQLITE_PRAGMA_INDEX_UNIQUE } from "../../../../constants/sqlite-pragmas
  */
 function parseCheckConstraints(ddl: string): string[] {
   const checks: string[] = [];
-  const upperDdl = ddl.toUpperCase();
-  let searchIdx = 0;
+  const regex = /\bCHECK\b/gi;
+  let match: RegExpExecArray | null;
 
-  while (true) {
-    const checkIdx = upperDdl.indexOf("CHECK", searchIdx);
-    if (checkIdx === -1) break;
+  while ((match = regex.exec(ddl)) !== null) {
+    const checkIdx = match.index;
 
     // Find the first '(' after CHECK
     const openParenIdx = ddl.indexOf("(", checkIdx + 5);
     if (openParenIdx === -1) {
-      searchIdx = checkIdx + 5;
       continue;
     }
 
     // Verify only whitespace between CHECK and (
     const between = ddl.slice(checkIdx + 5, openParenIdx);
     if (between.trim() !== "") {
-      searchIdx = checkIdx + 5;
       continue;
     }
 
@@ -98,9 +95,7 @@ function parseCheckConstraints(ddl: string): string[] {
 
     if (parenCount === 0) {
       checks.push(ddl.slice(openParenIdx + 1, i - 1).trim());
-      searchIdx = i;
-    } else {
-      searchIdx = checkIdx + 5;
+      regex.lastIndex = i;
     }
   }
 

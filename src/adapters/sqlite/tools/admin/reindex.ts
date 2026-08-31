@@ -12,7 +12,7 @@ import type {
 } from "../../../../types/index.js";
 import { admin } from "../../../../utils/annotations.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
-import { quoteIdentifier } from "../../../../utils/index.js";
+import { sanitizeIdentifier } from "../../../../utils/index.js";
 import { ReindexSchema, ReindexOutputSchema } from "../../schemas/admin.js";
 
 export function createReindexTool(adapter: SqliteAdapter): ToolDefinition {
@@ -43,7 +43,7 @@ export function createReindexTool(adapter: SqliteAdapter): ToolDefinition {
                 sql: "",
               };
             }
-            const quotedTarget = parts.map(quoteIdentifier).join(".");
+            const quotedTarget = parts.map(sanitizeIdentifier).join(".");
             sql = `REINDEX ${quotedTarget}`;
           } catch (e: unknown) {
             return {
