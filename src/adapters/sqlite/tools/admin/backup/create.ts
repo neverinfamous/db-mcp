@@ -113,7 +113,16 @@ export function createBackupTool(adapter: SqliteAdapter): ToolDefinition {
           const db = adapter.getDatabase();
           if (typeof db === "object" && db !== null && "backup" in db && typeof db.backup === "function") {
             const backupFn = (db.backup as (path: string) => Promise<void>).bind(db);
-            await backupFn(resolvedPath);
+            try {
+              await backupFn(resolvedPath);
+            } catch (backupErr: any) {
+              if (backupErr?.message?.includes("incompatible source and target databases")) {
+                const sql = `VACUUM INTO '${escapedPath}'`;
+                await adapter.rawQuery(sql);
+              } else {
+                throw backupErr;
+              }
+            }
           } else {
             const sql = `VACUUM INTO '${escapedPath}'`;
             await adapter.rawQuery(sql);

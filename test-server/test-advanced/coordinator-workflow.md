@@ -39,7 +39,7 @@ Follow the rules in `coordinator-workflow.md`, subject to these strict overrides
 
 7. **DO NOT Edit the Test Markdown File:** The `{test_file}` is strictly read-only. DO NOT check the `[ ]` task boxes or fill out the markdown tables inside it, as your manual edits will be wiped out by the generator script. Track all your findings, fuzzed payloads, and results strictly via `mj_execute_code` in your `memory-journal-mcp` entry and your final summary.
 
-* Note: db-mcp is project #4 in the memory-journal-mcp system/database.
+* Note: db-mcp is project #15 in the memory-journal-mcp system/database.
 
 When creating memory journal entries via `mj_execute_code`, use this exact format to ensure success:
 ```javascript
@@ -47,7 +47,7 @@ mj.core.createEntry({
   content: "Your concise summary of findings/bug fixes here...",
   entry_type: "bug_fix", // or "decision", "architecture" (do NOT use "retrospective")
   tags: ["testing", "db-mcp"],
-  project_number: 4
+  project_number: 15
 });
 ```
 
