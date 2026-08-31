@@ -304,8 +304,8 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
   migrationRollback: "id",
 
   // Performance
-  explainQuery: "query",
-  queryCost: "query",
+  explainQuery: ["query", "parameters"],
+  queryCost: ["query", "parameters"],
   indexHitRate: "table",
   detectSchemaRisks: "limit",
   detectBloatRisk: "limit",
