@@ -38,7 +38,8 @@ function killDbMcpProcesses() {
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
-const projectRoot = dirname(__dirname);
+const testServerRoot = dirname(__dirname);
+const projectRoot = dirname(testServerRoot);
 
 // Colors for output
 const esc = '\x1b';
@@ -76,9 +77,9 @@ for (let i = 0; i < args.length; i++) {
 }
 
 if (!dbPath) {
-    dbPath = join(__dirname, '..', 'data', 'test.db');
+    dbPath = join(projectRoot, 'data', 'test.db');
 }
-const sqlFile = join(__dirname, 'test-database.sql');
+const sqlFile = join(testServerRoot, 'test-database.sql');
 const totalSteps = skipVerify ? 2 : 3;
 
 console.log(`\n${c.magenta}========================================================${c.reset}`);

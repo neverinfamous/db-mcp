@@ -38,7 +38,7 @@ The project has a robust testing framework located in `test-server/`. Tests are 
 - **Advanced Stress Testing**: [`test-server/test-advanced/README.md`](file:///C:/Users/chris/Desktop/db-mcp/test-server/test-advanced/README.md) - Complex edge cases, boundary testing, payload optimization.
 
 ### Testing Directives for Agents:
-- **Pre-requisite**: Always reset the testing database (`node test-server/reset-database.mjs`) before running manual test flows.
+- **Pre-requisite**: Always reset the testing database (`node test-server/scripts/reset-database.mjs`) before running manual test flows.
 - **Active Connection Lock**: The MCP server holds a lock on the database. Ensure your Code Mode scripts explicitly drop any `temp_*` tables created during testing *before* running the reset script.
 - **Do not run automated suites directly**: The user must run `pnpm run test`, `pnpm run test:e2e`, `pnpm run lint`, `pnpm run typecheck` manually when prompted by you.
 - **Code Over Docs**: If code deviates from standards (e.g., raw errors instead of structured, failing Zod validation), fix the code. Only update markdown instructions if the code is mathematically/logically correct but docs are wrong.
