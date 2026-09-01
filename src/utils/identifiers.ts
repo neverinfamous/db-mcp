@@ -170,7 +170,8 @@ export class InvalidIdentifierError extends Error {
     public readonly identifier: string,
     public readonly reason: string,
   ) {
-    super(`Invalid identifier "${identifier}": ${reason}`);
+    const truncated = identifier.length > 50 ? identifier.substring(0, 50) + "..." : identifier;
+    super(`Invalid identifier "${truncated}": ${reason}`);
     this.name = "InvalidIdentifierError";
   }
 }

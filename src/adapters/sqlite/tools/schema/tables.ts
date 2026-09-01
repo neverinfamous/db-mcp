@@ -323,6 +323,20 @@ export function createDescribeTableTool(
         };
       }
 
+      try {
+        quoteIdentifier(input.table);
+      } catch (err: unknown) {
+        return {
+          ...formatHandlerError(
+            new ValidationError(
+              `Invalid table name: ${err instanceof Error ? err.message : String(err)}`
+            )
+          ),
+          table: input.table.substring(0, 50) + (input.table.length > 50 ? "..." : ""),
+          columns: [],
+        };
+      }
+
       // Check table existence first for a specific error code
       const checkResult = await adapter.executeReadQuery(
         `SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name=? UNION ALL SELECT 1 FROM sqlite_temp_master WHERE type IN ('table', 'view') AND name=?`,

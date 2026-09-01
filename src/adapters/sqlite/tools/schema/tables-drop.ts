@@ -35,9 +35,10 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         safeTable = sanitizeIdentifier(input.table);
       } catch (err: unknown) {
+        const truncatedName = input.table.substring(0, 50) + (input.table.length > 50 ? "..." : "");
         return formatHandlerError(
           new ValidationError(
-            `Invalid table name '${input.table}': ${err instanceof Error ? err.message : String(err)}`,
+            `Invalid table name '${truncatedName}': ${err instanceof Error ? err.message : String(err)}`,
           ),
         );
       }
