@@ -48,7 +48,7 @@ export const CreateIndexSchema = z.object({
   name: z.string().optional().describe("Alias for indexName"),
   table: z.string().min(1, "Table name is required").describe("Table to create index on"),
   tableName: z.string().optional().describe("Alias for table"),
-  columns: z.array(z.string()).min(1, "At least one column is required").describe("Columns to index"),
+  columns: z.array(z.string()).describe("Columns to index"),
   unique: z.boolean().optional().default(false).describe("Create unique index"),
   ifNotExists: z.boolean().optional().default(true),
 });
