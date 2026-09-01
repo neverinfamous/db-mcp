@@ -32,14 +32,22 @@ export function createPragmaCompileOptionsTool(
         let options: string[] = [];
         for (let i = 0; i < n; i++) {
           const r = rows[i];
-          if (r) options.push(r["compile_options"] as string);
+          if (r && typeof r["compile_options"] === "string") {
+            options.push(r["compile_options"]);
+          } else if (r) {
+            // Fallback in case column name is unexpectedly different
+            const vals = Object.values(r);
+            if (vals.length > 0 && typeof vals[0] === "string") {
+              options.push(vals[0]);
+            }
+          }
         }
 
         // Apply filter if provided
         if (input.filter) {
           const filterLower = input.filter.toLowerCase();
           options = options.filter((opt) =>
-            opt.toLowerCase().includes(filterLower),
+            typeof opt === "string" && opt.toLowerCase().includes(filterLower),
           );
         }
 
