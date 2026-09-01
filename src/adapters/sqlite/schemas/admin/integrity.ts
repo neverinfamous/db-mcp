@@ -39,6 +39,7 @@ export const IntegrityCheckSchema = z.object({
 export const IndexStatsSchema = z.object({
   table: z
     .string()
+    .min(1, "Table name cannot be empty")
     .optional()
     .describe("Filter indexes by table name (default: all tables)"),
   excludeSystemIndexes: z

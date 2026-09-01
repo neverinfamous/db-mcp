@@ -3,12 +3,13 @@ import { ErrorResponseFields } from "../../../../utils/errors/error-response-fie
 export const AnalyzeSchema = z.object({
   table: z
     .string()
+    .min(1, "Table name cannot be empty")
     .optional()
     .describe("Specific table to analyze (default: all)"),
 });
 
 export const OptimizeSchema = z.object({
-  table: z.string().optional().describe("Specific table to optimize"),
+  table: z.string().min(1, "Table name cannot be empty").optional().describe("Specific table to optimize"),
   reindex: z.boolean().optional().default(false),
   analyze: z.boolean().optional().default(true),
 });
@@ -24,6 +25,7 @@ export const VacuumSchema = z.object({
 export const VacuumIntoCopySchema = z.object({
   outputPath: z
     .string()
+    .min(1, "Output path cannot be empty")
     .describe(
       "Path for the output database file. Creates a compacted copy of the database.",
     ),
@@ -77,6 +79,7 @@ export const VacuumIntoCopyOutputSchema = z
 export const ReindexSchema = z.object({
   target: z
     .string()
+    .min(1, "Target cannot be empty")
     .optional()
     .describe(
       "Index name, table name, or collation name to reindex. Omit to reindex the entire database.",
