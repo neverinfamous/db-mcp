@@ -29,7 +29,16 @@ function normalizeValue(v: unknown): unknown {
   if (Buffer.isBuffer(v) || v instanceof Uint8Array) return v;
   if (ArrayBuffer.isView(v)) return Buffer.from(v.buffer, v.byteOffset, v.byteLength);
   if (v instanceof ArrayBuffer) return Buffer.from(v);
-  if (typeof v === 'object') return JSON.stringify(v);
+  if (typeof v === 'object') {
+    try {
+      return JSON.stringify(v);
+    } catch (err: unknown) {
+      if (err instanceof Error && err.message.includes("circular")) {
+        throw new ValidationError("Cannot stringify circular objects to JSON.");
+      }
+      throw new ValidationError(err instanceof Error ? err.message : String(err));
+    }
+  }
   return v;
 }
 
