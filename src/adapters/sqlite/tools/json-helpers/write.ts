@@ -367,7 +367,8 @@ export function createJsonCollectionTool(
                 idx.name ??
                 `idx_${input.tableName}_${idx.path.replace(/[^a-zA-Z0-9_]/g, "_")}`;
               const safeIndexName = quoteIdentifier(indexName);
-              const indexSql = `CREATE INDEX IF NOT EXISTS ${safeIndexName} ON ${safeTableName}(json_extract(${quoteIdentifier(dataCol)}, '${idx.path}'))`;
+              const safePath = idx.path.replace(/'/g, "''");
+              const indexSql = `CREATE INDEX IF NOT EXISTS ${safeIndexName} ON ${safeTableName}(json_extract(${quoteIdentifier(dataCol)}, '${safePath}'))`;
               sqls.push(indexSql);
               await adapter.executeWriteQuery(indexSql, queryParams);
               indexCount++;
