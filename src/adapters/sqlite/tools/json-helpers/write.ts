@@ -235,16 +235,22 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
               rowsAffected: 0,
             };
           }
-          let setExpr = `json_set(${safeColumn}`;
-          for (const key of keys) {
-            const val = input.mergeData[key];
-            const valJson = JSON.stringify(val);
-            const safeKey = key.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-            setExpr += `, ?, json(?)`;
-            queryParams.push(`$."${safeKey}"`);
-            queryParams.push(valJson);
+          
+          // Chunk json_set calls to avoid SQLite 127 argument limit
+          let setExpr = safeColumn;
+          for (let i = 0; i < keys.length; i += 60) {
+            const chunk = keys.slice(i, i + 60);
+            setExpr = `json_set(${setExpr}`;
+            for (const key of chunk) {
+              const val = input.mergeData[key];
+              const valJson = JSON.stringify(val);
+              const safeKey = key.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+              setExpr += `, ?, json(?)`;
+              queryParams.push(`$."${safeKey}"`);
+              queryParams.push(valJson);
+            }
+            setExpr += `)`;
           }
-          setExpr += `)`;
           sql = `UPDATE ${safeTable} SET ${safeColumn} = ${setExpr}`;
         }
         
