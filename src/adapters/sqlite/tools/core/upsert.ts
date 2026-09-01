@@ -24,7 +24,7 @@ import { sanitizeIdentifier } from "../../../../utils/identifiers.js";
 function normalizeValue(v: unknown): unknown {
   if (v === null || v === undefined) return null;
   if (v instanceof Date) {
-    if (isNaN(v.getTime())) throw new Error("Invalid Date provided to normalizeValue");
+    if (isNaN(v.getTime())) throw new ValidationError("Invalid Date provided to normalizeValue");
     return v.toISOString();
   }
   if (Buffer.isBuffer(v) || v instanceof Uint8Array) return v;
@@ -114,80 +114,80 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
       }
       const placeholders = columns.map(() => "?").join(", ");
 
-      const safeTable = sanitizeIdentifier(input.table);
-      const safeColumns = columns.map(sanitizeIdentifier);
+      try {
+        const safeTable = sanitizeIdentifier(input.table);
+        const safeColumns = columns.map(sanitizeIdentifier);
 
-      let sql = `INSERT INTO ${safeTable} (${safeColumns.join(", ")}) VALUES (${placeholders})`;
-      queryParams.push(...values);
+        let sql = `INSERT INTO ${safeTable} (${safeColumns.join(", ")}) VALUES (${placeholders})`;
+        queryParams.push(...values);
 
-      if (input.conflictColumns.length > 0) {
-        const conflictCols = input.conflictColumns
-          .map(sanitizeIdentifier)
-          .join(", ");
-
-        // Determine which columns to update
-        const colsToUpdate =
-          input.updateColumns !== undefined && input.updateColumns.length > 0
-            ? input.updateColumns
-            : columns.filter((c) => !input.conflictColumns.includes(c));
-
-        if (colsToUpdate.length > 0) {
-          const updateSets = colsToUpdate
-            .map(
-              (c: string) =>
-                `${sanitizeIdentifier(c)} = EXCLUDED.${sanitizeIdentifier(c)}`,
-            )
+        if (input.conflictColumns.length > 0) {
+          const conflictCols = input.conflictColumns
+            .map(sanitizeIdentifier)
             .join(", ");
 
-          let updateClause = ` ON CONFLICT (${conflictCols}) DO UPDATE SET ${updateSets}`;
-          if (input.expectedVersion !== undefined) {
-            // OCC Guard: only update if the existing version matches expectedVersion.
-            // Using a parameterized query isn't strictly necessary here since it's a number,
-            // but we can just interpolate the validated integer.
-            updateClause += ` WHERE _version = ${input.expectedVersion}`;
+          // Determine which columns to update
+          const colsToUpdate =
+            input.updateColumns !== undefined && input.updateColumns.length > 0
+              ? input.updateColumns
+              : columns.filter((c) => !input.conflictColumns.includes(c));
+
+          if (colsToUpdate.length > 0) {
+            const updateSets = colsToUpdate
+              .map(
+                (c: string) =>
+                  `${sanitizeIdentifier(c)} = EXCLUDED.${sanitizeIdentifier(c)}`,
+              )
+              .join(", ");
+
+            let updateClause = ` ON CONFLICT (${conflictCols}) DO UPDATE SET ${updateSets}`;
+            if (input.expectedVersion !== undefined) {
+              // OCC Guard: only update if the existing version matches expectedVersion.
+              // Using a parameterized query isn't strictly necessary here since it's a number,
+              // but we can just interpolate the validated integer.
+              updateClause += ` WHERE _version = ${input.expectedVersion}`;
+            }
+            sql += updateClause;
+          } else {
+            if (input.expectedVersion !== undefined) {
+              return {
+                ...formatHandlerError(
+                  new ValidationError(
+                    "expectedVersion requires colsToUpdate (cannot use with DO NOTHING)",
+                  ),
+                ),
+                rowsAffected: 0,
+              };
+            }
+            sql += ` ON CONFLICT (${conflictCols}) DO NOTHING`;
           }
-          sql += updateClause;
         } else {
           if (input.expectedVersion !== undefined) {
             return {
               ...formatHandlerError(
                 new ValidationError(
-                  "expectedVersion requires colsToUpdate (cannot use with DO NOTHING)",
+                  "expectedVersion requires explicit conflictColumns for OCC",
                 ),
               ),
               rowsAffected: 0,
             };
           }
-          sql += ` ON CONFLICT (${conflictCols}) DO NOTHING`;
+          // Fallback to INSERT OR REPLACE if no conflict columns are provided
+          sql = `INSERT OR REPLACE INTO ${safeTable} (${safeColumns.join(", ")}) VALUES (${placeholders})`;
         }
-      } else {
-        if (input.expectedVersion !== undefined) {
-          return {
-            ...formatHandlerError(
-              new ValidationError(
-                "expectedVersion requires explicit conflictColumns for OCC",
-              ),
-            ),
-            rowsAffected: 0,
-          };
-        }
-        // Fallback to INSERT OR REPLACE if no conflict columns are provided
-        sql = `INSERT OR REPLACE INTO ${safeTable} (${safeColumns.join(", ")}) VALUES (${placeholders})`;
-      }
 
-      if (input.returning !== undefined && input.returning !== false) {
-        if (input.returning === true) {
-          sql += ` RETURNING *`;
-        } else if (
-          Array.isArray(input.returning) &&
-          input.returning.length > 0
-        ) {
-          const safeReturning = input.returning.map(sanitizeIdentifier);
-          sql += ` RETURNING ${safeReturning.join(", ")}`;
+        if (input.returning !== undefined && input.returning !== false) {
+          if (input.returning === true) {
+            sql += ` RETURNING *`;
+          } else if (
+            Array.isArray(input.returning) &&
+            input.returning.length > 0
+          ) {
+            const safeReturning = input.returning.map(sanitizeIdentifier);
+            sql += ` RETURNING ${safeReturning.join(", ")}`;
+          }
         }
-      }
 
-      try {
         const result = await adapter.executeWriteQuery(sql, queryParams);
 
         if (result.rowsAffected === 0 && input.expectedVersion !== undefined) {

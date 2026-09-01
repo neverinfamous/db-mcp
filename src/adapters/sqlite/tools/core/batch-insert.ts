@@ -6,6 +6,7 @@ import type {
 import { write } from "../../../../utils/annotations.js";
 import {
   formatHandlerError,
+  ValidationError,
 } from "../../../../utils/errors/index.js";
 import { resolveAliases } from "../../types.js";
 
@@ -22,7 +23,7 @@ import { sanitizeIdentifier } from "../../../../utils/identifiers.js";
 function normalizeValue(v: unknown): unknown {
   if (v === null || v === undefined) return null;
   if (v instanceof Date) {
-    if (isNaN(v.getTime())) throw new Error("Invalid Date provided to normalizeValue");
+    if (isNaN(v.getTime())) throw new ValidationError("Invalid Date provided to normalizeValue");
     return v.toISOString();
   }
   if (Buffer.isBuffer(v) || v instanceof Uint8Array) return v;
@@ -74,38 +75,34 @@ export function createBatchInsertTool(adapter: SqliteAdapter): ToolDefinition {
       }
       const columns = Array.from(columnSet);
 
-      const safeTable = sanitizeIdentifier(input.table);
-      const safeColumns = columns.map(sanitizeIdentifier);
-
-      const valueGroups: string[] = [];
-      const placeholderGroup = `(${columns.map(() => "?").join(", ")})`;
-
       try {
+        const safeTable = sanitizeIdentifier(input.table);
+        const safeColumns = columns.map(sanitizeIdentifier);
+
+        const valueGroups: string[] = [];
+        const placeholderGroup = `(${columns.map(() => "?").join(", ")})`;
+
         for (const row of input.rows) {
           for (const col of columns) {
             queryParams.push(normalizeValue(row[col] ?? null));
           }
           valueGroups.push(placeholderGroup);
         }
-      } catch (error: unknown) {
-        return { ...formatHandlerError(error), rowsAffected: 0 };
-      }
 
-      let sql = `INSERT INTO ${safeTable} (${safeColumns.join(", ")}) VALUES ${valueGroups.join(", ")}`;
+        let sql = `INSERT INTO ${safeTable} (${safeColumns.join(", ")}) VALUES ${valueGroups.join(", ")}`;
 
-      if (input.returning !== undefined && input.returning !== false) {
-        if (input.returning === true) {
-          sql += ` RETURNING *`;
-        } else if (
-          Array.isArray(input.returning) &&
-          input.returning.length > 0
-        ) {
-          const safeReturning = input.returning.map(sanitizeIdentifier);
-          sql += ` RETURNING ${safeReturning.join(", ")}`;
+        if (input.returning !== undefined && input.returning !== false) {
+          if (input.returning === true) {
+            sql += ` RETURNING *`;
+          } else if (
+            Array.isArray(input.returning) &&
+            input.returning.length > 0
+          ) {
+            const safeReturning = input.returning.map(sanitizeIdentifier);
+            sql += ` RETURNING ${safeReturning.join(", ")}`;
+          }
         }
-      }
 
-      try {
         const result = await adapter.executeWriteQuery(sql, queryParams);
         const response: {
           success: boolean;
