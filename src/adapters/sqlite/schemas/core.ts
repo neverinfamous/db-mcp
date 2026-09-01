@@ -82,7 +82,7 @@ export const DateMathOutputSchema = z
 // =============================================================================
 
 export const ReadQuerySchema = z.object({
-  query: z.string().max(100000).default("").describe("SELECT query to execute"),
+  query: z.string().min(1, "Query is required").max(100000).describe("SELECT query to execute"),
   sql: z.string().max(100000).optional().describe("Alias for query"),
   params: z
     .array(z.unknown())
@@ -111,8 +111,8 @@ export const ReadQuerySchema = z.object({
 export const WriteQuerySchema = z.object({
   query: z
     .string()
+    .min(1, "Query is required")
     .max(100000)
-    .default("")
     .describe("INSERT/UPDATE/DELETE query to execute"),
   sql: z.string().max(100000).optional().describe("Alias for query"),
   params: z
@@ -140,7 +140,7 @@ export type ReadQueryInput = z.infer<typeof ReadQuerySchema>;
 export type WriteQueryInput = z.infer<typeof WriteQuerySchema>;
 
 export const UpsertSchema = z.object({
-  table: z.string().default("").describe("Table name"),
+  table: z.string().min(1, "Table name is required").describe("Table name"),
   tableName: z.string().optional().describe("Alias for table"),
   data: z
     .record(z.string(), z.unknown())
@@ -184,7 +184,7 @@ export const UpsertSchema = z.object({
 // =============================================================================
 
 export const BatchInsertSchema = z.object({
-  table: z.string().default("").describe("Table name"),
+  table: z.string().min(1, "Table name is required").describe("Table name"),
   tableName: z.string().optional().describe("Alias for table"),
   rows: z
     .array(z.record(z.string(), z.unknown()))
@@ -201,7 +201,7 @@ export const BatchInsertSchema = z.object({
 // =============================================================================
 
 export const CountSchema = z.object({
-  table: z.string().default("").describe("Table name"),
+  table: z.string().min(1, "Table name is required").describe("Table name"),
   tableName: z.string().optional().describe("Alias for table"),
   conditions: z
     .array(WhereConditionSchema)
@@ -227,7 +227,7 @@ export const CountSchema = z.object({
 // =============================================================================
 
 export const ExistsSchema = z.object({
-  table: z.string().default("").describe("Table name"),
+  table: z.string().min(1, "Table name is required").describe("Table name"),
   tableName: z.string().optional().describe("Alias for table"),
   conditions: z
     .array(WhereConditionSchema)
@@ -244,7 +244,7 @@ export const ExistsSchema = z.object({
 // =============================================================================
 
 export const TruncateSchema = z.object({
-  table: z.string().default("").describe("Table name"),
+  table: z.string().min(1, "Table name is required").describe("Table name"),
   tableName: z.string().optional().describe("Alias for table"),
   restartIdentity: z
     .boolean()
