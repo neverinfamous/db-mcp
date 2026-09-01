@@ -404,11 +404,12 @@ function createGeoClusterTool(adapter: SqliteAdapter): ToolDefinition {
                   input.conditions,
                   input.whereClause,
                 );
+                const notNullCond = `${latColumn} IS NOT NULL AND ${lonColumn} IS NOT NULL`;
                 if (wSql) {
                   queryParams.push(...wParams);
-                  return `WHERE ${wSql}`;
+                  return `WHERE ${notNullCond} AND (${wSql})`;
                 }
-                return "";
+                return `WHERE ${notNullCond}`;
               })()}
               GROUP BY grid_lat, grid_lon
               ORDER BY point_count DESC
