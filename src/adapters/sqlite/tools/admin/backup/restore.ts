@@ -323,24 +323,15 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
            ORDER BY name`,
         );
 
-        let indexesScript = "";
         for (const row of indexesResult.rows ?? []) {
           const createSql = row["sql"] as string;
           const name = row["name"] as string;
           if (!createSql) continue;
           try {
             validateDdl(createSql, "index", name);
-            indexesScript += `${createSql};\n`;
-          } catch {
-            // Index may already exist or reference missing table — skip
-          }
-        }
-        
-        if (indexesScript.trim() !== "") {
-          try {
-            await adapter.executeScript(indexesScript);
+            await adapter.executeScript(`${createSql};`);
           } catch (e: unknown) {
-            skippedTables.push(`Indexes batch error: ${e instanceof Error ? e.message : String(e).substring(0, 50)}`);
+            skippedTables.push(`${name} (Index error: ${e instanceof Error ? e.message : String(e).substring(0, 50)})`);
           }
         }
 
@@ -352,7 +343,6 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
            ORDER BY name`,
         );
 
-        let viewsScript = "";
         for (const row of viewsResult.rows ?? []) {
           const viewName = row["name"] as string;
           const createSql = row["sql"] as string;
@@ -360,18 +350,9 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
           const quotedViewName = quoteIdentifier(viewName);
           try {
             validateDdl(createSql, "view", viewName);
-            viewsScript += `DROP VIEW IF EXISTS main.${quotedViewName};\n`;
-            viewsScript += `${createSql};\n`;
-          } catch {
-            // View may reference missing tables — skip
-          }
-        }
-        
-        if (viewsScript.trim() !== "") {
-          try {
-            await adapter.executeScript(viewsScript);
+            await adapter.executeScript(`DROP VIEW IF EXISTS main.${quotedViewName};\n${createSql};`);
           } catch (e: unknown) {
-            skippedTables.push(`Views batch error: ${e instanceof Error ? e.message : String(e).substring(0, 50)}`);
+            skippedTables.push(`${viewName} (View error: ${e instanceof Error ? e.message : String(e).substring(0, 50)})`);
           }
         }
 
@@ -383,24 +364,15 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
            ORDER BY name`,
         );
 
-        let triggersScript = "";
         for (const row of triggersResult.rows ?? []) {
           const createSql = row["sql"] as string;
           const name = row["name"] as string;
           if (!createSql) continue;
           try {
             validateDdl(createSql, "trigger", name, input.allowTriggers);
-            triggersScript += `${createSql};\n`;
-          } catch {
-            // Trigger may reference missing tables — skip
-          }
-        }
-        
-        if (triggersScript.trim() !== "") {
-          try {
-            await adapter.executeScript(triggersScript);
+            await adapter.executeScript(`${createSql};`);
           } catch (e: unknown) {
-            skippedTables.push(`Triggers batch error: ${e instanceof Error ? e.message : String(e).substring(0, 50)}`);
+            skippedTables.push(`${name} (Trigger error: ${e instanceof Error ? e.message : String(e).substring(0, 50)})`);
           }
         }
 
