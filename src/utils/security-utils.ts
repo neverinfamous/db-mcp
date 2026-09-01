@@ -132,13 +132,16 @@ export function assertSafeIoPath(
 
   // 4. Verify target is within at least one root
   const isAllowed = safeRoots.some((root) => {
-    const rel = relative(root, finalTargetPath);
+    let rel = relative(root, finalTargetPath);
+    if (isAbsolute(rel) && process.platform === "win32") {
+      rel = relative(root.toLowerCase(), finalTargetPath.toLowerCase());
+    }
     return rel !== ".." && !rel.startsWith(".." + sep) && !isAbsolute(rel);
   });
 
   if (!isAllowed) {
     throw new IoPathError(
-      `Directory path escapes allowed sandbox boundaries: ${targetPath}`,
+      `Directory path escapes allowed sandbox boundaries: ${targetPath}`
     );
   }
 
