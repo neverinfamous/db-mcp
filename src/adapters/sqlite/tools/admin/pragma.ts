@@ -200,7 +200,7 @@ export function createPragmaSettingsTool(
           for (const [k, v] of Object.entries(rows[0])) {
             if (k.toLowerCase() === target) return v;
           }
-          return undefined;
+          return rows.length === 1 ? rows[0] : rows;
         };
 
         if (input.value !== undefined) {
