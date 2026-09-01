@@ -58,7 +58,7 @@ export const JsonEachSchema = z.object({
     .describe("Deprecated: Use conditions instead"),
   limit: z.preprocess(
     coerceNumber,
-    z.number().max(10000).optional().default(100),
+    z.number().min(1).max(10000).optional().default(100),
   ),
 });
 
