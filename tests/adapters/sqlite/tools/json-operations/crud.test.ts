@@ -20,7 +20,7 @@ const ctx = { timestamp: new Date(), requestId: "test" };
 
 function createMockAdapter() {
   return {
-    executeReadQuery: vi.fn(),
+    executeReadQuery: vi.fn().mockResolvedValue({ rows: [] }),
     executeWriteQuery: vi.fn(),
   } as any;
 }

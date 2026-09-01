@@ -223,7 +223,7 @@ function createExecuteCodeTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Cleanup leaked transactions if any
-        if (adapter.isNativeBackend()) {
+        if (typeof adapter.isNativeBackend === 'function' && adapter.isNativeBackend()) {
           const nativeAdapter = adapter as unknown as {
             getDatabase: () => { inTransaction: boolean };
             rollbackTransaction: () => void;
@@ -258,7 +258,7 @@ function createExecuteCodeTool(adapter: SqliteAdapter): ToolDefinition {
         };
       } catch (error: unknown) {
         // Cleanup leaked transactions if any
-        if (adapter.isNativeBackend()) {
+        if (typeof adapter.isNativeBackend === 'function' && adapter.isNativeBackend()) {
           const nativeAdapter = adapter as unknown as {
             getDatabase: () => { inTransaction: boolean };
             rollbackTransaction: () => void;

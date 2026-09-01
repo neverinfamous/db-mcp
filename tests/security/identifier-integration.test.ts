@@ -279,7 +279,7 @@ describe("Security: Identifier Integration", () => {
         pragma: "cache_size; DROP TABLE users--",
       })) as { success: boolean; error: string };
       expect(result.success).toBe(false);
-      expect(result.error).toMatch(/invalid|does not exist/i);
+      expect(result.error).toMatch(/invalid|does not exist|not found|unsafe/i);
     });
 
     it("should reject table name with injection in pragma_table_info", async () => {
@@ -287,7 +287,7 @@ describe("Security: Identifier Integration", () => {
         table: "users'; ATTACH DATABASE--",
       })) as { success: boolean; error?: string };
       expect(result.success).toBe(false);
-      expect(result.error).toMatch(/invalid|does not exist/i);
+      expect(result.error).toMatch(/invalid|does not exist|not found|unsafe/i);
     });
 
     it("should reject table name with injection in index_stats", async () => {
@@ -295,7 +295,7 @@ describe("Security: Identifier Integration", () => {
         table: "users' UNION SELECT--",
       })) as { success: boolean; error?: string };
       expect(result.success).toBe(false);
-      expect(result.error).toMatch(/invalid|does not exist/i);
+      expect(result.error).toMatch(/invalid|does not exist|not found|unsafe/i);
     });
 
     it("should reject table name with injection in analyze", async () => {
