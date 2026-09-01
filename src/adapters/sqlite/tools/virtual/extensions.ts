@@ -124,34 +124,22 @@ export function createSeriesTableTool(adapter: SqliteAdapter): ToolDefinition {
           `CREATE TABLE IF NOT EXISTS ${tableName} (${columnName} INTEGER PRIMARY KEY)`,
         );
 
-        // Insert values using fast manual batched inserts instead of the slow JS-based generate_series virtual table
-        const BATCH_SIZE = 10000;
-        let insertValues = "";
-        let batchCount = 0;
-        
-        for (
-          let v = input.start;
-          input.step > 0 ? v <= input.stop : v >= input.stop;
-          v += input.step
-        ) {
-          if (insertValues.length > 0) insertValues += ",";
-          insertValues += `(${v})`;
-          batchCount++;
-          
-          if (batchCount >= BATCH_SIZE) {
-            await adapter.executeWriteQuery(
-              `INSERT OR IGNORE INTO ${tableName} (${columnName}) VALUES ${insertValues}`,
-            );
-            insertValues = "";
-            batchCount = 0;
-          }
-        }
-        
-        if (batchCount > 0) {
-          await adapter.executeWriteQuery(
-            `INSERT OR IGNORE INTO ${tableName} (${columnName}) VALUES ${insertValues}`,
-          );
-        }
+        // Insert values using a recursive CTE for optimal performance
+        // This avoids the AST explosion and parsing overhead of massive VALUES clauses
+        const operator = input.step > 0 ? "<=" : ">=";
+        await adapter.executeWriteQuery(
+          `
+          WITH RECURSIVE
+            cnt(x) AS (
+               SELECT ${input.start}
+               UNION ALL
+               SELECT x + (${input.step}) FROM cnt
+                WHERE x + (${input.step}) ${operator} ${input.stop}
+            )
+          INSERT OR IGNORE INTO ${tableName} (${columnName})
+          SELECT x FROM cnt;
+          `
+        );
 
         // Count rows
         const countResult = await adapter.executeReadQuery(
