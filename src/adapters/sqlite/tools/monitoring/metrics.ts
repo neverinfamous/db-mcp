@@ -28,19 +28,14 @@ export function createWalSizeTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         WalSizeSchema.parse(_params);
         let walSizeBytes = 0;
-        let checkpointedPages = 0;
+        const checkpointedPages = 0;
 
         try {
-          const result = await adapter.executeReadQuery("PRAGMA wal_checkpoint(PASSIVE)");
-          if (result.rows && result.rows.length > 0) {
-            const row = result.rows[0];
-            if (row) {
-              // Returns [busy, log, checkpointed]
-              checkpointedPages = row["checkpointed"] as number;
-            }
-          }
+          // Note: We used to run PRAGMA wal_checkpoint(PASSIVE) here to get checkpointed pages,
+          // but that actively triggers a checkpoint, which is an unintended side effect for a read-only monitoring tool.
+          // We now just report the WAL file size.
         } catch {
-          // ignore error if wal_checkpoint fails
+          // ignore
         }
 
         let dbPath = "";
