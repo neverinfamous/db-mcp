@@ -105,9 +105,9 @@ const ERROR_SUGGESTIONS: {
     code: "VIEW_NOT_FOUND",
   },
   {
-    pattern: /filename.*does not exist/i,
+    pattern: /(filename.*does not exist|directory does not exist)/i,
     suggestion:
-      "File not found. Verify the absolute path exists and is readable.",
+      "File or directory not found. Verify the absolute path exists and is readable.",
     category: ErrorCategory.RESOURCE,
     code: "FILE_NOT_FOUND",
   },
