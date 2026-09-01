@@ -196,9 +196,10 @@ export const IndexAuditSchema = z
       ),
     queriesToAnalyze: z
       .array(z.string())
+      .max(50, "Maximum 50 queries can be analyzed at once")
       .optional()
       .describe(
-        "Queries to analyze using EXPLAIN QUERY PLAN (used if recommendComposite is true)",
+        "Queries to analyze using EXPLAIN QUERY PLAN (used if recommendComposite is true, max 50)",
       ),
   })
   .default({ recommendComposite: false });

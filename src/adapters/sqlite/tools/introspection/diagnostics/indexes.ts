@@ -336,7 +336,7 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
             try {
               // Don't run EXPLAIN QUERY PLAN on DML/DDL that might mutate if an agent accidentally sent one.
               // Safe query check:
-              if (/^\s*SELECT/i.test(query)) {
+              if (/^\s*(?:SELECT|WITH)/i.test(query)) {
                 const planResult = await adapter.executeReadQuery(
                   `EXPLAIN QUERY PLAN ${query}`,
                 );
@@ -378,16 +378,6 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
 
-        const redundantCount = findings.filter(
-          (f) => f.type === "redundant",
-        ).length;
-        const missingFkCount = findings.filter(
-          (f) => f.type === "missing_fk_index",
-        ).length;
-        const unindexedCount = findings.filter(
-          (f) => f.type === "unindexed_large_table",
-        ).length;
-
         // Apply severity filter if specified
         const severityOrder = { info: 0, warning: 1, error: 2 };
         const minSev = input.minSeverity;
@@ -397,6 +387,16 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
             )
           : findings;
 
+        const redundantCount = filteredFindings.filter(
+          (f) => f.type === "redundant",
+        ).length;
+        const missingFkCount = filteredFindings.filter(
+          (f) => f.type === "missing_fk_index",
+        ).length;
+        const unindexedCount = filteredFindings.filter(
+          (f) => f.type === "unindexed_large_table",
+        ).length;
+
         return {
           success: true,
           totalIndexes: indexes.length,
@@ -405,7 +405,7 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
             redundant: redundantCount,
             missingFk: missingFkCount,
             unindexedLarge: unindexedCount,
-            total: findings.length,
+            total: filteredFindings.length,
           },
         };
       } catch (error: unknown) {
