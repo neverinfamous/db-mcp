@@ -51,6 +51,9 @@ export function createMigrationApplyTool(
 
         const actualSql = input.migrationSql ?? input.sql ?? "";
         validateMigrationSql(actualSql);
+        if (input.rollbackSql) {
+          validateMigrationSql(input.rollbackSql);
+        }
         const hash = hashMigration(actualSql);
 
         const dupCheck = await adapter.executeReadQuery(
