@@ -141,11 +141,65 @@ export function createJsonSecurityScanTool(
             continue;
           }
 
+          const checkString = (value: string, key: string): void => {
+            // 2. SQL injection pattern detection
+            if (SQL_INJECTION_PATTERN.test(value)) {
+              const mapKey = `sql_injection_pattern:${key}`;
+              const existing = issueMap.get(mapKey);
+              if (existing) {
+                existing.count++;
+              } else {
+                issueMap.set(mapKey, {
+                  type: "sql_injection_pattern",
+                  key,
+                  count: 1,
+                });
+              }
+            }
+
+            // 3. XSS pattern detection
+            if (XSS_PATTERN.test(value)) {
+              const mapKey = `xss_pattern:${key}`;
+              const existing = issueMap.get(mapKey);
+              if (existing) {
+                existing.count++;
+              } else {
+                issueMap.set(mapKey, {
+                  type: "xss_pattern",
+                  key,
+                  count: 1,
+                });
+              }
+            }
+
+            // 4. Command injection pattern detection
+            if (CMD_INJECTION_PATTERN.test(value)) {
+              const mapKey = `cmd_injection_pattern:${key}`;
+              const existing = issueMap.get(mapKey);
+              if (existing) {
+                existing.count++;
+              } else {
+                issueMap.set(mapKey, {
+                  type: "cmd_injection_pattern",
+                  key,
+                  count: 1,
+                });
+              }
+            }
+          };
+
           // Recursive scan function
           const scanObject = (obj: unknown): void => {
             if (typeof obj !== "object" || obj === null) return;
             if (Array.isArray(obj)) {
-              for (const item of obj) scanObject(item);
+              for (let i = 0; i < obj.length; i++) {
+                const item = (obj as unknown[])[i];
+                if (typeof item === "string") {
+                  checkString(item, `[${i}]`);
+                } else if (typeof item === "object" && item !== null) {
+                  scanObject(item);
+                }
+              }
               return;
             }
 
@@ -169,50 +223,7 @@ export function createJsonSecurityScanTool(
               }
 
               if (typeof value === "string") {
-                // 2. SQL injection pattern detection
-                if (SQL_INJECTION_PATTERN.test(value)) {
-                  const mapKey = `sql_injection_pattern:${key}`;
-                  const existing = issueMap.get(mapKey);
-                  if (existing) {
-                    existing.count++;
-                  } else {
-                    issueMap.set(mapKey, {
-                      type: "sql_injection_pattern",
-                      key,
-                      count: 1,
-                    });
-                  }
-                }
-
-                // 3. XSS pattern detection
-                if (XSS_PATTERN.test(value)) {
-                  const mapKey = `xss_pattern:${key}`;
-                  const existing = issueMap.get(mapKey);
-                  if (existing) {
-                    existing.count++;
-                  } else {
-                    issueMap.set(mapKey, {
-                      type: "xss_pattern",
-                      key,
-                      count: 1,
-                    });
-                  }
-                }
-
-                // 4. Command injection pattern detection
-                if (CMD_INJECTION_PATTERN.test(value)) {
-                  const mapKey = `cmd_injection_pattern:${key}`;
-                  const existing = issueMap.get(mapKey);
-                  if (existing) {
-                    existing.count++;
-                  } else {
-                    issueMap.set(mapKey, {
-                      type: "cmd_injection_pattern",
-                      key,
-                      count: 1,
-                    });
-                  }
-                }
+                checkString(value, key);
               } else if (typeof value === "object" && value !== null) {
                 // Recurse into nested objects and arrays
                 scanObject(value);
