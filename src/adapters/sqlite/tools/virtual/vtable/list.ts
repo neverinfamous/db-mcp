@@ -24,7 +24,7 @@ export function createListVirtualTablesTool(
         const queryParams: unknown[] = [];
         const input = ListVirtualTablesSchema.parse(params);
 
-        let sql = `SELECT name, sql FROM sqlite_master WHERE type = 'table' AND sql LIKE 'CREATE VIRTUAL TABLE%'`;
+        let sql = `SELECT name, sql FROM sqlite_master WHERE type = 'table' AND sql LIKE '%VIRTUAL%'`;
 
         if (input.pattern) {
           sql += ` AND name LIKE ?`;
@@ -40,6 +40,10 @@ export function createListVirtualTablesTool(
           const row = rows[i];
           if (row) {
             const sqlStr = typeof row["sql"] === "string" ? row["sql"] : "";
+            // Robustly match CREATE VIRTUAL TABLE with flexible spacing and case insensitivity
+            if (!/CREATE\s+VIRTUAL\s+TABLE/i.test(sqlStr)) {
+              continue;
+            }
             const match = /USING\s+(?:["'`[\]])?([a-zA-Z0-9_]+)/i.exec(sqlStr);
             virtualTables.push({
               name: typeof row["name"] === "string" ? row["name"] : "",

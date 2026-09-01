@@ -260,6 +260,23 @@ export function createVacuumTool(adapter: SqliteAdapter): ToolDefinition {
 
       try {
         const start = Date.now();
+        
+        let before: number | undefined;
+        let after: number | undefined;
+        let saved: number | undefined;
+        
+        try {
+          const pageCountRes1 = await adapter.executeReadQuery("PRAGMA page_count");
+          const pageSizeRes = await adapter.executeReadQuery("PRAGMA page_size");
+          const pc1 = Number(pageCountRes1.rows?.[0]?.["page_count"]);
+          const ps = Number(pageSizeRes.rows?.[0]?.["page_size"]);
+          if (!isNaN(pc1) && !isNaN(ps)) {
+            before = pc1 * ps;
+          }
+        } catch {
+          // Ignore
+        }
+
         await adapter.executeQuery(sql);
         
         if (input.analyze) {
@@ -268,6 +285,21 @@ export function createVacuumTool(adapter: SqliteAdapter): ToolDefinition {
         
         const duration = Date.now() - start;
 
+        try {
+          if (before !== undefined) {
+            const pageCountRes2 = await adapter.executeReadQuery("PRAGMA page_count");
+            const pageSizeRes2 = await adapter.executeReadQuery("PRAGMA page_size");
+            const pc2 = Number(pageCountRes2.rows?.[0]?.["page_count"]);
+            const ps2 = Number(pageSizeRes2.rows?.[0]?.["page_size"]);
+            if (!isNaN(pc2) && !isNaN(ps2)) {
+              after = pc2 * ps2;
+              saved = before - after;
+            }
+          }
+        } catch {
+          // Ignore
+        }
+
         // Phase 2: Complete
         await sendProgress(progress, 2, 2, "Vacuum complete");
 
@@ -275,6 +307,11 @@ export function createVacuumTool(adapter: SqliteAdapter): ToolDefinition {
           success: true,
           message: input.analyze ? "Database vacuumed and analyzed" : "Database vacuumed",
           durationMs: duration,
+          sizeChange: (before !== undefined && after !== undefined && saved !== undefined) ? {
+            before,
+            after,
+            saved,
+          } : undefined,
         };
       } catch (error: unknown) {
         return {
