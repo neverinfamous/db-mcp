@@ -228,7 +228,9 @@ function createGeoNearbyTool(adapter: SqliteAdapter): ToolDefinition {
         const maxLon = centerLon + lonDelta;
         let lonCondition = `${lonColumn} BETWEEN ${minLon} AND ${maxLon}`;
         
-        if (minLon < -180 || maxLon > 180) {
+        if (lonDelta >= 180) {
+          lonCondition = "1=1";
+        } else if (minLon < -180 || maxLon > 180) {
           const nMin = minLon < -180 ? minLon + 360 : minLon;
           const nMax = maxLon > 180 ? maxLon - 360 : maxLon;
           if (nMin > nMax) {
