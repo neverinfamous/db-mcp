@@ -64,19 +64,24 @@ export function createDateAddTool(adapter: SqliteAdapter): ToolDefinition {
       let query = `SELECT ${selectCols}${quotedColumn} as __original_date, datetime(${quotedColumn}, '${modifier}') as date_add_result FROM ${quotedTable}`;
 
       const clauses: string[] = [];
-      if (input.whereClause) {
-        clauses.push(`(${sanitizeWhereClause(input.whereClause)})`);
-      }
-      if (input.conditions && input.conditions.length > 0) {
-        const { sql: whereSql, params: whereParams } = buildWhereClause(
-          input.conditions,
-          input.whereClause,
-        );
-        if (whereSql !== "") {
-          clauses.push(`(${whereSql})`);
-          queryParams.push(...whereParams);
+      try {
+        if (input.whereClause) {
+          clauses.push(`(${sanitizeWhereClause(input.whereClause)})`);
         }
+        if (input.conditions && input.conditions.length > 0) {
+          const { sql: whereSql, params: whereParams } = buildWhereClause(
+            input.conditions,
+            input.whereClause,
+          );
+          if (whereSql !== "") {
+            clauses.push(`(${whereSql})`);
+            queryParams.push(...whereParams);
+          }
+        }
+      } catch (error: unknown) {
+        return formatHandlerError(error);
       }
+
       if (clauses.length > 0) {
         query += ` WHERE ` + clauses.join(" AND ");
       }
@@ -196,18 +201,22 @@ export function createDateDiffTool(adapter: SqliteAdapter): ToolDefinition {
           : "";
       let query = `SELECT ${selectCols}${quotedCol1} as __original_col1, ${quotedCol2} as __original_col2, ${diffExpr} as date_diff_result FROM ${quotedTable}`;
       const clauses: string[] = [];
-      if (input.whereClause) {
-        clauses.push(`(${sanitizeWhereClause(input.whereClause)})`);
-      }
-      if (input.conditions && input.conditions.length > 0) {
-        const { sql: whereSql, params: whereParams } = buildWhereClause(
-          input.conditions,
-          input.whereClause,
-        );
-        if (whereSql !== "") {
-          clauses.push(`(${whereSql})`);
-          queryParams.push(...whereParams);
+      try {
+        if (input.whereClause) {
+          clauses.push(`(${sanitizeWhereClause(input.whereClause)})`);
         }
+        if (input.conditions && input.conditions.length > 0) {
+          const { sql: whereSql, params: whereParams } = buildWhereClause(
+            input.conditions,
+            input.whereClause,
+          );
+          if (whereSql !== "") {
+            clauses.push(`(${whereSql})`);
+            queryParams.push(...whereParams);
+          }
+        }
+      } catch (error: unknown) {
+        return formatHandlerError(error);
       }
       if (clauses.length > 0) {
         query += ` WHERE ` + clauses.join(" AND ");
