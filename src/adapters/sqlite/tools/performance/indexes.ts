@@ -20,11 +20,12 @@ export function createIndexHitRateTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         const input = IndexHitRateSchema.parse(params);
         
+        const targetTable = input.table ?? input.tableName;
         let extraWhere = "";
         const queryParams: unknown[] = [];
-        if (input.table !== undefined) {
+        if (targetTable !== undefined) {
           extraWhere = ` WHERE tbl = ?`;
-          queryParams.push(input.table);
+          queryParams.push(targetTable);
         }
         
         let hitRates: Record<string, unknown>[] = [];
@@ -41,8 +42,8 @@ export function createIndexHitRateTool(adapter: SqliteAdapter): ToolDefinition {
             }));
             message = "Index statistics retrieved from sqlite_stat1.";
           } else {
-            if (input.table !== undefined) {
-              message = `No statistics found for table '${input.table}'. Try running ANALYZE.`;
+            if (targetTable !== undefined) {
+              message = `No statistics found for table '${targetTable}'. Try running ANALYZE.`;
             } else {
               message = "No data in sqlite_stat1. Try running ANALYZE.";
             }

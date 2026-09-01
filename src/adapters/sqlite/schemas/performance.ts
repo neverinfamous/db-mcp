@@ -29,6 +29,7 @@ export type QueryCostInput = z.infer<typeof QueryCostSchema>;
 
 export const IndexHitRateSchema = z.object({
   table: z.string().optional().describe("Optional table to filter by"),
+  tableName: z.string().optional().describe("Alias for table"),
 });
 export type IndexHitRateInput = z.infer<typeof IndexHitRateSchema>;
 
@@ -70,6 +71,8 @@ export const DetectAnomaliesSchema = z.object({
     coerceNumber,
     z
       .number()
+      .min(0.5)
+      .max(100)
       .optional()
       .default(2.0)
       .describe("Z-score threshold for flagging anomalies (default: 2.0)"),
@@ -78,6 +81,8 @@ export const DetectAnomaliesSchema = z.object({
     coerceNumber,
     z
       .number()
+      .min(1)
+      .max(500)
       .optional()
       .default(50)
       .describe("Maximum anomalies to return per column (default: 50)"),
