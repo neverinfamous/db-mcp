@@ -299,20 +299,54 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
 
+        const tableNames = [...new Set(validIndexes.map((row) => row["table"] as string))];
+        const indexMetadata = new Map<string, { unique: boolean; partial: boolean }>();
+        for (let i = 0; i < tableNames.length; i += BATCH_SIZE) {
+          const batch = tableNames.slice(i, i + BATCH_SIZE);
+          const queryParts = batch.map((tableName) => {
+            const tName = tableName.replace(/'/g, "''");
+            return `SELECT name, "unique", partial FROM pragma_index_list('${tName}')`;
+          });
+          
+          if (queryParts.length === 0) continue;
+          
+          try {
+            const listResult = await adapter.executeReadQuery(queryParts.join(" UNION ALL "));
+            for (const lRow of listResult.rows ?? []) {
+              indexMetadata.set(lRow["name"] as string, {
+                unique: Boolean(lRow["unique"]),
+                partial: Boolean(lRow["partial"])
+              });
+            }
+          } catch {
+            // Fallback to sequential if UNION ALL table-valued functions fail
+            for (const tableName of batch) {
+              try {
+                const res = await adapter.executeReadQuery(`PRAGMA index_list(${quoteIdentifier(tableName)})`);
+                for (const lRow of res.rows ?? []) {
+                  indexMetadata.set(lRow["name"] as string, {
+                    unique: Boolean(lRow["unique"]),
+                    partial: Boolean(lRow["partial"])
+                  });
+                }
+              } catch {
+                // Ignore errors
+              }
+            }
+          }
+        }
+
         for (const row of validIndexes) {
           const indexName = row["name"] as string;
           const tableName = row["table"] as string;
-          const sqlDef = (row["sql"] as string) ?? "";
-
-          // Check if unique from CREATE statement
-          const unique = sqlDef.toUpperCase().includes("UNIQUE");
-          const partial = sqlDef.toUpperCase().includes("WHERE");
+          
+          const meta = indexMetadata.get(indexName) ?? { unique: false, partial: false };
 
           indexes.push({
             name: indexName,
             table: tableName,
-            unique,
-            partial,
+            unique: meta.unique,
+            partial: meta.partial,
             columns: columnsByIndex.get(indexName) ?? [],
           });
         }
