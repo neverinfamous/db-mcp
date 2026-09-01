@@ -88,7 +88,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
 
           if (input.table && tables.length === 0) {
             const tableCheck = await adapter.executeReadQuery(
-              `SELECT name FROM sqlite_master WHERE type='table' AND name='${input.table.replace(/'/g, "''")}'`,
+              `SELECT name FROM sqlite_master WHERE type IN ('table', 'index') AND name='${input.table.replace(/'/g, "''")}'`,
             );
             if (!tableCheck.rows || tableCheck.rows.length === 0) {
               return {
@@ -138,7 +138,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
 
         if (input.table && stats.length === 0) {
           const tableCheck = await adapter.executeReadQuery(
-            `SELECT name FROM sqlite_master WHERE type='table' AND name='${input.table.replace(/'/g, "''")}'`,
+            `SELECT name FROM sqlite_master WHERE type IN ('table', 'index') AND name='${input.table.replace(/'/g, "''")}'`,
           );
           if (!tableCheck.rows || tableCheck.rows.length === 0) {
             return {
@@ -177,7 +177,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
 
           // Check if table exists
           const tableCheck = await adapter.executeReadQuery(
-            `SELECT name FROM sqlite_master WHERE type='table' AND name='${escapedTable}'`,
+            `SELECT name FROM sqlite_master WHERE type IN ('table', 'index') AND name='${escapedTable}'`,
           );
           if (!tableCheck.rows || tableCheck.rows.length === 0) {
             return {
@@ -193,7 +193,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
 
           // Get row count for the specific table
           const countResult = await adapter.executeReadQuery(
-            `SELECT COUNT(*) as count FROM "${input.table}"`,
+            `SELECT COUNT(*) as count FROM ${quoteIdentifier(input.table)}`,
           );
           const rowCount = Number(countResult.rows?.[0]?.["count"] ?? 0);
 
