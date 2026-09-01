@@ -121,9 +121,16 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
             reject(streamError);
             return;
           }
-          stream.once("ready", (): void => {
+          const onReady = (): void => {
+            stream.removeListener("error", onError);
             resolve();
-          });
+          };
+          const onError = (err: Error): void => {
+            stream.removeListener("ready", onReady);
+            reject(err);
+          };
+          stream.once("ready", onReady);
+          stream.once("error", onError);
         });
 
         stream.write("PRAGMA foreign_keys=OFF;\nBEGIN TRANSACTION;\n");
