@@ -125,7 +125,8 @@ export function createCsvTableTool(adapter: SqliteAdapter): ToolDefinition {
           options.push(`delimiter='${input.delimiter.replace(/'/g, "''")}'`);
         }
         if (input.columns && input.columns.length > 0) {
-          options.push(`columns=${String(input.columns.length)}`);
+          const colDefs = input.columns.map(c => `"${c.replace(/"/g, '""')}"`).join(", ");
+          options.push(`schema='CREATE TABLE x(${colDefs})'`);
         }
 
         const sql = `CREATE VIRTUAL TABLE ${safeTableName} USING csv(${options.join(", ")})`;
