@@ -45,6 +45,13 @@ const ERROR_SUGGESTIONS: {
     category: ErrorCategory.VALIDATION,
   },
   {
+    pattern: /duplicate column name/i,
+    suggestion:
+      "A column with this name already exists in the table definition. Ensure all column names are unique.",
+    category: ErrorCategory.VALIDATION,
+    code: "DUPLICATE_COLUMN",
+  },
+  {
     pattern: /invalid (view|index) name/i,
     suggestion:
       "Names must start with a letter or underscore, followed by alphanumeric characters only.",
