@@ -40,6 +40,7 @@ export const DetectSchemaRisksSchema = z
       z
         .number()
         .min(1)
+        .max(500)
         .optional()
         .default(50)
         .describe("Maximum tables to analyze (default: 50)"),
@@ -105,6 +106,7 @@ export const DetectBloatSchema = z
       z
         .number()
         .min(1)
+        .max(500)
         .optional()
         .default(25)
         .describe("Maximum tables to analyze (default: 25)"),

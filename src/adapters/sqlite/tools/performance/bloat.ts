@@ -64,7 +64,7 @@ export function createDetectBloatRiskTool(adapter: SqliteAdapter): ToolDefinitio
       try {
         const input = DetectBloatSchema.parse(params);
         //       const queryParams: unknown[] = [];
-        const limit = Math.max(1, Math.min(500, input.limit));
+        const limit = input.limit;
         const excludeSystem = input.excludeSystemTables !== false;
 
         // Database-level metrics

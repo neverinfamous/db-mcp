@@ -52,7 +52,7 @@ export function createDetectSchemaRisksTool(
     handler: async (params: unknown, _context: RequestContext) => {
       try {
         const input = DetectSchemaRisksSchema.parse(params);
-        const limit = Math.max(1, Math.min(500, input.limit));
+        const limit = input.limit;
         const excludeSystem = input.excludeSystemTables !== false;
 
         // Get all user tables
