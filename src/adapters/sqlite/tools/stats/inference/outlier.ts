@@ -7,7 +7,7 @@ import type {
 } from "../../../../../types/index.js";
 import { readOnly } from "../../../../../utils/annotations.js";
 import { sanitizeIdentifier } from "../../../../../utils/index.js";
-import { formatHandlerError } from "../../../../../utils/errors/index.js";
+import { formatHandlerError, ValidationError } from "../../../../../utils/errors/index.js";
 import { OutlierSchema } from "../../../schemas/stats.js";
 import { StatsOutliersOutputSchema } from "../../../schemas/stats.js";
 
@@ -33,13 +33,10 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
           input.maxOutliers !== undefined &&
           (input.maxOutliers < 1 || input.maxOutliers > 500)
         ) {
-          return {
-            success: false,
-            error: `'maxOutliers' must be between 1 and 500 (got ${input.maxOutliers})`,
-            code: "INVALID_INPUT",
-            category: "validation",
-            recoverable: false,
-          };
+          throw new ValidationError(
+            `'maxOutliers' must be between 1 and 500 (got ${input.maxOutliers})`,
+            "INVALID_INPUT"
+          );
         }
 
         await validateColumnExists(adapter, input.table, input.column);

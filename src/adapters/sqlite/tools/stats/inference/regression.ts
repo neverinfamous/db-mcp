@@ -11,6 +11,7 @@ import {
   formatHandlerError,
   DbMcpError,
   ErrorCategory,
+  ValidationError,
 } from "../../../../../utils/errors/index.js";
 import { RegressionSchema } from "../../../schemas/stats.js";
 import { StatsRegressionOutputSchema } from "../../../schemas/stats.js";
@@ -38,13 +39,10 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
         const input = RegressionSchema.parse(params);
 
         if (input.degree < 1 || input.degree > 3) {
-          return {
-            success: false,
-            error: `'degree' must be between 1 and 3 (got ${input.degree})`,
-            code: "INVALID_INPUT",
-            category: "validation",
-            recoverable: false,
-          };
+          throw new ValidationError(
+            `'degree' must be between 1 and 3 (got ${input.degree})`,
+            "INVALID_INPUT"
+          );
         }
 
         await validateColumnsExist(adapter, input.table, [input.xColumn, input.yColumn]);
