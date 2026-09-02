@@ -62,8 +62,9 @@ export function createAdvancedSearchTool(
         // Fetch candidate rows
         let conditions = "";
         if (input.conditions || input.whereClause) {
-          // validateWhereClause() removed
-          conditions = ` AND ${buildWhereClause(input.conditions, input.whereClause).sql}`;
+          const whereResult = buildWhereClause(input.conditions, input.whereClause);
+          conditions = ` AND ${whereResult.sql}`;
+          queryParams.push(...whereResult.params);
         }
         const query = `SELECT rowid as id, ${column} AS value FROM ${table} WHERE ${column} IS NOT NULL${conditions} LIMIT 10000`;
         const result = await adapter.executeReadQuery(query, queryParams);
@@ -149,12 +150,7 @@ export function createAdvancedSearchTool(
             const best = matches.reduce((a, b) => (a.score > b.score ? a : b));
             // Safely coerce rowid to number, defaulting to 0 if undefined/null
             const rawRowid = row["id"];
-            const rowid =
-              typeof rawRowid === "number"
-                ? rawRowid
-                : typeof rawRowid === "string"
-                  ? parseInt(rawRowid, 10) || 0
-                  : 0;
+            const rowid = Number(rawRowid) || 0;
             allMatches.push({
               rowid,
               text: text.length > 100 ? text.slice(0, 100) + "..." : text,
