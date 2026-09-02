@@ -292,6 +292,10 @@ export function createVectorBatchStoreTool(
           // Table lacks dimensions column — skip validation
         }
 
+        if (input.items.length > 0 && expectedDims === undefined) {
+          expectedDims = input.items[0]!.vector.length;
+        }
+
         if (expectedDims !== undefined) {
           for (let i = 0; i < input.items.length; i++) {
             const item = input.items[i];
