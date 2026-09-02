@@ -13,6 +13,7 @@ import { RankSchema } from "./schemas.js";
 import {
   validateTableExists,
   validateOrderByColumns,
+  validatePartitionByColumns,
   resolveSelectColumns,
   sanitizePartitionBy,
   sanitizeOrderByExpr,
@@ -38,6 +39,9 @@ export function createRankTool(adapter: NativeSqliteAdapter): ToolDefinition {
 
         await validateTableExists(adapter, input.table);
         await validateOrderByColumns(adapter, input.table, input.orderBy);
+        if (input.partitionBy) {
+          await validatePartitionByColumns(adapter, input.table, input.partitionBy);
+        }
 
         const { columnList: columns, hint } = await resolveSelectColumns(
           adapter,

@@ -128,6 +128,32 @@ export async function validateOrderByColumns(
 }
 
 /**
+ * Validate that column names referenced in a PARTITION BY clause exist in the table.
+ */
+export async function validatePartitionByColumns(
+  adapter: NativeSqliteAdapter,
+  table: string,
+  partitionBy: string,
+): Promise<void> {
+  const columns = partitionBy
+    .split(",")
+    .map((c) => c.trim())
+    .filter(Boolean);
+  
+  for (const col of columns) {
+    const colName = col.replace(/^"|"$/g, "");
+    if (colName.includes(".")) {
+      const segments = colName.split(".");
+      for (const segment of segments) {
+        validateIdentifier(segment);
+      }
+      continue;
+    }
+    await validateColumnInTable(adapter, table, colName);
+  }
+}
+
+/**
  * Helper to format column selection and omit long content columns by default
  */
 export async function resolveSelectColumns(

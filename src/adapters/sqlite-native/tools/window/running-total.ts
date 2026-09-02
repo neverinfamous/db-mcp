@@ -14,6 +14,7 @@ import {
   validateTableExists,
   validateColumnInTable,
   validateOrderByColumns,
+  validatePartitionByColumns,
   resolveSelectColumns,
   sanitizePartitionBy,
   sanitizeOrderByExpr,
@@ -44,6 +45,9 @@ export function createRunningTotalTool(
         await validateTableExists(adapter, input.table);
         await validateColumnInTable(adapter, input.table, input.column);
         await validateOrderByColumns(adapter, input.table, input.orderBy);
+        if (input.partitionBy) {
+          await validatePartitionByColumns(adapter, input.table, input.partitionBy);
+        }
 
         const { columnList: columns, hint } = await resolveSelectColumns(
           adapter,
