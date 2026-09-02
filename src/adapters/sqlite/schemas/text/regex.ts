@@ -54,7 +54,7 @@ export const RegexExtractSchema = z.object({
     .describe("Deprecated: Use conditions instead"),
   limit: z.preprocess(
     coerceNumber,
-    z.number().max(1000).optional().default(100),
+    z.number().int().max(1000).optional().default(100),
   ),
 });
 
@@ -82,7 +82,7 @@ export const RegexMatchSchema = z.object({
     .describe("Deprecated: Use conditions instead"),
   limit: z.preprocess(
     coerceNumber,
-    z.number().max(1000).optional().default(100),
+    z.number().int().max(1000).optional().default(100),
   ),
 });
 

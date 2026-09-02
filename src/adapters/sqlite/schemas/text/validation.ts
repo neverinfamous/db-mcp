@@ -49,11 +49,12 @@ export const TextValidateSchema = z.object({
     .string()
     .optional()
     .describe("Deprecated: Use conditions instead"),
-  limit: z.preprocess(coerceNumber, z.number().optional().default(100)),
+  limit: z.preprocess(coerceNumber, z.number().int().optional().default(100)),
   maxInvalid: z.preprocess(
     coerceNumber,
     z
       .number()
+      .int()
       .optional()
       .default(20)
       .describe(
