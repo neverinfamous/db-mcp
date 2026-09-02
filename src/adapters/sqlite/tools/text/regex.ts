@@ -13,7 +13,8 @@ import type {
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import { sanitizeIdentifier } from "../../../../utils/index.js";
-import { formatHandlerError } from "../../../../utils/errors/index.js";
+import { formatHandlerError, TimeoutError } from "../../../../utils/errors/index.js";
+import vm from "node:vm";
 import {
   RegexMatchOutputSchema,
   TextSplitOutputSchema,
@@ -23,6 +24,45 @@ import {
   RegexMatchSchema,
   TextSplitSchema,
 } from "../../schemas/text.js";
+
+function executeRegexSafely(
+  pattern: string,
+  values: string[],
+  operation: "match" | "extract",
+  groupIndex = 0
+) {
+  const context = vm.createContext({
+    pattern,
+    values,
+    groupIndex,
+    results: []
+  });
+
+  const code = operation === "match" 
+    ? `
+      const regex = new RegExp(pattern);
+      for (let i = 0; i < values.length; i++) {
+        results.push(regex.test(values[i]));
+      }
+    `
+    : `
+      const regex = new RegExp(pattern);
+      for (let i = 0; i < values.length; i++) {
+        const match = regex.exec(values[i]);
+        results.push(match ? (match[groupIndex] ?? null) : null);
+      }
+    `;
+
+  try {
+    vm.runInContext(code, context, { timeout: 1000 });
+    return context.results as (boolean | string | null)[];
+  } catch (err: unknown) {
+    if (err instanceof Error && err.message.includes("timed out")) {
+      throw new TimeoutError("Regex execution timed out. Pattern may be too complex (possible ReDoS).", "REGEX_TIMEOUT", { timeoutMs: 1000 });
+    }
+    throw err;
+  }
+}
 
 /**
  * Extract text using regex pattern
@@ -63,10 +103,9 @@ export function createRegexExtractTool(adapter: SqliteAdapter): ToolDefinition {
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 
-        // Apply regex in JavaScript
-        const regex = new RegExp(input.pattern);
-        const extracts = (result.rows ?? [])
-          .map((row) => {
+        // Apply regex safely in JavaScript
+        const rawRows = result.rows ?? [];
+        const values = rawRows.map(row => {
             const rawValue = row["value"];
             let value: string;
             if (typeof rawValue === "string") {
@@ -78,21 +117,26 @@ export function createRegexExtractTool(adapter: SqliteAdapter): ToolDefinition {
             } else {
               value = JSON.stringify(rawValue).substring(0, 10000);
             }
-            const match = regex.exec(value);
-            // Safely coerce rowid to number, defaulting to row index or 0
-            const rawRowid = row["id"];
-            const rowid =
-              typeof rawRowid === "number"
-                ? rawRowid
-                : typeof rawRowid === "string"
-                  ? parseInt(rawRowid, 10) || 0
-                  : 0;
-            return {
-              rowid,
-              extracted: match ? (match[input.groupIndex] ?? null) : null,
-            };
-          })
-          .filter((r) => r.extracted !== null);
+            return value;
+        });
+
+        const extractResults = executeRegexSafely(input.pattern, values, "extract", input.groupIndex) as (string | null)[];
+
+        const extracts = [];
+        for (let i = 0; i < rawRows.length; i++) {
+            const extracted = extractResults[i];
+            if (extracted !== null) {
+                const row = rawRows[i];
+                const rawRowid = row["id"];
+                const rowid =
+                  typeof rawRowid === "number"
+                    ? rawRowid
+                    : typeof rawRowid === "string"
+                      ? parseInt(rawRowid, 10) || 0
+                      : 0;
+                extracts.push({ rowid, extracted });
+            }
+        }
 
         return {
           success: true,
@@ -143,10 +187,9 @@ export function createRegexMatchTool(adapter: SqliteAdapter): ToolDefinition {
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 
-        // Apply regex in JavaScript
-        const regex = new RegExp(input.pattern);
-        const matches = (result.rows ?? [])
-          .filter((row) => {
+        // Apply regex safely in JavaScript
+        const rawRows = result.rows ?? [];
+        const values = rawRows.map(row => {
             const rawValue = row["value"];
             let value: string;
             if (typeof rawValue === "string") {
@@ -158,19 +201,26 @@ export function createRegexMatchTool(adapter: SqliteAdapter): ToolDefinition {
             } else {
               value = JSON.stringify(rawValue).substring(0, 10000);
             }
-            return regex.test(value);
-          })
-          .map((row) => {
-            // Ensure rowid is a number for output schema compliance
-            const rawRowid = row["id"];
-            const rowid =
-              typeof rawRowid === "number"
-                ? rawRowid
-                : typeof rawRowid === "string"
-                  ? parseInt(rawRowid, 10) || 0
-                  : 0;
-            return { ...row, rowid };
-          });
+            return value;
+        });
+
+        const matchResults = executeRegexSafely(input.pattern, values, "match") as boolean[];
+        
+        const matches = [];
+        for (let i = 0; i < rawRows.length; i++) {
+            if (matchResults[i]) {
+                const row = rawRows[i];
+                // Ensure rowid is a number for output schema compliance
+                const rawRowid = row["id"];
+                const rowid =
+                  typeof rawRowid === "number"
+                    ? rawRowid
+                    : typeof rawRowid === "string"
+                      ? parseInt(rawRowid, 10) || 0
+                      : 0;
+                matches.push({ ...row, rowid });
+            }
+        }
 
         return {
           success: true,
