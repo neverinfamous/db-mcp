@@ -209,8 +209,10 @@ export function createConstraintAnalysisTool(
                 !fkColumns.has(colName) &&
                 (col.pk) === 0
               ) {
-                // Try to infer the referenced table name
-                const inferredTable = colName.replace(/_id$/i, "");
+                let inferredTable = colName.replace(/_id$/i, "");
+                if (inferredTable === "") {
+                  inferredTable = "parent_table";
+                }
                 findings.push({
                   type: "missing_fk",
                   severity: "info",
