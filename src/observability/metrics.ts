@@ -124,8 +124,8 @@ export class MetricsRegistry {
       const db = this.systemDb.getDb();
       // Initialize lastAuditLogId on first run
       if (this.lastAuditLogId === 0) {
-        const maxId = db.prepare("SELECT MAX(id) as max_id FROM audit_logs").get() as { max_id?: number };
-        if (maxId && maxId.max_id) {
+        const maxId = db.prepare("SELECT MAX(id) as max_id FROM audit_logs").get() as { max_id?: number } | undefined;
+        if (maxId?.max_id !== undefined && maxId.max_id !== null) {
           this.lastAuditLogId = maxId.max_id;
         }
         return;
@@ -136,32 +136,20 @@ export class MetricsRegistry {
         FROM audit_logs
         WHERE id > ?
         GROUP BY tool
-      `).all(this.lastAuditLogId) as Array<{ tool: string, calls: number, errors: number, tokens: number }>;
+      `).all(this.lastAuditLogId) as { tool: string; calls: number; errors: number; tokens: number }[];
 
       for (const row of rows) {
-        if (!row || typeof row !== "object") continue;
-        const tool = "tool" in row ? String(row.tool) : "unknown";
-        const calls = "calls" in row ? Number(row.calls) : 0;
-        const errors = "errors" in row ? Number(row.errors) : 0;
-        const tokens = "tokens" in row ? Number(row.tokens) : 0;
-
-        const metric = this.getOrCreateTool(tool);
-        metric.calls += calls;
-        
-        if (typeof metric.errors === "number") {
-          metric.errors += errors;
-        } else {
-          (metric.errors as any)["historical"] = ((metric.errors as any)["historical"] || 0) + errors;
-        }
-        
-        metric.outputTokens += tokens;
+        const metric = this.getOrCreateTool(row.tool);
+        metric.calls += row.calls;
+        metric.errors += row.errors;
+        metric.outputTokens += row.tokens;
       }
 
-      const maxIdRow = db.prepare("SELECT MAX(id) as max_id FROM audit_logs").get() as { max_id?: number };
-      if (maxIdRow && maxIdRow.max_id) {
+      const maxIdRow = db.prepare("SELECT MAX(id) as max_id FROM audit_logs").get() as { max_id?: number } | undefined;
+      if (maxIdRow?.max_id !== undefined && maxIdRow.max_id !== null) {
         this.lastAuditLogId = maxIdRow.max_id;
       }
-    } catch (err) {
+    } catch {
       // Ignore gracefully
     }
   }
