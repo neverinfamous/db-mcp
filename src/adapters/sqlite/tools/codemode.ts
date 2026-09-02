@@ -77,7 +77,7 @@ function createExecuteCodeTool(adapter: SqliteAdapter): ToolDefinition {
     group: "codemode",
     inputSchema: ExecuteCodeSchema,
     outputSchema: ExecuteCodeOutputSchema,
-    requiredScopes: ["read"],
+    requiredScopes: ["write"],
     annotations: {
       title: "Execute Code (Sandbox)",
       readOnlyHint: false,
