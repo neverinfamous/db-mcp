@@ -86,7 +86,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
 
       // Verify table exists
       const tableCheck = await adapter.executeReadQuery(
-        `SELECT 1 FROM sqlite_master WHERE type='table' AND name=? UNION ALL SELECT 1 FROM sqlite_temp_master WHERE type='table' AND name=?`,
+        `SELECT name FROM sqlite_master WHERE type='table' AND name COLLATE NOCASE = ? UNION ALL SELECT name FROM sqlite_temp_master WHERE type='table' AND name COLLATE NOCASE = ?`,
         [input.table, input.table],
       );
       if ((tableCheck.rows?.length ?? 0) === 0) {
@@ -106,6 +106,10 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
           sql: "",
         };
       }
+      const row = tableCheck.rows![0];
+      if (!row) throw new Error("Unreachable");
+      const actualTableName = row["name"] as string;
+      quotedTable = sanitizeIdentifier(actualTableName);
 
       let sql = "";
       try {
@@ -141,7 +145,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
             const existingCols = (colCheck.rows ?? []).map(
               (r) => r["name"] as string,
             );
-            if (existingCols.includes(input.column)) {
+            if (existingCols.some(c => c.toLowerCase() === input.column!.toLowerCase())) {
               return {
                 ...formatHandlerError(
                   new ConflictError(
@@ -246,7 +250,8 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
             const colNames = (colInfo.rows ?? []).map(
               (r) => r["name"] as string,
             );
-            if (!colNames.includes(input.column)) {
+            const sourceCol = colNames.find(c => c.toLowerCase() === input.column!.toLowerCase());
+            if (!sourceCol) {
               return {
                 ...formatHandlerError(
                   new ResourceNotFoundError(
@@ -254,7 +259,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
                     "COLUMN_NOT_FOUND",
                     {
                       resourceType: "column",
-                      resourceName: input.column,
+                      resourceName: input.column!,
                     },
                   ),
                 ),
@@ -263,7 +268,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
             }
 
             // Check target name doesn't already exist
-            if (colNames.includes(input.newName)) {
+            if (colNames.some(c => c.toLowerCase() === input.newName!.toLowerCase())) {
               return {
                 ...formatHandlerError(
                   new ConflictError(
@@ -275,7 +280,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
               };
             }
 
-            const oldCol = quoteIdentifier(input.column);
+            const oldCol = quoteIdentifier(sourceCol);
             const newCol = quoteIdentifier(input.newName);
             sql = `ALTER TABLE ${quotedTable} RENAME COLUMN ${oldCol} TO ${newCol}`;
             break;
@@ -300,7 +305,8 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
             const dropColNames = (dropColInfo.rows ?? []).map(
               (r) => r["name"] as string,
             );
-            if (!dropColNames.includes(input.column)) {
+            const dropColTarget = dropColNames.find(c => c.toLowerCase() === input.column!.toLowerCase());
+            if (!dropColTarget) {
               return {
                 ...formatHandlerError(
                   new ResourceNotFoundError(
@@ -308,7 +314,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
                     "COLUMN_NOT_FOUND",
                     {
                       resourceType: "column",
-                      resourceName: input.column,
+                      resourceName: input.column!,
                     },
                   ),
                 ),
@@ -329,7 +335,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
               };
             }
 
-            const dropCol = quoteIdentifier(input.column);
+            const dropCol = quoteIdentifier(dropColTarget);
             sql = `ALTER TABLE ${quotedTable} DROP COLUMN ${dropCol}`;
             break;
           }
@@ -362,7 +368,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
 
             // Check new name doesn't exist
             const newTableCheck = await adapter.executeReadQuery(
-              `SELECT 1 FROM sqlite_master WHERE name=? UNION ALL SELECT 1 FROM sqlite_temp_master WHERE name=?`,
+              `SELECT 1 FROM sqlite_master WHERE name COLLATE NOCASE = ? UNION ALL SELECT 1 FROM sqlite_temp_master WHERE name COLLATE NOCASE = ?`,
               [input.newName, input.newName],
             );
             if ((newTableCheck.rows?.length ?? 0) > 0) {
