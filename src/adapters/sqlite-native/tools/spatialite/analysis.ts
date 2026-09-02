@@ -116,21 +116,12 @@ export function createSpatialAnalysisTool(
           }
 
           case "nearest_neighbor": {
-            if (!input.targetTable) {
-              return {
-                success: false,
-                error:
-                  "Missing required parameter 'targetTable' for nearest neighbor analysis",
-                code: "VALIDATION_ERROR",
-                category: "validation" as const,
-                recoverable: false,
-              };
-            }
+            const nnTarget = input.targetTable ?? input.sourceTable;
             const geomCol = sanitizeIdentifier(input.geometryColumn);
             const srcTable = sanitizeIdentifier(input.sourceTable);
-            const tgtTable = sanitizeIdentifier(input.targetTable);
+            const tgtTable = sanitizeIdentifier(nnTarget);
             // Exclude self-matches when tables are the same and excludeSelf is true
-            const sameTable = input.sourceTable === input.targetTable;
+            const sameTable = input.sourceTable === nnTarget;
             const selfFilter =
               sameTable && input.excludeSelf ? "WHERE s.rowid != t.rowid" : "";
             // Conditionally include WKT geometry based on includeGeometry param
