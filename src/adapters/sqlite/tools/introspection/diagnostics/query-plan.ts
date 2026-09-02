@@ -58,14 +58,16 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
           };
         }
 
-        // Only allow read-only queries
-        const upper = sql.toUpperCase();
-        if (!upper.startsWith("SELECT") && !upper.startsWith("WITH")) {
+        // Strip comments for validation
+        const stripped = sql.replace(/--.*$|\/\*[\s\S]*?\*\//gm, "").trim().toUpperCase();
+        
+        // Only allow data statements that can be planned
+        if (!/^(?:SELECT|WITH|UPDATE|DELETE|INSERT)\b/.test(stripped)) {
           return {
             success: false,
             error:
-              "Only SELECT and WITH (CTE) queries can be analyzed. Received: " +
-              upper.substring(0, 20),
+              "Only SELECT, WITH, UPDATE, DELETE, and INSERT queries can be analyzed. Received: " +
+              stripped.substring(0, 20),
             code: "VALIDATION_ERROR",
             category: "validation",
             recoverable: false,

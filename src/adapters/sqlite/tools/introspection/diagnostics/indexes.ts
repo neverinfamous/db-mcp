@@ -334,9 +334,10 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
         ) {
           for (const query of input.queriesToAnalyze) {
             try {
-              // Don't run EXPLAIN QUERY PLAN on DML/DDL that might mutate if an agent accidentally sent one.
+              // Don't run EXPLAIN QUERY PLAN on DDL. SQLite EXPLAIN is safe for DML (SELECT/WITH/UPDATE/DELETE/INSERT)
               // Safe query check:
-              if (/^\s*(?:SELECT|WITH)/i.test(query)) {
+              const stripped = query.replace(/--.*$|\/\*[\s\S]*?\*\//gm, "").trim();
+              if (/^(?:SELECT|WITH|UPDATE|DELETE|INSERT)\b/i.test(stripped)) {
                 const planResult = await adapter.executeReadQuery(
                   `EXPLAIN QUERY PLAN ${query}`,
                 );
