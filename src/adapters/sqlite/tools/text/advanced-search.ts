@@ -65,7 +65,7 @@ export function createAdvancedSearchTool(
           // validateWhereClause() removed
           conditions = ` AND ${buildWhereClause(input.conditions, input.whereClause).sql}`;
         }
-        const query = `SELECT rowid as id, ${column} AS value FROM ${table} WHERE ${column} IS NOT NULL${conditions} LIMIT 100`;
+        const query = `SELECT rowid as id, ${column} AS value FROM ${table} WHERE ${column} IS NOT NULL${conditions} LIMIT 10000`;
         const result = await adapter.executeReadQuery(query, queryParams);
 
         if (!result.rows || result.rows.length === 0) {

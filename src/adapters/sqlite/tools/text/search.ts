@@ -50,7 +50,7 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
         const column = sanitizeIdentifier(input.column);
         await validateColumnExists(adapter, input.table, input.column);
 
-        const sql = `SELECT ${column} FROM ${table} WHERE ${column} IS NOT NULL LIMIT 100`;
+        const sql = `SELECT ${column} FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
         const result = await adapter.executeReadQuery(sql, queryParams);
 
         const matches: {
@@ -62,10 +62,26 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
 
         for (const row of result.rows ?? []) {
           const rawValue = row[input.column];
-          const value =
-            typeof rawValue === "string"
-              ? rawValue
-              : JSON.stringify(rawValue ?? "");
+          let value = "";
+          if (typeof rawValue === "string") {
+            value = rawValue;
+          } else if (typeof rawValue === "number" || typeof rawValue === "boolean") {
+            value = String(rawValue);
+          } else if (rawValue !== null && rawValue !== undefined) {
+            if (Buffer.isBuffer(rawValue) || rawValue instanceof Uint8Array) {
+              try {
+                value = new TextDecoder().decode(rawValue);
+              } catch {
+                value = "";
+              }
+            } else if (typeof rawValue === "object") {
+              try {
+                value = JSON.stringify(rawValue);
+              } catch {
+                value = "";
+              }
+            }
+          }
 
           if (input.tokenize) {
             // Token-based matching: split into words and find best match
@@ -175,7 +191,7 @@ export function createPhoneticMatchTool(
         // against individual words (consistent with advanced_search behavior).
         // SQLite's native soundex() computes on the full string, which doesn't
         // support per-word matching.
-        const sql = `SELECT * FROM ${table} WHERE ${column} IS NOT NULL LIMIT 100`;
+        const sql = `SELECT * FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
         if (input.algorithm === "soundex") {
           const result = await adapter.executeReadQuery(sql, queryParams);
 
@@ -187,10 +203,26 @@ export function createPhoneticMatchTool(
 
           for (const row of result.rows ?? []) {
             const rawValue = row[input.column];
-            const value =
-              typeof rawValue === "string"
-                ? rawValue
-                : JSON.stringify(rawValue ?? "");
+            let value = "";
+            if (typeof rawValue === "string") {
+              value = rawValue;
+            } else if (typeof rawValue === "number" || typeof rawValue === "boolean") {
+              value = String(rawValue);
+            } else if (rawValue !== null && rawValue !== undefined) {
+              if (Buffer.isBuffer(rawValue) || rawValue instanceof Uint8Array) {
+                try {
+                  value = new TextDecoder().decode(rawValue);
+                } catch {
+                  value = "";
+                }
+              } else if (typeof rawValue === "object") {
+                try {
+                  value = JSON.stringify(rawValue);
+                } catch {
+                  value = "";
+                }
+              }
+            }
             const words = value.split(/\s+/).filter((w) => w.length > 0);
 
             for (const word of words) {
@@ -228,10 +260,26 @@ export function createPhoneticMatchTool(
 
           for (const row of result.rows ?? []) {
             const rawValue = row[input.column];
-            const value =
-              typeof rawValue === "string"
-                ? rawValue
-                : JSON.stringify(rawValue ?? "");
+            let value = "";
+            if (typeof rawValue === "string") {
+              value = rawValue;
+            } else if (typeof rawValue === "number" || typeof rawValue === "boolean") {
+              value = String(rawValue);
+            } else if (rawValue !== null && rawValue !== undefined) {
+              if (Buffer.isBuffer(rawValue) || rawValue instanceof Uint8Array) {
+                try {
+                  value = new TextDecoder().decode(rawValue);
+                } catch {
+                  value = "";
+                }
+              } else if (typeof rawValue === "object") {
+                try {
+                  value = JSON.stringify(rawValue);
+                } catch {
+                  value = "";
+                }
+              }
+            }
             const words = value.split(/\s+/).filter((w) => w.length > 0);
 
             for (const word of words) {

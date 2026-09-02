@@ -99,7 +99,7 @@ export function createRegexExtractTool(adapter: SqliteAdapter): ToolDefinition {
             queryParams.push(...whereParams);
           }
         }
-        sql += ` LIMIT ${input.limit}`;
+        sql += ` LIMIT 10000`;
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 
@@ -183,7 +183,7 @@ export function createRegexMatchTool(adapter: SqliteAdapter): ToolDefinition {
             queryParams.push(...whereParams);
           }
         }
-        sql += ` LIMIT ${input.limit}`;
+        sql += ` LIMIT 10000`;
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 
@@ -266,7 +266,7 @@ export function createTextSplitTool(adapter: SqliteAdapter): ToolDefinition {
             queryParams.push(...whereParams);
           }
         }
-        sql += ` LIMIT ${input.limit}`;
+        sql += ` LIMIT 10000`;
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 
