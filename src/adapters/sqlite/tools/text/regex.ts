@@ -124,6 +124,7 @@ export function createRegexExtractTool(adapter: SqliteAdapter): ToolDefinition {
 
         const extracts = [];
         for (let i = 0; i < rawRows.length; i++) {
+            if (extracts.length >= (input.limit ?? 100)) break;
             const extracted = extractResults[i];
             const row = rawRows[i];
             if (extracted !== null && row) {
@@ -208,6 +209,7 @@ export function createRegexMatchTool(adapter: SqliteAdapter): ToolDefinition {
         
         const matches = [];
         for (let i = 0; i < rawRows.length; i++) {
+            if (matches.length >= (input.limit ?? 100)) break;
             const row = rawRows[i];
             if (matchResults[i] && row) {
                 // Ensure rowid is a number for output schema compliance
@@ -275,6 +277,7 @@ export function createTextSplitTool(adapter: SqliteAdapter): ToolDefinition {
         const n = rawRows.length;
         const rows: { rowid: number; parts: string[] }[] = [];
         for (let i = 0; i < n; i++) {
+          if (rows.length >= (input.limit ?? 100)) break;
           const row = rawRows[i];
           if (row) {
             const rawRowid = row["id"];

@@ -294,7 +294,7 @@ describe("createVectorCreateTableTool", () => {
       ctx,
     )) as any;
     expect(result.success).toBe(false);
-    expect(result.error).toContain("Dimensions");
+    expect(result.error).toContain("dimensions: Too small");
   });
 
   it("should create without additional columns", async () => {
@@ -536,7 +536,9 @@ describe("createVectorDeleteTool", () => {
   });
 
   it("should handle empty IDs array", async () => {
-    const tool = createVectorDeleteTool(createMockAdapter());
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery.mockResolvedValue({ rows: [{ "1": 1 }] });
+    const tool = createVectorDeleteTool(adapter);
     const result = (await tool.handler(
       { table: "vecs", idColumn: "id", ids: [] },
       ctx,

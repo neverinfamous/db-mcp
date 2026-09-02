@@ -71,7 +71,7 @@ export const DropTableOutputSchema = z
   .extend(ErrorFieldsMixin.shape);
 
 export const CreateTableSchema = z.object({
-  table: z.string().min(1, "Table name is required").describe("Name of the table to create"),
+  table: z.string().default("").describe("Name of the table to create"),
   tableName: z.string().optional().describe("Alias for table"),
   columns: z
     .array(
@@ -125,12 +125,12 @@ export const CreateTableSchema = z.object({
 });
 
 export const DescribeTableSchema = z.object({
-  table: z.string().min(1, "Table name is required").describe("Name of the table to describe"),
+  table: z.string().default("").describe("Name of the table to describe"),
   tableName: z.string().optional().describe("Alias for table"),
 });
 
 export const DropTableSchema = z.object({
-  table: z.string().min(1, "Table name is required").describe("Name of the table to drop"),
+  table: z.string().default("").describe("Name of the table to drop"),
   tableName: z.string().optional().describe("Alias for table"),
   ifExists: z
     .boolean()

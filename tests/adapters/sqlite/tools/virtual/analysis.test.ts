@@ -30,7 +30,7 @@ describe("Analysis Tools", () => {
       const adapter = createMockAdapter();
       // Throw on the first dbstat query, but succeed on fallback queries
       vi.mocked(adapter.executeReadQuery).mockImplementation(
-        async (sql: string) => {
+        async (sql: string, params?: any[]) => {
           if (sql.includes("dbstat")) {
             throw new Error("dbstat not available");
           }
@@ -38,9 +38,10 @@ describe("Analysis Tools", () => {
             return { rows: [{ page_count: 5 }] };
           }
           if (
-            sql.includes("sqlite_master WHERE type='table' AND name='my_table'")
+            sql.includes("sqlite_master") && !sql.includes("NOT LIKE")
           ) {
-            return { rows: [{ name: "my_table" }] };
+            if ((params && params[0] === "missing") || sql.includes("'missing'")) return { rows: [] };
+            return { rows: [{ "1": 1, name: "my_table" }] };
           }
           if (sql.includes("COUNT(*) as count")) {
             return { rows: [{ count: 1050 }] };

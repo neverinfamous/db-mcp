@@ -190,9 +190,17 @@ describe("createIndexStatsTool", () => {
           ],
         });
       }
-      if (sql.includes("PRAGMA index_info")) {
+      if (sql.includes("PRAGMA index_info") || sql.includes("pragma_index_info")) {
         return Promise.resolve({
-          rows: [{ name: "name", seqno: 0 }],
+          rows: [{ name: "name", seqno: 0 }, { name: "email", seqno: 0 }],
+        });
+      }
+      if (sql.includes("PRAGMA index_list") || sql.includes("pragma_index_list")) {
+        return Promise.resolve({
+          rows: [
+            { name: "idx_email", unique: 1, partial: 0 },
+            { name: "idx_name", unique: 0, partial: 0 }
+          ]
         });
       }
       return Promise.resolve({ rows: [] });
@@ -235,8 +243,15 @@ describe("createIndexStatsTool", () => {
           ],
         });
       }
-      if (sql.includes("PRAGMA index_info")) {
+      if (sql.includes("PRAGMA index_info") || sql.includes("pragma_index_info")) {
         return Promise.resolve({ rows: [{ name: "active", seqno: 0 }] });
+      }
+      if (sql.includes("PRAGMA index_list") || sql.includes("pragma_index_list")) {
+        return Promise.resolve({
+          rows: [
+            { name: "idx_active", unique: 0, partial: 1 }
+          ]
+        });
       }
       return Promise.resolve({ rows: [] });
     });

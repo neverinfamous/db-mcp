@@ -110,7 +110,8 @@ describe("createJsonDiffTool", () => {
       },
       context,
     )) as any;
-    expect(resultMax.success).toBe(true);
+    expect(resultMax.success).toBe(false);
+    expect(resultMax.error).toContain("<=100");
   });
 
   it("should apply where clauses", async () => {
