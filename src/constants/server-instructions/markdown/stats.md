@@ -14,7 +14,7 @@ sqlite.stats.statsPercentile({
 sqlite.stats.statsHistogram({ table: "products", column: "price", buckets: 10 });
 sqlite.stats.statsCorrelation({ table: "data", column1: "x", column2: "y" }); // Pearson coefficient
 sqlite.stats.statsDistinct({ table: "orders", column: "status" }); // distinct values
-sqlite.stats.statsSample({ table: "orders", sampleSize: 100 }); // random sample
+sqlite.stats.statsSample({ table: "orders", sampleSize: 50 }); // random sample
 sqlite.stats.statsSummary({
   table: "data",
   columns: ["price", "quantity", "discount"],
