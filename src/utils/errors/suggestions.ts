@@ -58,6 +58,13 @@ const ERROR_SUGGESTIONS: {
     category: ErrorCategory.VALIDATION,
   },
   {
+    pattern: /object name reserved for internal use/i,
+    suggestion:
+      "Names starting with 'sqlite_' are reserved for internal SQLite use. Choose a different name.",
+    category: ErrorCategory.VALIDATION,
+    code: "RESERVED_NAME",
+  },
+  {
     pattern: /json path must start with \$|bad json path/i,
     suggestion:
       "JSON paths use $ as the root. Example: $.name, $.items[0], $.nested.property",
