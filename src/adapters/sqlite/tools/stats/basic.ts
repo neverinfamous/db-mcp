@@ -212,31 +212,40 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       try {
         const input = GroupByStatsSchema.parse(params);
+        
+        const tableName = input.table ?? input.tableName;
+        const valueCol = input.valueColumn ?? input.column;
+        const groupByCol = input.groupByColumn ?? input.groupBy;
+        const statType = input.stat ?? "count";
+        
+        if (!tableName) throw new ValidationError("table (or tableName) is required");
+        if (!valueCol) throw new ValidationError("valueColumn (or column) is required");
+        if (!groupByCol) throw new ValidationError("groupByColumn (or groupBy) is required");
+
         const queryParams: unknown[] = [];
 
         // Handler-side enum validation (schema uses z.string() to prevent raw MCP -32602)
         if (
-          !input.stat ||
           !VALID_STAT_TYPES.includes(
-            input.stat as (typeof VALID_STAT_TYPES)[number],
+            statType as (typeof VALID_STAT_TYPES)[number],
           )
         ) {
           throw new ValidationError(
-            `Invalid stat '${input.stat ?? ""}'. Must be one of: ${VALID_STAT_TYPES.join(", ")}`,
+            `Invalid stat '${statType}'. Must be one of: ${VALID_STAT_TYPES.join(", ")}`,
           );
         }
 
-        await validateColumnsExist(adapter, input.table, [input.valueColumn, input.groupByColumn]);
+        await validateColumnsExist(adapter, tableName, [valueCol, groupByCol]);
 
-        if (input.stat !== "count") {
-          await validateNumericColumn(adapter, input.table, input.valueColumn);
+        if (statType !== "count") {
+          await validateNumericColumn(adapter, tableName, valueCol);
         }
 
-        const table = sanitizeIdentifier(input.table);
-        const valueColumn = sanitizeIdentifier(input.valueColumn);
-        const groupByColumn = sanitizeIdentifier(input.groupByColumn);
+        const table = sanitizeIdentifier(tableName);
+        const valueColumn = sanitizeIdentifier(valueCol);
+        const groupByColumn = sanitizeIdentifier(groupByCol);
 
-        const statFunc = input.stat.toUpperCase();
+        const statFunc = statType.toUpperCase();
         const orderCol =
           input.orderBy === "value" ? "stat_value" : groupByColumn;
 

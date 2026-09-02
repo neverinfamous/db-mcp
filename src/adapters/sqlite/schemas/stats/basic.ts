@@ -123,12 +123,16 @@ export const StatsCountSchema = z.object({
 });
 
 export const GroupByStatsSchema = z.object({
-  table: z.string().describe("Table name"),
-  valueColumn: z.string().describe("Column for statistical value"),
-  groupByColumn: z.string().describe("Column to group by"),
+  table: z.string().optional().describe("Table name"),
+  tableName: z.string().optional().describe("Alias for table name"),
+  valueColumn: z.string().optional().describe("Column for statistical value"),
+  column: z.string().optional().describe("Alias for valueColumn"),
+  groupByColumn: z.string().optional().describe("Column to group by"),
+  groupBy: z.string().optional().describe("Alias for groupByColumn"),
   stat: z
     .string()
-    .describe("Statistic type: 'sum', 'avg', 'min', 'max', or 'count'"),
+    .optional()
+    .describe("Statistic type: 'sum', 'avg', 'min', 'max', or 'count' (default: 'count')"),
   conditions: z
     .array(WhereConditionSchema)
     .optional()
