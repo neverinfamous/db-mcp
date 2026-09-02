@@ -84,14 +84,15 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
 
         const toNumberOrNull = (val: unknown): number | null => {
           if (val === null || val === undefined) return null;
-          if (typeof val === "number") return val;
+          if (typeof val === "number") return Number.isFinite(val) ? val : null;
           const num = Number(val);
-          return Number.isNaN(num) ? null : num;
+          return Number.isFinite(num) ? num : null;
         };
 
         const minVal = toNumberOrNull(row?.["min"]);
         const maxVal = toNumberOrNull(row?.["max"]);
-        const rangeVal = minVal !== null && maxVal !== null ? maxVal - minVal : null;
+        const rangeValRaw = minVal !== null && maxVal !== null ? maxVal - minVal : null;
+        const rangeVal = rangeValRaw !== null && Number.isFinite(rangeValRaw) ? rangeValRaw : null;
 
         return {
           success: true,
@@ -133,7 +134,7 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
         const input = StatsCountSchema.parse(aliasedParams);
         const queryParams: unknown[] = [];
 
-        if (input.column) {
+        if (input.column && input.column !== "*") {
           await validateColumnExists(adapter, input.table, input.column);
         } else {
           const tableCheck = await adapter.executeReadQuery(
@@ -155,16 +156,16 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
 
         const table = sanitizeIdentifier(input.table);
 
-        if (input.distinct && !input.column) {
+        if (input.distinct && (!input.column || input.column === "*")) {
           throw new ValidationError(
-            "Distinct count requires a column name to be specified",
+            "Distinct count requires a specific column name to be specified (cannot use *)",
             "INVALID_INPUT",
-            { suggestion: "Provide a column name when distinct is true" }
+            { suggestion: "Provide a specific column name when distinct is true" }
           );
         }
 
         let countExpr: string;
-        if (input.column) {
+        if (input.column && input.column !== "*") {
           const column = sanitizeIdentifier(input.column);
           countExpr = input.distinct
             ? `COUNT(DISTINCT ${column})`
