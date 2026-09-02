@@ -62,6 +62,16 @@ export function createJsonPrettyTool(): ToolDefinition {
           formatted: pretty,
         });
       } catch (error: unknown) {
+        if (error instanceof SyntaxError) {
+          return Promise.resolve({
+            success: false,
+            error: error.message,
+            code: "MALFORMED_JSON",
+            category: "validation",
+            suggestion: "The JSON data provided is malformed. Ensure the input string is valid JSON.",
+            recoverable: false
+          });
+        }
         if (error instanceof Error && error.message === "Maximum call stack size exceeded") {
           return Promise.resolve({
             success: false,
