@@ -106,7 +106,8 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
           sql: "",
         };
       }
-      const row = tableCheck.rows![0];
+      const rows = tableCheck.rows ?? [];
+      const row = rows[0];
       if (!row) throw new Error("Unreachable");
       const actualTableName = row["name"] as string;
       quotedTable = sanitizeIdentifier(actualTableName);
@@ -145,7 +146,8 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
             const existingCols = (colCheck.rows ?? []).map(
               (r) => r["name"] as string,
             );
-            if (existingCols.some(c => c.toLowerCase() === input.column!.toLowerCase())) {
+            const colStr = input.column;
+            if (existingCols.some(c => c.toLowerCase() === colStr.toLowerCase())) {
               return {
                 ...formatHandlerError(
                   new ConflictError(
@@ -250,16 +252,17 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
             const colNames = (colInfo.rows ?? []).map(
               (r) => r["name"] as string,
             );
-            const sourceCol = colNames.find(c => c.toLowerCase() === input.column!.toLowerCase());
+            const renameColStr = input.column;
+            const sourceCol = colNames.find(c => c.toLowerCase() === renameColStr.toLowerCase());
             if (!sourceCol) {
               return {
                 ...formatHandlerError(
                   new ResourceNotFoundError(
-                    `Column '${input.column}' does not exist in table '${input.table}'`,
+                    `Column '${renameColStr}' does not exist in table '${input.table}'`,
                     "COLUMN_NOT_FOUND",
                     {
                       resourceType: "column",
-                      resourceName: input.column!,
+                      resourceName: renameColStr,
                     },
                   ),
                 ),
@@ -268,11 +271,12 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
             }
 
             // Check target name doesn't already exist
-            if (colNames.some(c => c.toLowerCase() === input.newName!.toLowerCase())) {
+            const newNameStr = input.newName;
+            if (colNames.some(c => c.toLowerCase() === newNameStr.toLowerCase())) {
               return {
                 ...formatHandlerError(
                   new ConflictError(
-                    `Column '${input.newName}' already exists in table '${input.table}'`,
+                    `Column '${newNameStr}' already exists in table '${input.table}'`,
                     "COLUMN_EXISTS",
                   ),
                 ),
@@ -305,16 +309,17 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
             const dropColNames = (dropColInfo.rows ?? []).map(
               (r) => r["name"] as string,
             );
-            const dropColTarget = dropColNames.find(c => c.toLowerCase() === input.column!.toLowerCase());
+            const dropColStr = input.column;
+            const dropColTarget = dropColNames.find(c => c.toLowerCase() === dropColStr.toLowerCase());
             if (!dropColTarget) {
               return {
                 ...formatHandlerError(
                   new ResourceNotFoundError(
-                    `Column '${input.column}' does not exist in table '${input.table}'`,
+                    `Column '${dropColStr}' does not exist in table '${input.table}'`,
                     "COLUMN_NOT_FOUND",
                     {
                       resourceType: "column",
-                      resourceName: input.column!,
+                      resourceName: dropColStr,
                     },
                   ),
                 ),
@@ -366,16 +371,17 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
               };
             }
 
+            const newTableNameStr = input.newName;
             // Check new name doesn't exist
             const newTableCheck = await adapter.executeReadQuery(
               `SELECT 1 FROM sqlite_master WHERE name COLLATE NOCASE = ? UNION ALL SELECT 1 FROM sqlite_temp_master WHERE name COLLATE NOCASE = ?`,
-              [input.newName, input.newName],
+              [newTableNameStr, newTableNameStr],
             );
             if ((newTableCheck.rows?.length ?? 0) > 0) {
               return {
                 ...formatHandlerError(
                   new ConflictError(
-                    `Table '${input.newName}' already exists`,
+                    `Table '${newTableNameStr}' already exists`,
                     "TABLE_EXISTS",
                   ),
                 ),
@@ -383,7 +389,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
               };
             }
 
-            const newTable = quoteIdentifier(input.newName);
+            const newTable = quoteIdentifier(newTableNameStr);
             sql = `ALTER TABLE ${quotedTable} RENAME TO ${newTable}`;
             break;
           }
