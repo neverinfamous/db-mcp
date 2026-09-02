@@ -109,18 +109,35 @@ export function createSpatialIndexTool(
           };
         }
 
-        // Helper: check if spatial index exists for this table/column
-        const indexExists = async (): Promise<boolean> => {
-          const idxCheck = await adapter.executeReadQuery(
-            `SELECT spatial_index_enabled FROM geometry_columns WHERE f_table_name = '${input.tableName}' AND f_geometry_column = '${input.geometryColumn}'`,
+        // Helper: get geometry column info
+        const getGeoColumn = async (): Promise<Record<string, unknown> | undefined> => {
+          const check = await adapter.executeReadQuery(
+            `SELECT spatial_index_enabled FROM geometry_columns WHERE f_table_name = ? AND f_geometry_column = ?`,
+            [input.tableName, input.geometryColumn]
           );
-          const val = idxCheck.rows?.[0]?.["spatial_index_enabled"];
+          return check.rows?.[0];
+        };
+
+        const geoCol = await getGeoColumn();
+        if (!geoCol) {
+          return {
+            success: false,
+            error: `Geometry column '${input.geometryColumn}' not found in table '${input.tableName}' or not registered as a spatial column`,
+            code: "COLUMN_NOT_FOUND",
+            category: "resource" as const,
+            suggestion: "Ensure the column exists and was created as a spatial geometry column.",
+            recoverable: false,
+          };
+        }
+
+        const indexExists = (): boolean => {
+          const val = geoCol["spatial_index_enabled"];
           return val === 1 || val === "1";
         };
 
         switch (input.action) {
           case "create": {
-            if (await indexExists()) {
+            if (indexExists()) {
               return {
                 success: true,
                 message: `Spatial index already exists on ${input.tableName}.${input.geometryColumn}`,
@@ -149,7 +166,7 @@ export function createSpatialIndexTool(
           }
 
           case "drop": {
-            if (!(await indexExists())) {
+            if (!(indexExists())) {
               return {
                 success: true,
                 message: `No spatial index exists on ${input.tableName}.${input.geometryColumn}`,
@@ -178,7 +195,7 @@ export function createSpatialIndexTool(
           }
 
           case "check": {
-            const hasIndex = await indexExists();
+            const hasIndex = indexExists();
             if (!hasIndex) {
               return {
                 success: true,
