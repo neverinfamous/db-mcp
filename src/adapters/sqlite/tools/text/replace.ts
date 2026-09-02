@@ -61,10 +61,7 @@ export function createTextReplaceTool(adapter: SqliteAdapter): ToolDefinition {
         const replace = replaceStr.replace(/'/g, "''");
 
         // validateWhereClause() removed
-        const { sql: whereSql, params: whereParams } = buildWhereClause(
-          input.conditions,
-          input.whereClause,
-        );
+        const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions);
         let sql = `UPDATE ${table} SET ${column} = replace(${column}, '${search}', '${replace}')`;
 
         const matchCondition = `instr(${column}, '${search}') > 0`;

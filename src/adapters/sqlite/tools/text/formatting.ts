@@ -61,10 +61,7 @@ export function createTextConcatTool(adapter: SqliteAdapter): ToolDefinition {
 
         let sql = `SELECT ${concatExpr} as concatenated FROM ${table}`;
         if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(
-            input.conditions,
-            input.whereClause,
-          );
+          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions);
           if (whereSql !== "") {
             sql += ` WHERE ${whereSql}`;
             queryParams.push(...whereParams);
@@ -136,10 +133,7 @@ export function createTextTrimTool(adapter: SqliteAdapter): ToolDefinition {
 
         let sql = `SELECT rowid as __rowid, ${trimFunc}(${column}) as trimmed FROM ${table}`;
         if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(
-            input.conditions,
-            input.whereClause,
-          );
+          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions);
           if (whereSql !== "") {
             sql += ` WHERE ${whereSql}`;
             queryParams.push(...whereParams);
@@ -216,10 +210,7 @@ export function createTextCaseTool(adapter: SqliteAdapter): ToolDefinition {
 
         let sql = `SELECT rowid as __rowid, ${caseFunc}(${column}) as transformed FROM ${table}`;
         if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(
-            input.conditions,
-            input.whereClause,
-          );
+          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions);
           if (whereSql !== "") {
             sql += ` WHERE ${whereSql}`;
             queryParams.push(...whereParams);

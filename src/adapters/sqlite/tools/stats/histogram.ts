@@ -62,10 +62,7 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
           COUNT(CASE WHEN typeof(${column}) IN ('integer', 'real') THEN ${column} END) as cnt 
         FROM ${table}`;
         if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(
-            input.conditions,
-            input.whereClause,
-          );
+          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions);
           if (whereSql !== "") {
             minMaxSql += ` WHERE ${whereSql}`;
             queryParams1.push(...whereParams);
@@ -120,10 +117,7 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
         let sql = `SELECT ${bucketCases.join(", ")} FROM ${table}`;
         const queryParams2: unknown[] = [];
         if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(
-            input.conditions,
-            input.whereClause,
-          );
+          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions);
           if (whereSql !== "") {
             sql += ` WHERE ${whereSql}`;
             queryParams2.push(...whereParams);

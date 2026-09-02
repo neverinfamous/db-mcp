@@ -66,10 +66,7 @@ export function createJsonKeysTool(adapter: SqliteAdapter): ToolDefinition {
         // json_each returns: key, value, type, atom, id, parent, fullkey, path
         let sql: string;
         if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(
-            input.conditions,
-            input.whereClause,
-          );
+          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions);
           if (whereSql !== "") {
             sql = `SELECT DISTINCT json_each.key FROM (SELECT * FROM ${table} WHERE ${whereSql}) AS t CROSS JOIN json_each(t.${column}, ?) WHERE json_each.key IS NOT NULL`;
             queryParams.push(...whereParams, path);
@@ -133,10 +130,7 @@ export function createJsonEachTool(adapter: SqliteAdapter): ToolDefinition {
         // If the source table has any of these columns (e.g., 'id'), they must be qualified
         let sql: string;
         if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(
-            input.conditions,
-            input.whereClause,
-          );
+          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions);
           if (whereSql !== "") {
             // Apply the WHERE clause in a subquery on the base table to completely avoid
             // column ambiguity when joining against json_each
@@ -220,10 +214,7 @@ export function createJsonGroupArrayTool(
 
         let sql = `SELECT ${selectClause} FROM ${table}`;
         if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(
-            input.conditions,
-            input.whereClause,
-          );
+          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions);
           if (whereSql !== "") {
             sql += ` WHERE ${whereSql}`;
             queryParams.push(...whereParams);
@@ -305,10 +296,7 @@ export function createJsonGroupObjectTool(
           // Build subquery that computes the aggregate grouped by key
           let subquery = `SELECT ${keyCol} as agg_key, ${input.aggregateFunction} as agg_value FROM ${table}`;
           if (input.conditions || input.whereClause) {
-            const { sql: whereSql, params: whereParams } = buildWhereClause(
-              input.conditions,
-              input.whereClause,
-            );
+            const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions);
             if (whereSql !== "") {
               subquery += ` WHERE ${whereSql}`;
               queryParams.push(...whereParams);
@@ -380,10 +368,7 @@ export function createJsonGroupObjectTool(
 
         let sql = `SELECT ${selectClause} FROM ${table}`;
         if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(
-            input.conditions,
-            input.whereClause,
-          );
+          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions);
           if (whereSql !== "") {
             sql += ` WHERE ${whereSql}`;
             queryParams.push(...whereParams);

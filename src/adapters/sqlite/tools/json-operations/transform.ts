@@ -126,10 +126,7 @@ export function createJsonbConvertTool(adapter: SqliteAdapter): ToolDefinition {
         let baseWhere = "";
         
         if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(
-            input.conditions,
-            input.whereClause,
-          );
+          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions);
           if (whereSql !== "") {
             baseWhere = whereSql;
             countSql += ` WHERE ${whereSql}`;
@@ -304,10 +301,7 @@ export function createJsonNormalizeColumnTool(
         // 2. Get text JSON for normalization processing
         let selectSql = `SELECT _rowid_ AS _rid_, ${column} as raw_data, CASE WHEN json_error_position(${column}) = 0 THEN json(${column}) ELSE NULL END as json_data, CASE WHEN json_error_position(${column}) = 0 THEN 1 ELSE 0 END as is_valid FROM ${table}`;
         if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(
-            input.conditions,
-            input.whereClause,
-          );
+          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions);
           if (whereSql !== "") {
             selectSql += ` WHERE ${whereSql}`;
             queryParams.push(...whereParams);

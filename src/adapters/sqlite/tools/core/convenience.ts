@@ -99,7 +99,6 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
         if (input.conditions !== undefined && input.conditions.length > 0) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(
             input.conditions,
-            input.whereClause,
           );
           if (whereSql !== "") {
             clauses.push(`(${whereSql})`);
@@ -163,7 +162,6 @@ export function createExistsTool(adapter: SqliteAdapter): ToolDefinition {
         if (input.conditions !== undefined && input.conditions.length > 0) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(
             input.conditions,
-            input.whereClause,
           );
           if (whereSql !== "") {
             clauses.push(`(${whereSql})`);

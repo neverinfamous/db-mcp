@@ -61,10 +61,7 @@ export function createPercentileTool(adapter: SqliteAdapter): ToolDefinition {
 
         let whereSql = "";
         if (input.conditions || input.whereClause) {
-          const { sql: wSql, params: wParams } = buildWhereClause(
-            input.conditions,
-            input.whereClause,
-          );
+          const { sql: wSql, params: wParams } = buildWhereClause(input.conditions);
           if (wSql !== "") {
             whereSql = wSql;
             queryParams.push(...wParams);

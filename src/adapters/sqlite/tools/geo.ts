@@ -400,10 +400,7 @@ function createGeoClusterTool(adapter: SqliteAdapter): ToolDefinition {
                   AVG(${lonColumn}) as center_lon
               FROM ${table}
               ${(() => {
-                const { sql: wSql, params: wParams } = buildWhereClause(
-                  input.conditions,
-                  input.whereClause,
-                );
+                const { sql: wSql, params: wParams } = buildWhereClause(input.conditions);
                 const notNullCond = `${latColumn} IS NOT NULL AND ${lonColumn} IS NOT NULL`;
                 if (wSql) {
                   queryParams.push(...wParams);

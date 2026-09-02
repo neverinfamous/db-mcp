@@ -84,10 +84,7 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
           FROM ${table}
           WHERE ${col1} IS NOT NULL AND ${col2} IS NOT NULL`;
         if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(
-            input.conditions,
-            input.whereClause,
-          );
+          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions);
           if (whereSql !== "") {
             sql += ` AND ${whereSql}`;
             queryParams.push(...whereParams);

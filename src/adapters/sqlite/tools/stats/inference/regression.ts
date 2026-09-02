@@ -59,7 +59,7 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const { sql: whereSql, params: whereParams } = input.conditions
-          ? buildWhereClause(input.conditions, input.whereClause)
+          ? buildWhereClause(input.conditions)
           : { sql: "", params: [] };
 
         const andClause = input.conditions

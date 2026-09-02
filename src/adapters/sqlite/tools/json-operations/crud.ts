@@ -109,10 +109,7 @@ export function createJsonExtractTool(adapter: SqliteAdapter): ToolDefinition {
         let sql = `SELECT json_extract(${column}, ?) as value, json_type(${column}, ?) as type FROM ${table}`;
         queryParams.push(input.path, input.path);
         if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(
-            input.conditions,
-            input.whereClause,
-          );
+          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions);
           if (whereSql !== "") {
             sql += ` WHERE ${whereSql}`;
             queryParams.push(...whereParams);
@@ -193,10 +190,7 @@ export function createJsonSetTool(adapter: SqliteAdapter): ToolDefinition {
 
         const valueJson = JSON.stringify(input.value);
         // validateWhereClause() removed
-        const { sql: whereSql, params: whereParams } = buildWhereClause(
-          input.conditions,
-          input.whereClause,
-        );
+        const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions);
         const sql = `UPDATE ${table} SET ${column} = json_set(${column}, ?, json(?))${whereSql ? " WHERE " + whereSql : ""}`;
         queryParams.push(input.path, valueJson, ...whereParams);
 
@@ -248,10 +242,7 @@ export function createJsonRemoveTool(adapter: SqliteAdapter): ToolDefinition {
         validateJsonPath(input.path);
 
         // validateWhereClause() removed
-        const { sql: whereSql, params: whereParams } = buildWhereClause(
-          input.conditions,
-          input.whereClause,
-        );
+        const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions);
         const sql = `UPDATE ${table} SET ${column} = json_remove(${column}, ?)${whereSql ? " WHERE " + whereSql : ""}`;
         queryParams.push(input.path, ...whereParams);
 
@@ -308,10 +299,7 @@ export function createJsonTypeTool(adapter: SqliteAdapter): ToolDefinition {
         let sql = `SELECT json_type(${column}, ?) as type FROM ${table}`;
         queryParams.push(path);
         if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(
-            input.conditions,
-            input.whereClause,
-          );
+          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions);
           if (whereSql !== "") {
             sql += ` WHERE ${whereSql}`;
             queryParams.push(...whereParams);
@@ -366,10 +354,7 @@ export function createJsonArrayLengthTool(
         let sql = `SELECT json_array_length(${column}, ?) as length FROM ${table}`;
         queryParams.push(path);
         if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(
-            input.conditions,
-            input.whereClause,
-          );
+          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions);
           if (whereSql !== "") {
             sql += ` WHERE ${whereSql}`;
             queryParams.push(...whereParams);
@@ -431,10 +416,7 @@ export function createJsonArrayAppendTool(
 
         const valueJson = JSON.stringify(input.value);
         // validateWhereClause() removed
-        const { sql: whereSql, params: whereParams } = buildWhereClause(
-          input.conditions,
-          input.whereClause,
-        );
+        const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions);
 
         const checkSql = `SELECT count(*) as count FROM ${table} WHERE (json_type(${column}, ?) NOT IN ('array') AND json_type(${column}, ?) IS NOT NULL)${whereSql ? " AND (" + whereSql + ")" : ""}`;
         const checkParams = [input.path, input.path, ...whereParams];

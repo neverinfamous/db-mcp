@@ -72,7 +72,7 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const { sql: whereSql, params: whereParams } = (input.conditions || input.whereClause)
-          ? buildWhereClause(input.conditions, input.whereClause)
+          ? buildWhereClause(input.conditions)
           : { sql: "", params: [] };
 
         const conditions = (input.conditions || input.whereClause)
