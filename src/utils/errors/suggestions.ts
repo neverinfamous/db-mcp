@@ -162,6 +162,13 @@ const ERROR_SUGGESTIONS: {
     category: ErrorCategory.QUERY,
     code: "MALFORMED_JSON",
   },
+  {
+    pattern: /JSON cannot hold BLOB values/i,
+    suggestion:
+      "SQLite JSON functions cannot process BLOB data directly. You must convert the BLOB to text (e.g., using hex() or casting) or omit it from the JSON operation.",
+    category: ErrorCategory.VALIDATION,
+    code: "TYPE_MISMATCH",
+  },
 
   // FTS5 syntax errors (must come before general syntax error)
   {
