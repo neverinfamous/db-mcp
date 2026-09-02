@@ -99,7 +99,7 @@ export function parseVector(value: unknown): number[] {
     }
   } else if (value instanceof Float32Array || value instanceof Float64Array) {
     result = Array.from(value);
-  } else if (value !== null && typeof value === "object" && (Buffer.isBuffer(value) || value instanceof Uint8Array)) {
+  } else if (value !== null && typeof value === "object" && ((typeof Buffer !== "undefined" && Buffer.isBuffer(value)) || value instanceof Uint8Array)) {
     try {
       const str = new TextDecoder().decode(value);
       const parsed: unknown = JSON.parse(str);
