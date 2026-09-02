@@ -116,7 +116,7 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
       // Build column definitions
       let columnDefs: string[];
       try {
-        columnDefs = input.columns.map((col) => {
+        columnDefs = await Promise.all(input.columns.map(async (col) => {
           let safeType: string;
           try {
             safeType = validateColumnType(col.type);
@@ -132,6 +132,7 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
           if (col.generatedAs) {
             try {
               validateQuery(`SELECT 1 WHERE (${col.generatedAs})`, true);
+              await adapter.executeReadQuery(`EXPLAIN SELECT 1 WHERE (${col.generatedAs})`);
             } catch (error: unknown) {
               throw new ValidationError(
                 `Invalid expression for generated column '${col.name}': ${error instanceof Error ? error.message : String(error)}`,
@@ -155,6 +156,7 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
                 // If it starts and ends with parentheses, assume it's an expression like (strftime('%s','now'))
                 try {
                    validateQuery(`SELECT 1 WHERE ${col.defaultValue}`, true);
+                   await adapter.executeReadQuery(`EXPLAIN SELECT 1 WHERE ${col.defaultValue}`);
                    defaultVal = col.defaultValue;
                 } catch {
                    // Fallback to literal string if it doesn't validate as an expression
@@ -182,7 +184,7 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
             parts.push(`DEFAULT ${defaultVal}`);
           }
           return parts.join(" ");
-        });
+        }));
       } catch (error: unknown) {
         return { ...formatHandlerError(error), sql: "" };
       }
@@ -209,6 +211,7 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
         for (const chk of input.checkConstraints) {
           try {
             validateQuery(`SELECT 1 WHERE ${chk}`, true);
+            await adapter.executeReadQuery(`EXPLAIN SELECT 1 WHERE ${chk}`);
           } catch (error: unknown) {
             return {
               ...formatHandlerError(

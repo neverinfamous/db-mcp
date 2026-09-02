@@ -185,7 +185,7 @@ export class SchemaManager {
              p.pk, 
              p.dflt_value
            FROM sqlite_master m
-           LEFT JOIN pragma_table_info(m.name) p
+           LEFT JOIN pragma_table_xinfo(m.name) p
            WHERE m.name IN (${placeholders})
            ORDER BY m.name, p.cid`,
            safeTables
@@ -213,7 +213,7 @@ export class SchemaManager {
         for (const table of safeTables) {
           try {
             const result = await this.executor.executeReadQuery(
-              `PRAGMA table_info(${quoteIdentifier(table)})`,
+              `PRAGMA table_xinfo(${quoteIdentifier(table)})`,
             );
             const tableInfo = tableMap.get(table);
             if (tableInfo) {
@@ -251,7 +251,7 @@ export class SchemaManager {
              p.pk, 
              p.dflt_value
            FROM sqlite_master m
-           LEFT JOIN pragma_table_info(m.name) p
+           LEFT JOIN pragma_table_xinfo(m.name) p
            WHERE m.name IN (${placeholders})
            ORDER BY m.name, p.cid`,
            vBatch
@@ -278,7 +278,7 @@ export class SchemaManager {
         for (const vTable of vBatch) {
           try {
             const vResult = await this.executor.executeReadQuery(
-              `PRAGMA table_info(${quoteIdentifier(vTable)})`,
+              `PRAGMA table_xinfo(${quoteIdentifier(vTable)})`,
             );
             const tableInfo = tableMap.get(vTable);
             if (tableInfo) {
@@ -324,7 +324,7 @@ export class SchemaManager {
     // Use quoteIdentifier to safely construct queries for any valid SQLite table name
     const safeTable = quoteIdentifier(tableName);
     const result = await this.executor.executeReadQuery(
-      `PRAGMA table_info(${safeTable})`,
+      `PRAGMA table_xinfo(${safeTable})`,
     );
 
     // Check if table exists (PRAGMA returns empty for non-existent tables)
