@@ -50,7 +50,7 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const { sql: whereSql, params: whereParams } = input.conditions
-          ? buildWhereClause(input.conditions)
+          ? buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined))
           : { sql: "", params: [] };
 
         const conditions = (input.conditions ? ` AND ${whereSql}` : "") +

@@ -61,7 +61,7 @@ export function createTextNormalizeTool(
 
         let sql = `SELECT rowid as id, ${column} as value FROM ${table}`;
         if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions);
+          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
           if (whereSql !== "") {
             sql += ` WHERE ${whereSql}`;
             queryParams.push(...whereParams);
@@ -193,7 +193,7 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
 
         let sql = `SELECT rowid as id, ${column} as value FROM ${table}`;
         if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions);
+          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
           if (whereSql !== "") {
             sql += ` WHERE ${whereSql}`;
             queryParams.push(...whereParams);

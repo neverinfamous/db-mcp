@@ -62,7 +62,7 @@ export function createAdvancedSearchTool(
         // Fetch candidate rows
         let conditions = "";
         if (input.conditions || input.whereClause) {
-          const whereResult = buildWhereClause(input.conditions);
+          const whereResult = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
           conditions = ` AND ${whereResult.sql}`;
           queryParams.push(...whereResult.params);
         }

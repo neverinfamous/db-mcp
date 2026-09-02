@@ -101,7 +101,7 @@ export function createJsonSecurityScanTool(
         const queryParams: unknown[] = [];
         let sql = `SELECT CASE WHEN json_error_position(${column}) = 0 THEN json(${column}) ELSE NULL END as json_data FROM ${table}`;
         if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions);
+          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
           if (whereSql !== "") {
             sql += ` WHERE ${whereSql}`;
             queryParams.push(...whereParams);

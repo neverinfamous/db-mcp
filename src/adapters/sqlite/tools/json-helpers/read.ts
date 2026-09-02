@@ -77,7 +77,7 @@ export function createJsonSelectTool(adapter: SqliteAdapter): ToolDefinition {
 
         let sql = `SELECT ${selectClause} FROM ${safeTable}`;
         if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions);
+          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
           if (whereSql !== "") {
             sql += ` WHERE ${whereSql}`;
             queryParams.push(...whereParams);

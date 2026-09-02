@@ -144,7 +144,7 @@ export function createJsonUpdateTool(adapter: SqliteAdapter): ToolDefinition {
 
         const valueJson = JSON.stringify(input.value);
         // validateWhereClause() removed
-        const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions);
+        const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
         let sql = `UPDATE ${safeTable} SET ${safeColumn} = json_replace(${safeColumn}, ?, json(?))`;
         if (whereSql) {
           sql += ` WHERE ${whereSql}`;
@@ -212,7 +212,7 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
         const mergeJson = JSON.stringify(input.mergeData);
 
         // Use json_patch for deep merge (RFC 7396) or json_set for shallow merge
-        const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions);
+        const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
         let sql: string;
         
         // Deep merge or non-object primitives -> use json_patch

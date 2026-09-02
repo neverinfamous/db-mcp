@@ -113,7 +113,7 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
         // Get total row count for context
         let countSql = `SELECT COUNT(*) as total FROM ${table}`;
         if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions);
+          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
           if (whereSql !== "") {
             countSql += ` WHERE ${whereSql}`;
             queryParams.push(...whereParams);
@@ -129,7 +129,7 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
         let sql = `SELECT ${columnList} FROM ${table}`;
         const queryParams2: unknown[] = [];
         if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions);
+          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
           if (whereSql !== "") {
             sql += ` WHERE ${whereSql}`;
             queryParams2.push(...whereParams);

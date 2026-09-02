@@ -61,7 +61,7 @@ export function createDistinctValuesTool(
         let sql = `SELECT DISTINCT ${column} as value FROM ${table}`;
         let whereSqlStr = "";
         if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions);
+          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
           if (whereSql !== "") {
             whereSqlStr = ` WHERE ${whereSql}`;
             sql += whereSqlStr;
@@ -202,7 +202,7 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
 
           let sql = `SELECT ${selectParts.join(", ")} FROM ${table}`;
           if (input.conditions || input.whereClause) {
-            const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions);
+            const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
             if (whereSql !== "") {
               sql += ` WHERE ${whereSql}`;
               queryParams.push(...whereParams);
@@ -289,7 +289,7 @@ export function createFrequencyTool(adapter: SqliteAdapter): ToolDefinition {
                   FROM ${table}`;
         let whereSqlStr = "";
         if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions);
+          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
           if (whereSql !== "") {
             whereSqlStr = ` WHERE ${whereSql}`;
             sql += whereSqlStr;

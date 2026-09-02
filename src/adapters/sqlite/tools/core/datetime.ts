@@ -69,7 +69,7 @@ export function createDateAddTool(adapter: SqliteAdapter): ToolDefinition {
           clauses.push(`(${sanitizeWhereClause(input.whereClause)})`);
         }
         if (input.conditions && input.conditions.length > 0) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions);
+          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
           if (whereSql !== "") {
             clauses.push(`(${whereSql})`);
             queryParams.push(...whereParams);
@@ -209,7 +209,7 @@ export function createDateDiffTool(adapter: SqliteAdapter): ToolDefinition {
           clauses.push(`(${sanitizeWhereClause(input.whereClause)})`);
         }
         if (input.conditions && input.conditions.length > 0) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions);
+          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
           if (whereSql !== "") {
             clauses.push(`(${whereSql})`);
             queryParams.push(...whereParams);
