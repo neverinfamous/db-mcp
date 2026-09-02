@@ -191,6 +191,7 @@ const ERROR_SUGGESTIONS: {
     suggestion:
       "Check SQL syntax. Common issues: missing quotes, commas, parentheses, or reserved word conflicts.",
     category: ErrorCategory.QUERY,
+    code: "QUERY_ERROR",
   },
   {
     pattern: /UNIQUE constraint failed/i,
