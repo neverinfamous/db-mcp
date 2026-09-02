@@ -116,6 +116,15 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
               let finalValue = value;
               if (finalValue !== null && typeof finalValue === "object" && !Buffer.isBuffer(finalValue)) {
                 if (finalValue instanceof Date) {
+                  if (isNaN(finalValue.getTime())) {
+                    return {
+                      success: false,
+                      error: `Invalid date value for column: '${key}'`,
+                      code: "VALIDATION_ERROR",
+                      category: "validation" as const,
+                      recoverable: false,
+                    };
+                  }
                   finalValue = finalValue.toISOString();
                 } else {
                   finalValue = JSON.stringify(finalValue);
@@ -187,6 +196,15 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
             let finalValue = value;
             if (finalValue !== null && typeof finalValue === "object" && !Buffer.isBuffer(finalValue)) {
               if (finalValue instanceof Date) {
+                if (isNaN(finalValue.getTime())) {
+                  return {
+                    success: false,
+                    error: `Invalid date value for column: '${key}'`,
+                    code: "VALIDATION_ERROR",
+                    category: "validation" as const,
+                    recoverable: false,
+                  };
+                }
                 finalValue = finalValue.toISOString();
               } else {
                 finalValue = JSON.stringify(finalValue);
