@@ -191,7 +191,7 @@ export function createJsonSetTool(adapter: SqliteAdapter): ToolDefinition {
         const valueJson = JSON.stringify(input.value);
         // validateWhereClause() removed
         const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
-        const sql = `UPDATE ${table} SET ${column} = json_set(${column}, ?, json(?))${whereSql ? " WHERE " + whereSql : ""}`;
+        const sql = `UPDATE ${table} SET ${column} = json_set(ifnull(${column}, '{}'), ?, json(?))${whereSql ? " WHERE " + whereSql : ""}`;
         queryParams.push(input.path, valueJson, ...whereParams);
 
         const result = await adapter.executeWriteQuery(sql, queryParams);
@@ -431,7 +431,7 @@ export function createJsonArrayAppendTool(
           );
         }
 
-        const sql = `UPDATE ${table} SET ${column} = json_set(${column}, ?, json_insert(ifnull(json_extract(${column}, ?), '[]'), '$[#]', json(?)))${whereSql ? " WHERE " + whereSql : ""}`;
+        const sql = `UPDATE ${table} SET ${column} = json_set(ifnull(${column}, '{}'), ?, json_insert(ifnull(json_extract(${column}, ?), '[]'), '$[#]', json(?)))${whereSql ? " WHERE " + whereSql : ""}`;
         queryParams.push(input.path, input.path, valueJson, ...whereParams);
 
         const result = await adapter.executeWriteQuery(sql, queryParams);
