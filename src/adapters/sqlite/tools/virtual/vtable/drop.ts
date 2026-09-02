@@ -58,6 +58,14 @@ export function createDropVirtualTableTool(
           const sql = `DROP TABLE ${tableName}`;
           await adapter.executeWriteQuery(sql);
 
+          // Clean up potential FTS5 sync triggers if they exist
+          const aiTrigger = sanitizeIdentifier(`${input.tableName}_ai`);
+          const adTrigger = sanitizeIdentifier(`${input.tableName}_ad`);
+          const auTrigger = sanitizeIdentifier(`${input.tableName}_au`);
+          await adapter.executeWriteQuery(`DROP TRIGGER IF EXISTS ${aiTrigger}`);
+          await adapter.executeWriteQuery(`DROP TRIGGER IF EXISTS ${adTrigger}`);
+          await adapter.executeWriteQuery(`DROP TRIGGER IF EXISTS ${auTrigger}`);
+
           return {
             success: true,
             message: `Dropped virtual table '${input.tableName}'`,
