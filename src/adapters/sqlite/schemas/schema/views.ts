@@ -40,18 +40,20 @@ export const ListViewsSchema = z.object({
     .string()
     .optional()
     .describe("Optional LIKE pattern to filter views"),
-  excludeSystemViews: z
-    .boolean()
-    .optional()
-    .default(true)
-    .describe(
-      "Exclude SpatiaLite system views (default: true). Set to false to include all views.",
-    ),
+  excludeSystemViews: z.preprocess(
+    coerceBoolean,
+    z.boolean()
+      .optional()
+      .default(true)
+      .describe(
+        "Exclude SpatiaLite system views (default: true). Set to false to include all views.",
+      ),
+  ),
 });
 
 export const DropViewSchema = z.object({
   viewName: z.string().describe("Name of the view to drop"),
-  ifExists: z.boolean().optional().default(false),
+  ifExists: z.preprocess(coerceBoolean, z.boolean().optional().default(false)),
 });
 
 export type CreateViewInput = z.infer<typeof CreateViewSchema>;

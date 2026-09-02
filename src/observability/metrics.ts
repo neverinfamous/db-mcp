@@ -116,8 +116,62 @@ export class MetricsRegistry {
     }
   }
 
+  private lastAuditLogId = 0;
+
+  private syncFromDb(): void {
+    if (!this.systemDb) return;
+    try {
+      const db = this.systemDb.getDb();
+      // Initialize lastAuditLogId on first run
+      if (this.lastAuditLogId === 0) {
+        const maxId = db.prepare("SELECT MAX(id) as max_id FROM audit_logs").get() as { max_id?: number };
+        if (maxId && maxId.max_id) {
+          this.lastAuditLogId = maxId.max_id;
+        }
+        return;
+      }
+
+      const rows = db.prepare(`
+        SELECT tool, COUNT(*) as calls, SUM(CASE WHEN success = 0 THEN 1 ELSE 0 END) as errors, SUM(ifnull(tokenEstimate, 0)) as tokens
+        FROM audit_logs
+        WHERE id > ?
+        GROUP BY tool
+      `).all(this.lastAuditLogId) as Array<{ tool: string, calls: number, errors: number, tokens: number }>;
+
+      for (const row of rows) {
+        if (!row || typeof row !== "object") continue;
+        const tool = "tool" in row ? String(row.tool) : "unknown";
+        const calls = "calls" in row ? Number(row.calls) : 0;
+        const errors = "errors" in row ? Number(row.errors) : 0;
+        const tokens = "tokens" in row ? Number(row.tokens) : 0;
+
+        const metric = this.getOrCreateTool(tool);
+        metric.calls += calls;
+        
+        if (typeof metric.errors === "number") {
+          metric.errors += errors;
+        } else {
+          (metric.errors as any)["historical"] = ((metric.errors as any)["historical"] || 0) + errors;
+        }
+        
+        metric.outputTokens += tokens;
+      }
+
+      const maxIdRow = db.prepare("SELECT MAX(id) as max_id FROM audit_logs").get() as { max_id?: number };
+      if (maxIdRow && maxIdRow.max_id) {
+        this.lastAuditLogId = maxIdRow.max_id;
+      }
+    } catch (err) {
+      // Ignore gracefully
+    }
+  }
+
   private startFlushTimer(): void {
     if (this.flushTimer) clearInterval(this.flushTimer);
+    
+    // Poll for live deltas every second to support concurrent lazy processes
+    setInterval(() => this.syncFromDb(), 1000).unref();
+
     // Flush metrics every 5 minutes
     this.flushTimer = setInterval(
       () => {
