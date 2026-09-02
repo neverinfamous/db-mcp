@@ -287,8 +287,8 @@ export function createAnalyzeJsonSchemaTool(
         const safeTable = sanitizeIdentifier(input.table);
         const safeColumn = sanitizeIdentifier(input.column);
 
-        // Sample rows - wrap column with json() to handle both text JSON and JSONB binary data
-        const sql = `SELECT json(${safeColumn}) as json_data FROM ${safeTable} LIMIT ${input.sampleSize}`;
+        // Sample rows - use json_valid to avoid SQLite engine aborting the entire query on malformed JSON rows
+        const sql = `SELECT CASE WHEN json_valid(${safeColumn}) THEN json(${safeColumn}) ELSE NULL END as json_data, json_valid(${safeColumn}) as is_valid FROM ${safeTable} LIMIT ${input.sampleSize}`;
         const result = await adapter.executeReadQuery(sql, queryParams);
 
         // Infer schema
@@ -309,6 +309,13 @@ export function createAnalyzeJsonSchemaTool(
           const row = rows[i];
           if (!row) continue;
           const jsonData = row["json_data"];
+          const isValid = row["is_valid"];
+          
+          if (isValid === 0) {
+            errorCount++;
+            continue;
+          }
+          
           if (jsonData === null || jsonData === undefined) {
             nullCount++;
             continue;
