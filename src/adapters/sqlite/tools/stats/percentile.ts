@@ -104,10 +104,11 @@ export function createPercentileTool(adapter: SqliteAdapter): ToolDefinition {
           
           const pResult = await adapter.executeReadQuery(pSql, queryParams);
           const pRow = pResult.rows?.[0];
+          const val = pRow ? Number(pRow["value"]) : null;
           
           percentiles.push({
             percentile: p,
-            value: pRow ? Number(pRow["value"]) : null,
+            value: val !== null && Number.isNaN(val) ? null : val,
           });
         }
 

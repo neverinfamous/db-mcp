@@ -120,8 +120,8 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
         const varianceY = Math.max(0, n * sumY2 - sumY * sumY);
         const denominator = Math.sqrt(varianceX * varianceY);
 
-        const correlation = denominator === 0 ? 0 : numerator / denominator;
-        const roundedCorrelation = Number.isNaN(correlation)
+        const correlation = denominator === 0 ? null : numerator / denominator;
+        const roundedCorrelation = correlation === null || Number.isNaN(correlation)
           ? null
           : Math.round(correlation * 10000) / 10000;
 
