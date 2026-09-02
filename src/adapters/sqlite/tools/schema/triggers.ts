@@ -16,6 +16,7 @@ import { isSpatialiteSystemTable, isSpatialiteSystemTrigger } from "./system-fil
 import {
   formatHandlerError,
   ValidationError,
+  ResourceNotFoundError,
 } from "../../../../utils/errors/index.js";
 import {
   ListTriggersSchema,
@@ -67,12 +68,14 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
           );
           if ((tableCheck.rows?.length ?? 0) === 0) {
             return formatHandlerError(
-              new ValidationError(
+              new ResourceNotFoundError(
                 `Table '${input.table}' does not exist`,
                 "TABLE_NOT_FOUND",
                 {
                   suggestion:
                     "Table not found. Run sqlite_list_tables to see available tables.",
+                  resourceType: "table",
+                  resourceName: input.table,
                 },
               ),
             );
@@ -202,12 +205,14 @@ export function createCreateTriggerTool(
       if ((tableCheck.rows?.length ?? 0) === 0) {
         return {
           ...formatHandlerError(
-            new ValidationError(
+            new ResourceNotFoundError(
               `Table '${input.table}' does not exist`,
               "TABLE_NOT_FOUND",
               {
                 suggestion:
                   "Table not found. Run sqlite_list_tables to see available tables.",
+                resourceType: "table",
+                resourceName: input.table,
               },
             ),
           ),
@@ -365,12 +370,14 @@ export function createDropTriggerTool(adapter: SqliteAdapter): ToolDefinition {
           };
         }
         return formatHandlerError(
-          new ValidationError(
+          new ResourceNotFoundError(
             `Trigger '${input.name}' does not exist`,
             "TRIGGER_NOT_FOUND",
             {
               suggestion:
                 "Trigger not found. Run sqlite_list_triggers to see available triggers.",
+              resourceType: "trigger",
+              resourceName: input.name,
             },
           ),
         );

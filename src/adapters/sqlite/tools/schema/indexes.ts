@@ -24,6 +24,7 @@ import { validateTableExists } from "../column-validation.js";
 import {
   formatHandlerError,
   ValidationError,
+  ResourceNotFoundError,
 } from "../../../../utils/errors/index.js";
 import { resolveAliases } from "../../types.js";
 import {
@@ -281,11 +282,13 @@ export function createDropIndexTool(adapter: SqliteAdapter): ToolDefinition {
           };
         }
         return formatHandlerError(
-          new ValidationError(
+          new ResourceNotFoundError(
             `Index '${input.indexName}' does not exist`,
             "INDEX_NOT_FOUND",
             {
               suggestion: "Index not found. Run sqlite_get_indexes to see available indexes.",
+              resourceType: "index",
+              resourceName: input.indexName,
             }
           ),
         );
