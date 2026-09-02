@@ -131,7 +131,7 @@ export function createSeriesTableTool(adapter: SqliteAdapter): ToolDefinition {
           `
           WITH RECURSIVE
             cnt(x) AS (
-               SELECT ${input.start}
+               SELECT ${input.start} WHERE ${input.start} ${operator} ${input.stop}
                UNION ALL
                SELECT x + (${input.step}) FROM cnt
                 WHERE x + (${input.step}) ${operator} ${input.stop}
