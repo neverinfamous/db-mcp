@@ -11,7 +11,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly, write, destructive } from "../../../../utils/annotations.js";
-import { sanitizeIdentifier, quoteIdentifier } from "../../../../utils/index.js";
+import { quoteIdentifier } from "../../../../utils/index.js";
 import { isSpatialiteSystemTable, isSpatialiteSystemTrigger } from "./system-filters.js";
 import {
   formatHandlerError,
@@ -165,12 +165,13 @@ export function createCreateTriggerTool(
 
       // Validate trigger name
       try {
-        sanitizeIdentifier(input.name);
-      } catch {
+        quoteIdentifier(input.name);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : String(error);
         return {
           ...formatHandlerError(
             new ValidationError(
-              `Invalid trigger name '${input.name}': must be a non-empty string starting with a letter or underscore`,
+              `Invalid trigger name '${input.name}': ${msg}`,
             ),
           ),
           sql: "",
@@ -180,12 +181,13 @@ export function createCreateTriggerTool(
       // Validate table name
       let quotedTable: string;
       try {
-        quotedTable = sanitizeIdentifier(input.table);
-      } catch {
+        quotedTable = quoteIdentifier(input.table);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : String(error);
         return {
           ...formatHandlerError(
             new ValidationError(
-              `Invalid table name '${input.table}': must be a non-empty string starting with a letter or underscore`,
+              `Invalid table name '${input.table}': ${msg}`,
             ),
           ),
           sql: "",
