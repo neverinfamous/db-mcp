@@ -30,7 +30,7 @@ function executeRegexSafely(
   values: string[],
   operation: "match" | "extract",
   groupIndex = 0
-) {
+): (boolean | string | null)[] {
   const context = vm.createContext({
     pattern,
     values,
@@ -55,7 +55,7 @@ function executeRegexSafely(
 
   try {
     vm.runInContext(code, context, { timeout: 1000 });
-    return context.results as (boolean | string | null)[];
+    return context["results"] as (boolean | string | null)[];
   } catch (err: unknown) {
     if (err instanceof Error && err.message.includes("timed out")) {
       throw new TimeoutError("Regex execution timed out. Pattern may be too complex (possible ReDoS).", "REGEX_TIMEOUT", { timeoutMs: 1000 });
@@ -125,8 +125,8 @@ export function createRegexExtractTool(adapter: SqliteAdapter): ToolDefinition {
         const extracts = [];
         for (let i = 0; i < rawRows.length; i++) {
             const extracted = extractResults[i];
-            if (extracted !== null) {
-                const row = rawRows[i];
+            const row = rawRows[i];
+            if (extracted !== null && row) {
                 const rawRowid = row["id"];
                 const rowid =
                   typeof rawRowid === "number"
@@ -208,8 +208,8 @@ export function createRegexMatchTool(adapter: SqliteAdapter): ToolDefinition {
         
         const matches = [];
         for (let i = 0; i < rawRows.length; i++) {
-            if (matchResults[i]) {
-                const row = rawRows[i];
+            const row = rawRows[i];
+            if (matchResults[i] && row) {
                 // Ensure rowid is a number for output schema compliance
                 const rawRowid = row["id"];
                 const rowid =
