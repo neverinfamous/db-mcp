@@ -155,6 +155,9 @@ export function createMigrationRisksTool(
               "DETACH",
               "REINDEX",
               "ANALYZE",
+              "SAVEPOINT",
+              "RELEASE",
+              "EXPLAIN",
             ];
 
             if (!validKeywords.some((kw) => upper.startsWith(kw))) {
