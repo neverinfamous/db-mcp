@@ -66,6 +66,19 @@ export class AuditLogger {
         void this.flush();
       }, FLUSH_INTERVAL_MS);
       this.flushTimer.unref();
+
+      // Ensure we flush before exiting, since the unref'd timer will let the process exit
+      // immediately when stdin closes in stdio mode.
+      process.on("beforeExit", () => {
+        if (!this.closed && this.buffer.length > 0) {
+          this.closed = true;
+          // Ref the timer to prevent exit until flush completes
+          this.flushTimer?.ref();
+          void this.flush().finally(() => {
+            this.flushTimer?.unref();
+          });
+        }
+      });
     }
   }
 
