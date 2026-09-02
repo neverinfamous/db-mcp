@@ -58,33 +58,59 @@ export async function listTables(
 
   if (safeTables.length > 0) {
     const placeholders = safeTables.map(() => "?").join(",");
-    const batchedResult = await adapter.executeReadQuery(
-      `SELECT 
-         m.name as tableName, 
-         p.name as columnName, 
-         p.type as dataType, 
-         p."notnull", 
-         p.pk
-       FROM sqlite_master m
-       LEFT JOIN pragma_table_info(m.name) p
-       WHERE m.name IN (${placeholders})
-       ORDER BY m.name, p.cid`,
-       safeTables
-    );
+    
+    try {
+      const batchedResult = await adapter.executeReadQuery(
+        `SELECT 
+           m.name as tableName, 
+           p.name as columnName, 
+           p.type as dataType, 
+           p."notnull", 
+           p.pk
+         FROM sqlite_master m
+         LEFT JOIN pragma_table_info(m.name) p
+         WHERE m.name IN (${placeholders})
+         ORDER BY m.name, p.cid`,
+         safeTables
+      );
 
-    for (const row of batchedResult.rows ?? []) {
-      const tableName = typeof row["tableName"] === "string" ? row["tableName"] : "";
-      const columnName = typeof row["columnName"] === "string" ? row["columnName"] : null;
-      if (columnName) {
-        const tableInfo = tableMap.get(tableName);
-        if (tableInfo) {
-          tableInfo.columns ??= [];
-          tableInfo.columns.push({
-            name: columnName,
-            type: typeof row["dataType"] === "string" ? row["dataType"] : "UNKNOWN",
-            nullable: row["notnull"] === 0,
-            primaryKey: row["pk"] === 1,
-          });
+      for (const row of batchedResult.rows ?? []) {
+        const tableName = typeof row["tableName"] === "string" ? row["tableName"] : "";
+        const columnName = typeof row["columnName"] === "string" ? row["columnName"] : null;
+        if (columnName) {
+          const tableInfo = tableMap.get(tableName);
+          if (tableInfo) {
+            tableInfo.columns ??= [];
+            tableInfo.columns.push({
+              name: columnName,
+              type: typeof row["dataType"] === "string" ? row["dataType"] : "UNKNOWN",
+              nullable: row["notnull"] === 0,
+              primaryKey: row["pk"] === 1,
+            });
+          }
+        }
+      }
+    } catch {
+      // Fallback to sequential queries if batched query fails (e.g., broken views)
+      for (const table of safeTables) {
+        try {
+          const result = await adapter.executeReadQuery(
+            `PRAGMA table_info(${quoteIdentifier(table)})`,
+          );
+          const tableInfo = tableMap.get(table);
+          if (tableInfo) {
+            tableInfo.columns ??= [];
+            for (const row of result.rows ?? []) {
+              tableInfo.columns.push({
+                name: typeof row["name"] === "string" ? row["name"] : "",
+                type: typeof row["type"] === "string" ? row["type"] : "UNKNOWN",
+                nullable: row["notnull"] === 0,
+                primaryKey: row["pk"] === 1,
+              });
+            }
+          }
+        } catch {
+          // Ignore errors for individual broken tables/views
         }
       }
     }

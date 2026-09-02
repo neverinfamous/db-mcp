@@ -174,35 +174,62 @@ export class SchemaManager {
     if (safeTables.length > 0) {
       // Create a bindable string of ?, ?, ?
       const placeholders = safeTables.map(() => "?").join(",");
-      const batchedResult = await this.executor.executeReadQuery(
-        `SELECT 
-           m.name as tableName, 
-           p.name as columnName, 
-           p.type as dataType, 
-           p."notnull", 
-           p.pk, 
-           p.dflt_value
-         FROM sqlite_master m
-         LEFT JOIN pragma_table_info(m.name) p
-         WHERE m.name IN (${placeholders})
-         ORDER BY m.name, p.cid`,
-         safeTables
-      );
+      
+      try {
+        const batchedResult = await this.executor.executeReadQuery(
+          `SELECT 
+             m.name as tableName, 
+             p.name as columnName, 
+             p.type as dataType, 
+             p."notnull", 
+             p.pk, 
+             p.dflt_value
+           FROM sqlite_master m
+           LEFT JOIN pragma_table_info(m.name) p
+           WHERE m.name IN (${placeholders})
+           ORDER BY m.name, p.cid`,
+           safeTables
+        );
 
-      for (const row of batchedResult.rows ?? []) {
-        const tableName = row["tableName"] as string;
-        const columnName = row["columnName"] as string | null;
-        if (columnName) {
-          const tableInfo = tableMap.get(tableName);
-          if (tableInfo) {
-            tableInfo.columns ??= [];
-            tableInfo.columns.push({
-              name: columnName,
-              type: (row["dataType"] as string | null) ?? "UNKNOWN",
-              nullable: row["notnull"] === 0,
-              primaryKey: (row["pk"] as number) > 0,
-              defaultValue: row["dflt_value"],
-            });
+        for (const row of batchedResult.rows ?? []) {
+          const tableName = row["tableName"] as string;
+          const columnName = row["columnName"] as string | null;
+          if (columnName) {
+            const tableInfo = tableMap.get(tableName);
+            if (tableInfo) {
+              tableInfo.columns ??= [];
+              tableInfo.columns.push({
+                name: columnName,
+                type: (row["dataType"] as string | null) ?? "UNKNOWN",
+                nullable: row["notnull"] === 0,
+                primaryKey: (row["pk"] as number) > 0,
+                defaultValue: row["dflt_value"],
+              });
+            }
+          }
+        }
+      } catch {
+        // Fallback to sequential queries if batched query fails (e.g., broken views)
+        for (const table of safeTables) {
+          try {
+            const result = await this.executor.executeReadQuery(
+              `PRAGMA table_info(${quoteIdentifier(table)})`,
+            );
+            const tableInfo = tableMap.get(table);
+            if (tableInfo) {
+              tableInfo.columns ??= [];
+              for (const row of result.rows ?? []) {
+                tableInfo.columns.push({
+                  name: row["name"] as string,
+                  type: (row["type"] as string | null) ?? "UNKNOWN",
+                  nullable: row["notnull"] === 0,
+                  primaryKey: (row["pk"] as number) > 0,
+                  defaultValue: row["dflt_value"],
+                });
+              }
+            }
+          } catch {
+            // Ignore errors for individual broken tables/views
           }
         }
       }

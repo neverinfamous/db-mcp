@@ -74,7 +74,7 @@ export async function verifyFts5Table(adapter: SqliteAdapter, tableName: string)
   }
   const rawSql = row["sql"];
   const tableSql = (typeof rawSql === "string" ? rawSql : "").toLowerCase();
-  if (!tableSql.includes("using fts5")) {
+  if (!/using\s+fts5/.test(tableSql)) {
     const { ValidationError } = await import("../../../../utils/errors/index.js");
     throw new ValidationError(`Table '${tableName}' is not an FTS5 virtual table`, "VALIDATION_ERROR", {
       suggestion: "This tool can only be used with FTS5 virtual tables."
