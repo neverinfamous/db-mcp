@@ -199,7 +199,8 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
         if (validColumns.length > 0) {
           const selectParts = validColumns.map((col, i) => {
             const qc = sanitizeIdentifier(col);
-            return `COUNT(${qc}) as cnt_${i}, AVG(${qc}) as avg_${i}, MIN(${qc}) as min_${i}, MAX(${qc}) as max_${i}`;
+            const numCheck = `typeof(${qc}) IN ('integer', 'real')`;
+            return `COUNT(CASE WHEN ${numCheck} THEN 1 END) as cnt_${i}, AVG(CASE WHEN ${numCheck} THEN ${qc} END) as avg_${i}, MIN(CASE WHEN ${numCheck} THEN ${qc} END) as min_${i}, MAX(CASE WHEN ${numCheck} THEN ${qc} END) as max_${i}`;
           });
 
           let sql = `SELECT ${selectParts.join(", ")} FROM ${table}`;
@@ -308,7 +309,7 @@ export function createFrequencyTool(adapter: SqliteAdapter): ToolDefinition {
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 
-        const distinctSql = `SELECT COUNT(DISTINCT ${column}) as cnt FROM ${table}${whereSqlStr}`;
+        const distinctSql = `SELECT COUNT(*) as cnt FROM (SELECT DISTINCT ${column} FROM ${table}${whereSqlStr})`;
         const distinctResult = await adapter.executeReadQuery(distinctSql, queryParams);
         const distinctValues = Number(distinctResult.rows?.[0]?.["cnt"] ?? 0);
 
