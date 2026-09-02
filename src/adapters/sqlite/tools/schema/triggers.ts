@@ -56,13 +56,9 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
         );
 
         if (input.table) {
-          try {
-            sanitizeIdentifier(input.table);
-          } catch {
+          if (typeof input.table !== "string" || input.table.trim() === "") {
             return formatHandlerError(
-              new ValidationError(
-                `Invalid table name '${input.table}': must be a non-empty string starting with a letter or underscore`,
-              ),
+              new ValidationError(`Invalid table name '${input.table}': must be a non-empty string`),
             );
           }
           const tableCheck = await adapter.executeReadQuery(
@@ -258,14 +254,7 @@ export function createCreateTriggerTool(
         };
       }
 
-      if (input.whenClause?.includes(";")) {
-        return {
-          ...formatHandlerError(
-            new ValidationError("whenClause cannot contain semicolons"),
-          ),
-          sql: "",
-        };
-      }
+
 
       try {
         // Build CREATE TRIGGER SQL
@@ -342,12 +331,10 @@ export function createDropTriggerTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       // Validate trigger name
-      try {
-        sanitizeIdentifier(input.name);
-      } catch {
+      if (!input.name || typeof input.name !== "string") {
         return formatHandlerError(
           new ValidationError(
-            `Invalid trigger name '${input.name}': must be a non-empty string starting with a letter or underscore`,
+            `Invalid trigger name '${input.name}': must be a non-empty string`,
           ),
         );
       }

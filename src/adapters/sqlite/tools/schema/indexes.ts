@@ -248,13 +248,11 @@ export function createDropIndexTool(adapter: SqliteAdapter): ToolDefinition {
         return formatHandlerError(error);
       }
 
-      // Validate index name
-      try {
-        sanitizeIdentifier(input.indexName);
-      } catch {
+      // Validate index name (basic check for emptiness/null bytes via quoteIdentifier later)
+      if (!input.indexName || typeof input.indexName !== "string") {
         return formatHandlerError(
           new ValidationError(
-            `Invalid index name '${input.indexName}': must be a non-empty string starting with a letter or underscore`,
+            `Invalid index name '${input.indexName}': must be a non-empty string`,
           ),
         );
       }
