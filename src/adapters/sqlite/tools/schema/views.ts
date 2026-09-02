@@ -102,9 +102,13 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
         const isValid = /^\s*(?:--[^\n]*\n|\/\*[\s\S]*?\*\/\s*)*(?:SELECT|WITH|VALUES)\b/i.test(input.selectQuery);
         if (!isValid) {
           return {
-            success: false,
-            error: "View definition must be a SELECT, WITH, or VALUES query",
-            code: "VALIDATION_ERROR",
+            ...formatHandlerError(
+              new ValidationError(
+                "View definition must be a SELECT, WITH, or VALUES query",
+                "VALIDATION_ERROR"
+              )
+            ),
+            message: "",
             sql: "",
           };
         }
