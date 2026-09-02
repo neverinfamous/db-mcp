@@ -12,7 +12,7 @@ import {
 } from "../../../../utils/errors/index.js";
 import { sanitizeIdentifier } from "../../../../utils/identifiers.js";
 import { buildWhereClause } from "../../../../utils/where-clause.js";
-import { validateTableExists } from "./convenience-schemas.js";
+import { preprocessTableParams, validateTableExists } from "./convenience-schemas.js";
 import {
   EnableVersioningSchema,
   EnableVersioningOutputSchema,
@@ -42,7 +42,7 @@ export function createEnableVersioningTool(
     handler: async (params: unknown, _context: RequestContext) => {
       let input;
       try {
-        input = EnableVersioningSchema.parse(params);
+        input = EnableVersioningSchema.parse(preprocessTableParams(params));
       } catch (error: unknown) {
         return { ...formatHandlerError(error), sql: "" };
       }
@@ -137,12 +137,24 @@ export function createDisableVersioningTool(
     handler: async (params: unknown, _context: RequestContext) => {
       let input;
       try {
-        input = DisableVersioningSchema.parse(params);
+        input = DisableVersioningSchema.parse(preprocessTableParams(params));
       } catch (error: unknown) {
         return { ...formatHandlerError(error), sql: "" };
       }
 
       try {
+        const validationError = await validateTableExists(adapter, input.table);
+        if (validationError) {
+          if (input.ifExists && validationError.code === "TABLE_NOT_FOUND") {
+            return {
+              success: true,
+              message: `Table '${input.table}' does not exist (no changes made).`,
+              sql: "",
+            };
+          }
+          return { ...validationError, sql: "" };
+        }
+
         const safeTable = sanitizeIdentifier(input.table);
         const triggerName = sanitizeIdentifier(`_mcp_version_${input.table}`);
 
@@ -150,23 +162,8 @@ export function createDisableVersioningTool(
           `SELECT type FROM pragma_table_list(?) LIMIT 1`,
           [input.table],
         );
-        if (!tableCheck.rows || tableCheck.rows.length === 0) {
-          if (input.ifExists) {
-            return {
-              success: true,
-              message: `Table '${input.table}' does not exist (no changes made).`,
-              sql: "",
-            };
-          }
-          return {
-            ...formatHandlerError(
-              new ValidationError(`Table '${input.table}' does not exist.`),
-            ),
-            sql: "",
-          };
-        }
         
-        if (tableCheck.rows[0]?.["type"] === "view") {
+        if (tableCheck.rows && tableCheck.rows.length > 0 && tableCheck.rows[0]?.["type"] === "view") {
           return {
             ...formatHandlerError(
               new ValidationError(`Cannot disable versioning on a view ('${input.table}'). Versioning is only supported on tables.`),
@@ -222,7 +219,7 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       let input;
       try {
-        input = CheckVersionSchema.parse(params);
+        input = CheckVersionSchema.parse(preprocessTableParams(params));
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
@@ -304,7 +301,7 @@ export function createConditionalUpdateTool(
     handler: async (params: unknown, _context: RequestContext) => {
       let input;
       try {
-        input = ConditionalUpdateSchema.parse(params);
+        input = ConditionalUpdateSchema.parse(preprocessTableParams(params));
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
