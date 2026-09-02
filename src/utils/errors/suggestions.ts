@@ -112,11 +112,18 @@ const ERROR_SUGGESTIONS: {
     code: "VIEW_NOT_FOUND",
   },
   {
-    pattern: /(filename.*does not exist|directory does not exist)/i,
+    pattern: /(filename.*does not exist|directory does not exist|ENOENT: no such file or directory)/i,
     suggestion:
       "File or directory not found. Verify the absolute path exists and is readable.",
     category: ErrorCategory.RESOURCE,
     code: "FILE_NOT_FOUND",
+  },
+  {
+    pattern: /output file already exists/i,
+    suggestion:
+      "The specified output file already exists. Specify a different file path or remove the existing file.",
+    category: ErrorCategory.VALIDATION,
+    code: "FILE_ALREADY_EXISTS",
   },
   {
     pattern: /table .* already exists/i,
