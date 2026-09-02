@@ -134,7 +134,7 @@ export type ReadQueryInput = z.infer<typeof ReadQuerySchema>;
 export type WriteQueryInput = z.infer<typeof WriteQuerySchema>;
 
 export const UpsertSchema = z.object({
-  table: z.string().default("").describe("Table name"),
+  table: z.string().min(1, "Table name is required").describe("Table name"),
   tableName: z.string().optional().describe("Alias for table"),
   data: z
     .record(z.string(), z.unknown())
@@ -178,7 +178,7 @@ export const UpsertSchema = z.object({
 // =============================================================================
 
 export const BatchInsertSchema = z.object({
-  table: z.string().default("").describe("Table name"),
+  table: z.string().min(1, "Table name is required").describe("Table name"),
   tableName: z.string().optional().describe("Alias for table"),
   rows: z
     .array(z.record(z.string(), z.unknown()))
@@ -195,7 +195,7 @@ export const BatchInsertSchema = z.object({
 // =============================================================================
 
 export const CountSchema = z.object({
-  table: z.string().default("").describe("Table name"),
+  table: z.string().min(1, "Table name is required").describe("Table name"),
   tableName: z.string().optional().describe("Alias for table"),
   conditions: z
     .array(WhereConditionSchema)
@@ -221,7 +221,7 @@ export const CountSchema = z.object({
 // =============================================================================
 
 export const ExistsSchema = z.object({
-  table: z.string().default("").describe("Table name"),
+  table: z.string().min(1, "Table name is required").describe("Table name"),
   tableName: z.string().optional().describe("Alias for table"),
   conditions: z
     .array(WhereConditionSchema)
@@ -238,7 +238,7 @@ export const ExistsSchema = z.object({
 // =============================================================================
 
 export const TruncateSchema = z.object({
-  table: z.string().default("").describe("Table name"),
+  table: z.string().min(1, "Table name is required").describe("Table name"),
   tableName: z.string().optional().describe("Alias for table"),
   restartIdentity: z
     .boolean()
