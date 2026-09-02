@@ -66,7 +66,8 @@ export function createSpatialTableTool(
           };
         }
 
-        if (!(VALID_GEOMETRY_TYPES as readonly string[]).includes(input.geometryType)) {
+        const geometryType = input.geometryType.trim().toUpperCase();
+        if (!(VALID_GEOMETRY_TYPES as readonly string[]).includes(geometryType)) {
           return {
             success: false,
             error: `Invalid geometry type: '${input.geometryType}'. Must be one of: ${VALID_GEOMETRY_TYPES.join(", ")}`,
@@ -140,7 +141,7 @@ export function createSpatialTableTool(
         // Add geometry column using SpatiaLite
         // NOTE: AddGeometryColumn is a SELECT function, must use executeReadQuery
         const addResult = await adapter.executeReadQuery(
-          `SELECT AddGeometryColumn('${input.tableName}', '${input.geometryColumn}', ${input.srid}, '${input.geometryType}', 'XY') as res`,
+          `SELECT AddGeometryColumn('${input.tableName}', '${input.geometryColumn}', ${input.srid}, '${geometryType}', 'XY') as res`,
         );
         
         const successVal = addResult.rows?.[0]?.["res"];
@@ -181,7 +182,7 @@ export function createSpatialTableTool(
           message: `Spatial table '${input.tableName}' created`,
           tableName: input.tableName,
           geometryColumn: input.geometryColumn,
-          geometryType: input.geometryType,
+          geometryType: geometryType,
           srid: input.srid,
         };
       } catch (error: unknown) {
