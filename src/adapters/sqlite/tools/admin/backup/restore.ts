@@ -123,6 +123,18 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
         try {
           assertSafeIoPath(input.sourcePath, allowedIoRoots);
           const resolvedPath = nodePath.resolve(input.sourcePath);
+          const configuredPath = nodePath.resolve(adapter.getConfiguredPath());
+          if (resolvedPath === configuredPath) {
+            return {
+              ...formatHandlerError(
+                new ValidationError(
+                  "Source path cannot be the same as the active database.",
+                  "INVALID_SOURCE",
+                ),
+              ),
+              sourcePath: input.sourcePath,
+            };
+          }
           if (!fs.existsSync(resolvedPath)) {
             return {
               ...formatHandlerError(
@@ -148,6 +160,19 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
         }
       } else {
         const resolvedPath = nodePath.resolve(input.sourcePath);
+
+        const configuredPath = nodePath.resolve(adapter.getConfiguredPath());
+        if (resolvedPath === configuredPath) {
+          return {
+            ...formatHandlerError(
+              new ValidationError(
+                "Source path cannot be the same as the active database.",
+                "INVALID_SOURCE",
+              ),
+            ),
+            sourcePath: input.sourcePath,
+          };
+        }
 
         // Security: validate sourcePath is within the same directory as the primary DB
         const pathCheck = validateSameDirPath(
