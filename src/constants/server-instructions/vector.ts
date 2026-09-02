@@ -18,7 +18,7 @@ sqlite_vector_store({ table: "docs", idColumn: "id", vectorColumn: "emb", id: 1,
 sqlite_vector_batch_store({ table: "docs", idColumn: "id", vectorColumn: "emb", items: [{ id: 1, vector: [...] }, { id: 2, vector: [...] }] });
 
 // Search vectors (returnColumns omits vector data from results for smaller payloads)
-sqlite_vector_search({ table: "docs", vectorColumn: "emb", queryVector: [...], limit: 10, returnColumns: ["id", "title"] }); // returns { results: [...] } instead of rows
+sqlite_vector_search({ table: "docs", vectorColumn: "emb", queryVector: [...], limit: 10, returnColumns: ["id", "title"] }); // returns { rows: [...] }
 
 // Retrieve and delete vectors
 // Note: sqlite_vector_get returns parsed 'vector' array + additional columns in a 'metadata' object for flexibility
@@ -32,7 +32,7 @@ sqlite_vector_stats({ table: "docs", vectorColumn: "emb" }); // returns sampleSi
 
 // Utility tools for preprocessing
 sqlite_vector_normalize({ vector: [3, 4, 0, 0] }); // returns unit vector [0.6, 0.8, 0, 0]
-sqlite_vector_distance({ vector1: [...], vector2: [...], metric: "cosine" }); // returns { value: <number> }
+sqlite_vector_distance({ vector1: [...], vector2: [...], metric: "cosine" }); // returns { distance: <number> }
 \`\`\`
 
 ## ⚠️ Vector Gotchas
