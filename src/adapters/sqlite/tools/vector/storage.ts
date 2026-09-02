@@ -368,6 +368,18 @@ export function createVectorDeleteTool(adapter: SqliteAdapter): ToolDefinition {
         const input = VectorDeleteSchema.parse(params);
 
         if (input.ids.length === 0) {
+          // Verify the table exists even with no items to avoid silent success on nonexistent tables
+          const checkSql = `SELECT name FROM sqlite_master WHERE type='table' AND name=?`;
+          const checkResult = await adapter.executeReadQuery(checkSql, [
+            input.table,
+          ]);
+          if (!checkResult.rows || checkResult.rows.length === 0) {
+            throw new ResourceNotFoundError(
+              `Table '${input.table}' does not exist`,
+              "TABLE_NOT_FOUND",
+              { resourceType: "table", resourceName: input.table }
+            );
+          }
           return {
             success: true,
             deleted: 0,
