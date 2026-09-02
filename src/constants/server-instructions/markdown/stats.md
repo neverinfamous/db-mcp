@@ -87,6 +87,7 @@ sqlite.stats.windowLagLead({
   orderBy: "date",
   column: "revenue",
   partitionBy: "region",
+  direction: "lag",
 }); // access previous/next row values
 sqlite.stats.windowRunningTotal({
   table: "transactions",
