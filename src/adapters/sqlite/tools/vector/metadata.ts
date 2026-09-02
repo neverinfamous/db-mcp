@@ -52,6 +52,11 @@ export function createVectorCountTool(adapter: SqliteAdapter): ToolDefinition {
 
         let sql = `SELECT COUNT(*) as count FROM ${table}`;
         if (input.dimensions !== undefined) {
+          // Verify table has a dimensions column before querying
+          const dims = await validateDimensions(adapter, input.table, table);
+          if (!dims.hasDimsColumn) {
+            throw new ValidationError(`Cannot filter by dimensions: table '${input.table}' does not have a 'dimensions' column`);
+          }
           sql += ` WHERE dimensions = ${input.dimensions}`;
         }
         const result = await adapter.executeReadQuery(sql, queryParams);

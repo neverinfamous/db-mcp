@@ -239,7 +239,7 @@ export const VectorSearchSchema = z.object({
 
 export const VectorCreateTableSchema = z.object({
   tableName: z.string().describe("Name of the vector table"),
-  dimensions: z.number().describe("Number of dimensions for vectors"),
+  dimensions: z.number().int().min(1).describe("Number of dimensions for vectors"),
   additionalColumns: z
     .array(
       z.object({
@@ -306,7 +306,7 @@ export const VectorCountSchema = z.object({
   table: z.string().describe("Table name"),
   dimensions: z.preprocess(
     coerceNumber,
-    z.number().optional().describe("Filter by dimension count"),
+    z.number().int().min(1).optional().describe("Filter by dimension count"),
   ),
 });
 
