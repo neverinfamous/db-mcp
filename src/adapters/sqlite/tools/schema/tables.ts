@@ -130,14 +130,6 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
           if (col.unique && !col.primaryKey) parts.push("UNIQUE");
           if (!col.nullable) parts.push("NOT NULL");
           if (col.generatedAs) {
-            try {
-              validateQuery(`SELECT 1 WHERE (${col.generatedAs})`, true);
-              await adapter.executeReadQuery(`EXPLAIN SELECT 1 WHERE (${col.generatedAs})`);
-            } catch (error: unknown) {
-              throw new ValidationError(
-                `Invalid expression for generated column '${col.name}': ${error instanceof Error ? error.message : String(error)}`,
-              );
-            }
             const type = col.generatedType === "STORED" ? "STORED" : "VIRTUAL";
             parts.push(`GENERATED ALWAYS AS (${col.generatedAs}) ${type}`);
           } else if (col.defaultValue !== undefined) {
@@ -209,19 +201,6 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
 
       if (input.checkConstraints && input.checkConstraints.length > 0) {
         for (const chk of input.checkConstraints) {
-          try {
-            validateQuery(`SELECT 1 WHERE ${chk}`, true);
-            await adapter.executeReadQuery(`EXPLAIN SELECT 1 WHERE ${chk}`);
-          } catch (error: unknown) {
-            return {
-              ...formatHandlerError(
-                new ValidationError(
-                  `Invalid CHECK constraint '${chk}': ${error instanceof Error ? error.message : String(error)}`,
-                ),
-              ),
-              sql: "",
-            };
-          }
           tableConstraints.push(`CHECK (${chk})`);
         }
       }
