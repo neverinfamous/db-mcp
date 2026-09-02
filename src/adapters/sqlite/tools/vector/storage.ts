@@ -293,7 +293,10 @@ export function createVectorBatchStoreTool(
         }
 
         if (input.items.length > 0 && expectedDims === undefined) {
-          expectedDims = input.items[0]!.vector.length;
+          const firstItem = input.items[0];
+          if (firstItem) {
+            expectedDims = firstItem.vector.length;
+          }
         }
 
         if (expectedDims !== undefined) {
