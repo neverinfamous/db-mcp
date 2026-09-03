@@ -30,6 +30,7 @@ function createMockAdapter(isNative = true) {
     executeWriteQuery: vi.fn().mockResolvedValue({ rows: [] }),
     rawQuery: vi.fn().mockResolvedValue({ rows: [] }),
     executeQuery: vi.fn().mockResolvedValue({ rows: [] }),
+    executeScript: vi.fn().mockResolvedValue(undefined),
     isNativeBackend: vi.fn().mockReturnValue(isNative),
     getConfiguredPath: vi.fn().mockReturnValue("/tmp/test.db"),
     getAllowedIoRoots: vi.fn().mockReturnValue(undefined),
@@ -420,5 +421,67 @@ describe("restore - successful flow", () => {
       ctx,
     )) as any;
     expect(result.success).toBe(true);
+  });
+
+  it("should restore triggers when allowTriggers is true", async () => {
+    vi.mocked(fs.existsSync).mockReturnValue(true);
+    const adapter = createMockAdapter(true);
+
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("integrity_check"))
+        return Promise.resolve({ rows: [{ integrity_check: "ok" }] });
+      if (sql.includes("type='trigger'")) {
+        return Promise.resolve({
+          rows: [
+            {
+              name: "trg_val_check",
+              sql: "CREATE TRIGGER trg_val_check BEFORE INSERT ON tbl FOR EACH ROW BEGIN SELECT RAISE(ABORT, 'invalid') WHERE NEW.val < 0; END",
+            },
+          ],
+        });
+      }
+      return Promise.resolve({ rows: [] });
+    });
+
+    const tool = createRestoreTool(adapter);
+    const result = (await tool.handler(
+      { sourcePath: "/tmp/backup.db", allowTriggers: true },
+      ctx,
+    )) as any;
+    expect(result.success).toBe(true);
+    expect(result.skippedTables).toBeUndefined();
+    expect(adapter.executeScript).toHaveBeenCalledWith(
+      expect.stringContaining('DROP TRIGGER IF EXISTS main."trg_val_check"'),
+    );
+  });
+
+  it("should reject triggers with unauthorized commands when allowTriggers is true", async () => {
+    vi.mocked(fs.existsSync).mockReturnValue(true);
+    const adapter = createMockAdapter(true);
+
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("integrity_check"))
+        return Promise.resolve({ rows: [{ integrity_check: "ok" }] });
+      if (sql.includes("type='trigger'")) {
+        return Promise.resolve({
+          rows: [
+            {
+              name: "trg_bad",
+              sql: "CREATE TRIGGER trg_bad AFTER INSERT ON tbl FOR EACH ROW BEGIN ATTACH DATABASE 'bad.db' AS bad; END",
+            },
+          ],
+        });
+      }
+      return Promise.resolve({ rows: [] });
+    });
+
+    const tool = createRestoreTool(adapter);
+    const result = (await tool.handler(
+      { sourcePath: "/tmp/backup.db", allowTriggers: true },
+      ctx,
+    )) as any;
+    expect(result.success).toBe(true);
+    expect(result.skippedTables).toBeDefined();
+    expect(result.skippedTables[0]).toContain("DDL validation failed");
   });
 });

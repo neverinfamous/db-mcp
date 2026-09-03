@@ -34,21 +34,6 @@ function validateDdl(
   allowTriggers = false,
 ): void {
   const cleanSql = sql.replace(/\/\*[\s\S]*?\*\//g, "").replace(/--.*$/gm, "");
-  // Reject potentially destructive or unauthorized statements
-  if (
-    /\bLOAD_EXTENSION\s*\(/i.test(cleanSql) ||
-    /\bATTACH\b/i.test(cleanSql) ||
-    /\bDETACH\b/i.test(cleanSql) ||
-    /\bPRAGMA\b/i.test(cleanSql) ||
-    /\bRAISE\s*\(/i.test(cleanSql) ||
-    /\b(?:BEGIN|COMMIT|ROLLBACK)(?:\s+TRANSACTION)?\b/i.test(cleanSql) ||
-    /\b(?:writefile|readfile)\s*\(/i.test(cleanSql) ||
-    /\bsqlite_exec\s*\(/i.test(cleanSql)
-  ) {
-    throw new ValidationError(
-      `DDL validation failed: unauthorized command or function call in ${type} '${name}'`,
-    );
-  }
 
   if (type === "trigger") {
     if (!allowTriggers) {
@@ -62,6 +47,25 @@ function validateDdl(
         `DDL validation failed: trigger '${name}' attempts to target a specific database`,
       );
     }
+  }
+
+  // Reject potentially destructive or unauthorized statements
+  if (
+    /\bLOAD_EXTENSION\s*\(/i.test(cleanSql) ||
+    /\bATTACH\b/i.test(cleanSql) ||
+    /\bDETACH\b/i.test(cleanSql) ||
+    /\bPRAGMA\b/i.test(cleanSql) ||
+    /\b(?:writefile|readfile)\s*\(/i.test(cleanSql) ||
+    /\bsqlite_exec\s*\(/i.test(cleanSql) ||
+    (type !== "trigger" &&
+      /\b(?:BEGIN|COMMIT|ROLLBACK)(?:\s+TRANSACTION)?\b/i.test(cleanSql)) ||
+    (type === "trigger" &&
+      /\b(?:BEGIN|ROLLBACK)\s+TRANSACTION\b/i.test(cleanSql)) ||
+    (type === "trigger" && /\bCOMMIT(?:\s+TRANSACTION)?\b/i.test(cleanSql))
+  ) {
+    throw new ValidationError(
+      `DDL validation failed: unauthorized command or function call in ${type} '${name}'`,
+    );
   }
 }
 
@@ -395,7 +399,10 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
           if (!createSql) continue;
           try {
             validateDdl(createSql, "trigger", name, input.allowTriggers);
-            await adapter.executeScript(`${createSql};`);
+            const quotedTriggerName = quoteIdentifier(name);
+            await adapter.executeScript(
+              `DROP TRIGGER IF EXISTS main.${quotedTriggerName};\n${createSql};`,
+            );
           } catch (e: unknown) {
             skippedTables.push(`${name} (Trigger error: ${e instanceof Error ? e.message : String(e).substring(0, 50)})`);
           }
