@@ -10,6 +10,15 @@ const coerceNumber = (val: unknown): unknown => {
   return val;
 };
 
+const coerceBoolean = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    const lower = val.trim().toLowerCase();
+    if (lower === "true" || lower === "1") return true;
+    if (lower === "false" || lower === "0") return false;
+  }
+  return val;
+};
+
 
 
 /**
@@ -167,7 +176,7 @@ export const VirtualTableInfoSchema = z.object({
 
 export const DropVirtualTableSchema = z.object({
   tableName: z.string().describe("Name of the virtual table to drop"),
-  ifExists: z.boolean().optional().default(true),
+  ifExists: z.preprocess(coerceBoolean, z.boolean().optional().default(true)),
 });
 
 export const CreateCsvTableSchema = z.object({

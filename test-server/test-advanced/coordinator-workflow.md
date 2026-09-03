@@ -60,8 +60,8 @@ mj.core.createEntry({
 - [x] `test-advanced-admin-part3.md`
 - [x] `test-advanced-admin-part4.md`
 - [x] `test-advanced-admin-part5.md`
-- [ ] `test-advanced-admin-part6.md`
-- [ ] `test-advanced-admin-part7.md`
+- [x] `test-advanced-admin-part6.md`
+- [x] `test-advanced-admin-part7.md`
 - [ ] `test-advanced-admin-part8.md`
 - [ ] `test-advanced-admin-part9.md`
 - [ ] `test-advanced-admin-part10.md`

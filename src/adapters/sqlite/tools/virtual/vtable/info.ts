@@ -27,8 +27,8 @@ export function createVirtualTableInfoTool(
         sanitizeIdentifier(input.tableName);
 
         const sqlResult = await adapter.executeReadQuery(
-          `SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?`,
-          [input.tableName],
+          `SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name COLLATE NOCASE = ? UNION ALL SELECT name, sql FROM sqlite_temp_master WHERE type = 'table' AND name COLLATE NOCASE = ?`,
+          [input.tableName, input.tableName],
         );
 
         if (!sqlResult.rows || sqlResult.rows.length === 0) {
@@ -39,9 +39,14 @@ export function createVirtualTableInfoTool(
           );
         }
 
+        const matchedRow = sqlResult.rows[0];
+        const actualName =
+          typeof matchedRow?.["name"] === "string"
+            ? matchedRow["name"]
+            : input.tableName;
         const sqlStr =
-          typeof sqlResult.rows[0]?.["sql"] === "string"
-            ? sqlResult.rows[0]["sql"]
+          typeof matchedRow?.["sql"] === "string"
+            ? matchedRow["sql"]
             : "";
             
         if (!/CREATE\s+VIRTUAL\s+TABLE/i.test(sqlStr)) {
@@ -53,12 +58,13 @@ export function createVirtualTableInfoTool(
         }
 
         // Match module name, handling possible quotes around the identifier
-        const match = /USING\s+(?:"|'|`|\[)?([^"'`[\]\s(]+)/i.exec(sqlStr);
+        const match = /USING\s+(?:"|'|`|\[)?([^"'`[\]\s(;]+)/i.exec(sqlStr);
         const moduleName = match?.[1] ?? "unknown";
 
         try {
+          const safeActualName = sanitizeIdentifier(actualName);
           const colResult = await adapter.executeReadQuery(
-            `PRAGMA table_info("${input.tableName}")`,
+            `PRAGMA table_info(${safeActualName})`,
           );
 
           const columns = (colResult.rows ?? []).map((row) => ({
@@ -68,7 +74,7 @@ export function createVirtualTableInfoTool(
 
           return {
             success: true,
-            name: input.tableName,
+            name: actualName,
             module: moduleName,
             moduleAvailable: true,
             columns,
@@ -83,7 +89,7 @@ export function createVirtualTableInfoTool(
           if (isModuleError) {
             return {
               success: true,
-              name: input.tableName,
+              name: actualName,
               module: moduleName,
               moduleAvailable: false,
               sql: sqlStr,

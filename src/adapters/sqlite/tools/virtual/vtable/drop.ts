@@ -24,15 +24,20 @@ export function createDropVirtualTableTool(
       try {
         const input = DropVirtualTableSchema.parse(params);
 
-        const tableName = sanitizeIdentifier(input.tableName);
+        sanitizeIdentifier(input.tableName);
 
         const existsResult = await adapter.executeReadQuery(
-          `SELECT name, sql FROM sqlite_master WHERE type='table' AND name=?`,
-          [input.tableName],
+          `SELECT name, sql FROM sqlite_master WHERE type='table' AND name COLLATE NOCASE = ? UNION ALL SELECT name, sql FROM sqlite_temp_master WHERE type='table' AND name COLLATE NOCASE = ?`,
+          [input.tableName, input.tableName],
         );
         const tableExists =
           existsResult.rows !== undefined && existsResult.rows.length > 0;
-        const sqlValue = existsResult.rows?.[0]?.["sql"];
+        const matchedRow = existsResult.rows?.[0];
+        const actualName =
+          typeof matchedRow?.["name"] === "string"
+            ? matchedRow["name"]
+            : input.tableName;
+        const sqlValue = matchedRow?.["sql"];
         const isVirtualTable =
           tableExists &&
           typeof sqlValue === "string" &&
@@ -55,16 +60,41 @@ export function createDropVirtualTableTool(
         }
 
         if (tableExists) {
-          const sql = `DROP TABLE ${tableName}`;
+          const safeActualName = sanitizeIdentifier(actualName);
+          const sql = `DROP TABLE ${safeActualName}`;
           await adapter.executeWriteQuery(sql);
 
           // Clean up potential FTS5 sync triggers if they exist
-          const aiTrigger = sanitizeIdentifier(`${input.tableName}_ai`);
-          const adTrigger = sanitizeIdentifier(`${input.tableName}_ad`);
-          const auTrigger = sanitizeIdentifier(`${input.tableName}_au`);
-          await adapter.executeWriteQuery(`DROP TRIGGER IF EXISTS ${aiTrigger}`);
-          await adapter.executeWriteQuery(`DROP TRIGGER IF EXISTS ${adTrigger}`);
-          await adapter.executeWriteQuery(`DROP TRIGGER IF EXISTS ${auTrigger}`);
+          try {
+            const triggerNames = [
+              `${actualName}_ai`,
+              `${actualName}_ad`,
+              `${actualName}_au`,
+            ];
+
+            const triggersResult = await adapter.executeReadQuery(
+              `SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (?, ?, ?) UNION ALL SELECT name FROM sqlite_temp_master WHERE type='trigger' AND name IN (?, ?, ?)`,
+              [...triggerNames, ...triggerNames],
+            );
+
+            if (triggersResult.rows && triggersResult.rows.length > 0) {
+              for (const row of triggersResult.rows) {
+                const triggerName = row["name"];
+                if (typeof triggerName === "string" && triggerName.length <= 255) {
+                  try {
+                    const safeTriggerName = sanitizeIdentifier(triggerName);
+                    await adapter.executeWriteQuery(
+                      `DROP TRIGGER IF EXISTS ${safeTriggerName}`,
+                    );
+                  } catch {
+                    // Non-fatal if single trigger cannot be dropped
+                  }
+                }
+              }
+            }
+          } catch {
+            // Non-fatal if trigger query or cleanup fails
+          }
 
           return {
             success: true,
