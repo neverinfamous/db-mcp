@@ -80,9 +80,9 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
           const outlierResult = await adapter.executeReadQuery(
             `SELECT rowid, ${safeColumn} as value FROM ${safeTable}
              WHERE ${safeColumn} IS NOT NULL${conditions}
-               AND (${safeColumn} < ${lowerBound} OR ${safeColumn} > ${upperBound})
+               AND (${safeColumn} < ? OR ${safeColumn} > ?)
              LIMIT ${input.limit}`,
-            [...whereParams]
+            [...whereParams, lowerBound, upperBound]
           );
 
           const outliers = (outlierResult.rows ?? []).map((row) => {
@@ -143,9 +143,9 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
           const outlierResult = await adapter.executeReadQuery(
             `SELECT rowid, ${safeColumn} as value FROM ${safeTable}
              WHERE ${safeColumn} IS NOT NULL${conditions}
-               AND (${safeColumn} < ${lowerBound} OR ${safeColumn} > ${upperBound})
+               AND (${safeColumn} < ? OR ${safeColumn} > ?)
              LIMIT ${input.limit}`,
-            [...whereParams]
+            [...whereParams, lowerBound, upperBound]
           );
 
           const outliers = (outlierResult.rows ?? []).map((row) => {

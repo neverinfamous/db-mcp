@@ -139,6 +139,19 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
         if (degree >= 2) coefficients.quadratic = beta[2] ?? 0;
         if (degree >= 3) coefficients.cubic = beta[3] ?? 0;
 
+        // Prevent NaN/Infinity from being serialized as null and violating the schema
+        if (
+          !Number.isFinite(coefficients.intercept) ||
+          (coefficients.linear !== undefined && !Number.isFinite(coefficients.linear)) ||
+          !Number.isFinite(rSquared)
+        ) {
+          throw new DbMcpError(
+            "Regression calculation produced invalid numeric values (NaN or Infinity). The data may contain extreme values or lack variance.",
+            "MATH_INVALID_RESULT",
+            ErrorCategory.VALIDATION
+          );
+        }
+
         const terms: string[] = [];
         if (degree >= 3 && beta[3] !== undefined) {
           terms.push(`${beta[3].toFixed(4)}x³`);
