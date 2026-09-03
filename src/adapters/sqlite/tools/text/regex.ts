@@ -29,33 +29,48 @@ function executeRegexSafely(
   pattern: string,
   values: string[],
   operation: "match" | "extract",
-  groupIndex = 0
-): (boolean | string | null)[] {
+  groupIndex = 0,
+  matchLimit = 100
+): (boolean | string | null | undefined)[] {
   const context = vm.createContext({
     pattern,
     values,
     groupIndex,
+    matchLimit,
     results: []
   });
 
   const code = operation === "match" 
     ? `
       const regex = new RegExp(pattern);
+      let count = 0;
       for (let i = 0; i < values.length; i++) {
-        results.push(regex.test(values[i]));
+        const isMatch = regex.test(values[i]);
+        results.push(isMatch);
+        if (isMatch) {
+          count++;
+          if (count >= matchLimit) break;
+        }
       }
     `
     : `
       const regex = new RegExp(pattern);
+      let count = 0;
       for (let i = 0; i < values.length; i++) {
         const match = regex.exec(values[i]);
-        results.push(match ? (match[groupIndex] ?? null) : null);
+        if (match) {
+          results.push(match[groupIndex] !== undefined ? match[groupIndex] : null);
+          count++;
+          if (count >= matchLimit) break;
+        } else {
+          results.push(undefined);
+        }
       }
     `;
 
   try {
     vm.runInContext(code, context, { timeout: 1000 });
-    return context["results"] as (boolean | string | null)[];
+    return context["results"] as (boolean | string | null | undefined)[];
   } catch (err: unknown) {
     if (err instanceof Error && err.message.includes("timed out")) {
       throw new TimeoutError("Regex execution timed out. Pattern may be too complex (possible ReDoS).", "REGEX_TIMEOUT", { timeoutMs: 1000 });
@@ -117,14 +132,14 @@ export function createRegexExtractTool(adapter: SqliteAdapter): ToolDefinition {
             return value;
         });
 
-        const extractResults = executeRegexSafely(input.pattern, values, "extract", input.groupIndex) as (string | null)[];
+        const extractResults = executeRegexSafely(input.pattern, values, "extract", input.groupIndex, input.limit ?? 100) as (string | null | undefined)[];
 
         const extracts = [];
         for (let i = 0; i < rawRows.length; i++) {
             if (extracts.length >= (input.limit ?? 100)) break;
             const extracted = extractResults[i];
             const row = rawRows[i];
-            if (extracted !== null && row) {
+            if (extracted !== undefined && row) {
                 const rawRowid = row["id"];
                 const rowid =
                   typeof rawRowid === "number"
@@ -199,7 +214,7 @@ export function createRegexMatchTool(adapter: SqliteAdapter): ToolDefinition {
             return value;
         });
 
-        const matchResults = executeRegexSafely(input.pattern, values, "match") as boolean[];
+        const matchResults = executeRegexSafely(input.pattern, values, "match", 0, input.limit ?? 100) as (boolean | undefined)[];
         
         const matches = [];
         for (let i = 0; i < rawRows.length; i++) {
