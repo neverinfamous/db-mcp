@@ -337,7 +337,8 @@ export function createConditionalUpdateTool(
         const { sql: whereSql, params: whereParams } = buildWhereClause(
           input.conditions,
         );
-        queryParams.push(...whereParams);
+        const normalizedWhereParams = whereParams.map(normalizeValue);
+        queryParams.push(...normalizedWhereParams);
 
         // Append version guard
         queryParams.push(input.expectedVersion);
@@ -350,7 +351,7 @@ export function createConditionalUpdateTool(
           const checkSql = `SELECT _version FROM ${safeTable} WHERE ${whereSql}`;
           const checkResult = await adapter.executeReadQuery(
             checkSql,
-            whereParams,
+            normalizedWhereParams,
           );
 
           if (!checkResult.rows || checkResult.rows.length === 0) {

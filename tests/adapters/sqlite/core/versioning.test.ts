@@ -149,6 +149,63 @@ describe("Core Tools - Versioning", () => {
       expect(res.success).toBe(false);
       expect(res.code).toBe("CONFLICT_ERROR");
     });
+
+    it("should normalize Date values in conditions and update data", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE events (id INTEGER PRIMARY KEY, title TEXT, event_time TEXT)",
+      );
+      await tools.get("sqlite_enable_versioning")?.({ table: "events" });
+      const testDate = new Date("2026-06-15T10:00:00.000Z");
+      await adapter.executeWriteQuery(
+        "INSERT INTO events (id, title, event_time) VALUES (1, 'Launch', ?)",
+        [testDate.toISOString()],
+      );
+
+      const updateRes = (await tools.get("sqlite_conditional_update")?.({
+        table: "events",
+        conditions: [{ column: "event_time", operator: "=", value: testDate }],
+        expectedVersion: 1,
+        data: { title: "Launch Rescheduled", event_time: new Date("2026-06-16T12:00:00.000Z") },
+      })) as { success: boolean; rowsAffected: number; currentVersion: number };
+
+      expect(updateRes.success).toBe(true);
+      expect(updateRes.rowsAffected).toBe(1);
+      expect(updateRes.currentVersion).toBe(2);
+    });
+
+    it("should reject invalid Date in conditions with ValidationError", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE events2 (id INTEGER PRIMARY KEY, title TEXT, event_time TEXT)",
+      );
+      await tools.get("sqlite_enable_versioning")?.({ table: "events2" });
+
+      const res = (await tools.get("sqlite_conditional_update")?.({
+        table: "events2",
+        conditions: [{ column: "event_time", operator: "=", value: new Date("invalid-date") }],
+        expectedVersion: 1,
+        data: { title: "Test" },
+      })) as { success: boolean; code: string };
+
+      expect(res.success).toBe(false);
+      expect(res.code).toBe("VALIDATION_ERROR");
+    });
+
+    it("should disallow manual updating of _version column", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE guarded (id INTEGER PRIMARY KEY, val TEXT)",
+      );
+      await tools.get("sqlite_enable_versioning")?.({ table: "guarded" });
+
+      const res = (await tools.get("sqlite_conditional_update")?.({
+        table: "guarded",
+        conditions: [{ column: "id", operator: "=", value: 1 }],
+        expectedVersion: 1,
+        data: { _version: 99, val: "hacked" },
+      })) as { success: boolean; code: string };
+
+      expect(res.success).toBe(false);
+      expect(res.code).toBe("VALIDATION_ERROR");
+    });
   });
 
   describe("expectedVersion guards in existing tools", () => {

@@ -74,8 +74,8 @@ mj.core.createEntry({
 - [x] `test-advanced-core-part2.md`
 - [x] `test-advanced-core-part3.md`
 - [x] `test-advanced-core-part4.md`
-- [ ] `test-advanced-core-part5.md`
-- [ ] `test-advanced-core-part6.md`
+- [x] `test-advanced-core-part5.md`
+- [x] `test-advanced-core-part6.md`
 - [ ] `test-advanced-core-part7.md`
 
 ## Phase: geo
