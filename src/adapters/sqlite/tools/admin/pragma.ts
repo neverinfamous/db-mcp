@@ -331,7 +331,7 @@ export function createPragmaTableInfoTool(
             code: "TABLE_NOT_FOUND",
             category: "resource",
             recoverable: false,
-            suggestion: "Verify the table name exists using sqlite.core.listTables()",
+            suggestion: "Verify the table name exists using sqlite.schema.listTables()",
           };
         }
 

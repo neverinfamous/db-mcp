@@ -63,6 +63,7 @@ export const METHOD_ALIASES: Record<string, Record<string, string>> = {
     check: "integrityCheck",
     tables: "listVirtualTables",
     pragma: "pragmaSettings",
+    tableInfo: "pragmaTableInfo",
   },
   transactions: {
     start: "begin",
@@ -87,6 +88,14 @@ export const METHOD_ALIASES: Record<string, Record<string, string>> = {
     run: "migrationApply",
     undo: "migrationRollback",
   },
+  schema: {
+    tables: "listTables",
+    describe: "describeTable",
+    indexes: "getIndexes",
+    triggers: "listTriggers",
+    constraints: "listConstraints",
+    views: "listViews",
+  },
 };
 
 // =============================================================================
@@ -99,9 +108,9 @@ export const METHOD_ALIASES: Record<string, Record<string, string>> = {
 export const GROUP_EXAMPLES: Record<string, string[]> = {
   core: [
     'sqlite.core.readQuery({ query: "SELECT * FROM users LIMIT 10" })',
-    'sqlite.core.describeTable({ table: "users" })',
-    "sqlite.core.listTables()",
-    "sqlite.core.writeQuery({ query: \"INSERT INTO users (name) VALUES ('Alice')\" })",
+    'sqlite.core.writeQuery({ query: "INSERT INTO users (name) VALUES (\'Alice\')" })',
+    'sqlite.core.count({ table: "users" })',
+    'sqlite.core.batchInsert({ table: "users", rows: [{ name: "Bob" }] })',
   ],
   json: [
     'sqlite.json.extract({ table: "docs", column: "data", path: "$.title" })',
@@ -151,6 +160,12 @@ export const GROUP_EXAMPLES: Record<string, string[]> = {
     'sqlite.migration.migrationApply({ version: "1.0.0", sql: "ALTER TABLE users ADD COLUMN email TEXT" })',
     "sqlite.migration.migrationStatus()",
     'sqlite.migration.migrationHistory({ status: "applied" })',
+  ],
+  schema: [
+    "sqlite.schema.listTables()",
+    'sqlite.schema.describeTable({ table: "users" })',
+    'sqlite.schema.createTable({ table: "test", columns: [{ name: "id", type: "INTEGER", primaryKey: true }] })',
+    'sqlite.schema.dropTable({ table: "test" })',
   ],
 };
 
@@ -270,6 +285,7 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
   backup: "targetPath",
   restore: "sourcePath",
   verifyBackup: "backupPath",
+  dbstat: ["table", "summarize", "limit"],
   indexStats: "table",
   pragmaSettings: "pragma",
   pragmaTableInfo: "table",

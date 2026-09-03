@@ -59,7 +59,11 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
             sql += ` WHERE name = '${input.table.replace(/'/g, "''")}'`;
           }
 
-          sql += ` GROUP BY name ORDER BY name LIMIT ${input.limit}`;
+          sql += ` GROUP BY name ORDER BY name`;
+
+          if (input.table || !input.excludeSystemTables) {
+            sql += ` LIMIT ${input.limit}`;
+          }
 
           const result = await adapter.executeReadQuery(sql);
 
@@ -70,7 +74,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
             const row = rows[i];
             if (row) {
               const name = row["name"] as string;
-              if (input.excludeSystemTables) {
+              if (!input.table && input.excludeSystemTables) {
                 if (isSpatialiteSystemTable(name) || isSpatialiteSystemIndex(name) || name.includes("_fts_")) {
                   continue;
                 }
@@ -83,6 +87,9 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
                 totalCells: row["total_cells"] as number,
                 maxPayload: row["max_payload"] as number,
               });
+              if (tables.length >= input.limit) {
+                break;
+              }
             }
           }
 
@@ -118,15 +125,16 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
         if (input.table) {
           // For WHERE clause, we need raw table name without quotes for string comparison
           sql += ` WHERE name = '${input.table.replace(/'/g, "''")}'`;
+          sql += ` LIMIT ${input.limit}`;
+        } else if (!input.excludeSystemTables) {
+          sql += ` LIMIT ${input.limit}`;
         }
-
-        sql += ` LIMIT ${input.limit}`;
 
         const result = await adapter.executeReadQuery(sql);
 
         // Filter out SpatiaLite system tables/indexes if requested
         let stats = result.rows ?? [];
-        if (input.excludeSystemTables) {
+        if (!input.table && input.excludeSystemTables) {
           stats = stats.filter(
             (row) =>
               !isSpatialiteSystemTable(row["name"] as string) &&
@@ -134,6 +142,9 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
               // Also filter FTS5 shadow tables (e.g., articles_fts_config, articles_fts_data)
               !(row["name"] as string).includes("_fts_"),
           );
+          if (stats.length > input.limit) {
+            stats = stats.slice(0, input.limit);
+          }
         }
 
         if (input.table && stats.length === 0) {
@@ -177,7 +188,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
 
           // Check if table exists
           const tableCheck = await adapter.executeReadQuery(
-            `SELECT name FROM sqlite_master WHERE type IN ('table', 'index') AND name='${escapedTable}'`,
+            `SELECT name, type FROM sqlite_master WHERE type IN ('table', 'index') AND name='${escapedTable}'`,
           );
           if (!tableCheck.rows || tableCheck.rows.length === 0) {
             return {
@@ -191,11 +202,15 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
             };
           }
 
-          // Get row count for the specific table
-          const countResult = await adapter.executeReadQuery(
-            `SELECT COUNT(*) as count FROM ${quoteIdentifier(input.table)}`,
-          );
-          const rowCount = Number(countResult.rows?.[0]?.["count"] ?? 0);
+          const objType = (tableCheck.rows[0]?.["type"] as string) ?? "table";
+          let rowCount = 0;
+          if (objType === "table") {
+            // Get row count for the specific table
+            const countResult = await adapter.executeReadQuery(
+              `SELECT COUNT(*) as count FROM ${quoteIdentifier(input.table)}`,
+            );
+            rowCount = Number(countResult.rows?.[0]?.["count"] ?? 0);
+          }
 
           // Estimate pages: ~100 rows per page for typical data
           const estimatedPages = Math.max(1, Math.ceil(rowCount / 100));
