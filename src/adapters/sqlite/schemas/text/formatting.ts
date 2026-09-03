@@ -87,7 +87,7 @@ export const TextSplitSchema = z.object({
     .string()
     .optional()
     .describe("Deprecated: Use conditions instead"),
-  limit: z.preprocess(coerceNumber, z.number().int().optional().default(100)),
+  limit: z.preprocess(coerceNumber, z.number().int().positive().optional().default(100)),
 });
 
 export const TextConcatSchema = z.object({
