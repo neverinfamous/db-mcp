@@ -105,6 +105,15 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
             );
           }
 
+          if (!Number.isFinite(stdDev)) {
+            throw new DbMcpError(
+              `Cannot compute t-statistic: stdDev is infinite (variance overflow). ` +
+                `This indicates the data contains extreme values that overflow standard floating-point calculations.`,
+              "STATS_COMPUTATION_FAILED",
+              ErrorCategory.VALIDATION,
+            );
+          }
+
           const tStatistic = (mean - expectedMean) / (stdDev / Math.sqrt(n));
 
           if (!Number.isFinite(tStatistic)) {
@@ -168,6 +177,15 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
             throw new DbMcpError(
               "Insufficient sample size for t-test",
               "STATS_INSUFFICIENT_SAMPLE",
+              ErrorCategory.VALIDATION,
+            );
+          }
+
+          if (!Number.isFinite(var1) || !Number.isFinite(var2)) {
+            throw new DbMcpError(
+              `Cannot compute t-statistic: variance is infinite (variance overflow). ` +
+                `This indicates the data contains extreme values that overflow standard floating-point calculations.`,
+              "STATS_COMPUTATION_FAILED",
               ErrorCategory.VALIDATION,
             );
           }
