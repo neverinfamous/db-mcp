@@ -72,22 +72,44 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
         }
       } catch {
         // Fallback to string-walking heuristic if parser fails (e.g., partial queries or unsupported syntax)
-        const trimmedUpper = input.query.trim().toUpperCase();
-        leadingKeyword = /^([A-Z]+)/.exec(trimmedUpper)?.[1] ?? "";
+        const cleanQuery = input.query
+          .replace(/--.*$/gm, "")
+          .replace(/\/\*[\s\S]*?\*\//g, "")
+          .trim();
+        const cleanUpper = cleanQuery.toUpperCase();
+        leadingKeyword = /^([A-Z]+)/.exec(cleanUpper)?.[1] ?? "";
         if (leadingKeyword === "WITH") {
           let stripped = "";
           let depth = 0;
-          for (let i = 4; i < trimmedUpper.length; i++) {
-            if (trimmedUpper[i] === "(") depth++;
-            else if (trimmedUpper[i] === ")") depth--;
-            else if (depth === 0) stripped += trimmedUpper[i];
+          let inString = false;
+          let stringChar = "";
+          for (let i = 4; i < cleanQuery.length; i++) {
+            const c = cleanQuery[i];
+            if (inString) {
+              if (c === stringChar) {
+                if (cleanQuery[i + 1] === stringChar) {
+                  i++; // escape
+                } else {
+                  inString = false;
+                }
+              }
+              continue;
+            }
+            if (c === "'" || c === '"' || c === "`") {
+              inString = true;
+              stringChar = c;
+              continue;
+            }
+            if (c === "(") depth++;
+            else if (c === ")") depth--;
+            else if (depth === 0) stripped += c;
           }
           const mainMatch =
-            /\b(INSERT|UPDATE|DELETE|REPLACE|SELECT|PRAGMA|EXPLAIN|CREATE|ALTER|DROP|TRUNCATE|ATTACH|DETACH|VACUUM|REINDEX|ANALYZE)\b/.exec(
+            /\b(INSERT|UPDATE|DELETE|REPLACE|SELECT|PRAGMA|EXPLAIN|CREATE|ALTER|DROP|TRUNCATE|ATTACH|DETACH|VACUUM|REINDEX|ANALYZE)\b/i.exec(
               stripped,
             );
           if (mainMatch) {
-            leadingKeyword = mainMatch[1] ?? "";
+            leadingKeyword = mainMatch[1]?.toUpperCase() ?? "";
           }
         }
       }
@@ -130,11 +152,15 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
 
       if (input.expectedVersion === undefined) {
         // Strict Enforcement: Check if any modified table is versioned
+        const cleanQuery = input.query
+          .replace(/--.*$/gm, "")
+          .replace(/\/\*[\s\S]*?\*\//g, "")
+          .trim();
         const tables: string[] = [];
         const tableRegex =
           /\b(?:UPDATE|DELETE\s+FROM|REPLACE\s+INTO)\s+(?:["'`[]?\w+["'`\]]?\.)?["'`[]?([a-zA-Z0-9_]+)["'`\]]?\b/gi;
         let match;
-        while ((match = tableRegex.exec(input.query)) !== null) {
+        while ((match = tableRegex.exec(cleanQuery)) !== null) {
           if (match[1]) tables.push(match[1]);
         }
 

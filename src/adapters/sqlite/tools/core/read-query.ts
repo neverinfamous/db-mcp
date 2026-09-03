@@ -6,6 +6,7 @@ import { formatHandlerError, ValidationError } from "../../../../utils/errors/in
 import { resolveAliases } from "../../types.js";
 import { buildProgressContext } from "../../../../utils/progress-utils.js";
 import { streamResultRows } from "../../../../utils/stream-utils.js";
+import sqliteParser from "sqlite-parser";
 
 /**
  * Execute a read-only SQL query
@@ -52,8 +53,26 @@ export function createReadQueryTool(adapter: SqliteAdapter): ToolDefinition {
         };
       }
 
+      // Strip comments before analyzing statement type
+      const sqlWithoutComments = trimmedQuery
+        .replace(/--.*$/gm, "")
+        .replace(/\/\*[\s\S]*?\*\//g, "")
+        .trim();
+
+      if (sqlWithoutComments.length === 0) {
+        return {
+          ...formatHandlerError(
+            new ValidationError(
+              "Query cannot be empty. Provide a valid SELECT, PRAGMA, EXPLAIN, or WITH statement.",
+            ),
+          ),
+          rowCount: 0,
+          rows: [],
+        };
+      }
+
       // Validate statement type: only allow SELECT/PRAGMA/EXPLAIN/WITH
-      const trimmedUpper = trimmedQuery.toUpperCase();
+      const cleanUpper = sqlWithoutComments.toUpperCase();
       const allowedPrefixes = ["SELECT", "PRAGMA", "EXPLAIN", "WITH"];
       const rejectedPrefixes = [
         "INSERT",
@@ -72,13 +91,7 @@ export function createReadQueryTool(adapter: SqliteAdapter): ToolDefinition {
       ];
 
       // Block mutating PRAGMAs while allowing read-only introspection PRAGMAs
-      if (trimmedUpper.startsWith("PRAGMA")) {
-        // Strip comments before checking to prevent bypass
-        const sqlWithoutComments = trimmedQuery
-          .replace(/--.*$/gm, "")
-          .replace(/\/\*[\s\S]*?\*\//g, "")
-          .trim();
-
+      if (cleanUpper.startsWith("PRAGMA")) {
         // Assignment form (PRAGMA [schema.]name = ...) is always mutating
         if (/^PRAGMA\s+(?:\w+\.)?\w+\s*=/i.test(sqlWithoutComments)) {
           return {
@@ -136,101 +149,134 @@ export function createReadQueryTool(adapter: SqliteAdapter): ToolDefinition {
         }
       }
 
-      let isAllowed = allowedPrefixes.some((p) => trimmedUpper.startsWith(p));
+      let isAllowed = false;
 
-      // CTE safety: WITH can prefix writes (WITH ... INSERT/UPDATE/DELETE).
-      // Only allow WITH when the main statement after CTEs is SELECT or EXPLAIN.
-      if (isAllowed && trimmedUpper.startsWith("WITH")) {
-        // Walk past WITH [RECURSIVE] and each CTE definition to find the main statement.
-        let i = 4; // skip "WITH"
-        // Skip whitespace
-        while (i < trimmedUpper.length && /\s/.test(trimmedUpper[i] ?? "")) i++;
-        // Skip optional RECURSIVE
-        if (trimmedUpper.startsWith("RECURSIVE", i)) i += 9;
-
-        // Parse each CTE: name [(cols)] AS (body) [, ...]
-        let foundMain = false;
-        while (i < trimmedUpper.length) {
-          // Skip whitespace before CTE name
-          while (i < trimmedUpper.length && /\s/.test(trimmedUpper[i] ?? ""))
-            i++;
-          // Skip CTE name (identifier or quoted)
-          while (
-            i < trimmedUpper.length &&
-            /[A-Z0-9_]/i.test(trimmedQuery[i] ?? "")
-          )
-            i++;
-          // Skip whitespace
-          while (i < trimmedUpper.length && /\s/.test(trimmedUpper[i] ?? ""))
-            i++;
-          // Optional column list in parens
-          if (trimmedQuery[i] === "(") {
-            let d = 0;
-            while (i < trimmedQuery.length) {
-              if (trimmedQuery[i] === "(") d++;
-              else if (trimmedQuery[i] === ")") {
-                d--;
-                if (d === 0) {
-                  i++;
-                  break;
-                }
-              }
-              i++;
+      // Attempt to parse the AST to deterministically identify SELECT/PRAGMA/EXPLAIN/WITH statements
+      try {
+        const ast = sqliteParser(sqlWithoutComments) as {
+          statement?: { variant?: string; action?: string; format?: string }[];
+        } | null;
+        if (ast !== null && Array.isArray(ast.statement) && ast.statement.length > 0) {
+          const stmt = ast.statement[0];
+          if (stmt?.variant !== undefined) {
+            const variant = stmt.variant.toLowerCase();
+            if (variant === "select" || variant === "pragma") {
+              isAllowed = true;
             }
           }
-          // Skip whitespace before AS
-          while (i < trimmedUpper.length && /\s/.test(trimmedUpper[i] ?? ""))
-            i++;
-          // Expect AS keyword
-          if (!trimmedUpper.startsWith("AS", i)) break;
-          i += 2;
-          // Skip whitespace before CTE body
-          while (i < trimmedUpper.length && /\s/.test(trimmedUpper[i] ?? ""))
-            i++;
-          // Skip CTE body (balanced parens)
-          if (trimmedQuery[i] === "(") {
-            let d = 0;
-            while (i < trimmedQuery.length) {
-              if (trimmedQuery[i] === "(") d++;
-              else if (trimmedQuery[i] === ")") {
-                d--;
-                if (d === 0) {
-                  i++;
-                  break;
-                }
-              }
-              i++;
-            }
-          }
-          // Skip whitespace after CTE body
-          while (i < trimmedUpper.length && /\s/.test(trimmedUpper[i] ?? ""))
-            i++;
-          // Another CTE?
-          if (trimmedQuery[i] === ",") {
-            i++;
-            continue;
-          }
-          // No more CTEs — remainder is the main statement
-          foundMain = true;
-          break;
         }
+      } catch {
+        // Fallback to string-walking heuristic if parser fails (e.g., modern SQLite syntax)
+      }
 
-        if (!foundMain) {
-          isAllowed = false;
-        } else {
-          const mainStmt = trimmedUpper.slice(i).trim();
-          if (
-            !mainStmt.startsWith("SELECT") &&
-            !mainStmt.startsWith("EXPLAIN")
-          ) {
+      if (!isAllowed) {
+        isAllowed = allowedPrefixes.some((p) => cleanUpper.startsWith(p));
+
+        // CTE safety: WITH can prefix writes (WITH ... INSERT/UPDATE/DELETE).
+        // Only allow WITH when the main statement after CTEs is SELECT or EXPLAIN.
+        if (isAllowed && cleanUpper.startsWith("WITH")) {
+          let i = 4; // skip "WITH"
+          while (i < cleanUpper.length && /\s/.test(cleanUpper[i] ?? "")) i++;
+          if (cleanUpper.startsWith("RECURSIVE", i)) i += 9;
+
+          let foundMain = false;
+          while (i < sqlWithoutComments.length) {
+            while (i < sqlWithoutComments.length && /\s/.test(sqlWithoutComments[i] ?? "")) i++;
+            while (
+              i < sqlWithoutComments.length &&
+              /[A-Z0-9_"[\]`]/i.test(sqlWithoutComments[i] ?? "")
+            )
+              i++;
+            while (i < sqlWithoutComments.length && /\s/.test(sqlWithoutComments[i] ?? "")) i++;
+            // Optional column list in parens
+            if (sqlWithoutComments[i] === "(") {
+              let d = 0;
+              let inStr = false;
+              let strCh = "";
+              while (i < sqlWithoutComments.length) {
+                const c = sqlWithoutComments[i];
+                if (inStr) {
+                  if (c === strCh) {
+                    if (sqlWithoutComments[i + 1] === strCh) {
+                      i++;
+                    } else {
+                      inStr = false;
+                    }
+                  }
+                } else if (c === "'" || c === '"' || c === "`") {
+                  inStr = true;
+                  strCh = c;
+                } else if (c === "(") {
+                  d++;
+                } else if (c === ")") {
+                  d--;
+                  if (d === 0) {
+                    i++;
+                    break;
+                  }
+                }
+                i++;
+              }
+            }
+            while (i < sqlWithoutComments.length && /\s/.test(sqlWithoutComments[i] ?? "")) i++;
+            if (!cleanUpper.startsWith("AS", i)) break;
+            i += 2;
+            while (i < sqlWithoutComments.length && /\s/.test(sqlWithoutComments[i] ?? "")) i++;
+            if (sqlWithoutComments[i] === "(") {
+              let d = 0;
+              let inStr = false;
+              let strCh = "";
+              while (i < sqlWithoutComments.length) {
+                const c = sqlWithoutComments[i];
+                if (inStr) {
+                  if (c === strCh) {
+                    if (sqlWithoutComments[i + 1] === strCh) {
+                      i++;
+                    } else {
+                      inStr = false;
+                    }
+                  }
+                } else if (c === "'" || c === '"' || c === "`") {
+                  inStr = true;
+                  strCh = c;
+                } else if (c === "(") {
+                  d++;
+                } else if (c === ")") {
+                  d--;
+                  if (d === 0) {
+                    i++;
+                    break;
+                  }
+                }
+                i++;
+              }
+            }
+            while (i < sqlWithoutComments.length && /\s/.test(sqlWithoutComments[i] ?? "")) i++;
+            if (sqlWithoutComments[i] === ",") {
+              i++;
+              continue;
+            }
+            foundMain = true;
+            break;
+          }
+
+          if (!foundMain) {
             isAllowed = false;
+          } else {
+            const mainStmt = cleanUpper.slice(i).trim();
+            if (
+              !mainStmt.startsWith("SELECT") &&
+              !mainStmt.startsWith("EXPLAIN")
+            ) {
+              isAllowed = false;
+            }
           }
         }
       }
 
       if (!isAllowed) {
         const rejectedPrefix = rejectedPrefixes.find((p) =>
-          trimmedUpper.startsWith(p),
+          cleanUpper.startsWith(p),
         );
         const message = rejectedPrefix
           ? `Statement type not allowed: ${rejectedPrefix} is not a SELECT query. Use sqlite_write_query for INSERT/UPDATE/DELETE, or appropriate admin tools for DDL.`
@@ -249,9 +295,17 @@ export function createReadQueryTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       try {
-        // Normalize: strip trailing whitespace and semicolons so appending
-        // LIMIT won't produce invalid SQL like "SELECT ...; LIMIT 1000".
-        let finalQuery = input.query.replace(/[\s;]+$/g, "");
+        // Normalize: strip trailing comments, whitespace, and semicolons
+        let finalQuery = input.query.trim();
+        while (true) {
+          const prev = finalQuery;
+          finalQuery = finalQuery
+            .replace(/--.*$/g, "")
+            .replace(/\/\*[\s\S]*?\*\/$/g, "")
+            .replace(/[\s;]+$/g, "")
+            .trim();
+          if (finalQuery === prev) break;
+        }
 
         let offset = 0;
         if (input.cursor) {
@@ -284,10 +338,9 @@ export function createReadQueryTool(adapter: SqliteAdapter): ToolDefinition {
         // Inject a safety limit to prevent OOM or event loop blocking
         // on massive tables, especially critical for the WASM backend.
         // Only apply to SELECT/WITH — PRAGMA and EXPLAIN don't support LIMIT.
-        const upperForLimit = finalQuery.toUpperCase();
         const isLimitable =
-          upperForLimit.startsWith("SELECT") ||
-          upperForLimit.startsWith("WITH");
+          cleanUpper.startsWith("SELECT") ||
+          cleanUpper.startsWith("WITH");
 
         const limit = 50;
 
