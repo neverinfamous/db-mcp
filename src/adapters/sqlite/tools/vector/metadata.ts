@@ -133,17 +133,28 @@ export function createVectorStatsTool(adapter: SqliteAdapter): ToolDefinition {
           };
         }
 
+        const validMagnitudes = vectors
+          .map((v) => vectorMagnitude(v))
+          .filter((m) => Number.isFinite(m));
+
+        if (validMagnitudes.length === 0) {
+          return {
+            success: true,
+            sampleSize: 0,
+            message: "No valid vectors found with finite magnitudes",
+          };
+        }
+
         const dimensions = firstVector.length;
-        const magnitudes = vectors.map((v) => vectorMagnitude(v));
 
         return {
           success: true,
-          sampleSize: vectors.length,
+          sampleSize: validMagnitudes.length,
           dimensions,
           magnitudeStats: {
-            min: magnitudes.reduce((min, val) => Math.min(min, val), Infinity),
-            max: magnitudes.reduce((max, val) => Math.max(max, val), -Infinity),
-            avg: magnitudes.reduce((s, m) => s + m, 0) / magnitudes.length,
+            min: validMagnitudes.reduce((min, val) => Math.min(min, val), Infinity),
+            max: validMagnitudes.reduce((max, val) => Math.max(max, val), -Infinity),
+            avg: validMagnitudes.reduce((s, m) => s + m, 0) / validMagnitudes.length,
           },
         };
       } catch (error: unknown) {
