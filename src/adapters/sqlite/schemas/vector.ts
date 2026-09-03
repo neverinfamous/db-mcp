@@ -209,6 +209,7 @@ export const VectorStoreSchema = z.object({
     coerceNumberArray,
     z.array(z.number()).describe("Vector data as array of numbers"),
   ),
+  metadata: z.record(z.string(), z.unknown()).optional().describe("Additional columns to store"),
 });
 
 export const VectorSearchSchema = z.object({
@@ -281,6 +282,7 @@ export const VectorBatchStoreSchema = z.object({
       z.object({
         id: z.union([z.string(), z.number()]),
         vector: z.preprocess(coerceNumberArray, z.array(z.number())),
+        metadata: z.record(z.string(), z.unknown()).optional(),
       }),
     ),
   ),

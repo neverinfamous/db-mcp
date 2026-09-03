@@ -210,14 +210,33 @@ export function createVectorStoreTool(adapter: SqliteAdapter): ToolDefinition {
 
         const vectorJson = JSON.stringify(input.vector);
 
+        let metadataCols = "";
+        let metadataVals = "";
+        let metadataUpdates = "";
+        const metadataParams: unknown[] = [];
+        
+        if (input.metadata && Object.keys(input.metadata).length > 0) {
+          const keys = Object.keys(input.metadata);
+          metadataCols = ", " + keys.map(k => sanitizeIdentifier(k)).join(", ");
+          metadataVals = ", " + keys.map(() => "?").join(", ");
+          metadataUpdates = ", " + keys.map(k => `${sanitizeIdentifier(k)} = excluded.${sanitizeIdentifier(k)}`).join(", ");
+          for (const key of keys) {
+            let val = input.metadata[key];
+            if (typeof val === "object" && val !== null) {
+              val = JSON.stringify(val);
+            }
+            metadataParams.push(val);
+          }
+        }
+
         // Use UPSERT to atomically insert or update, preserving other columns and avoiding race conditions
         const sql = hasDimsColumn
-          ? `INSERT INTO ${table} (${idColumn}, ${vectorColumn}, dimensions) VALUES (?, ?, ?) ON CONFLICT(${idColumn}) DO UPDATE SET ${vectorColumn} = excluded.${vectorColumn}`
-          : `INSERT INTO ${table} (${idColumn}, ${vectorColumn}) VALUES (?, ?) ON CONFLICT(${idColumn}) DO UPDATE SET ${vectorColumn} = excluded.${vectorColumn}`;
+          ? `INSERT INTO ${table} (${idColumn}, ${vectorColumn}, dimensions${metadataCols}) VALUES (?, ?, ?${metadataVals}) ON CONFLICT(${idColumn}) DO UPDATE SET ${vectorColumn} = excluded.${vectorColumn}${metadataUpdates}`
+          : `INSERT INTO ${table} (${idColumn}, ${vectorColumn}${metadataCols}) VALUES (?, ?${metadataVals}) ON CONFLICT(${idColumn}) DO UPDATE SET ${vectorColumn} = excluded.${vectorColumn}${metadataUpdates}`;
           
         const sqlParams = hasDimsColumn
-          ? [input.id, vectorJson, input.vector.length]
-          : [input.id, vectorJson];
+          ? [input.id, vectorJson, input.vector.length, ...metadataParams]
+          : [input.id, vectorJson, ...metadataParams];
 
         await adapter.executeWriteQuery(sql, sqlParams);
 
@@ -314,16 +333,38 @@ export function createVectorBatchStoreTool(
         const CHUNK_SIZE = 500;
         let stored = 0;
 
+        // Collect all unique metadata keys across all items
+        const metadataKeys = new Set<string>();
+        for (const item of input.items) {
+          if (item.metadata) {
+            for (const key of Object.keys(item.metadata)) {
+              metadataKeys.add(key);
+            }
+          }
+        }
+        
+        const metadataKeysArr = Array.from(metadataKeys);
+        let metadataCols = "";
+        let metadataUpdates = "";
+        if (metadataKeysArr.length > 0) {
+          metadataCols = ", " + metadataKeysArr.map(k => sanitizeIdentifier(k)).join(", ");
+          metadataUpdates = ", " + metadataKeysArr.map(k => `${sanitizeIdentifier(k)} = excluded.${sanitizeIdentifier(k)}`).join(", ");
+        }
+
         for (let i = 0; i < input.items.length; i += CHUNK_SIZE) {
           const chunk = input.items.slice(i, i + CHUNK_SIZE);
           
-          const placeholders = chunk
-            .map(() => (hasDimsColumn ? "(?, ?, ?)" : "(?, ?)"))
-            .join(", ");
+          let itemPlaceholders = "";
+          if (hasDimsColumn) {
+            itemPlaceholders = "(?, ?, ?" + metadataKeysArr.map(() => ", ?").join("") + ")";
+          } else {
+            itemPlaceholders = "(?, ?" + metadataKeysArr.map(() => ", ?").join("") + ")";
+          }
+          const placeholders = chunk.map(() => itemPlaceholders).join(", ");
             
           const sql = hasDimsColumn
-            ? `INSERT INTO ${table} (${idColumn}, ${vectorColumn}, dimensions) VALUES ${placeholders} ON CONFLICT(${idColumn}) DO UPDATE SET ${vectorColumn} = excluded.${vectorColumn}`
-            : `INSERT INTO ${table} (${idColumn}, ${vectorColumn}) VALUES ${placeholders} ON CONFLICT(${idColumn}) DO UPDATE SET ${vectorColumn} = excluded.${vectorColumn}`;
+            ? `INSERT INTO ${table} (${idColumn}, ${vectorColumn}, dimensions${metadataCols}) VALUES ${placeholders} ON CONFLICT(${idColumn}) DO UPDATE SET ${vectorColumn} = excluded.${vectorColumn}${metadataUpdates}`
+            : `INSERT INTO ${table} (${idColumn}, ${vectorColumn}${metadataCols}) VALUES ${placeholders} ON CONFLICT(${idColumn}) DO UPDATE SET ${vectorColumn} = excluded.${vectorColumn}${metadataUpdates}`;
             
           const sqlParams: unknown[] = [];
           for (const item of chunk) {
@@ -332,6 +373,15 @@ export function createVectorBatchStoreTool(
               sqlParams.push(item.id, vectorJson, item.vector.length);
             } else {
               sqlParams.push(item.id, vectorJson);
+            }
+            
+            for (const key of metadataKeysArr) {
+              let val = item.metadata ? item.metadata[key] : null;
+              if (val === undefined) val = null;
+              if (typeof val === "object" && val !== null) {
+                val = JSON.stringify(val);
+              }
+              sqlParams.push(val);
             }
             stored++;
           }
