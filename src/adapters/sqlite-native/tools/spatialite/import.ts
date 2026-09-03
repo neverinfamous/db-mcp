@@ -97,7 +97,7 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
           // Build INSERT with parameterized values
           // Use SetSRID(GeomFromGeoJSON(...), srid) to ensure SRID is set correctly
           const columns = ["geom"];
-          const placeholders = [`SetSRID(GeomFromGeoJSON(?), ?)`];
+          const placeholders = [`SetSRID(GeomFromGeoJSON(?), CAST(? AS INTEGER))`];
           const insertParams: unknown[] = [input.data, input.srid];
 
           if (input.additionalData) {
