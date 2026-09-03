@@ -18,6 +18,8 @@ import {
   FtsCreateOutputSchema,
 } from "../schemas/fts.js";
 
+import { validateColumnsExist } from "./column-validation.js";
+
 import {
   createFtsSearchTool,
   createFtsMatchInfoTool,
@@ -76,6 +78,9 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
         const effectiveContentTable = input.contentTable ?? input.sourceTable;
         sanitizeIdentifier(effectiveContentTable);
         options += `, content="${effectiveContentTable}"`;
+
+        // Pre-validate that the content table and columns exist before mutating
+        await validateColumnsExist(adapter, effectiveContentTable, input.columns);
 
         const sql = `CREATE VIRTUAL TABLE IF NOT EXISTS "${targetTableName}" USING fts5(${columnList}, ${options})`;
         await adapter.executeQuery(sql);
