@@ -52,5 +52,5 @@ export async function validateTableExists(
  * - Alias: tableName/name → table
  */
 export function preprocessTableParams(input: unknown): unknown {
-  return resolveAliases(input, { table: "tableName", name: "table" });
+  return resolveAliases(input, { tableName: "table", name: "table" });
 }
