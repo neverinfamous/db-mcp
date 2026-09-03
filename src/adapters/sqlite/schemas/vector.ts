@@ -222,7 +222,7 @@ export const VectorSearchSchema = z.object({
   metric: z.preprocess((val) => typeof val === "string" ? val.toLowerCase() : val, z.string().optional().default("cosine").describe("Distance metric")),
   limit: z.preprocess(
     coerceNumber,
-    z.number().int().min(1).optional().default(10).describe("Max results"),
+    z.number().int().min(1).max(100).optional().default(10).describe("Max results"),
   ),
   conditions: z
     .array(WhereConditionSchema)
