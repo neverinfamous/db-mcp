@@ -126,12 +126,27 @@ export function createAdvancedSearchTool(
 
           // Fuzzy match (Levenshtein ratio)
           if (input.techniques.includes("fuzzy")) {
+            let bestSim = 0;
+            const searchTerms = input.searchTerm.trim().split(/\s+/);
+            if (searchTerms.length === 1 && input.searchTerm.trim().length > 0) {
+              const words = text.split(/\s+/);
+              for (const word of words) {
+                const maxLen = Math.max(input.searchTerm.length, word.length);
+                const maxDist = Math.ceil(maxLen * (1 - input.fuzzyThreshold));
+                const distance = levenshtein(input.searchTerm, word, maxDist);
+                const similarity = maxLen === 0 ? 1 : 1 - distance / maxLen;
+                if (similarity > bestSim) bestSim = similarity;
+                if (bestSim === 1) break;
+              }
+            }
             const maxLen = Math.max(input.searchTerm.length, text.length);
             const maxDist = Math.ceil(maxLen * (1 - input.fuzzyThreshold));
             const distance = levenshtein(input.searchTerm, text, maxDist);
-            const similarity = maxLen === 0 ? 1 : 1 - distance / maxLen;
-            if (similarity >= input.fuzzyThreshold) {
-              matches.push({ type: "fuzzy", score: similarity });
+            const fullSim = maxLen === 0 ? 1 : 1 - distance / maxLen;
+            if (fullSim > bestSim) bestSim = fullSim;
+
+            if (bestSim >= input.fuzzyThreshold) {
+              matches.push({ type: "fuzzy", score: bestSim });
             }
           }
 
@@ -179,7 +194,7 @@ export function createAdvancedSearchTool(
           success: true,
           searchTerm: input.searchTerm.length > 100 ? input.searchTerm.slice(0, 100) + "..." : input.searchTerm,
           techniques: input.techniques,
-          matchCount: limited.length,
+          matchCount: allMatches.length,
           matches: limited,
           ...(input.includeFacets ? { facets } : {}),
         };
