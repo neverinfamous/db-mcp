@@ -91,6 +91,16 @@ export function createDependencyGraphTool(
           finalEdges = edges.filter(
             (e) => connected.has(e.from) && connected.has(e.to),
           );
+
+          if (finalNodes.length === 0) {
+            return {
+              success: false,
+              error: `Table '${input.table}' is excluded from results (likely because it is a system table). Pass excludeSystemTables: false to include it.`,
+              code: "VALIDATION_ERROR",
+              category: "validation",
+              recoverable: false,
+            };
+          }
         }
 
         // Build adjacency for cycle detection
