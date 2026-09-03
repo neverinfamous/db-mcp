@@ -267,9 +267,9 @@ describe("Introspection Query Tools", () => {
       expect(result.analysis.fullScans).not.toContain("employees");
     });
 
-    it("should reject non-SELECT queries", async () => {
+    it("should reject non-DML queries", async () => {
       const result = (await tools.get("sqlite_query_plan")?.({
-        sql: "DELETE FROM employees WHERE id = 1",
+        sql: "CREATE TABLE t (id INT)",
       })) as {
         success: boolean;
         error?: string;

@@ -112,6 +112,7 @@ test.describe("Payload Contracts: JSON", () => {
 
       // Verify known keys exist in schema properties
       const props = schema.properties as Record<string, unknown>;
+
       expect(props).toHaveProperty("type");
       expect(props).toHaveProperty("title");
     } finally {

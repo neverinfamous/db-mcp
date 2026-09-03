@@ -258,7 +258,7 @@ describe("createSpatialIndexTool", () => {
     const adapter = createMockAdapter();
     adapter.executeReadQuery.mockImplementation((sql: string) => {
       if (sql.includes("geometry_columns"))
-        return Promise.resolve({ rows: [] }); // Index doesn't exist
+        return Promise.resolve({ rows: [{ spatial_index_enabled: 0 }] }); // Index doesn't exist
       if (sql.includes("sqlite_master"))
         return Promise.resolve({ rows: [{ name: "places" }] }); // Table exists
       if (sql.includes("CreateSpatialIndex"))
@@ -316,7 +316,7 @@ describe("createSpatialIndexTool", () => {
     const adapter = createMockAdapter();
     adapter.executeReadQuery.mockImplementation((sql: string) => {
       if (sql.includes("geometry_columns"))
-        return Promise.resolve({ rows: [] }); // No index
+        return Promise.resolve({ rows: [{ spatial_index_enabled: 0 }] }); // No index
       if (sql.includes("sqlite_master"))
         return Promise.resolve({ rows: [{ name: "places" }] });
       return Promise.resolve({ rows: [] });
@@ -395,7 +395,7 @@ describe("createSpatialIndexTool", () => {
     const adapter = createMockAdapter();
     adapter.executeReadQuery.mockImplementation((sql: string) => {
       if (sql.includes("geometry_columns"))
-        return Promise.resolve({ rows: [] });
+        return Promise.resolve({ rows: [{ spatial_index_enabled: 0 }] });
       if (sql.includes("sqlite_master"))
         return Promise.resolve({ rows: [{ name: "places" }] });
       return Promise.resolve({ rows: [] });
@@ -500,8 +500,12 @@ describe("createSpatialAnalysisTool", () => {
     expect(result.success).toBe(true);
   });
 
-  it("should reject nearest_neighbor without targetTable", async () => {
-    const tool = createSpatialAnalysisTool(createMockAdapter());
+  it("should perform nearest_neighbor without targetTable (self-match)", async () => {
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery.mockResolvedValue({
+      rows: [{ source_id: 1, target_id: 2, distance: 10 }],
+    });
+    const tool = createSpatialAnalysisTool(adapter);
     const result = (await tool.handler(
       {
         analysisType: "nearest_neighbor",
@@ -510,7 +514,7 @@ describe("createSpatialAnalysisTool", () => {
       },
       ctx,
     )) as any;
-    expect(result.success).toBe(false);
+    expect(result.success).toBe(true);
   });
 
   it("should perform point_in_polygon with geometry", async () => {

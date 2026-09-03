@@ -381,11 +381,11 @@ test.describe("Payload Contracts: Introspection", () => {
     }
   });
 
-  test("sqlite_query_plan rejects non-SELECT queries", async ({}, testInfo) => {
+  test("sqlite_query_plan rejects non-DML queries", async ({}, testInfo) => {
     const client = await createClient(getBaseURL(testInfo));
     try {
       const payload = await callToolAndParse(client, "sqlite_query_plan", {
-        sql: "DELETE FROM test_products",
+        sql: "CREATE TABLE t (id INT)",
       });
 
       expect(payload.success).toBe(false);

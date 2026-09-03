@@ -409,11 +409,11 @@ test.describe("Errors: Geo", () => {
 // =============================================================================
 
 test.describe("Errors: Introspection", () => {
-  test("query_plan with non-SELECT → structured error", async ({}, testInfo) => {
+  test("query_plan with non-DML → structured error", async ({}, testInfo) => {
     const client = await createClient(getBaseURL(testInfo));
     try {
       const p = await callToolAndParse(client, "sqlite_query_plan", {
-        sql: "DELETE FROM test_products WHERE id = 1",
+        sql: "CREATE TABLE t (id INT)",
       });
       expectHandlerError(p);
     } finally {

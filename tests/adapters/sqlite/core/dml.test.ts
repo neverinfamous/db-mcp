@@ -557,7 +557,7 @@ describe("Core Tools - DML", () => {
       })) as { success: boolean; error?: string };
 
       expect(result.success).toBe(false);
-      expect(result.error).toContain("Query is required");
+      expect(result.error).toContain("Query cannot be empty");
     });
   });
 });
