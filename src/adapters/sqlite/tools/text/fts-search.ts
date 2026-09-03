@@ -84,11 +84,26 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
             ).toString("base64");
           }
 
+          let emptyFacets: Record<string, number> | undefined;
+          if (input.includeFacets) {
+            emptyFacets = {};
+            const colResult = await adapter.executeReadQuery(`PRAGMA table_info(${safeTable})`, []);
+            for (const r of colResult.rows ?? []) {
+              const name = String(r["name"]);
+              if (name !== input.table && name !== "rank") {
+                if (!input.columns || input.columns.length === 0 || input.columns.includes(name)) {
+                  emptyFacets[name] = 0;
+                }
+              }
+            }
+          }
+
           return {
             success: true,
             rowCount: result.rows?.length ?? 0,
             results: result.rows,
             nextCursor,
+            ...(emptyFacets ? { facets: emptyFacets } : {}),
           };
         }
 
