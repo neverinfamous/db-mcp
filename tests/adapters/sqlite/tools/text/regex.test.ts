@@ -166,6 +166,7 @@ describe("Text Regex Tools", () => {
     });
 
     it("should return TimeoutError for regex_match on catastrophic backtracking", async () => {
+      await adapter.executeWriteQuery(`INSERT INTO texts (id, name, email, description) VALUES (99, 'ReDoS', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com', 'Timeout')`);
       const result = (await tools.get("sqlite_regex_match")?.({
         table: "texts",
         column: "email",
@@ -178,6 +179,7 @@ describe("Text Regex Tools", () => {
     });
 
     it("should return TimeoutError for regex_extract on catastrophic backtracking", async () => {
+      await adapter.executeWriteQuery(`INSERT INTO texts (id, name, email, description) VALUES (99, 'ReDoS', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com', 'Timeout')`);
       const result = (await tools.get("sqlite_regex_extract")?.({
         table: "texts",
         column: "email",

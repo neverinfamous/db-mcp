@@ -38,9 +38,9 @@ describe("convenience-schemas", () => {
 
   describe("preprocessTableParams", () => {
     it("should map tableName or name to table", () => {
-      expect(preprocessTableParams({ table: "t1" })).toEqual({ table: "t1", tableName: "t1" });
+      expect(preprocessTableParams({ table: "t1" })).toEqual({ table: "t1" });
       expect(preprocessTableParams({ name: "t2" })).toEqual({ name: "t2", table: "t2" });
-      expect(preprocessTableParams({ table: "t3", name: "t2" })).toEqual({ table: "t3", tableName: "t3", name: "t2" });
+      expect(preprocessTableParams({ table: "t3", name: "t2" })).toEqual({ table: "t3", name: "t2" });
     });
     
     it("should return input if not an object", () => {
