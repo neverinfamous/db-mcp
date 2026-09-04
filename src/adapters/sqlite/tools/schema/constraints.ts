@@ -28,75 +28,134 @@ import { SQLITE_PRAGMA_INDEX_UNIQUE } from "../../../../constants/sqlite-pragmas
  */
 function parseCheckConstraints(ddl: string): string[] {
   const checks: string[] = [];
-  const regex = /\bCHECK\b/gi;
-  let match: RegExpExecArray | null;
+  let i = 0;
+  let inString = false;
+  let stringChar = "";
+  let inLineComment = false;
+  let inBlockComment = false;
 
-  while ((match = regex.exec(ddl)) !== null) {
-    const checkIdx = match.index;
+  while (i < ddl.length) {
+    const char = ddl[i] ?? "";
+    const nextChar = i + 1 < ddl.length ? (ddl[i + 1] ?? "") : "";
 
-    // Find the first '(' after CHECK
-    const openParenIdx = ddl.indexOf("(", checkIdx + 5);
-    if (openParenIdx === -1) {
-      continue;
-    }
-
-    // Verify only whitespace between CHECK and (
-    const between = ddl.slice(checkIdx + 5, openParenIdx);
-    if (between.trim() !== "") {
-      continue;
-    }
-
-    let parenCount = 1;
-    let i = openParenIdx + 1;
-    let inString = false;
-    let stringChar = '';
-    let inLineComment = false;
-    let inBlockComment = false;
-
-    while (i < ddl.length && parenCount > 0) {
-      const char = ddl[i];
-      const nextChar = i + 1 < ddl.length ? ddl[i + 1] : '';
-
-      if (inLineComment) {
-        if (char === '\n') {
-          inLineComment = false;
-        }
-      } else if (inBlockComment) {
-        if (char === '*' && nextChar === '/') {
-          inBlockComment = false;
-          i++; // skip '/'
-        }
-      } else if (inString) {
-        if (char === stringChar) {
-          if (nextChar === stringChar) {
-            i++; // skip escaped quote
-          } else {
-            inString = false;
-          }
-        }
-      } else {
-        if (char === '-' && nextChar === '-') {
-          inLineComment = true;
-          i++; // skip second '-'
-        } else if (char === '/' && nextChar === '*') {
-          inBlockComment = true;
-          i++; // skip '*'
-        } else if (char === "'" || char === '"' || char === '`' || char === '[') {
-          inString = true;
-          stringChar = char === '[' ? ']' : char;
-        } else if (char === '(') {
-          parenCount++;
-        } else if (char === ')') {
-          parenCount--;
-        }
+    if (inLineComment) {
+      if (char === "\n") {
+        inLineComment = false;
       }
       i++;
+      continue;
     }
 
-    if (parenCount === 0) {
-      checks.push(ddl.slice(openParenIdx + 1, i - 1).trim());
-      regex.lastIndex = i;
+    if (inBlockComment) {
+      if (char === "*" && nextChar === "/") {
+        inBlockComment = false;
+        i += 2;
+        continue;
+      }
+      i++;
+      continue;
     }
+
+    if (inString) {
+      if (char === stringChar) {
+        if (nextChar === stringChar) {
+          i += 2; // skip escaped quote
+          continue;
+        }
+        inString = false;
+      }
+      i++;
+      continue;
+    }
+
+    // Check for comment start
+    if (char === "-" && nextChar === "-") {
+      inLineComment = true;
+      i += 2;
+      continue;
+    }
+    if (char === "/" && nextChar === "*") {
+      inBlockComment = true;
+      i += 2;
+      continue;
+    }
+
+    // Check for string / identifier start
+    if (char === "'" || char === '"' || char === "`" || char === "[") {
+      inString = true;
+      stringChar = char === "[" ? "]" : char;
+      i++;
+      continue;
+    }
+
+    // Outside comments and strings: look for \bCHECK\b
+    const prevChar = i > 0 ? (ddl[i - 1] ?? "") : "";
+    const isWordCharBefore = prevChar !== "" && /[a-zA-Z0-9_]/.test(prevChar);
+    if (!isWordCharBefore && ddl.slice(i, i + 5).toUpperCase() === "CHECK") {
+      const charAfter = i + 5 < ddl.length ? (ddl[i + 5] ?? "") : "";
+      const isWordCharAfter = charAfter !== "" && /[a-zA-Z0-9_]/.test(charAfter);
+      if (!isWordCharAfter) {
+        // Found CHECK keyword. Find the opening parenthesis '('
+        let j = i + 5;
+        while (j < ddl.length && /\s/.test(ddl[j] ?? "")) {
+          j++;
+        }
+        if (j < ddl.length && ddl[j] === "(") {
+          let parenCount = 1;
+          let k = j + 1;
+          let pInString = false;
+          let pStringChar = "";
+          let pInLineComment = false;
+          let pInBlockComment = false;
+
+          while (k < ddl.length && parenCount > 0) {
+            const pChar = ddl[k] ?? "";
+            const pNextChar = k + 1 < ddl.length ? (ddl[k + 1] ?? "") : "";
+
+            if (pInLineComment) {
+              if (pChar === "\n") pInLineComment = false;
+            } else if (pInBlockComment) {
+              if (pChar === "*" && pNextChar === "/") {
+                pInBlockComment = false;
+                k++;
+              }
+            } else if (pInString) {
+              if (pChar === pStringChar) {
+                if (pNextChar === pStringChar) {
+                  k++;
+                } else {
+                  pInString = false;
+                }
+              }
+            } else {
+              if (pChar === "-" && pNextChar === "-") {
+                pInLineComment = true;
+                k++;
+              } else if (pChar === "/" && pNextChar === "*") {
+                pInBlockComment = true;
+                k++;
+              } else if (pChar === "'" || pChar === '"' || pChar === "`" || pChar === "[") {
+                pInString = true;
+                pStringChar = pChar === "[" ? "]" : pChar;
+              } else if (pChar === "(") {
+                parenCount++;
+              } else if (pChar === ")") {
+                parenCount--;
+              }
+            }
+            k++;
+          }
+
+          if (parenCount === 0) {
+            checks.push(ddl.slice(j + 1, k - 1).trim());
+            i = k;
+            continue;
+          }
+        }
+      }
+    }
+
+    i++;
   }
 
   return checks;
@@ -215,7 +274,7 @@ export function createListConstraintsTool(
 
         // 4. Parse CHECK constraints from DDL
         const ddlResult = await adapter.executeReadQuery(
-          "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ? UNION ALL SELECT sql FROM sqlite_temp_master WHERE type = 'table' AND name = ?",
+          "SELECT sql FROM sqlite_master WHERE type = 'table' AND name COLLATE NOCASE = ? UNION ALL SELECT sql FROM sqlite_temp_master WHERE type = 'table' AND name COLLATE NOCASE = ?",
           [input.table, input.table],
         );
         const ddl = (ddlResult.rows?.[0]?.["sql"] as string) ?? "";
