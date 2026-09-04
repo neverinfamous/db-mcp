@@ -336,7 +336,16 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
 
           tablesScript += `DROP TABLE IF EXISTS main.${quotedName};\n`;
           tablesScript += `${createSql};\n`;
-          tablesScript += `INSERT INTO main.${quotedName} SELECT * FROM backup_source.${quotedName};\n`;
+          
+          const xinfoResult = await adapter.executeReadQuery(`PRAGMA backup_source.table_xinfo(${quoteIdentifier(tableName)})`);
+          const validColumns = (xinfoResult.rows ?? [])
+            .filter((col) => col["hidden"] === 0)
+            .map((col) => quoteIdentifier(col["name"] as string));
+
+          if (validColumns.length > 0) {
+            const cols = validColumns.join(", ");
+            tablesScript += `INSERT INTO main.${quotedName} (${cols}) SELECT ${cols} FROM backup_source.${quotedName};\n`;
+          }
         }
 
         if (tablesScript.trim() !== "") {
