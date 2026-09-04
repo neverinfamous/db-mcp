@@ -43,6 +43,8 @@ export const METHOD_ALIASES: Record<string, Record<string, string>> = {
     fuzzy: "fuzzyMatch",
     phonetic: "phoneticMatch",
     search: "advancedSearch",
+    headline: "ftsHeadline",
+    matchInfo: "ftsMatchInfo",
   },
   stats: {
     summary: "statsSummary",

@@ -191,3 +191,5 @@ export const FtsMatchInfoSchema = z.preprocess(
   }),
 );
 export type FtsMatchInfoInput = z.infer<typeof FtsMatchInfoSchema>;
+
+export { FtsHeadlineSchema, type FtsHeadlineInput } from "./text/search.js";

@@ -223,36 +223,57 @@ export const TextSentimentSchema = z.object({
   path: []
 });
 
-export const FtsHeadlineSchema = z.object({
-  table: z.string().describe("FTS5 table name"),
-  query: z.string().describe("Full-text search query"),
-  column: z
-    .string()
-    .optional()
-    .describe("Specific FTS column to highlight (default: column 0)"),
-  startSel: z
-    .string()
-    .optional()
-    .default("<b>")
-    .describe("Start highlight marker"),
-  stopSel: z
-    .string()
-    .optional()
-    .default("</b>")
-    .describe("Stop highlight marker"),
-  snippetWords: z.preprocess(
-    coerceNumber,
-    z
-      .number()
-      .int()
-      .min(1)
-      .max(64)
+const resolveTableAlias = (val: unknown): unknown => {
+  if (typeof val === "object" && val !== null) {
+    const obj = val as Record<string, unknown>;
+    const table = obj["table"] ?? obj["tableName"] ?? obj["ftsTable"];
+    if (table !== undefined && obj["table"] === undefined) {
+      return { ...obj, table };
+    }
+  }
+  return val;
+};
+
+export const FtsHeadlineSchema = z.preprocess(
+  resolveTableAlias,
+  z.object({
+    table: z.string().describe("FTS5 table name"),
+    tableName: z.string().optional().describe("Alias for table"),
+    ftsTable: z.string().optional().describe("Alias for table"),
+    query: z.string().describe("Full-text search query"),
+    column: z
+      .string()
       .optional()
-      .default(10)
-      .describe("Number of context words around match for snippet() (1-64)"),
-  ),
-  limit: z.preprocess(coerceNumber, z.number().int().nonnegative().max(1000).optional().default(100)),
-});
+      .describe("Specific FTS column to highlight (default: column 0)"),
+    startSel: z
+      .string()
+      .optional()
+      .default("<b>")
+      .describe("Start highlight marker"),
+    stopSel: z
+      .string()
+      .optional()
+      .default("</b>")
+      .describe("Stop highlight marker"),
+    snippetWords: z.preprocess(
+      coerceNumber,
+      z
+        .number()
+        .int()
+        .min(1)
+        .max(64)
+        .optional()
+        .default(10)
+        .describe("Number of context words around match for snippet() (1-64)"),
+    ),
+    limit: z.preprocess(coerceNumber, z.number().int().nonnegative().max(1000).optional().default(100)),
+    includeRowData: z
+      .boolean()
+      .optional()
+      .default(false)
+      .describe("Include full row data in results"),
+  }),
+);
 
 export type FuzzyMatchInput = z.infer<typeof FuzzyMatchSchema>;
 

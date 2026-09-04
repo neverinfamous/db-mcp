@@ -2,7 +2,7 @@ import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type { ToolDefinition, RequestContext } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import { sanitizeIdentifier } from "../../../../utils/index.js";
-import { formatHandlerError } from "../../../../utils/errors/index.js";
+import { formatHandlerError, ResourceNotFoundError } from "../../../../utils/errors/index.js";
 import { validateTableExists, validateColumnsExist } from "../column-validation.js";
 import {
   FtsSearchSchema,
@@ -348,11 +348,14 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
             columnIndex = found;
             snippetColumnIndex = found;
           } else {
-            const { ValidationError } = await import("../../../../utils/errors/index.js");
-            throw new ValidationError(
+            throw new ResourceNotFoundError(
               `Column '${input.column}' not found in FTS table '${input.table}'`,
-              "VALIDATION_ERROR",
-              { suggestion: "Ensure the column exists in the FTS table schema." }
+              "COLUMN_NOT_FOUND",
+              {
+                suggestion: "Ensure the column exists in the FTS table schema.",
+                resourceType: "column",
+                resourceName: input.column,
+              },
             );
           }
         }
@@ -364,10 +367,16 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
         // Build SELECT with highlight() and snippet()
         const highlightExpr = `highlight(${safeTable}, ${String(columnIndex)}, '${startSel}', '${stopSel}')`;
         const snippetExpr = `snippet(${safeTable}, ${String(snippetColumnIndex)}, '${startSel}', '${stopSel}', '...', ${String(input.snippetWords)})`;
+        const selectCols = input.includeRowData
+          ? `*, ${highlightExpr} as headline, ${snippetExpr} as snippet, rank`
+          : `${highlightExpr} as headline, ${snippetExpr} as snippet, rank`;
 
         // Handle wildcard query — return all rows without MATCH
         if (input.query === "*" || input.query.trim() === "") {
-          const sql = `SELECT NULL as headline, NULL as snippet, NULL as rank FROM ${safeTable} ORDER BY rowid LIMIT ${String(input.limit)}`;
+          const wildcardSelect = input.includeRowData
+            ? "*, NULL as headline, NULL as snippet, NULL as rank"
+            : "NULL as headline, NULL as snippet, NULL as rank";
+          const sql = `SELECT ${wildcardSelect} FROM ${safeTable} ORDER BY rowid LIMIT ${String(input.limit)}`;
           const result = await adapter.executeReadQuery(sql, queryParams);
           return {
             success: true,
@@ -376,7 +385,7 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
           };
         }
 
-        const sql = `SELECT ${highlightExpr} as headline, ${snippetExpr} as snippet, rank FROM ${safeTable} WHERE ${safeTable} MATCH '${queryEscaped}' ORDER BY rank LIMIT ${String(input.limit)}`;
+        const sql = `SELECT ${selectCols} FROM ${safeTable} WHERE ${safeTable} MATCH '${queryEscaped}' ORDER BY rank LIMIT ${String(input.limit)}`;
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 
