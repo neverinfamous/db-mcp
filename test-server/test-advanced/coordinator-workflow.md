@@ -91,21 +91,21 @@ mj.core.createEntry({
 - [x] `test-advanced-introspection-part2.md`
 - [x] `test-advanced-introspection-part3.md`
 - [x] `test-advanced-introspection-part4.md`
-- [ ] `test-advanced-introspection-part5.md`
+- [x] `test-advanced-introspection-part5.md`
 
 ## Phase: json
-- [ ] `test-advanced-json-part1.md`
-- [ ] `test-advanced-json-part2.md`
-- [ ] `test-advanced-json-part3.md`
-- [ ] `test-advanced-json-part4.md`
-- [ ] `test-advanced-json-part5.md`
-- [ ] `test-advanced-json-part6.md`
-- [ ] `test-advanced-json-part7.md`
-- [ ] `test-advanced-json-part8.md`
-- [ ] `test-advanced-json-part9.md`
-- [ ] `test-advanced-json-part10.md`
-- [ ] `test-advanced-json-part11.md`
-- [ ] `test-advanced-json-part12.md`
+- [x] `test-advanced-json-part1.md`
+- [x] `test-advanced-json-part2.md`
+- [x] `test-advanced-json-part3.md`
+- [x] `test-advanced-json-part4.md`
+- [x] `test-advanced-json-part5.md`
+- [x] `test-advanced-json-part6.md`
+- [x] `test-advanced-json-part7.md`
+- [x] `test-advanced-json-part8.md`
+- [x] `test-advanced-json-part9.md`
+- [x] `test-advanced-json-part10.md`
+- [x] `test-advanced-json-part11.md`
+- [x] `test-advanced-json-part12.md`
 - [ ] `test-advanced-json-part13.md`
 
 ## Phase: migration

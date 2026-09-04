@@ -151,4 +151,27 @@ describe("createJsonDiffTool", () => {
     expect(result.success).toBe(true);
     expect(result.rowCount).toBe(2);
   });
+
+  it("should support views and tables without rowid", async () => {
+    await adapter.executeWriteQuery(`
+      CREATE VIEW test_json_view AS SELECT id, data FROM test_json;
+    `);
+
+    const tool = createJsonDiffTool(adapter as unknown as SqliteAdapter);
+    const result = (await tool.handler(
+      {
+        table: "test_json_view",
+        column: "data",
+        path1: "$.a",
+        path2: "$.b",
+        limit: 10,
+      },
+      context,
+    )) as any;
+
+    expect(result.success).toBe(true);
+    expect(result.rowCount).toBe(3);
+    expect(result.diffs[0].rowid).toBeUndefined();
+    expect(result.diffs[0].identical).toBe(false);
+  });
 });
