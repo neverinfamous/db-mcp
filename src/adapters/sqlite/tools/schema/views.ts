@@ -60,12 +60,14 @@ export function createGenerateSeriesTool(
       // Generate in JS - better-sqlite3 doesn't include SQLITE_ENABLE_SERIES
       const values: number[] = [];
       const limit = Math.min(input.limit ?? 100, 1000);
+      const isFloat = !Number.isInteger(input.start) || !Number.isInteger(input.stop) || !Number.isInteger(input.step);
+      const epsilon = isFloat ? Math.abs(input.step) * 1e-9 : 0;
       for (
         let i = input.start;
-        input.step > 0 ? i <= input.stop : i >= input.stop;
+        input.step > 0 ? i <= input.stop + epsilon : i >= input.stop - epsilon;
         i += input.step
       ) {
-        values.push(i);
+        values.push(isFloat ? Math.round(i * 1e10) / 1e10 : i);
         if (values.length >= limit) break; // Safety limit
       }
 
@@ -97,6 +99,20 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Validate and quote view name
         const viewName = sanitizeIdentifier(input.viewName);
+
+        // Check for SpatiaLite system views
+        if (isSpatialiteSystemView(input.viewName)) {
+          return {
+            ...formatHandlerError(
+              new ValidationError(
+                `Cannot create or replace SpatiaLite system view '${input.viewName}'`,
+                "SYSTEM_VIEW_PROTECTED",
+              ),
+            ),
+            message: "",
+            sql: "",
+          };
+        }
 
         // Basic validation that it's a SELECT, WITH, or VALUES, ignoring leading comments
         const isValid = /^\s*(?:--[^\n]*\n|\/\*[\s\S]*?\*\/\s*)*(?:SELECT|WITH|VALUES)\b/i.test(input.selectQuery);
