@@ -164,9 +164,9 @@ mj.core.createEntry({
 - [x] `test-advanced-transactions-part4.md`
 
 ## Phase: vector
-- [ ] `test-advanced-vector-part1.md`
-- [ ] `test-advanced-vector-part2.md`
-- [ ] `test-advanced-vector-part3.md`
+- [x] `test-advanced-vector-part1.md`
+- [x] `test-advanced-vector-part2.md`
+- [x] `test-advanced-vector-part3.md`
 - [ ] `test-advanced-vector-part4.md`
 - [ ] `test-advanced-vector-part5.md`
 - [ ] `test-advanced-vector-part6.md`

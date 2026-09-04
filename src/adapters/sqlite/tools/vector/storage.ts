@@ -274,8 +274,9 @@ export function createVectorBatchStoreTool(
         const table = sanitizeIdentifier(input.table);
         if (input.items.length === 0) {
           // Verify the table exists even with no items to avoid silent success on nonexistent tables
-          const checkSql = `SELECT name FROM sqlite_master WHERE type='table' AND name=?`;
+          const checkSql = `SELECT name FROM sqlite_master WHERE type='table' AND name COLLATE NOCASE = ? UNION ALL SELECT name FROM sqlite_temp_master WHERE type='table' AND name COLLATE NOCASE = ?`;
           const checkResult = await adapter.executeReadQuery(checkSql, [
+            input.table,
             input.table,
           ]);
           if (!checkResult.rows || checkResult.rows.length === 0) {
@@ -419,8 +420,9 @@ export function createVectorDeleteTool(adapter: SqliteAdapter): ToolDefinition {
 
         if (input.ids.length === 0) {
           // Verify the table exists even with no items to avoid silent success on nonexistent tables
-          const checkSql = `SELECT name FROM sqlite_master WHERE type='table' AND name=?`;
+          const checkSql = `SELECT name FROM sqlite_master WHERE type='table' AND name COLLATE NOCASE = ? UNION ALL SELECT name FROM sqlite_temp_master WHERE type='table' AND name COLLATE NOCASE = ?`;
           const checkResult = await adapter.executeReadQuery(checkSql, [
+            input.table,
             input.table,
           ]);
           if (!checkResult.rows || checkResult.rows.length === 0) {

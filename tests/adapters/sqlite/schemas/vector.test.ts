@@ -5,6 +5,7 @@ import {
   VectorCountSchema,
   VectorDeleteSchema,
   VectorCreateTableSchema,
+  VectorGetSchema,
 } from "../../../../src/adapters/sqlite/schemas/vector.js";
 
 describe("Vector Schemas Coercion", () => {
@@ -115,5 +116,35 @@ describe("Vector Schemas Coercion", () => {
       vector: [0.1, 0.2],
     });
     expect(storeResult.table).toBe("alias_store");
+
+    // VectorGetSchema: tableName -> table, id_column -> idColumn, vector_column -> vectorColumn
+    const getResult = VectorGetSchema.parse({
+      tableName: "alias_get",
+      id_column: "row_id",
+      vector_column: "emb",
+      id: 42,
+    });
+    expect(getResult.table).toBe("alias_get");
+    expect(getResult.idColumn).toBe("row_id");
+    expect(getResult.vectorColumn).toBe("emb");
+    expect(getResult.id).toBe(42);
+
+    // VectorDeleteSchema: tableName -> table, id_column -> idColumn, id -> ids
+    const deleteResult1 = VectorDeleteSchema.parse({
+      tableName: "alias_del",
+      id_column: "row_id",
+      id: 99,
+    });
+    expect(deleteResult1.table).toBe("alias_del");
+    expect(deleteResult1.idColumn).toBe("row_id");
+    expect(deleteResult1.ids).toEqual([99]);
+
+    // VectorDeleteSchema: single string id coercion
+    const deleteResult2 = VectorDeleteSchema.parse({
+      table: "t",
+      idColumn: "id",
+      ids: "single_id",
+    });
+    expect(deleteResult2.ids).toEqual(["single_id"]);
   });
 });

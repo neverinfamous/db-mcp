@@ -44,6 +44,9 @@ const coerceArray = (val: unknown): unknown => {
     } catch {
       /* ignore */
     }
+    if (val.trim() !== "") return [val];
+  } else if (typeof val === "number" && !isNaN(val)) {
+    return [val];
   }
   return val;
 };
@@ -216,31 +219,34 @@ export const VectorStoreSchema = z.preprocess(
   }),
 );
 
-export const VectorSearchSchema = z.object({
-  table: z.string().describe("Table name"),
-  vectorColumn: z.string().describe("Vector column name"),
-  queryVector: z.preprocess(
-    coerceNumberArray,
-    z.array(z.number()).describe("Query vector"),
-  ),
-  metric: z.preprocess((val) => typeof val === "string" ? val.toLowerCase() : val, z.string().optional().default("cosine").describe("Distance metric")),
-  limit: z.preprocess(
-    coerceNumber,
-    z.number().int().min(1).max(100).optional().default(10).describe("Max results"),
-  ),
-  conditions: z
-    .array(WhereConditionSchema)
-    .optional()
-    .describe("Optional WHERE conditions"),
-  whereClause: z
-    .string()
-    .optional()
-    .describe("Deprecated: Use conditions instead"),
-  returnColumns: z
-    .array(z.string())
-    .optional()
-    .describe("Columns to return (default: all)"),
-});
+export const VectorSearchSchema = z.preprocess(
+  (val) => resolveAliases(val, { tableName: "table" }),
+  z.object({
+    table: z.string().describe("Table name"),
+    vectorColumn: z.string().describe("Vector column name"),
+    queryVector: z.preprocess(
+      coerceNumberArray,
+      z.array(z.number()).describe("Query vector"),
+    ),
+    metric: z.preprocess((val) => typeof val === "string" ? val.toLowerCase() : val, z.string().optional().default("cosine").describe("Distance metric")),
+    limit: z.preprocess(
+      coerceNumber,
+      z.number().int().min(1).max(100).optional().default(10).describe("Max results"),
+    ),
+    conditions: z
+      .array(WhereConditionSchema)
+      .optional()
+      .describe("Optional WHERE conditions"),
+    whereClause: z
+      .string()
+      .optional()
+      .describe("Deprecated: Use conditions instead"),
+    returnColumns: z
+      .array(z.string())
+      .optional()
+      .describe("Columns to return (default: all)"),
+  }),
+);
 
 export const VectorCreateTableSchema = z.preprocess(
   (val) => resolveAliases(val, { table: "tableName" }),
@@ -282,56 +288,74 @@ export const VectorDistanceSchema = z.object({
   metric: z.preprocess((val) => typeof val === "string" ? val.toLowerCase() : val, z.string().optional().default("cosine")),
 });
 
-export const VectorBatchStoreSchema = z.object({
-  table: z.string().describe("Table name"),
-  idColumn: z.string().describe("ID column name"),
-  vectorColumn: z.string().describe("Vector column name"),
-  items: z.preprocess(
-    coerceArray,
-    z.array(
-      z.object({
-        id: z.union([z.string(), z.number()]),
-        vector: z.preprocess(coerceNumberArray, z.array(z.number())),
-        metadata: z.record(z.string(), z.unknown()).optional(),
-      }),
+export const VectorBatchStoreSchema = z.preprocess(
+  (val) => resolveAliases(val, { tableName: "table" }),
+  z.object({
+    table: z.string().describe("Table name"),
+    idColumn: z.string().describe("ID column name"),
+    vectorColumn: z.string().describe("Vector column name"),
+    items: z.preprocess(
+      coerceArray,
+      z.array(
+        z.object({
+          id: z.union([z.string(), z.number()]),
+          vector: z.preprocess(coerceNumberArray, z.array(z.number())),
+          metadata: z.record(z.string(), z.unknown()).optional(),
+        }),
+      ),
     ),
-  ),
-});
+  }),
+);
 
-export const VectorDeleteSchema = z.object({
-  table: z.string().describe("Table name"),
-  idColumn: z.string().describe("ID column name"),
-  ids: z.preprocess(
-    coerceArray,
-    z.array(z.union([z.string(), z.number()])).describe("IDs to delete"),
-  ),
-});
+export const VectorDeleteSchema = z.preprocess(
+  (val) => resolveAliases(val, { tableName: "table", id: "ids" }),
+  z.object({
+    table: z.string().describe("Table name"),
+    idColumn: z.string().describe("ID column name"),
+    ids: z.preprocess(
+      coerceArray,
+      z.array(z.union([z.string(), z.number()])).describe("IDs to delete"),
+    ),
+  }),
+);
 
-export const VectorGetSchema = z.object({
-  table: z.string().describe("Table name"),
-  idColumn: z.string().describe("ID column name"),
-  vectorColumn: z.string().describe("Vector column name"),
-  id: z.union([z.string(), z.number()]).describe("Row identifier"),
-});
+export const VectorGetSchema = z.preprocess(
+  (val) => resolveAliases(val, { tableName: "table" }),
+  z.object({
+    table: z.string().describe("Table name"),
+    idColumn: z.string().describe("ID column name"),
+    vectorColumn: z.string().describe("Vector column name"),
+    id: z.union([z.string(), z.number()]).describe("Row identifier"),
+  }),
+);
 
-export const VectorCountSchema = z.object({
-  table: z.string().describe("Table name"),
-  dimensions: z.preprocess(
-    coerceNumber,
-    z.number().int().min(1).optional().describe("Filter by dimension count"),
-  ),
-});
+export const VectorCountSchema = z.preprocess(
+  (val) => resolveAliases(val, { tableName: "table" }),
+  z.object({
+    table: z.string().describe("Table name"),
+    dimensions: z.preprocess(
+      coerceNumber,
+      z.number().int().min(1).optional().describe("Filter by dimension count"),
+    ),
+  }),
+);
 
-export const VectorStatsSchema = z.object({
-  table: z.string().describe("Table name"),
-  vectorColumn: z.string().describe("Vector column name"),
-  sampleSize: z.preprocess(coerceNumber, z.number().int().min(1).max(100000).optional().default(100)),
-});
+export const VectorStatsSchema = z.preprocess(
+  (val) => resolveAliases(val, { tableName: "table" }),
+  z.object({
+    table: z.string().describe("Table name"),
+    vectorColumn: z.string().describe("Vector column name"),
+    sampleSize: z.preprocess(coerceNumber, z.number().int().min(1).max(100000).optional().default(100)),
+  }),
+);
 
-export const VectorDimensionsSchema = z.object({
-  table: z.string().describe("Table name"),
-  vectorColumn: z.string().describe("Vector column name"),
-});
+export const VectorDimensionsSchema = z.preprocess(
+  (val) => resolveAliases(val, { tableName: "table" }),
+  z.object({
+    table: z.string().describe("Table name"),
+    vectorColumn: z.string().describe("Vector column name"),
+  }),
+);
 
 // =============================================================================
 // Types
