@@ -266,6 +266,45 @@ describe("codemode api", () => {
         expect.any(Object),
       );
     });
+
+    it("should resolve group-scoped positional mappings", async () => {
+      const vecCreateTool: ToolDefinition = {
+        name: "sqlite_vector_create_table",
+        description: "Create vector table",
+        group: "vector",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const vecStoreTool: ToolDefinition = {
+        name: "sqlite_vector_store",
+        description: "Store vector",
+        group: "vector",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const api = createSqliteApi([vecCreateTool, vecStoreTool]);
+
+      await api.vector.createTable("my_vectors", 128);
+      expect(vecCreateTool.handler).toHaveBeenCalledWith(
+        expect.objectContaining({
+          tableName: "my_vectors",
+          dimensions: 128,
+        }),
+        expect.any(Object),
+      );
+
+      await api.vector.store("my_vectors", "id", "emb", 1, [0.1, 0.2]);
+      expect(vecStoreTool.handler).toHaveBeenCalledWith(
+        expect.objectContaining({
+          table: "my_vectors",
+          idColumn: "id",
+          vectorColumn: "emb",
+          id: 1,
+          vector: [0.1, 0.2],
+        }),
+        expect.any(Object),
+      );
+    });
   });
 
   describe("getGroupMethods", () => {

@@ -70,8 +70,17 @@ export function toolNameToMethodName(
  * Normalize parameters to support positional arguments.
  * Handles both single positional args and multiple positional args.
  */
-function normalizeParams(methodName: string, args: unknown[]): unknown {
+function normalizeParams(
+  methodName: string,
+  args: unknown[],
+  groupName?: string,
+): unknown {
   if (args.length === 0) return undefined;
+
+  const scopedKey = groupName ? `${groupName}.${methodName}` : undefined;
+  const paramMapping =
+    (scopedKey ? POSITIONAL_PARAM_MAP[scopedKey] : undefined) ??
+    POSITIONAL_PARAM_MAP[methodName];
 
   if (args.length === 1) {
     const arg = args[0];
@@ -88,7 +97,6 @@ function normalizeParams(methodName: string, args: unknown[]): unknown {
       typeof arg === "boolean" ||
       Array.isArray(arg)
     ) {
-      const paramMapping = POSITIONAL_PARAM_MAP[methodName];
       if (typeof paramMapping === "string") {
         return { [paramMapping]: arg };
       }
@@ -105,7 +113,6 @@ function normalizeParams(methodName: string, args: unknown[]): unknown {
   }
 
   // Multi-arg: use positional parameter mapping
-  const paramMapping = POSITIONAL_PARAM_MAP[methodName];
   if (paramMapping === undefined) {
     throw new ValidationError(
       `Positional arguments are not supported for method: ${methodName}. Please use an options object.`,
@@ -198,7 +205,7 @@ function createGroupApi(
         }
       }
 
-      const normalizedParams = normalizeParams(methodName, args) ?? {};
+      const normalizedParams = normalizeParams(methodName, args, groupName) ?? {};
       const context: RequestContext = {
         timestamp: baseContext?.timestamp ?? new Date(),
         requestId: baseContext?.requestId ?? crypto.randomUUID(),

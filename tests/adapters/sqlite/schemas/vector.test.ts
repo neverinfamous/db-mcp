@@ -4,6 +4,7 @@ import {
   VectorBatchStoreSchema,
   VectorCountSchema,
   VectorDeleteSchema,
+  VectorCreateTableSchema,
 } from "../../../../src/adapters/sqlite/schemas/vector.js";
 
 describe("Vector Schemas Coercion", () => {
@@ -88,5 +89,31 @@ describe("Vector Schemas Coercion", () => {
       dimensions: "not-a-number",
     });
     expect(badParse.success).toBe(false);
+
+    // VectorCreateTableSchema string dimension coercion
+    const createResult = VectorCreateTableSchema.parse({
+      tableName: "t",
+      dimensions: "256",
+    });
+    expect(createResult.dimensions).toBe(256);
+  });
+
+  it("should resolve table and tableName aliases", () => {
+    // VectorCreateTableSchema: table -> tableName
+    const createResult = VectorCreateTableSchema.parse({
+      table: "alias_table",
+      dimensions: 128,
+    });
+    expect(createResult.tableName).toBe("alias_table");
+
+    // VectorStoreSchema: tableName -> table
+    const storeResult = VectorStoreSchema.parse({
+      tableName: "alias_store",
+      idColumn: "id",
+      vectorColumn: "vec",
+      id: 1,
+      vector: [0.1, 0.2],
+    });
+    expect(storeResult.table).toBe("alias_store");
   });
 });

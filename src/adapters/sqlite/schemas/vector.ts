@@ -5,6 +5,7 @@ import { WhereConditionSchema } from "./where.js";
 
 import { z } from "zod";
 import { ErrorFieldsMixin } from "./error-mixin.js";
+import { resolveAliases } from "../types.js";
 
 const coerceNumberArray = (val: unknown): unknown => {
   if (Array.isArray(val)) return val;
@@ -200,17 +201,20 @@ export const VectorDistanceOutputSchema = z
 // Input Schemas
 // =============================================================================
 
-export const VectorStoreSchema = z.object({
-  table: z.string().describe("Table name"),
-  idColumn: z.string().describe("ID column name"),
-  vectorColumn: z.string().describe("Vector column name"),
-  id: z.union([z.string(), z.number()]).describe("Row identifier"),
-  vector: z.preprocess(
-    coerceNumberArray,
-    z.array(z.number()).describe("Vector data as array of numbers"),
-  ),
-  metadata: z.record(z.string(), z.unknown()).optional().describe("Additional columns to store"),
-});
+export const VectorStoreSchema = z.preprocess(
+  (val) => resolveAliases(val, { tableName: "table" }),
+  z.object({
+    table: z.string().describe("Table name"),
+    idColumn: z.string().describe("ID column name"),
+    vectorColumn: z.string().describe("Vector column name"),
+    id: z.union([z.string(), z.number()]).describe("Row identifier"),
+    vector: z.preprocess(
+      coerceNumberArray,
+      z.array(z.number()).describe("Vector data as array of numbers"),
+    ),
+    metadata: z.record(z.string(), z.unknown()).optional().describe("Additional columns to store"),
+  }),
+);
 
 export const VectorSearchSchema = z.object({
   table: z.string().describe("Table name"),
@@ -238,20 +242,26 @@ export const VectorSearchSchema = z.object({
     .describe("Columns to return (default: all)"),
 });
 
-export const VectorCreateTableSchema = z.object({
-  tableName: z.string().describe("Name of the vector table"),
-  dimensions: z.number().int().min(1).describe("Number of dimensions for vectors"),
-  additionalColumns: z
-    .array(
-      z.object({
-        name: z.string(),
-        type: z.string(),
-      }),
-    )
-    .optional()
-    .default([])
-    .describe("Additional columns"),
-});
+export const VectorCreateTableSchema = z.preprocess(
+  (val) => resolveAliases(val, { table: "tableName" }),
+  z.object({
+    tableName: z.string().describe("Name of the vector table"),
+    dimensions: z.preprocess(
+      coerceNumber,
+      z.number().int().min(1).describe("Number of dimensions for vectors"),
+    ),
+    additionalColumns: z
+      .array(
+        z.object({
+          name: z.string(),
+          type: z.string(),
+        }),
+      )
+      .optional()
+      .default([])
+      .describe("Additional columns"),
+  }),
+);
 
 export const VectorNormalizeSchema = z.object({
   vector: z.preprocess(

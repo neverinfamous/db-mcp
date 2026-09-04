@@ -283,10 +283,21 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
   statsSample: ["table", "sampleSize", "whereClause"],
 
   // Vector
-  vectorCreateTable: ["tableName", "dimensions"],
-  store: ["table", "idColumn", "vectorColumn"],
-  batchStore: ["table", "idColumn", "vectorColumn"],
-  search: ["table", "vectorColumn", "queryVector"],
+  "vector.createTable": ["tableName", "dimensions", "additionalColumns"],
+  vectorCreateTable: ["tableName", "dimensions", "additionalColumns"],
+  store: ["table", "idColumn", "vectorColumn", "id", "vector", "metadata"],
+  "vector.store": ["table", "idColumn", "vectorColumn", "id", "vector", "metadata"],
+  batchStore: ["table", "idColumn", "vectorColumn", "items"],
+  "vector.batchStore": ["table", "idColumn", "vectorColumn", "items"],
+  search: ["table", "vectorColumn", "queryVector", "limit", "conditions"],
+  "vector.search": ["table", "vectorColumn", "queryVector", "limit", "conditions"],
+  "vector.get": ["table", "idColumn", "vectorColumn", "id"],
+  "vector.delete": ["table", "idColumn", "ids"],
+  "vector.count": ["table", "dimensions"],
+  "vector.dimensions": ["table", "vectorColumn"],
+  "vector.stats": ["table", "vectorColumn", "sampleSize"],
+  "vector.normalize": ["vector"],
+  "vector.distance": ["vector1", "vector2", "metric"],
 
   // Admin
   analyze: "table",
