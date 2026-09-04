@@ -88,7 +88,7 @@ export function createDetectQueryAnomaliesTool(
           columnsToAnalyze = [input.column];
         } else if (input.columns && input.columns.length > 0) {
           await validateColumnsExist(adapter, input.table, input.columns);
-          columnsToAnalyze = input.columns;
+          columnsToAnalyze = [...new Set(input.columns)];
         } else {
           columnsToAnalyze = [];
           for (const c of tableInfo.columns ?? []) {
@@ -251,10 +251,22 @@ async function analyzeColumns(
   }
   
   if (colsToFetch.length > 0) {
+    let rowidExpr = "rowid";
+    try {
+      await adapter.executeReadQuery(`SELECT rowid FROM ${qt} LIMIT 0`);
+    } catch {
+      try {
+        await adapter.executeReadQuery(`SELECT row_number() OVER () FROM ${qt} LIMIT 0`);
+        rowidExpr = "row_number() OVER ()";
+      } catch {
+        rowidExpr = "0";
+      }
+    }
+
     const queryParts = colsToFetch.map((c) => {
       const whereBase = `${c.qc} IS NOT NULL AND typeof(${c.qc}) IN ('integer', 'real')`;
       const boundFilter = `(CAST(${c.qc} AS REAL) < ${String(c.lo)} OR CAST(${c.qc} AS REAL) > ${String(c.hi)})`;
-      return `SELECT * FROM (SELECT '${c.col.replace(/'/g, "''")}' as _col_name, rowid, ${c.qc} as value, ABS((CAST(${c.qc} AS REAL) - ${String(c.mean)}) / ${String(c.stddev)}) as z_score FROM ${qt} WHERE ${whereBase} AND ${boundFilter}${extraWhere} ORDER BY z_score DESC LIMIT ${String(limit)})`;
+      return `SELECT * FROM (SELECT '${c.col.replace(/'/g, "''")}' as _col_name, ${rowidExpr} as rowid, ${c.qc} as value, ABS((CAST(${c.qc} AS REAL) - ${String(c.mean)}) / ${String(c.stddev)}) as z_score FROM ${qt} WHERE ${whereBase} AND ${boundFilter}${extraWhere} ORDER BY z_score DESC LIMIT ${String(limit)})`;
     });
     
     let batchedRows: Record<string, unknown>[] | undefined;
@@ -297,14 +309,14 @@ async function analyzeColumns(
         const whereBase = `${c.qc} IS NOT NULL AND typeof(${c.qc}) IN ('integer', 'real')`;
         const boundFilter = `(CAST(${c.qc} AS REAL) < ${String(c.lo)} OR CAST(${c.qc} AS REAL) > ${String(c.hi)})`;
         const devResult = await adapter.executeReadQuery(
-          `SELECT rowid, ${c.qc} as value, ABS((CAST(${c.qc} AS REAL) - ${String(c.mean)}) / ${String(c.stddev)}) as z_score FROM ${qt} WHERE ${whereBase} AND ${boundFilter}${extraWhere} ORDER BY z_score DESC LIMIT ${String(limit)}`,
+          `SELECT ${rowidExpr} as rowid, ${c.qc} as value, ABS((CAST(${c.qc} AS REAL) - ${String(c.mean)}) / ${String(c.stddev)}) as z_score FROM ${qt} WHERE ${whereBase} AND ${boundFilter}${extraWhere} ORDER BY z_score DESC LIMIT ${String(limit)}`,
           whereParams
         );
         deviations = devResult.rows ?? [];
       }
       
       const topDeviations: { rowid: number; value: number; zScore: number }[] = [];
-      for (const r of deviations) {
+      for (const r of deviations.slice(0, limit)) {
         topDeviations.push({
           rowid: toNum(r["rowid"]),
           value: toNum(r["value"]),

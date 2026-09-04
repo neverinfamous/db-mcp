@@ -49,7 +49,8 @@ export function createIndexHitRateTool(adapter: SqliteAdapter): ToolDefinition {
             }
           }
         } catch (err: unknown) {
-          if (err instanceof Error && !err.message.includes("no such table") && !err.message.includes("not found")) {
+          const errMsg = (err instanceof Error ? err.message : String(err)).toLowerCase();
+          if (!errMsg.includes("no such table") && !errMsg.includes("not found") && !errMsg.includes("does not exist")) {
             throw err;
           }
           // If sqlite_stat1 doesn't exist

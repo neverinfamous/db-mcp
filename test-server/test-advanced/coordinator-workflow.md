@@ -119,7 +119,7 @@ mj.core.createEntry({
 - [x] `test-advanced-monitoring-part3.md`
 
 ## Phase: performance
-- [ ] `test-advanced-performance-part1.md`
+- [x] `test-advanced-performance-part1.md`
 - [ ] `test-advanced-performance-part2.md`
 - [ ] `test-advanced-performance-part3.md`
 

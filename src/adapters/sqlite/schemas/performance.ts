@@ -156,9 +156,9 @@ export const PerformanceIndexHitRateOutputSchema = z
     hitRates: z
       .array(
         z.object({
-          table: z.string().optional(),
-          index: z.string().optional(),
-          stat: z.string().optional(),
+          table: z.string().nullable().optional(),
+          index: z.string().nullable().optional(),
+          stat: z.string().nullable().optional(),
         }),
       )
       .optional(),
