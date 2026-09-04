@@ -164,5 +164,29 @@ describe("Text Regex Tools", () => {
       expect(result.success).toBe(false);
       expect(result.code).toBe("COLUMN_NOT_FOUND");
     });
+
+    it("should return TimeoutError for regex_match on catastrophic backtracking", async () => {
+      const result = (await tools.get("sqlite_regex_match")?.({
+        table: "texts",
+        column: "email",
+        pattern: "(([a-zA-Z0-9]+)+)+!$",
+      })) as { success: boolean; error?: string; code?: string; category?: string };
+
+      expect(result.success).toBe(false);
+      expect(result.code).toBe("REGEX_TIMEOUT");
+      expect(result.category).toBe("timeout");
+    });
+
+    it("should return TimeoutError for regex_extract on catastrophic backtracking", async () => {
+      const result = (await tools.get("sqlite_regex_extract")?.({
+        table: "texts",
+        column: "email",
+        pattern: "(([a-zA-Z0-9]+)+)+!$",
+      })) as { success: boolean; error?: string; code?: string; category?: string };
+
+      expect(result.success).toBe(false);
+      expect(result.code).toBe("REGEX_TIMEOUT");
+      expect(result.category).toBe("timeout");
+    });
   });
 });

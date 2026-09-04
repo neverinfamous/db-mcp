@@ -72,10 +72,23 @@ function executeRegexSafely(
     vm.runInContext(code, context, { timeout: 1000 });
     return context["results"] as (boolean | string | null | undefined)[];
   } catch (err: unknown) {
-    if (err instanceof Error && err.message.includes("timed out")) {
-      throw new TimeoutError("Regex execution timed out. Pattern may be too complex (possible ReDoS).", "REGEX_TIMEOUT", { timeoutMs: 1000 });
+    const errorMsg =
+      err instanceof Error
+        ? err.message
+        : typeof err === "object" &&
+            err !== null &&
+            "message" in err &&
+            typeof err.message === "string"
+          ? err.message
+          : String(err);
+    if (/timed out/i.test(errorMsg)) {
+      throw new TimeoutError(
+        "Regex execution timed out. Pattern may be too complex (possible ReDoS).",
+        "REGEX_TIMEOUT",
+        { timeoutMs: 1000 },
+      );
     }
-    throw err;
+    throw err instanceof Error ? err : new Error(errorMsg);
   }
 }
 
