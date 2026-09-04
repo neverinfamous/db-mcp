@@ -64,19 +64,31 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
           throw new ValidationError("Must provide either tableName or ftsTable");
         }
 
+        // Use contentTable if specified, otherwise use sourceTable
+        const effectiveContentTable = input.contentTable ?? input.sourceTable;
+
+        if (targetTableName === effectiveContentTable) {
+          throw new ValidationError(
+            "FTS table name cannot be the same as the source table or content table",
+          );
+        }
+
+        if (new Set(input.columns).size !== input.columns.length) {
+          throw new ValidationError(
+            "Duplicate column names are not allowed in 'columns'",
+          );
+        }
+
         // Validate identifiers (FTS5 uses raw column names, not quoted)
         sanitizeIdentifier(targetTableName);
         sanitizeIdentifier(input.sourceTable);
+        sanitizeIdentifier(effectiveContentTable);
         for (const col of input.columns) {
           sanitizeIdentifier(col);
         }
 
         const columnList = input.columns.join(", ");
         let options = `tokenize="${input.tokenizer}"`;
-
-        // Use contentTable if specified, otherwise use sourceTable
-        const effectiveContentTable = input.contentTable ?? input.sourceTable;
-        sanitizeIdentifier(effectiveContentTable);
         options += `, content="${effectiveContentTable}"`;
 
         // Pre-validate that the content table and columns exist before mutating

@@ -113,6 +113,8 @@ export function createTextSentimentTool(
               confidence: "low",
               positiveCount: 0,
               negativeCount: 0,
+              matchedPositive: parsed.returnWords ? [] : undefined,
+              matchedNegative: parsed.returnWords ? [] : undefined,
             };
           }
 
@@ -187,9 +189,10 @@ export function createTextSentimentTool(
 
         const queryParams: unknown[] = [];
         let sql = `SELECT rowid as id, ${column} as value FROM ${table}`;
-        if (parsed.conditions) {
+        if (parsed.conditions !== undefined || parsed.whereClause !== undefined) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(
             parsed.conditions,
+            parsed.whereClause,
           );
           if (whereSql !== "") {
             sql += ` WHERE ${whereSql}`;
