@@ -68,7 +68,9 @@ export const StatsHistogramOutputSchema = z
 
 export const HistogramSchema = z.object({
   table: z.string().describe("Table name"),
+  tableName: z.string().optional().describe("Alias for table name"),
   column: z.string().describe("Numeric column"),
+  columnName: z.string().optional().describe("Alias for column name"),
   buckets: z.preprocess(
     coerceNumber,
     z.number().int().min(1).max(100).optional().default(10).describe("Number of buckets"),

@@ -216,7 +216,8 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
         const tableName = input.table ?? input.tableName;
         const valueCol = input.valueColumn ?? input.column;
         const groupByCol = input.groupByColumn ?? input.groupBy;
-        const statType = input.stat ?? "count";
+        const rawStat = input.stat ?? "count";
+        const statType = rawStat.toLowerCase();
         
         if (!tableName) throw new ValidationError("table (or tableName) is required");
         if (!valueCol) throw new ValidationError("valueColumn (or column) is required");
@@ -231,7 +232,7 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
           )
         ) {
           throw new ValidationError(
-            `Invalid stat '${statType}'. Must be one of: ${VALID_STAT_TYPES.join(", ")}`,
+            `Invalid stat '${input.stat}'. Must be one of: ${VALID_STAT_TYPES.join(", ")}`,
           );
         }
 
@@ -250,7 +251,7 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
           input.orderBy === "value" ? "stat_value" : groupByColumn;
 
         let sql = `SELECT ${groupByColumn}, `;
-        if (input.stat !== "count") {
+        if (statType !== "count") {
           sql += `${statFunc}(CASE WHEN typeof(${valueColumn}) IN ('integer', 'real') THEN ${valueColumn} END) as stat_value`;
         } else {
           sql += `${statFunc}(${valueColumn}) as stat_value`;
@@ -271,7 +272,7 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
 
         return {
           success: true,
-          statistic: input.stat,
+          statistic: statType,
           rowCount: result.rows?.length ?? 0,
           results: result.rows,
         };

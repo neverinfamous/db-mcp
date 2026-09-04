@@ -15,6 +15,7 @@ import {
   formatHandlerError,
   ValidationError,
 } from "../../../../utils/errors/index.js";
+import { resolveAliases } from "../../types.js";
 import {
   StatsHistogramOutputSchema,
   HistogramSchema,
@@ -34,7 +35,11 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Histogram"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = HistogramSchema.parse(params);
+        const aliasedParams = resolveAliases(params, {
+          tableName: "table",
+          columnName: "column",
+        });
+        const input = HistogramSchema.parse(aliasedParams);
         const queryParams1: unknown[] = [];
         if (input.buckets < 1 || input.buckets > 100) {
           throw new ValidationError(
@@ -100,7 +105,7 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
             column: input.column,
             range: { min: minVal, max: maxVal },
             bucketSize: 0,
-            buckets: [{ min: minVal, max: maxVal, count: rowCount }],
+            buckets: [{ bucket: 0, min: minVal, max: maxVal, count: rowCount }],
           };
         }
 
