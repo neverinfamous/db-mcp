@@ -72,7 +72,7 @@ export function createDistinctValuesTool(
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 
-        const distinctSql = `SELECT COUNT(DISTINCT ${column}) as cnt FROM ${table}${whereSqlStr}`;
+        const distinctSql = `SELECT COUNT(*) as cnt FROM (SELECT DISTINCT ${column} FROM ${table}${whereSqlStr})`;
         const distinctResult = await adapter.executeReadQuery(distinctSql, queryParams);
         const distinctCount = Number(distinctResult.rows?.[0]?.["cnt"] ?? 0);
 
