@@ -54,6 +54,9 @@ src/
 │       ├── introspection.md        # Introspection group help
 │       ├── json.md                 # JSON group help
 │       ├── migration.md            # Migration group help
+│       ├── monitoring.md           # Monitoring group help
+│       ├── performance.md          # Performance group help
+│       ├── schema.md               # Schema group help
 │       ├── stats.md                # Stats group help
 │       ├── text.md                 # Text group help
 │       ├── transactions.md         # Transactions group help

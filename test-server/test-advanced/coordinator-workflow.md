@@ -106,12 +106,12 @@ mj.core.createEntry({
 - [x] `test-advanced-json-part10.md`
 - [x] `test-advanced-json-part11.md`
 - [x] `test-advanced-json-part12.md`
-- [ ] `test-advanced-json-part13.md`
+- [x] `test-advanced-json-part13.md`
 
 ## Phase: migration
-- [ ] `test-advanced-migration-part1.md`
-- [ ] `test-advanced-migration-part2.md`
-- [ ] `test-advanced-migration-part3.md`
+- [x] `test-advanced-migration-part1.md`
+- [x] `test-advanced-migration-part2.md`
+- [x] `test-advanced-migration-part3.md`
 
 ## Phase: monitoring
 - [ ] `test-advanced-monitoring-part1.md`
