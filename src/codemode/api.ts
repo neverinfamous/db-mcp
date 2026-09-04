@@ -81,11 +81,12 @@ function normalizeParams(methodName: string, args: unknown[]): unknown {
       return arg;
     }
 
-    // Primitive arg (string, number, boolean) — use positional mapping
+    // Primitive or array arg — use positional mapping
     if (
       typeof arg === "string" ||
       typeof arg === "number" ||
-      typeof arg === "boolean"
+      typeof arg === "boolean" ||
+      Array.isArray(arg)
     ) {
       const paramMapping = POSITIONAL_PARAM_MAP[methodName];
       if (typeof paramMapping === "string") {

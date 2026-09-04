@@ -21,6 +21,120 @@ import {
 // =============================================================================
 
 // =============================================================================
+// Helper: Quote-aware SQL statement splitter
+// =============================================================================
+
+function splitSqlStatements(sql: string): string[] {
+  const statements: string[] = [];
+  let current = "";
+  let inSingleQuote = false;
+  let inDoubleQuote = false;
+  let inBacktick = false;
+  let inBracket = false;
+  let inLineComment = false;
+  let inBlockComment = false;
+  let triggerDepth = 0;
+
+  for (let i = 0; i < sql.length; i++) {
+    const ch = sql[i] ?? "";
+    const nextCh = sql[i + 1] ?? "";
+
+    if (inLineComment) {
+      current += ch;
+      if (ch === "\n") {
+        inLineComment = false;
+      }
+    } else if (inBlockComment) {
+      current += ch;
+      if (ch === "*" && nextCh === "/") {
+        current += nextCh;
+        i++;
+        inBlockComment = false;
+      }
+    } else if (inSingleQuote) {
+      current += ch;
+      if (ch === "'") {
+        if (nextCh === "'") {
+          current += nextCh;
+          i++;
+        } else {
+          inSingleQuote = false;
+        }
+      }
+    } else if (inDoubleQuote) {
+      current += ch;
+      if (ch === '"') {
+        if (nextCh === '"') {
+          current += nextCh;
+          i++;
+        } else {
+          inDoubleQuote = false;
+        }
+      }
+    } else if (inBacktick) {
+      current += ch;
+      if (ch === "`") {
+        inBacktick = false;
+      }
+    } else if (inBracket) {
+      current += ch;
+      if (ch === "]") {
+        inBracket = false;
+      }
+    } else {
+      if (ch === "-" && nextCh === "-") {
+        inLineComment = true;
+        current += ch + nextCh;
+        i++;
+      } else if (ch === "/" && nextCh === "*") {
+        inBlockComment = true;
+        current += ch + nextCh;
+        i++;
+      } else if (ch === "'") {
+        inSingleQuote = true;
+        current += ch;
+      } else if (ch === '"') {
+        inDoubleQuote = true;
+        current += ch;
+      } else if (ch === "`") {
+        inBacktick = true;
+        current += ch;
+      } else if (ch === "[") {
+        inBracket = true;
+        current += ch;
+      } else if (ch === ";") {
+        if (triggerDepth > 0) {
+          current += ch;
+        } else {
+          const trimmed = current.trim();
+          if (trimmed.length > 0) {
+            statements.push(trimmed);
+          }
+          current = "";
+        }
+      } else {
+        current += ch;
+        const upperCurrent = current.toUpperCase();
+        if (upperCurrent.includes("CREATE") && upperCurrent.includes("TRIGGER")) {
+          if (/\bBEGIN\b$/i.test(current.trimEnd())) {
+            triggerDepth++;
+          } else if (/\bEND\b$/i.test(current.trimEnd()) && triggerDepth > 0) {
+            triggerDepth--;
+          }
+        }
+      }
+    }
+  }
+
+  const trimmed = current.trim();
+  if (trimmed.length > 0) {
+    statements.push(trimmed);
+  }
+
+  return statements;
+}
+
+// =============================================================================
 // Tool Creator
 // =============================================================================
 
@@ -103,18 +217,26 @@ export function createMigrationRisksTool(
 
         for (let i = 0; i < input.statements.length; i++) {
           const rawStmt = input.statements[i];
-          if (!rawStmt) continue;
-          
+          if (rawStmt === undefined || rawStmt.length === 0) continue;
+
           // Remove SQL comments (single-line and multi-line) from the beginning
           // so that validKeywords check doesn't fail on commented statements.
-          const cleanedStmt = rawStmt.replace(/^(--[^\n]*\n|\/\*[\s\S]*?\*\/|\s)+/g, '').trim();
-          if (!cleanedStmt) continue; // Skip if it was only comments/whitespace
+          const cleanedStmt = rawStmt
+            .replace(/^(--[^\n]*(?:\r?\n|$)|\/\*[\s\S]*?\*\/|\s)+/g, "")
+            .trim();
+          if (cleanedStmt.length === 0) continue; // Skip if it was only comments/whitespace
 
-          // Split by semicolon to handle multiple statements in a single string
-          const parts = cleanedStmt.split(';').map(p => p.trim()).filter(Boolean);
-          
+          // Split statements using quote-aware splitter to handle multiple statements in a single string
+          const parts = splitSqlStatements(cleanedStmt);
+
           for (const stmtPart of parts) {
-            const upper = stmtPart.toUpperCase();
+            // Strip any leading comments from each statement part
+            const cleanedPart = stmtPart
+              .replace(/^(--[^\n]*(?:\r?\n|$)|\/\*[\s\S]*?\*\/|\s)+/g, "")
+              .trim();
+            if (cleanedPart.length === 0) continue;
+
+            const upper = cleanedPart.toUpperCase();
 
             const addRisk = (
               riskLevel: Risk["riskLevel"],
@@ -124,7 +246,8 @@ export function createMigrationRisksTool(
             ): void => {
               risks.push({
                 statement:
-                  stmtPart.substring(0, 100) + (stmtPart.length > 100 ? "..." : ""),
+                  cleanedPart.substring(0, 100) +
+                  (cleanedPart.length > 100 ? "..." : ""),
                 statementIndex: i, // keep original array index
                 riskLevel,
                 category,
@@ -170,88 +293,100 @@ export function createMigrationRisksTool(
               continue; // Skip further analysis for this part
             }
 
-          // ALTER TABLE limitations
-          if (upper.startsWith("ALTER TABLE")) {
-            if (upper.includes("DROP COLUMN")) {
-              addRisk(
-                "high",
-                "alter_limitation",
-                "ALTER TABLE DROP COLUMN requires SQLite 3.35.0+. Older versions will fail.",
-                "Verify SQLite version >= 3.35.0, or use the copy-table strategy.",
-              );
-            }
-            if (upper.includes("RENAME COLUMN")) {
-              addRisk(
-                "medium",
-                "alter_limitation",
-                "ALTER TABLE RENAME COLUMN requires SQLite 3.25.0+. Older versions will fail.",
-                "Verify SQLite version >= 3.25.0.",
-              );
-            }
-            if (upper.includes("ADD COLUMN") && upper.includes("NOT NULL")) {
-              if (!upper.includes("DEFAULT")) {
+            // ALTER TABLE limitations
+            if (upper.startsWith("ALTER TABLE")) {
+              if (upper.includes("DROP COLUMN")) {
                 addRisk(
                   "high",
                   "alter_limitation",
-                  "Adding a NOT NULL column without DEFAULT will fail if the table has existing rows.",
-                  "Add a DEFAULT value or make the column nullable.",
+                  "ALTER TABLE DROP COLUMN requires SQLite 3.35.0+. Older versions will fail.",
+                  "Verify SQLite version >= 3.35.0, or use the copy-table strategy.",
+                );
+              }
+              if (upper.includes("RENAME COLUMN")) {
+                addRisk(
+                  "medium",
+                  "alter_limitation",
+                  "ALTER TABLE RENAME COLUMN requires SQLite 3.25.0+. Older versions will fail.",
+                  "Verify SQLite version >= 3.25.0.",
+                );
+              }
+              const isAddColumn = /\bADD\s+(?:COLUMN\s+)?/i.test(cleanedPart);
+              if (isAddColumn && upper.includes("NOT NULL")) {
+                if (!upper.includes("DEFAULT")) {
+                  addRisk(
+                    "high",
+                    "alter_limitation",
+                    "Adding a NOT NULL column without DEFAULT will fail if the table has existing rows.",
+                    "Add a DEFAULT value or make the column nullable.",
+                  );
+                }
+              }
+              if (isAddColumn && upper.includes("PRIMARY KEY")) {
+                addRisk(
+                  "critical",
+                  "alter_limitation",
+                  "SQLite does not support adding a PRIMARY KEY column via ALTER TABLE.",
+                  "Use the copy-table strategy: create new table, copy data, drop old, rename.",
+                );
+              }
+              if (isAddColumn && upper.includes("UNIQUE")) {
+                addRisk(
+                  "high",
+                  "alter_limitation",
+                  "Adding a UNIQUE column that may conflict with existing data will fail.",
+                  "Verify no duplicate values exist, or add the column as nullable first.",
+                );
+              }
+              if (upper.includes("ADD CONSTRAINT")) {
+                addRisk(
+                  "critical",
+                  "alter_limitation",
+                  "SQLite does not support ADD CONSTRAINT via ALTER TABLE.",
+                  "Create a new table with the constraint, copy data, drop old, and rename.",
                 );
               }
             }
-            if (upper.includes("ADD COLUMN") && upper.includes("PRIMARY KEY")) {
-              addRisk(
-                "critical",
-                "alter_limitation",
-                "SQLite does not support adding a PRIMARY KEY column via ALTER TABLE.",
-                "Use the copy-table strategy: create new table, copy data, drop old, rename.",
-              );
-            }
-            if (upper.includes("ADD COLUMN") && upper.includes("UNIQUE")) {
-              addRisk(
-                "high",
-                "alter_limitation",
-                "Adding a UNIQUE column that may conflict with existing data will fail.",
-                "Verify no duplicate values exist, or add the column as nullable first.",
-              );
-            }
-            if (upper.includes("ADD CONSTRAINT")) {
-              addRisk(
-                "critical",
-                "alter_limitation",
-                "SQLite does not support ADD CONSTRAINT via ALTER TABLE.",
-                "Create a new table with the constraint, copy data, drop old, and rename.",
-              );
-            }
-          }
 
-          // DROP TABLE risks
-          if (upper.startsWith("DROP TABLE")) {
-            const dropTableRegex =
-              /DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:"([^"]+)"|(\w+))/i;
-            const tableMatch = dropTableRegex.exec(stmtPart);
-            const tableName = tableMatch?.[1] ?? tableMatch?.[2];
-            if (tableName && existingTables.has(tableName)) {
-              // Check for FK dependents (tables that reference this one)
-              let dependentInfo = "";
-              const dependents = Array.from(dependentMap.get(tableName) ?? []);
-              if (dependents.length > 0) {
-                dependentInfo = ` Tables with FK references to '${tableName}': ${dependents.join(", ")}.`;
+            // DROP TABLE risks
+            if (upper.startsWith("DROP TABLE")) {
+              const dropTableRegex =
+                /DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:(?:\w+|"[^"]+"|'[^']+'|`[^`]+`|\[[^\]]+\])\.)?(?:"([^"]+)"|'([^']+)'|`([^`]+)`|\[([^\]]+)\]|(\w+))/i;
+              const tableMatch = dropTableRegex.exec(cleanedPart);
+              const tableName =
+                tableMatch?.[1] ??
+                tableMatch?.[2] ??
+                tableMatch?.[3] ??
+                tableMatch?.[4] ??
+                tableMatch?.[5];
+              if (
+                tableName !== undefined &&
+                tableName !== null &&
+                existingTables.has(tableName)
+              ) {
+                // Check for FK dependents (tables that reference this one)
+                let dependentInfo = "";
+                const dependents = Array.from(
+                  dependentMap.get(tableName) ?? [],
+                );
+                if (dependents.length > 0) {
+                  dependentInfo = ` Tables with FK references to '${tableName}': ${dependents.join(", ")}.`;
+                }
+                addRisk(
+                  "critical",
+                  "destructive",
+                  `DROP TABLE will permanently delete '${tableName}' and all its data.${dependentInfo}`,
+                  `Back up data first with sqlite_backup or export the table.${dependentInfo ? " Handle or drop dependent tables first." : ""}`,
+                );
+              } else {
+                addRisk(
+                  "high",
+                  "destructive",
+                  "DROP TABLE will permanently delete the table and all its data.",
+                  "Back up data first.",
+                );
               }
-              addRisk(
-                "critical",
-                "destructive",
-                `DROP TABLE will permanently delete '${tableName}' and all its data.${dependentInfo}`,
-                `Back up data first with sqlite_backup or export the table.${dependentInfo ? " Handle or drop dependent tables first." : ""}`,
-              );
-            } else {
-              addRisk(
-                "high",
-                "destructive",
-                "DROP TABLE will permanently delete the table and all its data.",
-                "Back up data first.",
-              );
             }
-          }
 
           // DROP INDEX risks
           if (upper.startsWith("DROP INDEX")) {

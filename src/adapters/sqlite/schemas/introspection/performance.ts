@@ -208,9 +208,54 @@ export type IndexAuditInput = z.infer<typeof IndexAuditSchema>;
 export const MigrationRisksSchema = z
   .object({
     statements: z
-      .array(z.string().min(1, "statement cannot be empty string"))
-      .min(1, "statements array cannot be empty")
+      .preprocess(
+        (val: unknown): unknown => (typeof val === "string" ? [val] : val),
+        z
+          .array(z.string().min(1, "statement cannot be empty string"))
+          .min(1, "statements array cannot be empty"),
+      )
+      .optional()
       .describe("Array of DDL statements to analyze for risks"),
+    statement: z
+      .string()
+      .optional()
+      .describe("Single DDL statement to analyze (alias for statements)"),
+    sql: z
+      .string()
+      .optional()
+      .describe(
+        "Single DDL statement or script to analyze (alias for statements)",
+      ),
+  })
+  .superRefine((data, ctx) => {
+    const hasStatements =
+      data.statements !== undefined && data.statements.length > 0;
+    const hasSingle =
+      (typeof data.statement === "string" && data.statement.trim() !== "") ||
+      (typeof data.sql === "string" && data.sql.trim() !== "");
+
+    if (!hasStatements && !hasSingle) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["statements"],
+        message: "statements array cannot be empty",
+      });
+    }
+  })
+  .transform((data) => {
+    let stmts: string[] = [];
+    if (data.statements !== undefined && data.statements.length > 0) {
+      stmts = data.statements;
+    } else if (typeof data.statement === "string") {
+      stmts = [data.statement];
+    } else if (typeof data.sql === "string") {
+      stmts = [data.sql];
+    }
+    return {
+      statements: stmts,
+      statement: data.statement,
+      sql: data.sql,
+    };
   });
 
 export type MigrationRisksInput = z.infer<typeof MigrationRisksSchema>;

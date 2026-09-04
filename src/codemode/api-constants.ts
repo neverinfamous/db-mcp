@@ -81,6 +81,7 @@ export const METHOD_ALIASES: Record<string, Record<string, string>> = {
     snapshot: "schemaSnapshot",
     constraints: "constraintAnalysis",
     risks: "migrationRisks",
+    storage: "storageAnalysis",
   },
   migration: {
     setup: "migrationInit",
@@ -315,6 +316,7 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
   cascadeSimulator: "table",
   constraintAnalysis: "table",
   migrationRisks: "statements",
+  storageAnalysis: "limit",
 
   // Migration
   migrationRollback: "id",
