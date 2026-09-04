@@ -117,6 +117,12 @@ export function createBackupTool(adapter: SqliteAdapter): ToolDefinition {
               await backupFn(resolvedPath);
             } catch (backupErr: unknown) {
               if (backupErr instanceof Error && backupErr.message.includes("incompatible source and target databases")) {
+                try {
+                  const fs = await import("node:fs/promises");
+                  await fs.unlink(resolvedPath);
+                } catch (e: unknown) {
+                  if (e instanceof Error && (e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+                }
                 const sql = `VACUUM INTO '${escapedPath}'`;
                 await adapter.rawQuery(sql);
               } else {
@@ -124,10 +130,22 @@ export function createBackupTool(adapter: SqliteAdapter): ToolDefinition {
               }
             }
           } else {
+            try {
+              const fs = await import("node:fs/promises");
+              await fs.unlink(resolvedPath);
+            } catch (e: unknown) {
+              if (e instanceof Error && (e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+            }
             const sql = `VACUUM INTO '${escapedPath}'`;
             await adapter.rawQuery(sql);
           }
         } else {
+          try {
+            const fs = await import("node:fs/promises");
+            await fs.unlink(resolvedPath);
+          } catch (e: unknown) {
+            if (e instanceof Error && (e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+          }
           const sql = `VACUUM INTO '${escapedPath}'`;
           await adapter.rawQuery(sql);
         }
