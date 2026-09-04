@@ -19,7 +19,8 @@ import {
   destructive,
 } from "../../../../utils/annotations.js";
 import { sanitizeIdentifier } from "../../../../utils/index.js";
-import { formatHandlerError, ValidationError } from "../../../../utils/errors/index.js";
+import { formatHandlerError, ValidationError, ResourceNotFoundError } from "../../../../utils/errors/index.js";
+import { resolveAliases } from "../../types.js";
 import {
   GenerateSeriesOutputSchema,
   ListViewsOutputSchema,
@@ -94,7 +95,16 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: idempotent("Create View"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = CreateViewSchema.parse(params);
+        const input = CreateViewSchema.parse(
+          resolveAliases(params, {
+            view: "viewName",
+            name: "viewName",
+            tableName: "viewName",
+            query: "selectQuery",
+            sql: "selectQuery",
+            select: "selectQuery",
+          }),
+        );
         //       const queryParams: unknown[] = [];
 
         // Validate and quote view name
@@ -168,7 +178,13 @@ export function createListViewsTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("List Views"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = ListViewsSchema.parse(params);
+        const input = ListViewsSchema.parse(
+          resolveAliases(params, {
+            filter: "pattern",
+            like: "pattern",
+            query: "pattern",
+          }),
+        );
         const queryParams: unknown[] = [];
 
         let sql = `SELECT name, sql FROM sqlite_master WHERE type = 'view'`;
@@ -228,34 +244,46 @@ export function createDropViewTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: destructive("Drop View"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = DropViewSchema.parse(params);
+        const input = DropViewSchema.parse(
+          resolveAliases(params, {
+            view: "viewName",
+            name: "viewName",
+            tableName: "viewName",
+          }),
+        );
 
         // Validate and quote view name
         let viewName: string;
         try {
           viewName = sanitizeIdentifier(input.viewName);
         } catch (err: unknown) {
+          const truncatedName =
+            input.viewName.substring(0, 50) +
+            (input.viewName.length > 50 ? "..." : "");
           return formatHandlerError(
             new ValidationError(
-              `Invalid view name '${input.viewName}': ${err instanceof Error ? err.message : String(err)}`,
+              `Invalid view name '${truncatedName}': ${err instanceof Error ? err.message : String(err)}`,
             ),
           );
         }
 
-        // Check for SpatiaLite system views
-        if (isSpatialiteSystemView(input.viewName)) {
+        // Check for SpatiaLite system views or SQLite internal views
+        if (
+          isSpatialiteSystemView(input.viewName) ||
+          input.viewName.toLowerCase().startsWith("sqlite_")
+        ) {
           return formatHandlerError(
             new ValidationError(
-              `Cannot drop SpatiaLite system view '${input.viewName}'`,
+              `Cannot drop system view '${input.viewName}'`,
               "SYSTEM_VIEW_PROTECTED",
-            )
+            ),
           );
         }
 
-        // Check if the view exists before dropping
+        // Check if the view exists before dropping (including temporary views)
         const existsResult = await adapter.executeReadQuery(
-          `SELECT name FROM sqlite_master WHERE type='view' AND name=?`,
-          [input.viewName]
+          `SELECT name FROM sqlite_master WHERE type='view' AND name=? UNION ALL SELECT name FROM sqlite_temp_master WHERE type='view' AND name=?`,
+          [input.viewName, input.viewName],
         );
         const viewExists = (existsResult.rows?.length ?? 0) > 0;
 
@@ -267,9 +295,16 @@ export function createDropViewTool(adapter: SqliteAdapter): ToolDefinition {
             };
           }
           return formatHandlerError(
-            new ValidationError(`View '${input.viewName}' does not exist`, "VIEW_NOT_FOUND", {
-              suggestion: "View not found. Run sqlite_list_views to see available views."
-            })
+            new ResourceNotFoundError(
+              `View '${input.viewName}' does not exist`,
+              "VIEW_NOT_FOUND",
+              {
+                suggestion:
+                  "View not found. Run sqlite_list_views to see available views.",
+                resourceType: "view",
+                resourceName: input.viewName,
+              },
+            ),
           );
         }
 

@@ -294,6 +294,7 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
   generateSeries: ["start", "stop", "step", "limit"],
   createView: ["viewName", "selectQuery", "replace"],
   dropView: ["viewName", "ifExists"],
+  listViews: ["pattern", "excludeSystemViews"],
   createSeriesTable: ["tableName", "start", "stop", "step"],
   virtualTableInfo: "tableName",
   dropVirtualTable: "tableName",

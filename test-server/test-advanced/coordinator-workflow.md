@@ -130,7 +130,7 @@ mj.core.createEntry({
 - [x] `test-advanced-schema-part4.md`
 - [x] `test-advanced-schema-part5.md`
 - [x] `test-advanced-schema-part6.md`
-- [ ] `test-advanced-schema-part7.md`
+- [x] `test-advanced-schema-part7.md`
 - [ ] `test-advanced-schema-part8.md`
 
 ## Phase: stats
