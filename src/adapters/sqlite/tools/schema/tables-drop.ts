@@ -3,9 +3,10 @@ import { logger } from "../../../../utils/logger/index.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type { ToolDefinition, RequestContext } from "../../../../types/index.js";
 import { destructive } from "../../../../utils/annotations.js";
-import { sanitizeIdentifier } from "../../../../utils/index.js";
+import { sanitizeIdentifier, quoteIdentifier } from "../../../../utils/index.js";
 import { formatHandlerError, ValidationError, ResourceNotFoundError } from "../../../../utils/errors/index.js";
 import { resolveAliases } from "../../types.js";
+import { isSpatialiteSystemTable } from "./system-filters.js";
 
 /**
  * Drop a table
@@ -39,6 +40,16 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
         return formatHandlerError(
           new ValidationError(
             `Invalid table name '${truncatedName}': ${err instanceof Error ? err.message : String(err)}`,
+          ),
+        );
+      }
+
+      // Protect SQLite internal and SpatiaLite system tables
+      if (isSpatialiteSystemTable(input.table) || input.table.toLowerCase().startsWith("sqlite_")) {
+        return formatHandlerError(
+          new ValidationError(
+            `Cannot drop system table '${input.table}'`,
+            "SYSTEM_TABLE_PROTECTED",
           ),
         );
       }
@@ -95,7 +106,7 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
                 sql.includes(`INTO ${input.table}`)
               ) {
                 await adapter.executeQuery(
-                  `DROP TRIGGER IF EXISTS "${triggerName}"`,
+                  `DROP TRIGGER IF EXISTS ${quoteIdentifier(triggerName)}`,
                 );
               }
             }

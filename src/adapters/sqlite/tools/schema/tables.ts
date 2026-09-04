@@ -277,6 +277,84 @@ export function createListTablesTool(adapter: SqliteAdapter): ToolDefinition {
 }
 
 /**
+ * Extract generated column expression from SQLite table DDL.
+ * Supports:
+ * - Both `GENERATED ALWAYS AS (...)` and shorthand `AS (...)`
+ * - Parameterized types with commas like `DECIMAL(10, 2)` or untyped columns
+ * - Column names quoted with quotes, backticks, brackets, or unquoted
+ * - Balanced nested parentheses and quoted string literals
+ */
+export function extractGeneratedExpression(
+  ddl: string,
+  colName: string,
+): string | undefined {
+  if (!ddl || !colName) return undefined;
+
+  const escapedName = colName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const colPattern = new RegExp(
+    `(?:^|[,(])\\s*(?:"${escapedName}"|\`${escapedName}\`|\\["?${escapedName}"?\\]|\\b${escapedName}\\b)(?:\\s+[a-zA-Z_][a-zA-Z0-9_]*(?:\\s*\\([^)]*\\))?)*\\s+(?:GENERATED\\s+ALWAYS\\s+)?AS\\s*\\(`,
+    "i",
+  );
+
+  const match = colPattern.exec(ddl);
+  if (!match) return undefined;
+
+  const startIndex = match.index + match[0].length;
+  let depth = 1;
+  let inSingleQuote = false;
+  let inDoubleQuote = false;
+  let inBacktick = false;
+  let inBracket = false;
+  let i = startIndex;
+
+  while (i < ddl.length && depth > 0) {
+    const char = ddl[i];
+    const nextChar = i + 1 < ddl.length ? (ddl[i + 1] ?? "") : "";
+
+    if (inSingleQuote) {
+      if (char === "'") {
+        if (nextChar === "'") {
+          i++;
+        } else {
+          inSingleQuote = false;
+        }
+      }
+    } else if (inDoubleQuote) {
+      if (char === '"') {
+        if (nextChar === '"') {
+          i++;
+        } else {
+          inDoubleQuote = false;
+        }
+      }
+    } else if (inBacktick) {
+      if (char === "`") {
+        inBacktick = false;
+      }
+    } else if (inBracket) {
+      if (char === "]") {
+        inBracket = false;
+      }
+    } else {
+      if (char === "'") inSingleQuote = true;
+      else if (char === '"') inDoubleQuote = true;
+      else if (char === "`") inBacktick = true;
+      else if (char === "[") inBracket = true;
+      else if (char === "(") depth++;
+      else if (char === ")") {
+        depth--;
+        if (depth === 0) {
+          return ddl.substring(startIndex, i).trim();
+        }
+      }
+    }
+    i++;
+  }
+
+  return undefined;
+}
+
+/**
  * Describe a table's structure
  */
 export function createDescribeTableTool(
@@ -419,17 +497,9 @@ export function createDescribeTableTool(
                   enriched.generatedType = hidden === SQLITE_PRAGMA_COLUMN_HIDDEN_STORED ? "STORED" : "VIRTUAL";
 
                   // Extract expression from DDL using column name
-                  const escapedName = colName.replace(
-                    /[.*+?^${}()|[\]\\]/g,
-                    "\\$&",
-                  );
-                  const exprPattern = new RegExp(
-                    `"?${escapedName}"?\\s+\\w+[^,]*GENERATED\\s+ALWAYS\\s+AS\\s*\\(([^)]+)\\)`,
-                    "i",
-                  );
-                  const match = exprPattern.exec(ddl);
-                  if (match?.[1]) {
-                    enriched.generatedExpression = match[1].trim();
+                  const expr = extractGeneratedExpression(ddl, colName);
+                  if (expr) {
+                    enriched.generatedExpression = expr;
                   }
                 }
               }
@@ -439,13 +509,24 @@ export function createDescribeTableTool(
           // table_xinfo may not be available in older SQLite — silently skip enrichment
         }
 
-        return {
+        const output: {
+          success: boolean;
+          table: string;
+          strict?: boolean;
+          rowCount?: number;
+          columns: EnrichedColumn[];
+        } = {
           success: true,
           table: tableInfo.name,
-          strict: tableInfo.strict,
-          rowCount: tableInfo.rowCount,
           columns: enrichedColumns,
         };
+        if (tableInfo.strict !== undefined) {
+          output.strict = tableInfo.strict;
+        }
+        if (tableInfo.rowCount !== undefined) {
+          output.rowCount = tableInfo.rowCount;
+        }
+        return output;
       } catch (error: unknown) {
         return {
           ...formatHandlerError(error),
