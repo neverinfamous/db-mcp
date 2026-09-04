@@ -65,6 +65,9 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
         // Only validate numeric column for t-tests — chi-square operates on categorical data
         if (input.testType !== "chi_square") {
           await validateNumericColumn(adapter, input.table, input.column);
+          if (input.testType === "ttest_two" && input.column2) {
+            await validateNumericColumn(adapter, input.table, input.column2);
+          }
         }
 
         if (input.conditions || input.whereClause) {
@@ -75,7 +78,7 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
           ? buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined))
           : { sql: "", params: [] };
 
-        const conditions = (input.conditions || input.whereClause)
+        const conditions = whereSql !== ""
           ? ` AND ${whereSql}`
           : "";
 
@@ -271,7 +274,7 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
 
           const df = (rowTotals.size - 1) * (colTotals.size - 1);
 
-          if (df === 0) {
+          if (rowTotals.size < 2 || colTotals.size < 2) {
             throw new DbMcpError(
               `Insufficient categories for chi-square test: "${input.column}" has ${rowTotals.size} category(s), "${input.groupColumn}" has ${colTotals.size} category(s). Both columns must have at least 2 distinct values.`,
               "STATS_INSUFFICIENT_CATEGORIES",

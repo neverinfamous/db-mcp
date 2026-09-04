@@ -154,6 +154,38 @@ describe("hypothesis handler - ttest_one", () => {
     expect(result.success).toBe(false);
     expect(String(result.error)).toContain("Insufficient");
   });
+
+  it("should handle empty conditions array without SQL syntax error", async () => {
+    const adapter = createMockAdapter([{ name: "value", type: "REAL" }]);
+    const originalImpl = adapter.executeReadQuery.getMockImplementation()!;
+    adapter.executeReadQuery.mockImplementation(
+      (sql: string, params?: unknown[]) => {
+        if (sql.includes("AVG") && sql.includes("COUNT")) {
+          // Verify no dangling 'AND ' before closing paren or end of query
+          expect(sql).not.toMatch(/AND\s*\)/);
+          expect(sql).not.toMatch(/AND\s*$/);
+          return Promise.resolve({
+            rows: [{ n: 30, mean: 5.2, variance: 2.5 }],
+          });
+        }
+        return originalImpl(sql, params);
+      },
+    );
+
+    const tool = createHypothesisTool(adapter);
+    const result = (await tool.handler(
+      {
+        table: "test",
+        column: "value",
+        testType: "ttest_one",
+        expectedMean: 5.0,
+        conditions: [],
+      },
+      ctx,
+    )) as Record<string, unknown>;
+
+    expect(result.success).toBe(true);
+  });
 });
 
 // =============================================================================
@@ -242,6 +274,27 @@ describe("hypothesis handler - ttest_two", () => {
     expect(result.success).toBe(false);
     expect(String(result.error)).toContain("Insufficient");
   });
+
+  it("should reject non-numeric column2", async () => {
+    const adapter = createMockAdapter([
+      { name: "value", type: "REAL" },
+      { name: "textCol", type: "TEXT" },
+    ]);
+    const tool = createHypothesisTool(adapter);
+
+    const result = (await tool.handler(
+      {
+        table: "test",
+        column: "value",
+        column2: "textCol",
+        testType: "ttest_two",
+      },
+      ctx,
+    )) as Record<string, unknown>;
+
+    expect(result.success).toBe(false);
+    expect(String(result.error)).toContain("not numeric");
+  });
 });
 
 // =============================================================================
@@ -313,6 +366,38 @@ describe("hypothesis handler - chi_square", () => {
         if (sql.includes("GROUP BY")) {
           return Promise.resolve({
             rows: [{ col1: "A", col2: "X", observed: 10 }],
+          });
+        }
+        return originalImpl(sql, params);
+      },
+    );
+
+    const tool = createHypothesisTool(adapter);
+    const result = (await tool.handler(
+      {
+        table: "test",
+        column: "category",
+        groupColumn: "group",
+        testType: "chi_square",
+      },
+      ctx,
+    )) as Record<string, unknown>;
+
+    expect(result.success).toBe(false);
+    expect(String(result.error)).toContain("Insufficient categories");
+  });
+
+  it("should reject empty results (zero categories)", async () => {
+    const adapter = createMockAdapter([
+      { name: "category", type: "TEXT" },
+      { name: "group", type: "TEXT" },
+    ]);
+    const originalImpl = adapter.executeReadQuery.getMockImplementation()!;
+    adapter.executeReadQuery.mockImplementation(
+      (sql: string, params?: unknown[]) => {
+        if (sql.includes("GROUP BY")) {
+          return Promise.resolve({
+            rows: [],
           });
         }
         return originalImpl(sql, params);
