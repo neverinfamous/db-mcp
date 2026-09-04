@@ -1,13 +1,33 @@
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type { ToolDefinition, RequestContext } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { formatHandlerError } from "../../../../utils/errors/index.js";
+import { formatHandlerError, ValidationError } from "../../../../utils/errors/index.js";
+import { resolveAliases } from "../../types.js";
 import {
   PerformanceExplainQueryOutputSchema,
   PerformanceQueryCostOutputSchema,
   ExplainQuerySchema,
   QueryCostSchema,
 } from "../../schemas/performance.js";
+
+function cleanAndNormalizeExplainSql(rawSql: string): string {
+  let sql = rawSql.trim();
+
+  while (true) {
+    const prev = sql;
+    // Strip leading single-line comments
+    sql = sql.replace(/^\s*--[^\r\n]*/, "").trim();
+    // Strip leading multi-line comments
+    sql = sql.replace(/^\s*\/\*[\s\S]*?\*\//, "").trim();
+    // Strip leading EXPLAIN QUERY PLAN or EXPLAIN if already present
+    if (/^EXPLAIN(?:\s+QUERY\s+PLAN)?\b/i.test(sql)) {
+      sql = sql.replace(/^EXPLAIN(?:\s+QUERY\s+PLAN)?\b\s*/i, "").trim();
+    }
+    if (sql === prev) break;
+  }
+
+  return sql;
+}
 
 export function createExplainQueryTool(adapter: SqliteAdapter): ToolDefinition {
   return {
@@ -20,17 +40,21 @@ export function createExplainQueryTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Explain Query"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = ExplainQuerySchema.parse(params);
+        const input = ExplainQuerySchema.parse(
+          resolveAliases(params, { sql: "query", params: "parameters" }),
+        );
         
-        let sql = input.query.trim();
-        if (/^EXPLAIN\s+QUERY\s+PLAN\s+/i.test(sql)) {
-          sql = sql.replace(/^EXPLAIN\s+QUERY\s+PLAN\s+/i, "");
-        } else if (/^EXPLAIN\s+/i.test(sql)) {
-          sql = sql.replace(/^EXPLAIN\s+/i, "");
+        const cleanSql = cleanAndNormalizeExplainSql(input.query);
+        if (cleanSql.length === 0) {
+          return formatHandlerError(
+            new ValidationError(
+              "Query cannot be empty. Provide a valid SQL statement to explain.",
+            ),
+          );
         }
         
         // Use EXPLAIN QUERY PLAN
-        const result = await adapter.executeReadQuery(`EXPLAIN QUERY PLAN ${sql}`, input.parameters);
+        const result = await adapter.executeReadQuery(`EXPLAIN QUERY PLAN ${cleanSql}`, input.parameters);
         
         return {
           success: true,
@@ -55,17 +79,21 @@ export function createQueryCostTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Query Cost"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = QueryCostSchema.parse(params);
+        const input = QueryCostSchema.parse(
+          resolveAliases(params, { sql: "query", params: "parameters" }),
+        );
         
-        let sql = input.query.trim();
-        if (/^EXPLAIN\s+QUERY\s+PLAN\s+/i.test(sql)) {
-          sql = sql.replace(/^EXPLAIN\s+QUERY\s+PLAN\s+/i, "");
-        } else if (/^EXPLAIN\s+/i.test(sql)) {
-          sql = sql.replace(/^EXPLAIN\s+/i, "");
+        const cleanSql = cleanAndNormalizeExplainSql(input.query);
+        if (cleanSql.length === 0) {
+          return formatHandlerError(
+            new ValidationError(
+              "Query cannot be empty. Provide a valid SQL statement to estimate cost.",
+            ),
+          );
         }
         
         // Use EXPLAIN QUERY PLAN
-        const result = await adapter.executeReadQuery(`EXPLAIN QUERY PLAN ${sql}`, input.parameters);
+        const result = await adapter.executeReadQuery(`EXPLAIN QUERY PLAN ${cleanSql}`, input.parameters);
         
         // Very basic heuristic for cost based on operations:
         // Table scans are expensive, index lookups are cheaper.

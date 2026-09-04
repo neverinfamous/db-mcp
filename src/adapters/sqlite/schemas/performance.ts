@@ -17,13 +17,17 @@ const coerceNumber = (val: unknown): unknown => {
 
 export const ExplainQuerySchema = z.object({
   query: z.string().describe("The SQL query to explain"),
+  sql: z.string().optional().describe("Alias for query"),
   parameters: z.array(z.unknown()).optional().describe("Optional parameters for the query"),
+  params: z.array(z.unknown()).optional().describe("Alias for parameters"),
 });
 export type ExplainQueryInput = z.infer<typeof ExplainQuerySchema>;
 
 export const QueryCostSchema = z.object({
   query: z.string().describe("The SQL query to estimate cost for"),
+  sql: z.string().optional().describe("Alias for query"),
   parameters: z.array(z.unknown()).optional().describe("Optional parameters for the query"),
+  params: z.array(z.unknown()).optional().describe("Alias for parameters"),
 });
 export type QueryCostInput = z.infer<typeof QueryCostSchema>;
 
