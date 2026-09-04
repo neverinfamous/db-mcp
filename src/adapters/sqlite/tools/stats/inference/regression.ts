@@ -58,11 +58,11 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
           // validateWhereClause() removed
         }
 
-        const { sql: whereSql, params: whereParams } = input.conditions
+        const { sql: whereSql, params: whereParams } = (input.conditions || input.whereClause)
           ? buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined))
           : { sql: "", params: [] };
 
-        const andClause = input.conditions
+        const andClause = whereSql !== ""
           ? ` AND ${whereSql}`
           : "";
         const degree = input.degree ?? 1;
@@ -153,22 +153,26 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const terms: string[] = [];
+        const formatTerm = (coef: number, powerStr: string): string => {
+          if (terms.length === 0) {
+            return `${coef.toFixed(4)}${powerStr}`;
+          }
+          const sign = coef >= 0 ? " + " : " - ";
+          return `${sign}${Math.abs(coef).toFixed(4)}${powerStr}`;
+        };
+
         if (degree >= 3 && beta[3] !== undefined) {
-          terms.push(`${beta[3].toFixed(4)}x³`);
+          terms.push(formatTerm(beta[3], "x³"));
         }
         if (degree >= 2 && beta[2] !== undefined) {
-          const sign = terms.length > 0 && beta[2] >= 0 ? " + " : "";
-          terms.push(`${sign}${beta[2].toFixed(4)}x²`);
+          terms.push(formatTerm(beta[2], "x²"));
         }
         if (degree >= 1 && beta[1] !== undefined) {
-          const sign = terms.length > 0 && beta[1] >= 0 ? " + " : "";
-          terms.push(`${sign}${beta[1].toFixed(4)}x`);
+          terms.push(formatTerm(beta[1], "x"));
         }
-        const interceptSign =
-          terms.length > 0 && (beta[0] ?? 0) >= 0 ? " + " : "";
-        terms.push(`${interceptSign}${(beta[0] ?? 0).toFixed(4)}`);
+        terms.push(formatTerm(beta[0] ?? 0, ""));
 
-        const equation = `y = ${terms.join("").replace(/^\s*\+\s*/, "")}`;
+        const equation = `y = ${terms.join("")}`;
 
         return {
           success: true,

@@ -49,11 +49,11 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
           // validateWhereClause() removed
         }
 
-        const { sql: whereSql, params: whereParams } = input.conditions
+        const { sql: whereSql, params: whereParams } = (input.conditions || input.whereClause)
           ? buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined))
           : { sql: "", params: [] };
 
-        const conditions = (input.conditions ? ` AND ${whereSql}` : "") +
+        const conditions = (whereSql !== "" ? ` AND ${whereSql}` : "") +
           ` AND typeof(${safeColumn}) IN ('integer', 'real')`;
 
         if (input.method === "zscore") {
@@ -77,15 +77,28 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
           const lowerBound = mean - threshold * stdDev;
           const upperBound = mean + threshold * stdDev;
 
-          const outlierResult = await adapter.executeReadQuery(
-            `SELECT rowid, ${safeColumn} as value FROM ${safeTable}
-             WHERE ${safeColumn} IS NOT NULL${conditions}
-               AND (${safeColumn} < ? OR ${safeColumn} > ?)
-             LIMIT ${input.limit}`,
-            [...whereParams, lowerBound, upperBound]
-          );
+          let outlierRows: Record<string, unknown>[] = [];
+          try {
+            const outlierResult = await adapter.executeReadQuery(
+              `SELECT rowid, ${safeColumn} as value FROM ${safeTable}
+               WHERE ${safeColumn} IS NOT NULL${conditions}
+                 AND (${safeColumn} < ? OR ${safeColumn} > ?)
+               LIMIT ${input.limit}`,
+              [...whereParams, lowerBound, upperBound]
+            );
+            outlierRows = outlierResult.rows ?? [];
+          } catch {
+            const outlierResult = await adapter.executeReadQuery(
+              `SELECT ${safeColumn} as value FROM ${safeTable}
+               WHERE ${safeColumn} IS NOT NULL${conditions}
+                 AND (${safeColumn} < ? OR ${safeColumn} > ?)
+               LIMIT ${input.limit}`,
+              [...whereParams, lowerBound, upperBound]
+            );
+            outlierRows = outlierResult.rows ?? [];
+          }
 
-          const outliers = (outlierResult.rows ?? []).map((row) => {
+          const outliers = outlierRows.map((row) => {
             const rowid = row["rowid"];
             return {
               value: Number(row["value"]),
@@ -140,15 +153,28 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
           const lowerBound = q1 - multiplier * iqr;
           const upperBound = q3 + multiplier * iqr;
 
-          const outlierResult = await adapter.executeReadQuery(
-            `SELECT rowid, ${safeColumn} as value FROM ${safeTable}
-             WHERE ${safeColumn} IS NOT NULL${conditions}
-               AND (${safeColumn} < ? OR ${safeColumn} > ?)
-             LIMIT ${input.limit}`,
-            [...whereParams, lowerBound, upperBound]
-          );
+          let outlierRows: Record<string, unknown>[] = [];
+          try {
+            const outlierResult = await adapter.executeReadQuery(
+              `SELECT rowid, ${safeColumn} as value FROM ${safeTable}
+               WHERE ${safeColumn} IS NOT NULL${conditions}
+                 AND (${safeColumn} < ? OR ${safeColumn} > ?)
+               LIMIT ${input.limit}`,
+              [...whereParams, lowerBound, upperBound]
+            );
+            outlierRows = outlierResult.rows ?? [];
+          } catch {
+            const outlierResult = await adapter.executeReadQuery(
+              `SELECT ${safeColumn} as value FROM ${safeTable}
+               WHERE ${safeColumn} IS NOT NULL${conditions}
+                 AND (${safeColumn} < ? OR ${safeColumn} > ?)
+               LIMIT ${input.limit}`,
+              [...whereParams, lowerBound, upperBound]
+            );
+            outlierRows = outlierResult.rows ?? [];
+          }
 
-          const outliers = (outlierResult.rows ?? []).map((row) => {
+          const outliers = outlierRows.map((row) => {
             const rowid = row["rowid"];
             return {
               value: Number(row["value"]),
