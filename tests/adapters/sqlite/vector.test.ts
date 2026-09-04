@@ -114,6 +114,22 @@ describe("Vector Tools", () => {
 
       expect(result.distance).toBe(5); // 3-4-5 triangle
     });
+
+    it("should handle large and subnormal numbers without overflow or underflow in cosine distance", async () => {
+      const largeResult = (await tools.get("sqlite_vector_distance")?.({
+        vector1: [1e200, 1e200],
+        vector2: [2e200, 2e200],
+        metric: "cosine",
+      })) as { distance: number };
+      expect(largeResult.distance).toBe(0);
+
+      const subnormalResult = (await tools.get("sqlite_vector_distance")?.({
+        vector1: [1e-200, 1e-200],
+        vector2: [2e-200, 2e-200],
+        metric: "cosine",
+      })) as { distance: number };
+      expect(subnormalResult.distance).toBe(0);
+    });
   });
 
   describe("sqlite_vector_normalize", () => {

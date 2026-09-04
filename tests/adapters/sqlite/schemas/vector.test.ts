@@ -6,6 +6,8 @@ import {
   VectorDeleteSchema,
   VectorCreateTableSchema,
   VectorGetSchema,
+  VectorDistanceSchema,
+  VectorNormalizeSchema,
 } from "../../../../src/adapters/sqlite/schemas/vector.js";
 
 describe("Vector Schemas Coercion", () => {
@@ -146,5 +148,29 @@ describe("Vector Schemas Coercion", () => {
       ids: "single_id",
     });
     expect(deleteResult2.ids).toEqual(["single_id"]);
+
+    // VectorNormalizeSchema: vec -> vector
+    const normResult = VectorNormalizeSchema.parse({
+      vec: [1, 2, 3],
+    });
+    expect(normResult.vector).toEqual([1, 2, 3]);
+
+    // VectorDistanceSchema: v1/v2, vec1/vec2, a/b, metric trimming
+    const distResult1 = VectorDistanceSchema.parse({
+      v1: [1, 2],
+      v2: [3, 4],
+      metric: "  Euclidean  ",
+    });
+    expect(distResult1.vector1).toEqual([1, 2]);
+    expect(distResult1.vector2).toEqual([3, 4]);
+    expect(distResult1.metric).toBe("euclidean");
+
+    const distResult2 = VectorDistanceSchema.parse({
+      a: ["1", "2"],
+      b: "3, 4",
+    });
+    expect(distResult2.vector1).toEqual([1, 2]);
+    expect(distResult2.vector2).toEqual([3, 4]);
+    expect(distResult2.metric).toBe("cosine");
   });
 });

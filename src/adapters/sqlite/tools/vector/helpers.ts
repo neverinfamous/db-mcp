@@ -14,14 +14,21 @@ export function cosineSimilarity(a: number[], b: number[]): number {
       ErrorCategory.VALIDATION,
     );
   }
+  const normA = vectorMagnitude(a);
+  const normB = vectorMagnitude(b);
+  if (
+    normA === 0 ||
+    normB === 0 ||
+    !Number.isFinite(normA) ||
+    !Number.isFinite(normB)
+  ) {
+    return 0;
+  }
   let dotProd = 0;
   for (let i = 0; i < a.length; i++) {
-    dotProd += (a[i] ?? 0) * (b[i] ?? 0);
+    dotProd += ((a[i] ?? 0) / normA) * ((b[i] ?? 0) / normB);
   }
-  const magnitudeA = vectorMagnitude(a);
-  const magnitudeB = vectorMagnitude(b);
-  const magnitude = magnitudeA * magnitudeB;
-  return magnitude === 0 ? 0 : dotProd / magnitude;
+  return Math.max(-1, Math.min(1, dotProd));
 }
 
 export function euclideanDistance(a: number[], b: number[]): number {

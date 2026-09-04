@@ -291,6 +291,9 @@ export function createVectorDistanceTool(): ToolDefinition {
             break;
           case "cosine":
             result = 1 - cosineSimilarity(input.vector1, input.vector2);
+            if (result < 0 || Object.is(result, -0)) {
+              result = 0;
+            }
             break;
           default:
             throw new ValidationError(

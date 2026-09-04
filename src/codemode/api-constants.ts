@@ -60,6 +60,7 @@ export const METHOD_ALIASES: Record<string, Record<string, string>> = {
     insert: "store",
     batchInsert: "batchStore",
     remove: "delete",
+    dist: "distance",
   },
   admin: {
     check: "integrityCheck",
@@ -299,7 +300,10 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
   "vector.dimensions": ["table", "vectorColumn"],
   "vector.stats": ["table", "vectorColumn", "sampleSize"],
   "vector.normalize": ["vector"],
+  vectorNormalize: ["vector"],
   "vector.distance": ["vector1", "vector2", "metric"],
+  vectorDistance: ["vector1", "vector2", "metric"],
+  distance: ["vector1", "vector2", "metric"],
 
   // Admin
   analyze: "table",

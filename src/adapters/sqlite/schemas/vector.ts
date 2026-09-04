@@ -7,25 +7,54 @@ import { z } from "zod";
 import { ErrorFieldsMixin } from "./error-mixin.js";
 import { resolveAliases } from "../types.js";
 
+const toNum = (v: unknown): unknown =>
+  typeof v === "string" && v.trim() !== "" && !isNaN(Number(v))
+    ? Number(v)
+    : v;
+
 const coerceNumberArray = (val: unknown): unknown => {
-  if (Array.isArray(val)) return val;
+  if (Array.isArray(val)) {
+    return (val as unknown[]).map(toNum);
+  }
   if (typeof val === "string") {
     try {
-      const parsed = JSON.parse(val) as unknown;
-      if (Array.isArray(parsed)) return parsed;
+      const parsed: unknown = JSON.parse(val);
+      if (Array.isArray(parsed)) {
+        return (parsed as unknown[]).map(toNum);
+      }
     } catch {
       /* ignore */
     }
+    if (val.includes(",")) {
+      const parts = val
+        .split(",")
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0);
+      const nums = parts.map(Number);
+      if (nums.length > 0 && nums.every((n) => !Number.isNaN(n))) {
+        return nums;
+      }
+    }
   } else if (val instanceof Float32Array || val instanceof Float64Array) {
     return Array.from(val);
-  } else if (val !== null && typeof val === "object" && ((typeof Buffer !== "undefined" && Buffer.isBuffer(val)) || val instanceof Uint8Array)) {
+  } else if (
+    val !== null &&
+    typeof val === "object" &&
+    ((typeof Buffer !== "undefined" && Buffer.isBuffer(val)) ||
+      val instanceof Uint8Array)
+  ) {
     try {
       const str = new TextDecoder().decode(val);
-      const parsed = JSON.parse(str) as unknown;
-      if (Array.isArray(parsed)) return parsed;
+      const parsed: unknown = JSON.parse(str);
+      if (Array.isArray(parsed)) {
+        return (parsed as unknown[]).map(toNum);
+      }
     } catch {
       try {
-        const buffer = val instanceof Uint8Array ? val.buffer.slice(val.byteOffset, val.byteOffset + val.byteLength) : (val as unknown as ArrayBufferLike);
+        const buffer =
+          val instanceof Uint8Array
+            ? val.buffer.slice(val.byteOffset, val.byteOffset + val.byteLength)
+            : (val as unknown as ArrayBufferLike);
         const floatArray = new Float32Array(buffer);
         if (floatArray.length > 0) return Array.from(floatArray);
       } catch {
@@ -228,7 +257,7 @@ export const VectorSearchSchema = z.preprocess(
       coerceNumberArray,
       z.array(z.number()).describe("Query vector"),
     ),
-    metric: z.preprocess((val) => typeof val === "string" ? val.toLowerCase() : val, z.string().optional().default("cosine").describe("Distance metric")),
+    metric: z.preprocess((val) => typeof val === "string" ? val.trim().toLowerCase() : val, z.string().optional().default("cosine").describe("Distance metric")),
     limit: z.preprocess(
       coerceNumber,
       z.number().int().min(1).max(100).optional().default(10).describe("Max results"),
@@ -269,24 +298,49 @@ export const VectorCreateTableSchema = z.preprocess(
   }),
 );
 
-export const VectorNormalizeSchema = z.object({
-  vector: z.preprocess(
-    coerceNumberArray,
-    z.array(z.number()).describe("Vector to normalize"),
-  ),
-});
+export const VectorNormalizeSchema = z.preprocess(
+  (val) => resolveAliases(val, { vec: "vector", v: "vector" }),
+  z.object({
+    vector: z.preprocess(
+      coerceNumberArray,
+      z.array(z.number()).describe("Vector to normalize"),
+    ),
+  }),
+);
 
-export const VectorDistanceSchema = z.object({
-  vector1: z.preprocess(
-    coerceNumberArray,
-    z.array(z.number()).describe("First vector"),
-  ),
-  vector2: z.preprocess(
-    coerceNumberArray,
-    z.array(z.number()).describe("Second vector"),
-  ),
-  metric: z.preprocess((val) => typeof val === "string" ? val.toLowerCase() : val, z.string().optional().default("cosine")),
-});
+export const VectorDistanceSchema = z.preprocess(
+  (val) =>
+    resolveAliases(val, {
+      v1: "vector1",
+      v2: "vector2",
+      vec1: "vector1",
+      vec2: "vector2",
+      vector_1: "vector1",
+      vector_2: "vector2",
+      vectorA: "vector1",
+      vectorB: "vector2",
+      vector_a: "vector1",
+      vector_b: "vector2",
+      vecA: "vector1",
+      vecB: "vector2",
+      a: "vector1",
+      b: "vector2",
+    }),
+  z.object({
+    vector1: z.preprocess(
+      coerceNumberArray,
+      z.array(z.number()).describe("First vector"),
+    ),
+    vector2: z.preprocess(
+      coerceNumberArray,
+      z.array(z.number()).describe("Second vector"),
+    ),
+    metric: z.preprocess(
+      (val) => (typeof val === "string" ? val.trim().toLowerCase() : val),
+      z.string().optional().default("cosine"),
+    ),
+  }),
+);
 
 export const VectorBatchStoreSchema = z.preprocess(
   (val) => resolveAliases(val, { tableName: "table" }),
