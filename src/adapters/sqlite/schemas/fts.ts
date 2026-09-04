@@ -104,64 +104,90 @@ export const FtsCreateSchema = z.object({
 });
 export type FtsCreateInput = z.infer<typeof FtsCreateSchema>;
 
-export const FtsSearchSchema = z.object({
-  table: z.string().describe("FTS table name"),
-  query: z.string().describe("Full-text search query"),
-  columns: z
-    .array(z.string())
-    .optional()
-    .describe("Specific columns to search"),
-  limit: z.preprocess((val) => {
-    if (typeof val === "string") {
-      const parsed = Number(val);
-      return isNaN(parsed) ? val : parsed;
+const resolveTableAlias = (val: unknown): unknown => {
+  if (typeof val === "object" && val !== null) {
+    const obj = val as Record<string, unknown>;
+    const table = obj["table"] ?? obj["tableName"] ?? obj["ftsTable"];
+    if (table !== undefined && obj["table"] === undefined) {
+      return { ...obj, table };
     }
-    return val;
-  }, z.number().int().nonnegative().max(1000).optional().default(100)),
-  highlight: z
-    .boolean()
-    .optional()
-    .default(false)
-    .describe("Include highlighted snippets"),
-  includeRowData: z
-    .boolean()
-    .optional()
-    .default(true)
-    .describe("Include full row data in results"),
-  cursor: z.string().optional().describe("Opaque cursor for pagination"),
-  includeFacets: z
-    .boolean()
-    .optional()
-    .default(false)
-    .describe(
-      "Return match counts per column (distribution by matched column)",
-    ),
-});
+  }
+  return val;
+};
+
+export const FtsSearchSchema = z.preprocess(
+  resolveTableAlias,
+  z.object({
+    table: z.string().describe("FTS table name"),
+    tableName: z.string().optional().describe("Alias for table"),
+    ftsTable: z.string().optional().describe("Alias for table"),
+    query: z.string().describe("Full-text search query"),
+    columns: z
+      .array(z.string())
+      .optional()
+      .describe("Specific columns to search"),
+    limit: z.preprocess((val) => {
+      if (typeof val === "string") {
+        const parsed = Number(val);
+        return isNaN(parsed) ? val : parsed;
+      }
+      return val;
+    }, z.number().int().nonnegative().max(1000).optional().default(100)),
+    highlight: z
+      .boolean()
+      .optional()
+      .default(false)
+      .describe("Include highlighted snippets"),
+    includeRowData: z
+      .boolean()
+      .optional()
+      .default(true)
+      .describe("Include full row data in results"),
+    cursor: z.string().optional().describe("Opaque cursor for pagination"),
+    includeFacets: z
+      .boolean()
+      .optional()
+      .default(false)
+      .describe(
+        "Return match counts per column (distribution by matched column)",
+      ),
+  }),
+);
 export type FtsSearchInput = z.infer<typeof FtsSearchSchema>;
 
-export const FtsRebuildSchema = z.object({
-  table: z.string().describe("FTS table name to rebuild"),
-});
+export const FtsRebuildSchema = z.preprocess(
+  resolveTableAlias,
+  z.object({
+    table: z.string().describe("FTS table name to rebuild"),
+    tableName: z.string().optional().describe("Alias for table"),
+    ftsTable: z.string().optional().describe("Alias for table"),
+  }),
+);
 export type FtsRebuildInput = z.infer<typeof FtsRebuildSchema>;
 
-export const FtsMatchInfoSchema = z.object({
-  table: z.string().describe("FTS table name"),
-  query: z.string().describe("Full-text search query"),
-  format: z.preprocess(
-    coerceEnumValues(["bm25", "rank"]),
-    z.enum(["bm25", "rank"]).optional().default("bm25"),
-  ),
-  includeRowData: z
-    .boolean()
-    .optional()
-    .default(true)
-    .describe("Include full row data in results"),
-  limit: z.preprocess((val) => {
-    if (typeof val === "string") {
-      const parsed = Number(val);
-      return isNaN(parsed) ? val : parsed;
-    }
-    return val;
-  }, z.number().int().nonnegative().max(1000).optional().default(100)),
-});
+export const FtsMatchInfoSchema = z.preprocess(
+  resolveTableAlias,
+  z.object({
+    table: z.string().describe("FTS table name"),
+    tableName: z.string().optional().describe("Alias for table"),
+    ftsTable: z.string().optional().describe("Alias for table"),
+    query: z.string().describe("Full-text search query"),
+    format: z.preprocess(
+      coerceEnumValues(["bm25", "rank"]),
+      z.enum(["bm25", "rank"]).optional().default("bm25"),
+    ),
+    includeRowData: z
+      .boolean()
+      .optional()
+      .default(true)
+      .describe("Include full row data in results"),
+    limit: z.preprocess((val) => {
+      if (typeof val === "string") {
+        const parsed = Number(val);
+        return isNaN(parsed) ? val : parsed;
+      }
+      return val;
+    }, z.number().int().nonnegative().max(1000).optional().default(100)),
+  }),
+);
 export type FtsMatchInfoInput = z.infer<typeof FtsMatchInfoSchema>;

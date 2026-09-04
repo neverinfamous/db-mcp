@@ -243,6 +243,11 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
   fuzzyMatch: ["table", "column", "search"],
   phoneticMatch: ["table", "column", "search"],
   advancedSearch: ["table", "column", "searchTerm"],
+  ftsCreate: ["tableName", "sourceTable", "columns"],
+  ftsSearch: ["table", "query"],
+  ftsRebuild: "table",
+  ftsMatchInfo: ["table", "query"],
+  ftsHeadline: ["table", "query", "column"],
 
   // Stats
   statsBasic: ["table", "column", "whereClause"],

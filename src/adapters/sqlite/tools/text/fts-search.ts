@@ -3,7 +3,7 @@ import type { ToolDefinition, RequestContext } from "../../../../types/index.js"
 import { readOnly } from "../../../../utils/annotations.js";
 import { sanitizeIdentifier } from "../../../../utils/index.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
-import { validateTableExists } from "../column-validation.js";
+import { validateTableExists, validateColumnsExist } from "../column-validation.js";
 import {
   FtsSearchSchema,
   FtsMatchInfoSchema,
@@ -46,6 +46,14 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
         const { verifyFts5Table } = await import("./fts-utils.js");
         await verifyFts5Table(adapter, input.table);
 
+        // Validate columns if specified
+        if (input.columns && input.columns.length > 0) {
+          for (const col of input.columns) {
+            sanitizeIdentifier(col);
+          }
+          await validateColumnsExist(adapter, input.table, input.columns);
+        }
+
         let offset = 0;
         if (input.cursor) {
           try {
@@ -69,7 +77,7 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
 
         let selectClause = input.includeRowData ? "*" : "rowid";
         if (input.highlight) {
-          selectClause += `, highlight(${safeTable}, 0, '<b>', '</b>') as snippet`;
+          selectClause += `, snippet(${safeTable}, -1, '<b>', '</b>', '...', 15) as snippet`;
         }
 
         // Handle wildcard/list-all query - skip MATCH and return all rows
