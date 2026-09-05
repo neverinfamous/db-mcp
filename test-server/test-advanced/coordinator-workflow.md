@@ -4,7 +4,7 @@ This directory contains the Advanced Stress Testing suite.
 
 ## Execution Rules
 
-1. **State Management:** Track progress directly in THIS file by updating the `[ ]` checkboxes to `[ ]` as each subagent completes its task.
+1. **State Management:** Track progress directly in THIS file by updating the `[ ]` checkboxes to `[x]` as each subagent completes its task.
 2. **Execution:** Execute tests sequentially. Invoke a single `self` subagent for each test. Do not execute the test files yourself in the main thread.
 3. **Reporting:** When a subagent finishes, kill it to save context. You MUST report progress to me using this exact format:
    `Test X (<name>) out of Y: A Prompt Fixes / B Code Fixes / C Infrastructure Absent`
@@ -39,7 +39,7 @@ Follow the rules in `coordinator-workflow.md`, subject to these strict overrides
 
 7. **DO NOT Edit the Test Markdown File:** The `{test_file}` is strictly read-only. DO NOT check the `[ ]` task boxes or fill out the markdown tables inside it, as your manual edits will be wiped out by the generator script. Track all your findings, fuzzed payloads, and results strictly via `mj_execute_code` in your `memory-journal-mcp` entry and your final summary.
 
-* Note: db-mcp is project #15 in the memory-journal-mcp system/database.
+* Note: db-mcp is project #4 in the memory-journal-mcp system/database.
 
 When creating memory journal entries via `mj_execute_code`, use this exact format to ensure success:
 ```javascript
@@ -47,7 +47,7 @@ mj.core.createEntry({
   content: "Your concise summary of findings/bug fixes here...",
   entry_type: "bug_fix", // or "decision", "architecture" (do NOT use "retrospective")
   tags: ["testing", "db-mcp"],
-  project_number: 15
+  project_number: 4
 });
 ```
 

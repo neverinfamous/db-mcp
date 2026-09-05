@@ -423,3 +423,26 @@ DROP TABLE IF EXISTS _mcp_migrations;
 -- test_categories    - 17 rows (Text)
 -- test_events        - 100 rows (Stats, Admin)
 -- =============================================================================
+
+-- =============================================================================
+-- STRESS: Cyclic Dependencies
+-- =============================================================================
+DROP TABLE IF EXISTS stress_cycle_a;
+DROP TABLE IF EXISTS stress_cycle_b;
+
+CREATE TABLE IF NOT EXISTS stress_cycle_b (
+    id INTEGER PRIMARY KEY,
+    a_id INTEGER
+);
+CREATE TABLE IF NOT EXISTS stress_cycle_a (
+    id INTEGER PRIMARY KEY,
+    b_id INTEGER REFERENCES stress_cycle_b(id)
+);
+-- Since sqlite doesn't allow ALTER TABLE ADD FOREIGN KEY easily, we don't fully cycle it here 
+-- But wait, I CAN just redefine stress_cycle_b using a temp table!
+DROP TABLE IF EXISTS stress_cycle_b;
+CREATE TABLE stress_cycle_b (
+    id INTEGER PRIMARY KEY,
+    a_id INTEGER REFERENCES stress_cycle_a(id)
+);
+
