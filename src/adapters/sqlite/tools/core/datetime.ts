@@ -94,7 +94,7 @@ export function createDateAddTool(adapter: SqliteAdapter): ToolDefinition {
         // the supported bounds of 0000-01-01 to 9999-12-31. Detect this by checking
         // if the original column was non-null but the result is null.
         if (result.rows && result.rows.length > 0) {
-          const outOfBounds = result.rows.some(
+          const invalidDate = result.rows.some(
             (row: Record<string, unknown>) =>
               row["__original_date"] !== null && row["date_add_result"] === null,
           );
@@ -103,14 +103,14 @@ export function createDateAddTool(adapter: SqliteAdapter): ToolDefinition {
             delete row["__original_date"];
           }
 
-          if (outOfBounds) {
+          if (invalidDate) {
             return formatHandlerError(
               new ValidationError(
-                "Date calculation out of bounds. The resulting date exceeds SQLite's supported range (0000-01-01 to 9999-12-31).",
+                "Date calculation failed. One or more dates are invalid or outside SQLite's supported range (0000-01-01 to 9999-12-31).",
                 "VALIDATION_ERROR",
                 {
                   suggestion:
-                    "Reduce the amount to stay within the supported 0000-9999 year range.",
+                    "Ensure dates are in a valid format (e.g., YYYY-MM-DD HH:MM:SS) and within the supported 0000-9999 year range.",
                 },
               ),
             );
