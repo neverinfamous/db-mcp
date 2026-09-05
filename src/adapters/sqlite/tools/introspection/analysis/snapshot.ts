@@ -89,9 +89,35 @@ export async function captureSchemaSnapshot(
       tablesList = (tablesResult.rows ?? []).map((r) => r["name"] as string);
     }
 
+    const shadowTables = new Set<string>();
+    const virtualTableNames = new Set<string>();
+    try {
+      const sqlQuery = `SELECT name, sql FROM sqlite_master WHERE type='table'`;
+      const sqlResult = await adapter.executeReadQuery(sqlQuery);
+      for (const r of sqlResult.rows ?? []) {
+        if ((r["sql"] as string)?.toUpperCase().includes("VIRTUAL TABLE")) {
+          const v = r["name"] as string;
+          virtualTableNames.add(v);
+          shadowTables.add(`${v}_data`);
+          shadowTables.add(`${v}_idx`);
+          shadowTables.add(`${v}_content`);
+          shadowTables.add(`${v}_docsize`);
+          shadowTables.add(`${v}_config`);
+          shadowTables.add(`${v}_segments`);
+          shadowTables.add(`${v}_segdir`);
+          shadowTables.add(`${v}_stat`);
+          shadowTables.add(`${v}_node`);
+          shadowTables.add(`${v}_parent`);
+          shadowTables.add(`${v}_rowid`);
+        }
+      }
+    } catch {
+      // Ignore
+    }
+
     // Filter SpatiaLite system tables and FTS shadow tables
     tablesList = tablesList.reduce<string[]>((acc, n) => {
-      if ((excludeSystem && isSpatialiteSystemTable(n)) || n.includes("_fts_")) return acc;
+      if ((excludeSystem && isSpatialiteSystemTable(n)) || shadowTables.has(n)) return acc;
       acc.push(n);
       return acc;
     }, []);
@@ -242,7 +268,6 @@ export async function captureSchemaSnapshot(
     for (const v of viewsResult.rows ?? []) {
       const name = v["name"] as string;
       if (excludeSystem && isSpatialiteSystemView(name)) continue;
-      if (name.includes("_fts_")) continue;
       views.push({ name, sql: v["sql"] as string });
     }
     snapshot["views"] = views;
@@ -258,7 +283,6 @@ export async function captureSchemaSnapshot(
       const name = idx["name"] as string;
       const table = idx["tbl_name"] as string;
       if (excludeSystem && (isSpatialiteSystemIndex(name) || isSpatialiteSystemTable(table))) continue;
-      if (table.includes("_fts_")) continue;
       
       indexes.push({
         name,
@@ -280,7 +304,6 @@ export async function captureSchemaSnapshot(
       const name = t["name"] as string;
       const table = t["tbl_name"] as string;
       if (excludeSystem && isSpatialiteSystemTable(table)) continue;
-      if (table.includes("_fts_")) continue;
       
       triggers.push({
         name,

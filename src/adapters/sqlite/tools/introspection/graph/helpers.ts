@@ -81,29 +81,47 @@ export async function buildForeignKeyGraph(
     ? tableNames.filter((name) => !isSpatialiteSystemTable(name))
     : tableNames;
 
-  // Filter out FTS shadow tables
-  const targetTables = filteredNames.filter((name) => !name.includes("_fts_"));
+  const shadowTables = new Set<string>();
+  const virtualTableNames = new Set<string>();
+  try {
+    const sqlResult = await adapter.executeReadQuery(`SELECT name, sql FROM sqlite_master WHERE type='table'`);
+    for (const row of sqlResult.rows ?? []) {
+      if ((row["sql"] as string)?.toUpperCase().includes("VIRTUAL TABLE")) {
+        const v = row["name"] as string;
+        virtualTableNames.add(v);
+        shadowTables.add(`${v}_data`);
+        shadowTables.add(`${v}_idx`);
+        shadowTables.add(`${v}_content`);
+        shadowTables.add(`${v}_docsize`);
+        shadowTables.add(`${v}_config`);
+        shadowTables.add(`${v}_segments`);
+        shadowTables.add(`${v}_segdir`);
+        shadowTables.add(`${v}_stat`);
+        shadowTables.add(`${v}_node`);
+        shadowTables.add(`${v}_parent`);
+        shadowTables.add(`${v}_rowid`);
+      }
+    }
+  } catch {
+    // Ignore on error
+  }
+
+  // Filter out FTS/RTree shadow tables correctly
+  const targetTables = filteredNames.filter((name) => !shadowTables.has(name));
 
   // Get foreign keys in a single batched query to avoid N+1
   try {
     const batchedFkResult = await adapter.executeReadQuery(
-      `WITH filtered_tables AS (
-         SELECT name, type 
-         FROM sqlite_master 
-         WHERE type = 'table' 
-           AND name NOT LIKE 'sqlite_%'
-           AND name NOT GLOB '*_fts'
-           AND name NOT GLOB '*_fts_*'
-       )
-       SELECT 
+      `SELECT 
          m.name as tableName, 
          fk."table" as toTable, 
          fk."from" as fromColumn, 
          fk."to" as toColumn, 
          fk.on_delete as onDelete, 
          fk.on_update as onUpdate
-       FROM filtered_tables m
-       JOIN pragma_foreign_key_list(m.name) fk`
+       FROM sqlite_master m
+       JOIN pragma_foreign_key_list(m.name) fk
+       WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite_%'`
     );
     
     const validTableSet = new Set(targetTables);
@@ -134,18 +152,6 @@ export async function buildForeignKeyGraph(
     // We assume modern SQLite here.
   }
 
-  // Determine virtual tables to prevent UNION ALL count failures
-  const virtualTableNames = new Set<string>();
-  try {
-    const sqlResult = await adapter.executeReadQuery(`SELECT name, sql FROM sqlite_master WHERE type='table'`);
-    for (const row of sqlResult.rows ?? []) {
-      if ((row["sql"] as string)?.toUpperCase().includes("VIRTUAL TABLE")) {
-        virtualTableNames.add(row["name"] as string);
-      }
-    }
-  } catch {
-    // Ignore on error
-  }
   
   const safeTables = targetTables.filter(t => !virtualTableNames.has(t));
   const virtualTables = targetTables.filter(t => virtualTableNames.has(t));
