@@ -127,6 +127,7 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
           }
           const parts = [`${sanitizeIdentifier(col.name)} ${safeType}`];
           if (col.primaryKey) parts.push("PRIMARY KEY");
+          if (col.autoIncrement) parts.push("AUTOINCREMENT");
           if (col.unique && !col.primaryKey) parts.push("UNIQUE");
           if (!col.nullable) parts.push("NOT NULL");
           if (col.generatedAs) {

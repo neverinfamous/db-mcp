@@ -80,6 +80,7 @@ export const CreateTableSchema = z.object({
         type: z.string(),
         nullable: z.boolean().optional().default(true),
         primaryKey: z.boolean().optional().default(false),
+        autoIncrement: z.boolean().optional().default(false),
         unique: z.boolean().optional().default(false),
         defaultValue: z.unknown().optional(),
         generatedAs: z.string().optional().describe("Expression for generated column (e.g. 'price * quantity')"),
