@@ -403,7 +403,10 @@ export function createAttachDatabaseTool(
         let finalResolvedPath: string;
         const allowedIoRoots = adapter.getAllowedIoRoots();
 
-        if (allowedIoRoots !== undefined) {
+        if (input.filepath === ":memory:" || input.filepath === "") {
+          escapedPath = input.filepath;
+          finalResolvedPath = input.filepath;
+        } else if (allowedIoRoots !== undefined) {
           assertSafeIoPath(input.filepath, allowedIoRoots);
           // In attach, we need the raw path or resolved path? It should be passed to sqlite.
           // If they passed a relative path, we resolve it.
