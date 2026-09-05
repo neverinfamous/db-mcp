@@ -19,7 +19,7 @@ import type {
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import { sanitizeIdentifier } from "../../../../utils/index.js";
-import { formatHandlerError } from "../../../../utils/errors/index.js";
+import { formatHandlerError, ValidationError } from "../../../../utils/errors/index.js";
 
 // ---------------------------------------------------------------------------
 // Detection patterns (ported from postgres-mcp for cross-server parity)
@@ -229,7 +229,18 @@ export function createJsonSecurityScanTool(
           };
 
           // Initiate scan
-          scanObject(parsed);
+          try {
+            scanObject(parsed);
+          } catch (rowError: unknown) {
+            if (rowError instanceof Error && rowError.message === "Maximum call stack size exceeded") {
+              throw new ValidationError(
+                "JSON is too deeply nested and exceeded the parsing stack limits.",
+                "MALFORMED_JSON",
+                { suggestion: "The JSON data provided is too deeply nested. Ensure the input string is not excessively deep." }
+              );
+            }
+            throw rowError;
+          }
         }
 
         const issues = [...issueMap.values()];

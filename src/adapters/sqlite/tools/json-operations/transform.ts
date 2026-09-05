@@ -371,10 +371,8 @@ export function createJsonNormalizeColumnTool(
             // Detect if original was stored as JSONB (binary blob)
             // If rawData is not a string, it's likely JSONB binary data
             // better-sqlite3 returns JSONB blobs as Buffer objects
-            const wasJsonb =
-              rawData !== null &&
-              rawData !== undefined &&
-              typeof rawData !== "string";
+            const format = detectJsonStorageFormat(rawData);
+            const wasJsonb = format === "jsonb";
 
             // Determine target format based on outputFormat parameter
             const targetFormat = input.outputFormat ?? "preserve";
