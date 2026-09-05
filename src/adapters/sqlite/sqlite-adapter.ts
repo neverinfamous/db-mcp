@@ -459,7 +459,8 @@ export class SqliteAdapter extends DatabaseAdapter {
       trimmed.startsWith("SELECT") ||
       trimmed.startsWith("EXPLAIN") ||
       (trimmed.startsWith("PRAGMA") &&
-        !sql.includes("="));
+        !sql.includes("=") &&
+        !trimmed.startsWith("PRAGMA WAL_CHECKPOINT"));
 
     const release = isRead
       ? await this.rwLock.acquireRead()
