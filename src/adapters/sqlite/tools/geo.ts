@@ -13,8 +13,7 @@ import { readOnly } from "../../../utils/annotations.js";
 import { sanitizeIdentifier, createColumnList } from "../../../utils/index.js";
 import {
   formatHandlerError,
-  DbMcpError,
-  ErrorCategory,
+  ValidationError,
 } from "../../../utils/errors/index.js";
 import {
   GeoDistanceSchema,
@@ -40,17 +39,15 @@ function requireCoordinate(
   max: number,
 ): number {
   if (value === undefined || isNaN(value)) {
-    throw new DbMcpError(
+    throw new ValidationError(
       `Invalid ${name}: value is not a valid number.`,
-      "GEO_INVALID_COORDINATES",
-      ErrorCategory.VALIDATION,
+      "GEO_INVALID_COORDINATES"
     );
   }
   if (value < min || value > max) {
-    throw new DbMcpError(
+    throw new ValidationError(
       `Invalid ${name}: ${String(value)}. Must be between ${String(min)} and ${String(max)}.`,
-      "GEO_INVALID_COORDINATES",
-      ErrorCategory.VALIDATION,
+      "GEO_INVALID_COORDINATES"
     );
   }
   return value;
@@ -61,10 +58,9 @@ function requireCoordinate(
  */
 function requireNumber(value: number | undefined, name: string): number {
   if (value === undefined || isNaN(value)) {
-    throw new DbMcpError(
+    throw new ValidationError(
       `Invalid ${name}: value is not a valid number.`,
-      "GEO_INVALID_COORDINATES",
-      ErrorCategory.VALIDATION,
+      "GEO_INVALID_COORDINATES"
     );
   }
   return value;
