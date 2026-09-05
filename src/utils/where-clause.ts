@@ -334,6 +334,22 @@ export function buildWhereClause(
       "NOT LIKE",
     ]);
 
+    const serializeParam = (val: unknown): unknown => {
+      if (val === null || val === undefined) return null;
+      if (typeof val === "object") {
+        if (
+          val instanceof Uint8Array ||
+          val instanceof ArrayBuffer ||
+          (typeof Buffer !== "undefined" && Buffer.isBuffer(val)) ||
+          val instanceof Date
+        ) {
+          return val;
+        }
+        return JSON.stringify(val);
+      }
+      return val;
+    };
+
     for (const cond of conditions) {
       if (!allowedOperators.has(cond.operator.toUpperCase())) {
         throw new ValidationError(`Invalid operator: ${cond.operator}`);
@@ -343,11 +359,11 @@ export function buildWhereClause(
         const placeholders = cond.value.map(() => "?").join(", ");
         clauses.push(`${col} IN (${placeholders})`);
         for (const v of cond.value) {
-          params.push(v as unknown);
+          params.push(serializeParam(v));
         }
       } else {
         clauses.push(`${col} ${cond.operator} ?`);
-        params.push(cond.value);
+        params.push(serializeParam(cond.value));
       }
     }
     finalSql = clauses.join(" AND ");
