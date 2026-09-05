@@ -105,6 +105,16 @@ function splitSqlStatements(sql: string): string[] {
       } else if (ch === ";") {
         if (triggerDepth > 0) {
           current += ch;
+          if (/\bEND;$/i.test(current)) {
+            triggerDepth--;
+          }
+          if (triggerDepth === 0) {
+            const trimmed = current.trim();
+            if (trimmed.length > 0) {
+              statements.push(trimmed);
+            }
+            current = "";
+          }
         } else {
           const trimmed = current.trim();
           if (trimmed.length > 0) {
@@ -116,9 +126,9 @@ function splitSqlStatements(sql: string): string[] {
         current += ch;
         const upperCurrent = current.toUpperCase();
         if (upperCurrent.includes("CREATE") && upperCurrent.includes("TRIGGER")) {
-          if (/\bBEGIN\b$/i.test(current.trimEnd())) {
+          if (/\bBEGIN\s$/i.test(current)) {
             triggerDepth++;
-          } else if (/\bEND\b$/i.test(current.trimEnd()) && triggerDepth > 0) {
+          } else if (/\bEND\s$/i.test(current) && triggerDepth > 0) {
             triggerDepth--;
           }
         }
