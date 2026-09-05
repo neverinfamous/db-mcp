@@ -304,6 +304,7 @@ export function createJsonGroupObjectTool(
             }
           }
           subquery += ` GROUP BY ${keyCol}`;
+          subquery += ` LIMIT ${input.limit}`;
 
           // Outer query wraps the aggregates into a JSON object
           const outerSelect = `json_group_object(agg_key, agg_value) as object_result`;
@@ -318,7 +319,7 @@ export function createJsonGroupObjectTool(
             );
           }
 
-          const sql = `SELECT ${outerSelect} FROM (${subquery})${outerGroupBy} LIMIT ${input.limit}`;
+          const sql = `SELECT ${outerSelect} FROM (${subquery})${outerGroupBy}`;
           const result = await adapter.executeReadQuery(sql, queryParams);
 
           const parsedRows =
@@ -355,28 +356,30 @@ export function createJsonGroupObjectTool(
           ? input.valueColumn
           : sanitizeIdentifier(input.valueColumn);
 
-        let selectClause = `json_group_object(${keyColumn}, ${valueColumn}) as object_result`;
-        let groupByClause = "";
-
+        let innerSelect = `${keyColumn} as agg_key, ${valueColumn} as agg_value`;
         if (input.groupByColumn) {
           const groupByCol = input.allowExpressions
             ? input.groupByColumn
             : sanitizeIdentifier(input.groupByColumn);
-          const groupAlias = input.allowExpressions ? '"group_val"' : sanitizeIdentifier(input.groupByColumn);
-          selectClause = `${groupByCol} AS ${groupAlias}, ${selectClause}`;
-          groupByClause = ` GROUP BY ${groupByCol}`;
+          innerSelect += `, ${groupByCol} as agg_group`;
         }
 
-        let sql = `SELECT ${selectClause} FROM ${table}`;
+        let innerSql = `SELECT ${innerSelect} FROM ${table}`;
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
           if (whereSql !== "") {
-            sql += ` WHERE ${whereSql}`;
+            innerSql += ` WHERE ${whereSql}`;
             queryParams.push(...whereParams);
           }
         }
-        sql += groupByClause;
-        sql += ` LIMIT ${input.limit}`;
+        
+        innerSql += ` LIMIT ${input.limit}`;
+
+        let sql = `SELECT json_group_object(agg_key, agg_value) as object_result FROM (${innerSql})`;
+        if (input.groupByColumn) {
+          const groupAlias = input.allowExpressions ? '"group_val"' : sanitizeIdentifier(input.groupByColumn);
+          sql = `SELECT agg_group AS ${groupAlias}, json_group_object(agg_key, agg_value) as object_result FROM (${innerSql}) GROUP BY agg_group`;
+        }
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 
