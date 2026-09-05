@@ -35,7 +35,7 @@ export function getJsonOperationTools(
   adapter: SqliteAdapter,
 ): ToolDefinition[] {
   return [
-    createValidateJsonTool(),
+    createValidateJsonTool(adapter),
     createJsonExtractTool(adapter),
     createJsonSetTool(adapter),
     createJsonRemoveTool(adapter),

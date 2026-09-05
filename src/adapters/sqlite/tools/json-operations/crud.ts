@@ -42,7 +42,7 @@ import {
 /**
  * Validate JSON string
  */
-export function createValidateJsonTool(): ToolDefinition {
+export function createValidateJsonTool(adapter: SqliteAdapter): ToolDefinition {
   return {
     name: "sqlite_json_valid",
     description: "Check if a string is valid JSON.",
@@ -51,28 +51,27 @@ export function createValidateJsonTool(): ToolDefinition {
     outputSchema: JsonValidOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Validate JSON"),
-    handler: (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, _context: RequestContext) => {
       let input;
 
       try {
         input = ValidateJsonSchema.parse(params);
       } catch (error: unknown) {
-        return Promise.resolve(formatHandlerError(error));
+        return formatHandlerError(error);
       }
 
       try {
-        JSON.parse(input.json);
-        return Promise.resolve({
+        const sql = `SELECT json_valid(?) as valid`;
+        const result = await adapter.executeReadQuery(sql, [input.json]);
+        const isValid = result.rows?.[0]?.["valid"] === 1;
+        
+        return {
           success: true,
-          valid: true,
-          message: "Valid JSON",
-        });
+          valid: isValid,
+          message: isValid ? "Valid JSON" : "Invalid JSON",
+        };
       } catch (error: unknown) {
-        return Promise.resolve({
-          success: true,
-          valid: false,
-          message: error instanceof Error ? error.message : "Invalid JSON",
-        });
+        return formatHandlerError(error);
       }
     },
   };
