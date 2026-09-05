@@ -25,7 +25,7 @@
 
 ## Versioning & Concurrency (OCC)
 
-- `sqlite_enable_versioning({ table: "users" })` — add a `_version` column and a BEFORE UPDATE trigger to enforce optimistic concurrency control on a table
+- `sqlite_enable_versioning({ table: "users" })` — add a `_version` column and an AFTER UPDATE trigger to enforce optimistic concurrency control on a table
 - `sqlite_disable_versioning({ table: "users" })` — remove the `_version` column and concurrency trigger
 - `sqlite_check_version({ table: "users", rowId: 1 })` — get the current `_version` of a row
 - `sqlite_conditional_update({ table: "users", conditions: [{ column: "id", operator: "=", value: 1 }], expectedVersion: 2, data: { name: "Bob" } })` — safely update a row, incrementing `_version` atomically. Will fail if `expectedVersion` does not match

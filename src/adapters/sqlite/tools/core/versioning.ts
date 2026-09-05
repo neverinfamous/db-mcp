@@ -92,7 +92,7 @@ export function createEnableVersioningTool(
         // Create the trigger
         const triggerSql = `
 CREATE TRIGGER IF NOT EXISTS ${triggerName}
-BEFORE UPDATE ON ${safeTable}
+AFTER UPDATE ON ${safeTable}
 FOR EACH ROW
 WHEN NEW._version = OLD._version
 BEGIN
