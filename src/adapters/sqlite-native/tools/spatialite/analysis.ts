@@ -128,11 +128,13 @@ export function createSpatialAnalysisTool(
             const geomColumns = input.includeGeometry
               ? `, AsText(s.${geomCol}) as source_geom, AsText(t.${geomCol}) as target_geom`
               : "";
+            const baseFilter = `ST_Distance(s.${geomCol}, t.${geomCol}) IS NOT NULL`;
+            const combinedFilter = selfFilter ? `${selfFilter} AND ${baseFilter}` : `WHERE ${baseFilter}`;
             query = `SELECT
               s.rowid as source_id, t.rowid as target_id,
               ST_Distance(s.${geomCol}, t.${geomCol}) as distance${geomColumns}
             FROM ${srcTable} s, ${tgtTable} t
-            ${selfFilter}
+            ${combinedFilter}
             ORDER BY distance LIMIT ${input.limit}`;
             break;
           }
@@ -158,7 +160,7 @@ export function createSpatialAnalysisTool(
             query = `SELECT
               s.rowid as source_id, t.rowid as target_id${geomCols}
             FROM ${srcTable} s, ${tgtTable} t
-            WHERE ST_Within(s.${geomCol}, t.${geomCol})
+            WHERE ST_Within(s.${geomCol}, t.${geomCol}) = 1
             LIMIT ${input.limit}`;
             break;
           }
@@ -170,10 +172,12 @@ export function createSpatialAnalysisTool(
             const geomCol = sanitizeIdentifier(input.geometryColumn);
             const srcTable = sanitizeIdentifier(input.sourceTable);
             const dmTgtTable = sanitizeIdentifier(dmTarget);
+            const baseDmFilter = `ST_Distance(a.${geomCol}, b.${geomCol}) IS NOT NULL`;
+            const combinedDmFilter = dmFilter ? `${dmFilter} AND ${baseDmFilter}` : `WHERE ${baseDmFilter}`;
             query = `SELECT a.rowid as id1, b.rowid as id2,
               ST_Distance(a.${geomCol}, b.${geomCol}) as distance
             FROM ${srcTable} a, ${dmTgtTable} b
-            ${dmFilter}
+            ${combinedDmFilter}
             ORDER BY distance LIMIT ${input.limit}`;
             break;
           }
