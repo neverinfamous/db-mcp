@@ -333,48 +333,44 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
           input.queriesToAnalyze.length > 0
         ) {
           for (const query of input.queriesToAnalyze) {
-            try {
-              // Don't run EXPLAIN QUERY PLAN on DDL. SQLite EXPLAIN is safe for DML (SELECT/WITH/UPDATE/DELETE/INSERT)
-              // Safe query check:
-              const stripped = query.replace(/--.*$|\/\*[\s\S]*?\*\//gm, "").trim();
-              if (/^(?:SELECT|WITH|UPDATE|DELETE|INSERT)\b/i.test(stripped)) {
-                const planResult = await adapter.executeReadQuery(
-                  `EXPLAIN QUERY PLAN ${query}`,
-                );
-                const planRows = planResult.rows ?? [];
+            // Don't run EXPLAIN QUERY PLAN on DDL. SQLite EXPLAIN is safe for DML (SELECT/WITH/UPDATE/DELETE/INSERT)
+            // Safe query check:
+            const stripped = query.replace(/--.*$|\/\*[\s\S]*?\*\//gm, "").trim();
+            if (/^(?:SELECT|WITH|UPDATE|DELETE|INSERT)\b/i.test(stripped)) {
+              const planResult = await adapter.executeReadQuery(
+                `EXPLAIN QUERY PLAN ${query}`,
+              );
+              const planRows = planResult.rows ?? [];
 
-                const localSyntheticTables = new Set(["CONSTANT", "CONSTANT ROW", "SUBQUERY", "LIST", "MATERIALIZED"]);
-                for (const row of planRows) {
-                  const detail = typeof row["detail"] === "string" ? row["detail"] : "";
-                  const coMatch = /^CO-ROUTINE\s+(.*)$/i.exec(detail);
-                  if (coMatch?.[1]) {
-                    localSyntheticTables.add(coMatch[1].toUpperCase());
-                  }
+              const localSyntheticTables = new Set(["CONSTANT", "CONSTANT ROW", "SUBQUERY", "LIST", "MATERIALIZED"]);
+              for (const row of planRows) {
+                const detail = typeof row["detail"] === "string" ? row["detail"] : "";
+                const coMatch = /^CO-ROUTINE\s+(.*)$/i.exec(detail);
+                if (coMatch?.[1]) {
+                  localSyntheticTables.add(coMatch[1].toUpperCase());
                 }
+              }
 
-                // Simple heuristic: look for "SCAN TABLE" or "SEARCH TABLE" without a covering index.
-                for (const row of planRows) {
-                  const detailVal = row["detail"];
-                  const detail = typeof detailVal === "string" ? detailVal : "";
-                  if (
-                    detail.startsWith("SCAN TABLE") ||
-                    detail.startsWith("SCAN ")
-                  ) {
-                    const match = /SCAN\s+(?:TABLE\s+)?(.*?)(?:\s+USING\s+|\s*\(|$)/i.exec(detail);
-                    const tableName = match ? match[1] : "unknown";
-                    if (tableName && tableName !== "unknown" && !localSyntheticTables.has(tableName.toUpperCase())) {
-                      findings.push({
-                        type: "missing_composite_index",
-                        severity: "warning",
-                        table: tableName,
-                        suggestion: `Query resulted in SCAN TABLE "${tableName}". Consider analyzing WHERE/JOIN clauses to add a composite index.`,
-                      });
-                    }
+              // Simple heuristic: look for "SCAN TABLE" or "SEARCH TABLE" without a covering index.
+              for (const row of planRows) {
+                const detailVal = row["detail"];
+                const detail = typeof detailVal === "string" ? detailVal : "";
+                if (
+                  detail.startsWith("SCAN TABLE") ||
+                  detail.startsWith("SCAN ")
+                ) {
+                  const match = /SCAN\s+(?:TABLE\s+)?(.*?)(?:\s+USING\s+|\s*\(|$)/i.exec(detail);
+                  const tableName = match ? match[1] : "unknown";
+                  if (tableName && tableName !== "unknown" && !localSyntheticTables.has(tableName.toUpperCase())) {
+                    findings.push({
+                      type: "missing_composite_index",
+                      severity: "warning",
+                      table: tableName,
+                      suggestion: `Query resulted in SCAN TABLE "${tableName}". Consider analyzing WHERE/JOIN clauses to add a composite index.`,
+                    });
                   }
                 }
               }
-            } catch {
-              // Ignore invalid queries
             }
           }
         }
