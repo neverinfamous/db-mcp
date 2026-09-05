@@ -15,14 +15,14 @@
 - `sqlite_json_merge({ table, column, mergeData: { featured: true }, whereClause: "id = 1" })` — merge object into existing JSON
 - `sqlite_json_remove({ table, column, path, whereClause })` — remove key at path
 - `sqlite_json_validate_path({ path: "$.store.books[0].title" })` — validate JSON path syntax without executing a query
-- `sqlite_json_type({ table, column, path })` — get JSON type (null, true, false, integer, real, text, array, object)
+- `sqlite_json_type({ table, column, path, limit?: 100 })` — get JSON type (null, true, false, integer, real, text, array, object)
 
 ## Array Operations
 
 ⚠️ `json_each` multiplies output rows — use `limit` param for large arrays
 
 - `sqlite_json_array_append({ table, column, path: "$.tags", value: "featured", whereClause: "id = 1" })` — append to array
-- `sqlite_json_array_length({ table, column, path })` — get array length
+- `sqlite_json_array_length({ table, column, path, limit?: 100 })` — get array length
 - `sqlite_json_each({ table, column, path: "$.tags", limit: 50 })` — expand array to rows
 
 ## Aggregation & Analysis

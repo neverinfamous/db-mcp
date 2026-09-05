@@ -123,6 +123,17 @@ export const JsonTypeSchema = z.object({
     .string()
     .optional()
     .describe("Deprecated: Use conditions instead"),
+  limit: z.preprocess(
+    (val: unknown): unknown => {
+      if (typeof val === "string") {
+        if (val.trim() === "") return undefined;
+        const num = Number(val);
+        return isNaN(num) ? val : num;
+      }
+      return val;
+    },
+    z.number().min(1).max(10000).optional().default(100),
+  ),
 });
 
 export const JsonArrayLengthSchema = z.object({
@@ -137,6 +148,17 @@ export const JsonArrayLengthSchema = z.object({
     .string()
     .optional()
     .describe("Deprecated: Use conditions instead"),
+  limit: z.preprocess(
+    (val: unknown): unknown => {
+      if (typeof val === "string") {
+        if (val.trim() === "") return undefined;
+        const num = Number(val);
+        return isNaN(num) ? val : num;
+      }
+      return val;
+    },
+    z.number().min(1).max(10000).optional().default(100),
+  ),
 });
 
 export const JsonArrayAppendSchema = z.object({

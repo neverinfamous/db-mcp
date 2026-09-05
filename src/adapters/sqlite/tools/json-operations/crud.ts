@@ -304,6 +304,9 @@ export function createJsonTypeTool(adapter: SqliteAdapter): ToolDefinition {
             queryParams.push(...whereParams);
           }
         }
+        
+        sql += ` LIMIT ?`;
+        queryParams.push(input.limit);
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 
@@ -359,6 +362,9 @@ export function createJsonArrayLengthTool(
             queryParams.push(...whereParams);
           }
         }
+        
+        sql += ` LIMIT ?`;
+        queryParams.push(input.limit);
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 
