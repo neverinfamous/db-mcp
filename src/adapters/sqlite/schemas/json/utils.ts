@@ -58,7 +58,14 @@ export const JsonNormalizeColumnOutputSchema = z
 export const JsonMergeSchema = z.object({
   table: z.string().describe("Table name"),
   column: z.string().describe("JSON column name"),
-  mergeData: z.record(z.string(), z.unknown()).describe("JSON object to merge"),
+  mergeData: z.union([
+    z.record(z.string(), z.unknown()),
+    z.string(),
+    z.number(),
+    z.boolean(),
+    z.array(z.unknown()),
+    z.null(),
+  ]).describe("JSON data to merge"),
   conditions: z
     .array(WhereConditionSchema)
     .optional()
