@@ -147,7 +147,13 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
         } else {
           wkt = input.data;
           const trimmedData = wkt.trim().toUpperCase();
-          const validWktTypes = ['POINT', 'LINESTRING', 'POLYGON', 'MULTIPOINT', 'MULTILINESTRING', 'MULTIPOLYGON', 'GEOMETRYCOLLECTION'];
+          const validWktTypes = [
+            'POINT', 'LINESTRING', 'POLYGON', 
+            'MULTIPOINT', 'MULTILINESTRING', 'MULTIPOLYGON', 
+            'GEOMETRYCOLLECTION', 'CIRCULARSTRING', 'COMPOUNDCURVE', 
+            'CURVEPOLYGON', 'MULTICURVE', 'MULTISURFACE', 
+            'POLYHEDRALSURFACE', 'TRIANGLE', 'TIN'
+          ];
           if (!validWktTypes.some(t => trimmedData.startsWith(t))) {
             return {
               success: false,
