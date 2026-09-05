@@ -74,6 +74,9 @@ export function isSpatialiteSystemView(name: string): boolean {
 const SPATIALITE_SYSTEM_TRIGGER_PREFIXES = [
   "ggi_",
   "ggu_",
+  "gid_",
+  "gii_",
+  "giu_",
   "tmd_",
   "tmi_",
   "tmu_",
