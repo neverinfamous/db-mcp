@@ -199,9 +199,23 @@ export function createPragmaSettingsTool(
         ): unknown => {
           if (!rows || rows.length === 0 || !rows[0]) return undefined;
           const target = pragmaName.toLowerCase();
-          for (const [k, v] of Object.entries(rows[0])) {
-            if (k.toLowerCase() === target) return v;
+
+          let targetKey: string | undefined;
+          for (const k of Object.keys(rows[0])) {
+            if (k.toLowerCase() === target) {
+              targetKey = k;
+              break;
+            }
           }
+
+          if (targetKey) {
+            const key = targetKey;
+            if (rows.length === 1) {
+              return rows[0][key];
+            }
+            return rows.map((r) => r[key]);
+          }
+
           return rows.length === 1 ? rows[0] : rows;
         };
 
