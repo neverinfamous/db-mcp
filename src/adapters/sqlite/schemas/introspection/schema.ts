@@ -217,20 +217,24 @@ export const SchemaDiffOutputSchema = z
 export const SchemaDiffSchema = z
   .object({
     baseline: z
-      .preprocess(
-        (val) => (Array.isArray(val) ? (val.length === 0 ? {} : { tables: val }) : val),
-        z.union([z.literal("current"), SchemaSnapshotShape])
-      )
-      .optional()
+      .preprocess((val: any) => {
+        if (val && typeof val === "object") {
+          if ("snapshot" in val) return val.snapshot;
+          if (Array.isArray(val)) return val.length === 0 ? {} : { tables: val };
+        }
+        return val;
+      }, z.union([z.literal("current"), SchemaSnapshotShape]))
       .describe(
         "Baseline schema — 'current' to snapshot live DB, or an inline snapshot object from a previous sqlite_schema_snapshot call",
       ),
     target: z
-      .preprocess(
-        (val) => (Array.isArray(val) ? (val.length === 0 ? {} : { tables: val }) : val),
-        z.union([z.literal("current"), SchemaSnapshotShape])
-      )
-      .optional()
+      .preprocess((val: any) => {
+        if (val && typeof val === "object") {
+          if ("snapshot" in val) return val.snapshot;
+          if (Array.isArray(val)) return val.length === 0 ? {} : { tables: val };
+        }
+        return val;
+      }, z.union([z.literal("current"), SchemaSnapshotShape]))
       .describe(
         "Target schema to compare against baseline — 'current' to snapshot live DB, or an inline snapshot object",
       ),
@@ -244,8 +248,7 @@ export const SchemaDiffSchema = z
       .describe(
         "Exclude SpatiaLite system tables when capturing live schema (default: true)",
       ),
-  })
-  .default({});
+  });
 
 export type SchemaDiffInput = z.infer<typeof SchemaDiffSchema>;
 
