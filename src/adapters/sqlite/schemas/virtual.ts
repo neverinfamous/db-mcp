@@ -137,7 +137,7 @@ export const CreateSeriesTableOutputSchema = z
 
 
 export const DbStatSchema = z.object({
-  table: z.string().optional().describe("Optional table name to filter"),
+  table: z.string().min(1, "Table name cannot be empty").optional().describe("Optional table name to filter"),
   summarize: z
     .boolean()
     .optional()

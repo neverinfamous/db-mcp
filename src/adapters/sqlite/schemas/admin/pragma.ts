@@ -45,7 +45,7 @@ export const PragmaSettingsSchema = z.object({
 });
 
 export const PragmaTableInfoSchema = z.object({
-  table: z.string().describe("Table name to get column information for"),
+  table: z.string().min(1, "Table name cannot be empty").describe("Table name to get column information for"),
 });
 
 export const PragmaDatabaseListSchema = z.object({}).strict();
