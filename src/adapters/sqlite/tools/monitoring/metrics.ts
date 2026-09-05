@@ -100,9 +100,9 @@ export function createMemoryUsageTool(adapter: SqliteAdapter): ToolDefinition {
         const pageSizeResult = await adapter.executeReadQuery("PRAGMA page_size");
         const cacheSizeResult = await adapter.executeReadQuery("PRAGMA cache_size");
 
-        const pageCount = (pageCountResult.rows?.[0]?.["page_count"] as number) || 0;
-        const pageSize = (pageSizeResult.rows?.[0]?.["page_size"] as number) || 0;
-        const cacheSize = (cacheSizeResult.rows?.[0]?.["cache_size"] as number) || 0;
+        const pageCount = Number(pageCountResult.rows?.[0]?.["page_count"]) || 0;
+        const pageSize = Number(pageSizeResult.rows?.[0]?.["page_size"]) || 0;
+        const cacheSize = Number(cacheSizeResult.rows?.[0]?.["cache_size"]) || 0;
 
         // If cache_size is negative, it represents kilobytes.
         // If positive, it represents pages.
@@ -202,8 +202,8 @@ export function createDatabaseStatsTool(adapter: SqliteAdapter): ToolDefinition 
           try {
             const pageCountResult = await adapter.executeReadQuery("PRAGMA page_count");
             const pageSizeResult = await adapter.executeReadQuery("PRAGMA page_size");
-            const pageCount = (pageCountResult.rows?.[0]?.["page_count"] as number) || 0;
-            const pageSize = (pageSizeResult.rows?.[0]?.["page_size"] as number) || 0;
+            const pageCount = Number(pageCountResult.rows?.[0]?.["page_count"]) || 0;
+            const pageSize = Number(pageSizeResult.rows?.[0]?.["page_size"]) || 0;
             dbSizeBytes = pageCount * pageSize;
           } catch {
             // Ignore
@@ -211,10 +211,10 @@ export function createDatabaseStatsTool(adapter: SqliteAdapter): ToolDefinition 
         }
 
         const result = await adapter.executeReadQuery("SELECT sqlite_version() as version");
-        const version = result.rows?.[0]?.["version"] as string;
+        const version = String(result.rows?.[0]?.["version"] ?? "unknown");
 
         const pragmaResult = await adapter.executeReadQuery("PRAGMA journal_mode");
-        const journalMode = pragmaResult.rows?.[0]?.["journal_mode"] as string;
+        const journalMode = String(pragmaResult.rows?.[0]?.["journal_mode"] ?? "unknown");
 
         return {
           success: true,
