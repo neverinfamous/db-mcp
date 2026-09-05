@@ -229,14 +229,27 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
 
       try {
         const safeTable = sanitizeIdentifier(input.table);
-        const safeIdCol = sanitizeIdentifier(input.idColumn ?? "rowid");
-        const sql = `SELECT * FROM ${safeTable} WHERE ${safeIdCol} = ? LIMIT 1`;
-        const result = await adapter.executeReadQuery(sql, [input.rowId]);
+        
+        let whereSql = "";
+        let queryParams: unknown[] = [];
+        
+        if (input.conditions && input.conditions.length > 0) {
+          const clause = buildWhereClause(input.conditions);
+          whereSql = clause.sql;
+          queryParams = clause.params.map(normalizeValue);
+        } else {
+          const safeIdCol = sanitizeIdentifier(input.idColumn ?? "rowid");
+          whereSql = `${safeIdCol} = ?`;
+          queryParams = [input.rowId];
+        }
+
+        const sql = `SELECT * FROM ${safeTable} WHERE ${whereSql} LIMIT 1`;
+        const result = await adapter.executeReadQuery(sql, queryParams);
 
         if (!result.rows || result.rows.length === 0) {
           return formatHandlerError(
             new ResourceNotFoundError(
-              `Row not found in table '${input.table}' with ${safeIdCol} = ${input.rowId}`,
+              `Row not found in table '${input.table}' matching the provided conditions`,
             ),
           );
         }

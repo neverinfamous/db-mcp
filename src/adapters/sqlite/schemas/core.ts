@@ -342,13 +342,20 @@ export const DisableVersioningOutputSchema = z
 export const CheckVersionSchema = z.object({
   table: z.string().describe("Table name"),
   tableName: z.string().optional().describe("Alias for table"),
+  conditions: z
+    .array(WhereConditionSchema)
+    .optional()
+    .describe("WHERE conditions to locate the row (e.g. for composite keys)"),
   rowId: z
     .union([z.number(), z.string()])
+    .optional()
     .describe("Primary key or rowid value of the row"),
   idColumn: z
     .string()
     .optional()
     .describe("Name of the primary key column (default: 'rowid')"),
+}).refine(data => data.conditions !== undefined || data.rowId !== undefined, {
+  message: "Either conditions or rowId must be provided"
 });
 
 export const CheckVersionOutputSchema = z
