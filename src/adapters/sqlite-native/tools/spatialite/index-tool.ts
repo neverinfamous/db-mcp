@@ -112,7 +112,7 @@ export function createSpatialIndexTool(
         // Helper: get geometry column info
         const getGeoColumn = async (): Promise<Record<string, unknown> | undefined> => {
           const check = await adapter.executeReadQuery(
-            `SELECT spatial_index_enabled FROM geometry_columns WHERE f_table_name = ? AND f_geometry_column = ?`,
+            `SELECT spatial_index_enabled FROM geometry_columns WHERE LOWER(f_table_name) = LOWER(?) AND LOWER(f_geometry_column) = LOWER(?)`,
             [input.tableName, input.geometryColumn]
           );
           return check.rows?.[0];
