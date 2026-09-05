@@ -287,9 +287,8 @@ export function createAnalyzeJsonSchemaTool(
         const safeTable = sanitizeIdentifier(input.table);
         const safeColumn = sanitizeIdentifier(input.column);
 
-        // Sample rows - use json_valid to avoid SQLite engine aborting the entire query on malformed JSON rows
-        // Note: json_valid() returns 0 for JSONB blobs in SQLite 3.45 unless flags are used, so we also check typeof() = 'blob'.
-        const sql = `SELECT CASE WHEN typeof(${safeColumn}) = 'blob' THEN json(${safeColumn}) WHEN json_valid(${safeColumn}) THEN json(${safeColumn}) ELSE NULL END as json_data, CASE WHEN typeof(${safeColumn}) = 'blob' THEN 1 ELSE json_valid(${safeColumn}) END as is_valid FROM ${safeTable} LIMIT ${input.sampleSize}`;
+        // Sample rows - use json_valid(..., 8) to safely handle both text JSON and JSONB blobs without aborting on malformed blobs
+        const sql = `SELECT CASE WHEN json_valid(${safeColumn}, 8) THEN json(${safeColumn}) ELSE NULL END as json_data, json_valid(${safeColumn}, 8) as is_valid FROM ${safeTable} LIMIT ${input.sampleSize}`;
         const result = await adapter.executeReadQuery(sql, queryParams);
 
         // Infer schema
