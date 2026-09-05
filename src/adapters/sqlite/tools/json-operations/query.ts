@@ -221,6 +221,7 @@ export function createJsonGroupArrayTool(
           }
         }
         sql += groupByClause;
+        sql += ` LIMIT ${input.limit}`;
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 
@@ -317,7 +318,7 @@ export function createJsonGroupObjectTool(
             );
           }
 
-          const sql = `SELECT ${outerSelect} FROM (${subquery})${outerGroupBy}`;
+          const sql = `SELECT ${outerSelect} FROM (${subquery})${outerGroupBy} LIMIT ${input.limit}`;
           const result = await adapter.executeReadQuery(sql, queryParams);
 
           const parsedRows =
@@ -375,6 +376,7 @@ export function createJsonGroupObjectTool(
           }
         }
         sql += groupByClause;
+        sql += ` LIMIT ${input.limit}`;
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 

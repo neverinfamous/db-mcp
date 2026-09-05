@@ -35,7 +35,7 @@ export const JsonEachOutputSchema = z
       .array(
         z.object({
           row_id: z.number().optional(),
-          key: z.union([z.string(), z.number()]),
+          key: z.union([z.string(), z.number()]).nullable(),
           value: z.unknown(),
           type: z.string(),
         }),
@@ -88,6 +88,10 @@ export const JsonGroupArraySchema = z.object({
     .optional()
     .default(false)
     .describe("Allow SQL expressions (like json_extract) instead of strict column identifiers"),
+  limit: z.preprocess(
+    coerceNumber,
+    z.number().min(1).max(10000).optional().default(100),
+  ),
 });
 
 export const JsonGroupObjectSchema = z.object({
@@ -129,5 +133,9 @@ export const JsonGroupObjectSchema = z.object({
     .optional()
     .default(false)
     .describe("Allow SQL expressions (like json_extract) instead of strict column identifiers"),
+  limit: z.preprocess(
+    coerceNumber,
+    z.number().min(1).max(10000).optional().default(100),
+  ),
 });
 
