@@ -131,7 +131,11 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
             else if (p1Type === "true") p1Val = true;
             else if (p1Type === "false") p1Val = false;
             else if (p1Type === "object" || p1Type === "array") {
-              try { p1Val = typeof p1Val === "string" ? JSON.parse(p1Val) : p1Val; } catch {}
+              try { 
+                p1Val = typeof p1Val === "string" ? JSON.parse(p1Val) : p1Val; 
+              } catch {
+                // Ignore parse errors, fallback to raw string
+              }
             }
 
             const p2Type = row["path2_type"];
@@ -140,7 +144,11 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
             else if (p2Type === "true") p2Val = true;
             else if (p2Type === "false") p2Val = false;
             else if (p2Type === "object" || p2Type === "array") {
-              try { p2Val = typeof p2Val === "string" ? JSON.parse(p2Val) : p2Val; } catch {}
+              try { 
+                p2Val = typeof p2Val === "string" ? JSON.parse(p2Val) : p2Val; 
+              } catch {
+                // Ignore parse errors, fallback to raw string
+              }
             }
 
             const obj: { rowid?: number; path1Value: unknown; path2Value: unknown; identical: boolean } = {
