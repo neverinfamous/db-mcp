@@ -114,6 +114,7 @@ export function createSeriesTableTool(adapter: SqliteAdapter): ToolDefinition {
             error: `Series length ${estimatedLength} exceeds maximum allowed of ${MAX_SERIES_LENGTH}`,
             code: "VALIDATION_ERROR",
             category: "validation",
+            recoverable: false,
             message: "",
             rowCount: 0,
           };
