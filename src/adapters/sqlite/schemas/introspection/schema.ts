@@ -217,9 +217,9 @@ export const SchemaDiffOutputSchema = z
 export const SchemaDiffSchema = z
   .object({
     baseline: z
-      .preprocess((val: any) => {
-        if (val && typeof val === "object") {
-          if ("snapshot" in val) return val.snapshot;
+      .preprocess((val: unknown) => {
+        if (val !== null && val !== undefined && typeof val === "object") {
+          if ("snapshot" in val) return val["snapshot" as keyof typeof val];
           if (Array.isArray(val)) return val.length === 0 ? {} : { tables: val };
         }
         return val;
@@ -228,9 +228,9 @@ export const SchemaDiffSchema = z
         "Baseline schema — 'current' to snapshot live DB, or an inline snapshot object from a previous sqlite_schema_snapshot call",
       ),
     target: z
-      .preprocess((val: any) => {
-        if (val && typeof val === "object") {
-          if ("snapshot" in val) return val.snapshot;
+      .preprocess((val: unknown) => {
+        if (val !== null && val !== undefined && typeof val === "object") {
+          if ("snapshot" in val) return val["snapshot" as keyof typeof val];
           if (Array.isArray(val)) return val.length === 0 ? {} : { tables: val };
         }
         return val;
