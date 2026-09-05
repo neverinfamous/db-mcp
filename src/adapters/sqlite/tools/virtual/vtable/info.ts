@@ -4,7 +4,7 @@ import type {
   RequestContext,
 } from "../../../../../types/index.js";
 import { readOnly } from "../../../../../utils/annotations.js";
-import { sanitizeIdentifier } from "../../../../../utils/index.js";
+import { quoteIdentifier } from "../../../../../utils/index.js";
 import { formatHandlerError, ResourceNotFoundError, ValidationError } from "../../../../../utils/errors/index.js";
 import { VirtualTableInfoSchema } from "../../../schemas/virtual.js";
 import { VirtualTableInfoOutputSchema } from "../../../schemas/virtual.js";
@@ -24,7 +24,7 @@ export function createVirtualTableInfoTool(
       try {
         const input = VirtualTableInfoSchema.parse(params);
 
-        sanitizeIdentifier(input.tableName);
+        quoteIdentifier(input.tableName);
 
         const sqlResult = await adapter.executeReadQuery(
           `SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name COLLATE NOCASE = ? UNION ALL SELECT name, sql FROM sqlite_temp_master WHERE type = 'table' AND name COLLATE NOCASE = ?`,
@@ -62,7 +62,7 @@ export function createVirtualTableInfoTool(
         const moduleName = match?.[1] ?? "unknown";
 
         try {
-          const safeActualName = sanitizeIdentifier(actualName);
+          const safeActualName = quoteIdentifier(actualName);
           const colResult = await adapter.executeReadQuery(
             `PRAGMA table_info(${safeActualName})`,
           );

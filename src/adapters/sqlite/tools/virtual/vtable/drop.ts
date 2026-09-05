@@ -4,7 +4,7 @@ import type {
   RequestContext,
 } from "../../../../../types/index.js";
 import { destructive } from "../../../../../utils/annotations.js";
-import { sanitizeIdentifier } from "../../../../../utils/index.js";
+import { quoteIdentifier } from "../../../../../utils/index.js";
 import { formatHandlerError, ValidationError, ResourceNotFoundError } from "../../../../../utils/errors/index.js";
 import { DropVirtualTableSchema } from "../../../schemas/virtual.js";
 import { DropVirtualTableOutputSchema } from "../../../schemas/virtual.js";
@@ -24,7 +24,7 @@ export function createDropVirtualTableTool(
       try {
         const input = DropVirtualTableSchema.parse(params);
 
-        sanitizeIdentifier(input.tableName);
+        quoteIdentifier(input.tableName);
 
         const existsResult = await adapter.executeReadQuery(
           `SELECT name, sql FROM sqlite_master WHERE type='table' AND name COLLATE NOCASE = ? UNION ALL SELECT name, sql FROM sqlite_temp_master WHERE type='table' AND name COLLATE NOCASE = ?`,
@@ -60,7 +60,7 @@ export function createDropVirtualTableTool(
         }
 
         if (tableExists) {
-          const safeActualName = sanitizeIdentifier(actualName);
+          const safeActualName = quoteIdentifier(actualName);
           const sql = `DROP TABLE ${safeActualName}`;
           await adapter.executeWriteQuery(sql);
 
@@ -82,7 +82,7 @@ export function createDropVirtualTableTool(
                 const triggerName = row["name"];
                 if (typeof triggerName === "string" && triggerName.length <= 255) {
                   try {
-                    const safeTriggerName = sanitizeIdentifier(triggerName);
+                    const safeTriggerName = quoteIdentifier(triggerName);
                     await adapter.executeWriteQuery(
                       `DROP TRIGGER IF EXISTS ${safeTriggerName}`,
                     );
