@@ -356,7 +356,16 @@ export function createConditionalUpdateTool(
         // Append version guard
         queryParams.push(input.expectedVersion);
 
-        const updateSql = `UPDATE ${safeTable} SET ${setClauses} WHERE (${whereSql}) AND _version = ? RETURNING *`;
+        // Determine primary key columns or fallback to rowid
+        const pragmaCheck = await adapter.executeReadQuery(`PRAGMA table_info(${safeTable})`);
+        const pkColumns = (pragmaCheck.rows ?? [])
+          .filter((col: Record<string, unknown>) => Number(col["pk"]) > 0)
+          .sort((a: Record<string, unknown>, b: Record<string, unknown>) => Number(a["pk"]) - Number(b["pk"]))
+          .map((col: Record<string, unknown>) => sanitizeIdentifier(String(col["name"])));
+
+        const returningCols = pkColumns.length > 0 ? pkColumns.join(", ") : "rowid";
+        
+        const updateSql = `UPDATE ${safeTable} SET ${setClauses} WHERE (${whereSql}) AND _version = ? RETURNING ${returningCols}`;
         const result = await adapter.executeWriteQuery(updateSql, queryParams);
 
         if (result.rowsAffected === 0) {
@@ -403,16 +412,42 @@ export function createConditionalUpdateTool(
           );
         }
 
-        const newRow = result.rows?.[0];
-        const currentVersion = newRow
-          ? (newRow["_version"] as number)
-          : undefined;
+        // Fetch the updated rows to get the version after triggers fire
+        let updatedRows: Record<string, unknown>[] = [];
+        let currentVersion: number | undefined;
+
+        if (result.rows && result.rows.length > 0) {
+          const fetchConditions = [];
+          const fetchParams = [];
+          
+          for (const row of result.rows) {
+            if (pkColumns.length > 0) {
+              const rowConditions = pkColumns.map(pk => `${pk} = ?`);
+              fetchConditions.push(`(${rowConditions.join(" AND ")})`);
+              fetchParams.push(...pkColumns.map(pk => row[pk.replace(/"/g, '')]));
+            } else {
+              fetchConditions.push(`rowid = ?`);
+              fetchParams.push(row["rowid"]);
+            }
+          }
+          
+          const fetchSql = `SELECT * FROM ${safeTable} WHERE ${fetchConditions.join(" OR ")}`;
+          const fetchResult = await adapter.executeReadQuery(fetchSql, fetchParams);
+          
+          if (fetchResult.rows && fetchResult.rows.length > 0) {
+            updatedRows = fetchResult.rows;
+            const currentVersionRaw = updatedRows[0]?.["_version"];
+            if (currentVersionRaw !== undefined && currentVersionRaw !== null) {
+              currentVersion = Number(currentVersionRaw);
+            }
+          }
+        }
 
         return {
           success: true,
           rowsAffected: result.rowsAffected,
           currentVersion,
-          rows: result.rows,
+          rows: updatedRows,
         };
       } catch (error: unknown) {
         return formatHandlerError(error);
