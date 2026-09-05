@@ -106,7 +106,7 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
 
       const rows = result.rows ?? [];
       const n = rows.length;
-      let indexes: { name: string; table: string; unique: boolean; sql: string }[] = [];
+      let indexes: { name: string; table: string; unique: boolean; partial?: boolean; sql: string }[] = [];
       for (let i = 0; i < n; i++) {
         const row = rows[i];
         if (row) {
@@ -115,6 +115,7 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
             table: row["tbl_name"] as string,
             unique:
               /^\s*CREATE\s+UNIQUE\s+INDEX\b/i.test((row["sql"] as string) ?? ""),
+            partial: /\bWHERE\b/i.test((row["sql"] as string) ?? ""),
             sql: row["sql"] as string,
           });
         }
@@ -174,13 +175,16 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
         sanitizeIdentifier(input.indexName);
         sanitizeIdentifier(input.table);
         for (const col of input.columns) {
-          sanitizeIdentifier(col);
+          // Allow expressions or ASC/DESC modifiers by checking for spaces or parentheses
+          if (!col.includes("(") && !col.includes(" ")) {
+            sanitizeIdentifier(col);
+          }
         }
       } catch {
         return {
           ...formatHandlerError(
             new ValidationError(
-              `Invalid identifier: index, table, and column names must be non-empty strings starting with a letter or underscore`,
+              `Invalid identifier: index, table, and column names must be non-empty strings starting with a letter or underscore (expressions and modifiers allowed in columns)`,
             ),
           ),
           sql: "",
@@ -196,7 +200,11 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
 
       const unique = input.unique ? "UNIQUE " : "";
       const ifNotExists = input.ifNotExists ? "IF NOT EXISTS " : "";
-      const columns = input.columns.map(quoteIdentifier).join(", ");
+      const columns = input.columns.map(col => {
+        if (col.includes("(") || col.includes(" ")) return col;
+        return quoteIdentifier(col);
+      }).join(", ");
+      const condition = input.condition ? ` WHERE ${input.condition}` : "";
 
       // Check if index already exists (when using IF NOT EXISTS)
       let indexExisted = false;
@@ -208,7 +216,7 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
         indexExisted = (checkResult.rows?.length ?? 0) > 0;
       }
 
-      const sql = `CREATE ${unique}INDEX ${ifNotExists}${quoteIdentifier(input.indexName)} ON ${quoteIdentifier(input.table)} (${columns})`;
+      const sql = `CREATE ${unique}INDEX ${ifNotExists}${quoteIdentifier(input.indexName)} ON ${quoteIdentifier(input.table)} (${columns})${condition}`;
 
       try {
         await adapter.executeQuery(sql);

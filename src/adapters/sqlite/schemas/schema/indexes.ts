@@ -8,6 +8,7 @@ const IndexEntrySchema = z.object({
   name: z.string(),
   table: z.string(),
   unique: z.boolean(),
+  partial: z.boolean().optional(),
   sql: z.string(),
 });
 
@@ -51,6 +52,7 @@ export const CreateIndexSchema = z.object({
   columns: z.array(z.string()).describe("Columns to index"),
   unique: z.boolean().optional().default(false).describe("Create unique index"),
   ifNotExists: z.boolean().optional().default(true),
+  condition: z.string().optional().describe("Optional WHERE condition for partial indexes"),
 });
 
 export const GetIndexesSchema = z.object({
