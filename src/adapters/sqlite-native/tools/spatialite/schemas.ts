@@ -114,6 +114,9 @@ export const CreateSpatialTableSchema = z.object({
     coerceNumber,
     z
       .number()
+      .int()
+      .min(-1)
+      .max(9999999)
       .optional()
       .default(4326)
       .describe("Spatial Reference System ID (4326 for WGS84)"),
@@ -215,7 +218,7 @@ export const GeometryTransformSchema = z.object({
   ),
   srid: z.preprocess(
     coerceNumber,
-    z.number().optional().default(4326).describe("SRID for result"),
+    z.number().int().min(-1).max(9999999).optional().default(4326).describe("SRID for result"),
   ),
   simplifyTolerance: z.preprocess(
     coerceNumber,
@@ -234,7 +237,7 @@ export const SpatialImportSchema = z.object({
   data: z.string().describe("Geometry data (WKT string or GeoJSON)"),
   srid: z.preprocess(
     coerceNumber,
-    z.number().optional().default(4326).describe("SRID of input data"),
+    z.number().int().min(-1).max(9999999).optional().default(4326).describe("SRID of input data"),
   ),
   additionalData: z
     .record(z.string(), z.unknown())
