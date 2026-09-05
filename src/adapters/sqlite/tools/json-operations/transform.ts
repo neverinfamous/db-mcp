@@ -207,27 +207,52 @@ export function createJsonStorageInfoTool(
         const table = sanitizeIdentifier(input.table);
 
         // Sample rows to detect format
-        const sql = `SELECT ${sanitizeIdentifier(input.column)} FROM ${table} LIMIT ${input.sampleSize}`;
+        const col = sanitizeIdentifier(input.column);
+        const sql = `SELECT ${col} as val, json_valid(${col}) as is_valid FROM ${table} LIMIT ${input.sampleSize}`;
         const result = await adapter.executeReadQuery(sql, queryParams);
 
         let textCount = 0;
         let jsonbCount = 0;
         let nullCount = 0;
+        let invalidCount = 0;
         let unknownCount = 0;
 
         for (const row of result.rows ?? []) {
-          const value = row[input.column];
+          const value = row["val"];
+          const isValid = row["is_valid"];
+          
           if (value === null || value === undefined) {
             nullCount++;
           } else {
             const format = detectJsonStorageFormat(value);
-            if (format === "text") textCount++;
+            if (format === "text") {
+              if (isValid === 0) {
+                invalidCount++;
+              } else {
+                textCount++;
+              }
+            }
             else if (format === "jsonb") jsonbCount++;
             else unknownCount++;
           }
         }
 
         const total = result.rows?.length ?? 0;
+
+        let recommendation = "";
+        if (textCount > 0 && jsonbCount > 0) {
+          recommendation = `Column has mixed formats (${textCount} text, ${jsonbCount} JSONB). Run sqlite_jsonb_convert to unify.`;
+        } else if (jsonbCount === 0 && textCount > 0 && isJsonbSupported()) {
+          recommendation = "Column uses text JSON. Consider converting to JSONB for better performance.";
+        } else if (jsonbCount > 0) {
+          recommendation = "Column already uses JSONB format.";
+        } else {
+          recommendation = "No JSON data found in sample.";
+        }
+        
+        if (invalidCount > 0) {
+          recommendation += ` Warning: found ${invalidCount} rows with malformed JSON.`;
+        }
 
         return {
           success: true,
@@ -238,19 +263,9 @@ export function createJsonStorageInfoTool(
             jsonb: jsonbCount,
             null: nullCount,
             unknown: unknownCount,
+            invalid: invalidCount,
           },
-          recommendation:
-            // Mixed format: both text and JSONB rows exist
-            textCount > 0 && jsonbCount > 0
-              ? `Column has mixed formats (${textCount} text, ${jsonbCount} JSONB). Run sqlite_jsonb_convert to unify.`
-              : // All text, JSONB supported: recommend conversion
-                jsonbCount === 0 && textCount > 0 && isJsonbSupported()
-                ? "Column uses text JSON. Consider converting to JSONB for better performance."
-                : // All JSONB: already optimal
-                  jsonbCount > 0
-                  ? "Column already uses JSONB format."
-                  : // No JSON data found
-                    "No JSON data found in sample.",
+          recommendation,
         };
       } catch (error: unknown) {
         return formatHandlerError(error);

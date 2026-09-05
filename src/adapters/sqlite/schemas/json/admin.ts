@@ -70,6 +70,7 @@ export const JsonStorageInfoOutputSchema = z
         jsonb: z.number(),
         null: z.number(),
         unknown: z.number(),
+        invalid: z.number(),
       })
       .optional(),
     recommendation: z.string().optional(),
