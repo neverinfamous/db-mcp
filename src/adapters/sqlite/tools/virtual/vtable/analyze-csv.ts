@@ -47,9 +47,6 @@ export function createAnalyzeCsvSchemaTool(
             code: "AUTHORIZATION_ERROR",
             category: "authorization",
             recoverable: false,
-            hasHeader: false,
-            rowCount: 0,
-            columns: [],
           };
         }
       }
@@ -59,12 +56,7 @@ export function createAnalyzeCsvSchemaTool(
       try {
         input = AnalyzeCsvSchemaSchema.parse(params);
       } catch (error: unknown) {
-        return {
-          ...formatHandlerError(error),
-          hasHeader: false,
-          rowCount: 0,
-          columns: [],
-        };
+        return formatHandlerError(error);
       }
 
       if (!path.isAbsolute(input.filePath)) {
@@ -74,9 +66,6 @@ export function createAnalyzeCsvSchemaTool(
           code: "VALIDATION_ERROR",
           category: "validation",
           recoverable: false,
-          hasHeader: false,
-          rowCount: 0,
-          columns: [],
         };
       }
 
@@ -92,9 +81,6 @@ export function createAnalyzeCsvSchemaTool(
             code: "SECURITY_ERROR",
             category: "security",
             recoverable: false,
-            hasHeader: false,
-            rowCount: 0,
-            columns: [],
           };
         }
       } else {
@@ -109,9 +95,6 @@ export function createAnalyzeCsvSchemaTool(
             code: "SECURITY_ERROR",
             category: "security",
             recoverable: false,
-            hasHeader: false,
-            rowCount: 0,
-            columns: [],
           };
         }
       }
@@ -199,12 +182,7 @@ export function createAnalyzeCsvSchemaTool(
           columns,
         };
       } catch (error: unknown) {
-        return {
-          ...formatHandlerError(error),
-          hasHeader: false,
-          rowCount: 0,
-          columns: [],
-        };
+        return formatHandlerError(error);
       } finally {
         try {
           await adapter.executeWriteQuery(`DROP TABLE IF EXISTS temp."${tempName}"`);

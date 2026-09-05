@@ -46,9 +46,6 @@ export function createCsvTableTool(adapter: SqliteAdapter): ToolDefinition {
             code: "AUTHORIZATION_ERROR",
             category: "authorization",
             recoverable: false,
-            message: "",
-            sql: "",
-            columns: [],
           };
         }
       }
@@ -65,9 +62,6 @@ export function createCsvTableTool(adapter: SqliteAdapter): ToolDefinition {
             code: "VALIDATION_ERROR",
             category: "validation",
             recoverable: false,
-            message: "",
-            sql: "",
-            columns: [],
           };
         }
 
@@ -83,9 +77,6 @@ export function createCsvTableTool(adapter: SqliteAdapter): ToolDefinition {
               code: "SECURITY_ERROR",
               category: "security",
               recoverable: false,
-              message: "",
-              sql: "",
-              columns: [],
             };
           }
         } else {
@@ -101,9 +92,6 @@ export function createCsvTableTool(adapter: SqliteAdapter): ToolDefinition {
               code: "SECURITY_ERROR",
               category: "security",
               recoverable: false,
-              message: "",
-              sql: "",
-              columns: [],
             };
           }
         }
@@ -150,12 +138,7 @@ export function createCsvTableTool(adapter: SqliteAdapter): ToolDefinition {
           columns,
         };
       } catch (error: unknown) {
-        return {
-          ...formatHandlerError(error),
-          message: "",
-          sql: "",
-          columns: [],
-        };
+        return formatHandlerError(error);
       }
     },
   };
