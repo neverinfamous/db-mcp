@@ -28,8 +28,8 @@ export function createActiveLocksTool(adapter: SqliteAdapter): ToolDefinition {
           const r = rows[i];
           if (r !== null && r !== undefined) {
             locks.push({
-              database: typeof r["database"] === "string" ? r["database"] : String(r["database"] ?? "unknown"),
-              status: typeof r["status"] === "string" ? r["status"] : String(r["status"] ?? "unknown"),
+              database: typeof r["database"] === "string" ? r["database"] : "unknown",
+              status: typeof r["status"] === "string" ? r["status"] : "unknown",
             });
           }
         }

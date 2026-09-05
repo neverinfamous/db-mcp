@@ -210,11 +210,12 @@ export function createDatabaseStatsTool(adapter: SqliteAdapter): ToolDefinition 
           }
         }
 
-        const result = await adapter.executeReadQuery("SELECT sqlite_version() as version");
-        const version = String(result.rows?.[0]?.["version"] ?? "unknown");
+        const versionRaw = result.rows?.[0]?.["version"];
+        const version = typeof versionRaw === "string" ? versionRaw : "unknown";
 
         const pragmaResult = await adapter.executeReadQuery("PRAGMA journal_mode");
-        const journalMode = String(pragmaResult.rows?.[0]?.["journal_mode"] ?? "unknown");
+        const journalModeRaw = pragmaResult.rows?.[0]?.["journal_mode"];
+        const journalMode = typeof journalModeRaw === "string" ? journalModeRaw : "unknown";
 
         return {
           success: true,
