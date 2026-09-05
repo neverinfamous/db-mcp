@@ -210,6 +210,7 @@ export function createDatabaseStatsTool(adapter: SqliteAdapter): ToolDefinition 
           }
         }
 
+        const result = await adapter.executeReadQuery("SELECT sqlite_version() as version");
         const versionRaw = result.rows?.[0]?.["version"];
         const version = typeof versionRaw === "string" ? versionRaw : "unknown";
 
