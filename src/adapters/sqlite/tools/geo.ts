@@ -229,7 +229,7 @@ function createGeoNearbyTool(adapter: SqliteAdapter): ToolDefinition {
         let lonCondition = `${lonColumn} BETWEEN ${minLon} AND ${maxLon}`;
         
         if (lonDelta >= 180) {
-          lonCondition = "1=1";
+          lonCondition = `${lonColumn} IS NOT NULL`;
         } else if (minLon < -180 || maxLon > 180) {
           const nMin = minLon < -180 ? minLon + 360 : minLon;
           const nMax = maxLon > 180 ? maxLon - 360 : maxLon;
@@ -251,8 +251,16 @@ function createGeoNearbyTool(adapter: SqliteAdapter): ToolDefinition {
         const nearby: Record<string, unknown>[] = [];
         
         for (const row of rows) {
-          const lat = Number(row[input.latColumn]);
-          const lon = Number(row[input.lonColumn]);
+          const rawLat = row[input.latColumn];
+          const rawLon = row[input.lonColumn];
+          
+          if (rawLat == null || rawLon == null) continue;
+          
+          const lat = Number(rawLat);
+          const lon = Number(rawLon);
+          
+          if (isNaN(lat) || isNaN(lon)) continue;
+          
           const distance = haversineDistance(
             centerLat,
             centerLon,
