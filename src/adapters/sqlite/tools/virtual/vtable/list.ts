@@ -26,7 +26,7 @@ export function createListVirtualTablesTool(
 
         let sql = `SELECT name, sql FROM sqlite_master WHERE type = 'table' AND sql LIKE '%VIRTUAL%'`;
 
-        if (input.pattern) {
+        if (input.pattern !== undefined) {
           sql += ` AND name LIKE ?`;
           queryParams.push(input.pattern);
         }
@@ -44,7 +44,7 @@ export function createListVirtualTablesTool(
             if (!/CREATE\s+VIRTUAL\s+TABLE/i.test(sqlStr)) {
               continue;
             }
-            const match = /USING\s+(?:["'`[\]])?([a-zA-Z0-9_]+)/i.exec(sqlStr);
+            const match = /USING\s+(?:["'`[])?([^"'`\]\s(]+)/i.exec(sqlStr);
             virtualTables.push({
               name: typeof row["name"] === "string" ? row["name"] : "",
               module: match?.[1] ?? "unknown",
