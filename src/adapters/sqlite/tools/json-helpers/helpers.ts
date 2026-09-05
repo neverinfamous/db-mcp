@@ -18,13 +18,15 @@ export function extractColumnNameFromPath(path: string): string {
   const remaining = path.slice(1);
 
   // Find the last meaningful segment
-  // Match either .key or [index]
+  // Match either .key, ."key", or [index]
   const segments: string[] = [];
-  const regex = /\.([a-zA-Z_][a-zA-Z0-9_]*)|(\[(\d+|\*)\])/g;
+  const regex = /\.([a-zA-Z_][a-zA-Z0-9_]*)|(\[(\d+|\*)\])|\."([^"]+)"/g;
   let match;
   while ((match = regex.exec(remaining)) !== null) {
     if (match[1]) {
       segments.push(match[1]);
+    } else if (match[4]) {
+      segments.push(match[4]);
     } else if (match[3] !== undefined) {
       segments.push(match[3] === "*" ? "items" : `item_${match[3]}`);
     }
