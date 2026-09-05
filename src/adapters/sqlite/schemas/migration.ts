@@ -212,11 +212,11 @@ export const MigrationHistorySchema = z
     sourceSystem: z.string().optional().describe("Filter by source system"),
     limit: z.preprocess(
       coerceNumber,
-      z.number().min(1).max(1000).optional()
+      z.number().int().min(1).max(1000).optional()
     ).describe("Maximum records to return (default: 50)"),
     offset: z.preprocess(
       coerceNumber,
-      z.number().min(0).optional()
+      z.number().int().min(0).optional()
     ).describe("Offset for pagination (default: 0)"),
     compact: z
       .boolean()
