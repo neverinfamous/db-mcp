@@ -68,13 +68,17 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
         // Filter out malformed JSON to prevent the query from throwing MALFORMED_JSON errors
         let sql = `SELECT rowid,
           json_extract(${column}, ?) as path1_value,
+          json_type(${column}, ?) as path1_type,
           json_extract(${column}, ?) as path2_value,
+          json_type(${column}, ?) as path2_type,
           json_extract(${column}, ?) IS json_extract(${column}, ?) as identical
         FROM ${table}
         WHERE json_error_position(${column}) = 0`;
 
         const queryParams: unknown[] = [
           input.path1,
+          input.path1,
+          input.path2,
           input.path2,
           input.path1,
           input.path2,
@@ -121,9 +125,27 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
         for (let i = 0; i < n; i++) {
           const row = rows[i];
           if (row) {
+            const p1Type = row["path1_type"];
+            let p1Val = row["path1_value"];
+            if (p1Type === "null") p1Val = null;
+            else if (p1Type === "true") p1Val = true;
+            else if (p1Type === "false") p1Val = false;
+            else if (p1Type === "object" || p1Type === "array") {
+              try { p1Val = typeof p1Val === "string" ? JSON.parse(p1Val) : p1Val; } catch {}
+            }
+
+            const p2Type = row["path2_type"];
+            let p2Val = row["path2_value"];
+            if (p2Type === "null") p2Val = null;
+            else if (p2Type === "true") p2Val = true;
+            else if (p2Type === "false") p2Val = false;
+            else if (p2Type === "object" || p2Type === "array") {
+              try { p2Val = typeof p2Val === "string" ? JSON.parse(p2Val) : p2Val; } catch {}
+            }
+
             const obj: { rowid?: number; path1Value: unknown; path2Value: unknown; identical: boolean } = {
-              path1Value: row["path1_value"],
-              path2Value: row["path2_value"],
+              path1Value: p1Val,
+              path2Value: p2Val,
               identical: Boolean(row["identical"]),
             };
             if (row["rowid"] !== undefined && row["rowid"] !== null) {
