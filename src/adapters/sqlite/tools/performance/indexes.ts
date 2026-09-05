@@ -2,6 +2,7 @@ import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type { ToolDefinition, RequestContext } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
+import { validateTableExists } from "../column-validation.js";
 import {
   PerformanceIndexHitRateOutputSchema,
   IndexHitRateSchema,
@@ -24,6 +25,7 @@ export function createIndexHitRateTool(adapter: SqliteAdapter): ToolDefinition {
         let extraWhere = "";
         const queryParams: unknown[] = [];
         if (targetTable !== undefined) {
+          await validateTableExists(adapter, targetTable);
           extraWhere = ` WHERE tbl = ?`;
           queryParams.push(targetTable);
         }

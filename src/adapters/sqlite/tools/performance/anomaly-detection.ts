@@ -182,6 +182,7 @@ async function analyzeColumns(
       const qc = quoteIdentifier(col);
       const valid = `${qc} IS NOT NULL AND typeof(${qc}) IN ('integer', 'real')`;
       const mean = toNum(statsRow[`mean_${i}`]);
+      if (!Number.isFinite(mean)) return `0 as var_${i}`;
       return `AVG(CASE WHEN ${valid} THEN (CAST(${qc} AS REAL) - ${String(mean)}) * (CAST(${qc} AS REAL) - ${String(mean)}) ELSE NULL END) as var_${i}`;
     })
     .join(", ");
@@ -199,13 +200,15 @@ async function analyzeColumns(
       if (count < 2) return `0 as ac_${i}`;
       const mean = toNum(statsRow[`mean_${i}`]);
       const variance = toNum(varRow[`var_${i}`]);
+      if (!Number.isFinite(mean) || !Number.isFinite(variance) || variance < 0) return `0 as ac_${i}`;
       const stddev = Math.sqrt(variance);
-      if (stddev === 0) return `0 as ac_${i}`;
+      if (stddev === 0 || !Number.isFinite(stddev)) return `0 as ac_${i}`;
 
       const qc = quoteIdentifier(col);
       const valid = `${qc} IS NOT NULL AND typeof(${qc}) IN ('integer', 'real')`;
       const lo = mean - threshold * stddev;
       const hi = mean + threshold * stddev;
+      if (!Number.isFinite(lo) || !Number.isFinite(hi)) return `0 as ac_${i}`;
       const boundFilter = `(CAST(${qc} AS REAL) < ${String(lo)} OR CAST(${qc} AS REAL) > ${String(hi)})`;
       return `SUM(CASE WHEN ${valid} AND ${boundFilter} THEN 1 ELSE 0 END) as ac_${i}`;
     })
@@ -237,15 +240,17 @@ async function analyzeColumns(
 
     const mean = toNum(statsRow[`mean_${i}`]);
     const variance = toNum(varRow[`var_${i}`]);
+    if (!Number.isFinite(mean) || !Number.isFinite(variance) || variance < 0) continue;
     const stddev = Math.sqrt(variance);
-    if (stddev === 0) continue;
+    if (stddev === 0 || !Number.isFinite(stddev)) continue;
 
     const anomalyCount = toNum(acRow[`ac_${i}`]);
-    if (anomalyCount === 0) continue;
+    if (anomalyCount === 0 || !Number.isFinite(anomalyCount)) continue;
 
     const qc = quoteIdentifier(col);
     const lo = mean - threshold * stddev;
     const hi = mean + threshold * stddev;
+    if (!Number.isFinite(lo) || !Number.isFinite(hi)) continue;
     
     colsToFetch.push({ i, col, count, mean, stddev, anomalyCount, qc, lo, hi });
   }
