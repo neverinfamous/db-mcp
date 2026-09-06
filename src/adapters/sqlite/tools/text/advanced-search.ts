@@ -128,15 +128,28 @@ export function createAdvancedSearchTool(
           if (input.techniques.includes("fuzzy")) {
             let bestSim = 0;
             const searchTerms = input.searchTerm.trim().split(/\s+/);
-            if (searchTerms.length === 1 && input.searchTerm.trim().length > 0) {
+            if (input.searchTerm.trim().length > 0) {
               const words = text.split(/\s+/);
-              for (const word of words) {
-                const maxLen = Math.max(input.searchTerm.length, word.length);
-                const maxDist = Math.ceil(maxLen * (1 - input.fuzzyThreshold));
-                const distance = levenshtein(input.searchTerm, word, maxDist);
-                const similarity = maxLen === 0 ? 1 : 1 - distance / maxLen;
-                if (similarity > bestSim) bestSim = similarity;
-                if (bestSim === 1) break;
+              const n = searchTerms.length;
+              if (n === 1) {
+                for (const word of words) {
+                  const maxLen = Math.max(input.searchTerm.length, word.length);
+                  const maxDist = Math.ceil(maxLen * (1 - input.fuzzyThreshold));
+                  const distance = levenshtein(input.searchTerm, word, maxDist);
+                  const similarity = maxLen === 0 ? 1 : 1 - distance / maxLen;
+                  if (similarity > bestSim) bestSim = similarity;
+                  if (bestSim === 1) break;
+                }
+              } else if (n > 1 && words.length >= n) {
+                for (let i = 0; i <= words.length - n; i++) {
+                  const phrase = words.slice(i, i + n).join(" ");
+                  const maxLen = Math.max(input.searchTerm.length, phrase.length);
+                  const maxDist = Math.ceil(maxLen * (1 - input.fuzzyThreshold));
+                  const distance = levenshtein(input.searchTerm, phrase, maxDist);
+                  const similarity = maxLen === 0 ? 1 : 1 - distance / maxLen;
+                  if (similarity > bestSim) bestSim = similarity;
+                  if (bestSim === 1) break;
+                }
               }
             }
             const maxLen = Math.max(input.searchTerm.length, text.length);
