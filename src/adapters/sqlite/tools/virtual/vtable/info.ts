@@ -49,7 +49,7 @@ export function createVirtualTableInfoTool(
             ? matchedRow["sql"]
             : "";
             
-        if (!/CREATE\s+VIRTUAL\s+TABLE/i.test(sqlStr)) {
+        if (!/^CREATE\s+(?:(?:--[^\n]*\n|\/\*[\s\S]*?\*\/)\s*)*VIRTUAL\s+(?:(?:--[^\n]*\n|\/\*[\s\S]*?\*\/)\s*)*TABLE/i.test(sqlStr.trim())) {
           throw new ValidationError(
             `'${input.tableName}' is a regular table, not a virtual table.`,
             "VALIDATION_ERROR",

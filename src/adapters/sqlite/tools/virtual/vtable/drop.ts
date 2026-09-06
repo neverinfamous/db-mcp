@@ -41,7 +41,7 @@ export function createDropVirtualTableTool(
         const isVirtualTable =
           tableExists &&
           typeof sqlValue === "string" &&
-          /CREATE\s+VIRTUAL\s+TABLE/i.test(sqlValue);
+          /^CREATE\s+(?:(?:--[^\n]*\n|\/\*[\s\S]*?\*\/)\s*)*VIRTUAL\s+(?:(?:--[^\n]*\n|\/\*[\s\S]*?\*\/)\s*)*TABLE/i.test(sqlValue.trim());
 
         if (!tableExists && !input.ifExists) {
           throw new ResourceNotFoundError(
