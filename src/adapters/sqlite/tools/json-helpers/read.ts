@@ -164,6 +164,22 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
             if (value === null) {
               conditions.push(`json_extract(${safeColumn}, ?) IS NULL`);
               queryParams.push(path);
+            } else if (value instanceof Date) {
+              conditions.push(`json_extract(${safeColumn}, ?) = ?`);
+              queryParams.push(path, value.toISOString());
+            } else if (Buffer.isBuffer(value) || value instanceof Uint8Array) {
+              const bufferVal = Buffer.isBuffer(value) ? value : Buffer.from(value);
+              try {
+                // Try to parse it as JSON first, in case it's a buffer containing JSON
+                const jsonStr = bufferVal.toString('utf8');
+                JSON.parse(jsonStr); // Validate it's proper JSON
+                conditions.push(`json_extract(${safeColumn}, ?) = json(?)`);
+                queryParams.push(path, jsonStr);
+              } catch {
+                // If it's malformed or not JSON, treat it as a string
+                conditions.push(`json_extract(${safeColumn}, ?) = ?`);
+                queryParams.push(path, bufferVal.toString('utf8'));
+              }
             } else if (typeof value === "string") {
               conditions.push(`json_extract(${safeColumn}, ?) = ?`);
               queryParams.push(path, value);

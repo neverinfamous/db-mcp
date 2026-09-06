@@ -372,8 +372,9 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
                     }
                   }
                 }
-              } catch (e) {
-                // Ignore invalid queries
+              } catch {
+                // It could be an invalid rowid or table not found if concurrent modification happened
+                // Skip gathering stats if they can't be computed
               }
             }
           }
