@@ -132,9 +132,17 @@ export function createAnalyzeCsvSchemaTool(
           return `col${typeof cid === "number" ? cid : 0}`;
         });
 
-        const sampleResult = await adapter.executeReadQuery(
-          `SELECT * FROM "${tempName}" LIMIT ${input.sampleRows}`,
-        );
+        let sampleResult;
+        try {
+          sampleResult = await adapter.executeReadQuery(
+            `SELECT * FROM "${tempName}" LIMIT ${input.sampleRows}`,
+          );
+        } catch (error: unknown) {
+          if (error instanceof Error && error.message.includes("SQL logic error")) {
+            throw new Error("Failed to parse CSV file: the file may be malformed or use an inconsistent number of columns.");
+          }
+          throw error;
+        }
 
         const columns = columnNames.map((name) => {
           let nullCount = 0;

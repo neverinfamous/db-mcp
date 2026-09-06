@@ -140,6 +140,13 @@ const ERROR_SUGGESTIONS: {
     code: "TABLE_ALREADY_EXISTS",
   },
   {
+    pattern: /vtable constructor failed/i,
+    suggestion:
+      "Virtual table construction failed. For CSV tables, this typically means the CSV file is completely empty or severely malformed.",
+    category: ErrorCategory.VALIDATION,
+    code: "VTABLE_CREATION_FAILED",
+  },
+  {
     pattern: /index .* already exists/i,
     suggestion:
       "Index already exists. Use CREATE INDEX IF NOT EXISTS or drop the existing index first.",
