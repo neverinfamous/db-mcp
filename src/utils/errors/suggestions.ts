@@ -208,6 +208,13 @@ const ERROR_SUGGESTIONS: {
   },
   // Query errors
   {
+    pattern: /database is locked|database table is locked/i,
+    suggestion:
+      "The database or table is locked by an active transaction, unfinalized statement, or temporary table. Close active transactions or wait before retrying.",
+    category: ErrorCategory.RESOURCE,
+    code: "DB_LOCKED",
+  },
+  {
     pattern: /syntax error/i,
     suggestion:
       "Check SQL syntax. Common issues: missing quotes, commas, parentheses, or reserved word conflicts.",
