@@ -82,6 +82,7 @@ export const DependencyGraphSchema = z
   .object({
     table: z
       .string()
+      .min(1, "Table name cannot be empty")
       .optional()
       .describe("Optional table name to filter the graph"),
     includeRowCounts: z
