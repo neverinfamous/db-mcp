@@ -65,7 +65,7 @@ const SPATIALITE_SYSTEM_VIEWS = [
  * Check if a view name is a SpatiaLite system view
  */
 export function isSpatialiteSystemView(name: string): boolean {
-  return SPATIALITE_SYSTEM_VIEWS.includes(name);
+  return SPATIALITE_SYSTEM_VIEWS.includes(name.toLowerCase());
 }
 
 /**

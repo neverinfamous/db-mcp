@@ -139,14 +139,40 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
           };
         }
 
+        let originalSql: string | null = null;
+        let didDrop = false;
+
         // SQLite doesn't support CREATE OR REPLACE VIEW
         // Use DROP IF EXISTS + CREATE VIEW pattern instead
         if (input.replace) {
-          await adapter.executeQuery(`DROP VIEW IF EXISTS ${viewName}`);
+          const res = await adapter.executeReadQuery(
+            `SELECT sql FROM sqlite_master WHERE type='view' AND name=?`,
+            [input.viewName]
+          );
+          if (res.rows && res.rows.length > 0 && typeof res.rows[0]?.["sql"] === "string") {
+            originalSql = res.rows[0]["sql"];
+            await adapter.executeQuery(`DROP VIEW IF EXISTS ${viewName}`);
+            didDrop = true;
+          } else {
+            // Even if we couldn't fetch it, try to drop it just in case
+            await adapter.executeQuery(`DROP VIEW IF EXISTS ${viewName}`);
+          }
         }
+        
         const sql = `CREATE VIEW ${viewName} AS ${input.selectQuery}`;
 
-        await adapter.executeQuery(sql);
+        try {
+          await adapter.executeQuery(sql);
+        } catch (error: unknown) {
+          if (didDrop && originalSql) {
+            try {
+              await adapter.executeQuery(originalSql);
+            } catch {
+              // Ignore rollback errors, we want to throw the original error
+            }
+          }
+          throw error;
+        }
 
         return {
           success: true,
