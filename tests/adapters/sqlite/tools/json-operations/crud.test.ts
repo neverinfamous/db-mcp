@@ -31,19 +31,23 @@ function createMockAdapter() {
 
 describe("createValidateJsonTool", () => {
   it("should return metadata", () => {
-    const tool = createValidateJsonTool();
+    const tool = createValidateJsonTool(createMockAdapter());
     expect(tool.name).toBe("sqlite_json_valid");
   });
 
   it("should validate correct JSON", async () => {
-    const tool = createValidateJsonTool();
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery.mockResolvedValueOnce({ rows: [{ valid: 1 }] });
+    const tool = createValidateJsonTool(adapter);
     const result = (await tool.handler({ json: '{"a":1}' }, ctx)) as any;
     expect(result.success).toBe(true);
     expect(result.valid).toBe(true);
   });
 
   it("should detect invalid JSON", async () => {
-    const tool = createValidateJsonTool();
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery.mockResolvedValueOnce({ rows: [{ valid: 0 }] });
+    const tool = createValidateJsonTool(adapter);
     const result = (await tool.handler({ json: "not json" }, ctx)) as any;
     expect(result.success).toBe(true);
     expect(result.valid).toBe(false);

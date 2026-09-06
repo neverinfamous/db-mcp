@@ -367,8 +367,8 @@ export function createVectorBatchStoreTool(
         }
         
         const sql = hasDimsColumn
-          ? `INSERT INTO ${table} (${idColumn}, ${vectorColumn}, dimensions${metadataCols}) SELECT ${selectCols} FROM json_each(?) ON CONFLICT(${idColumn}) DO UPDATE SET ${vectorColumn} = excluded.${vectorColumn}${metadataUpdates}`
-          : `INSERT INTO ${table} (${idColumn}, ${vectorColumn}${metadataCols}) SELECT ${selectCols} FROM json_each(?) ON CONFLICT(${idColumn}) DO UPDATE SET ${vectorColumn} = excluded.${vectorColumn}${metadataUpdates}`;
+          ? `INSERT INTO ${table} (${idColumn}, ${vectorColumn}, dimensions${metadataCols}) SELECT ${selectCols} FROM json_each(?) WHERE true ON CONFLICT(${idColumn}) DO UPDATE SET ${vectorColumn} = excluded.${vectorColumn}${metadataUpdates}`
+          : `INSERT INTO ${table} (${idColumn}, ${vectorColumn}${metadataCols}) SELECT ${selectCols} FROM json_each(?) WHERE true ON CONFLICT(${idColumn}) DO UPDATE SET ${vectorColumn} = excluded.${vectorColumn}${metadataUpdates}`;
           
         await adapter.executeWriteQuery(sql, [JSON.stringify(input.items)]);
         stored = input.items.length;

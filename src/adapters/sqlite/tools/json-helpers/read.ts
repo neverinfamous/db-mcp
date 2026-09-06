@@ -288,7 +288,7 @@ export function createAnalyzeJsonSchemaTool(
         const safeColumn = sanitizeIdentifier(input.column);
 
         // Sample rows - use json_valid(..., 8) to safely handle both text JSON and JSONB blobs without aborting on malformed blobs
-        const sql = `SELECT CASE WHEN json_valid(${safeColumn}, 8) THEN json(${safeColumn}) ELSE NULL END as json_data, json_valid(${safeColumn}, 8) as is_valid FROM ${safeTable} LIMIT ${input.sampleSize}`;
+        const sql = `SELECT CASE WHEN json_valid(${safeColumn}) != 0 THEN json(${safeColumn}) ELSE NULL END as json_data, json_valid(${safeColumn}) != 0 as is_valid FROM ${safeTable} LIMIT ${input.sampleSize}`;
         const result = await adapter.executeReadQuery(sql, queryParams);
 
         // Infer schema
@@ -322,8 +322,10 @@ export function createAnalyzeJsonSchemaTool(
           }
 
           try {
+            const jsonStr = Buffer.isBuffer(jsonData) ? jsonData.toString("utf8") : jsonData;
             const parsed: unknown =
-              typeof jsonData === "string" ? JSON.parse(jsonData) : jsonData;
+              typeof jsonStr === "string" ? JSON.parse(jsonStr) : jsonStr;
+            console.log("DEBUG JSON DATA", { type: typeof jsonData, isBuf: Buffer.isBuffer(jsonData), jsonStrType: typeof jsonStr, parsed });
 
             let currentRootType: string;
             if (parsed === null) {

@@ -234,13 +234,17 @@ describe("codemode api", () => {
 
       const api = createSqliteApi([noPosTool]);
 
-      // Should throw for single primitive
-      await expect(api.core.unsupportedTool("value")).rejects.toThrow(
+      // Should resolve with error for single primitive
+      const res1 = await api.core.unsupportedTool("value");
+      expect(res1.success).toBe(false);
+      expect((res1 as any).error).toContain(
         "Positional arguments are not supported for method: unsupportedTool",
       );
 
-      // Should throw for multiple args
-      await expect(api.core.unsupportedTool("val1", "val2")).rejects.toThrow(
+      // Should resolve with error for multiple args
+      const res2 = await api.core.unsupportedTool("val1", "val2");
+      expect(res2.success).toBe(false);
+      expect((res2 as any).error).toContain(
         "Positional arguments are not supported for method: unsupportedTool",
       );
     });

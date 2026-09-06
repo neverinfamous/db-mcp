@@ -95,7 +95,7 @@ describe("Core Tools - Datetime", () => {
         unit: "years",
       })) as { success: boolean; error: string };
       expect(res.success).toBe(false);
-      expect(res.error).toContain("out of bounds");
+      expect(res.error).toContain("Date calculation failed. One or more dates are invalid");
     });
   });
 

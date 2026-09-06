@@ -105,7 +105,7 @@ describe("createJsonStorageInfoTool", () => {
   it("should analyze text JSON storage", async () => {
     const adapter = createMockAdapter();
     adapter.executeReadQuery.mockResolvedValue({
-      rows: [{ data: '{"a":1}' }, { data: '{"b":2}' }, { data: null }],
+      rows: [{ val: '{"a":1}', is_valid: 1 }, { val: '{"b":2}', is_valid: 1 }, { val: null }],
     });
     const tool = createJsonStorageInfoTool(adapter);
     const result = (await tool.handler(
@@ -133,7 +133,7 @@ describe("createJsonStorageInfoTool", () => {
   it("should detect JSONB (Buffer) storage", async () => {
     const adapter = createMockAdapter();
     adapter.executeReadQuery.mockResolvedValue({
-      rows: [{ data: Buffer.from([0x01, 0x02]) }],
+      rows: [{ val: Buffer.from([0x01, 0x02]), is_valid: 8 }],
     });
     const tool = createJsonStorageInfoTool(adapter);
     const result = (await tool.handler(

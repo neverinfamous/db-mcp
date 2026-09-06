@@ -49,7 +49,7 @@ describe("Introspection Tools - Schema Diff", () => {
         error: string;
       };
       expect(res.success).toBe(false);
-      expect(res.error).toContain("are required");
+      expect(res.error).toContain("Invalid input");
     });
 
     it("should detect no changes if schema is unmodified", async () => {
