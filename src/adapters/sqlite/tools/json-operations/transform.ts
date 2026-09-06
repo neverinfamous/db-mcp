@@ -232,7 +232,13 @@ export function createJsonStorageInfoTool(
                 textCount++;
               }
             }
-            else if (format === "jsonb") jsonbCount++;
+            else if (format === "jsonb") {
+              if (isValid === 0) {
+                invalidCount++;
+              } else {
+                jsonbCount++;
+              }
+            }
             else unknownCount++;
           }
         }

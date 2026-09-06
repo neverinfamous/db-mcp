@@ -1,0 +1,1 @@
+{ "code": "return await sqlite.json.each({ table: 'test_jsonb_docs', column: 'tags', path: '$' });" }
