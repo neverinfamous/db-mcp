@@ -27,7 +27,7 @@ import {
 
 function executeRegexSafely(
   pattern: string,
-  values: string[],
+  values: (string | null)[],
   operation: "match" | "extract",
   groupIndex = 0,
   matchLimit = 100
@@ -45,6 +45,10 @@ function executeRegexSafely(
       const regex = new RegExp(pattern);
       let count = 0;
       for (let i = 0; i < values.length; i++) {
+        if (values[i] === null) {
+          results.push(false);
+          continue;
+        }
         const isMatch = regex.test(values[i]);
         results.push(isMatch);
         if (isMatch) {
@@ -57,6 +61,10 @@ function executeRegexSafely(
       const regex = new RegExp(pattern);
       let count = 0;
       for (let i = 0; i < values.length; i++) {
+        if (values[i] === null) {
+          results.push(undefined);
+          continue;
+        }
         const match = regex.exec(values[i]);
         if (match) {
           results.push(match[groupIndex] !== undefined ? match[groupIndex] : null);
@@ -132,11 +140,11 @@ export function createRegexExtractTool(adapter: SqliteAdapter): ToolDefinition {
         const rawRows = result.rows ?? [];
         const values = rawRows.map(row => {
             const rawValue = row["value"];
-            let value: string;
-            if (typeof rawValue === "string") {
+            let value: string | null;
+            if (rawValue === null || rawValue === undefined) {
+              value = null;
+            } else if (typeof rawValue === "string") {
               value = rawValue.substring(0, 10000);
-            } else if (rawValue === null || rawValue === undefined) {
-              value = "";
             } else if (rawValue instanceof Uint8Array) {
               value = new TextDecoder().decode(rawValue).substring(0, 10000);
             } else {
@@ -214,11 +222,11 @@ export function createRegexMatchTool(adapter: SqliteAdapter): ToolDefinition {
         const rawRows = result.rows ?? [];
         const values = rawRows.map(row => {
             const rawValue = row["value"];
-            let value: string;
-            if (typeof rawValue === "string") {
+            let value: string | null;
+            if (rawValue === null || rawValue === undefined) {
+              value = null;
+            } else if (typeof rawValue === "string") {
               value = rawValue.substring(0, 10000);
-            } else if (rawValue === null || rawValue === undefined) {
-              value = "";
             } else if (rawValue instanceof Uint8Array) {
               value = new TextDecoder().decode(rawValue).substring(0, 10000);
             } else {
