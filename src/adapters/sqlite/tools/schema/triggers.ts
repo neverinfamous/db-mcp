@@ -32,11 +32,11 @@ function parseTriggerDetails(sql: string): { event: string; timing: string } {
   const regex = /CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TRIGGER\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:".*?"|'.*?'|\[.*?\]|`.*?`|[^\s]+)\s+(BEFORE|AFTER|INSTEAD\s+OF)?\s*(DELETE|INSERT|UPDATE)\b/i;
   const match = regex.exec(sql);
   if (match) {
-    const timing = match[1] ? match[1].toUpperCase().replace(/\s+/g, ' ') : "UNKNOWN";
+    const timing = match[1] ? match[1].toUpperCase().replace(/\s+/g, ' ') : "BEFORE";
     const event = match[2] ? match[2].toUpperCase() : "UNKNOWN";
     return { timing, event };
   }
-  return { timing: "UNKNOWN", event: "UNKNOWN" };
+  return { timing: "BEFORE", event: "UNKNOWN" };
 }
 
 export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
