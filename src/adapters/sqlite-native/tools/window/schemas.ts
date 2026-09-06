@@ -59,6 +59,8 @@ export const LagLeadSchema = z.object({
     coerceNumber,
     z
       .number()
+      .int()
+      .min(0)
       .optional()
       .default(1)
       .describe("Number of rows to look back/ahead"),
