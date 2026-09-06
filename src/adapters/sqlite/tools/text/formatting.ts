@@ -52,14 +52,7 @@ export function createTextConcatTool(adapter: SqliteAdapter): ToolDefinition {
         const quotedCols = input.columns.map((c) => sanitizeIdentifier(c));
         await validateColumnsExist(adapter, input.table, input.columns);
 
-        // Build concatenation expression using || operator
-        const sep = input.separator.replace(/'/g, "''");
-        // Build: COALESCE(col1, '') || 'sep' || COALESCE(col2, '') || ...
-        const concatExpr = quotedCols
-          .map((c) => `COALESCE(${c}, '')`)
-          .join(` || '${sep}' || `);
-
-        let sql = `SELECT ${concatExpr} as concatenated FROM ${table}`;
+        let sql = `SELECT rowid as __rowid, ${quotedCols.join(", ")} FROM ${table}`;
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
           if (whereSql !== "") {
@@ -70,11 +63,30 @@ export function createTextConcatTool(adapter: SqliteAdapter): ToolDefinition {
         sql += ` LIMIT ${input.limit}`;
 
         const result = await adapter.executeReadQuery(sql, queryParams);
+        const rows = result.rows ?? [];
+        const values = rows.map((r) => {
+          const parts = [];
+          for (const col of input.columns) {
+            const val = r[col];
+            if (val !== null && val !== undefined) {
+              let strVal: string;
+              if (typeof val === "string") {
+                strVal = val;
+              } else if (val instanceof Uint8Array) {
+                strVal = new TextDecoder().decode(val);
+              } else {
+                strVal = JSON.stringify(val);
+              }
+              parts.push(strVal);
+            }
+          }
+          return parts.join(input.separator);
+        });
 
         return {
           success: true,
-          rowCount: result.rows?.length ?? 0,
-          values: result.rows?.map((r) => r["concatenated"]),
+          rowCount: values.length,
+          values,
         };
       } catch (error: unknown) {
         return formatHandlerError(error);

@@ -316,18 +316,24 @@ export function createTextSplitTool(adapter: SqliteAdapter): ToolDefinition {
                   : 0;
             const rawValue = row["value"];
             let original: string;
-            if (typeof rawValue === "string") {
-              original = rawValue;
-            } else if (rawValue === null || rawValue === undefined) {
-              original = "";
-            } else if (rawValue instanceof Uint8Array) {
-              original = new TextDecoder().decode(rawValue);
+            let parts: string[];
+            if (rawValue === null || rawValue === undefined) {
+              parts = [];
             } else {
-              original = JSON.stringify(rawValue);
+              if (typeof rawValue === "string") {
+                original = rawValue;
+              } else if (rawValue instanceof Uint8Array) {
+                original = new TextDecoder().decode(rawValue);
+              } else {
+                original = JSON.stringify(rawValue);
+              }
+              if (original.length > 10000) {
+                original = original.substring(0, 10000);
+              }
+              parts = input.delimiter === "" 
+                ? Array.from(original) 
+                : original.split(input.delimiter);
             }
-            const parts = input.delimiter === "" 
-              ? Array.from(original) 
-              : original.split(input.delimiter);
             rows.push({
               rowid,
               parts,
