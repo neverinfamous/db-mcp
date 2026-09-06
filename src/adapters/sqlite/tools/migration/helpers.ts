@@ -58,10 +58,19 @@ export async function isMigrationTableInitialized(
   adapter: SqliteAdapter,
 ): Promise<boolean> {
   const result = await adapter.executeReadQuery(
-    `SELECT 1 FROM sqlite_master WHERE type='table' AND name=?`,
+    `SELECT type FROM sqlite_master WHERE name=?`,
     [MIGRATIONS_TABLE],
   );
-  return (result.rows?.length ?? 0) > 0;
+  if (result.rows && result.rows.length > 0) {
+    const type = result.rows[0]?.["type"];
+    if (type !== "table") {
+      throw new ValidationError(
+        `Migration initialization failed: an object named '${MIGRATIONS_TABLE}' exists but it is a ${type}, not a table.`
+      );
+    }
+    return true;
+  }
+  return false;
 }
 
 /**
