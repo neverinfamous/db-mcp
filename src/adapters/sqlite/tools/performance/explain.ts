@@ -58,7 +58,7 @@ export function createExplainQueryTool(adapter: SqliteAdapter): ToolDefinition {
         
         return {
           success: true,
-          query: input.query,
+          query: input.query.length > 1000 ? input.query.slice(0, 1000) + "..." : input.query,
           plan: result.rows ?? [],
         };
       } catch (error: unknown) {
@@ -129,7 +129,7 @@ export function createQueryCostTool(adapter: SqliteAdapter): ToolDefinition {
         
         return {
           success: true,
-          query: input.query,
+          query: input.query.length > 1000 ? input.query.slice(0, 1000) + "..." : input.query,
           estimatedRows: 0, // SQLite explain doesn't return estimated rows by default
           cost,
           plan: result.rows ?? [],

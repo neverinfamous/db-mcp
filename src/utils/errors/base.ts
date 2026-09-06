@@ -67,6 +67,14 @@ export class DbMcpError extends Error {
    * Convert to structured response object
    */
   toResponse(): ErrorResponse {
+    let safeDetails = this.details;
+    if (safeDetails !== undefined && typeof safeDetails["sql"] === "string" && safeDetails["sql"].length > 1000) {
+      safeDetails = {
+        ...safeDetails,
+        sql: safeDetails["sql"].slice(0, 1000) + "...",
+      };
+    }
+
     return {
       success: false,
       error: this.message,
@@ -74,7 +82,7 @@ export class DbMcpError extends Error {
       category: this.category,
       suggestion: this.suggestion,
       recoverable: this.recoverable,
-      details: this.details,
+      details: safeDetails,
     };
   }
 }
