@@ -304,8 +304,8 @@ export function createMigrationRisksTool(
             }
 
             // ALTER TABLE limitations
-            if (upper.startsWith("ALTER TABLE")) {
-              if (upper.includes("DROP COLUMN")) {
+            if (/^ALTER\s+TABLE/i.test(cleanedPart)) {
+              if (/\bDROP\s+COLUMN\b/i.test(cleanedPart)) {
                 addRisk(
                   "high",
                   "alter_limitation",
@@ -313,7 +313,7 @@ export function createMigrationRisksTool(
                   "Verify SQLite version >= 3.35.0, or use the copy-table strategy.",
                 );
               }
-              if (upper.includes("RENAME COLUMN")) {
+              if (/\bRENAME\s+COLUMN\b/i.test(cleanedPart)) {
                 addRisk(
                   "medium",
                   "alter_limitation",
@@ -322,8 +322,8 @@ export function createMigrationRisksTool(
                 );
               }
               const isAddColumn = /\bADD\s+(?:COLUMN\s+)?/i.test(cleanedPart);
-              if (isAddColumn && upper.includes("NOT NULL")) {
-                if (!upper.includes("DEFAULT")) {
+              if (isAddColumn && /\bNOT\s+NULL\b/i.test(cleanedPart)) {
+                if (!/\bDEFAULT\b/i.test(cleanedPart)) {
                   addRisk(
                     "high",
                     "alter_limitation",
@@ -332,7 +332,7 @@ export function createMigrationRisksTool(
                   );
                 }
               }
-              if (isAddColumn && upper.includes("PRIMARY KEY")) {
+              if (isAddColumn && /\bPRIMARY\s+KEY\b/i.test(cleanedPart)) {
                 addRisk(
                   "critical",
                   "alter_limitation",
@@ -340,7 +340,7 @@ export function createMigrationRisksTool(
                   "Use the copy-table strategy: create new table, copy data, drop old, rename.",
                 );
               }
-              if (isAddColumn && upper.includes("UNIQUE")) {
+              if (isAddColumn && /\bUNIQUE\b/i.test(cleanedPart)) {
                 addRisk(
                   "high",
                   "alter_limitation",
@@ -348,7 +348,7 @@ export function createMigrationRisksTool(
                   "Verify no duplicate values exist, or add the column as nullable first.",
                 );
               }
-              if (upper.includes("ADD CONSTRAINT")) {
+              if (/\bADD\s+CONSTRAINT\b/i.test(cleanedPart)) {
                 addRisk(
                   "critical",
                   "alter_limitation",
@@ -359,7 +359,7 @@ export function createMigrationRisksTool(
             }
 
             // DROP TABLE risks
-            if (upper.startsWith("DROP TABLE")) {
+            if (/^DROP\s+TABLE/i.test(cleanedPart)) {
               const dropTableRegex =
                 /DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:(?:\w+|"[^"]+"|'[^']+'|`[^`]+`|\[[^\]]+\])\.)?(?:"([^"]+)"|'([^']+)'|`([^`]+)`|\[([^\]]+)\]|(\w+))/i;
               const tableMatch = dropTableRegex.exec(cleanedPart);
@@ -399,7 +399,7 @@ export function createMigrationRisksTool(
             }
 
           // DROP INDEX risks
-          if (upper.startsWith("DROP INDEX")) {
+          if (/^DROP\s+INDEX/i.test(cleanedPart)) {
             addRisk(
               "medium",
               "index_removal",
@@ -409,7 +409,7 @@ export function createMigrationRisksTool(
           }
 
           // DELETE without WHERE
-          if (upper.startsWith("DELETE") && !upper.includes("WHERE")) {
+          if (/^DELETE\b/i.test(cleanedPart) && !/\bWHERE\b/i.test(cleanedPart)) {
             addRisk(
               "critical",
               "data_loss",
@@ -419,7 +419,7 @@ export function createMigrationRisksTool(
           }
 
           // VACUUM considerations
-          if (upper.startsWith("VACUUM")) {
+          if (/^VACUUM\b/i.test(cleanedPart)) {
             addRisk(
               "medium",
               "performance",
