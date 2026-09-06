@@ -64,11 +64,11 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
         const column = sanitizeIdentifier(input.column);
 
         let sql = `SELECT
-                  COUNT(CASE WHEN typeof(${column}) IN ('integer', 'real') THEN ${column} END) as count,
-                  SUM(CASE WHEN typeof(${column}) IN ('integer', 'real') THEN ${column} END) as sum,
-                  AVG(CASE WHEN typeof(${column}) IN ('integer', 'real') THEN ${column} END) as avg,
-                  MIN(CASE WHEN typeof(${column}) IN ('integer', 'real') THEN ${column} END) as min,
-                  MAX(CASE WHEN typeof(${column}) IN ('integer', 'real') THEN ${column} END) as max
+                  COUNT(CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN ${column} END) as count,
+                  SUM(CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN ${column} END) as sum,
+                  AVG(CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN ${column} END) as avg,
+                  MIN(CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN ${column} END) as min,
+                  MAX(CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN ${column} END) as max
               FROM ${table}`;
 
         if (input.conditions || input.whereClause) {
@@ -252,7 +252,7 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
 
         let sql = `SELECT ${groupByColumn}, `;
         if (statType !== "count") {
-          sql += `${statFunc}(CASE WHEN typeof(${valueColumn}) IN ('integer', 'real') THEN ${valueColumn} END) as stat_value`;
+          sql += `${statFunc}(CASE WHEN typeof(${valueColumn}) IN ('integer', 'real') AND ${valueColumn} > -9e999 AND ${valueColumn} < 9e999 THEN ${valueColumn} END) as stat_value`;
         } else {
           sql += `${statFunc}(${valueColumn}) as stat_value`;
         }
