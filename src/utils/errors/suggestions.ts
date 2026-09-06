@@ -276,6 +276,13 @@ const ERROR_SUGGESTIONS: {
     code: "TRANSACTION_CONFLICT",
   },
   {
+    pattern: /cannot VACUUM from within a transaction/i,
+    suggestion:
+      "VACUUM cannot be run from within a transaction. Commit or rollback the current transaction first.",
+    category: ErrorCategory.QUERY,
+    code: "TRANSACTION_CONFLICT",
+  },
+  {
     pattern: /no transaction is active/i,
     suggestion:
       "No transaction is active. Start a transaction using sqlite_transaction_begin first.",
