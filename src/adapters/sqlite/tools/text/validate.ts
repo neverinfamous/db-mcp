@@ -94,7 +94,9 @@ export function createTextNormalizeTool(
             } else if (rawOriginal instanceof Uint8Array) {
               original = new TextDecoder().decode(rawOriginal);
             } else {
-              original = JSON.stringify(rawOriginal);
+              original = JSON.stringify(rawOriginal, (_: string, v: unknown): unknown =>
+                typeof v === "bigint" ? v.toString() : v
+              );
             }
             let normalized: string;
 
@@ -217,7 +219,9 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
           } else if (rawValue instanceof Uint8Array) {
             value = new TextDecoder().decode(rawValue);
           } else {
-            value = JSON.stringify(rawValue);
+            value = JSON.stringify(rawValue, (_: string, v: unknown): unknown =>
+              typeof v === "bigint" ? v.toString() : v
+            );
           }
           // Display actual value: null for null/undefined, otherwise the value (truncated if long)
           const displayValue =
