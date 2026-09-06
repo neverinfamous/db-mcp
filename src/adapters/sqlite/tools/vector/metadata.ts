@@ -234,19 +234,14 @@ export function createVectorNormalizeTool(): ToolDefinition {
         const normalized = normalizeVector(input.vector);
 
         const originalMagnitude = vectorMagnitude(input.vector);
-        if (!Number.isFinite(originalMagnitude)) {
-          throw new ValidationError(
-            "Vector magnitude resulted in a non-finite value (e.g. overflow)",
-            "VECTOR_CALCULATION_ERROR"
-          );
-        }
-
-        return Promise.resolve({
+        const result = {
           success: true,
           original: input.vector,
           normalized,
-          originalMagnitude,
-        });
+          ...(Number.isFinite(originalMagnitude) ? { originalMagnitude } : {})
+        };
+
+        return Promise.resolve(result);
       } catch (error: unknown) {
         return Promise.resolve(formatHandlerError(error));
       }

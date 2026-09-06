@@ -85,9 +85,23 @@ export function vectorMagnitude(v: number[]): number {
 }
 
 export function normalizeVector(v: number[]): number[] {
-  const norm = vectorMagnitude(v);
-  if (norm === 0 || Number.isNaN(norm) || !Number.isFinite(norm)) return v;
-  return v.map((x) => x / norm);
+  let max = 0;
+  for (const val of v) {
+    const abs = Math.abs(val ?? 0);
+    if (abs > max) max = abs;
+  }
+  if (max === 0) return v;
+
+  let sum = 0;
+  for (const val of v) {
+    const scaled = (val ?? 0) / max;
+    sum += scaled * scaled;
+  }
+
+  const sqrtSum = Math.sqrt(sum);
+  if (sqrtSum === 0 || Number.isNaN(sqrtSum)) return v;
+
+  return v.map((val) => ((val ?? 0) / max) / sqrtSum);
 }
 
 export function parseVector(value: unknown): number[] {

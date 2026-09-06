@@ -331,7 +331,6 @@ export function createVectorBatchStoreTool(
           }
         }
 
-        const CHUNK_SIZE = 500;
         let stored = 0;
 
         // Collect all unique metadata keys across all items
@@ -351,6 +350,10 @@ export function createVectorBatchStoreTool(
           metadataCols = ", " + metadataKeysArr.map(k => sanitizeIdentifier(k)).join(", ");
           metadataUpdates = ", " + metadataKeysArr.map(k => `${sanitizeIdentifier(k)} = excluded.${sanitizeIdentifier(k)}`).join(", ");
         }
+
+        const MAX_VARIABLES = 32000;
+        const varsPerItem = hasDimsColumn ? 3 + metadataKeysArr.length : 2 + metadataKeysArr.length;
+        const CHUNK_SIZE = Math.max(1, Math.min(500, Math.floor(MAX_VARIABLES / varsPerItem)));
 
         for (let i = 0; i < input.items.length; i += CHUNK_SIZE) {
           const chunk = input.items.slice(i, i + CHUNK_SIZE);
