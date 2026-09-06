@@ -209,7 +209,6 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
             }
           }
 
-          try {
             const result = await adapter.executeReadQuery(sql, queryParams);
             const row = result.rows?.[0] ?? {};
 
@@ -244,11 +243,6 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
                       : (Number.isNaN(Number(max)) ? null : Number(max)),
               });
             }
-          } catch {
-            for (const col of validColumns) {
-              summaries.push({ column: col, error: "Query failed" });
-            }
-          }
         }
 
         return {
