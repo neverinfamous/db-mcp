@@ -167,6 +167,20 @@ const ERROR_SUGGESTIONS: {
     category: ErrorCategory.RESOURCE,
     code: "DATABASE_NOT_FOUND",
   },
+  {
+    pattern: /database .+ is already in use/i,
+    suggestion:
+      "The specified alias or database is already attached. Use a different alias or detach it first.",
+    category: ErrorCategory.VALIDATION,
+    code: "DATABASE_ALREADY_ATTACHED",
+  },
+  {
+    pattern: /unable to open database/i,
+    suggestion:
+      "Failed to open the database file. Check that the path exists, is accessible, and is a valid SQLite database.",
+    category: ErrorCategory.RESOURCE,
+    code: "DATABASE_OPEN_FAILED",
+  },
 
   // JSON-specific errors — often caused by wrong column name
   {
