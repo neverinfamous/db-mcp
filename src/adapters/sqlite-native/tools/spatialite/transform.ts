@@ -164,18 +164,38 @@ export function createGeometryTransformTool(adapter: NativeSqliteAdapter): ToolD
         const result = await adapter.executeReadQuery(query, queryParams);
         const wktResult = result.rows?.[0]?.["result"] as string | undefined;
 
-        // Check for null result indicating invalid geometry input
+        // Check for null result which can mean invalid geometry OR empty spatial result (e.g., disjoint intersection)
         if (wktResult === null || wktResult === undefined) {
-          const errorMsg = binaryOps.includes(input.operation)
-            ? `Invalid geometry: Could not parse '${input.geometry1}' or '${input.geometry2}' as WKT`
-            : `Invalid geometry: '${input.geometry1}' could not be parsed as WKT`;
+          // Verify if the input geometries were actually invalid
+          const validityQuery = binaryOps.includes(input.operation)
+            ? `SELECT GeomFromText(?) IS NULL as g1_invalid, GeomFromText(?) IS NULL as g2_invalid`
+            : `SELECT GeomFromText(?) IS NULL as g1_invalid`;
+          const validityParams = binaryOps.includes(input.operation)
+            ? [input.geometry1, input.geometry2]
+            : [input.geometry1];
 
+          const validityCheck = await adapter.executeReadQuery(validityQuery, validityParams);
+          const g1Invalid = validityCheck.rows?.[0]?.["g1_invalid"] === 1;
+          const g2Invalid = binaryOps.includes(input.operation) && validityCheck.rows?.[0]?.["g2_invalid"] === 1;
+
+          if (g1Invalid || g2Invalid) {
+            const errorMsg = binaryOps.includes(input.operation)
+              ? `Invalid geometry: Could not parse '${input.geometry1}' or '${input.geometry2}' as WKT`
+              : `Invalid geometry: '${input.geometry1}' could not be parsed as WKT`;
+
+            return {
+              success: false,
+              error: errorMsg,
+              code: "VALIDATION_ERROR",
+              category: "validation" as const,
+              recoverable: false,
+            };
+          }
+
+          // If geometries are valid but result is null, it's a valid empty result
           return {
-            success: false,
-            error: errorMsg,
-            code: "VALIDATION_ERROR",
-            category: "validation" as const,
-            recoverable: false,
+            success: true,
+            operation: input.operation,
           };
         }
 
