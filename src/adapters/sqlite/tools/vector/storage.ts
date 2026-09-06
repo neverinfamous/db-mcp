@@ -107,8 +107,8 @@ export async function validateDimensions(
 
   // Try DDL-based check first (works even on empty tables)
   const ddlResult = await adapter.executeReadQuery(
-    `SELECT sql FROM sqlite_master WHERE type='table' AND name=?`,
-    [tableName],
+    `SELECT sql FROM sqlite_master WHERE type='table' AND name COLLATE NOCASE = ? UNION ALL SELECT sql FROM sqlite_temp_master WHERE type='table' AND name COLLATE NOCASE = ?`,
+    [tableName, tableName],
   );
   const ddlSql = ddlResult.rows?.[0]?.["sql"] as string | undefined;
   if (ddlSql) {
