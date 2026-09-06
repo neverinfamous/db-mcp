@@ -63,7 +63,7 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
             );
           }
           const tableCheck = await adapter.executeReadQuery(
-            `SELECT 1 FROM sqlite_master WHERE name=? AND type IN ('table', 'view') UNION ALL SELECT 1 FROM sqlite_temp_master WHERE name=? AND type IN ('table', 'view')`,
+            `SELECT 1 FROM sqlite_master WHERE name=? COLLATE NOCASE AND type IN ('table', 'view') UNION ALL SELECT 1 FROM sqlite_temp_master WHERE name=? COLLATE NOCASE AND type IN ('table', 'view')`,
             [input.table, input.table],
           );
           if ((tableCheck.rows?.length ?? 0) === 0) {
@@ -199,7 +199,7 @@ export function createCreateTriggerTool(
 
       // Verify table exists
       const tableCheck = await adapter.executeReadQuery(
-        `SELECT type FROM sqlite_temp_master WHERE name=? AND type IN ('table', 'view') UNION ALL SELECT type FROM sqlite_master WHERE name=? AND type IN ('table', 'view')`,
+        `SELECT type FROM sqlite_temp_master WHERE name=? COLLATE NOCASE AND type IN ('table', 'view') UNION ALL SELECT type FROM sqlite_master WHERE name=? COLLATE NOCASE AND type IN ('table', 'view')`,
         [input.table, input.table],
       );
       if ((tableCheck.rows?.length ?? 0) === 0) {
@@ -357,7 +357,7 @@ export function createDropTriggerTool(adapter: SqliteAdapter): ToolDefinition {
 
       // Check if trigger exists
       const triggerCheck = await adapter.executeReadQuery(
-        `SELECT 1 FROM sqlite_master WHERE type='trigger' AND name=? UNION ALL SELECT 1 FROM sqlite_temp_master WHERE type='trigger' AND name=?`,
+        `SELECT 1 FROM sqlite_master WHERE type='trigger' AND name=? COLLATE NOCASE UNION ALL SELECT 1 FROM sqlite_temp_master WHERE type='trigger' AND name=? COLLATE NOCASE`,
         [input.name, input.name],
       );
       const triggerExists = (triggerCheck.rows?.length ?? 0) > 0;
