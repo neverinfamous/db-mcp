@@ -65,7 +65,7 @@ export async function isMigrationTableInitialized(
     const type = result.rows[0]?.["type"];
     if (type !== "table") {
       throw new ValidationError(
-        `Migration initialization failed: an object named '${MIGRATIONS_TABLE}' exists but it is a ${type}, not a table.`
+        `Migration initialization failed: an object named '${MIGRATIONS_TABLE}' exists but it is a ${String(type)}, not a table.`
       );
     }
     return true;
