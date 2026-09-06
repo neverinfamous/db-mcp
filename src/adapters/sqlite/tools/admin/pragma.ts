@@ -16,7 +16,7 @@ import {
   assertSafeIoPath,
   quoteIdentifier,
 } from "../../../../utils/index.js";
-import { formatHandlerError, ValidationError } from "../../../../utils/errors/index.js";
+import { formatHandlerError, ValidationError, ResourceNotFoundError } from "../../../../utils/errors/index.js";
 
 import {
   PragmaDatabaseListOutputSchema,
@@ -339,16 +339,15 @@ export function createPragmaTableInfoTool(
 
         // If no columns returned, the table likely doesn't exist
         if (columns.length === 0) {
-          return {
-            success: false,
-            table: input.table,
-            columns: [],
-            error: `Table '${input.table}' not found or has no columns`,
-            code: "TABLE_NOT_FOUND",
-            category: "resource",
-            recoverable: false,
-            suggestion: "Verify the table name exists using sqlite.schema.listTables()",
-          };
+          throw new ResourceNotFoundError(
+            `Table '${input.table}' not found or has no columns`,
+            "TABLE_NOT_FOUND",
+            {
+              suggestion: "Verify the table name exists using sqlite.schema.listTables()",
+              resourceType: "table",
+              resourceName: input.table,
+            }
+          );
         }
 
         return {
@@ -357,11 +356,7 @@ export function createPragmaTableInfoTool(
           columns,
         };
       } catch (error: unknown) {
-        return {
-          ...formatHandlerError(error),
-          table: "",
-          columns: [],
-        };
+        return formatHandlerError(error);
       }
     },
   };
