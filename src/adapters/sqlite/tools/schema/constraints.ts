@@ -122,11 +122,13 @@ function parseCheckConstraints(ddl: string): string[] {
             } else if (pInString) {
               if (pChar === pStringChar) {
                 if (pNextChar === pStringChar) {
-                  k++;
-                } else {
-                  pInString = false;
+                  k += 2;
+                  continue;
                 }
+                pInString = false;
               }
+              k++;
+              continue;
             } else {
               if (pChar === "-" && pNextChar === "-") {
                 pInLineComment = true;

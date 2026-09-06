@@ -24,18 +24,19 @@ import {
   AlterTableSchema,
   AlterTableOutputSchema,
 } from "../../schemas/schema.js";
+import { validateQuery } from "../../../query-validation.js";
 
 /**
  * Format a default value for SQL.
  * Handles strings, numbers, booleans, NULL, and SQL expressions.
  */
-function formatDefaultValue(value: unknown): string {
+async function formatDefaultValue(value: unknown, adapter: SqliteAdapter): Promise<string> {
   if (value === null || value === undefined) return "NULL";
   if (typeof value === "number" || typeof value === "boolean")
     return String(value);
   if (typeof value === "string") {
-    // Detect SQL expressions (function calls, keywords)
-    const normalized = value.toUpperCase().replace(/\s+/g, "");
+    // Check if it's a SQL expression (contains function call or keywords)
+    const normalized = value.toUpperCase().trim();
     const isSqlExpression =
       normalized === "DATETIME('NOW')" ||
       normalized === "(DATETIME('NOW'))" ||
@@ -43,8 +44,25 @@ function formatDefaultValue(value: unknown): string {
     
     if (isSqlExpression) {
       return normalized.startsWith("(") ? value : `(${value})`;
+    } else if (normalized.startsWith("(") && normalized.endsWith(")")) {
+      // If it starts and ends with parentheses, assume it's an expression like (strftime('%s','now'))
+      try {
+         validateQuery(`SELECT 1 WHERE ${value}`, true);
+         await adapter.executeReadQuery(`EXPLAIN SELECT 1 WHERE ${value}`);
+         return value;
+      } catch {
+         // Fallback to literal string if it doesn't validate as an expression
+         return `'${value.replace(/'/g, "''")}'`;
+      }
+    } else {
+      // Literal string value - quote it
+      return `'${value.replace(/'/g, "''")}'`;
     }
-    return `'${value.replace(/'/g, "''")}'`;
+  } else if (value instanceof Uint8Array || (typeof Buffer !== 'undefined' && Buffer.isBuffer(value))) {
+    const hex = Buffer.from(value as Uint8Array).toString("hex").toUpperCase();
+    return `X'${hex}'`;
+  } else if (value instanceof Date) {
+    return `'${value.toISOString()}'`;
   }
   return `'${JSON.stringify(value).replace(/'/g, "''")}'`;
 }
@@ -217,7 +235,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
             ];
             if (!input.nullable) parts.push("NOT NULL");
             if (input.defaultValue !== undefined) {
-              parts.push(`DEFAULT ${formatDefaultValue(input.defaultValue)}`);
+              parts.push(`DEFAULT ${await formatDefaultValue(input.defaultValue, adapter)}`);
             }
             sql = parts.join(" ");
             break;
