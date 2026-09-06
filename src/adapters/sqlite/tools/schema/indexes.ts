@@ -69,7 +69,7 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
         ) WHERE 1=1
       `;
 
-      if (input.table) {
+      if (input.table !== undefined) {
         // Validate table name
         try {
           sanitizeIdentifier(input.table);
@@ -101,7 +101,7 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
 
       const result = await adapter.executeReadQuery(
         sql,
-        input.table ? [input.table] : undefined,
+        input.table !== undefined ? [input.table] : undefined,
       );
 
       const rows = result.rows ?? [];
