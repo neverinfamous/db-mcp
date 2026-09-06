@@ -54,7 +54,7 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
           : { sql: "", params: [] };
 
         const conditions = (whereSql !== "" ? ` AND ${whereSql}` : "") +
-          ` AND typeof(${safeColumn}) IN ('integer', 'real')`;
+          ` AND typeof(${safeColumn}) IN ('integer', 'real') AND CAST(${safeColumn} AS TEXT) NOT IN ('Inf', '-Inf', 'NaN')`;
 
         if (input.method === "zscore") {
           const threshold = input.threshold ?? 3;

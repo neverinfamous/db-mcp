@@ -70,8 +70,8 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
         const sql = `
           SELECT ${safeXColumn} as x, ${safeYColumn} as y
           FROM ${safeTable}
-          WHERE ${safeXColumn} IS NOT NULL AND typeof(${safeXColumn}) IN ('integer', 'real') 
-            AND ${safeYColumn} IS NOT NULL AND typeof(${safeYColumn}) IN ('integer', 'real')${andClause}
+          WHERE ${safeXColumn} IS NOT NULL AND typeof(${safeXColumn}) IN ('integer', 'real') AND CAST(${safeXColumn} AS TEXT) NOT IN ('Inf', '-Inf', 'NaN')
+            AND ${safeYColumn} IS NOT NULL AND typeof(${safeYColumn}) IN ('integer', 'real') AND CAST(${safeYColumn} AS TEXT) NOT IN ('Inf', '-Inf', 'NaN')${andClause}
         `;
 
         const result = await adapter.executeReadQuery(sql, whereParams);
