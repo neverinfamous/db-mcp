@@ -110,12 +110,26 @@ export async function validateOrderByColumns(
     // Reject expression-like tokens instead of skipping them (CWE-89 remediation)
     if (/[;()+*/]/.test(colName)) {
       throw new DbMcpError(
-        `Invalid ORDER BY expression: '${colName}' contains disallowed characters. Only column names with optional ASC/DESC are permitted.`,
+        `Invalid ORDER BY expression: '${colName}' contains disallowed characters. Only column names with optional ASC/DESC/NULLS FIRST/LAST are permitted.`,
         "NATIVE_WINDOW_INVALID_ORDERBY",
         ErrorCategory.VALIDATION,
       );
     }
-    if (/^(ASC|DESC)$/i.test(colName)) continue;
+    
+    // Validate additional tokens
+    for (let i = 1; i < tokens.length; i++) {
+      const token = tokens[i]?.toUpperCase();
+      if (!token) continue;
+      if (!["ASC", "DESC", "NULLS", "FIRST", "LAST"].includes(token)) {
+        throw new DbMcpError(
+          `Invalid ORDER BY expression: unrecognized token '${token}'. Only ASC, DESC, NULLS FIRST, and NULLS LAST are permitted after the column name.`,
+          "NATIVE_WINDOW_INVALID_ORDERBY",
+          ErrorCategory.VALIDATION,
+        );
+      }
+    }
+
+    if (/^(ASC|DESC|NULLS)$/i.test(colName)) continue;
     // Allow dotted references (table.column) by validating each segment
     if (colName.includes(".")) {
       for (const segment of colName.split(".")) {
@@ -298,11 +312,16 @@ export function sanitizeOrderByExpr(orderBy: string): string {
       sanitizedColName = sanitizeIdentifier(colName);
     }
 
-    const direction = tokens[1];
-    if (direction && /^(ASC|DESC)$/i.test(direction)) {
-      sanitized.push(
-        `${sanitizedColName} ${direction.toUpperCase()}`,
-      );
+    const keywords = [];
+    for (let i = 1; i < tokens.length; i++) {
+      const token = tokens[i]?.toUpperCase();
+      if (token && ["ASC", "DESC", "NULLS", "FIRST", "LAST"].includes(token)) {
+        keywords.push(token);
+      }
+    }
+    
+    if (keywords.length > 0) {
+      sanitized.push(`${sanitizedColName} ${keywords.join(" ")}`);
     } else {
       sanitized.push(sanitizedColName);
     }
