@@ -215,7 +215,9 @@ export function createTextSentimentTool(
                 ? rawOriginal
                 : rawOriginal === null || rawOriginal === undefined
                   ? ""
-                  : JSON.stringify(rawOriginal);
+                  : typeof rawOriginal === "object" && (rawOriginal instanceof Uint8Array || Buffer.isBuffer(rawOriginal))
+                    ? ""
+                    : JSON.stringify(rawOriginal);
 
             const res = analyzeText(original);
             const rawRowid = row["id"];

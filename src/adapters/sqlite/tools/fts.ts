@@ -87,7 +87,7 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
           sanitizeIdentifier(col);
         }
 
-        const columnList = input.columns.join(", ");
+        const columnList = input.columns.map((c) => `"${c}"`).join(", ");
         let options = `tokenize="${input.tokenizer}"`;
         options += `, content="${effectiveContentTable}"`;
 
