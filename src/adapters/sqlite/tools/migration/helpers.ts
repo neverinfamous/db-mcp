@@ -58,8 +58,7 @@ export async function isMigrationTableInitialized(
   adapter: SqliteAdapter,
 ): Promise<boolean> {
   const result = await adapter.executeReadQuery(
-    `SELECT type FROM sqlite_master WHERE name=?`,
-    [MIGRATIONS_TABLE],
+    `SELECT type FROM sqlite_master WHERE name='${MIGRATIONS_TABLE}'`
   );
   if (result.rows && result.rows.length > 0) {
     const type = result.rows[0]?.["type"];
