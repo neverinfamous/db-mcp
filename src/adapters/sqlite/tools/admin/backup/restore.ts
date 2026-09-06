@@ -202,12 +202,6 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
         escapedPath = pathCheck.resolvedPath.replace(/'/g, "''");
       }
 
-      try {
-        await adapter.executeReadQuery("PRAGMA integrity_check(1)");
-      } catch (error: unknown) {
-        return { ...formatHandlerError(error), sourcePath: input.sourcePath };
-      }
-
       await sendProgress(progress, 2, 5, "Attaching backup database...");
 
       try {
@@ -225,6 +219,24 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
           ),
           sourcePath: input.sourcePath,
         };
+      }
+
+      try {
+        const integrityResult = await adapter.executeReadQuery("PRAGMA backup_source.integrity_check(1)");
+        const messages = (integrityResult.rows ?? []).map((r) => r["integrity_check"] as string);
+        if (messages.length === 0 || messages[0] !== "ok") {
+          return {
+            ...formatHandlerError(
+              new ValidationError(
+                `Backup database integrity check failed: ${messages[0] ?? "unknown error"}`,
+                "CORRUPT_BACKUP"
+              )
+            ),
+            sourcePath: input.sourcePath,
+          };
+        }
+      } catch (error: unknown) {
+        return { ...formatHandlerError(error), sourcePath: input.sourcePath };
       }
 
       try {
@@ -427,14 +439,14 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
           success: true,
           message:
             skippedTables.length > 0
-              ? `Database restored from '${input.sourcePath}' with ${skippedTables.length} virtual table(s) skipped`
+              ? `Database restored from '${input.sourcePath}' with ${skippedTables.length} item(s) skipped`
               : `Database restored from '${input.sourcePath}'`,
           sourcePath: input.sourcePath,
           durationMs: duration,
           skippedTables: skippedTables.length > 0 ? skippedTables : undefined,
           note:
             skippedTables.length > 0
-              ? "Some virtual tables could not be restored because their modules are not available in this environment (e.g., FTS5, R-Tree in WASM mode)."
+              ? "Some items could not be restored due to missing modules (e.g., FTS5, R-Tree in WASM mode) or security validation rules."
               : undefined,
         };
       } catch (error: unknown) {
