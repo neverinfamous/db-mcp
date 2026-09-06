@@ -290,10 +290,6 @@ export function createVectorDistanceTool(): ToolDefinition {
               result = 0;
             }
             break;
-          default:
-            throw new ValidationError(
-              `Invalid metric '${input.metric}'. Valid values: cosine, euclidean, dot`
-            );
         }
 
         if (!Number.isFinite(result)) {

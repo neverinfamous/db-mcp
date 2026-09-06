@@ -336,8 +336,16 @@ export const VectorDistanceSchema = z.preprocess(
       z.array(z.number().refine(Number.isFinite)).describe("Second vector"),
     ),
     metric: z.preprocess(
-      (val) => (typeof val === "string" ? val.trim().toLowerCase() : val),
-      z.string().optional().default("cosine"),
+      (val) => {
+        if (typeof val === "string") {
+          const lower = val.trim().toLowerCase();
+          if (lower === "l2" || lower === "euclidean_distance") return "euclidean";
+          if (lower === "inner_product" || lower === "innerproduct" || lower === "ip") return "dot";
+          return lower;
+        }
+        return val;
+      },
+      z.enum(["cosine", "euclidean", "dot"]).optional().default("cosine"),
     ),
   }),
 );
