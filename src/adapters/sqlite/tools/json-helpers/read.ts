@@ -325,7 +325,6 @@ export function createAnalyzeJsonSchemaTool(
             const jsonStr = Buffer.isBuffer(jsonData) ? jsonData.toString("utf8") : jsonData;
             const parsed: unknown =
               typeof jsonStr === "string" ? JSON.parse(jsonStr) : jsonStr;
-            console.log("DEBUG JSON DATA", { type: typeof jsonData, isBuf: Buffer.isBuffer(jsonData), jsonStrType: typeof jsonStr, parsed });
 
             let currentRootType: string;
             if (parsed === null) {
