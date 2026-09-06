@@ -92,9 +92,9 @@ export const StatsHypothesisOutputSchema = z
   .extend(ErrorFieldsMixin.shape);
 
 export const CorrelationSchema = z.object({
-  table: z.string().describe("Table name"),
-  column1: z.string().describe("First numeric column"),
-  column2: z.string().describe("Second numeric column"),
+  table: z.string().trim().min(1).describe("Table name"),
+  column1: z.string().trim().min(1).describe("First numeric column"),
+  column2: z.string().trim().min(1).describe("Second numeric column"),
   conditions: z
     .array(WhereConditionSchema)
     .optional()
@@ -106,8 +106,8 @@ export const CorrelationSchema = z.object({
 });
 
 export const OutlierSchema = z.object({
-  table: z.string().describe("Table name"),
-  column: z.string().describe("Numeric column to analyze"),
+  table: z.string().trim().min(1).describe("Table name"),
+  column: z.string().trim().min(1).describe("Numeric column to analyze"),
   method: z.preprocess(
     coerceEnumValues(["iqr", "zscore"]),
     z.enum(["iqr", "zscore"]).optional().default("iqr"),
@@ -145,9 +145,9 @@ export const OutlierSchema = z.object({
 });
 
 export const RegressionSchema = z.object({
-  table: z.string().describe("Table name"),
-  xColumn: z.string().describe("Independent variable column"),
-  yColumn: z.string().describe("Dependent variable column"),
+  table: z.string().trim().min(1).describe("Table name"),
+  xColumn: z.string().trim().min(1).describe("Independent variable column"),
+  yColumn: z.string().trim().min(1).describe("Dependent variable column"),
   degree: z.preprocess(
     coerceNumber,
     z.number().optional().default(1).describe("Polynomial degree (1=linear)"),
@@ -163,11 +163,11 @@ export const RegressionSchema = z.object({
 });
 
 export const HypothesisSchema = z.object({
-  table: z.string().describe("Table name"),
+  table: z.string().trim().min(1).describe("Table name"),
   testType: z
     .string()
     .describe("Test type: 'ttest_one', 'ttest_two', or 'chi_square'"),
-  column: z.string().describe("Primary column for analysis"),
+  column: z.string().trim().min(1).describe("Primary column for analysis"),
   column2: z
     .string()
     .optional()
@@ -188,7 +188,7 @@ export const HypothesisSchema = z.object({
 });
 
 export const StatsSampleSchema = z.object({
-  table: z.string().describe("Table name"),
+  table: z.string().trim().min(1).describe("Table name"),
   sampleSize: z.preprocess(
     coerceNumber,
     z
