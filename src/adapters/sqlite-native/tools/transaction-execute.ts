@@ -73,11 +73,8 @@ export function createExecuteInTransactionTool(adapter: NativeSqliteAdapter): To
 
         for (const statement of input.statements) {
           try {
-            // Detect SELECT statements to return row data
-            const isSelect = statement
-              .trim()
-              .toUpperCase()
-              .startsWith("SELECT");
+            const stmt = adapter.getDatabase().prepare(statement);
+            const isSelect = stmt.reader;
 
             if (isSelect) {
               const result = await adapter.executeReadQuery(
@@ -136,9 +133,15 @@ export function createExecuteInTransactionTool(adapter: NativeSqliteAdapter): To
         }
 
         if (transactionStarted) {
-          adapter.commitTransaction();
+          if (adapter.getDatabase().inTransaction) {
+            adapter.commitTransaction();
+          }
         } else if (savepointCreated) {
-          adapter.releaseSavepoint(savepointName);
+          try {
+            adapter.releaseSavepoint(savepointName);
+          } catch {
+            // Ignore if savepoint was already released or rolled back
+          }
         }
 
         if (results.length > 50) {
@@ -168,7 +171,9 @@ export function createExecuteInTransactionTool(adapter: NativeSqliteAdapter): To
         let rollbackFailure: string | undefined;
         if (transactionStarted) {
           try {
-            adapter.rollbackTransaction();
+            if (adapter.getDatabase().inTransaction) {
+              adapter.rollbackTransaction();
+            }
           } catch (rbError) {
             rollbackFailure =
               rbError instanceof Error ? rbError.message : String(rbError);
