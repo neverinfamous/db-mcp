@@ -118,10 +118,10 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
                 if (Buffer.isBuffer(finalValue)) {
                   // leave as is
                 } else if (ArrayBuffer.isView(finalValue) || Object.prototype.toString.call(finalValue) === "[object ArrayBuffer]" || Object.prototype.toString.call(finalValue) === "[object Uint8Array]") {
-                  finalValue = Buffer.from(finalValue as any);
+                  finalValue = Buffer.from(finalValue as ArrayBuffer);
                 } else if (finalValue instanceof Date || Object.prototype.toString.call(finalValue) === "[object Date]") {
-                  const d = finalValue as Date;
-                  if (isNaN(d.getTime?.() ?? Date.parse(d as unknown as string))) {
+                  const timeValue = finalValue instanceof Date ? finalValue.getTime() : new Date(finalValue as string | number | Date).getTime();
+                  if (isNaN(timeValue)) {
                     return {
                       success: false,
                       error: `Invalid date value for column: '${key}'`,
@@ -130,7 +130,7 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
                       recoverable: false,
                     };
                   }
-                  finalValue = d.toISOString ? d.toISOString() : new Date(d as any).toISOString();
+                  finalValue = new Date(finalValue as string | number | Date).toISOString();
                 } else {
                   finalValue = JSON.stringify(finalValue);
                 }
@@ -209,10 +209,10 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
               if (Buffer.isBuffer(finalValue)) {
                 // leave as is
               } else if (ArrayBuffer.isView(finalValue) || Object.prototype.toString.call(finalValue) === "[object ArrayBuffer]" || Object.prototype.toString.call(finalValue) === "[object Uint8Array]") {
-                finalValue = Buffer.from(finalValue as any);
+                finalValue = Buffer.from(finalValue as ArrayBuffer);
               } else if (finalValue instanceof Date || Object.prototype.toString.call(finalValue) === "[object Date]") {
-                const d = finalValue as Date;
-                if (isNaN(d.getTime?.() ?? Date.parse(d as unknown as string))) {
+                const timeValue = finalValue instanceof Date ? finalValue.getTime() : new Date(finalValue as string | number | Date).getTime();
+                if (isNaN(timeValue)) {
                   return {
                     success: false,
                     error: `Invalid date value for column: '${key}'`,
@@ -221,7 +221,7 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
                     recoverable: false,
                   };
                 }
-                finalValue = d.toISOString ? d.toISOString() : new Date(d as any).toISOString();
+                finalValue = new Date(finalValue as string | number | Date).toISOString();
               } else {
                 finalValue = JSON.stringify(finalValue);
               }
