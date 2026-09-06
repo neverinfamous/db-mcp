@@ -23,6 +23,7 @@ import {
   sanitizeIdentifier,
   validateJsonPath,
 } from "../../../../utils/index.js";
+import { isJsonbSupported } from "../../json-utils.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -190,8 +191,15 @@ export function createJsonSetTool(adapter: SqliteAdapter): ToolDefinition {
         const valueJson = JSON.stringify(input.value);
         // validateWhereClause() removed
         const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
-        const sql = `UPDATE ${table} SET ${column} = json_set(ifnull(${column}, '{}'), ?, json(?))${whereSql ? " WHERE " + whereSql : ""}`;
-        queryParams.push(input.path, valueJson, ...whereParams);
+        
+        let sql: string;
+        if (isJsonbSupported()) {
+          sql = `UPDATE ${table} SET ${column} = CASE WHEN typeof(${column}) = 'blob' THEN jsonb_set(ifnull(${column}, '{}'), ?, json(?)) ELSE json_set(ifnull(${column}, '{}'), ?, json(?)) END${whereSql ? " WHERE " + whereSql : ""}`;
+          queryParams.push(input.path, valueJson, input.path, valueJson, ...whereParams);
+        } else {
+          sql = `UPDATE ${table} SET ${column} = json_set(ifnull(${column}, '{}'), ?, json(?))${whereSql ? " WHERE " + whereSql : ""}`;
+          queryParams.push(input.path, valueJson, ...whereParams);
+        }
 
         const result = await adapter.executeWriteQuery(sql, queryParams);
 
@@ -242,8 +250,15 @@ export function createJsonRemoveTool(adapter: SqliteAdapter): ToolDefinition {
 
         // validateWhereClause() removed
         const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
-        const sql = `UPDATE ${table} SET ${column} = json_remove(${column}, ?)${whereSql ? " WHERE " + whereSql : ""}`;
-        queryParams.push(input.path, ...whereParams);
+        
+        let sql: string;
+        if (isJsonbSupported()) {
+          sql = `UPDATE ${table} SET ${column} = CASE WHEN typeof(${column}) = 'blob' THEN jsonb_remove(${column}, ?) ELSE json_remove(${column}, ?) END${whereSql ? " WHERE " + whereSql : ""}`;
+          queryParams.push(input.path, input.path, ...whereParams);
+        } else {
+          sql = `UPDATE ${table} SET ${column} = json_remove(${column}, ?)${whereSql ? " WHERE " + whereSql : ""}`;
+          queryParams.push(input.path, ...whereParams);
+        }
 
         const result = await adapter.executeWriteQuery(sql, queryParams);
 
@@ -436,8 +451,14 @@ export function createJsonArrayAppendTool(
           );
         }
 
-        const sql = `UPDATE ${table} SET ${column} = json_set(ifnull(${column}, '{}'), ?, json_insert(ifnull(json_extract(${column}, ?), '[]'), '$[#]', json(?)))${whereSql ? " WHERE " + whereSql : ""}`;
-        queryParams.push(input.path, input.path, valueJson, ...whereParams);
+        let sql: string;
+        if (isJsonbSupported()) {
+          sql = `UPDATE ${table} SET ${column} = CASE WHEN typeof(${column}) = 'blob' THEN jsonb_set(ifnull(${column}, '{}'), ?, json_insert(ifnull(json_extract(${column}, ?), '[]'), '$[#]', json(?))) ELSE json_set(ifnull(${column}, '{}'), ?, json_insert(ifnull(json_extract(${column}, ?), '[]'), '$[#]', json(?))) END${whereSql ? " WHERE " + whereSql : ""}`;
+          queryParams.push(input.path, input.path, valueJson, input.path, input.path, valueJson, ...whereParams);
+        } else {
+          sql = `UPDATE ${table} SET ${column} = json_set(ifnull(${column}, '{}'), ?, json_insert(ifnull(json_extract(${column}, ?), '[]'), '$[#]', json(?)))${whereSql ? " WHERE " + whereSql : ""}`;
+          queryParams.push(input.path, input.path, valueJson, ...whereParams);
+        }
 
         const result = await adapter.executeWriteQuery(sql, queryParams);
 

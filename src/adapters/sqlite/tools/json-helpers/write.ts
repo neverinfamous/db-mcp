@@ -29,6 +29,7 @@ import {
   quoteIdentifier,
   validateJsonPath,
 } from "../../../../utils/index.js";
+import { isJsonbSupported } from "../../json-utils.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -145,11 +146,21 @@ export function createJsonUpdateTool(adapter: SqliteAdapter): ToolDefinition {
         const valueJson = JSON.stringify(input.value);
         // validateWhereClause() removed
         const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
-        let sql = `UPDATE ${safeTable} SET ${safeColumn} = json_replace(${safeColumn}, ?, json(?))`;
-        if (whereSql) {
-          sql += ` WHERE ${whereSql}`;
+        let sql: string;
+        
+        if (isJsonbSupported()) {
+          sql = `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN typeof(${safeColumn}) = 'blob' THEN jsonb_replace(${safeColumn}, ?, json(?)) ELSE json_replace(${safeColumn}, ?, json(?)) END`;
+          if (whereSql) {
+            sql += ` WHERE ${whereSql}`;
+          }
+          queryParams.push(input.path, valueJson, input.path, valueJson, ...whereParams);
+        } else {
+          sql = `UPDATE ${safeTable} SET ${safeColumn} = json_replace(${safeColumn}, ?, json(?))`;
+          if (whereSql) {
+            sql += ` WHERE ${whereSql}`;
+          }
+          queryParams.push(input.path, valueJson, ...whereParams);
         }
-        queryParams.push(input.path, valueJson, ...whereParams);
 
         const result = await adapter.executeWriteQuery(sql, queryParams);
 
@@ -217,8 +228,13 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
         
         // Deep merge or non-object primitives -> use json_patch
         if (input.deep || typeof input.mergeData !== "object" || input.mergeData === null || Array.isArray(input.mergeData)) {
-          sql = `UPDATE ${safeTable} SET ${safeColumn} = json_patch(${safeColumn}, json(?))`;
-          queryParams.push(mergeJson);
+          if (isJsonbSupported()) {
+            sql = `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN typeof(${safeColumn}) = 'blob' THEN jsonb_patch(${safeColumn}, json(?)) ELSE json_patch(${safeColumn}, json(?)) END`;
+            queryParams.push(mergeJson, mergeJson);
+          } else {
+            sql = `UPDATE ${safeTable} SET ${safeColumn} = json_patch(${safeColumn}, json(?))`;
+            queryParams.push(mergeJson);
+          }
         } else {
           // Shallow merge -> use json_set on top-level keys
           const keys = Object.keys(input.mergeData);
@@ -230,22 +246,37 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
             };
           }
           
+          const isJsonb = isJsonbSupported();
+          
           // Chunk json_set calls to avoid SQLite 127 argument limit
           let setExpr = safeColumn;
+          let setExprBlob = safeColumn;
+          const chunkParams: unknown[] = [];
           for (let i = 0; i < keys.length; i += 60) {
             const chunk = keys.slice(i, i + 60);
             setExpr = `json_set(${setExpr}`;
+            if (isJsonb) setExprBlob = `jsonb_set(${setExprBlob}`;
+            
             for (const key of chunk) {
               const val = input.mergeData[key];
               const valJson = JSON.stringify(val);
               const safeKey = key.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
               setExpr += `, ?, json(?)`;
-              queryParams.push(`$."${safeKey}"`);
-              queryParams.push(valJson);
+              if (isJsonb) setExprBlob += `, ?, json(?)`;
+              chunkParams.push(`$."${safeKey}"`);
+              chunkParams.push(valJson);
             }
             setExpr += `)`;
+            if (isJsonb) setExprBlob += `)`;
           }
-          sql = `UPDATE ${safeTable} SET ${safeColumn} = ${setExpr}`;
+          
+          if (isJsonb) {
+             sql = `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN typeof(${safeColumn}) = 'blob' THEN ${setExprBlob} ELSE ${setExpr} END`;
+             queryParams.push(...chunkParams, ...chunkParams);
+          } else {
+             sql = `UPDATE ${safeTable} SET ${safeColumn} = ${setExpr}`;
+             queryParams.push(...chunkParams);
+          }
         }
         
         if (whereSql) {
