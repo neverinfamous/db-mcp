@@ -62,9 +62,9 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
         const column = sanitizeIdentifier(input.column);
 
         let minMaxSql = `SELECT 
-          MIN(CASE WHEN typeof(${column}) IN ('integer', 'real') THEN ${column} END) as min_val, 
-          MAX(CASE WHEN typeof(${column}) IN ('integer', 'real') THEN ${column} END) as max_val, 
-          COUNT(CASE WHEN typeof(${column}) IN ('integer', 'real') THEN ${column} END) as cnt 
+          MIN(CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN ${column} END) as min_val, 
+          MAX(CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN ${column} END) as max_val, 
+          COUNT(CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN ${column} END) as cnt 
         FROM ${table}`;
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
