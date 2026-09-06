@@ -44,10 +44,10 @@ export const SchemaSnapshotShape = z.object({
             }),
           )
           .optional(),
-      }),
+      }).strict(),
     )
     .optional(),
-  views: z.array(z.object({ name: z.string(), sql: z.string() })).optional(),
+  views: z.array(z.object({ name: z.string(), sql: z.string() }).strict()).optional(),
   indexes: z
     .array(
       z.object({
@@ -55,7 +55,7 @@ export const SchemaSnapshotShape = z.object({
         table: z.string(),
         unique: z.boolean(),
         sql: z.string(),
-      }),
+      }).strict(),
     )
     .optional(),
   triggers: z
@@ -64,10 +64,10 @@ export const SchemaSnapshotShape = z.object({
         name: z.string(),
         table: z.string(),
         sql: z.string(),
-      }),
+      }).strict(),
     )
     .optional(),
-});
+}).strict();
 
 export const SchemaSnapshotOutputSchema = z
   .object({
