@@ -23,6 +23,11 @@ const IndexStatsEntrySchema = z.object({
   columns: z.array(IndexColumnSchema),
 });
 export const IntegrityCheckSchema = z.object({
+  tableName: z
+    .string()
+    .min(1, "Table name cannot be empty")
+    .optional()
+    .describe("Specific table to check (default: all tables)"),
   maxErrors: z.preprocess(
     coerceNumber,
     z
