@@ -58,8 +58,8 @@ export const FtsHeadlineOutputSchema = z
       .array(
         z
           .object({
-            headline: z.string().optional(),
-            snippet: z.string().optional(),
+            headline: z.string().nullable().optional(),
+            snippet: z.string().nullable().optional(),
             rank: z.number().nullable().optional(),
           })
           .loose(),
