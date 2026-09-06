@@ -147,7 +147,7 @@ export const GroupByStatsSchema = z.object({
     coerceEnumValues(["value", "group"]),
     z.enum(["value", "group"]).optional().default("group"),
   ),
-  limit: z.preprocess(coerceNumber, z.number().int().min(1).optional().default(100)),
+  limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(100)),
 });
 
 export const TopNSchema = z.object({
@@ -155,7 +155,7 @@ export const TopNSchema = z.object({
   column: z.string().describe("Column to rank"),
   n: z.preprocess(
     coerceNumber,
-    z.number().int().min(1).optional().default(10).describe("Number of top values"),
+    z.number().int().min(1).max(1000).optional().default(10).describe("Number of top values"),
   ),
   orderDirection: z.preprocess(
     coerceEnumValues(["asc", "desc"]),
@@ -178,7 +178,7 @@ export const TopNSchema = z.object({
 export const DistinctValuesSchema = z.object({
   table: z.string().describe("Table name"),
   column: z.string().describe("Column to get distinct values"),
-  limit: z.preprocess(coerceNumber, z.number().int().min(1).optional().default(100)),
+  limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(100)),
   conditions: z
     .array(WhereConditionSchema)
     .optional()

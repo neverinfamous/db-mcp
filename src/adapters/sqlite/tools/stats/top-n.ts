@@ -60,6 +60,8 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
             "varchar",
             "nvarchar",
             "char",
+            "json",
+            "jsonb",
           ]);
           const LONG_CONTENT_PATTERNS = [
             "description",
