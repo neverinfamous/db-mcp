@@ -78,6 +78,10 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
         };
         if (Object.keys(input.data).length === 0)
           throw new ValidationError("data (or values alias) is required");
+        const hasVersionKey = Object.keys(input.data).some(k => k.toLowerCase() === "_version");
+        if (hasVersionKey) {
+          throw new ValidationError("Cannot manually update _version column. It is managed automatically by OCC triggers.");
+        }
       } catch (error: unknown) {
         return { ...formatHandlerError(error), rowsAffected: 0 };
       }

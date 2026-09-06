@@ -354,8 +354,8 @@ export const CheckVersionSchema = z.object({
     .string()
     .optional()
     .describe("Name of the primary key column (default: 'rowid')"),
-}).refine(data => data.conditions !== undefined || data.rowId !== undefined, {
-  message: "Either conditions or rowId must be provided"
+}).refine(data => (data.conditions && data.conditions.length > 0) || data.rowId !== undefined, {
+  message: "Either non-empty conditions or rowId must be provided to identify the row"
 });
 
 export const CheckVersionOutputSchema = z

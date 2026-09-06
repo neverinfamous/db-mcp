@@ -322,7 +322,8 @@ export function createConditionalUpdateTool(
       const validationError = await validateTableExists(adapter, input.table);
       if (validationError) return validationError;
 
-      if ("_version" in input.data) {
+      const hasVersionKey = Object.keys(input.data).some(k => k.toLowerCase() === "_version");
+      if (hasVersionKey) {
         return formatHandlerError(
           new ValidationError("Cannot manually update _version column. It is managed automatically by OCC triggers.")
         );
