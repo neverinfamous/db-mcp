@@ -213,9 +213,13 @@ export function createListViewsTool(adapter: SqliteAdapter): ToolDefinition {
         );
         const queryParams: unknown[] = [];
 
-        let sql = `SELECT name, sql FROM sqlite_master WHERE type = 'view'`;
+        let sql = `SELECT name, sql FROM (
+          SELECT name, sql FROM sqlite_master WHERE type = 'view'
+          UNION ALL
+          SELECT name, sql FROM sqlite_temp_master WHERE type = 'view'
+        )`;
         if (input.pattern) {
-          sql += ` AND name LIKE ?`;
+          sql += ` WHERE name LIKE ?`;
           queryParams.push(input.pattern);
         }
         sql += ` ORDER BY name`;
