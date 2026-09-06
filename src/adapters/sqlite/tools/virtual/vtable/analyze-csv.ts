@@ -139,7 +139,7 @@ export function createAnalyzeCsvSchemaTool(
           );
         } catch (error: unknown) {
           if (error instanceof Error && error.message.includes("SQL logic error")) {
-            throw new Error("Failed to parse CSV file: the file may be malformed or use an inconsistent number of columns.");
+            throw new Error("Failed to parse CSV file: the file may be malformed or use an inconsistent number of columns.", { cause: error });
           }
           throw error;
         }
