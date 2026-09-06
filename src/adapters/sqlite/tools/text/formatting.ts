@@ -165,9 +165,11 @@ export function createTextTrimTool(adapter: SqliteAdapter): ToolDefinition {
             const rowid =
               typeof rawRowid === "number"
                 ? rawRowid
-                : typeof rawRowid === "string"
-                  ? parseInt(rawRowid, 10) || 0
-                  : 0;
+                : typeof rawRowid === "bigint"
+                  ? Number(rawRowid)
+                  : typeof rawRowid === "string"
+                    ? parseInt(rawRowid, 10) || 0
+                    : 0;
             results.push({ rowid, trimmed: row["trimmed"] });
           }
         }
@@ -242,9 +244,11 @@ export function createTextCaseTool(adapter: SqliteAdapter): ToolDefinition {
             const rowid =
               typeof rawRowid === "number"
                 ? rawRowid
-                : typeof rawRowid === "string"
-                  ? parseInt(rawRowid, 10) || 0
-                  : 0;
+                : typeof rawRowid === "bigint"
+                  ? Number(rawRowid)
+                  : typeof rawRowid === "string"
+                    ? parseInt(rawRowid, 10) || 0
+                    : 0;
             results.push({ rowid, transformed: row["transformed"] });
           }
         }

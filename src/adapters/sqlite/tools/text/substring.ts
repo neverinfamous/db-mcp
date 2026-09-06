@@ -75,9 +75,11 @@ export function createTextSubstringTool(
             const rowid =
               typeof rawRowid === "number"
                 ? rawRowid
-                : typeof rawRowid === "string"
-                  ? parseInt(rawRowid, 10) || 0
-                  : 0;
+                : typeof rawRowid === "bigint"
+                  ? Number(rawRowid)
+                  : typeof rawRowid === "string"
+                    ? parseInt(rawRowid, 10) || 0
+                    : 0;
             results.push({ rowid, substring: row["substring"] });
           }
         }
