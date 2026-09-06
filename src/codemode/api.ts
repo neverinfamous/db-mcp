@@ -26,9 +26,10 @@ import {
 } from "./api-constants.js";
 import { scopesGrantToolAccess } from "../auth/scopes/enforcement.js";
 import {
-  ValidationError,
+  formatHandlerError,
   AuthorizationError,
-} from "../utils/errors/classes.js";
+  ValidationError,
+} from "../utils/errors/index.js";
 
 /**
  * Convert tool name to camelCase method name.
@@ -197,28 +198,32 @@ function createGroupApi(
     const methodName = toolNameToMethodName(tool.name, groupName);
 
     api[methodName] = async (...args: unknown[]) => {
-      if (baseContext?.auth !== undefined) {
-        if (!scopesGrantToolAccess(baseContext.auth.scopes ?? [], tool.name)) {
-          throw new AuthorizationError(
-            `Forbidden: Required scope for tool '${tool.name}' not granted.`,
-          );
+      try {
+        if (baseContext?.auth !== undefined) {
+          if (!scopesGrantToolAccess(baseContext.auth.scopes ?? [], tool.name)) {
+            throw new AuthorizationError(
+              `Forbidden: Required scope for tool '${tool.name}' not granted.`,
+            );
+          }
         }
+
+        const normalizedParams = normalizeParams(methodName, args, groupName) ?? {};
+        const context: RequestContext = {
+          timestamp: baseContext?.timestamp ?? new Date(),
+          requestId: baseContext?.requestId ?? crypto.randomUUID(),
+          isCodeMode: true,
+        };
+        if (baseContext?.server !== undefined) context.server = baseContext.server;
+        if (baseContext?.progressToken !== undefined) context.progressToken = baseContext.progressToken;
+        if (baseContext?.auth !== undefined) context.auth = baseContext.auth;
+        if (baseContext?.clientIp !== undefined) context.clientIp = baseContext.clientIp;
+
+        const result = await tool.handler(normalizedParams, context);
+
+        return result;
+      } catch (error: unknown) {
+        return formatHandlerError(error);
       }
-
-      const normalizedParams = normalizeParams(methodName, args, groupName) ?? {};
-      const context: RequestContext = {
-        timestamp: baseContext?.timestamp ?? new Date(),
-        requestId: baseContext?.requestId ?? crypto.randomUUID(),
-        isCodeMode: true,
-      };
-      if (baseContext?.server !== undefined) context.server = baseContext.server;
-      if (baseContext?.progressToken !== undefined) context.progressToken = baseContext.progressToken;
-      if (baseContext?.auth !== undefined) context.auth = baseContext.auth;
-      if (baseContext?.clientIp !== undefined) context.clientIp = baseContext.clientIp;
-
-      const result = await tool.handler(normalizedParams, context);
-
-      return result;
     };
   }
 
