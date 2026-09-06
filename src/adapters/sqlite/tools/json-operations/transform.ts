@@ -208,7 +208,7 @@ export function createJsonStorageInfoTool(
 
         // Sample rows to detect format
         const col = sanitizeIdentifier(input.column);
-        const sql = `SELECT ${col} as val, json_valid(${col}) as is_valid FROM ${table} LIMIT ${input.sampleSize}`;
+        const sql = `SELECT ${col} as val, json_valid(${col}, 9) as is_valid FROM ${table} LIMIT ${input.sampleSize}`;
         const result = await adapter.executeReadQuery(sql, queryParams);
 
         let textCount = 0;
