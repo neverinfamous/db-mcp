@@ -24,6 +24,28 @@ import { JsonDiffSchema, JsonDiffOutputSchema } from "../../schemas/json.js";
 /** Hard cap to prevent OOM on large tables */
 const MAX_LIMIT = 100;
 
+function isDeepEqual(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== "object" || a === null || typeof b !== "object" || b === null) return false;
+  if (Array.isArray(a)) {
+    if (!Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      if (!isDeepEqual(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  if (Array.isArray(b)) return false;
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (const key of keysA) {
+    if (!Object.prototype.hasOwnProperty.call(b, key) || !isDeepEqual((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key])) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
   return {
     name: "sqlite_json_diff",
@@ -63,15 +85,13 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
-
         // Build query comparing two JSON paths within each row
         // Filter out malformed JSON to prevent the query from throwing MALFORMED_JSON errors
-        let sql = `SELECT rowid,
+        let baseSql = `SELECT rowid,
           json_extract(${column}, ?) as path1_value,
           json_type(${column}, ?) as path1_type,
           json_extract(${column}, ?) as path2_value,
-          json_type(${column}, ?) as path2_type,
-          json_extract(${column}, ?) IS json_extract(${column}, ?) as identical
+          json_type(${column}, ?) as path2_type
         FROM ${table}
         WHERE json_error_position(${column}) = 0`;
 
@@ -80,86 +100,102 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
           input.path1,
           input.path2,
           input.path2,
-          input.path1,
-          input.path2,
         ];
 
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
           if (whereSql !== "") {
-            sql += ` AND (${whereSql})`;
+            baseSql += ` AND (${whereSql})`;
             queryParams.push(...whereParams);
           }
         }
 
         if (input.onlyDifferences) {
-          sql += ` AND json_extract(${column}, ?) IS NOT json_extract(${column}, ?)`;
+          // Use SQLite's string-based IS NOT as a bloom filter.
+          // It will catch all true differences and some false positives (which we filter in JS).
+          baseSql += ` AND json_extract(${column}, ?) IS NOT json_extract(${column}, ?)`;
           queryParams.push(input.path1, input.path2);
         }
 
-        sql += ` LIMIT ${effectiveLimit}`;
-
-        let result;
-        try {
-          result = await adapter.executeReadQuery(sql, queryParams);
-        } catch (error: unknown) {
-          const msg = error instanceof Error ? error.message : String(error);
-          const errCode =
-            error !== null && typeof error === "object" && "code" in error
-              ? (error as { code?: unknown }).code
-              : undefined;
-          if (
-            (errCode === "COLUMN_NOT_FOUND" || msg.includes("no such column")) &&
-            msg.toLowerCase().includes("rowid")
-          ) {
-            const fallbackSql = sql.replace(/^SELECT\s+rowid,/i, "SELECT NULL as rowid,");
-            result = await adapter.executeReadQuery(fallbackSql, queryParams);
-          } else {
-            throw error;
-          }
-        }
-
-        const rows = result.rows ?? [];
-        const n = rows.length;
         const diffs: { rowid?: number; path1Value: unknown; path2Value: unknown; identical: boolean }[] = [];
-        for (let i = 0; i < n; i++) {
-          const row = rows[i];
-          if (row) {
-            const p1Type = row["path1_type"];
-            let p1Val = row["path1_value"];
-            if (p1Type === "null") p1Val = null;
-            else if (p1Type === "true") p1Val = true;
-            else if (p1Type === "false") p1Val = false;
-            else if (p1Type === "object" || p1Type === "array") {
-              try { 
-                p1Val = typeof p1Val === "string" ? JSON.parse(p1Val) : p1Val; 
-              } catch {
-                // Ignore parse errors, fallback to raw string
-              }
-            }
+        let offset = 0;
+        const batchSize = Math.max(50, effectiveLimit * 2);
+        let hasMore = true;
 
-            const p2Type = row["path2_type"];
-            let p2Val = row["path2_value"];
-            if (p2Type === "null") p2Val = null;
-            else if (p2Type === "true") p2Val = true;
-            else if (p2Type === "false") p2Val = false;
-            else if (p2Type === "object" || p2Type === "array") {
-              try { 
-                p2Val = typeof p2Val === "string" ? JSON.parse(p2Val) : p2Val; 
-              } catch {
-                // Ignore parse errors, fallback to raw string
-              }
+        while (diffs.length < effectiveLimit && hasMore) {
+          const sql = baseSql + ` LIMIT ${batchSize} OFFSET ${offset}`;
+          
+          let result;
+          try {
+            result = await adapter.executeReadQuery(sql, queryParams);
+          } catch (error: unknown) {
+            const msg = error instanceof Error ? error.message : String(error);
+            const errCode =
+              error !== null && typeof error === "object" && "code" in error
+                ? (error as { code?: unknown }).code
+                : undefined;
+            if (
+              (errCode === "COLUMN_NOT_FOUND" || msg.includes("no such column")) &&
+              msg.toLowerCase().includes("rowid")
+            ) {
+              const fallbackSql = sql.replace(/^SELECT\s+rowid,/i, "SELECT NULL as rowid,");
+              result = await adapter.executeReadQuery(fallbackSql, queryParams);
+            } else {
+              throw error;
             }
+          }
 
-            const obj: { rowid?: number; path1Value: unknown; path2Value: unknown; identical: boolean } = {
-              path1Value: p1Val,
-              path2Value: p2Val,
-              identical: Boolean(row["identical"]),
-            };
-            if (row["rowid"] !== undefined && row["rowid"] !== null) {
-              obj.rowid = row["rowid"] as number;
+          const rows = result.rows ?? [];
+          if (rows.length < batchSize) {
+            hasMore = false;
+          }
+          offset += rows.length;
+
+          for (const row of rows) {
+            if (diffs.length >= effectiveLimit) break;
+            if (row !== null && row !== undefined) {
+              const p1Type = row["path1_type"];
+              let p1Val = row["path1_value"];
+              if (p1Type === "null") p1Val = null;
+              else if (p1Type === "true") p1Val = true;
+              else if (p1Type === "false") p1Val = false;
+              else if (p1Type === "object" || p1Type === "array") {
+                try { 
+                  p1Val = typeof p1Val === "string" ? JSON.parse(p1Val) : p1Val; 
+                } catch {
+                  // Ignore parse errors, fallback to raw string
+                }
+              }
+
+              const p2Type = row["path2_type"];
+              let p2Val = row["path2_value"];
+              if (p2Type === "null") p2Val = null;
+              else if (p2Type === "true") p2Val = true;
+              else if (p2Type === "false") p2Val = false;
+              else if (p2Type === "object" || p2Type === "array") {
+                try { 
+                  p2Val = typeof p2Val === "string" ? JSON.parse(p2Val) : p2Val; 
+                } catch {
+                  // Ignore parse errors, fallback to raw string
+                }
+              }
+
+              const identical = isDeepEqual(p1Val, p2Val);
+              
+              if (input.onlyDifferences && identical) {
+                continue; // Skip semantic false positives from the bloom filter
+              }
+
+              const obj: { rowid?: number; path1Value: unknown; path2Value: unknown; identical: boolean } = {
+                path1Value: p1Val,
+                path2Value: p2Val,
+                identical,
+              };
+              if (row["rowid"] !== undefined && row["rowid"] !== null) {
+                obj.rowid = row["rowid"] as number;
+              }
+              diffs.push(obj);
             }
-            diffs.push(obj);
           }
         }
 
