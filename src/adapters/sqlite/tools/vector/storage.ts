@@ -136,15 +136,16 @@ export async function validateDimensions(
     const vecCheck = await adapter.executeReadQuery(
       `SELECT ${quotedVecCol} FROM ${quotedTable} WHERE ${quotedVecCol} IS NOT NULL LIMIT 1`,
     );
-    const rawVec = vecCheck.rows?.[0]?.[vectorColumn] as string | undefined;
-    if (rawVec) {
+    const rawVec = vecCheck.rows?.[0]?.[vectorColumn];
+    if (rawVec !== undefined && rawVec !== null) {
       try {
-        const parsed = JSON.parse(rawVec) as unknown;
-        if (Array.isArray(parsed) && parsed.length > 0) {
+        const { parseVector } = await import("./helpers.js");
+        const parsed = parseVector(rawVec);
+        if (parsed.length > 0) {
           expectedDims = parsed.length;
         }
       } catch {
-        // Not valid JSON — skip inference
+        // Not valid format — skip inference
       }
     }
   }
