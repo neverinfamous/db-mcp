@@ -191,7 +191,8 @@ export function createPhoneticMatchTool(
         // against individual words (consistent with advanced_search behavior).
         // SQLite's native soundex() computes on the full string, which doesn't
         // support per-word matching.
-        const sql = `SELECT * FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
+        const selectCols = input.includeRowData ? "*" : column;
+        const sql = `SELECT ${selectCols} FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
         if (input.algorithm === "soundex") {
           const result = await adapter.executeReadQuery(sql, queryParams);
 

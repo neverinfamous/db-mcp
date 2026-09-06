@@ -344,6 +344,8 @@ export function levenshtein(
 export function metaphone(word: string): string {
   const vowels = "AEIOU";
   let result = "";
+  // Guard against massive strings to prevent OOM / CPU exhaustion
+  if (word.length > 255) word = word.slice(0, 255);
   const w = word.toUpperCase().replace(/[^A-Z]/g, "");
 
   for (let i = 0; i < w.length && result.length < 4; i++) {
@@ -407,6 +409,8 @@ export function stripAccents(text: string): string {
  */
 export function soundex(word: string): string {
   if (!word) return "0000";
+  // Guard against massive strings to prevent OOM / CPU exhaustion
+  if (word.length > 255) word = word.slice(0, 255);
   const upper = word.toUpperCase().replace(/[^A-Z]/g, "");
   if (!upper) return "0000";
 
