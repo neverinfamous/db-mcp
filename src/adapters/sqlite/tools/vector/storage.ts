@@ -346,52 +346,31 @@ export function createVectorBatchStoreTool(
         const metadataKeysArr = Array.from(metadataKeys);
         let metadataCols = "";
         let metadataUpdates = "";
+        
+        const escapePath = (k: string): string => '"' + k.replace(/"/g, '\\"') + '"';
+        
         if (metadataKeysArr.length > 0) {
           metadataCols = ", " + metadataKeysArr.map(k => sanitizeIdentifier(k)).join(", ");
           metadataUpdates = ", " + metadataKeysArr.map(k => `${sanitizeIdentifier(k)} = excluded.${sanitizeIdentifier(k)}`).join(", ");
         }
 
-        const MAX_VARIABLES = 32000;
-        const varsPerItem = hasDimsColumn ? 3 + metadataKeysArr.length : 2 + metadataKeysArr.length;
-        const CHUNK_SIZE = Math.max(1, Math.min(500, Math.floor(MAX_VARIABLES / varsPerItem)));
-
-        for (let i = 0; i < input.items.length; i += CHUNK_SIZE) {
-          const chunk = input.items.slice(i, i + CHUNK_SIZE);
-          
-          let itemPlaceholders = "";
-          if (hasDimsColumn) {
-            itemPlaceholders = "(?, ?, ?" + metadataKeysArr.map(() => ", ?").join("") + ")";
-          } else {
-            itemPlaceholders = "(?, ?" + metadataKeysArr.map(() => ", ?").join("") + ")";
-          }
-          const placeholders = chunk.map(() => itemPlaceholders).join(", ");
-            
-          const sql = hasDimsColumn
-            ? `INSERT INTO ${table} (${idColumn}, ${vectorColumn}, dimensions${metadataCols}) VALUES ${placeholders} ON CONFLICT(${idColumn}) DO UPDATE SET ${vectorColumn} = excluded.${vectorColumn}${metadataUpdates}`
-            : `INSERT INTO ${table} (${idColumn}, ${vectorColumn}${metadataCols}) VALUES ${placeholders} ON CONFLICT(${idColumn}) DO UPDATE SET ${vectorColumn} = excluded.${vectorColumn}${metadataUpdates}`;
-            
-          const sqlParams: unknown[] = [];
-          for (const item of chunk) {
-            const vectorJson = JSON.stringify(item.vector);
-            if (hasDimsColumn) {
-              sqlParams.push(item.id, vectorJson, item.vector.length);
-            } else {
-              sqlParams.push(item.id, vectorJson);
-            }
-            
-            for (const key of metadataKeysArr) {
-              let val = item.metadata ? item.metadata[key] : null;
-              if (val === undefined) val = null;
-              if (typeof val === "object" && val !== null) {
-                val = JSON.stringify(val);
-              }
-              sqlParams.push(val);
-            }
-            stored++;
-          }
-          
-          await adapter.executeWriteQuery(sql, sqlParams);
+        // Use json_each to execute the batch in a single atomic statement
+        // This avoids rwLock interleaving and eliminates the variables limit
+        let selectCols = `json_extract(value, '$.id'), json_extract(value, '$.vector')`;
+        if (hasDimsColumn) {
+           selectCols += `, json_array_length(json_extract(value, '$.vector'))`;
         }
+        
+        for (const key of metadataKeysArr) {
+           selectCols += `, json_extract(value, '$.metadata.${escapePath(key)}')`;
+        }
+        
+        const sql = hasDimsColumn
+          ? `INSERT INTO ${table} (${idColumn}, ${vectorColumn}, dimensions${metadataCols}) SELECT ${selectCols} FROM json_each(?) ON CONFLICT(${idColumn}) DO UPDATE SET ${vectorColumn} = excluded.${vectorColumn}${metadataUpdates}`
+          : `INSERT INTO ${table} (${idColumn}, ${vectorColumn}${metadataCols}) SELECT ${selectCols} FROM json_each(?) ON CONFLICT(${idColumn}) DO UPDATE SET ${vectorColumn} = excluded.${vectorColumn}${metadataUpdates}`;
+          
+        await adapter.executeWriteQuery(sql, [JSON.stringify(input.items)]);
+        stored = input.items.length;
 
         return {
           success: true,

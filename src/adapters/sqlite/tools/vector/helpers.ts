@@ -104,16 +104,22 @@ export function normalizeVector(v: number[]): number[] {
   return v.map((val) => ((val ?? 0) / max) / sqrtSum);
 }
 
+const strictNum = (n: unknown): number => {
+  if (typeof n === 'number') return n;
+  if (typeof n === 'string' && n.trim() !== '') return Number(n);
+  return NaN;
+};
+
 export function parseVector(value: unknown): number[] {
   let result: number[] | undefined;
 
   if (Array.isArray(value)) {
-    result = value.map(Number);
+    result = value.map(strictNum);
   } else if (typeof value === "string") {
     try {
       const parsed: unknown = JSON.parse(value);
       if (Array.isArray(parsed)) {
-        result = parsed.map(Number);
+        result = parsed.map(strictNum);
       }
     } catch {
       // Not valid JSON
@@ -125,7 +131,7 @@ export function parseVector(value: unknown): number[] {
       const str = new TextDecoder().decode(value);
       const parsed: unknown = JSON.parse(str);
       if (Array.isArray(parsed)) {
-        result = parsed.map(Number);
+        result = parsed.map(strictNum);
       }
     } catch {
       try {
