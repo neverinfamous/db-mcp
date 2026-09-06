@@ -78,7 +78,7 @@ export function createDetectQueryAnomaliesTool(
         const input = DetectAnomaliesSchema.parse(params);
 
         const threshold = Math.max(0.5, Math.min(100, input.threshold));
-        const limit = Math.max(1, Math.min(500, input.limit));
+        const limit = Math.floor(Math.max(1, Math.min(500, input.limit)));
 
         // Determine columns to analyze
         const tableInfo = await adapter.describeTable(input.table);
