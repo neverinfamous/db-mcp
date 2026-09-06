@@ -70,7 +70,8 @@ export function createRowNumberTool(
             queryParams.push(...whereParams);
           }
         }
-        sql += ` LIMIT ${input.limit}`;
+        
+        sql += ` ORDER BY row_number LIMIT ${input.limit}`;
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 

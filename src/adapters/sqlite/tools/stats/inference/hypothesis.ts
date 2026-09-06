@@ -87,10 +87,10 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
 
           const statsResult = await adapter.executeReadQuery(
             `SELECT COUNT(*) as n, AVG(${safeColumn}) as mean,
-                    SUM((${safeColumn} - (SELECT AVG(${safeColumn}) FROM ${safeTable} WHERE ${safeColumn} IS NOT NULL${conditions})) *
-                        (${safeColumn} - (SELECT AVG(${safeColumn}) FROM ${safeTable} WHERE ${safeColumn} IS NOT NULL${conditions}))) /
+                    SUM((${safeColumn} - (SELECT AVG(${safeColumn}) FROM ${safeTable} WHERE typeof(${safeColumn}) IN ('integer', 'real') AND ${safeColumn} > -9e999 AND ${safeColumn} < 9e999${conditions})) *
+                        (${safeColumn} - (SELECT AVG(${safeColumn}) FROM ${safeTable} WHERE typeof(${safeColumn}) IN ('integer', 'real') AND ${safeColumn} > -9e999 AND ${safeColumn} < 9e999${conditions}))) /
                     (COUNT(*) - 1) as variance
-             FROM ${safeTable} WHERE ${safeColumn} IS NOT NULL${conditions}`,
+             FROM ${safeTable} WHERE typeof(${safeColumn}) IN ('integer', 'real') AND ${safeColumn} > -9e999 AND ${safeColumn} < 9e999${conditions}`,
              [...whereParams, ...whereParams, ...whereParams]
           );
 
@@ -157,14 +157,20 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
 
           const statsResult = await adapter.executeReadQuery(
             `SELECT
-               COUNT(${safeColumn}) as n1, AVG(${safeColumn}) as mean1,
-               SUM((${safeColumn} - (SELECT AVG(${safeColumn}) FROM ${safeTable} WHERE ${safeColumn} IS NOT NULL${conditions})) *
-                   (${safeColumn} - (SELECT AVG(${safeColumn}) FROM ${safeTable} WHERE ${safeColumn} IS NOT NULL${conditions}))) /
-               (COUNT(${safeColumn}) - 1) as var1,
-               COUNT(${safeColumn2}) as n2, AVG(${safeColumn2}) as mean2,
-               SUM((${safeColumn2} - (SELECT AVG(${safeColumn2}) FROM ${safeTable} WHERE ${safeColumn2} IS NOT NULL${conditions})) *
-                   (${safeColumn2} - (SELECT AVG(${safeColumn2}) FROM ${safeTable} WHERE ${safeColumn2} IS NOT NULL${conditions}))) /
-               (COUNT(${safeColumn2}) - 1) as var2
+               COUNT(CASE WHEN typeof(${safeColumn}) IN ('integer', 'real') AND ${safeColumn} > -9e999 AND ${safeColumn} < 9e999 THEN ${safeColumn} END) as n1,
+               AVG(CASE WHEN typeof(${safeColumn}) IN ('integer', 'real') AND ${safeColumn} > -9e999 AND ${safeColumn} < 9e999 THEN ${safeColumn} END) as mean1,
+               SUM(CASE WHEN typeof(${safeColumn}) IN ('integer', 'real') AND ${safeColumn} > -9e999 AND ${safeColumn} < 9e999 THEN
+                   (${safeColumn} - (SELECT AVG(${safeColumn}) FROM ${safeTable} WHERE typeof(${safeColumn}) IN ('integer', 'real') AND ${safeColumn} > -9e999 AND ${safeColumn} < 9e999${conditions})) *
+                   (${safeColumn} - (SELECT AVG(${safeColumn}) FROM ${safeTable} WHERE typeof(${safeColumn}) IN ('integer', 'real') AND ${safeColumn} > -9e999 AND ${safeColumn} < 9e999${conditions}))
+               END) /
+               (COUNT(CASE WHEN typeof(${safeColumn}) IN ('integer', 'real') AND ${safeColumn} > -9e999 AND ${safeColumn} < 9e999 THEN ${safeColumn} END) - 1) as var1,
+               COUNT(CASE WHEN typeof(${safeColumn2}) IN ('integer', 'real') AND ${safeColumn2} > -9e999 AND ${safeColumn2} < 9e999 THEN ${safeColumn2} END) as n2,
+               AVG(CASE WHEN typeof(${safeColumn2}) IN ('integer', 'real') AND ${safeColumn2} > -9e999 AND ${safeColumn2} < 9e999 THEN ${safeColumn2} END) as mean2,
+               SUM(CASE WHEN typeof(${safeColumn2}) IN ('integer', 'real') AND ${safeColumn2} > -9e999 AND ${safeColumn2} < 9e999 THEN
+                   (${safeColumn2} - (SELECT AVG(${safeColumn2}) FROM ${safeTable} WHERE typeof(${safeColumn2}) IN ('integer', 'real') AND ${safeColumn2} > -9e999 AND ${safeColumn2} < 9e999${conditions})) *
+                   (${safeColumn2} - (SELECT AVG(${safeColumn2}) FROM ${safeTable} WHERE typeof(${safeColumn2}) IN ('integer', 'real') AND ${safeColumn2} > -9e999 AND ${safeColumn2} < 9e999${conditions}))
+               END) /
+               (COUNT(CASE WHEN typeof(${safeColumn2}) IN ('integer', 'real') AND ${safeColumn2} > -9e999 AND ${safeColumn2} < 9e999 THEN ${safeColumn2} END) - 1) as var2
              FROM ${safeTable} WHERE 1=1${conditions}`,
              [...whereParams, ...whereParams, ...whereParams, ...whereParams, ...whereParams]
           );
