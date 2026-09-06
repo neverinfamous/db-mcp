@@ -83,6 +83,13 @@ export function createBatchInsertTool(adapter: SqliteAdapter): ToolDefinition {
       }
       const columns = Array.from(columnSet);
 
+      if (columns.length === 0) {
+        return {
+          ...formatHandlerError(new ValidationError("Rows must contain at least one column to insert.")),
+          rowsAffected: 0,
+        };
+      }
+
       try {
         const safeTable = sanitizeIdentifier(input.table);
         const safeColumns = columns.map(sanitizeIdentifier);
@@ -101,10 +108,10 @@ export function createBatchInsertTool(adapter: SqliteAdapter): ToolDefinition {
           for (const row of chunk) {
             const rowValueGroup: string[] = [];
             for (const col of columns) {
+              rowValueGroup.push("?");
               if (row[col] === undefined) {
-                rowValueGroup.push("DEFAULT");
+                chunkQueryParams.push(null);
               } else {
-                rowValueGroup.push("?");
                 chunkQueryParams.push(normalizeValue(row[col]));
               }
             }
