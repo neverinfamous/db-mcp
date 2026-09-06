@@ -337,11 +337,13 @@ export function buildWhereClause(
     const serializeParam = (val: unknown): unknown => {
       if (val === null || val === undefined) return null;
       if (typeof val === "object") {
+        if (val instanceof Date) {
+          return val.toISOString();
+        }
         if (
           val instanceof Uint8Array ||
           val instanceof ArrayBuffer ||
-          (typeof Buffer !== "undefined" && Buffer.isBuffer(val)) ||
-          val instanceof Date
+          (typeof Buffer !== "undefined" && Buffer.isBuffer(val))
         ) {
           return val;
         }
