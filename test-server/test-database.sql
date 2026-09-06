@@ -406,6 +406,7 @@ DROP TABLE IF EXISTS idx__e2e_spatial_test_geom_parent;
 DROP TABLE IF EXISTS idx__e2e_spatial_test_geom_rowid;
 
 -- Migration tracking table
+DROP VIEW IF EXISTS _mcp_migrations;
 DROP TABLE IF EXISTS _mcp_migrations;
 
 -- =============================================================================
