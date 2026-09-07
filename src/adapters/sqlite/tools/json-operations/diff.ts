@@ -138,7 +138,8 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
               (errCode === "COLUMN_NOT_FOUND" || msg.includes("no such column")) &&
               msg.toLowerCase().includes("rowid")
             ) {
-              const fallbackSql = sql.replace(/^SELECT\s+rowid,/i, "SELECT NULL as rowid,");
+              baseSql = baseSql.replace(/^SELECT\s+rowid,/i, "SELECT NULL as rowid,");
+              const fallbackSql = baseSql + ` LIMIT ${batchSize} OFFSET ${offset}`;
               result = await adapter.executeReadQuery(fallbackSql, queryParams);
             } else {
               throw error;
