@@ -68,7 +68,12 @@ export function sanitizeFtsQuery(query: string): string {
   // Replace 2 or more consecutive operators with a single AND
   clean = clean.replace(/(?:\s+(?:AND|OR|NOT)){2,}\s+/gi, " AND ");
 
-  // 4. Escape single quotes for SQLite string literals
+  // 4. Wrap words containing special chars (hyphen, dot, @) in double quotes if not already quoted.
+  // This prevents FTS5 syntax errors like "Column 'text' not found" for "Full-text".
+  // Allows optional * at the end for prefix searches.
+  clean = clean.replace(/(^|\s|:)(?!")([a-zA-Z0-9_]+(?:[-@.][a-zA-Z0-9_]+)+)(?!")(\*?)(?=\s|$)/g, '$1"$2"$3');
+
+  // 5. Escape single quotes for SQLite string literals
   // Notice: The tool handlers often already do `replace(/'/g, "''")`.
   // We don't do it here to avoid double escaping if we apply this to the raw query string.
   // Instead, the handlers will do it after sanitization.
