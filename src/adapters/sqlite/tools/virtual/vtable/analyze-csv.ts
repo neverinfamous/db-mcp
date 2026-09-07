@@ -8,6 +8,7 @@ import { adminFs } from "../../../../../utils/annotations.js";
 import {
   formatHandlerError,
   ExtensionNotAvailableError,
+  QueryError,
 } from "../../../../../utils/errors/index.js";
 import { isModuleAvailable, isCsvModuleAvailable } from "../analysis.js";
 import { AnalyzeCsvSchemaSchema } from "../../../schemas/virtual.js";
@@ -139,7 +140,7 @@ export function createAnalyzeCsvSchemaTool(
           );
         } catch (error: unknown) {
           if (error instanceof Error && error.message.includes("SQL logic error")) {
-            throw new Error("Failed to parse CSV file: the file may be malformed or use an inconsistent number of columns.", { cause: error });
+            throw new QueryError("Failed to parse CSV file: the file may be malformed or use an inconsistent number of columns.", "CSV_PARSE_FAILED", { cause: error });
           }
           throw error;
         }
