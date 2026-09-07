@@ -77,10 +77,14 @@ export function createTextConcatTool(adapter: SqliteAdapter): ToolDefinition {
               } else {
                 strVal = JSON.stringify(val);
               }
+              if (strVal.length > 10000) {
+                strVal = strVal.substring(0, 10000);
+              }
               parts.push(strVal);
             }
           }
-          return parts.join(input.separator);
+          const joined = parts.join(input.separator);
+          return joined.length > 100000 ? joined.substring(0, 100000) : joined;
         });
 
         return {
