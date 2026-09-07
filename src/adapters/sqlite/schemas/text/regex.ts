@@ -42,7 +42,7 @@ export const RegexExtractSchema = z.object({
   ),
   groupIndex: z.preprocess(
     coerceNumber,
-    z.number().optional().default(0).describe("Capture group index"),
+    z.number().int().min(0).optional().default(0).describe("Capture group index"),
   ),
   conditions: z
     .array(WhereConditionSchema)
@@ -54,7 +54,7 @@ export const RegexExtractSchema = z.object({
     .describe("Deprecated: Use conditions instead"),
   limit: z.preprocess(
     coerceNumber,
-    z.number().int().max(1000).optional().default(100),
+    z.number().int().min(1).max(1000).optional().default(100),
   ),
 });
 
@@ -82,7 +82,7 @@ export const RegexMatchSchema = z.object({
     .describe("Deprecated: Use conditions instead"),
   limit: z.preprocess(
     coerceNumber,
-    z.number().int().max(1000).optional().default(100),
+    z.number().int().min(1).max(1000).optional().default(100),
   ),
 });
 
