@@ -124,15 +124,6 @@ export function createVectorStatsTool(adapter: SqliteAdapter): ToolDefinition {
           };
         }
 
-        const firstVector = vectors[0];
-        if (!firstVector) {
-          return {
-            success: true,
-            sampleSize: 0,
-            message: "No valid vectors found",
-          };
-        }
-
         const validMagnitudes = vectors
           .map((v) => vectorMagnitude(v))
           .filter((m) => Number.isFinite(m));
@@ -145,12 +136,18 @@ export function createVectorStatsTool(adapter: SqliteAdapter): ToolDefinition {
           };
         }
 
-        const dimensions = firstVector.length;
+        let dimensions: number | null = vectors[0]?.length ?? null;
+        try {
+          const dims = await validateDimensions(adapter, input.table, table, input.vectorColumn);
+          dimensions = dims.expectedDims ?? dimensions;
+        } catch {
+          // Fall back to inferred dimensions if validation fails
+        }
 
         return {
           success: true,
           sampleSize: validMagnitudes.length,
-          dimensions,
+          ...(dimensions !== null ? { dimensions } : {}),
           magnitudeStats: {
             min: validMagnitudes.reduce((min, val) => Math.min(min, val), Infinity),
             max: validMagnitudes.reduce((max, val) => Math.max(max, val), -Infinity),
