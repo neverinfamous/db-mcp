@@ -255,11 +255,15 @@ export function createSchemaDiffTool(adapter: SqliteAdapter): ToolDefinition {
 
           const modified: { name: string; changes: ColumnChange[] }[] = [];
           for (const [baseTable, targetTable] of common) {
-            const baseColumns = baseTable.columns ?? [];
-            const targetColumns = targetTable.columns ?? [];
-            const changes = diffTableColumns(baseColumns, targetColumns);
-            if (changes.length > 0) {
-              modified.push({ name: baseTable.name, changes });
+            const baseColumns = baseTable.columns;
+            const targetColumns = targetTable.columns;
+            
+            // Only diff columns if both snapshots included column data (not compact)
+            if (baseColumns !== undefined && targetColumns !== undefined) {
+              const changes = diffTableColumns(baseColumns, targetColumns);
+              if (changes.length > 0) {
+                modified.push({ name: baseTable.name, changes });
+              }
             }
           }
 
