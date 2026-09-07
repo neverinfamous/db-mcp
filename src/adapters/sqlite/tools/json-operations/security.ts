@@ -186,15 +186,15 @@ export function createJsonSecurityScanTool(
           };
 
           // Recursive scan function
-          const scanObject = (obj: unknown): void => {
+          const scanObject = (obj: unknown, path: string): void => {
             if (typeof obj !== "object" || obj === null) return;
             if (Array.isArray(obj)) {
               for (let i = 0; i < obj.length; i++) {
                 const item = (obj as unknown[])[i];
                 if (typeof item === "string") {
-                  checkString(item, `[${i}]`);
+                  checkString(item, `${path}[${i}]`);
                 } else if (typeof item === "object" && item !== null) {
-                  scanObject(item);
+                  scanObject(item, `${path}[${i}]`);
                 }
               }
               return;
@@ -203,34 +203,35 @@ export function createJsonSecurityScanTool(
             for (const key in obj) {
               if (!Object.prototype.hasOwnProperty.call(obj, key)) continue;
               const value = (obj as Record<string, unknown>)[key];
+              const currentPath = path === "$" ? `$.${key}` : `${path}.${key}`;
 
               // 1. Sensitive key detection
               if (SENSITIVE_KEYS.has(key.toLowerCase())) {
-                const mapKey = `sensitive_key:${key}`;
+                const mapKey = `sensitive_key:${currentPath}`;
                 const existing = issueMap.get(mapKey);
                 if (existing) {
                   existing.count++;
                 } else {
                   issueMap.set(mapKey, {
                     type: "sensitive_key",
-                    key,
+                    key: currentPath,
                     count: 1,
                   });
                 }
               }
 
               if (typeof value === "string") {
-                checkString(value, key);
+                checkString(value, currentPath);
               } else if (typeof value === "object" && value !== null) {
                 // Recurse into nested objects and arrays
-                scanObject(value);
+                scanObject(value, currentPath);
               }
             }
           };
 
           // Initiate scan
           try {
-            scanObject(parsed);
+            scanObject(parsed, "$");
           } catch (rowError: unknown) {
             if (rowError instanceof Error && rowError.message === "Maximum call stack size exceeded") {
               const mapKey = `malformed_json_too_deep:_global`;
