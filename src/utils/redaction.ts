@@ -19,6 +19,18 @@ export function redactObject<T>(obj: T, depth = 0, maxDepth = 15): T {
     return obj;
   }
 
+  if (obj instanceof Uint8Array || (typeof Buffer !== "undefined" && Buffer.isBuffer(obj))) {
+    const bytes = obj as Uint8Array;
+    if (bytes.length > 256) {
+      return `[Buffer: ${bytes.length} bytes]` as unknown as T;
+    }
+    // Convert to hex
+    const hex = Array.from(bytes)
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+    return `[Buffer: ${hex}]` as unknown as T;
+  }
+
   if (Array.isArray(obj)) {
     return obj.map((item: unknown) => redactObject(item, depth + 1, maxDepth)) as T;
   }
