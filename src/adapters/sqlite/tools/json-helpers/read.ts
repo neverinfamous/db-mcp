@@ -66,13 +66,13 @@ export function createJsonSelectTool(adapter: SqliteAdapter): ToolDefinition {
           const extracts = input.paths.map((path, i) => {
             validateJsonPath(path);
             queryParams.push(path);
-            return `json_extract(${safeColumn}, ?) as "${columnNames[i]}"`;
+            return `CASE WHEN json_valid(${safeColumn}, 9) = 1 THEN json_extract(${safeColumn}, ?) ELSE NULL END as "${columnNames[i]}"`;
           });
           selectClause = extracts.join(", ");
         } else {
           // Wrap with json() to ensure JSONB binary data is returned as readable text
           // This handles both text JSON (no-op) and JSONB (converts to text)
-          selectClause = `json(${safeColumn}) as ${safeColumn}`;
+          selectClause = `CASE WHEN json_valid(${safeColumn}, 9) = 1 THEN json(${safeColumn}) ELSE NULL END as ${safeColumn}`;
         }
 
         let sql = `SELECT ${selectClause} FROM ${safeTable}`;
@@ -143,12 +143,12 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
           const extracts = input.selectPaths.map((path, i) => {
             validateJsonPath(path);
             queryParams.push(path);
-            return `json_extract(${safeColumn}, ?) as "${columnNames[i]}"`;
+            return `CASE WHEN json_valid(${safeColumn}, 9) = 1 THEN json_extract(${safeColumn}, ?) ELSE NULL END as "${columnNames[i]}"`;
           });
           selectClause = extracts.join(", ");
         } else {
           // Wrap with json() to ensure JSONB binary data is returned as text
-          selectClause = `json(${safeColumn}) as ${safeColumn}`;
+          selectClause = `CASE WHEN json_valid(${safeColumn}, 9) = 1 THEN json(${safeColumn}) ELSE NULL END as ${safeColumn}`;
         }
 
         // Build where clause from filters
@@ -162,10 +162,10 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
           for (const [path, value] of Object.entries(input.filterPaths)) {
             validateJsonPath(path);
             if (value === null) {
-              conditions.push(`json_extract(${safeColumn}, ?) IS NULL`);
+              conditions.push(`json_valid(${safeColumn}, 9) = 1 AND json_extract(${safeColumn}, ?) IS NULL`);
               queryParams.push(path);
             } else if (value instanceof Date) {
-              conditions.push(`json_extract(${safeColumn}, ?) = ?`);
+              conditions.push(`json_valid(${safeColumn}, 9) = 1 AND json_extract(${safeColumn}, ?) = ?`);
               queryParams.push(path, value.toISOString());
             } else if (Buffer.isBuffer(value) || value instanceof Uint8Array) {
               const bufferVal = Buffer.isBuffer(value) ? value : Buffer.from(value);
@@ -173,22 +173,22 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
                 // Try to parse it as JSON first, in case it's a buffer containing JSON
                 const jsonStr = bufferVal.toString('utf8');
                 JSON.parse(jsonStr); // Validate it's proper JSON
-                conditions.push(`json_extract(${safeColumn}, ?) = json(?)`);
+                conditions.push(`json_valid(${safeColumn}, 9) = 1 AND json_extract(${safeColumn}, ?) = json(?)`);
                 queryParams.push(path, jsonStr);
               } catch {
                 // If it's malformed or not JSON, treat it as a string
-                conditions.push(`json_extract(${safeColumn}, ?) = ?`);
+                conditions.push(`json_valid(${safeColumn}, 9) = 1 AND json_extract(${safeColumn}, ?) = ?`);
                 queryParams.push(path, bufferVal.toString('utf8'));
               }
             } else if (typeof value === "string") {
-              conditions.push(`json_extract(${safeColumn}, ?) = ?`);
+              conditions.push(`json_valid(${safeColumn}, 9) = 1 AND json_extract(${safeColumn}, ?) = ?`);
               queryParams.push(path, value);
             } else if (typeof value === "number" || typeof value === "boolean") {
-              conditions.push(`json_extract(${safeColumn}, ?) = ?`);
+              conditions.push(`json_valid(${safeColumn}, 9) = 1 AND json_extract(${safeColumn}, ?) = ?`);
               queryParams.push(path, value);
             } else {
               const jsonStr = JSON.stringify(value);
-              conditions.push(`json_extract(${safeColumn}, ?) = json(?)`);
+              conditions.push(`json_valid(${safeColumn}, 9) = 1 AND json_extract(${safeColumn}, ?) = json(?)`);
               queryParams.push(path, jsonStr);
             }
           }
@@ -196,7 +196,7 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
 
         let sql = `SELECT ${selectClause} FROM ${safeTable}`;
         if (conditions.length > 0) {
-          sql += ` WHERE ${conditions.join(" AND ")}`;
+          sql += ` WHERE (${conditions.join(") AND (")})`;
         }
         sql += ` LIMIT ${input.limit ?? 100}`;
 
