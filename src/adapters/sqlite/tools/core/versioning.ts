@@ -359,6 +359,18 @@ export function createConditionalUpdateTool(
 
         // Determine primary key columns or fallback to rowid
         const pragmaCheck = await adapter.executeReadQuery(`PRAGMA table_info(${safeTable})`);
+        const hasVersionCol = (pragmaCheck.rows ?? []).some(
+          (col: Record<string, unknown>) => col["name"] === "_version"
+        );
+        
+        if (!hasVersionCol) {
+          return formatHandlerError(
+            new ValidationError(
+              `Table '${input.table}' does not appear to have versioning enabled (missing _version column).`,
+            ),
+          );
+        }
+
         const pkColumns = (pragmaCheck.rows ?? [])
           .filter((col: Record<string, unknown>) => Number(col["pk"]) > 0)
           .sort((a: Record<string, unknown>, b: Record<string, unknown>) => Number(a["pk"]) - Number(b["pk"]))
