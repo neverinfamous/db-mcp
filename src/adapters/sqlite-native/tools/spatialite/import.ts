@@ -119,6 +119,8 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
                   // leave as is
                 } else if (ArrayBuffer.isView(finalValue) || Object.prototype.toString.call(finalValue) === "[object ArrayBuffer]" || Object.prototype.toString.call(finalValue) === "[object Uint8Array]") {
                   finalValue = Buffer.from(finalValue as ArrayBuffer);
+                } else if (finalValue !== null && typeof finalValue === "object" && 'type' in finalValue && finalValue.type === 'Buffer' && Array.isArray((finalValue as { data: unknown[] }).data)) {
+                  finalValue = Buffer.from((finalValue as { data: number[] }).data);
                 } else if (finalValue instanceof Date || Object.prototype.toString.call(finalValue) === "[object Date]") {
                   const timeValue = finalValue instanceof Date ? finalValue.getTime() : new Date(finalValue as string | number | Date).getTime();
                   if (isNaN(timeValue)) {
@@ -210,6 +212,8 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
                 // leave as is
               } else if (ArrayBuffer.isView(finalValue) || Object.prototype.toString.call(finalValue) === "[object ArrayBuffer]" || Object.prototype.toString.call(finalValue) === "[object Uint8Array]") {
                 finalValue = Buffer.from(finalValue as ArrayBuffer);
+              } else if (finalValue !== null && typeof finalValue === "object" && 'type' in finalValue && finalValue.type === 'Buffer' && Array.isArray((finalValue as { data: unknown[] }).data)) {
+                finalValue = Buffer.from((finalValue as { data: number[] }).data);
               } else if (finalValue instanceof Date || Object.prototype.toString.call(finalValue) === "[object Date]") {
                 const timeValue = finalValue instanceof Date ? finalValue.getTime() : new Date(finalValue as string | number | Date).getTime();
                 if (isNaN(timeValue)) {
