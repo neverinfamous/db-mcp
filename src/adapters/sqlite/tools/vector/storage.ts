@@ -218,6 +218,14 @@ export function createVectorStoreTool(adapter: SqliteAdapter): ToolDefinition {
         
         if (input.metadata && Object.keys(input.metadata).length > 0) {
           const keys = Object.keys(input.metadata);
+          
+          const coreCols = new Set([input.idColumn.toLowerCase(), input.vectorColumn.toLowerCase(), "dimensions"]);
+          for (const key of keys) {
+            if (coreCols.has(key.toLowerCase())) {
+              throw new ValidationError(`Metadata key '${key}' conflicts with core column`, "INVALID_METADATA");
+            }
+          }
+
           metadataCols = ", " + keys.map(k => sanitizeIdentifier(k)).join(", ");
           metadataVals = ", " + keys.map(() => "?").join(", ");
           metadataUpdates = ", " + keys.map(k => `${sanitizeIdentifier(k)} = excluded.${sanitizeIdentifier(k)}`).join(", ");
@@ -344,6 +352,13 @@ export function createVectorBatchStoreTool(
           }
         }
         
+        const coreCols = new Set([input.idColumn.toLowerCase(), input.vectorColumn.toLowerCase(), "dimensions"]);
+        for (const key of metadataKeys) {
+          if (coreCols.has(key.toLowerCase())) {
+            throw new ValidationError(`Metadata key '${key}' conflicts with core column`, "INVALID_METADATA");
+          }
+        }
+        
         const metadataKeysArr = Array.from(metadataKeys);
         let metadataCols = "";
         let metadataUpdates = "";
@@ -425,10 +440,9 @@ export function createVectorDeleteTool(adapter: SqliteAdapter): ToolDefinition {
         const table = sanitizeIdentifier(input.table);
         const idColumn = sanitizeIdentifier(input.idColumn);
 
-        // Parameterized to prevent SQL injection
-        const placeholders = input.ids.map(() => "?").join(", ");
-        const sql = `DELETE FROM ${table} WHERE ${idColumn} IN (${placeholders})`;
-        const result = await adapter.executeWriteQuery(sql, input.ids);
+        // Parameterized to prevent SQL injection, using json_each to bypass variables limit
+        const sql = `DELETE FROM ${table} WHERE ${idColumn} IN (SELECT value FROM json_each(?))`;
+        const result = await adapter.executeWriteQuery(sql, [JSON.stringify(input.ids)]);
 
         return {
           success: true,
