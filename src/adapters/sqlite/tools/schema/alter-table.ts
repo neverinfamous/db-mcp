@@ -59,7 +59,15 @@ async function formatDefaultValue(value: unknown, adapter: SqliteAdapter): Promi
       return `'${value.replace(/'/g, "''")}'`;
     }
   } else if (value instanceof Uint8Array || (typeof Buffer !== 'undefined' && Buffer.isBuffer(value))) {
-    const hex = Buffer.from(value as Uint8Array).toString("hex").toUpperCase();
+    let hex = "";
+    if (typeof Buffer !== 'undefined') {
+      hex = Buffer.from(value as Uint8Array).toString("hex").toUpperCase();
+    } else {
+      hex = Array.from(value as Uint8Array)
+        .map((b) => b.toString(16).padStart(2, "0"))
+        .join("")
+        .toUpperCase();
+    }
     return `X'${hex}'`;
   } else if (value instanceof Date) {
     return `'${value.toISOString()}'`;
