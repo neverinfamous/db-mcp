@@ -234,6 +234,19 @@ export function createCreateTriggerTool(
         };
       }
 
+      // BEFORE/AFTER triggers only work on tables
+      if (input.timing !== "INSTEAD OF" && targetType === "view") {
+        return {
+          ...formatHandlerError(
+            new ValidationError(
+              "BEFORE and AFTER triggers can only be created on tables, not views",
+              "SQLITE_LIMITATION",
+            ),
+          ),
+          sql: "",
+        };
+      }
+
       // Column-specific triggers only valid for UPDATE
       if (
         input.columns &&

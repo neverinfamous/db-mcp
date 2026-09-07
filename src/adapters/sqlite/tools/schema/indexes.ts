@@ -19,7 +19,7 @@ import {
   idempotent,
   destructive,
 } from "../../../../utils/annotations.js";
-import { sanitizeIdentifier, quoteIdentifier } from "../../../../utils/index.js";
+import { quoteIdentifier } from "../../../../utils/index.js";
 import { validateTableExists } from "../column-validation.js";
 import {
   formatHandlerError,
