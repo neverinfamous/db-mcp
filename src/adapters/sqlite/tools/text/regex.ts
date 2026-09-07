@@ -25,7 +25,7 @@ import {
   TextSplitSchema,
 } from "../../schemas/text.js";
 
-function executeRegexSafely(
+export function executeRegexSafely(
   pattern: string,
   values: (string | null)[],
   operation: "match" | "extract",

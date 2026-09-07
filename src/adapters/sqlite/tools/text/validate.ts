@@ -16,6 +16,7 @@ import {
   ValidationError,
 } from "../../../../utils/errors/index.js";
 import { stripAccents, VALIDATION_PATTERNS } from "./formatting.js";
+import { executeRegexSafely } from "./regex.js";
 import { TextNormalizeSchema, TextValidateSchema } from "../../schemas/text.js";
 import {
   TextNormalizeOutputSchema,
@@ -165,7 +166,7 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
         await validateColumnExists(adapter, input.table, input.column);
 
         // Get validation pattern
-        let pattern: RegExp;
+        let patternStr: string;
         if (input.pattern === "custom") {
           if (!input.customPattern) {
             throw new ValidationError(
@@ -175,22 +176,21 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
             );
           }
           // Normalize pattern: handle common JSON double-escaping issues
-          // e.g., "\." in JSON becomes "\." in JavaScript string, but some clients
-          // may send "\\\." which becomes "\\" - normalize excessive backslashes
           const normalizedPattern = input.customPattern.replace(/\\\\/g, "\\");
           try {
-            pattern = new RegExp(normalizedPattern);
+            new RegExp(normalizedPattern);
           } catch {
             throw new ValidationError(
               `Invalid regex pattern: ${input.customPattern} (normalized to: ${normalizedPattern})`,
             );
           }
+          patternStr = normalizedPattern;
         } else {
           const foundPattern = VALIDATION_PATTERNS[input.pattern];
           if (!foundPattern) {
             throw new ValidationError(`Unknown pattern: ${input.pattern}`);
           }
-          pattern = foundPattern;
+          patternStr = foundPattern.source;
         }
 
         let sql = `SELECT rowid as id, ${column} as value FROM ${table}`;
@@ -204,13 +204,10 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
         sql += ` LIMIT ${input.limit}`;
 
         const result = await adapter.executeReadQuery(sql, queryParams);
+        const rawRows = result.rows ?? [];
 
-        const invalidRows: { value: string | null; rowid?: number }[] = [];
-        let validCount = 0;
-
-        for (const row of result.rows ?? []) {
+        const values = rawRows.map(row => {
           const rawValue = row["value"];
-          // Handle null/empty values with user-friendly display
           let value: string;
           if (rawValue === null || rawValue === undefined) {
             value = "";
@@ -223,14 +220,28 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
               typeof v === "bigint" ? v.toString() : v
             );
           }
-          // Display actual value: null for null/undefined, otherwise the value (truncated if long)
+          // Truncate massively long strings to prevent CPU exhaustion
+          return value.length > 100000 ? value.substring(0, 100000) : value;
+        });
+
+        const matchResults = executeRegexSafely(patternStr, values, "match", 0, values.length) as boolean[];
+
+        const invalidRows: { value: string | null; rowid?: number }[] = [];
+        let validCount = 0;
+
+        for (let i = 0; i < rawRows.length; i++) {
+          const row = rawRows[i]!;
+          const rawValue = row["value"];
+          let value = values[i]!;
+          
           const displayValue =
             rawValue === null || rawValue === undefined
               ? null
               : value.length > 100
                 ? value.slice(0, 100) + "..."
                 : value;
-          if (pattern.test(value)) {
+                
+          if (matchResults[i]) {
             validCount++;
           } else {
             const rowid = row["id"];
