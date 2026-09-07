@@ -7,7 +7,7 @@ import type {
 } from "../../../../../types/index.js";
 import { readOnly } from "../../../../../utils/annotations.js";
 import { sanitizeIdentifier } from "../../../../../utils/index.js";
-import { formatHandlerError, ValidationError } from "../../../../../utils/errors/index.js";
+import { formatHandlerError, ValidationError, DbMcpError, ErrorCategory } from "../../../../../utils/errors/index.js";
 import { OutlierSchema } from "../../../schemas/stats.js";
 import { StatsOutliersOutputSchema } from "../../../schemas/stats.js";
 
@@ -69,10 +69,44 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
              [...whereParams, ...whereParams, ...whereParams]
           );
 
-          const mean = Number(statsResult.rows?.[0]?.["mean"] ?? 0);
-          const variance = Number(statsResult.rows?.[0]?.["variance"] ?? 0);
-          const stdDev = Math.sqrt(variance);
+          const rawMean = statsResult.rows?.[0]?.["mean"];
+          const rawVariance = statsResult.rows?.[0]?.["variance"];
           const total = Number(statsResult.rows?.[0]?.["total"] ?? 0);
+
+          if (total === 0) {
+            return {
+              success: true,
+              method: "zscore",
+              stats: { mean: 0, stdDev: 0, lowerBound: 0, upperBound: 0 },
+              outlierCount: 0,
+              totalRows: 0,
+              outliers: [],
+            };
+          }
+
+          const mean = Number(rawMean ?? 0);
+
+          if (total === 1) {
+            return {
+              success: true,
+              method: "zscore",
+              stats: { mean, stdDev: 0, lowerBound: mean, upperBound: mean },
+              outlierCount: 0,
+              totalRows: 1,
+              outliers: [],
+            };
+          }
+
+          if (rawMean === null || rawVariance === null) {
+            throw new DbMcpError(
+              "Outlier calculation produced invalid numeric values (NaN or Infinity). The data may contain extreme values.",
+              "MATH_INVALID_RESULT",
+              ErrorCategory.VALIDATION
+            );
+          }
+
+          const variance = Number(rawVariance);
+          const stdDev = Math.sqrt(variance);
 
           const lowerBound = mean - threshold * stdDev;
           const upperBound = mean + threshold * stdDev;
