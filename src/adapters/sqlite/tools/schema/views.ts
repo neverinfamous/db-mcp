@@ -146,7 +146,7 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
         // Use DROP IF EXISTS + CREATE VIEW pattern instead
         if (input.replace) {
           const res = await adapter.executeReadQuery(
-            `SELECT sql FROM sqlite_temp_master WHERE type='view' AND name=? UNION ALL SELECT sql FROM sqlite_master WHERE type='view' AND name=?`,
+            `SELECT sql FROM sqlite_temp_master WHERE type='view' AND name=? COLLATE NOCASE UNION ALL SELECT sql FROM sqlite_master WHERE type='view' AND name=? COLLATE NOCASE`,
             [input.viewName, input.viewName]
           );
           if (res.rows && res.rows.length > 0 && typeof res.rows[0]?.["sql"] === "string") {
@@ -312,7 +312,7 @@ export function createDropViewTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Check if the view exists before dropping (including temporary views)
         const existsResult = await adapter.executeReadQuery(
-          `SELECT name FROM sqlite_master WHERE type='view' AND name=? UNION ALL SELECT name FROM sqlite_temp_master WHERE type='view' AND name=?`,
+          `SELECT name FROM sqlite_master WHERE type='view' AND name=? COLLATE NOCASE UNION ALL SELECT name FROM sqlite_temp_master WHERE type='view' AND name=? COLLATE NOCASE`,
           [input.viewName, input.viewName],
         );
         const viewExists = (existsResult.rows?.length ?? 0) > 0;

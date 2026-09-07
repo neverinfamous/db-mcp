@@ -106,11 +106,11 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
       // Check if table already exists (when using IF NOT EXISTS)
       let tableExisted = false;
       if (input.ifNotExists) {
-        const checkResult = await adapter.executeReadQuery(
-          `SELECT 1 FROM sqlite_master WHERE type='table' AND name=? UNION ALL SELECT 1 FROM sqlite_temp_master WHERE type='table' AND name=?`,
+        const existsResult = await adapter.executeReadQuery(
+          `SELECT 1 FROM sqlite_master WHERE type='table' AND name=? COLLATE NOCASE UNION ALL SELECT 1 FROM sqlite_temp_master WHERE type='table' AND name=? COLLATE NOCASE`,
           [input.table, input.table],
         );
-        tableExisted = (checkResult.rows?.length ?? 0) > 0;
+        tableExisted = (existsResult.rows?.length ?? 0) > 0;
       }
 
       // Build column definitions
@@ -400,7 +400,7 @@ export function createDescribeTableTool(
 
       // Check table existence first for a specific error code
       const checkResult = await adapter.executeReadQuery(
-        `SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name=? UNION ALL SELECT 1 FROM sqlite_temp_master WHERE type IN ('table', 'view') AND name=?`,
+        `SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name=? COLLATE NOCASE UNION ALL SELECT 1 FROM sqlite_temp_master WHERE type IN ('table', 'view') AND name=? COLLATE NOCASE`,
         [input.table, input.table],
       );
       if ((checkResult.rows?.length ?? 0) === 0) {

@@ -56,7 +56,7 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
 
       // Check if table exists before dropping
       const checkResult = await adapter.executeReadQuery(
-        `SELECT 1 FROM sqlite_master WHERE type='table' AND name=? UNION ALL SELECT 1 FROM sqlite_temp_master WHERE type='table' AND name=?`,
+        `SELECT 1 FROM sqlite_master WHERE type='table' AND name=? COLLATE NOCASE UNION ALL SELECT 1 FROM sqlite_temp_master WHERE type='table' AND name=? COLLATE NOCASE`,
         [input.table, input.table],
       );
       const tableExists = (checkResult.rows?.length ?? 0) > 0;

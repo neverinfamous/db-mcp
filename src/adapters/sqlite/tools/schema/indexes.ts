@@ -209,11 +209,11 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
       // Check if index already exists (when using IF NOT EXISTS)
       let indexExisted = false;
       if (input.ifNotExists) {
-        const checkResult = await adapter.executeReadQuery(
-          `SELECT 1 FROM sqlite_master WHERE type='index' AND name=? UNION ALL SELECT 1 FROM sqlite_temp_master WHERE type='index' AND name=?`,
+        const existsResult = await adapter.executeReadQuery(
+          `SELECT 1 FROM sqlite_master WHERE type='index' AND name=? COLLATE NOCASE UNION ALL SELECT 1 FROM sqlite_temp_master WHERE type='index' AND name=? COLLATE NOCASE`,
           [input.indexName, input.indexName],
         );
-        indexExisted = (checkResult.rows?.length ?? 0) > 0;
+        indexExisted = (existsResult.rows?.length ?? 0) > 0;
       }
 
       const sql = `CREATE ${unique}INDEX ${ifNotExists}${quoteIdentifier(input.indexName)} ON ${quoteIdentifier(input.table)} (${columns})${condition}`;
@@ -277,7 +277,7 @@ export function createDropIndexTool(adapter: SqliteAdapter): ToolDefinition {
 
       // Check if index exists before dropping
       const checkResult = await adapter.executeReadQuery(
-        `SELECT 1 FROM sqlite_master WHERE type='index' AND name=? UNION ALL SELECT 1 FROM sqlite_temp_master WHERE type='index' AND name=?`,
+        `SELECT 1 FROM sqlite_master WHERE type='index' AND name=? COLLATE NOCASE UNION ALL SELECT 1 FROM sqlite_temp_master WHERE type='index' AND name=? COLLATE NOCASE`,
         [input.indexName, input.indexName],
       );
       const indexExists = (checkResult.rows?.length ?? 0) > 0;
