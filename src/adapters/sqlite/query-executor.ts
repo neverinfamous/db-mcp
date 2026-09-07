@@ -102,7 +102,12 @@ export function rowsFromSqlJsResult(result: {
       for (let j = 0; j < numCols; j++) {
         const col = cols[j];
         if (col !== undefined) {
-          rowObj[col] = rowValues[j];
+          const val = rowValues[j];
+          if (val instanceof Uint8Array) {
+            rowObj[col] = Buffer.from(val);
+          } else {
+            rowObj[col] = val;
+          }
         }
       }
     }
@@ -147,7 +152,12 @@ export function executeRead(
         for (let j = 0; j < colNames.length; j++) {
           const col = colNames[j];
           if (col !== undefined) {
-            rowObj[col] = row[j];
+            const val = row[j];
+            if (val instanceof Uint8Array) {
+              rowObj[col] = Buffer.from(val);
+            } else {
+              rowObj[col] = val;
+            }
           }
         }
         rows.push(rowObj);
@@ -195,7 +205,12 @@ export function executeWrite(
               for (let j = 0; j < colNames.length; j++) {
                 const col = colNames[j];
                 if (col !== undefined) {
-                  rowObj[col] = row[j];
+                  const val = row[j];
+                  if (val instanceof Uint8Array) {
+                    rowObj[col] = Buffer.from(val);
+                  } else {
+                    rowObj[col] = val;
+                  }
                 }
               }
               rows.push(rowObj);

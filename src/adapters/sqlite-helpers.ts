@@ -34,18 +34,19 @@ export function normalizeSqliteParams(
 ): unknown[] | undefined {
   if (!params) return undefined;
   
-  let hasBoolean = false;
-  for (const p of params) {
-    if (typeof p === "boolean") {
-      hasBoolean = true;
-      break;
-    }
-  }
-  
-  if (!hasBoolean) return params;
-
   return params.map((p) => {
     if (typeof p === "boolean") return p ? 1 : 0;
+    if (p instanceof Date) return p.toISOString();
+    
+    // Check if it is a plain object or array
+    if (p !== null && typeof p === "object" && !(p instanceof Uint8Array)) {
+      // Buffer from node? (in case native buffer passes through)
+      if (Buffer.isBuffer(p)) {
+        return new Uint8Array(p);
+      }
+      return JSON.stringify(p);
+    }
+    
     return p;
   });
 }
