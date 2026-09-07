@@ -72,12 +72,12 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
       if (input.table !== undefined) {
         // Validate table name
         try {
-          sanitizeIdentifier(input.table);
+          quoteIdentifier(input.table);
         } catch {
           return {
             ...formatHandlerError(
               new ValidationError(
-                `Invalid table name '${input.table}': must be a non-empty string starting with a letter or underscore`,
+                `Invalid table name '${input.table}': must be a non-empty string without null bytes`,
               ),
             ),
             count: 0,
@@ -172,19 +172,19 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
 
       // Validate names
       try {
-        sanitizeIdentifier(input.indexName);
-        sanitizeIdentifier(input.table);
+        quoteIdentifier(input.indexName);
+        quoteIdentifier(input.table);
         for (const col of input.columns) {
           // Allow expressions or ASC/DESC modifiers by checking for spaces or parentheses
           if (!col.includes("(") && !col.includes(" ")) {
-            sanitizeIdentifier(col);
+            quoteIdentifier(col);
           }
         }
       } catch {
         return {
           ...formatHandlerError(
             new ValidationError(
-              `Invalid identifier: index, table, and column names must be non-empty strings starting with a letter or underscore (expressions and modifiers allowed in columns)`,
+              `Invalid identifier: index, table, and column names must be non-empty strings without null bytes (expressions and modifiers allowed in columns)`,
             ),
           ),
           sql: "",

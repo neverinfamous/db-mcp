@@ -56,7 +56,7 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
           resolveAliases(params, { tableName: "table" }),
         );
 
-        if (input.table) {
+        if (input.table !== undefined) {
           if (typeof input.table !== "string" || input.table.trim() === "") {
             return formatHandlerError(
               new ValidationError(`Invalid table name '${input.table}': must be a non-empty string`),
