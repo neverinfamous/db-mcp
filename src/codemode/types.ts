@@ -123,7 +123,7 @@ export const DEFAULT_SECURITY_CONFIG: SecurityConfig = {
     /\bconstructor\.constructor/, // No constructor chaining
     /(?:\b\w+|\)|\])\.constructor\s*(?:\(|`)/, // Block constructor execution bypass
     /\[['"]constructor['"]\]/i, // No bracket-notation constructor access
-    /\[\s*[^\]]*\+[^\]]*\]/, // Block string concatenation inside brackets (e.g. obj[a + b])
+    /(?!\b(?:return|throw|new|await|typeof|void|delete|yield|in|instanceof|case|of|default)\b)(?:\b\w+|\)|\])\s*\[\s*[^\]]*\+[^\]]*\]/, // Block string concatenation inside brackets (e.g. obj[a + b])
     /\[\s*`[^`]*\$\{[^`]*`\s*\]/, // Block template literal interpolation inside brackets
     /\[.*(?:constructor|proto).*\]/i, // No bracket-notation dynamic property access
     /\bWebAssembly\b/, // No WebAssembly access
