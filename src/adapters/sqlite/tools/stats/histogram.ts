@@ -96,6 +96,21 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
         const minVal = rawMin as number;
         const maxVal = (rawMax as number) ?? 0;
         const range = maxVal - minVal;
+        
+        if (!Number.isFinite(range)) {
+          throw new ValidationError(
+            `Data range is too large to calculate buckets for column '${input.column}' in table '${input.table}'`,
+            "INVALID_INPUT",
+            {
+              details: {
+                resourceType: "column",
+                resourceName: input.column,
+                tableName: input.table,
+              },
+            },
+          );
+        }
+
         const bucketSize = range / input.buckets;
 
         if (bucketSize === 0) {
