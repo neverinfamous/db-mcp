@@ -247,7 +247,7 @@ describe("Pattern-based suggestions", () => {
       ErrorCategory.CONNECTION,
     );
 
-    expect(error.suggestion).toContain("Wait and retry");
+    expect(error.suggestion).toContain("wait before retrying");
   });
 });
 

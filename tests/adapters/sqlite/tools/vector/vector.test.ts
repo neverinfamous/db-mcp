@@ -557,8 +557,8 @@ describe("createVectorDeleteTool", () => {
     )) as any;
     expect(result.success).toBe(true);
     expect(adapter.executeWriteQuery).toHaveBeenCalledWith(
-      expect.stringContaining("IN (?, ?)"),
-      ["abc", "def"],
+      expect.stringContaining("IN (SELECT value FROM json_each(?))"),
+      [JSON.stringify(["abc", "def"])],
     );
   });
 

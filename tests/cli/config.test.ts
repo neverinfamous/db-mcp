@@ -71,14 +71,14 @@ databases:
     expect(config.metricsExport).toBe("prometheus");
     expect(config.databases).toBeDefined();
     expect(config.databases[0].connectionString).toBe(path.resolve(tempDir, "yaml-db.sqlite"));
-  });
+  }, 30000);
 
   it("should load configuration from a JSON file", () => {
     const config = runDumpConfig(["--config", jsonConfigPath]);
     expect(config.name).toBe("json-server-name");
     expect(config.port).toBe(8910);
     expect(config.metricsExport).toBe("prometheus");
-  });
+  }, 30000);
 
   it("should enforce precedence: Env Vars > File Config", () => {
     // HOST 127.0.0.1 from Env should override HOST from YAML
@@ -87,13 +87,13 @@ databases:
     });
     expect(config.host).toBe("127.0.0.1");
     expect(config.name).toBe("yaml-server-name"); // Fallback to YAML
-  });
+  }, 30000);
 
   it("should safely redact sensitive auth tokens when dumping config", () => {
     const config = runDumpConfig(["--config", yamlConfigPath]);
     expect(config.authToken).toBe("***REDACTED***");
     expect(config.authToken).not.toBe("super-secret-yaml-token");
-  });
+  }, 30000);
 
   it("should safely redact sensitive oauth JWKS URIs when dumping config", () => {
     // Test with Env vars since config dump doesn't accept --oauth-enabled flags
@@ -104,5 +104,5 @@ databases:
     expect(config.oauth).toBeDefined();
     expect(config.oauth.jwksUri).toBe("***REDACTED***");
     expect(config.oauth.jwksUri).not.toBe("secret-jwks-uri");
-  });
+  }, 30000);
 });

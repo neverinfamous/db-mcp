@@ -68,15 +68,15 @@ export function createJsonKeysTool(adapter: SqliteAdapter): ToolDefinition {
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
           if (whereSql !== "") {
-            sql = `SELECT DISTINCT json_each.key FROM (SELECT * FROM ${table} WHERE ${whereSql} AND json_valid(${column}) = 1) AS t CROSS JOIN json_each(t.${column}, ?) WHERE json_each.key IS NOT NULL`;
+            sql = `SELECT DISTINCT json_each.key FROM (SELECT * FROM ${table} WHERE ${whereSql} AND json_error_position(${column}) = 0) AS t CROSS JOIN json_each(t.${column}, ?) WHERE json_each.key IS NOT NULL`;
             queryParams.push(...whereParams, path);
           } else {
-            sql = `SELECT DISTINCT json_each.key FROM (SELECT * FROM ${table} WHERE json_valid(${column}) = 1) AS t CROSS JOIN json_each(t.${column}, ?) WHERE json_each.key IS NOT NULL`;
+            sql = `SELECT DISTINCT json_each.key FROM (SELECT * FROM ${table} WHERE json_error_position(${column}) = 0) AS t CROSS JOIN json_each(t.${column}, ?) WHERE json_each.key IS NOT NULL`;
             queryParams.push(path);
           }
         } else {
           // Without WHERE, simpler query avoids 'key' column ambiguity
-          sql = `SELECT DISTINCT json_each.key FROM (SELECT * FROM ${table} WHERE json_valid(${column}) = 1) AS t CROSS JOIN json_each(t.${column}, ?) WHERE json_each.key IS NOT NULL`;
+          sql = `SELECT DISTINCT json_each.key FROM (SELECT * FROM ${table} WHERE json_error_position(${column}) = 0) AS t CROSS JOIN json_each(t.${column}, ?) WHERE json_each.key IS NOT NULL`;
           queryParams.push(path);
         }
 
@@ -134,14 +134,14 @@ export function createJsonEachTool(adapter: SqliteAdapter): ToolDefinition {
           if (whereSql !== "") {
             // Apply the WHERE clause in a subquery on the base table to completely avoid
             // column ambiguity when joining against json_each
-            sql = `SELECT t.rowid as row_id, je.key, je.value, je.type FROM (SELECT rowid, * FROM ${table} WHERE ${whereSql} AND json_valid(${column}) = 1) AS t CROSS JOIN json_each(t.${column}, ?) AS je`;
+            sql = `SELECT t.rowid as row_id, je.key, je.value, je.type FROM (SELECT rowid, * FROM ${table} WHERE ${whereSql} AND json_error_position(${column}) = 0) AS t CROSS JOIN json_each(t.${column}, ?) AS je`;
             queryParams.push(...whereParams, path);
           } else {
-            sql = `SELECT t.rowid as row_id, je.key, je.value, je.type FROM (SELECT rowid, * FROM ${table} WHERE json_valid(${column}) = 1) AS t CROSS JOIN json_each(t.${column}, ?) AS je`;
+            sql = `SELECT t.rowid as row_id, je.key, je.value, je.type FROM (SELECT rowid, * FROM ${table} WHERE json_error_position(${column}) = 0) AS t CROSS JOIN json_each(t.${column}, ?) AS je`;
             queryParams.push(path);
           }
         } else {
-          sql = `SELECT t.rowid as row_id, je.key, je.value, je.type FROM (SELECT rowid, * FROM ${table} WHERE json_valid(${column}) = 1) AS t CROSS JOIN json_each(t.${column}, ?) AS je`;
+          sql = `SELECT t.rowid as row_id, je.key, je.value, je.type FROM (SELECT rowid, * FROM ${table} WHERE json_error_position(${column}) = 0) AS t CROSS JOIN json_each(t.${column}, ?) AS je`;
           queryParams.push(path);
         }
         sql += ` LIMIT ${input.limit}`;

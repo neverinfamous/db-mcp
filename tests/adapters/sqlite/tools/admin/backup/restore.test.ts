@@ -260,7 +260,7 @@ describe("restore - successful flow", () => {
     expect(result.success).toBe(true);
     expect(result.skippedTables).toBeDefined();
     expect(result.skippedTables.length).toBeGreaterThan(0);
-    expect(result.note).toContain("virtual tables");
+    expect(result.note).toContain("missing modules");
   });
 
   it("should handle tables with no createSql", async () => {

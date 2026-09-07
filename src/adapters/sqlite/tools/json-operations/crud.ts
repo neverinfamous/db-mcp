@@ -23,6 +23,7 @@ import {
   sanitizeIdentifier,
   validateJsonPath,
 } from "../../../../utils/index.js";
+import { validateColumnExists } from "../column-validation.js";
 import { isJsonbSupported } from "../../json-utils.js";
 import {
   formatHandlerError,
@@ -101,10 +102,11 @@ export function createJsonExtractTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       try {
+        validateJsonPath(input.path);
         // Validate and quote identifiers
         const table = sanitizeIdentifier(input.table);
         const column = sanitizeIdentifier(input.column);
-        validateJsonPath(input.path);
+        await validateColumnExists(adapter, input.table, input.column);
 
         let sql = `SELECT CASE WHEN json_error_position(${column}) = 0 THEN json_extract(${column}, ?) ELSE NULL END as value, CASE WHEN json_error_position(${column}) = 0 THEN json_type(${column}, ?) ELSE 'invalid' END as type FROM ${table}`;
         queryParams.push(input.path, input.path);

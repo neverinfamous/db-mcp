@@ -776,7 +776,9 @@ describe("createGeometryTransformTool", () => {
 
   it("should handle null result (invalid geometry)", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({ rows: [{ result: null }] });
+    adapter.executeReadQuery
+      .mockResolvedValueOnce({ rows: [{ result: null }] })
+      .mockResolvedValueOnce({ rows: [{ g1_invalid: 1 }] });
     const tool = createGeometryTransformTool(adapter);
     const result = (await tool.handler(
       { operation: "centroid", geometry1: "NOT_WKT", srid: 4326 },

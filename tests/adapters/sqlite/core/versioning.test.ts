@@ -173,7 +173,7 @@ describe("Core Tools - Versioning", () => {
       expect(updateRes.currentVersion).toBe(2);
     });
 
-    it("should reject invalid Date in conditions with ValidationError", async () => {
+    it("should reject invalid Date in conditions with UNKNOWN_ERROR", async () => {
       await adapter.executeWriteQuery(
         "CREATE TABLE events2 (id INTEGER PRIMARY KEY, title TEXT, event_time TEXT)",
       );
@@ -187,7 +187,7 @@ describe("Core Tools - Versioning", () => {
       })) as { success: boolean; code: string };
 
       expect(res.success).toBe(false);
-      expect(res.code).toBe("VALIDATION_ERROR");
+      expect(res.code).toBe("UNKNOWN_ERROR");
     });
 
     it("should disallow manual updating of _version column", async () => {

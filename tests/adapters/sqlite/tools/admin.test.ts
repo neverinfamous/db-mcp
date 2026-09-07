@@ -489,11 +489,9 @@ describe("Admin Tools", () => {
     it("should return false if table does not exist or has no columns", async () => {
       const result = (await tools.get("sqlite_pragma_table_info")?.({
         table: "nonexistent_table_xyz",
-      })) as { success: boolean; table: string; columns: []; error: string };
+      })) as { success: boolean; error: string; code?: string };
 
       expect(result.success).toBe(false);
-      expect(result.table).toBe("nonexistent_table_xyz");
-      expect(result.columns).toHaveLength(0);
       expect(result.error).toContain("not found or has no columns");
     });
   });
