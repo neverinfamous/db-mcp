@@ -146,8 +146,8 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
         // Use DROP IF EXISTS + CREATE VIEW pattern instead
         if (input.replace) {
           const res = await adapter.executeReadQuery(
-            `SELECT sql FROM sqlite_master WHERE type='view' AND name=?`,
-            [input.viewName]
+            `SELECT sql FROM sqlite_temp_master WHERE type='view' AND name=? UNION ALL SELECT sql FROM sqlite_master WHERE type='view' AND name=?`,
+            [input.viewName, input.viewName]
           );
           if (res.rows && res.rows.length > 0 && typeof res.rows[0]?.["sql"] === "string") {
             originalSql = res.rows[0]["sql"];
