@@ -230,9 +230,11 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
         let validCount = 0;
 
         for (let i = 0; i < rawRows.length; i++) {
-          const row = rawRows[i]!;
+          const row = rawRows[i];
+          if (!row) continue;
           const rawValue = row["value"];
-          let value = values[i]!;
+          const value = values[i];
+          if (value === undefined) continue;
           
           const displayValue =
             rawValue === null || rawValue === undefined
