@@ -18,6 +18,7 @@ import {
   resolveSelectColumns,
   sanitizePartitionBy,
   sanitizeOrderByExpr,
+  validateNumericColumn,
 } from "./helpers.js";
 
 /**
@@ -44,6 +45,7 @@ export function createRunningTotalTool(
 
         await validateTableExists(adapter, input.table);
         await validateColumnInTable(adapter, input.table, input.column);
+        await validateNumericColumn(adapter, input.table, input.column);
         await validateOrderByColumns(adapter, input.table, input.orderBy);
         if (input.partitionBy) {
           await validatePartitionByColumns(adapter, input.table, input.partitionBy);

@@ -349,3 +349,67 @@ export function validateDefaultValue(value: string): void {
     ErrorCategory.VALIDATION,
   );
 }
+
+
+/**
+ * Numeric column types for validation.
+ */
+export const NUMERIC_TYPES = new Set([
+  'integer',
+  'int',
+  'real',
+  'float',
+  'double',
+  'numeric',
+  'decimal',
+  'number',
+  'smallint',
+  'bigint',
+  'tinyint',
+  'mediumint',
+]);
+
+/**
+ * Check if a column type string matches a known numeric type.
+ */
+export function isNumericType(typeStr: string): boolean {
+  const lower = typeStr.toLowerCase();
+  return [...NUMERIC_TYPES].some((nt) => lower === nt || lower.startsWith(nt));
+}
+
+/**
+ * Validate that a column is a numeric type.
+ */
+
+
+
+/**
+ * Validate that a column is a numeric type.
+ */
+export async function validateNumericColumn(
+  adapter: NativeSqliteAdapter,
+  tableName: string,
+  columnName: string,
+): Promise<void> {
+  const tableInfo = await adapter.executeReadQuery(
+    `PRAGMA table_info('${tableName}')`
+  );
+  const columnMap = new Map(
+    (tableInfo.rows ?? []).map((c) => [
+      (c['name'] as string).toLowerCase(),
+      ((c['type'] as string) ?? '').toLowerCase(),
+    ]),
+  );
+  const colType = columnMap.get(columnName.toLowerCase()) ?? '';
+
+  if (!isNumericType(colType)) {
+    throw new ValidationError(
+      `Column '${columnName}' in table '${tableName}' is not numeric (type: ${colType || 'unknown'}). This operation requires a numeric column.`,
+      'INVALID_INPUT',
+      {
+        suggestion:
+          'Use numeric columns (INTEGER, REAL, FLOAT, etc.) for statistical analysis.',
+      }
+    );
+  }
+}
