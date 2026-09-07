@@ -257,7 +257,18 @@ export const VectorSearchSchema = z.preprocess(
       coerceNumberArray,
       z.array(z.number().refine(Number.isFinite)).describe("Query vector"),
     ),
-    metric: z.preprocess((val) => typeof val === "string" ? val.trim().toLowerCase() : val, z.string().optional().default("cosine").describe("Distance metric")),
+    metric: z.preprocess(
+      (val) => {
+        if (typeof val === "string") {
+          const lower = val.trim().toLowerCase();
+          if (lower === "l2" || lower === "euclidean_distance") return "euclidean";
+          if (lower === "inner_product" || lower === "innerproduct" || lower === "ip") return "dot";
+          return lower;
+        }
+        return val;
+      },
+      z.enum(["cosine", "euclidean", "dot"]).optional().default("cosine"),
+    ).describe("Distance metric"),
     limit: z.preprocess(
       coerceNumber,
       z.number().int().min(1).max(100).optional().default(10).describe("Max results"),

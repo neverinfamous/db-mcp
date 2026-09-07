@@ -125,7 +125,7 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
             break;
           default:
             throw new ValidationError(
-              `Invalid metric '${input.metric}'. Valid values: cosine, euclidean, dot`,
+              `Invalid metric '${String(input.metric)}'. Valid values: cosine, euclidean, dot`,
               "VALIDATION_ERROR"
             );
         }
