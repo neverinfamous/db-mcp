@@ -26,7 +26,7 @@ const ERROR_SUGGESTIONS: {
     code: "INVALID_DATATYPE",
   },
   {
-    pattern: /datatype mismatch/i,
+    pattern: /datatype mismatch|cannot store .* value in .* column/i,
     suggestion:
       "Data type mismatch. Ensure the inserted value matches the column's defined type, especially for primary keys or STRICT tables.",
     category: ErrorCategory.VALIDATION,
