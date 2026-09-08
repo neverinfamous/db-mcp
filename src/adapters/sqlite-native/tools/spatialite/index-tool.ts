@@ -94,7 +94,7 @@ export function createSpatialIndexTool(
 
         // Validate table exists before attempting index operations
         const tableCheck = await adapter.executeReadQuery(
-          `SELECT name FROM sqlite_master WHERE type='table' AND name=?`,
+          `SELECT name FROM sqlite_master WHERE type='table' AND LOWER(name) = LOWER(?)`,
           [input.tableName],
         );
         if (!tableCheck.rows || tableCheck.rows.length === 0) {

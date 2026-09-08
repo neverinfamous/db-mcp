@@ -192,7 +192,17 @@ export function createGeometryTransformTool(adapter: NativeSqliteAdapter): ToolD
             };
           }
 
-          // If geometries are valid but result is null, it's a valid empty result
+          // If geometries are valid but result is null, it's a valid empty result for binary ops
+          if (!binaryOps.includes(input.operation)) {
+            return {
+              success: false,
+              error: `Operation '${input.operation}' failed to process the geometry (possible parameter overflow or internal error)`,
+              code: "INTERNAL_ERROR",
+              category: "internal",
+              recoverable: false,
+            };
+          }
+
           return {
             success: true,
             operation: input.operation,
