@@ -18,7 +18,7 @@ import {
   idempotent,
   destructive,
 } from "../../../../utils/annotations.js";
-import { sanitizeIdentifier } from "../../../../utils/index.js";
+import { quoteIdentifier } from "../../../../utils/index.js";
 import { formatHandlerError, ValidationError, ResourceNotFoundError } from "../../../../utils/errors/index.js";
 import { resolveAliases } from "../../types.js";
 import {
@@ -108,7 +108,7 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
         //       const queryParams: unknown[] = [];
 
         // Validate and quote view name
-        const viewName = sanitizeIdentifier(input.viewName);
+        const viewName = quoteIdentifier(input.viewName);
 
         // Check for SpatiaLite system views
         if (isSpatialiteSystemView(input.viewName)) {
@@ -285,7 +285,7 @@ export function createDropViewTool(adapter: SqliteAdapter): ToolDefinition {
         // Validate and quote view name
         let viewName: string;
         try {
-          viewName = sanitizeIdentifier(input.viewName);
+          viewName = quoteIdentifier(input.viewName);
         } catch (err: unknown) {
           const truncatedName =
             input.viewName.substring(0, 50) +
