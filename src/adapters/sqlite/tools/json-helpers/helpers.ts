@@ -67,7 +67,15 @@ export function getUniqueColumnNames(paths: string[]): string[] {
  */
 export function serializeJson(data: unknown): string {
   try {
-    return JSON.stringify(data, (_key: string, value: unknown) => {
+    return JSON.stringify(data, function (this: any, key: string, value: unknown) {
+      const originalValue = this[key];
+
+      if (originalValue instanceof Date && isNaN(originalValue.getTime())) {
+        throw new ValidationError("Invalid Date object in JSON", "VALIDATION_ERROR", {
+          suggestion: "Ensure all Date objects are valid before serialization."
+        });
+      }
+
       if (value !== null && typeof value === "object") {
         // Handle TypedArrays (Float32Array, Uint8Array, etc.)
         if (ArrayBuffer.isView(value)) {
@@ -75,13 +83,21 @@ export function serializeJson(data: unknown): string {
         }
         // Handle Node.js Buffer JSON representation
         const maybeBuffer = value as Record<string, unknown>;
-        if (maybeBuffer["type"] === "Buffer" && Array.isArray(maybeBuffer["data"])) {
-          return maybeBuffer["data"] as unknown[];
+        if (maybeBuffer["type"] === "Buffer") {
+          if (Array.isArray(maybeBuffer["data"])) {
+            return maybeBuffer["data"] as unknown[];
+          }
+          throw new ValidationError("Malformed Buffer representation in JSON", "VALIDATION_ERROR", {
+            suggestion: "Buffer data must be an array of numbers."
+          });
         }
       }
       return value;
     });
   } catch (error) {
+    if (error instanceof ValidationError) {
+      throw error;
+    }
     if (error instanceof Error && error.message.includes('Maximum call stack size exceeded')) {
       throw new ValidationError("JSON structure is too deeply nested to serialize", "VALIDATION_ERROR", {
         suggestion: "Reduce the nesting depth of the JSON structure."
