@@ -248,11 +248,6 @@ export function createJsonValidatePathTool(): ToolDefinition {
       const path = input.path;
       const issues: string[] = [];
 
-      // Basic validation rules
-      if (!path.startsWith("$")) {
-        issues.push("Path must start with $");
-      }
-
       // Check for valid path syntax using the shared utility
       try {
         validateJsonPath(path, "path");
