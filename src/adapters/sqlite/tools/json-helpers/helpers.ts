@@ -4,6 +4,8 @@
  * Shared helper functions for JSON path operations.
  */
 
+import { ValidationError } from "../../../../utils/errors/index.js";
+
 /**
  * Extract a meaningful column name from a JSONPath expression.
  * Examples:
@@ -64,18 +66,27 @@ export function getUniqueColumnNames(paths: string[]): string[] {
  * Safely serialize data to JSON, converting TypedArrays and Buffers to standard arrays.
  */
 export function serializeJson(data: unknown): string {
-  return JSON.stringify(data, (_key: string, value: unknown) => {
-    if (value !== null && typeof value === "object") {
-      // Handle TypedArrays (Float32Array, Uint8Array, etc.)
-      if (ArrayBuffer.isView(value)) {
-        return Array.from(value as unknown as ArrayLike<unknown>);
+  try {
+    return JSON.stringify(data, (_key: string, value: unknown) => {
+      if (value !== null && typeof value === "object") {
+        // Handle TypedArrays (Float32Array, Uint8Array, etc.)
+        if (ArrayBuffer.isView(value)) {
+          return Array.from(value as unknown as ArrayLike<unknown>);
+        }
+        // Handle Node.js Buffer JSON representation
+        const maybeBuffer = value as Record<string, unknown>;
+        if (maybeBuffer["type"] === "Buffer" && Array.isArray(maybeBuffer["data"])) {
+          return maybeBuffer["data"] as unknown[];
+        }
       }
-      // Handle Node.js Buffer JSON representation
-      const maybeBuffer = value as Record<string, unknown>;
-      if (maybeBuffer["type"] === "Buffer" && Array.isArray(maybeBuffer["data"])) {
-        return maybeBuffer["data"] as unknown[];
-      }
+      return value;
+    });
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('Maximum call stack size exceeded')) {
+      throw new ValidationError("JSON structure is too deeply nested to serialize", "VALIDATION_ERROR", {
+        suggestion: "Reduce the nesting depth of the JSON structure."
+      });
     }
-    return value;
-  });
+    throw error;
+  }
 }
