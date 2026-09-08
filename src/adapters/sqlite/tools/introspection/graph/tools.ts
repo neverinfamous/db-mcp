@@ -70,7 +70,8 @@ export function createDependencyGraphTool(
         });
 
         let finalNodes = nodes;
-        let finalEdges = edges;
+        const validTables = new Set(nodes.map(n => n.table));
+        let finalEdges = edges.filter(e => validTables.has(e.from) && validTables.has(e.to));
 
         if (input.table) {
           const connected = new Set<string>([input.table]);
