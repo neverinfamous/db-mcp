@@ -71,7 +71,7 @@ export function sanitizeFtsQuery(query: string): string {
   // 4. Wrap words containing special chars (hyphen, dot, @) in double quotes if not already quoted.
   // This prevents FTS5 syntax errors like "Column 'text' not found" for "Full-text".
   // Allows optional * at the end for prefix searches.
-  clean = clean.replace(/(^|\s|:)(?!")([a-zA-Z0-9_]+(?:[-@.][a-zA-Z0-9_]+)+)(?!")(\*?)(?=\s|$)/g, '$1"$2"$3');
+  clean = clean.replace(/(^|\s|:)(?!")([a-zA-Z0-9_]+(?:[-@.'][a-zA-Z0-9_]+)+)(?!")(\*?)(?=\s|$)/g, '$1"$2"$3');
 
   // 5. Escape single quotes for SQLite string literals
   // Notice: The tool handlers often already do `replace(/'/g, "''")`.
