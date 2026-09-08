@@ -172,10 +172,13 @@ export function createSpatialAnalysisTool(
             const geomCol = sanitizeIdentifier(input.geometryColumn);
             const srcTable = sanitizeIdentifier(input.sourceTable);
             const dmTgtTable = sanitizeIdentifier(dmTarget);
+            const geomCols = input.includeGeometry
+              ? `, AsText(a.${geomCol}) as source_geom, AsText(b.${geomCol}) as target_geom`
+              : "";
             const baseDmFilter = `ST_Distance(a.${geomCol}, b.${geomCol}) IS NOT NULL`;
             const combinedDmFilter = dmFilter ? `${dmFilter} AND ${baseDmFilter}` : `WHERE ${baseDmFilter}`;
             query = `SELECT a.rowid as id1, b.rowid as id2,
-              ST_Distance(a.${geomCol}, b.${geomCol}) as distance
+              ST_Distance(a.${geomCol}, b.${geomCol}) as distance${geomCols}
             FROM ${srcTable} a, ${dmTgtTable} b
             ${combinedDmFilter}
             ORDER BY distance LIMIT ${input.limit}`;
