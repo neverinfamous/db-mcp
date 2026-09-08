@@ -40,9 +40,14 @@ export function createVerifyBackupTool(adapter: SqliteAdapter): ToolDefinition {
     requiredScopes: ["admin"],
     annotations: adminFs("Verify Backup"),
     handler: async (params: unknown, _context: RequestContext) => {
+      let input;
       try {
-        // removed unused
-        const input = VerifyBackupSchema.parse(params);
+        input = VerifyBackupSchema.parse(params);
+      } catch (error: unknown) {
+        return { ...formatHandlerError(error), backupPath: "" };
+      }
+
+      try {
         // WASM mode: backup/restore/verify are not available since file system
         // ATTACH succeeds silently in WASM (creates empty DB), giving false positives.
         if (!adapter.isNativeBackend()) {

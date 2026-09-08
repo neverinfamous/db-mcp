@@ -235,11 +235,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
             sourcePath: input.sourcePath,
           };
         }
-      } catch (error: unknown) {
-        return { ...formatHandlerError(error), sourcePath: input.sourcePath };
-      }
 
-      try {
         await sendProgress(progress, 3, 5, "Cleaning up virtual tables...");
 
         try {
