@@ -37,6 +37,16 @@ export function createExecuteInTransactionTool(adapter: NativeSqliteAdapter): To
         if (input.statements.length === 0) {
           throw new ValidationError("Must provide at least one SQL statement");
         }
+
+        // Validate that no transaction control statements are used
+        const txControlRegex = /^\s*(?:--.*(?:\r?\n|$)\s*)*(?:BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE|END)\b/i;
+        let stmtIdx = 0;
+        for (const stmt of input.statements) {
+          if (stmt && txControlRegex.test(stmt)) {
+            throw new ValidationError(`Transaction control statement found at index ${stmtIdx}. The sqlite_transaction_execute tool automatically manages the transaction. For manual control, use the sqlite_transaction_begin, commit, and rollback tools instead.`);
+          }
+          stmtIdx++;
+        }
       } catch (error: unknown) {
         const errObj = formatHandlerError(error);
         return {
