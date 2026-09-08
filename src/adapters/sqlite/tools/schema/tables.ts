@@ -23,7 +23,6 @@ import { sanitizeIdentifier, validateColumnType, quoteIdentifier } from "../../.
 import {
   formatHandlerError,
   ValidationError,
-  ResourceNotFoundError,
 } from "../../../../utils/errors/index.js";
 import { resolveAliases } from "../../types.js";
 import {
@@ -398,29 +397,7 @@ export function createDescribeTableTool(
         };
       }
 
-      // Check table existence first for a specific error code
-      const checkResult = await adapter.executeReadQuery(
-        `SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name=? COLLATE NOCASE UNION ALL SELECT 1 FROM sqlite_temp_master WHERE type IN ('table', 'view') AND name=? COLLATE NOCASE`,
-        [input.table, input.table],
-      );
-      if ((checkResult.rows?.length ?? 0) === 0) {
-        return {
-          ...formatHandlerError(
-            new ResourceNotFoundError(
-              `Table '${input.table}' does not exist`,
-              "TABLE_NOT_FOUND",
-              {
-                suggestion:
-                  "Table not found. Run sqlite_list_tables to see available tables.",
-                resourceType: "table",
-                resourceName: input.table,
-              },
-            ),
-          ),
-          table: input.table,
-          columns: [],
-        };
-      }
+
 
       try {
         const tableInfo = await adapter.describeTable(input.table);

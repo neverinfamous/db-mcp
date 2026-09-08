@@ -459,3 +459,78 @@ export function findSuggestion(message: string): {
   suggestionCache.set(message, result);
   return result;
 }
+
+/**
+ * Fuzzy-match a table name against existing tables.
+ */
+export function suggestTableName(input: string, existingTables: string[]): string {
+  if (existingTables.length === 0) {
+    return "Table not found. Run sqlite_list_tables to see available tables.";
+  }
+  const match = fuzzyMatch(input, existingTables);
+  if (match) return `Table '${input}' not found. Did you mean '${match}'?`;
+  return "Table not found. Run sqlite_list_tables to see available tables.";
+}
+
+/**
+ * Fuzzy-match a column name against existing columns.
+ */
+export function suggestColumnName(input: string, existingColumns: string[]): string {
+  if (existingColumns.length === 0) {
+    return "Column not found. Use sqlite_describe_table to see available columns.";
+  }
+  const match = fuzzyMatch(input, existingColumns);
+  if (match) return `Column '${input}' not found. Did you mean '${match}'?`;
+  return "Column not found. Use sqlite_describe_table to see available columns.";
+}
+
+/**
+ * Fuzzy-match a tool name against available tools.
+ */
+export function suggestToolName(input: string, existingTools: string[]): string {
+  if (existingTools.length === 0) {
+    return "Tool not found.";
+  }
+  const match = fuzzyMatch(input, existingTools);
+  if (match) return `Tool '${input}' not found. Did you mean '${match}'?`;
+  return "Tool not found.";
+}
+
+function fuzzyMatch(input: string, candidates: string[]): string | null {
+  const target = input.toLowerCase();
+  
+  // Exact match (case insensitive)
+  const exact = candidates.find(c => c.toLowerCase() === target);
+  if (exact) return exact;
+  
+  // Starts with
+  const startsWith = candidates.find(c => c.toLowerCase().startsWith(target));
+  if (startsWith) return startsWith;
+  
+  // Includes
+  const includes = candidates.find(c => c.toLowerCase().includes(target) || target.includes(c.toLowerCase()));
+  if (includes) return includes;
+  
+  // Levenshtein distance (simple approximation for small strings)
+  let bestMatch = null;
+  let minDistance = 3; // Max allowed distance
+  
+  for (const candidate of candidates) {
+    const c = candidate.toLowerCase();
+    if (Math.abs(c.length - target.length) > 2) continue;
+    
+    let distance = 0;
+    const len = Math.min(c.length, target.length);
+    for (let i = 0; i < len; i++) {
+      if (c[i] !== target[i]) distance++;
+    }
+    distance += Math.abs(c.length - target.length);
+    
+    if (distance < minDistance) {
+      minDistance = distance;
+      bestMatch = candidate;
+    }
+  }
+  
+  return bestMatch;
+}

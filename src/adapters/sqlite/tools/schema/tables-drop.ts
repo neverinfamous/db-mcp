@@ -7,6 +7,7 @@ import { sanitizeIdentifier, quoteIdentifier } from "../../../../utils/index.js"
 import { formatHandlerError, ValidationError, ResourceNotFoundError } from "../../../../utils/errors/index.js";
 import { resolveAliases } from "../../types.js";
 import { isSpatialiteSystemTable } from "./system-filters.js";
+import { suggestTableName } from "../../../../utils/errors/index.js";
 
 /**
  * Drop a table
@@ -68,9 +69,11 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
             message: `Table '${input.table}' does not exist (no changes made)`,
           };
         }
+        const allTables = await adapter.listTables();
+        const suggestion = suggestTableName(input.table, allTables.map(t => t.name));
         return formatHandlerError(
           new ResourceNotFoundError(`Table '${input.table}' does not exist`, "TABLE_NOT_FOUND", {
-            suggestion: "Table not found. Run sqlite_list_tables to see available tables.",
+            suggestion,
             resourceType: "table",
             resourceName: input.table,
           }),

@@ -5,7 +5,7 @@
  */
 
 export { ErrorCategory } from "./categories.js";
-export { findSuggestion } from "./suggestions.js";
+export { findSuggestion, suggestTableName, suggestColumnName, suggestToolName } from "./suggestions.js";
 export { DbMcpError } from "./base.js";
 export {
   ValidationError,

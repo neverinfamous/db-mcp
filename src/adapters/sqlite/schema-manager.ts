@@ -12,7 +12,7 @@ import type {
   IndexInfo,
   ColumnInfo,
 } from "../../types/index.js";
-import { DbMcpError, ErrorCategory } from "../../utils/errors/index.js";
+import { DbMcpError, ErrorCategory, suggestTableName } from "../../utils/errors/index.js";
 import { quoteIdentifier } from "../../utils/index.js";
 import { metrics } from "../../observability/metrics.js";
 
@@ -327,14 +327,16 @@ export class SchemaManager {
       `PRAGMA table_xinfo(${safeTable})`,
     );
 
-    // Check if table exists (PRAGMA returns empty for non-existent tables)
     if (!result.rows || result.rows.length === 0) {
+      const tablesResult = await this.executor.executeReadQuery("SELECT name FROM sqlite_master WHERE type IN ('table', 'view')");
+      const allTables = (tablesResult.rows ?? []).map(r => r["name"] as string);
+      const suggestion = suggestTableName(tableName, allTables);
       throw new DbMcpError(
         `Table '${tableName}' does not exist`,
         "TABLE_NOT_FOUND",
         ErrorCategory.RESOURCE,
         {
-          suggestion: "Table not found. Run sqlite_list_tables to see available tables.",
+          suggestion,
           details: { resourceType: "table", resourceName: tableName }
         }
       );
