@@ -27,8 +27,8 @@ export function createVirtualTableInfoTool(
         quoteIdentifier(input.tableName);
 
         const sqlResult = await adapter.executeReadQuery(
-          `SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name COLLATE NOCASE = ? UNION ALL SELECT name, sql FROM sqlite_temp_master WHERE type = 'table' AND name COLLATE NOCASE = ?`,
-          [input.tableName, input.tableName],
+          `SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name COLLATE NOCASE = ?`,
+          [input.tableName],
         );
 
         if (!sqlResult.rows || sqlResult.rows.length === 0) {
@@ -57,8 +57,8 @@ export function createVirtualTableInfoTool(
           );
         }
 
-        // Match module name, handling possible quotes around the identifier
-        const match = /USING\s+(?:"|'|`|\[)?([^"'`[\]\s(;]+)/i.exec(sqlStr);
+        const cleanedSql = sqlStr.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/--.*$/gm, ' ');
+        const match = /USING\s+(?:"|'|`|\[)?([^"'`[\]\s(;]+)/i.exec(cleanedSql);
         const moduleName = match?.[1] ?? "unknown";
 
         try {

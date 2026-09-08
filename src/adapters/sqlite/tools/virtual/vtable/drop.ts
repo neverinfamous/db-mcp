@@ -27,8 +27,8 @@ export function createDropVirtualTableTool(
         quoteIdentifier(input.tableName);
 
         const existsResult = await adapter.executeReadQuery(
-          `SELECT name, sql FROM sqlite_master WHERE type='table' AND name COLLATE NOCASE = ? UNION ALL SELECT name, sql FROM sqlite_temp_master WHERE type='table' AND name COLLATE NOCASE = ?`,
-          [input.tableName, input.tableName],
+          `SELECT name, sql FROM sqlite_master WHERE type='table' AND name COLLATE NOCASE = ?`,
+          [input.tableName],
         );
         const tableExists =
           existsResult.rows !== undefined && existsResult.rows.length > 0;
@@ -73,8 +73,8 @@ export function createDropVirtualTableTool(
             ];
 
             const triggersResult = await adapter.executeReadQuery(
-              `SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (?, ?, ?) UNION ALL SELECT name FROM sqlite_temp_master WHERE type='trigger' AND name IN (?, ?, ?)`,
-              [...triggerNames, ...triggerNames],
+              `SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (?, ?, ?)`,
+              [...triggerNames],
             );
 
             if (triggersResult.rows && triggersResult.rows.length > 0) {
