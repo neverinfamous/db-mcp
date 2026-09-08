@@ -1,5 +1,14 @@
 import { z } from "zod";
 import { ErrorResponseFields } from "../../../../utils/errors/error-response-fields.js";
+const coerceBoolean = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    const lower = val.toLowerCase().trim();
+    if (lower === "true" || lower === "1") return true;
+    if (lower === "false" || lower === "0") return false;
+  }
+  return val;
+};
+
 export const AnalyzeSchema = z.object({
   table: z
     .string()
@@ -10,16 +19,19 @@ export const AnalyzeSchema = z.object({
 
 export const OptimizeSchema = z.object({
   table: z.string().min(1, "Table name cannot be empty").optional().describe("Specific table to optimize"),
-  reindex: z.boolean().optional().default(false),
-  analyze: z.boolean().optional().default(true),
+  reindex: z.preprocess(coerceBoolean, z.boolean().optional().default(false)),
+  analyze: z.preprocess(coerceBoolean, z.boolean().optional().default(true)),
 });
 
 export const VacuumSchema = z.object({
-  analyze: z
-    .boolean()
-    .optional()
-    .default(true)
-    .describe("Run ANALYZE after VACUUM"),
+  analyze: z.preprocess(
+    coerceBoolean,
+    z
+      .boolean()
+      .optional()
+      .default(true)
+      .describe("Run ANALYZE after VACUUM")
+  ),
 });
 
 export const VacuumIntoCopySchema = z.object({
