@@ -313,7 +313,7 @@ export function createReadQueryTool(adapter: SqliteAdapter): ToolDefinition {
             const cursorData: unknown = JSON.parse(
               Buffer.from(input.cursor, "base64").toString("utf8"),
             );
-            if (typeof cursorData === "object" && cursorData !== null && "offset" in cursorData && typeof cursorData.offset === "number") {
+            if (typeof cursorData === "object" && cursorData !== null && "offset" in cursorData && typeof cursorData.offset === "number" && Number.isSafeInteger(cursorData.offset) && cursorData.offset >= 0) {
                 offset = cursorData.offset;
             } else {
                 throw new Error("Invalid cursor format");

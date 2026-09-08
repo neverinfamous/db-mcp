@@ -64,13 +64,13 @@ mj.core.createEntry({
 - [x] `test-advanced-admin-part7.md`
 - [x] `test-advanced-admin-part8.md`
 - [x] `test-advanced-admin-part9.md`
-- [/] `test-advanced-admin-part10.md`
-- [ ] `test-advanced-admin-part11.md`
-- [ ] `test-advanced-admin-part12.md`
-- [ ] `test-advanced-admin-part13.md`
+- [x] `test-advanced-admin-part10.md`
+- [x] `test-advanced-admin-part11.md`
+- [x] `test-advanced-admin-part12.md`
+- [x] `test-advanced-admin-part13.md`
 
 ## Phase: core
-- [ ] `test-advanced-core-part1.md`
+- [/] `test-advanced-core-part1.md`
 - [ ] `test-advanced-core-part2.md`
 - [ ] `test-advanced-core-part3.md`
 - [ ] `test-advanced-core-part4.md`
