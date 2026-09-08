@@ -40,8 +40,8 @@ export function createListVirtualTablesTool(
           const row = rows[i];
           if (row) {
             const sqlStr = typeof row["sql"] === "string" ? row["sql"] : "";
-            // Robustly match CREATE VIRTUAL TABLE with flexible spacing and case insensitivity
-            if (!/CREATE\s+VIRTUAL\s+TABLE/i.test(sqlStr)) {
+            // Robustly match CREATE VIRTUAL TABLE at the start of the statement
+            if (!/^\s*CREATE\s+VIRTUAL\s+TABLE/i.test(sqlStr)) {
               continue;
             }
             const match = /USING\s+(?:["'`[])?([^"'`\]\s(]+)/i.exec(sqlStr);
