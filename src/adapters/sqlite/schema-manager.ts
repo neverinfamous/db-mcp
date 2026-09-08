@@ -333,6 +333,10 @@ export class SchemaManager {
         `Table '${tableName}' does not exist`,
         "TABLE_NOT_FOUND",
         ErrorCategory.RESOURCE,
+        {
+          suggestion: "Table not found. Run sqlite_list_tables to see available tables.",
+          details: { resourceType: "table", resourceName: tableName }
+        }
       );
     }
 

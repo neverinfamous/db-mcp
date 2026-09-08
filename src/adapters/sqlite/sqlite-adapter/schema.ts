@@ -83,6 +83,17 @@ export async function fallBackDescribeTable(
     `PRAGMA table_info("${tableName}")`,
   );
   const rows = result.rows ?? [];
+  if (rows.length === 0) {
+    throw new DbMcpError(
+      `Table '${tableName}' does not exist`,
+      "TABLE_NOT_FOUND",
+      ErrorCategory.RESOURCE,
+      {
+        suggestion: "Table not found. Run sqlite_list_tables to see available tables.",
+        details: { resourceType: "table", resourceName: tableName }
+      }
+    );
+  }
   const n = rows.length;
   const columns: ColumnInfo[] = [];
   for (let i = 0; i < n; i++) {
