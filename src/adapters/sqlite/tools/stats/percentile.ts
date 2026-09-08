@@ -10,7 +10,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { sanitizeIdentifier } from "../../../../utils/index.js";
+import { quoteIdentifier } from "../../../../utils/index.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -56,8 +56,8 @@ export function createPercentileTool(adapter: SqliteAdapter): ToolDefinition {
         await validateColumnExists(adapter, input.table, input.column);
         await validateNumericColumn(adapter, input.table, input.column);
 
-        const table = sanitizeIdentifier(input.table);
-        const column = sanitizeIdentifier(input.column);
+        const table = quoteIdentifier(input.table);
+        const column = quoteIdentifier(input.column);
 
         let whereSql = "";
         if (input.conditions || input.whereClause) {

@@ -9,7 +9,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { sanitizeIdentifier } from "../../../../utils/index.js";
+import { quoteIdentifier } from "../../../../utils/index.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -38,8 +38,8 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
 
         await validateColumnExists(adapter, input.table, input.column);
 
-        const table = sanitizeIdentifier(input.table);
-        const column = sanitizeIdentifier(input.column);
+        const table = quoteIdentifier(input.table);
+        const column = quoteIdentifier(input.column);
         const order = input.orderDirection.toUpperCase();
 
         let columnList: string;
@@ -48,7 +48,7 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
         if (input.selectColumns && input.selectColumns.length > 0) {
           // Explicit column selection — use as-is
           columnList = input.selectColumns
-            .map((col) => sanitizeIdentifier(col))
+            .map((col) => quoteIdentifier(col))
             .join(", ");
         } else {
           // Auto-limit: exclude TEXT/BLOB columns likely to hold long content
@@ -119,7 +119,7 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
 
           if (excluded.length > 0 && included.length > 0) {
             columnList = included
-              .map((col) => sanitizeIdentifier(col))
+              .map((col) => quoteIdentifier(col))
               .join(", ");
             hint = `Excluded ${excluded.length} long-content column(s) (${excluded.join(", ")}) to reduce payload. Use selectColumns to override.`;
           } else {

@@ -11,7 +11,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { sanitizeIdentifier } from "../../../../utils/index.js";
+import { quoteIdentifier } from "../../../../utils/index.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -70,9 +70,9 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
-        const table = sanitizeIdentifier(input.table);
-        const col1 = sanitizeIdentifier(input.column1);
-        const col2 = sanitizeIdentifier(input.column2);
+        const table = quoteIdentifier(input.table);
+        const col1 = quoteIdentifier(input.column1);
+        const col2 = quoteIdentifier(input.column2);
 
         let sql = `SELECT 
           COUNT(*) as n,

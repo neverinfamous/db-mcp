@@ -15,7 +15,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { sanitizeIdentifier } from "../../../../utils/index.js";
+import { quoteIdentifier } from "../../../../utils/index.js";
 import {
   formatHandlerError,
   ResourceNotFoundError,
@@ -55,8 +55,8 @@ export function createDistinctValuesTool(
 
         await validateColumnExists(adapter, input.table, input.column);
 
-        const table = sanitizeIdentifier(input.table);
-        const column = sanitizeIdentifier(input.column);
+        const table = quoteIdentifier(input.table);
+        const column = quoteIdentifier(input.column);
 
         let sql = `SELECT DISTINCT ${column} as value FROM ${table}`;
         let whereSqlStr = "";
@@ -125,7 +125,7 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
         const input = SummaryStatsSchema.parse(params);
         const queryParams: unknown[] = [];
 
-        const table = sanitizeIdentifier(input.table);
+        const table = quoteIdentifier(input.table);
 
         const tableCheck = await adapter.executeReadQuery(
           `SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name='${input.table.replace(/'/g, "''")}'`,
@@ -154,7 +154,7 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
         let columns: string[];
         if (input.columns && input.columns.length > 0) {
           for (const col of input.columns) {
-            sanitizeIdentifier(col);
+            quoteIdentifier(col);
             if (!columnTypeMap.has(col.toLowerCase())) {
               throw new ResourceNotFoundError(
                 `Column '${col}' not found in table '${input.table}'`,
@@ -212,7 +212,7 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
 
         if (validColumns.length > 0) {
           const selectParts = validColumns.map((col, i) => {
-            const qc = sanitizeIdentifier(col);
+            const qc = quoteIdentifier(col);
             const numCheck = `typeof(${qc}) IN ('integer', 'real') AND ${qc} > -9e999 AND ${qc} < 9e999`;
             return `COUNT(CASE WHEN ${numCheck} THEN 1 END) as cnt_${i}, AVG(CASE WHEN ${numCheck} THEN ${qc} END) as avg_${i}, MIN(CASE WHEN ${numCheck} THEN ${qc} END) as min_${i}, MAX(CASE WHEN ${numCheck} THEN ${qc} END) as max_${i}`;
           });
@@ -293,8 +293,8 @@ export function createFrequencyTool(adapter: SqliteAdapter): ToolDefinition {
 
         await validateColumnExists(adapter, input.table, input.column);
 
-        const table = sanitizeIdentifier(input.table);
-        const column = sanitizeIdentifier(input.column);
+        const table = quoteIdentifier(input.table);
+        const column = quoteIdentifier(input.column);
 
         let sql = `SELECT ${column} as value, COUNT(*) as frequency
                   FROM ${table}`;
@@ -345,3 +345,4 @@ export function createFrequencyTool(adapter: SqliteAdapter): ToolDefinition {
     },
   };
 }
+

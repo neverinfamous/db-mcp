@@ -6,7 +6,7 @@ import type {
   RequestContext,
 } from "../../../../../types/index.js";
 import { readOnly } from "../../../../../utils/annotations.js";
-import { sanitizeIdentifier } from "../../../../../utils/index.js";
+import { quoteIdentifier } from "../../../../../utils/index.js";
 import {
   formatHandlerError,
   DbMcpError,
@@ -50,9 +50,9 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
         await validateNumericColumn(adapter, input.table, input.xColumn);
         await validateNumericColumn(adapter, input.table, input.yColumn);
 
-        const safeTable = sanitizeIdentifier(input.table);
-        const safeXColumn = sanitizeIdentifier(input.xColumn);
-        const safeYColumn = sanitizeIdentifier(input.yColumn);
+        const safeTable = quoteIdentifier(input.table);
+        const safeXColumn = quoteIdentifier(input.xColumn);
+        const safeYColumn = quoteIdentifier(input.yColumn);
 
         if (input.conditions || input.whereClause) {
           // validateWhereClause() removed

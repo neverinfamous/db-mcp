@@ -5,7 +5,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { sanitizeIdentifier } from "../../../../utils/index.js";
+import { quoteIdentifier } from "../../../../utils/index.js";
 import {
   formatHandlerError,
 } from "../../../../utils/errors/index.js";
@@ -36,14 +36,14 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
         const queryParams: unknown[] = [];
         const effectiveSize = Math.min(input.sampleSize, MAX_SAMPLE_SIZE);
 
-        const table = sanitizeIdentifier(input.table);
+        const table = quoteIdentifier(input.table);
 
         // Build column list
         let columnList = "*";
         let hint: string | undefined;
         if (input.selectColumns && input.selectColumns.length > 0) {
           columnList = input.selectColumns
-            .map((c) => sanitizeIdentifier(c))
+            .map((c) => quoteIdentifier(c))
             .join(", ");
         } else {
           // Auto-limit: exclude TEXT/BLOB columns likely to hold long content
@@ -104,7 +104,7 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
 
           if (excluded.length > 0 && included.length > 0) {
             columnList = included
-              .map((col) => sanitizeIdentifier(col))
+              .map((col) => quoteIdentifier(col))
               .join(", ");
             hint = `Excluded ${excluded.length} long-content column(s) (${excluded.join(", ")}) to reduce payload. Use selectColumns to override.`;
           }

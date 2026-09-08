@@ -11,7 +11,7 @@ import type {
   RequestContext,
 } from "../../../../../types/index.js";
 import { readOnly } from "../../../../../utils/annotations.js";
-import { sanitizeIdentifier } from "../../../../../utils/index.js";
+import { quoteIdentifier } from "../../../../../utils/index.js";
 import {
   formatHandlerError,
   DbMcpError,
@@ -59,8 +59,8 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
         }
         await validateColumnsExist(adapter, input.table, colsToValidate);
 
-        const safeTable = sanitizeIdentifier(input.table);
-        const safeColumn = sanitizeIdentifier(input.column);
+        const safeTable = quoteIdentifier(input.table);
+        const safeColumn = quoteIdentifier(input.column);
 
         // Only validate numeric column for t-tests — chi-square operates on categorical data
         if (input.testType !== "chi_square") {
@@ -153,7 +153,7 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
             );
           }
 
-          const safeColumn2 = sanitizeIdentifier(input.column2);
+          const safeColumn2 = quoteIdentifier(input.column2);
 
           const statsResult = await adapter.executeReadQuery(
             `SELECT
@@ -241,7 +241,7 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
             );
           }
 
-          const safeGroupColumn = sanitizeIdentifier(input.groupColumn);
+          const safeGroupColumn = quoteIdentifier(input.groupColumn);
 
           const freqResult = await adapter.executeReadQuery(
             `SELECT ${safeColumn} as col1, ${safeGroupColumn} as col2, COUNT(*) as observed

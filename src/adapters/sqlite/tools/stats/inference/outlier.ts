@@ -6,7 +6,7 @@ import type {
   RequestContext,
 } from "../../../../../types/index.js";
 import { readOnly } from "../../../../../utils/annotations.js";
-import { sanitizeIdentifier } from "../../../../../utils/index.js";
+import { quoteIdentifier } from "../../../../../utils/index.js";
 import { formatHandlerError, ValidationError, DbMcpError, ErrorCategory } from "../../../../../utils/errors/index.js";
 import { OutlierSchema } from "../../../schemas/stats.js";
 import { StatsOutliersOutputSchema } from "../../../schemas/stats.js";
@@ -42,8 +42,8 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
         await validateColumnExists(adapter, input.table, input.column);
         await validateNumericColumn(adapter, input.table, input.column);
 
-        const safeTable = sanitizeIdentifier(input.table);
-        const safeColumn = sanitizeIdentifier(input.column);
+        const safeTable = quoteIdentifier(input.table);
+        const safeColumn = quoteIdentifier(input.column);
 
         if (input.conditions || input.whereClause) {
           // validateWhereClause() removed
