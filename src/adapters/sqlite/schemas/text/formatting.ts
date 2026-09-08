@@ -47,7 +47,7 @@ export const TextConcatOutputSchema = z
   .object({
     success: z.boolean(),
     rowCount: z.number().optional(),
-    values: z.array(z.unknown()).optional(),
+    values: z.array(z.string()).optional(),
   })
   .extend(ErrorFieldsMixin.shape);
 
