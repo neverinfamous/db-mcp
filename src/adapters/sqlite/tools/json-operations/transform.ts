@@ -131,7 +131,7 @@ export function createJsonbConvertTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // First, check for invalid JSON to provide a better hint
-        let countSql = `SELECT count(*) as total, sum(CASE WHEN json_error_position(${column}) > 0 THEN 1 ELSE 0 END) as invalidCount FROM ${table}`;
+        let countSql = `SELECT count(*) as total, sum(CASE WHEN json_valid(${column}, 9) = 0 THEN 1 ELSE 0 END) as invalidCount FROM ${table}`;
         const countParams: unknown[] = [];
         let baseWhere = "";
         
@@ -208,7 +208,8 @@ export function createJsonStorageInfoTool(
 
         // Sample rows to detect format
         const col = sanitizeIdentifier(input.column);
-        const sql = `SELECT ${col} as val, json_valid(${col}, 9) as is_valid FROM ${table} LIMIT ${input.sampleSize}`;
+        const isValidExpr = isJsonbSupported() ? `json_valid(${col}, 9)` : `json_valid(${col})`;
+        const sql = `SELECT ${col} as val, ${isValidExpr} as is_valid FROM ${table} LIMIT ${input.sampleSize}`;
         const result = await adapter.executeReadQuery(sql, queryParams);
 
         let textCount = 0;
@@ -330,7 +331,8 @@ export function createJsonNormalizeColumnTool(
         // representation via json(). This allows us to:
         // 1. Detect if original storage is JSONB (binary blob)
         // 2. Get text JSON for normalization processing
-        let selectSql = `SELECT _rowid_ AS _rid_, ${column} as raw_data, CASE WHEN json_error_position(${column}) = 0 THEN json(${column}) ELSE NULL END as json_data, CASE WHEN json_error_position(${column}) = 0 THEN 1 ELSE 0 END as is_valid FROM ${table}`;
+        const isValidExpr = isJsonbSupported() ? `json_valid(${column}, 9)` : `json_valid(${column})`;
+        let selectSql = `SELECT _rowid_ AS _rid_, ${column} as raw_data, CASE WHEN ${isValidExpr} = 1 THEN json(${column}) ELSE NULL END as json_data, CASE WHEN ${isValidExpr} = 1 THEN 1 ELSE 0 END as is_valid FROM ${table}`;
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
           if (whereSql !== "") {
