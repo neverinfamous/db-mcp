@@ -203,9 +203,14 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
 
               // Check if shorter is a prefix of longer
               if (
-                shorter.columns.length < longer.columns.length &&
+                shorter.columns.length <= longer.columns.length &&
                 shorter.columns.every((col, k) => col === longer.columns[k])
               ) {
+                // For exact duplicates, ensure we only flag one of them
+                if (shorter.columns.length === longer.columns.length && shorter.name <= longer.name) {
+                  continue;
+                }
+
                 findings.push({
                   type: "redundant",
                   severity: "warning",
@@ -399,6 +404,10 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
           (f) => f.type === "unindexed_large_table",
         ).length;
 
+        const missingCompositeCount = filteredFindings.filter(
+          (f) => f.type === "missing_composite_index",
+        ).length;
+
         return {
           success: true,
           totalIndexes: indexes.length,
@@ -407,6 +416,7 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
             redundant: redundantCount,
             missingFk: missingFkCount,
             unindexedLarge: unindexedCount,
+            missingComposite: missingCompositeCount,
             total: filteredFindings.length,
           },
         };
