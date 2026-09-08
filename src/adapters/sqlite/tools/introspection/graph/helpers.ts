@@ -148,8 +148,36 @@ export async function buildForeignKeyGraph(
       });
     }
   } catch {
-    // If table-valued function fails on older sqlite, fallback to loop?
-    // We assume modern SQLite here.
+    // Fallback for older SQLite versions that don't support table-valued functions
+    // or if the JOIN query fails for any reason
+    for (const tableName of targetTables) {
+      try {
+        const fkResult = await adapter.executeReadQuery(
+          `PRAGMA foreign_key_list(${quoteIdentifier(tableName)})`
+        );
+        for (const row of fkResult.rows ?? []) {
+          const info: ForeignKeyInfo = {
+            fromTable: tableName,
+            toTable: row["table"] as string,
+            fromColumn: row["from"] as string,
+            toColumn: row["to"] as string,
+            onDelete: (row["on_delete"] as string) || "NO ACTION",
+            onUpdate: (row["on_update"] as string) || "NO ACTION",
+          };
+          fkInfo.push(info);
+          edges.push({
+            from: tableName,
+            to: info.toTable,
+            fromColumn: info.fromColumn,
+            toColumn: info.toColumn,
+            onDelete: info.onDelete,
+            onUpdate: info.onUpdate,
+          });
+        }
+      } catch {
+        // Ignore errors for individual tables
+      }
+    }
   }
 
   
