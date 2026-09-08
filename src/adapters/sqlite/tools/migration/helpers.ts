@@ -76,20 +76,22 @@ export async function isMigrationTableInitialized(
  * Validates migration SQL to prevent unauthorized commands
  */
 export function validateMigrationSql(sql: string): void {
-  const noComments = sql.replace(/\/\*[\s\S]*?\*\//g, "").replace(/--.*$/gm, "");
-  
-  if (!noComments.trim()) {
+  // Use a single tokenizer pass to safely remove string literals, quoted identifiers, and comments.
+  // This prevents injection bypasses where a string literal contains a comment marker (e.g. '--').
+  const cleanSql = sql.replace(
+    /('(?:[^']|'')*'|"(?:[^"]|"")*"|`[^`]*`|\[[^\]]*\])|(\/\*[\s\S]*?\*\/|--.*$)/gm,
+    (match, literal, comment) => {
+      if (comment !== undefined) return "";
+      if (literal !== undefined) return "";
+      return match;
+    }
+  );
+
+  if (!cleanSql.trim()) {
     throw new ValidationError(
       `Migration validation failed: SQL contains no executable statements`,
     );
   }
-
-  // Strip string literals and quoted identifiers to avoid false positives
-  const cleanSql = noComments
-    .replace(/'(?:[^']|'')*'/g, "")
-    .replace(/"(?:[^"]|"")*"/g, "")
-    .replace(/`[^`]*`/g, "")
-    .replace(/\[[^\]]*\]/g, "");
 
   const upperSql = cleanSql.toUpperCase();
   
