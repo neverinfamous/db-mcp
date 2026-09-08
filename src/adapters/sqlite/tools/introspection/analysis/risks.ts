@@ -196,7 +196,7 @@ export function createMigrationRisksTool(
           );
         }
 
-        const existingTables = new Set(tableNames);
+        const existingTables = new Set(tableNames.map((name) => name.toLowerCase()));
 
         // Pre-compute FK dependencies to avoid N+1 queries
         const dependentMap = new Map<string, Set<string>>();
@@ -212,7 +212,7 @@ export function createMigrationRisksTool(
           );
           for (const row of fkResult.rows ?? []) {
              const dependentTable = row["dependent_table"] as string;
-             const referencedTable = row["referenced_table"] as string;
+             const referencedTable = (row["referenced_table"] as string).toLowerCase();
              if (!dependentMap.has(referencedTable)) {
                 dependentMap.set(referencedTable, new Set());
              }
@@ -372,12 +372,12 @@ export function createMigrationRisksTool(
               if (
                 tableName !== undefined &&
                 tableName !== null &&
-                existingTables.has(tableName)
+                existingTables.has(tableName.toLowerCase())
               ) {
                 // Check for FK dependents (tables that reference this one)
                 let dependentInfo = "";
                 const dependents = Array.from(
-                  dependentMap.get(tableName) ?? [],
+                  dependentMap.get(tableName.toLowerCase()) ?? [],
                 );
                 if (dependents.length > 0) {
                   dependentInfo = ` Tables with FK references to '${tableName}': ${dependents.join(", ")}.`;
