@@ -94,7 +94,6 @@ export const JsonDiffSchema = z.object({
     coerceNumber,
     z
       .number()
-      .max(100)
       .optional()
       .default(50)
       .describe("Maximum rows to compare (default: 50, max: 100)"),
