@@ -231,7 +231,9 @@ export function createVectorStoreTool(adapter: SqliteAdapter): ToolDefinition {
           metadataUpdates = ", " + keys.map(k => `${sanitizeIdentifier(k)} = excluded.${sanitizeIdentifier(k)}`).join(", ");
           for (const key of keys) {
             let val = input.metadata[key];
-            if (typeof val === "object" && val !== null) {
+            if (val instanceof Date) {
+              val = val.toISOString();
+            } else if (typeof val === "object" && val !== null) {
               val = JSON.stringify(val);
             }
             metadataParams.push(val);
