@@ -273,7 +273,7 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
             let tableRows: Record<string, unknown>[] = [];
             
             if ("getDatabase" in adapter && typeof adapter.getDatabase === "function") {
-              const db = adapter.getDatabase() as BetterSqliteDb;
+              const db = adapter.getDatabase() as unknown as BetterSqliteDb;
               const stmt = db.prepare(query);
               stmt.safeIntegers(true);
               tableRows = (params !== undefined && params.length > 0 ? stmt.all(...params) : stmt.all()) as Record<string, unknown>[];

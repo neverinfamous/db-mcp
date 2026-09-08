@@ -315,6 +315,8 @@ export function createReadQueryTool(adapter: SqliteAdapter): ToolDefinition {
             );
             if (typeof cursorData === "object" && cursorData !== null && "offset" in cursorData && typeof cursorData.offset === "number") {
                 offset = cursorData.offset;
+            } else {
+                throw new Error("Invalid cursor format");
             }
           } catch {
             return {
