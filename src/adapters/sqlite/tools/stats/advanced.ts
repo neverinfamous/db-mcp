@@ -213,7 +213,7 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
         if (validColumns.length > 0) {
           const selectParts = validColumns.map((col, i) => {
             const qc = sanitizeIdentifier(col);
-            const numCheck = `typeof(${qc}) IN ('integer', 'real')`;
+            const numCheck = `typeof(${qc}) IN ('integer', 'real') AND ${qc} > -9e999 AND ${qc} < 9e999`;
             return `COUNT(CASE WHEN ${numCheck} THEN 1 END) as cnt_${i}, AVG(CASE WHEN ${numCheck} THEN ${qc} END) as avg_${i}, MIN(CASE WHEN ${numCheck} THEN ${qc} END) as min_${i}, MAX(CASE WHEN ${numCheck} THEN ${qc} END) as max_${i}`;
           });
 
@@ -319,7 +319,25 @@ export function createFrequencyTool(adapter: SqliteAdapter): ToolDefinition {
           success: true,
           column: input.column,
           distinctValues: distinctValues,
-          distribution: result.rows,
+          distribution: result.rows?.map((r) => {
+            let val = r["value"];
+            if (val instanceof Uint8Array || Buffer.isBuffer(val)) {
+              val = `<Binary Data: ${val.byteLength ?? val.length} bytes>`;
+            } else if (typeof val === 'string' && val.length > 256) {
+              val = val.substring(0, 256) + '... (truncated)';
+            } else if (typeof val === 'object' && val !== null) {
+              try {
+                const str = JSON.stringify(val);
+                if (str.length > 256) val = str.substring(0, 256) + '... (truncated)';
+              } catch {
+                /* ignore */
+              }
+            }
+            return {
+              value: val,
+              frequency: r["frequency"]
+            };
+          }),
         };
       } catch (error: unknown) {
         return formatHandlerError(error);
