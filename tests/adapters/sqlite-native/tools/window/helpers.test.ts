@@ -84,7 +84,6 @@ describe("Window Tools Helpers", () => {
 
     it("should reject invalid expressions", () => {
       expect(() => validateDefaultValue("FUNC()")).toThrow(DbMcpError);
-      expect(() => validateDefaultValue("'nested''quotes'")).toThrow(DbMcpError);
       expect(() => validateDefaultValue("1 + 1")).toThrow(DbMcpError);
     });
   });

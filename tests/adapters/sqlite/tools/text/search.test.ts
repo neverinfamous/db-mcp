@@ -273,8 +273,8 @@ describe("Text Search Tools", () => {
         rrfK: 0,
       })) as any;
 
-      expect(result.success).toBe(true);
-      // Even with rrfK=0, it should not crash (handles Infinity or NaN gracefully due to sorting logic, though 1/0 = Infinity)
+      expect(result.success).toBe(false);
+      expect(result.error).toMatch(/rrfK|Validation error/i);
     });
   });
 

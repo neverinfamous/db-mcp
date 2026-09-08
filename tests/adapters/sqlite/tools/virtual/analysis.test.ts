@@ -67,12 +67,10 @@ describe("Analysis Tools", () => {
       expect(resultTable.totalDatabasePages).toBe(5);
 
       // Test fallback for missing table
-      const resultMissing = (await tool.handler(
+      await expect(tool.handler(
         { table: "missing", limit: 10 },
         mockContext,
-      )) as any;
-      expect(resultMissing.success).toBe(false);
-      expect(resultMissing.message).toContain("not found");
+      )).rejects.toThrow("Table 'missing' not found");
 
       // Test fallback without specific table
       const resultGeneral = (await tool.handler(

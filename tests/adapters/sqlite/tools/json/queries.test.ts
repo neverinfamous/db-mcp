@@ -291,7 +291,7 @@ describe("JSON Query Tools", () => {
 
       expect(result.success).toBe(true);
       expect(result.valid).toBe(false);
-      expect(result.issues).toContain("Path must start with $");
+      expect(result.issues).toContain("JSON path must start with $");
     });
 
     it("should reject invalid syntax", async () => {

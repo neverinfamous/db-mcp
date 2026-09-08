@@ -108,7 +108,23 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
         //       const queryParams: unknown[] = [];
 
         // Validate and quote view name
-        const viewName = quoteIdentifier(input.viewName);
+        let viewName: string;
+        try {
+          viewName = sanitizeIdentifier(input.viewName);
+        } catch (err: unknown) {
+          const truncatedName =
+            input.viewName.substring(0, 50) +
+            (input.viewName.length > 50 ? "..." : "");
+          return {
+            ...formatHandlerError(
+              new ValidationError(
+                `Invalid view name '${truncatedName}': ${err instanceof Error ? err.message : String(err)}`,
+              ),
+            ),
+            message: "",
+            sql: "",
+          };
+        }
 
         // Check for SpatiaLite system views
         if (isSpatialiteSystemView(input.viewName)) {
@@ -285,7 +301,7 @@ export function createDropViewTool(adapter: SqliteAdapter): ToolDefinition {
         // Validate and quote view name
         let viewName: string;
         try {
-          viewName = quoteIdentifier(input.viewName);
+          viewName = sanitizeIdentifier(input.viewName);
         } catch (err: unknown) {
           const truncatedName =
             input.viewName.substring(0, 50) +
