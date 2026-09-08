@@ -12,7 +12,7 @@ import type {
 } from "../../../../types/index.js";
 import { readOnly, admin } from "../../../../utils/annotations.js";
 import { quoteIdentifier } from "../../../../utils/index.js";
-import { formatHandlerError } from "../../../../utils/errors/index.js";
+import { formatHandlerError, ResourceNotFoundError } from "../../../../utils/errors/index.js";
 import { DbstatOutputSchema } from "../../schemas/virtual.js";
 import {
   buildProgressContext,
@@ -95,18 +95,18 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
 
           if (input.table && tables.length === 0) {
             const tableCheck = await adapter.executeReadQuery(
-              `SELECT name FROM sqlite_master WHERE type IN ('table', 'index') AND name='${input.table.replace(/'/g, "''")}'`,
+              `SELECT name FROM sqlite_master WHERE type IN ('table', 'index') AND name='${input.table.replace(/'/g, "''")}'`
             );
             if (!tableCheck.rows || tableCheck.rows.length === 0) {
-              return {
-                success: false,
-                message: `Table '${input.table}' not found`,
-                error: `Table '${input.table}' not found`,
-                code: "TABLE_NOT_FOUND",
-                category: "resource",
-                recoverable: false,
-                suggestion: "Run sqlite_list_tables to see available tables",
-              };
+              throw new ResourceNotFoundError(
+                `Table '${input.table}' not found`,
+                "TABLE_NOT_FOUND",
+                {
+                  suggestion: "Run sqlite_list_tables to see available tables",
+                  resourceType: "table",
+                  resourceName: input.table,
+                }
+              );
             }
           }
 
@@ -149,18 +149,18 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
 
         if (input.table && stats.length === 0) {
           const tableCheck = await adapter.executeReadQuery(
-            `SELECT name FROM sqlite_master WHERE type IN ('table', 'index') AND name='${input.table.replace(/'/g, "''")}'`,
+            `SELECT name FROM sqlite_master WHERE type IN ('table', 'index') AND name='${input.table.replace(/'/g, "''")}'`
           );
           if (!tableCheck.rows || tableCheck.rows.length === 0) {
-            return {
-              success: false,
-              message: `Table '${input.table}' not found`,
-              error: `Table '${input.table}' not found`,
-              code: "TABLE_NOT_FOUND",
-              category: "resource",
-              recoverable: false,
-              suggestion: "Run sqlite_list_tables to see available tables",
-            };
+            throw new ResourceNotFoundError(
+              `Table '${input.table}' not found`,
+              "TABLE_NOT_FOUND",
+              {
+                suggestion: "Run sqlite_list_tables to see available tables",
+                resourceType: "table",
+                resourceName: input.table,
+              }
+            );
           }
         }
 
@@ -191,15 +191,15 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
             `SELECT name, type FROM sqlite_master WHERE type IN ('table', 'index') AND name='${escapedTable}'`,
           );
           if (!tableCheck.rows || tableCheck.rows.length === 0) {
-            return {
-              success: false,
-              message: `Table '${input.table}' not found`,
-              error: `Table '${input.table}' not found`,
-              code: "TABLE_NOT_FOUND",
-              category: "resource",
-              recoverable: false,
-              suggestion: "Run sqlite_list_tables to see available tables",
-            };
+            throw new ResourceNotFoundError(
+              `Table '${input.table}' not found`,
+              "TABLE_NOT_FOUND",
+              {
+                suggestion: "Run sqlite_list_tables to see available tables",
+                resourceType: "table",
+                resourceName: input.table,
+              }
+            );
           }
 
           const objType = (tableCheck.rows[0]?.["type"] as string) ?? "table";
