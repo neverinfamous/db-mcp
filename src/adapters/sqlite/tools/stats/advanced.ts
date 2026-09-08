@@ -80,7 +80,24 @@ export function createDistinctValuesTool(
           success: true,
           column: input.column,
           distinctCount: distinctCount,
-          values: result.rows?.map((r) => r["value"]),
+          values: result.rows?.map((r) => {
+            const val = r["value"];
+            if (val instanceof Uint8Array || Buffer.isBuffer(val)) {
+              return `<Binary Data: ${val.byteLength ?? val.length} bytes>`;
+            }
+            if (typeof val === 'string' && val.length > 256) {
+              return val.substring(0, 256) + '... (truncated)';
+            }
+            if (typeof val === 'object' && val !== null) {
+              try {
+                const str = JSON.stringify(val);
+                if (str.length > 256) return str.substring(0, 256) + '... (truncated)';
+              } catch {
+                /* ignore */
+              }
+            }
+            return val;
+          }),
         };
       } catch (error: unknown) {
         return formatHandlerError(error);
