@@ -68,8 +68,9 @@ export function createMigrationHistoryTool(
           countQuery,
           queryParams,
         );
-        const total =
-          (countResult.rows?.[0]?.["cnt"] as number | undefined) ?? 0;
+        const total = countResult.rows?.[0]?.["cnt"] != null 
+          ? Number(countResult.rows[0]["cnt"]) 
+          : 0;
 
         query += ` ORDER BY id DESC LIMIT ? OFFSET ?`;
         queryParams.push(limit, offset);

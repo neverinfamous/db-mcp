@@ -61,8 +61,8 @@ export function createMigrationStatusTool(
           failed: 0,
         };
         for (const row of countsResult.rows ?? []) {
-          const status = row["status"] as string;
-          const cnt = row["cnt"] as number;
+          const status = (row["status"] as string) ?? "";
+          const cnt = Number(row["cnt"]);
           counts.total += cnt;
           if (status === "applied") counts.applied = cnt;
           else if (status === "recorded") counts.recorded = cnt;
