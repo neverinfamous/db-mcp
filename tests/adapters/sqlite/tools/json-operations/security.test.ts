@@ -60,13 +60,13 @@ describe("createJsonSecurityScanTool", () => {
     expect(result.issues).toBeDefined();
 
     const passwordIssue = result.issues.find(
-      (i: any) => i.type === "sensitive_key" && i.key === "password",
+      (i: any) => i.type === "sensitive_key" && i.key === "$.password",
     );
     expect(passwordIssue).toBeDefined();
     expect(passwordIssue.count).toBe(2);
 
     const tokenIssue = result.issues.find(
-      (i: any) => i.type === "sensitive_key" && i.key === "token",
+      (i: any) => i.type === "sensitive_key" && i.key === "$.token",
     );
     expect(tokenIssue).toBeDefined();
     expect(tokenIssue.count).toBe(1);
@@ -87,12 +87,12 @@ describe("createJsonSecurityScanTool", () => {
     expect(result.issues.length).toBeGreaterThanOrEqual(2);
 
     const apiKeyIssue = result.issues.find(
-      (i: any) => i.type === "sensitive_key" && i.key === "API_KEY",
+      (i: any) => i.type === "sensitive_key" && i.key === "$.API_KEY",
     );
     expect(apiKeyIssue).toBeDefined();
 
     const ssnIssue = result.issues.find(
-      (i: any) => i.type === "sensitive_key" && i.key === "SSN",
+      (i: any) => i.type === "sensitive_key" && i.key === "$.SSN",
     );
     expect(ssnIssue).toBeDefined();
   });
@@ -119,7 +119,7 @@ describe("createJsonSecurityScanTool", () => {
       (i: any) => i.type === "sql_injection_pattern",
     );
     expect(sqlIssue).toBeDefined();
-    expect(sqlIssue.key).toBe("query");
+    expect(sqlIssue.key).toBe("$.query");
   });
 
   it("should detect XSS patterns in values", async () => {
@@ -141,7 +141,7 @@ describe("createJsonSecurityScanTool", () => {
 
     const xssIssue = result.issues.find((i: any) => i.type === "xss_pattern");
     expect(xssIssue).toBeDefined();
-    expect(xssIssue.key).toBe("bio");
+    expect(xssIssue.key).toBe("$.bio");
   });
 
   it("should calculate risk levels correctly", async () => {

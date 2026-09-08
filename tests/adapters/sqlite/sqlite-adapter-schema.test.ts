@@ -127,7 +127,18 @@ describe("fallBackDescribeTable", () => {
   it("should accept valid table names with underscores", async () => {
     const adapter = createMockAdapter();
     adapter.executeReadQuery
-      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({
+        rows: [
+          {
+            cid: 0,
+            name: "id",
+            type: "INTEGER",
+            notnull: 0,
+            dflt_value: null,
+            pk: 1,
+          },
+        ],
+      })
       .mockResolvedValueOnce({ rows: [{ count: 0 }] });
 
     const result = await fallBackDescribeTable(adapter, "test_table_2");
