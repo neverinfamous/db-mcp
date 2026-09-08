@@ -99,7 +99,7 @@ export function createJsonSecurityScanTool(
 
         // Build query — wrap column with json() to handle both text and JSONB
         const queryParams: unknown[] = [];
-        let sql = `SELECT CASE WHEN json_error_position(${column}) = 0 THEN json(${column}) ELSE NULL END as json_data FROM ${table}`;
+        let sql = `SELECT CASE WHEN json_error_position(${column}) = 0 THEN json(${column}) ELSE NULL END as json_data, CASE WHEN json_error_position(${column}) = 0 THEN 1 ELSE 0 END as is_valid, ${column} as raw_data FROM ${table}`;
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
           if (whereSql !== "") {
@@ -126,7 +126,26 @@ export function createJsonSecurityScanTool(
 
           const row = rows[i];
           if (!row) continue;
+          
           const jsonData = row["json_data"];
+          const isValid = row["is_valid"];
+          const rawData = row["raw_data"];
+
+          if (isValid === 0 && rawData !== null && rawData !== undefined) {
+             const mapKey = `malformed_json:_global`;
+             const existing = issueMap.get(mapKey);
+             if (existing) {
+               existing.count++;
+             } else {
+               issueMap.set(mapKey, {
+                 type: "malformed_json",
+                 key: "_global",
+                 count: 1,
+               });
+             }
+             continue;
+          }
+
           if (jsonData === null || jsonData === undefined) continue;
 
           let parsed: unknown;
