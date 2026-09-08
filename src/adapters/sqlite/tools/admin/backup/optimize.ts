@@ -4,7 +4,7 @@ import type {
   RequestContext,
 } from "../../../../../types/index.js";
 import { admin } from "../../../../../utils/annotations.js";
-import { sanitizeIdentifier } from "../../../../../utils/index.js";
+import { quoteIdentifier } from "../../../../../utils/index.js";
 import {
   buildProgressContext,
   sendProgress,
@@ -50,7 +50,7 @@ export function createOptimizeTool(adapter: SqliteAdapter): ToolDefinition {
           if (parts.length > 2) {
             throw new ValidationError("Invalid table identifier. Use 'table' or 'schema.table'");
           }
-          targetSql = " " + parts.map((p) => sanitizeIdentifier(p)).join(".");
+          targetSql = " " + parts.map((p) => quoteIdentifier(p)).join(".");
         }
 
         if (input.reindex) {

@@ -55,8 +55,8 @@ mj.core.createEntry({
 </subagent_prompt>
 
 ## Phase: admin
-- [ ] `test-advanced-admin-part1.md`
-- [ ] `test-advanced-admin-part2.md`
+- [x] `test-advanced-admin-part1.md`
+- [/] `test-advanced-admin-part2.md`
 - [ ] `test-advanced-admin-part3.md`
 - [ ] `test-advanced-admin-part4.md`
 - [ ] `test-advanced-admin-part5.md`
