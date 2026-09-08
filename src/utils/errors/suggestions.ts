@@ -215,9 +215,9 @@ const ERROR_SUGGESTIONS: {
     code: "DB_LOCKED",
   },
   {
-    pattern: /syntax error/i,
+    pattern: /syntax error|unrecognized token/i,
     suggestion:
-      "Check SQL syntax. Common issues: missing quotes, commas, parentheses, or reserved word conflicts.",
+      "Check SQL syntax. Common issues: missing quotes, commas, parentheses, unrecognized tokens, or reserved word conflicts.",
     category: ErrorCategory.QUERY,
     code: "QUERY_ERROR",
   },
