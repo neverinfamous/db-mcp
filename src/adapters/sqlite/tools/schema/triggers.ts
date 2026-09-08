@@ -181,6 +181,18 @@ export function createCreateTriggerTool(
         };
       }
 
+      if (isSpatialiteSystemTrigger(input.name)) {
+        return {
+          ...formatHandlerError(
+            new ValidationError(
+              `Cannot create trigger with system prefix: '${input.name}'`,
+              "SYSTEM_TRIGGER_PROTECTED",
+            ),
+          ),
+          sql: "",
+        };
+      }
+
       // Validate table name
       let quotedTable: string;
       try {
