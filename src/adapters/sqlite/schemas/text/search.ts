@@ -191,7 +191,7 @@ export const HybridSearchSchema = z.object({
   limit: z.preprocess(coerceNumber, z.number().int().optional().default(100)),
   rrfK: z.preprocess(
     coerceNumber,
-    z.number().optional().default(60).describe("RRF k constant"),
+    z.number().min(1).optional().default(60).describe("RRF k constant"),
   ),
   metric: z
     .enum(["cosine", "euclidean", "dot"])
