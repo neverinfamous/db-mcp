@@ -11,6 +11,21 @@ import {
   DatabaseStatsOutputSchema,
 } from "../../schemas/monitoring.js";
 import * as fs from "node:fs";
+import { fileURLToPath } from "node:url";
+
+function resolveDbPath(path: string): string {
+  if (path.startsWith("file://")) {
+    try {
+      return fileURLToPath(path);
+    } catch {
+      return path;
+    }
+  }
+  if (path.startsWith("file:")) {
+    return path.substring(5);
+  }
+  return path;
+}
 
 /**
  * Check WAL file size
@@ -60,7 +75,8 @@ export function createWalSizeTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         if (dbPath !== null && dbPath !== ":memory:" && dbPath !== "") {
-          const walPath = `${dbPath}-wal`;
+          const resolvedPath = resolveDbPath(dbPath);
+          const walPath = `${resolvedPath}-wal`;
           try {
             const stats = fs.statSync(walPath);
             walSizeBytes = stats.size;
@@ -191,7 +207,8 @@ export function createDatabaseStatsTool(adapter: SqliteAdapter): ToolDefinition 
 
         if (dbPath !== null && dbPath !== ":memory:" && dbPath !== "") {
           try {
-            const stats = fs.statSync(dbPath);
+            const resolvedPath = resolveDbPath(dbPath);
+            const stats = fs.statSync(resolvedPath);
             dbSizeBytes = stats.size;
           } catch {
             // Ignore
