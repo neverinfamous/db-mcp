@@ -99,7 +99,7 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
 
             if (bestDistance <= input.maxDistance) {
               matches.push({
-                value,
+                value: value.length > 255 ? value.substring(0, 252) + "..." : value,
                 matchedToken: bestToken,
                 tokenDistance: bestDistance,
                 distance: bestDistance,
@@ -109,7 +109,10 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
             // Legacy behavior: match against entire column value
             const distance = levenshtein(input.search, value, input.maxDistance);
             if (distance <= input.maxDistance) {
-              matches.push({ value, distance });
+              matches.push({ 
+                value: value.length > 255 ? value.substring(0, 252) + "..." : value, 
+                distance 
+              });
             }
           }
         }
@@ -233,7 +236,10 @@ export function createPhoneticMatchTool(
                   value: string;
                   phoneticCode: string;
                   row?: Record<string, unknown>;
-                } = { value, phoneticCode: code };
+                } = { 
+                  value: value.length > 255 ? value.substring(0, 252) + "..." : value, 
+                  phoneticCode: code 
+                };
                 if (input.includeRowData) {
                   match.row = row;
                 }
@@ -290,7 +296,10 @@ export function createPhoneticMatchTool(
                   value: string;
                   phoneticCode: string;
                   row?: Record<string, unknown>;
-                } = { value, phoneticCode: code };
+                } = { 
+                  value: value.length > 255 ? value.substring(0, 252) + "..." : value, 
+                  phoneticCode: code 
+                };
                 if (input.includeRowData) {
                   match.row = row;
                 }

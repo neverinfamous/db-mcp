@@ -308,46 +308,33 @@ export function levenshtein(
   }
 
   // Guard against massive strings to prevent OOM / CPU exhaustion
-  if (aLower.length > 255 || bLower.length > 255) {
+  // Using O(N) memory allows us to safely handle larger strings up to 8192 chars
+  if (aLower.length > 8192 || bLower.length > 8192) {
     return Math.max(aLower.length, bLower.length);
   }
 
-  // Create matrix with proper initialization
-  const rows = bLower.length + 1;
-  const cols = aLower.length + 1;
-  const matrix: number[][] = [];
+  let prevRow = new Int32Array(aLower.length + 1);
+  let currRow = new Int32Array(aLower.length + 1);
 
-  for (let i = 0; i < rows; i++) {
-    matrix.push(new Array<number>(cols).fill(0));
+  for (let j = 0; j <= aLower.length; j++) {
+    prevRow[j] = j;
   }
 
-  // Initialize first column and row
-  for (let i = 0; i < rows; i++) {
-    const row = matrix[i];
-    if (row) row[0] = i;
-  }
-  for (let j = 0; j < cols; j++) {
-    const firstRow = matrix[0];
-    if (firstRow) firstRow[j] = j;
-  }
-
-  // Fill in the rest of the matrix
-  for (let i = 1; i < rows; i++) {
-    for (let j = 1; j < cols; j++) {
-      const currentRow = matrix[i];
-      const prevRow = matrix[i - 1];
-      if (!currentRow || !prevRow) continue;
-
-      const cost = bLower[i - 1] === aLower[j - 1] ? 0 : 1;
-      const del = (prevRow[j] ?? 0) + 1;
-      const ins = (currentRow[j - 1] ?? 0) + 1;
-      const sub = (prevRow[j - 1] ?? 0) + cost;
-      currentRow[j] = Math.min(del, ins, sub);
+  for (let i = 1; i <= bLower.length; i++) {
+    currRow[0] = i;
+    for (let j = 1; j <= aLower.length; j++) {
+      const cost = (bLower[i - 1] === aLower[j - 1]) ? 0 : 1;
+      const del = (prevRow[j] as number) + 1;
+      const ins = (currRow[j - 1] as number) + 1;
+      const sub = (prevRow[j - 1] as number) + cost;
+      currRow[j] = Math.min(del, ins, sub);
     }
+    const temp = prevRow;
+    prevRow = currRow;
+    currRow = temp;
   }
 
-  const lastRow = matrix[bLower.length];
-  return lastRow?.[aLower.length] ?? 0;
+  return prevRow[aLower.length] ?? 0;
 }
 
 /**
