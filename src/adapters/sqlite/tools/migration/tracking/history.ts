@@ -44,7 +44,7 @@ export function createMigrationHistoryTool(
         const limit = input.limit ?? 50;
         const offset = input.offset ?? 0;
 
-        let query = `SELECT id, version, description, applied_at, applied_by, migration_hash, source_system, status FROM "${MIGRATIONS_TABLE}"`;
+        let query = `SELECT id, version, description, applied_at, applied_by, migration_hash, source_system, status, rolled_back_at FROM "${MIGRATIONS_TABLE}"`;
         const conditions: string[] = [];
 
         if (input.status) {

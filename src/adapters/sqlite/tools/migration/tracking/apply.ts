@@ -119,7 +119,7 @@ export function createMigrationApplyTool(
         } catch (execError) {
           if (existingId !== undefined) {
             await adapter.executeQuery(
-              `UPDATE "${MIGRATIONS_TABLE}" SET description = COALESCE(?, description), migration_sql = ?, rollback_sql = ?, migration_hash = ?, source_system = ?, applied_by = ?, status = 'failed', applied_at = CURRENT_TIMESTAMP WHERE id = ?`,
+              `UPDATE "${MIGRATIONS_TABLE}" SET description = COALESCE(?, description), migration_sql = ?, rollback_sql = ?, migration_hash = ?, source_system = ?, applied_by = ?, status = 'failed', applied_at = CURRENT_TIMESTAMP, rolled_back_at = NULL WHERE id = ?`,
               [
                 input.description ?? null,
                 actualSql,
@@ -166,7 +166,7 @@ export function createMigrationApplyTool(
 
         if (existingId !== undefined) {
           await adapter.executeQuery(
-            `UPDATE "${MIGRATIONS_TABLE}" SET description = COALESCE(?, description), migration_sql = ?, rollback_sql = ?, migration_hash = ?, source_system = ?, applied_by = ?, status = 'applied', applied_at = CURRENT_TIMESTAMP WHERE id = ?`,
+            `UPDATE "${MIGRATIONS_TABLE}" SET description = COALESCE(?, description), migration_sql = ?, rollback_sql = ?, migration_hash = ?, source_system = ?, applied_by = ?, status = 'applied', applied_at = CURRENT_TIMESTAMP, rolled_back_at = NULL WHERE id = ?`,
             [
               input.description ?? null,
               actualSql,
@@ -220,7 +220,7 @@ export function createMigrationApplyTool(
         }
 
         const result = await adapter.executeReadQuery(
-          `SELECT id, version, description, applied_at, applied_by, migration_hash, source_system, status
+          `SELECT id, version, description, applied_at, applied_by, migration_hash, source_system, status, rolled_back_at
            FROM "${MIGRATIONS_TABLE}" WHERE version = ?`,
           [input.version],
         );

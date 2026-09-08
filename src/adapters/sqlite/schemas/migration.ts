@@ -22,6 +22,7 @@ export const MigrationRecordEntry = z.object({
   migrationHash: z.string().optional(),
   sourceSystem: z.string().nullable().optional(),
   status: z.string(),
+  rolledBackAt: z.string().nullable().optional(),
 });
 
 /**

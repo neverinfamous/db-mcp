@@ -124,7 +124,7 @@ export function createMigrationRecordTool(
         }
 
         const result = await adapter.executeReadQuery(
-          `SELECT id, version, description, applied_at, applied_by, migration_hash, source_system, status
+          `SELECT id, version, description, applied_at, applied_by, migration_hash, source_system, status, rolled_back_at
            FROM "${MIGRATIONS_TABLE}" WHERE version = ?`,
           [input.version],
         );

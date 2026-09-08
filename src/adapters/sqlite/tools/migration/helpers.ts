@@ -31,6 +31,7 @@ export function toMigrationRecord(row: Record<string, unknown>): {
   migrationHash: string;
   sourceSystem: string | null;
   status: string;
+  rolledBackAt: string | null;
 } {
   return {
     id: row["id"] as number,
@@ -41,6 +42,7 @@ export function toMigrationRecord(row: Record<string, unknown>): {
     migrationHash: row["migration_hash"] as string,
     sourceSystem: (row["source_system"] as string) ?? null,
     status: row["status"] as string,
+    rolledBackAt: (row["rolled_back_at"] as string) ?? null,
   };
 }
 
