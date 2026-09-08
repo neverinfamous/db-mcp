@@ -59,7 +59,7 @@ async function formatDefaultValue(value: unknown, adapter: SqliteAdapter): Promi
       return `'${value.replace(/'/g, "''")}'`;
     }
   } else if (value instanceof Uint8Array || (typeof Buffer !== 'undefined' && Buffer.isBuffer(value))) {
-    let hex = "";
+    let hex: string;
     if (typeof Buffer !== 'undefined') {
       hex = Buffer.from(value as Uint8Array).toString("hex").toUpperCase();
     } else {

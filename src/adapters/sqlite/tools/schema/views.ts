@@ -68,7 +68,7 @@ export function createGenerateSeriesTool(
         input.step > 0 ? i <= input.stop + epsilon : i >= input.stop - epsilon;
         i += input.step
       ) {
-        values.push(isFloat ? Math.round(i * 1e10) / 1e10 : i);
+        values.push(isFloat ? parseFloat(i.toPrecision(12)) : i);
         if (values.length >= limit) break; // Safety limit
       }
 
