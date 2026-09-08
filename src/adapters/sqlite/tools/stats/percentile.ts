@@ -89,24 +89,30 @@ export function createPercentileTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const percentiles = [];
-        for (const p of input.percentiles) {
-          const index = Math.ceil((p / 100) * count) - 1;
-          const safeIndex = Math.max(0, Math.min(index, count - 1));
-          
-          let pSql = `SELECT ${column} as value FROM ${table} WHERE ${column} IS NOT NULL`;
-          if (whereSql !== "") {
-            pSql += ` AND ${whereSql}`;
-          }
-          pSql += ` ORDER BY ${column} LIMIT 1 OFFSET ${safeIndex}`;
-          
-          const pResult = await adapter.executeReadQuery(pSql, queryParams);
-          const pRow = pResult.rows?.[0];
-          const val = pRow ? Number(pRow["value"]) : null;
-          
-          percentiles.push({
-            percentile: p,
-            value: val !== null && Number.isNaN(val) ? null : val,
+        if (input.percentiles.length > 0) {
+          const selectParts = input.percentiles.map((p, i) => {
+            const index = Math.ceil((p / 100) * count) - 1;
+            const safeIndex = Math.max(0, Math.min(index, count - 1));
+            
+            let pSql = `SELECT ${column} FROM ${table} WHERE ${column} IS NOT NULL`;
+            if (whereSql !== "") {
+              pSql += ` AND ${whereSql}`;
+            }
+            pSql += ` ORDER BY ${column} LIMIT 1 OFFSET ${safeIndex}`;
+            return `(${pSql}) as p${i}`;
           });
+
+          const pResult = await adapter.executeReadQuery(`SELECT ${selectParts.join(', ')}`, queryParams);
+          const pRow = pResult.rows?.[0];
+
+          for (let i = 0; i < input.percentiles.length; i++) {
+            const p = input.percentiles[i];
+            const val = pRow ? Number(pRow[`p${i}`]) : null;
+            percentiles.push({
+              percentile: p,
+              value: val !== null && Number.isNaN(val) ? null : val,
+            });
+          }
         }
 
         return {
