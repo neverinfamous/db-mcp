@@ -213,11 +213,13 @@ export function createTextCaseTool(adapter: SqliteAdapter): ToolDefinition {
         const input = TextCaseSchema.parse(params);
         const queryParams: unknown[] = [];
 
+        const normalizedMode = input.mode ? input.mode.toLowerCase() : "";
+
         // Handler-side enum validation (schema uses z.string() to prevent raw MCP -32602)
         if (
-          !input.mode ||
+          !normalizedMode ||
           !VALID_TEXT_CASE_MODES.includes(
-            input.mode as (typeof VALID_TEXT_CASE_MODES)[number],
+            normalizedMode as (typeof VALID_TEXT_CASE_MODES)[number],
           )
         ) {
           throw new ValidationError(
@@ -230,7 +232,7 @@ export function createTextCaseTool(adapter: SqliteAdapter): ToolDefinition {
         const column = sanitizeIdentifier(input.column);
         await validateColumnExists(adapter, input.table, input.column);
 
-        const caseFunc = input.mode === "upper" ? "upper" : "lower";
+        const caseFunc = normalizedMode === "upper" ? "upper" : "lower";
 
         let sql = `SELECT rowid as __rowid, ${caseFunc}(${column}) as transformed FROM ${table}`;
         if (input.conditions || input.whereClause) {
