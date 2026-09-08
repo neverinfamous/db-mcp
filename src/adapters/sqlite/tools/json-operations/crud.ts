@@ -41,6 +41,8 @@ import {
   JsonArrayAppendSchema,
 } from "../../schemas/json.js";
 
+import { serializeJson } from "../json-helpers/helpers.js";
+
 /**
  * Validate JSON string
  */
@@ -190,7 +192,7 @@ export function createJsonSetTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
-        const valueJson = JSON.stringify(input.value);
+        const valueJson = serializeJson(input.value);
         // validateWhereClause() removed
         const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
         
@@ -436,7 +438,7 @@ export function createJsonArrayAppendTool(
           );
         }
 
-        const valueJson = JSON.stringify(input.value);
+        const valueJson = serializeJson(input.value);
         // validateWhereClause() removed
         const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
 

@@ -36,6 +36,8 @@ import {
   QueryError,
 } from "../../../../utils/errors/index.js";
 
+import { serializeJson } from "./helpers.js";
+
 /**
  * Insert JSON data as a new row
  */
@@ -74,7 +76,7 @@ export function createJsonInsertTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
-        const valueJson = JSON.stringify(input.data);
+        const valueJson = serializeJson(input.data);
         const sql = `INSERT INTO ${safeTable} (${safeColumn}) VALUES (json(?))`;
         queryParams.push(valueJson);
 
@@ -143,7 +145,7 @@ export function createJsonUpdateTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
-        const valueJson = JSON.stringify(input.value);
+        const valueJson = serializeJson(input.value);
         // validateWhereClause() removed
         const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
         let sql: string;
@@ -220,7 +222,7 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
-        const mergeJson = JSON.stringify(input.mergeData);
+        const mergeJson = serializeJson(input.mergeData);
 
         // Use json_patch for deep merge (RFC 7396) or json_set for shallow merge
         const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
@@ -259,7 +261,7 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
             
             for (const key of chunk) {
               const val = input.mergeData[key];
-              const valJson = JSON.stringify(val);
+              const valJson = serializeJson(val);
               const safeKey = key.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
               setExpr += `, ?, json(?)`;
               if (isJsonb) setExprBlob += `, ?, json(?)`;

@@ -59,3 +59,23 @@ export function getUniqueColumnNames(paths: string[]): string[] {
 
   return names;
 }
+
+/**
+ * Safely serialize data to JSON, converting TypedArrays and Buffers to standard arrays.
+ */
+export function serializeJson(data: unknown): string {
+  return JSON.stringify(data, (_key: string, value: unknown) => {
+    if (value !== null && typeof value === "object") {
+      // Handle TypedArrays (Float32Array, Uint8Array, etc.)
+      if (ArrayBuffer.isView(value)) {
+        return Array.from(value as unknown as ArrayLike<unknown>);
+      }
+      // Handle Node.js Buffer JSON representation
+      const maybeBuffer = value as Record<string, unknown>;
+      if (maybeBuffer["type"] === "Buffer" && Array.isArray(maybeBuffer["data"])) {
+        return maybeBuffer["data"] as unknown[];
+      }
+    }
+    return value;
+  });
+}

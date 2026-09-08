@@ -1,5 +1,5 @@
 import { buildWhereClause } from "../../../../utils/where-clause.js";
-import { getUniqueColumnNames } from "./helpers.js";
+import { getUniqueColumnNames, serializeJson } from "./helpers.js";
 import { parseJsonValue } from "../../json-utils.js";
 import {
   JsonSelectOutputSchema,
@@ -187,7 +187,7 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
               conditions.push(`json_valid(${safeColumn}, 9) = 1 AND json_extract(${safeColumn}, ?) = ?`);
               queryParams.push(path, value);
             } else {
-              const jsonStr = JSON.stringify(value);
+              const jsonStr = serializeJson(value);
               conditions.push(`json_valid(${safeColumn}, 9) = 1 AND json_extract(${safeColumn}, ?) = json(?)`);
               queryParams.push(path, jsonStr);
             }
