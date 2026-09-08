@@ -100,7 +100,7 @@ export function createAnalyzeCsvSchemaTool(
         }
       }
 
-      const tempName = `_csv_analyze_${Date.now()}`;
+      const tempName = `_csv_analyze_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
 
       try {
         const { available: csvAvailable } = await isCsvModuleAvailable(adapter);
