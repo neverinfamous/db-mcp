@@ -11,7 +11,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { admin } from "../../../../utils/annotations.js";
-import { formatHandlerError } from "../../../../utils/errors/index.js";
+import { formatHandlerError, ValidationError } from "../../../../utils/errors/index.js";
 import { sanitizeIdentifier } from "../../../../utils/index.js";
 import { ReindexSchema, ReindexOutputSchema } from "../../schemas/admin.js";
 
@@ -36,27 +36,20 @@ export function createReindexTool(adapter: SqliteAdapter): ToolDefinition {
             // Support optional schema prefix (e.g. main.my_table)
             const parts = input.target.split(".");
             if (parts.length > 2) {
-              return {
-                success: false,
-                error: `Invalid target '${input.target}': too many parts`,
-                code: "VALIDATION_ERROR",
-                category: "validation",
-                recoverable: false,
-                suggestion: "Specify a table or index name, optionally prefixed with a schema name (e.g. 'main.my_table')",
-                sql: "",
-              };
+              throw new ValidationError(
+                `Invalid target '${input.target}': too many parts`,
+                "VALIDATION_ERROR",
+                { suggestion: "Specify a table or index name, optionally prefixed with a schema name (e.g. 'main.my_table')" }
+              );
             }
             const quotedTarget = parts.map(sanitizeIdentifier).join(".");
             sql = `REINDEX ${quotedTarget}`;
           } catch (e: unknown) {
-            return {
-              success: false,
-              error: e instanceof Error ? e.message : String(e),
-              code: "VALIDATION_ERROR",
-              category: "validation",
-              recoverable: false,
-              sql: "",
-            };
+            throw new ValidationError(
+              e instanceof Error ? e.message : String(e),
+              "VALIDATION_ERROR",
+              { suggestion: "Specify a valid table or index name" }
+            );
           }
         } else {
           sql = "REINDEX";

@@ -11,7 +11,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { admin } from "../../../../utils/annotations.js";
-import { formatHandlerError } from "../../../../utils/errors/index.js";
+import { formatHandlerError, ValidationError } from "../../../../utils/errors/index.js";
 import { WalSchema, WalOutputSchema } from "../../schemas/admin.js";
 
 export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
@@ -118,15 +118,14 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
               (modeResult.rows?.[0]?.["journal_mode"] as string) ?? "unknown";
 
             if (currentMode !== "wal") {
-              return {
-                success: false,
-                error: `Cannot checkpoint: database is not in WAL mode (current mode: ${currentMode})`,
-                code: "VALIDATION_ERROR",
-                category: "validation",
-                recoverable: true,
-                suggestion: "Switch to WAL mode using action: 'enable' before checkpointing",
-                journalMode: currentMode,
-              };
+              throw new ValidationError(
+                `Cannot checkpoint: database is not in WAL mode (current mode: ${currentMode})`,
+                "VALIDATION_ERROR",
+                {
+                  suggestion: "Switch to WAL mode using action: 'enable' before checkpointing",
+                  details: { journalMode: currentMode },
+                }
+              );
             }
 
             // Run checkpoint with specified mode
