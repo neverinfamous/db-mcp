@@ -179,6 +179,12 @@ export function createVectorDimensionsTool(
       try {
         const input = VectorDimensionsSchema.parse(params);
 
+        // Validate table and column exist before returning inferred dimensions
+        const quotedTable = sanitizeIdentifier(input.table);
+        const quotedCol = sanitizeIdentifier(input.vectorColumn);
+        await adapter.executeReadQuery(`SELECT ${quotedCol} FROM ${quotedTable} LIMIT 0`);
+
+
         const { expectedDims } = await validateDimensions(
           adapter,
           input.table,
