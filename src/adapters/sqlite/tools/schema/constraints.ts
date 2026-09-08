@@ -16,6 +16,7 @@ import {
   ResourceNotFoundError,
 } from "../../../../utils/errors/index.js";
 import { sanitizeIdentifier, quoteIdentifier } from "../../../../utils/index.js";
+import { resolveAliases } from "../../types.js";
 import {
   ListConstraintsSchema,
   ListConstraintsOutputSchema,
@@ -176,8 +177,16 @@ export function createListConstraintsTool(
     requiredScopes: ["read"],
     annotations: readOnly("List Constraints"),
     handler: async (params: unknown, _context: RequestContext) => {
+      let input;
       try {
-        const input = ListConstraintsSchema.parse(params);
+        input = ListConstraintsSchema.parse(
+          resolveAliases(params, { tableName: "table" })
+        );
+      } catch (error: unknown) {
+        return formatHandlerError(error);
+      }
+      
+      try {
         const table = sanitizeIdentifier(input.table);
 
         // Verify table exists
