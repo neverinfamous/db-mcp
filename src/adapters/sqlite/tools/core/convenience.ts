@@ -220,7 +220,7 @@ export function createTruncateTool(adapter: SqliteAdapter): ToolDefinition {
         if (input.restartIdentity) {
           try {
             await adapter.executeWriteQuery(
-              `DELETE FROM sqlite_sequence WHERE name = ?`,
+              `DELETE FROM sqlite_sequence WHERE name = ? COLLATE NOCASE`,
               [input.table],
             );
           } catch {
