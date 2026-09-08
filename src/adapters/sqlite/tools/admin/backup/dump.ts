@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import type { Database as BetterSqliteDb } from "better-sqlite3";
 
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
 import type {
@@ -238,7 +239,7 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
             pkCols = pkColumnsByTable.get(table) ?? [];
           }
 
-          let lastRowid: number | null = null;
+          let lastRowid: number | bigint | null = null;
           let lastPkVals: unknown[] | null = null;
           let offset = 0;
           const limit = 5000;
@@ -269,9 +270,19 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
               query = `SELECT * FROM ${quotedTable} LIMIT ${limit} OFFSET ${offset}`;
             }
 
-            const tableResult = await adapter.executeReadQuery(query, params);
+            let tableRows: Record<string, unknown>[] = [];
+            
+            if ("getDatabase" in adapter && typeof adapter.getDatabase === "function") {
+              const db = adapter.getDatabase() as BetterSqliteDb;
+              const stmt = db.prepare(query);
+              stmt.safeIntegers(true);
+              tableRows = (params !== undefined && params.length > 0 ? stmt.all(...params) : stmt.all()) as Record<string, unknown>[];
+            } else {
+              const tableResult = await adapter.executeReadQuery(query, params);
+              tableRows = tableResult.rows ?? [];
+            }
 
-            if (!tableResult.rows || tableResult.rows.length === 0) {
+            if (tableRows.length === 0) {
               hasMore = false;
               break;
             }
@@ -280,18 +291,18 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
             let valuesInBatch = 0;
             let cachedKeys: string[] | null = null;
 
-            if (tableResult.rows.length > 0) {
-              const lastRow = tableResult.rows[tableResult.rows.length - 1];
+            if (tableRows.length > 0) {
+              const lastRow = tableRows[tableRows.length - 1];
               if (lastRow) {
-                if (useRowid && typeof lastRow["__sys_rowid"] === "number") {
-                  lastRowid = lastRow["__sys_rowid"];
+                if (useRowid && typeof lastRow["__sys_rowid"] !== "undefined") {
+                  lastRowid = lastRow["__sys_rowid"] as number | bigint;
                 } else if (!useRowid && pkCols.length > 0) {
                   lastPkVals = pkCols.map((c) => lastRow[c]);
                 }
               }
             }
 
-            for (const row of tableResult.rows) {
+            for (const row of tableRows) {
               cachedKeys ??= Object.keys(row).filter((k) => k !== "__sys_rowid");
               
               const keys = cachedKeys;
@@ -400,7 +411,7 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
               }
             }
 
-            if (tableResult.rows.length < limit) {
+            if (tableRows.length < limit) {
               hasMore = false;
             } else {
               offset += limit;
