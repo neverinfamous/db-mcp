@@ -111,6 +111,19 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
           const lowerBound = mean - threshold * stdDev;
           const upperBound = mean + threshold * stdDev;
 
+          if (
+            !Number.isFinite(mean) ||
+            !Number.isFinite(stdDev) ||
+            !Number.isFinite(lowerBound) ||
+            !Number.isFinite(upperBound)
+          ) {
+            throw new DbMcpError(
+              "Outlier calculation produced invalid numeric values (NaN or Infinity). The data may contain extreme values.",
+              "MATH_INVALID_RESULT",
+              ErrorCategory.VALIDATION
+            );
+          }
+
           let outlierRows: Record<string, unknown>[] = [];
           try {
             const outlierResult = await adapter.executeReadQuery(
@@ -186,6 +199,20 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
 
           const lowerBound = q1 - multiplier * iqr;
           const upperBound = q3 + multiplier * iqr;
+
+          if (
+            !Number.isFinite(q1) ||
+            !Number.isFinite(q3) ||
+            !Number.isFinite(iqr) ||
+            !Number.isFinite(lowerBound) ||
+            !Number.isFinite(upperBound)
+          ) {
+            throw new DbMcpError(
+              "Outlier calculation produced invalid numeric values (NaN or Infinity). The data may contain extreme values.",
+              "MATH_INVALID_RESULT",
+              ErrorCategory.VALIDATION
+            );
+          }
 
           let outlierRows: Record<string, unknown>[] = [];
           try {
