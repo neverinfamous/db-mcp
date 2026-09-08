@@ -152,8 +152,6 @@ export function createDateDiffTool(adapter: SqliteAdapter): ToolDefinition {
       const { table, column1, column2, unit, limit, selectColumns } = input;
 
       const isLiteral = (val: string): boolean => {
-        if (val.trim().toLowerCase() === 'now') return true;
-        if (!isNaN(Number(val))) return true;
         if (val.startsWith("'") && val.endsWith("'")) return true;
         return false;
       };
@@ -174,8 +172,6 @@ export function createDateDiffTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       const formatOperand = (val: string): string => {
-        if (!isNaN(Number(val))) return Number(val).toString();
-        if (val.trim().toLowerCase() === 'now') return "'now'";
         if (val.startsWith("'") && val.endsWith("'")) {
           const inner = val.slice(1, -1);
           return `'${inner.replace(/'/g, "''")}'`;
