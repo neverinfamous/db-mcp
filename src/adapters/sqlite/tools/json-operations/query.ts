@@ -195,33 +195,35 @@ export function createJsonGroupArrayTool(
         const table = sanitizeIdentifier(input.table);
 
         // Validate as identifier unless allowExpressions is true
-        const valueColumn = input.allowExpressions
+        // Build inner query to apply limit BEFORE aggregation to prevent massive payloads/OOM
+        const valCol = input.allowExpressions
           ? input.valueColumn
           : sanitizeIdentifier(input.valueColumn);
-
-        let selectClause = `json_group_array(${valueColumn}) as array_result`;
-        let groupByClause = "";
+        let innerSelect = `${valCol} as agg_value`;
 
         if (input.groupByColumn) {
           const groupByCol = input.allowExpressions
             ? input.groupByColumn
             : sanitizeIdentifier(input.groupByColumn);
-          // Use a safe alias if it's an expression
-          const groupAlias = input.allowExpressions ? '"group_val"' : sanitizeIdentifier(input.groupByColumn);
-          selectClause = `${groupByCol} AS ${groupAlias}, ${selectClause}`;
-          groupByClause = ` GROUP BY ${groupByCol}`;
+          innerSelect += `, ${groupByCol} as agg_group`;
         }
 
-        let sql = `SELECT ${selectClause} FROM ${table}`;
+        let innerSql = `SELECT ${innerSelect} FROM ${table}`;
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
           if (whereSql !== "") {
-            sql += ` WHERE ${whereSql}`;
+            innerSql += ` WHERE ${whereSql}`;
             queryParams.push(...whereParams);
           }
         }
-        sql += groupByClause;
-        sql += ` LIMIT ${input.limit}`;
+        
+        innerSql += ` LIMIT ${input.limit}`;
+
+        let sql = `SELECT json_group_array(agg_value) as array_result FROM (${innerSql})`;
+        if (input.groupByColumn) {
+          const groupAlias = input.allowExpressions ? '"group_val"' : sanitizeIdentifier(input.groupByColumn);
+          sql = `SELECT agg_group AS ${groupAlias}, json_group_array(agg_value) as array_result FROM (${innerSql}) GROUP BY agg_group`;
+        }
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 
