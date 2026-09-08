@@ -357,10 +357,11 @@ export function buildWhereClause(
         throw new ValidationError(`Invalid operator: ${cond.operator}`);
       }
       const col = quoteIdentifier(cond.column);
-      if (cond.operator.toUpperCase() === "IN" && Array.isArray(cond.value)) {
-        const placeholders = cond.value.map(() => "?").join(", ");
+      if (cond.operator.toUpperCase() === "IN") {
+        const arrValue = Array.isArray(cond.value) ? cond.value : [cond.value];
+        const placeholders = arrValue.map(() => "?").join(", ");
         clauses.push(`${col} IN (${placeholders})`);
-        for (const v of cond.value) {
+        for (const v of arrValue) {
           params.push(serializeParam(v));
         }
       } else {
