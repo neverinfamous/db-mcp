@@ -87,6 +87,21 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
           sanitizeIdentifier(col);
         }
 
+        const existingTableQuery = await adapter.executeReadQuery(
+          "SELECT sql FROM sqlite_master WHERE name = ?",
+          [targetTableName],
+        );
+        if (existingTableQuery.rows && existingTableQuery.rows.length > 0) {
+          const firstRow = existingTableQuery.rows[0];
+          const sqlVal = firstRow ? firstRow["sql"] : "";
+          const sqlDef = typeof sqlVal === "string" ? sqlVal : "";
+          if (!sqlDef.toLowerCase().includes("using fts5")) {
+            throw new ValidationError(
+              `Table '${targetTableName}' already exists and is not an FTS5 virtual table`,
+            );
+          }
+        }
+
         const columnList = input.columns.map((c) => `"${c}"`).join(", ");
         let options = `tokenize="${input.tokenizer}"`;
         options += `, content="${effectiveContentTable}"`;

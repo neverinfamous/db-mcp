@@ -87,7 +87,7 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
                 break;
             }
             vecScored.push({ id: Number(row["id"] ?? row["rowid"]), score });
-          } catch (_e: unknown) {
+          } catch {
             // skip bad vectors and mismatched dimensions
           }
         }
