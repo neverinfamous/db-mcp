@@ -39,7 +39,7 @@ export function createLagLeadTool(
     handler: async (params: unknown, _context: RequestContext) => {
       try {
         const input = LagLeadSchema.parse(
-          resolveAliases(params, { valueColumn: "column" }),
+          resolveAliases(params, { valueColumn: "column", tableName: "table" }),
         );
         const queryParams: unknown[] = [];
 

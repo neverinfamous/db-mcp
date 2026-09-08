@@ -40,7 +40,7 @@ export function createMovingAverageTool(
       const queryParams: unknown[] = [];
       try {
         const input = MovingAverageSchema.parse(
-          resolveAliases(params, { valueColumn: "column" }),
+          resolveAliases(params, { valueColumn: "column", tableName: "table" }),
         );
 
         await validateTableExists(adapter, input.table);

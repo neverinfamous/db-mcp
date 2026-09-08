@@ -8,6 +8,7 @@ import { sanitizeIdentifier } from "../../../../utils/index.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
 
+import { resolveAliases } from "../../../sqlite/types.js";
 import { WindowRowNumberOutputSchema } from "../../../sqlite/schemas/index.js";
 import { RowNumberSchema } from "./schemas.js";
 import {
@@ -37,7 +38,7 @@ export function createRowNumberTool(
     handler: async (params: unknown, _context: RequestContext) => {
       const queryParams: unknown[] = [];
       try {
-        const input = RowNumberSchema.parse(params);
+        const input = RowNumberSchema.parse(resolveAliases(params, { tableName: "table" }));
 
         await validateTableExists(adapter, input.table);
         await validateOrderByColumns(adapter, input.table, input.orderBy);

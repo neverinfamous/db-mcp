@@ -40,7 +40,7 @@ export function createRunningTotalTool(
       const queryParams: unknown[] = [];
       try {
         const input = RunningTotalSchema.parse(
-          resolveAliases(params, { valueColumn: "column" }),
+          resolveAliases(params, { valueColumn: "column", tableName: "table" }),
         );
 
         await validateTableExists(adapter, input.table);

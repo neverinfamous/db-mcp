@@ -8,6 +8,7 @@ import { sanitizeIdentifier } from "../../../../utils/index.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
 
+import { resolveAliases } from "../../../sqlite/types.js";
 import { WindowNtileOutputSchema } from "../../../sqlite/schemas/index.js";
 import { NtileSchema } from "./schemas.js";
 import {
@@ -34,7 +35,7 @@ export function createNtileTool(adapter: NativeSqliteAdapter): ToolDefinition {
     requiredScopes: ["read"],
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = NtileSchema.parse(params);
+        const input = NtileSchema.parse(resolveAliases(params, { tableName: "table" }));
         const queryParams: unknown[] = [];
 
         await validateTableExists(adapter, input.table);
