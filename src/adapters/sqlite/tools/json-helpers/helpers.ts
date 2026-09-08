@@ -67,8 +67,9 @@ export function getUniqueColumnNames(paths: string[]): string[] {
  */
 export function serializeJson(data: unknown): string {
   try {
-    return JSON.stringify(data, function (this: any, key: string, value: unknown) {
-      const originalValue = this[key];
+    return JSON.stringify(data, function (this: unknown, key: string, value: unknown) {
+      const obj = this as Record<string, unknown>;
+      const originalValue = obj[key];
 
       if (originalValue instanceof Date && isNaN(originalValue.getTime())) {
         throw new ValidationError("Invalid Date object in JSON", "VALIDATION_ERROR", {
