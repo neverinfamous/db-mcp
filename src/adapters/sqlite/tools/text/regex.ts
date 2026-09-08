@@ -147,8 +147,14 @@ export function createRegexExtractTool(adapter: SqliteAdapter): ToolDefinition {
               value = rawValue.substring(0, 10000);
             } else if (rawValue instanceof Uint8Array) {
               value = new TextDecoder().decode(rawValue).substring(0, 10000);
+            } else if (typeof rawValue === "object") {
+              try {
+                value = JSON.stringify(rawValue, (_: string, v: unknown) => typeof v === 'bigint' ? v.toString() : v).substring(0, 10000);
+              } catch {
+                value = "[unserializable]";
+              }
             } else {
-              value = JSON.stringify(rawValue).substring(0, 10000);
+              value = ("" + (rawValue as string | number | boolean)).substring(0, 10000);
             }
             return value;
         });
@@ -229,8 +235,14 @@ export function createRegexMatchTool(adapter: SqliteAdapter): ToolDefinition {
               value = rawValue.substring(0, 10000);
             } else if (rawValue instanceof Uint8Array) {
               value = new TextDecoder().decode(rawValue).substring(0, 10000);
+            } else if (typeof rawValue === "object") {
+              try {
+                value = JSON.stringify(rawValue, (_: string, v: unknown) => typeof v === 'bigint' ? v.toString() : v).substring(0, 10000);
+              } catch {
+                value = "[unserializable]";
+              }
             } else {
-              value = JSON.stringify(rawValue).substring(0, 10000);
+              value = ("" + (rawValue as string | number | boolean)).substring(0, 10000);
             }
             return value;
         });
@@ -324,8 +336,14 @@ export function createTextSplitTool(adapter: SqliteAdapter): ToolDefinition {
                 original = rawValue;
               } else if (rawValue instanceof Uint8Array) {
                 original = new TextDecoder().decode(rawValue);
+              } else if (typeof rawValue === "object") {
+                try {
+                  original = JSON.stringify(rawValue, (_: string, v: unknown) => typeof v === 'bigint' ? v.toString() : v);
+                } catch {
+                  original = "[unserializable]";
+                }
               } else {
-                original = JSON.stringify(rawValue);
+                original = "" + (rawValue as string | number | boolean);
               }
               if (original.length > 10000) {
                 original = original.substring(0, 10000);
