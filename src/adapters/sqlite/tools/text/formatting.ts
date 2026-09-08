@@ -74,8 +74,14 @@ export function createTextConcatTool(adapter: SqliteAdapter): ToolDefinition {
                 strVal = val;
               } else if (val instanceof Uint8Array) {
                 strVal = new TextDecoder().decode(val);
+              } else if (typeof val === "object") {
+                try {
+                  strVal = JSON.stringify(val, (_: string, v: unknown) => typeof v === 'bigint' ? v.toString() : v);
+                } catch {
+                  strVal = "[unserializable]";
+                }
               } else {
-                strVal = JSON.stringify(val);
+                strVal = "" + (val as string | number | boolean | bigint);
               }
               if (strVal.length > 10000) {
                 strVal = strVal.substring(0, 10000);
