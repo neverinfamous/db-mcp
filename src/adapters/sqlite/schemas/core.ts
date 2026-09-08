@@ -113,14 +113,12 @@ export const WriteQuerySchema = z.object({
     .array(z.unknown())
     .optional()
     .describe("Query parameters for prepared statements"),
-  expectedVersion: z
-    .number()
-    .int()
-    .positive()
-    .optional()
-    .describe(
+  expectedVersion: z.preprocess(
+    coerceNumber,
+    z.number().int().positive().optional().describe(
       "If set and rowsAffected is 0, throws ConflictError instead of returning silently. Use with manual WHERE _version = ? guards.",
     ),
+  ),
 });
 
 
@@ -163,14 +161,12 @@ export const UpsertSchema = z.object({
     .union([z.boolean(), z.array(z.string())])
     .optional()
     .describe("Columns to return, or true for all columns"),
-  expectedVersion: z
-    .number()
-    .int()
-    .positive()
-    .optional()
-    .describe(
+  expectedVersion: z.preprocess(
+    coerceNumber,
+    z.number().int().positive().optional().describe(
       "Expected _version value for optimistic concurrency control. Requires conflictColumns and a versioned table.",
     ),
+  ),
 });
 
 // =============================================================================
@@ -375,11 +371,12 @@ export const ConditionalUpdateSchema = z.object({
   conditions: z
     .array(WhereConditionSchema)
     .describe("WHERE conditions to locate the row (e.g. id = 1)"),
-  expectedVersion: z
-    .number()
-    .int()
-    .positive()
-    .describe("The _version value expected to be currently in the database"),
+  expectedVersion: z.preprocess(
+    coerceNumber,
+    z.number().int().positive().describe(
+      "The _version value expected to be currently in the database"
+    )
+  ),
 });
 
 export const ConditionalUpdateOutputSchema = z

@@ -70,13 +70,13 @@ mj.core.createEntry({
 - [x] `test-advanced-admin-part13.md`
 
 ## Phase: core
-- [/] `test-advanced-core-part1.md`
-- [ ] `test-advanced-core-part2.md`
-- [ ] `test-advanced-core-part3.md`
-- [ ] `test-advanced-core-part4.md`
-- [ ] `test-advanced-core-part5.md`
-- [ ] `test-advanced-core-part6.md`
-- [ ] `test-advanced-core-part7.md`
+- [x] `test-advanced-core-part1.md`
+- [x] `test-advanced-core-part2.md`
+- [x] `test-advanced-core-part3.md`
+- [x] `test-advanced-core-part4.md`
+- [x] `test-advanced-core-part5.md`
+- [x] `test-advanced-core-part6.md`
+- [/] `test-advanced-core-part7.md`
 
 ## Phase: geo
 - [ ] `test-advanced-geo-part1.md`
