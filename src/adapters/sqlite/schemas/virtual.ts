@@ -228,8 +228,8 @@ export const CreateRtreeTableSchema = z.object({
 
 export const CreateSeriesTableSchema = z.object({
   tableName: z.string().describe("Name for the series table"),
-  start: z.number().int().describe("Start value"),
-  stop: z.number().int().describe("Stop value"),
+  start: z.preprocess(coerceNumber, z.number().int().describe("Start value")),
+  stop: z.preprocess(coerceNumber, z.number().int().describe("Stop value")),
   step: z.preprocess(
     coerceNumber,
     z.number().int().refine(val => val !== 0, { message: "Step cannot be zero" }).optional().default(1).describe("Step value"),
