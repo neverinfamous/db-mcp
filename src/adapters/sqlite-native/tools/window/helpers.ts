@@ -196,6 +196,8 @@ export async function resolveSelectColumns(
     "varchar",
     "nvarchar",
     "char",
+    "json",
+    "jsonb",
   ]);
   const LONG_CONTENT_PATTERNS = [
     "description",
@@ -215,6 +217,9 @@ export async function resolveSelectColumns(
     "data",
     "log",
     "blob",
+    "doc",
+    "json",
+    "jsonb"
   ];
 
   const excluded: string[] = [];
