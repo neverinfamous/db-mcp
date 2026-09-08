@@ -447,6 +447,8 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
    */
   rollbackTransaction(): void {
     txnRollback(this.ensureDb());
+    this.clearSchemaCache();
+    this.emit("schemaChanged");
   }
 
   /**
@@ -468,6 +470,8 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
    */
   rollbackToSavepoint(name: string): void {
     txnRollbackTo(this.ensureDb(), name);
+    this.clearSchemaCache();
+    this.emit("schemaChanged");
   }
 }
 
