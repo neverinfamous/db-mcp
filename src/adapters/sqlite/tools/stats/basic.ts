@@ -18,7 +18,7 @@ import type {
 } from "../../../../types/index.js";
 import { resolveAliases } from "../../types.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { sanitizeIdentifier } from "../../../../utils/index.js";
+import { quoteIdentifier } from "../../../../utils/index.js";
 import {
   formatHandlerError,
   ResourceNotFoundError,
@@ -60,8 +60,8 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
         await validateColumnExists(adapter, input.table, input.column);
         await validateNumericColumn(adapter, input.table, input.column);
 
-        const table = sanitizeIdentifier(input.table);
-        const column = sanitizeIdentifier(input.column);
+        const table = quoteIdentifier(input.table);
+        const column = quoteIdentifier(input.column);
 
         let sql = `SELECT
                   COUNT(CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN ${column} END) as count,
@@ -154,7 +154,7 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
 
-        const table = sanitizeIdentifier(input.table);
+        const table = quoteIdentifier(input.table);
 
         if (input.distinct && (!input.column || input.column === "*")) {
           throw new ValidationError(
@@ -166,7 +166,7 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
 
         let countExpr: string;
         if (input.column && input.column !== "*") {
-          const column = sanitizeIdentifier(input.column);
+          const column = quoteIdentifier(input.column);
           countExpr = input.distinct
             ? `COUNT(DISTINCT ${column})`
             : `COUNT(${column})`;
@@ -242,9 +242,9 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
           await validateNumericColumn(adapter, tableName, valueCol);
         }
 
-        const table = sanitizeIdentifier(tableName);
-        const valueColumn = sanitizeIdentifier(valueCol);
-        const groupByColumn = sanitizeIdentifier(groupByCol);
+        const table = quoteIdentifier(tableName);
+        const valueColumn = quoteIdentifier(valueCol);
+        const groupByColumn = quoteIdentifier(groupByCol);
 
         const statFunc = statType.toUpperCase();
         const orderCol =
