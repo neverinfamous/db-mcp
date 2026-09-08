@@ -14,15 +14,15 @@ import * as fs from "node:fs";
 import { fileURLToPath } from "node:url";
 
 function resolveDbPath(path: string): string {
-  if (path.startsWith("file://")) {
-    try {
-      return fileURLToPath(path);
-    } catch {
-      return path;
-    }
-  }
   if (path.startsWith("file:")) {
-    return path.substring(5);
+    try {
+      return fileURLToPath(new URL(path));
+    } catch {
+      if (path.startsWith("file://")) {
+        return path.substring(7);
+      }
+      return path.substring(5);
+    }
   }
   return path;
 }
