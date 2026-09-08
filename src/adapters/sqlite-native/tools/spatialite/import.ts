@@ -119,8 +119,20 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
                   // leave as is
                 } else if (ArrayBuffer.isView(finalValue) || Object.prototype.toString.call(finalValue) === "[object ArrayBuffer]" || Object.prototype.toString.call(finalValue) === "[object Uint8Array]") {
                   finalValue = Buffer.from(finalValue as ArrayBuffer);
-                } else if (finalValue !== null && typeof finalValue === "object" && 'type' in finalValue && finalValue.type === 'Buffer' && 'data' in finalValue && Array.isArray(finalValue.data)) {
-                  finalValue = Buffer.from(finalValue.data as number[]);
+                } else if (finalValue !== null && typeof finalValue === "object" && 'type' in finalValue && finalValue.type === 'Buffer' && 'data' in finalValue) {
+                  if (Array.isArray(finalValue.data)) {
+                    finalValue = Buffer.from(finalValue.data as number[]);
+                  } else if (typeof finalValue.data === 'string') {
+                    finalValue = Buffer.from(finalValue.data, 'base64');
+                  } else {
+                    return {
+                      success: false,
+                      error: `Invalid buffer data format for column: '${key}'`,
+                      code: "VALIDATION_ERROR",
+                      category: "validation" as const,
+                      recoverable: false,
+                    };
+                  }
                 } else if (finalValue instanceof Date || Object.prototype.toString.call(finalValue) === "[object Date]") {
                   const timeValue = finalValue instanceof Date ? finalValue.getTime() : new Date(finalValue as string | number | Date).getTime();
                   if (isNaN(timeValue)) {
@@ -212,8 +224,20 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
                 // leave as is
               } else if (ArrayBuffer.isView(finalValue) || Object.prototype.toString.call(finalValue) === "[object ArrayBuffer]" || Object.prototype.toString.call(finalValue) === "[object Uint8Array]") {
                 finalValue = Buffer.from(finalValue as ArrayBuffer);
-              } else if (finalValue !== null && typeof finalValue === "object" && 'type' in finalValue && finalValue.type === 'Buffer' && 'data' in finalValue && Array.isArray(finalValue.data)) {
-                finalValue = Buffer.from(finalValue.data as number[]);
+              } else if (finalValue !== null && typeof finalValue === "object" && 'type' in finalValue && finalValue.type === 'Buffer' && 'data' in finalValue) {
+                if (Array.isArray(finalValue.data)) {
+                  finalValue = Buffer.from(finalValue.data as number[]);
+                } else if (typeof finalValue.data === 'string') {
+                  finalValue = Buffer.from(finalValue.data, 'base64');
+                } else {
+                  return {
+                    success: false,
+                    error: `Invalid buffer data format for column: '${key}'`,
+                    code: "VALIDATION_ERROR",
+                    category: "validation" as const,
+                    recoverable: false,
+                  };
+                }
               } else if (finalValue instanceof Date || Object.prototype.toString.call(finalValue) === "[object Date]") {
                 const timeValue = finalValue instanceof Date ? finalValue.getTime() : new Date(finalValue as string | number | Date).getTime();
                 if (isNaN(timeValue)) {
