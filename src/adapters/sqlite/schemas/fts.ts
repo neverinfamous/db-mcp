@@ -72,10 +72,7 @@ export const FtsHeadlineOutputSchema = z
 // Input Schemas
 // =============================================================================
 
-const coerceEnumValues =
-  (allowed: readonly string[]) =>
-  (val: unknown): unknown =>
-    typeof val === "string" && allowed.includes(val) ? val : undefined;
+
 
 export const FtsCreateSchema = z.object({
   tableName: z.string().optional().describe("Name of the FTS table to create"),
@@ -89,10 +86,7 @@ export const FtsCreateSchema = z.object({
     .string()
     .optional()
     .describe("Content table for external content FTS"),
-  tokenizer: z.preprocess(
-    coerceEnumValues(["unicode61", "ascii", "porter"]),
-    z.enum(["unicode61", "ascii", "porter"]).optional().default("unicode61"),
-  ),
+  tokenizer: z.enum(["unicode61", "ascii", "porter"]).optional().default("unicode61"),
   createTriggers: z
     .boolean()
     .optional()
@@ -172,10 +166,7 @@ export const FtsMatchInfoSchema = z.preprocess(
     tableName: z.string().optional().describe("Alias for table"),
     ftsTable: z.string().optional().describe("Alias for table"),
     query: z.string().describe("Full-text search query"),
-    format: z.preprocess(
-      coerceEnumValues(["bm25", "rank"]),
-      z.enum(["bm25", "rank"]).optional().default("bm25"),
-    ),
+    format: z.enum(["bm25", "rank"]).optional().default("bm25"),
     includeRowData: z
       .boolean()
       .optional()

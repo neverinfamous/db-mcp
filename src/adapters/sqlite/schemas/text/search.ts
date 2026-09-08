@@ -217,7 +217,7 @@ export const TextSentimentSchema = z.object({
     .string()
     .optional()
     .describe("Deprecated: Use conditions instead"),
-  limit: z.preprocess(coerceNumber, z.number().int().optional().default(100)),
+  limit: z.preprocess(coerceNumber, z.number().int().nonnegative().max(1000).optional().default(100)),
 }).refine(data => data.text !== undefined || (data.table && data.column), {
   message: "Must provide either 'text' or both 'table' and 'column'",
   path: []
