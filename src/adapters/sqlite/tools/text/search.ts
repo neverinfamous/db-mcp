@@ -120,7 +120,7 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
 
         return {
           success: true,
-          matchCount: limited.length,
+          matchCount: matches.length,
           tokenized: input.tokenize,
           matches: limited,
         };
