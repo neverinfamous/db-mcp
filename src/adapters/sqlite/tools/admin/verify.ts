@@ -13,7 +13,6 @@ import type {
 } from "../../../../types/index.js";
 import { adminFs, readOnly } from "../../../../utils/annotations.js";
 import {
-  sanitizeIdentifier,
   validateSameDirPath,
   assertSafeIoPath,
   quoteIdentifier,
@@ -220,8 +219,6 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
         `;
 
         if (input.table !== undefined) {
-          // Validate table name using centralized utility
-          sanitizeIdentifier(input.table);
           sql += ` AND "tbl_name" = ?`;
           queryParams.push(input.table);
         }
