@@ -18,7 +18,7 @@ import {
   idempotent,
   destructive,
 } from "../../../../utils/annotations.js";
-import { quoteIdentifier } from "../../../../utils/index.js";
+import { sanitizeIdentifier } from "../../../../utils/index.js";
 import { formatHandlerError, ValidationError, ResourceNotFoundError } from "../../../../utils/errors/index.js";
 import { resolveAliases } from "../../types.js";
 import {
