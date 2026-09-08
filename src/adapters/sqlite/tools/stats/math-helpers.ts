@@ -39,6 +39,18 @@ export function tDistPValue(t: number, df: number): number {
   return Math.min(1, Math.max(0, 2 * p));
 }
 
+/**
+ * Approximate chi-square p-value
+ */
+export function chiSquarePValue(chiSquare: number, df: number): number {
+  if (df <= 0 || chiSquare < 0) return 1;
+  if (df === 1) {
+    return 2 * (1 - normalCDF(Math.sqrt(chiSquare)));
+  }
+  const z = (Math.pow(chiSquare / df, 1 / 3) - (1 - 2 / (9 * df))) / Math.sqrt(2 / (9 * df));
+  return 1 - normalCDF(z);
+}
+
 // Matrix utility functions for polynomial regression
 export function matrixTranspose(A: number[][]): number[][] {
   const rows = A.length;

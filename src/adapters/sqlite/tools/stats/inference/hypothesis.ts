@@ -20,7 +20,7 @@ import {
 } from "../../../../../utils/errors/index.js";
 import { HypothesisSchema } from "../../../schemas/stats.js";
 import { StatsHypothesisOutputSchema } from "../../../schemas/stats.js";
-import { tDistPValue } from "../math-helpers.js";
+import { tDistPValue, chiSquarePValue } from "../math-helpers.js";
 
 /**
  * Hypothesis testing (t-test, chi-square)
@@ -288,7 +288,7 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
             );
           }
 
-          const pValue = Math.exp(-chiSquare / 2);
+          const pValue = chiSquarePValue(chiSquare, df);
 
           return {
             success: true,
