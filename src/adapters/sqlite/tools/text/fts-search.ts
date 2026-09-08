@@ -243,7 +243,7 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
         // Handle wildcard/list-all query - skip MATCH and return all rows with 0 score
         if (input.query === "*" || input.query.trim() === "") {
           const selectCols = input.includeRowData ? "*" : "rowid";
-          const sql = `SELECT ${selectCols}, 0 as score FROM ${safeTable} ORDER BY rowid LIMIT ${String(input.limit)}`;
+          const sql = `SELECT ${selectCols}, 0 as rank FROM ${safeTable} ORDER BY rowid LIMIT ${String(input.limit)}`;
           const result = await adapter.executeReadQuery(sql, queryParams);
           return {
             success: true,
@@ -271,7 +271,7 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const selectCols = input.includeRowData ? "*" : "rowid";
-        const sql = `SELECT ${selectCols}, ${rankExpr} as score FROM ${safeTable} WHERE ${safeTable} MATCH '${queryEscaped}' ORDER BY score LIMIT ${String(input.limit)}`;
+        const sql = `SELECT ${selectCols}, ${rankExpr} as rank FROM ${safeTable} WHERE ${safeTable} MATCH '${queryEscaped}' ORDER BY rank LIMIT ${String(input.limit)}`;
         const result = await adapter.executeReadQuery(sql, queryParams);
 
         return {
