@@ -337,8 +337,8 @@ export function validateDefaultValue(value: string): void {
   // Allow numeric literals (integers and decimals, optionally negative)
   if (/^-?\d+(\.\d+)?$/.test(value)) return;
 
-  // Allow simple single-quoted string literals (no nested quotes or special chars)
-  if (/^'[^']*'$/.test(value)) return;
+  // Allow single-quoted string literals (supports '' for escaped quotes)
+  if (/^'(?:[^']|'')*'$/.test(value)) return;
 
   // Allow NULL keyword
   if (/^NULL$/i.test(value)) return;
