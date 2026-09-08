@@ -129,10 +129,12 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
 
         // If specific columns, use column filters
         if (input.columns && input.columns.length > 0) {
-          for (const col of input.columns) {
-            sanitizeIdentifier(col);
-          }
-          const colFilter = input.columns
+          const sanitizedColumns = input.columns.map((c) =>
+            sanitizeIdentifier(c),
+          );
+          await validateColumnsExist(adapter, input.table, input.columns);
+
+          const colFilter = sanitizedColumns
             .map((c) => `${c}:(${queryEscaped})`)
             .join(" OR ");
           matchExpr = `${safeTable} MATCH '${colFilter}'`;
