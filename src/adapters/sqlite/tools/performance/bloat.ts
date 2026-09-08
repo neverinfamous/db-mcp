@@ -210,6 +210,8 @@ async function gatherTableBloat(
 
     const rowCounts = await batchSafeRowCounts(adapter, fallbackTables);
 
+    const effectivePageSize = pageSize > 0 ? pageSize : 4096;
+
     for (const name of fallbackTables) {
       const rc = rowCounts.get(name) ?? 0;
       const est = rc * 100;
@@ -217,7 +219,7 @@ async function gatherTableBloat(
         scoreBloat(
           name,
           est,
-          Math.max(1, Math.ceil(est / pageSize)),
+          Math.max(1, Math.ceil(est / effectivePageSize)),
           rc,
           totalSizeBytes,
           dbFragPct,

@@ -218,10 +218,11 @@ export function createDetectSchemaRisksTool(
 
           const columnCount = tableInfo.columns.length;
           let hasPrimaryKey = false;
+          const pkColumnNames = new Set<string>();
           for (const c of tableInfo.columns) {
             if (c.primaryKey) {
               hasPrimaryKey = true;
-              break;
+              pkColumnNames.add(c.name.toLowerCase());
             }
           }
           const rowCount = rowCounts.get(tableName) ?? 0;
@@ -247,7 +248,8 @@ export function createDetectSchemaRisksTool(
             const fkCol = fk["from"];
             if (
               typeof fkCol === "string" &&
-              !indexedFirstColumns.has(fkCol.toLowerCase())
+              !indexedFirstColumns.has(fkCol.toLowerCase()) &&
+              !pkColumnNames.has(fkCol.toLowerCase())
             ) {
               unindexedFkSet.add(fkCol);
             }
