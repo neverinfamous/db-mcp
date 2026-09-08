@@ -99,6 +99,9 @@ export function createTextNormalizeTool(
                 typeof v === "bigint" ? v.toString() : v
               );
             }
+            if (original.length > 100000) {
+              original = original.substring(0, 100000);
+            }
             let normalized: string;
 
             if (normalizedMode === "strip_accents") {
@@ -109,10 +112,14 @@ export function createTextNormalizeTool(
               );
             }
             const matches = original === normalized;
+            
+            const displayOriginal = original.length > 100 ? original.slice(0, 100) + "..." : original;
+            const displayNormalized = normalized.length > 100 ? normalized.slice(0, 100) + "..." : normalized;
+
             rows.push({
               rowid,
-              ...(matches ? {} : { original }),
-              normalized,
+              ...(matches ? {} : { original: displayOriginal }),
+              normalized: displayNormalized,
               matches,
             });
           }

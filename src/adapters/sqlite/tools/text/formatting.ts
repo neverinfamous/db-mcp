@@ -324,9 +324,9 @@ export function levenshtein(
     currRow[0] = i;
     for (let j = 1; j <= aLower.length; j++) {
       const cost = (bLower[i - 1] === aLower[j - 1]) ? 0 : 1;
-      const del = (prevRow[j] as number) + 1;
-      const ins = (currRow[j - 1] as number) + 1;
-      const sub = (prevRow[j - 1] as number) + cost;
+      const del = (prevRow[j] ?? 0) + 1;
+      const ins = (currRow[j - 1] ?? 0) + 1;
+      const sub = (prevRow[j - 1] ?? 0) + cost;
       currRow[j] = Math.min(del, ins, sub);
     }
     const temp = prevRow;
