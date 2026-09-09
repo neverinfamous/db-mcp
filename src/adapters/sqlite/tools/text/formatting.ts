@@ -180,7 +180,11 @@ export function createTextTrimTool(adapter: SqliteAdapter): ToolDefinition {
                   : typeof rawRowid === "string"
                     ? parseInt(rawRowid, 10) || 0
                     : 0;
-            results.push({ rowid, trimmed: row["trimmed"] });
+            let trimmed = row["trimmed"];
+            if (trimmed instanceof Uint8Array) {
+              trimmed = new TextDecoder().decode(trimmed);
+            }
+            results.push({ rowid, trimmed });
           }
         }
 
@@ -261,7 +265,11 @@ export function createTextCaseTool(adapter: SqliteAdapter): ToolDefinition {
                   : typeof rawRowid === "string"
                     ? parseInt(rawRowid, 10) || 0
                     : 0;
-            results.push({ rowid, transformed: row["transformed"] });
+            let transformed = row["transformed"];
+            if (transformed instanceof Uint8Array) {
+              transformed = new TextDecoder().decode(transformed);
+            }
+            results.push({ rowid, transformed });
           }
         }
 

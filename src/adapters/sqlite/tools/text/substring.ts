@@ -80,7 +80,11 @@ export function createTextSubstringTool(
                   : typeof rawRowid === "string"
                     ? parseInt(rawRowid, 10) || 0
                     : 0;
-            results.push({ rowid, substring: row["substring"] });
+            let substring = row["substring"];
+            if (substring instanceof Uint8Array) {
+              substring = new TextDecoder().decode(substring);
+            }
+            results.push({ rowid, substring });
           }
         }
 
