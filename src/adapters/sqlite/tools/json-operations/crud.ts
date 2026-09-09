@@ -442,7 +442,7 @@ export function createJsonArrayAppendTool(
         // validateWhereClause() removed
         const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
 
-        const checkSql = `SELECT count(*) as count FROM ${table} WHERE (json_type(${column}, ?) NOT IN ('array') AND json_type(${column}, ?) IS NOT NULL)${whereSql ? " AND (" + whereSql + ")" : ""}`;
+        const checkSql = `SELECT count(*) as count FROM ${table} WHERE json_error_position(${column}) = 0 AND (json_type(${column}, ?) NOT IN ('array') AND json_type(${column}, ?) IS NOT NULL)${whereSql ? " AND (" + whereSql + ")" : ""}`;
         const checkParams = [input.path, input.path, ...whereParams];
         const checkResult = await adapter.executeReadQuery(checkSql, checkParams);
         const row = checkResult.rows?.[0];
@@ -457,10 +457,10 @@ export function createJsonArrayAppendTool(
 
         let sql: string;
         if (isJsonbSupported()) {
-          sql = `UPDATE ${table} SET ${column} = CASE WHEN typeof(${column}) = 'blob' THEN jsonb_set(ifnull(${column}, '{}'), ?, json_insert(ifnull(json_extract(${column}, ?), '[]'), '$[#]', json(?))) ELSE json_set(ifnull(${column}, '{}'), ?, json_insert(ifnull(json_extract(${column}, ?), '[]'), '$[#]', json(?))) END${whereSql ? " WHERE " + whereSql : ""}`;
+          sql = `UPDATE ${table} SET ${column} = CASE WHEN typeof(${column}) = 'blob' THEN jsonb_set(ifnull(${column}, '{}'), ?, json_insert(ifnull(json_extract(${column}, ?), '[]'), '$[#]', json(?))) ELSE json_set(ifnull(${column}, '{}'), ?, json_insert(ifnull(json_extract(${column}, ?), '[]'), '$[#]', json(?))) END WHERE json_error_position(${column}) = 0${whereSql ? " AND (" + whereSql + ")" : ""}`;
           queryParams.push(input.path, input.path, valueJson, input.path, input.path, valueJson, ...whereParams);
         } else {
-          sql = `UPDATE ${table} SET ${column} = json_set(ifnull(${column}, '{}'), ?, json_insert(ifnull(json_extract(${column}, ?), '[]'), '$[#]', json(?)))${whereSql ? " WHERE " + whereSql : ""}`;
+          sql = `UPDATE ${table} SET ${column} = json_set(ifnull(${column}, '{}'), ?, json_insert(ifnull(json_extract(${column}, ?), '[]'), '$[#]', json(?))) WHERE json_error_position(${column}) = 0${whereSql ? " AND (" + whereSql + ")" : ""}`;
           queryParams.push(input.path, input.path, valueJson, ...whereParams);
         }
 
