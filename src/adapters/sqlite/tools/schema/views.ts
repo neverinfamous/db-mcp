@@ -141,7 +141,7 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Basic validation that it's a SELECT, WITH, or VALUES, ignoring leading comments
-        const isValid = /^\s*(?:--[^\n]*\n|\/\*[\s\S]*?\*\/\s*)*(?:SELECT|WITH|VALUES)\b/i.test(input.selectQuery);
+        const isValid = /^\s*(?:(?:--[^\n]*\n|\/\*[\s\S]*?\*\/)\s*)*(?:SELECT|WITH|VALUES)\b/i.test(input.selectQuery);
         if (!isValid) {
           return {
             ...formatHandlerError(
