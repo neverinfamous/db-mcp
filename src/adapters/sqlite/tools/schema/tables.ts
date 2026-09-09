@@ -19,7 +19,7 @@ import {
   readOnly,
   idempotent,
 } from "../../../../utils/annotations.js";
-import { sanitizeIdentifier, validateColumnType, quoteIdentifier } from "../../../../utils/index.js";
+import { validateColumnType, quoteIdentifier } from "../../../../utils/index.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -80,7 +80,7 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
       // Validate table name
       let safeTable: string;
       try {
-        safeTable = sanitizeIdentifier(input.table);
+        safeTable = quoteIdentifier(input.table);
       } catch (err: unknown) {
         return {
           ...formatHandlerError(
@@ -124,7 +124,7 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
               `Invalid type '${col.type}' for column '${col.name}': ${error instanceof Error ? error.message : String(error)}`,
             );
           }
-          const parts = [`${sanitizeIdentifier(col.name)} ${safeType}`];
+          const parts = [`${quoteIdentifier(col.name)} ${safeType}`];
           if (col.primaryKey) parts.push("PRIMARY KEY");
           if (col.autoIncrement) parts.push("AUTOINCREMENT");
           if (col.unique && !col.primaryKey) parts.push("UNIQUE");
