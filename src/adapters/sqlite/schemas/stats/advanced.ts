@@ -14,9 +14,9 @@ const coerceNumber = (val: unknown): unknown => {
 const coerceEnumValues =
   (allowed: readonly string[]) =>
   (val: unknown): unknown =>
-    typeof val === "string" && allowed.includes(val.toLowerCase())
-      ? val.toLowerCase()
-      : undefined;
+    typeof val === "string" 
+      ? allowed.includes(val.toLowerCase()) ? val.toLowerCase() : val
+      : val;
 
 const StatsRowRecordSchema = z.record(z.string(), z.unknown());
 
