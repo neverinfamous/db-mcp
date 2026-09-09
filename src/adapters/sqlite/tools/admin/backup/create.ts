@@ -96,6 +96,15 @@ export function createBackupTool(adapter: SqliteAdapter): ToolDefinition {
         }
         resolvedPath = pathCheck.resolvedPath;
       }
+      
+      const configuredPath = nodePath.resolve(adapter.getConfiguredPath());
+      if (resolvedPath === configuredPath) {
+        return {
+          ...formatHandlerError(new ValidationError("Cannot backup to the currently active database file.")),
+          path: input.targetPath,
+        };
+      }
+
       const escapedPath = resolvedPath.replace(/'/g, "''");
       
       const start = Date.now();
@@ -241,6 +250,15 @@ export function createVacuumIntoTool(adapter: SqliteAdapter): ToolDefinition {
         }
         resolvedPath = pathCheck.resolvedPath;
       }
+      
+      const configuredPath = nodePath.resolve(adapter.getConfiguredPath());
+      if (resolvedPath === configuredPath) {
+        return {
+          ...formatHandlerError(new ValidationError("Cannot vacuum into the currently active database file.")),
+          outputPath: input.outputPath,
+        };
+      }
+
       const escapedPath = resolvedPath.replace(/'/g, "''");
       
       const start = Date.now();
