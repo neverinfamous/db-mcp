@@ -45,6 +45,7 @@ export function createReindexTool(adapter: SqliteAdapter): ToolDefinition {
             const quotedTarget = parts.map(sanitizeIdentifier).join(".");
             sql = `REINDEX ${quotedTarget}`;
           } catch (e: unknown) {
+            if (e instanceof ValidationError) throw e;
             throw new ValidationError(
               e instanceof Error ? e.message : String(e),
               "VALIDATION_ERROR",
