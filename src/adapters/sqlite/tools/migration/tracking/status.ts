@@ -71,7 +71,7 @@ export function createMigrationStatusTool(
         }
 
         const systemsResult = await adapter.executeReadQuery(
-          `SELECT DISTINCT source_system FROM "${MIGRATIONS_TABLE}" WHERE source_system IS NOT NULL ORDER BY source_system`,
+          `SELECT DISTINCT source_system FROM "${MIGRATIONS_TABLE}" WHERE source_system IS NOT NULL ORDER BY source_system LIMIT 50`,
         );
         const sourceSystems = (systemsResult.rows ?? []).map(
           (r) => r["source_system"] as string,
