@@ -73,7 +73,7 @@ export function createDropVirtualTableTool(
             ];
 
             const triggersResult = await adapter.executeReadQuery(
-              `SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (?, ?, ?)`,
+              `SELECT name FROM sqlite_master WHERE type='trigger' AND (name COLLATE NOCASE = ? OR name COLLATE NOCASE = ? OR name COLLATE NOCASE = ?)`,
               [...triggerNames],
             );
 

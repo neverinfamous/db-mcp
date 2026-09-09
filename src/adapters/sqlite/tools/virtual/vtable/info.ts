@@ -58,8 +58,11 @@ export function createVirtualTableInfoTool(
         }
 
         const cleanedSql = sqlStr.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/--.*$/gm, ' ');
-        const match = /USING\s+(?:"|'|`|\[)?([^"'`[\]\s(;]+)/i.exec(cleanedSql);
-        const moduleName = match?.[1] ?? "unknown";
+        let moduleName = "unknown";
+        const usingMatch = /USING\s+("[^"]+"|'[^']+'|`[^`]+`|\[[^\]]+\]|[^\s(;]+)/i.exec(cleanedSql);
+        if (usingMatch?.[1]) {
+          moduleName = usingMatch[1].replace(/^["'`[]|["'`\]]$/g, "");
+        }
 
         try {
           const safeActualName = quoteIdentifier(actualName);
