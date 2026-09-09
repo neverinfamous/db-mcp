@@ -204,9 +204,11 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
 
       await sendProgress(progress, 2, 5, "Attaching backup database...");
 
+      const alias = `backup_source_${crypto.randomUUID().replace(/-/g, "")}`;
+
       try {
         await adapter.rawQuery(
-          `ATTACH DATABASE '${escapedPath}' AS backup_source`,
+          `ATTACH DATABASE '${escapedPath}' AS ${alias}`,
           undefined,
         );
       } catch (error: unknown) {
@@ -222,7 +224,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       try {
-        const integrityResult = await adapter.executeReadQuery("PRAGMA backup_source.integrity_check(1)");
+        const integrityResult = await adapter.executeReadQuery(`PRAGMA ${alias}.integrity_check(1)`);
         const messages = (integrityResult.rows ?? []).map((r) => r["integrity_check"] as string);
         if (messages.length === 0 || messages[0] !== "ok") {
           return {
@@ -264,7 +266,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
         await adapter.rawQuery("PRAGMA foreign_keys = OFF", undefined);
 
         const tablesResult = await adapter.executeReadQuery(
-          `SELECT name, sql FROM backup_source.sqlite_master
+          `SELECT name, sql FROM ${alias}.sqlite_master
            WHERE type='table'
            AND name NOT LIKE 'sqlite_%'
            AND sql NOT LIKE 'CREATE VIRTUAL TABLE%'
@@ -280,7 +282,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
         );
 
         const backupVirtualTables = await adapter.executeReadQuery(
-          `SELECT name, sql FROM backup_source.sqlite_master
+          `SELECT name, sql FROM ${alias}.sqlite_master
            WHERE type='table'
            AND sql LIKE 'CREATE VIRTUAL TABLE%'
            AND name NOT LIKE 'sqlite_%'`,
@@ -345,14 +347,14 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
           tablesScript += `DROP TABLE IF EXISTS main.${quotedName};\n`;
           tablesScript += `${createSql};\n`;
           
-          const xinfoResult = await adapter.executeReadQuery(`PRAGMA backup_source.table_xinfo(${quoteIdentifier(tableName)})`);
+          const xinfoResult = await adapter.executeReadQuery(`PRAGMA ${alias}.table_xinfo(${quoteIdentifier(tableName)})`);
           const validColumns = (xinfoResult.rows ?? [])
             .filter((col) => col["hidden"] === 0)
             .map((col) => quoteIdentifier(col["name"] as string));
 
           if (validColumns.length > 0) {
             const cols = validColumns.join(", ");
-            tablesScript += `INSERT INTO main.${quotedName} (${cols}) SELECT ${cols} FROM backup_source.${quotedName};\n`;
+            tablesScript += `INSERT INTO main.${quotedName} (${cols}) SELECT ${cols} FROM ${alias}.${quotedName};\n`;
           }
         }
 
@@ -362,7 +364,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Restore user-created indexes
         const indexesResult = await adapter.executeReadQuery(
-          `SELECT name, sql FROM backup_source.sqlite_master
+          `SELECT name, sql FROM ${alias}.sqlite_master
            WHERE type='index'
            AND sql IS NOT NULL
            AND name NOT LIKE 'sqlite_%'
@@ -383,7 +385,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Restore views
         const viewsResult = await adapter.executeReadQuery(
-          `SELECT name, sql FROM backup_source.sqlite_master
+          `SELECT name, sql FROM ${alias}.sqlite_master
            WHERE type='view'
            AND name NOT LIKE 'sqlite_%'
            ORDER BY name`,
@@ -404,7 +406,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Restore triggers
         const triggersResult = await adapter.executeReadQuery(
-          `SELECT name, sql FROM backup_source.sqlite_master
+          `SELECT name, sql FROM ${alias}.sqlite_master
            WHERE type='trigger'
            AND name NOT LIKE 'sqlite_%'
            ORDER BY name`,
@@ -454,7 +456,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
             /* ignore */
           });
         await adapter
-          .rawQuery("DETACH DATABASE backup_source", undefined)
+          .rawQuery(`DETACH DATABASE ${alias}`, undefined)
           .catch(() => {
             /* ignore */
           });

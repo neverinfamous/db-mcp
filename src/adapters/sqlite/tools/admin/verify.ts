@@ -132,10 +132,12 @@ export function createVerifyBackupTool(adapter: SqliteAdapter): ToolDefinition {
           escapedPath = resolvedPath.replace(/'/g, "''");
         }
 
+        const alias = `backup_verify_${crypto.randomUUID().replace(/-/g, "")}`;
+        
         // Attach backup database temporarily
         try {
           await adapter.rawQuery(
-            `ATTACH DATABASE '${escapedPath}' AS backup_verify`,
+            `ATTACH DATABASE '${escapedPath}' AS ${alias}`,
           );
         } catch (error: unknown) {
           return {
@@ -152,10 +154,10 @@ export function createVerifyBackupTool(adapter: SqliteAdapter): ToolDefinition {
         try {
           // Get page info
           const pageCountResult = await adapter.executeReadQuery(
-            "PRAGMA backup_verify.page_count",
+            `PRAGMA ${alias}.page_count`,
           );
           const pageSizeResult = await adapter.executeReadQuery(
-            "PRAGMA backup_verify.page_size",
+            `PRAGMA ${alias}.page_size`,
           );
 
           const pageCount =
@@ -164,7 +166,7 @@ export function createVerifyBackupTool(adapter: SqliteAdapter): ToolDefinition {
             (pageSizeResult.rows?.[0]?.["page_size"] as number) ?? 0;
 
           const integrityResult = await adapter.executeReadQuery(
-            "PRAGMA backup_verify.integrity_check(10)",
+            `PRAGMA ${alias}.integrity_check(10)`,
           );
 
           const messages = (integrityResult.rows ?? []).map(
@@ -183,7 +185,7 @@ export function createVerifyBackupTool(adapter: SqliteAdapter): ToolDefinition {
         } finally {
           // Always detach; swallow errors to avoid overriding verification result
           try {
-            await adapter.rawQuery("DETACH DATABASE backup_verify");
+            await adapter.rawQuery(`DETACH DATABASE ${alias}`);
           } catch {
             // Intentionally ignore detach errors
           }
