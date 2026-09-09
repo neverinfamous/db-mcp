@@ -149,6 +149,8 @@ export const DbStatSchema = z.object({
     coerceNumber,
     z
       .number()
+      .int()
+      .min(1, "Limit must be at least 1")
       .optional()
       .default(100)
       .describe("Maximum number of tables/pages to return (default: 100)"),
