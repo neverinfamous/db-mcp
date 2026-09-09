@@ -121,6 +121,11 @@ export const CreateSpatialTableSchema = z.object({
       .default(4326)
       .describe("Spatial Reference System ID (4326 for WGS84)"),
   ),
+  dimension: z
+    .string()
+    .optional()
+    .default("XY")
+    .describe("Coordinate dimension (XY, XYZ, XYM, XYZM, 2D, 3D)"),
   additionalColumns: z
     .array(
       z.object({

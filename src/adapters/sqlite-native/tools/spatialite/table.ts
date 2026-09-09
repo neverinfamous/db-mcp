@@ -90,21 +90,51 @@ export function createSpatialTableTool(
           };
         }
 
-        // Check if table already exists
+        // Validate dimension
+        const validDimensions = ["XY", "XYZ", "XYM", "XYZM", "2D", "3D"];
+        const dimension = input.dimension.trim().toUpperCase();
+        if (!validDimensions.includes(dimension)) {
+          return {
+            success: false,
+            error: `Invalid dimension: '${input.dimension}'. Must be one of: ${validDimensions.join(", ")}`,
+            code: "VALIDATION_ERROR",
+            category: "validation" as const,
+            recoverable: false,
+          };
+        }
+
+        // Check if table already exists (case-insensitive to match SQLite behavior)
         const existsCheck = await adapter.executeReadQuery(
-          `SELECT name FROM sqlite_master WHERE type='table' AND name=?`,
+          `SELECT name FROM sqlite_master WHERE type='table' AND LOWER(name)=LOWER(?)`,
           [input.tableName],
         );
         const alreadyExists =
           existsCheck.rows != null && existsCheck.rows.length > 0;
 
         if (alreadyExists) {
-          return {
-            success: true,
-            message: `Spatial table '${input.tableName}' already exists`,
-            alreadyExists: true,
-            tableName: input.tableName,
-          };
+          // Check if it's actually a spatial table
+          const spatialCheck = await adapter.executeReadQuery(
+            `SELECT f_table_name FROM geometry_columns WHERE LOWER(f_table_name)=LOWER(?)`,
+            [input.tableName],
+          );
+          const isSpatial = spatialCheck.rows != null && spatialCheck.rows.length > 0;
+          
+          if (isSpatial) {
+            return {
+              success: true,
+              message: `Spatial table '${input.tableName}' already exists`,
+              alreadyExists: true,
+              tableName: input.tableName,
+            };
+          } else {
+            return {
+              success: false,
+              error: `Table '${input.tableName}' already exists but is not a spatial table.`,
+              code: "VALIDATION_ERROR",
+              category: "validation" as const,
+              recoverable: false,
+            };
+          }
         }
 
         // Build column definitions
@@ -141,7 +171,7 @@ export function createSpatialTableTool(
         // Add geometry column using SpatiaLite
         // NOTE: AddGeometryColumn is a SELECT function, must use executeReadQuery
         const addResult = await adapter.executeReadQuery(
-          `SELECT AddGeometryColumn('${input.tableName}', '${input.geometryColumn}', ${input.srid}, '${geometryType}', 'XY') as res`,
+          `SELECT AddGeometryColumn('${input.tableName}', '${input.geometryColumn}', ${input.srid}, '${geometryType}', '${dimension}') as res`,
         );
         
         const successVal = addResult.rows?.[0]?.["res"];
@@ -183,6 +213,7 @@ export function createSpatialTableTool(
           tableName: input.tableName,
           geometryColumn: input.geometryColumn,
           geometryType: geometryType,
+          dimension: dimension,
           srid: input.srid,
         };
       } catch (error: unknown) {
