@@ -265,7 +265,7 @@ export const DateAddSchema = z.object({
     .optional()
     .describe("Deprecated: Use conditions instead"),
   limit: z
-    .preprocess(coerceNumber, z.number().optional().default(50))
+    .preprocess(coerceNumber, z.number().int().optional().default(50))
     .describe("Maximum number of rows to return (default: 50)"),
   selectColumns: z
     .array(z.string())
@@ -291,7 +291,7 @@ export const DateDiffSchema = z.object({
     .optional()
     .describe("Deprecated: Use conditions instead"),
   limit: z
-    .preprocess(coerceNumber, z.number().optional().default(50))
+    .preprocess(coerceNumber, z.number().int().optional().default(50))
     .describe("Maximum number of rows to return (default: 50)"),
   selectColumns: z
     .array(z.string())
