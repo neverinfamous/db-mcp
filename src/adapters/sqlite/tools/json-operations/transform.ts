@@ -335,7 +335,7 @@ export function createJsonNormalizeColumnTool(
         
         // Fetch table info to check for primary keys
         const tableInfo = await adapter.executeReadQuery(`PRAGMA table_info(${table})`);
-        const pkColumns = (tableInfo.rows || [])
+        const pkColumns = (tableInfo.rows ?? [])
           .filter((r) => Number(r["pk"]) > 0)
           .sort((a, b) => Number(a["pk"]) - Number(b["pk"]))
           .map((r) => String(r["name"]));
