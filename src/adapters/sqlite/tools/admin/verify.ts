@@ -222,7 +222,7 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
         let sql = `
           SELECT name, tbl_name as "table", sql
           FROM sqlite_master
-          WHERE type = 'index' AND sql IS NOT NULL
+          WHERE type = 'index'
         `;
 
         if (input.table !== undefined) {
