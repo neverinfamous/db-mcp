@@ -50,7 +50,7 @@ export async function validateColumnExists(
 
   // Then check if the column exists
   const result = await adapter.executeReadQuery(
-    "SELECT name FROM pragma_table_info(?) WHERE name = ? LIMIT 1",
+    "SELECT name FROM pragma_table_info(?) WHERE LOWER(name) = LOWER(?) LIMIT 1",
     [tableName, columnName],
   );
   if (!result.rows || result.rows.length === 0) {
@@ -88,12 +88,12 @@ export async function validateColumnsExist(
   const existingColumns = new Set<string>();
   for (const row of pragmaResult.rows ?? []) {
     if (typeof row["name"] === "string") {
-      existingColumns.add(row["name"]);
+      existingColumns.add(row["name"].toLowerCase());
     }
   }
 
   for (const col of columnNames) {
-    if (!existingColumns.has(col)) {
+    if (!existingColumns.has(col.toLowerCase())) {
       throw new ResourceNotFoundError(
         `Column '${col}' not found in table '${tableName}'`,
         "COLUMN_NOT_FOUND",

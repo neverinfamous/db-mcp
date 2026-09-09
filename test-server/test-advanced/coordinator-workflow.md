@@ -146,8 +146,8 @@ mj.core.createEntry({
 - [x] `test-advanced-stats-part10.md`
 
 ## Phase: text
-- [/] `test-advanced-text-part1.md`
-- [ ] `test-advanced-text-part2.md`
+- [x] `test-advanced-text-part1.md`
+- [/] `test-advanced-text-part2.md`
 - [ ] `test-advanced-text-part3.md`
 - [ ] `test-advanced-text-part4.md`
 - [ ] `test-advanced-text-part5.md`
