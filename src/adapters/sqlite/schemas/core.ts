@@ -152,7 +152,7 @@ export const UpsertSchema = z.object({
     .optional()
     .describe("Alias for conflictColumns"),
   updateColumns: z
-    .array(z.string())
+    .union([z.array(z.string()), z.string()])
     .optional()
     .describe(
       "Columns to update on conflict (default: all except conflict columns). Only used if conflictColumns is provided.",

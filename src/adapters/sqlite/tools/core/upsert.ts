@@ -139,9 +139,15 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
             .map(sanitizeIdentifier)
             .join(", ");
 
+          const explicitUpdateCols = input.updateColumns
+            ? Array.isArray(input.updateColumns)
+              ? input.updateColumns
+              : [input.updateColumns]
+            : undefined;
+
           // Determine which columns to update
           const colsToUpdate =
-            input.updateColumns ??
+            explicitUpdateCols ??
             columns.filter((c) => !input.conflictColumns.includes(c));
 
           if (colsToUpdate.length > 0) {
