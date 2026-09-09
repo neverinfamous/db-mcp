@@ -7,7 +7,6 @@ import { readOnly } from "../../../../../utils/annotations.js";
 import { formatHandlerError } from "../../../../../utils/errors/index.js";
 import { IntegrityCheckOutputSchema } from "../../../schemas/admin.js";
 import { IntegrityCheckSchema } from "../../../schemas/admin.js";
-import { validateTableExists } from "../../column-validation.js";
 
 /**
  * Check database integrity
@@ -29,7 +28,6 @@ export function createIntegrityCheckTool(
 
         let sql = `PRAGMA integrity_check(${input.maxErrors})`;
         if (input.tableName) {
-          await validateTableExists(adapter, input.tableName);
           sql = `PRAGMA integrity_check('${input.tableName.replace(/'/g, "''")}')`;
         }
         
