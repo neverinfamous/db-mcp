@@ -97,7 +97,7 @@ export function createAdvancedSearchTool(
           let text = "";
           if (typeof rawValue === "string") {
             text = rawValue;
-          } else if (typeof rawValue === "number" || typeof rawValue === "boolean") {
+          } else if (typeof rawValue === "number" || typeof rawValue === "boolean" || typeof rawValue === "bigint") {
             text = String(rawValue);
           } else if (rawValue !== null && rawValue !== undefined) {
             if (Buffer.isBuffer(rawValue) || rawValue instanceof Uint8Array) {

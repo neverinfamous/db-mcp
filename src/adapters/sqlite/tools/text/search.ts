@@ -65,7 +65,7 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
           let value = "";
           if (typeof rawValue === "string") {
             value = rawValue;
-          } else if (typeof rawValue === "number" || typeof rawValue === "boolean") {
+          } else if (typeof rawValue === "number" || typeof rawValue === "boolean" || typeof rawValue === "bigint") {
             value = String(rawValue);
           } else if (rawValue !== null && rawValue !== undefined) {
             if (Buffer.isBuffer(rawValue) || rawValue instanceof Uint8Array) {
@@ -210,7 +210,7 @@ export function createPhoneticMatchTool(
             let value = "";
             if (typeof rawValue === "string") {
               value = rawValue;
-            } else if (typeof rawValue === "number" || typeof rawValue === "boolean") {
+            } else if (typeof rawValue === "number" || typeof rawValue === "boolean" || typeof rawValue === "bigint") {
               value = String(rawValue);
             } else if (rawValue !== null && rawValue !== undefined) {
               if (Buffer.isBuffer(rawValue) || rawValue instanceof Uint8Array) {
@@ -270,7 +270,7 @@ export function createPhoneticMatchTool(
             let value = "";
             if (typeof rawValue === "string") {
               value = rawValue;
-            } else if (typeof rawValue === "number" || typeof rawValue === "boolean") {
+            } else if (typeof rawValue === "number" || typeof rawValue === "boolean" || typeof rawValue === "bigint") {
               value = String(rawValue);
             } else if (rawValue !== null && rawValue !== undefined) {
               if (Buffer.isBuffer(rawValue) || rawValue instanceof Uint8Array) {
