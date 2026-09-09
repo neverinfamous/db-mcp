@@ -109,7 +109,7 @@ mj.core.createEntry({
 - [x] `test-advanced-json-part13.md`
 
 ## Phase: migration
-- [/] `test-advanced-migration-part1.md`
+- [x] `test-advanced-migration-part1.md`
 - [ ] `test-advanced-migration-part2.md`
 - [ ] `test-advanced-migration-part3.md`
 
