@@ -146,7 +146,8 @@ export function createRegexExtractTool(adapter: SqliteAdapter): ToolDefinition {
             } else if (typeof rawValue === "string") {
               value = rawValue.substring(0, 10000);
             } else if (rawValue instanceof Uint8Array) {
-              value = new TextDecoder().decode(rawValue).substring(0, 10000);
+              const slice = rawValue.length > 30000 ? rawValue.subarray(0, 30000) : rawValue;
+              value = new TextDecoder().decode(slice).substring(0, 10000);
             } else if (typeof rawValue === "object") {
               try {
                 value = JSON.stringify(rawValue, (_: string, v: unknown) => typeof v === 'bigint' ? v.toString() : v).substring(0, 10000);
@@ -234,7 +235,8 @@ export function createRegexMatchTool(adapter: SqliteAdapter): ToolDefinition {
             } else if (typeof rawValue === "string") {
               value = rawValue.substring(0, 10000);
             } else if (rawValue instanceof Uint8Array) {
-              value = new TextDecoder().decode(rawValue).substring(0, 10000);
+              const slice = rawValue.length > 30000 ? rawValue.subarray(0, 30000) : rawValue;
+              value = new TextDecoder().decode(slice).substring(0, 10000);
             } else if (typeof rawValue === "object") {
               try {
                 value = JSON.stringify(rawValue, (_: string, v: unknown) => typeof v === 'bigint' ? v.toString() : v).substring(0, 10000);
@@ -335,7 +337,8 @@ export function createTextSplitTool(adapter: SqliteAdapter): ToolDefinition {
               if (typeof rawValue === "string") {
                 original = rawValue;
               } else if (rawValue instanceof Uint8Array) {
-                original = new TextDecoder().decode(rawValue);
+                const slice = rawValue.length > 30000 ? rawValue.subarray(0, 30000) : rawValue;
+                original = new TextDecoder().decode(slice);
               } else if (typeof rawValue === "object") {
                 try {
                   original = JSON.stringify(rawValue, (_: string, v: unknown) => typeof v === 'bigint' ? v.toString() : v);
