@@ -332,7 +332,19 @@ export function createJsonNormalizeColumnTool(
         // 1. Detect if original storage is JSONB (binary blob)
         // 2. Get text JSON for normalization processing
         const isValidExpr = isJsonbSupported() ? `json_valid(${column}, 9)` : `json_valid(${column})`;
-        let selectSql = `SELECT _rowid_ AS _rid_, ${column} as raw_data, CASE WHEN ${isValidExpr} = 1 THEN json(${column}) ELSE NULL END as json_data, CASE WHEN ${isValidExpr} = 1 THEN 1 ELSE 0 END as is_valid FROM ${table}`;
+        
+        // Fetch table info to check for primary keys
+        const tableInfo = await adapter.executeReadQuery(`PRAGMA table_info(${table})`);
+        const pkColumns = (tableInfo.rows || [])
+          .filter((r) => Number(r["pk"]) > 0)
+          .sort((a, b) => Number(a["pk"]) - Number(b["pk"]))
+          .map((r) => String(r["name"]));
+          
+        const useRowId = pkColumns.length === 0;
+        const idColumns = useRowId ? ["_rowid_"] : pkColumns.map(c => sanitizeIdentifier(c));
+        const selectCols = idColumns.map((c, i) => `${c} AS _id_${i}_`).join(", ");
+
+        let selectSql = `SELECT ${selectCols}, ${column} as raw_data, CASE WHEN ${isValidExpr} = 1 THEN json(${column}) ELSE NULL END as json_data, CASE WHEN ${isValidExpr} = 1 THEN 1 ELSE 0 END as is_valid FROM ${table}`;
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
           if (whereSql !== "") {
@@ -350,12 +362,12 @@ export function createJsonNormalizeColumnTool(
         let errorCount = 0;
         let firstError: string | undefined;
 
-        const updatesJsonb: { rowid: unknown; normalized: string }[] = [];
-        const updatesText: { rowid: unknown; normalized: string }[] = [];
+        const updatesJsonb: { idValues: unknown[]; normalized: string }[] = [];
+        const updatesText: { idValues: unknown[]; normalized: string }[] = [];
 
         // Normalize each row
         for (const row of selectResult.rows ?? []) {
-          const rowid = row["_rid_"];
+          const idValues = idColumns.map((_, i) => row[`_id_${i}_`]);
           const rawData = row["raw_data"];
           const jsonData = row["json_data"];
 
@@ -398,9 +410,9 @@ export function createJsonNormalizeColumnTool(
 
             if (wasModified || needsFormatChange) {
               if (shouldOutputJsonb) {
-                updatesJsonb.push({ rowid, normalized });
+                updatesJsonb.push({ idValues, normalized });
               } else {
-                updatesText.push({ rowid, normalized });
+                updatesText.push({ idValues, normalized });
               }
             } else {
               unchangedCount++;
@@ -415,39 +427,47 @@ export function createJsonNormalizeColumnTool(
         }
 
         const executeBatch = async (
-          batchUpdates: { rowid: unknown; normalized: string }[],
+          batchUpdates: { idValues: unknown[]; normalized: string }[],
           isJsonb: boolean,
         ): Promise<void> => {
           const BATCH_SIZE = 50;
           for (let i = 0; i < batchUpdates.length; i += BATCH_SIZE) {
             const batch = batchUpdates.slice(i, i + BATCH_SIZE);
-            const params: unknown[] = [];
-            let sql = `UPDATE ${table} SET ${column} = CASE rowid `;
-            for (const u of batch) {
-              sql += `WHEN ? THEN ${isJsonb ? "jsonb(?)" : "?"} `;
-              params.push(u.rowid, u.normalized);
-            }
-            sql += `ELSE ${column} END WHERE rowid IN (`;
-            sql += "?,".repeat(batch.length).slice(0, -1) + `)`;
-            for (const u of batch) params.push(u.rowid);
             
-            try {
-              await adapter.executeWriteQuery(sql, params);
-              normalizedCount += batch.length;
-            } catch {
-              // Fallback to sequential to isolate the error
+            if (idColumns.length === 1) {
+              const pkCol = idColumns[0];
+              const params: unknown[] = [];
+              let sql = `UPDATE ${table} SET ${column} = CASE ${pkCol} `;
               for (const u of batch) {
-                try {
-                  const updateSql = isJsonb
-                    ? `UPDATE ${table} SET ${column} = jsonb(?) WHERE rowid = ?`
-                    : `UPDATE ${table} SET ${column} = ? WHERE rowid = ?`;
-                  await adapter.executeWriteQuery(updateSql, [u.normalized, u.rowid]);
-                  normalizedCount++;
-                } catch (rowError) {
-                  errorCount++;
-                  if (errorCount === 1) {
-                    firstError = rowError instanceof Error ? rowError.message : String(rowError);
-                  }
+                sql += `WHEN ? THEN ${isJsonb ? "jsonb(?)" : "?"} `;
+                params.push(u.idValues[0], u.normalized);
+              }
+              sql += `ELSE ${column} END WHERE ${pkCol} IN (`;
+              sql += "?,".repeat(batch.length).slice(0, -1) + `)`;
+              for (const u of batch) params.push(u.idValues[0]);
+              
+              try {
+                await adapter.executeWriteQuery(sql, params);
+                normalizedCount += batch.length;
+                continue;
+              } catch {
+                // Fallback to sequential to isolate the error
+              }
+            }
+            
+            // Sequential fallback (also used natively for composite PKs)
+            for (const u of batch) {
+              try {
+                const whereClauseStr = idColumns.map(c => `${c} = ?`).join(" AND ");
+                const updateSql = isJsonb
+                  ? `UPDATE ${table} SET ${column} = jsonb(?) WHERE ${whereClauseStr}`
+                  : `UPDATE ${table} SET ${column} = ? WHERE ${whereClauseStr}`;
+                await adapter.executeWriteQuery(updateSql, [u.normalized, ...u.idValues]);
+                normalizedCount++;
+              } catch (rowError) {
+                errorCount++;
+                if (errorCount === 1) {
+                  firstError = rowError instanceof Error ? rowError.message : String(rowError);
                 }
               }
             }
