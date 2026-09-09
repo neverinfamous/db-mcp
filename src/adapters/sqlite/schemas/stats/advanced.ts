@@ -223,6 +223,7 @@ export const StatsSampleOutputSchema = z
     sampleSize: z.number().optional(),
     totalRows: z.number().optional(),
     rows: z.array(StatsRowRecordSchema).optional(),
+    hint: z.string().optional(),
   })
   .extend(ErrorFieldsMixin.shape);
 

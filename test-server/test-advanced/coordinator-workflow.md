@@ -139,11 +139,11 @@ mj.core.createEntry({
 - [x] `test-advanced-stats-part3.md`
 - [x] `test-advanced-stats-part4.md`
 - [x] `test-advanced-stats-part5.md`
-- [/] `test-advanced-stats-part6.md`
-- [ ] `test-advanced-stats-part7.md`
-- [ ] `test-advanced-stats-part8.md`
-- [ ] `test-advanced-stats-part9.md`
-- [ ] `test-advanced-stats-part10.md`
+- [x] `test-advanced-stats-part6.md`
+- [x] `test-advanced-stats-part7.md`
+- [x] `test-advanced-stats-part8.md`
+- [x] `test-advanced-stats-part9.md`
+- [/] `test-advanced-stats-part10.md`
 
 ## Phase: text
 - [ ] `test-advanced-text-part1.md`
