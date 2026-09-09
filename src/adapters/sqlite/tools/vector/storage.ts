@@ -134,9 +134,9 @@ export async function validateDimensions(
   if (expectedDims === undefined && vectorColumn) {
     const quotedVecCol = sanitizeIdentifier(vectorColumn);
     const vecCheck = await adapter.executeReadQuery(
-      `SELECT ${quotedVecCol} FROM ${quotedTable} WHERE ${quotedVecCol} IS NOT NULL LIMIT 1`,
+      `SELECT CASE WHEN json_valid(${quotedVecCol}, 9) THEN json(${quotedVecCol}) ELSE ${quotedVecCol} END as _vec FROM ${quotedTable} WHERE ${quotedVecCol} IS NOT NULL LIMIT 1`,
     );
-    const rawVec = vecCheck.rows?.[0]?.[vectorColumn];
+    const rawVec = vecCheck.rows?.[0]?.["_vec"];
     if (rawVec !== undefined && rawVec !== null) {
       try {
         const { parseVector } = await import("./helpers.js");

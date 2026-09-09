@@ -151,8 +151,8 @@ mj.core.createEntry({
 - [x] `test-advanced-text-part3.md`
 - [x] `test-advanced-text-part4.md`
 - [x] `test-advanced-text-part5.md`
-- [/] `test-advanced-text-part6.md`
-- [ ] `test-advanced-text-part7.md`
+- [x] `test-advanced-text-part6.md`
+- [/] `test-advanced-text-part7.md`
 - [ ] `test-advanced-text-part8.md`
 - [ ] `test-advanced-text-part9.md`
 - [ ] `test-advanced-text-part10.md`

@@ -65,7 +65,7 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
           // FTS5 might not be available or table is not FTS, we will gracefully fallback to just vector search
         }
 
-        const vecSql = `SELECT rowid as id, ${vectorColumn} as vec FROM ${table} WHERE ${vectorColumn} IS NOT NULL LIMIT 10000`;
+        const vecSql = `SELECT rowid as id, CASE WHEN json_valid(${vectorColumn}, 9) THEN json(${vectorColumn}) ELSE ${vectorColumn} END as vec FROM ${table} WHERE ${vectorColumn} IS NOT NULL LIMIT 10000`;
         const vecResult = await adapter.executeReadQuery(vecSql, []);
         const queryVector = input.queryVector;
 

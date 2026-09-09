@@ -93,7 +93,7 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Always fetch vector column for similarity calculation, but may remove from results
-        let sql = `SELECT ${selectCols}, ${vectorColumn} FROM ${table}`;
+        let sql = `SELECT ${selectCols}, CASE WHEN json_valid(${vectorColumn}, 9) THEN json(${vectorColumn}) ELSE ${vectorColumn} END as _json_vec FROM ${table}`;
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
           if (whereSql !== "") {
@@ -139,8 +139,7 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
           const row = rows[i];
           if (!row) continue;
           try {
-            const vectorKey = Object.keys(row).find(k => k.toLowerCase() === input.vectorColumn.toLowerCase());
-            const rawVector = vectorKey ? row[vectorKey] : undefined;
+            const rawVector = row["_json_vec"];
             const storedVector = parseVector(rawVector);
             const score = scoreFn(queryVector, storedVector);
 
@@ -177,12 +176,16 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
           // No returnColumns specified: include all except vector column (for cleaner output)
           if (!includeVectorInResults) {
             const cleanRow = { ...rowData };
+            delete cleanRow["_json_vec"];
             const vectorKey = Object.keys(cleanRow).find(k => k.toLowerCase() === input.vectorColumn.toLowerCase());
             // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
             if (vectorKey) delete cleanRow[vectorKey];
             return cleanRow;
+          } else {
+            const cleanRow = { ...rowData };
+            delete cleanRow["_json_vec"];
+            return cleanRow;
           }
-          return row;
         });
 
         const response: Record<string, unknown> = {
@@ -226,10 +229,9 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
         // Validate and quote identifiers
         const table = sanitizeIdentifier(input.table);
         const idColumn = sanitizeIdentifier(input.idColumn);
-        // Keep vectorColumn raw for JS object access, but validate
-        sanitizeIdentifier(input.vectorColumn);
+        const vectorColumn = sanitizeIdentifier(input.vectorColumn);
 
-        const sql = `SELECT * FROM ${table} WHERE ${idColumn} = ?`;
+        const sql = `SELECT *, CASE WHEN json_valid(${vectorColumn}, 9) THEN json(${vectorColumn}) ELSE ${vectorColumn} END as _json_vec FROM ${table} WHERE ${idColumn} = ?`;
 
         const result = await adapter.executeReadQuery(sql, [input.id]);
 
@@ -242,9 +244,7 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
           throw new ResourceNotFoundError("Vector not found", "VECTOR_NOT_FOUND", { resourceType: "vector", resourceName: String(input.id) });
         }
 
-        // Check if the vector column exists in the row data
-        const vectorKey = Object.keys(row).find(k => k.toLowerCase() === input.vectorColumn.toLowerCase());
-        const rawVector = vectorKey ? row[vectorKey] : undefined;
+        const rawVector = row["_json_vec"];
         if (rawVector === undefined || rawVector === null) {
           throw new ValidationError(
             `Column '${input.vectorColumn}' not found or contains NULL. Available columns: ${Object.keys(row).join(", ")}`
@@ -253,6 +253,8 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
         const vectorData = parseVector(rawVector);
 
         const metadata = { ...row };
+        delete metadata["_json_vec"];
+        const vectorKey = Object.keys(metadata).find(k => k.toLowerCase() === input.vectorColumn.toLowerCase());
         // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
         if (vectorKey) delete metadata[vectorKey];
 
