@@ -164,6 +164,11 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
           if (match[1]) tables.push(match[1]);
         }
 
+        if (/\bON\s+CONFLICT\b/i.test(cleanQuery) && /\bDO\s+UPDATE\b/i.test(cleanQuery)) {
+          const insertMatch = /\bINSERT\s+INTO\s+(?:["'`[]?\w+["'`\]]?\.)?["'`[]?([a-zA-Z0-9_]+)["'`\]]?\b/i.exec(cleanQuery);
+          if (insertMatch?.[1]) tables.push(insertMatch[1]);
+        }
+
         if (tables.length > 0) {
           try {
             const placeholders = tables.map(() => "?").join(",");
