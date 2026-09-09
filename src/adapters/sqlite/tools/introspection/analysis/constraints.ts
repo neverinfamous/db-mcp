@@ -167,14 +167,14 @@ export function createConstraintAnalysisTool(
               
               for (const idx of tableIndexes) {
                 if (idx.columns.length > 0 && idx.columns[0] !== undefined) {
-                  indexedColumns.add(idx.columns[0]); // Only the first column of an index can satisfy an FK check
+                  indexedColumns.add(idx.columns[0].toLowerCase()); // Only the first column of an index can satisfy an FK check
                 }
               }
 
               // Also treat primary key columns as indexed (SQLite auto-indexes them, and we treat any PK col as passing for simplicity since we don't know the exact PK order here)
               for (const col of columns) {
                 if (col.pk !== 0) {
-                  indexedColumns.add(col.name);
+                  indexedColumns.add(col.name.toLowerCase());
                 }
               }
 
@@ -182,7 +182,7 @@ export function createConstraintAnalysisTool(
                 if (fk["seq"] !== 0) continue; // Only the first column of a composite FK needs to be the leading column of an index
                 
                 const fromCol = fk["from"] as string;
-                if (!indexedColumns.has(fromCol)) {
+                if (!indexedColumns.has(fromCol.toLowerCase())) {
                   findings.push({
                     type: "unindexed_fk",
                     severity: "warning",
@@ -199,14 +199,14 @@ export function createConstraintAnalysisTool(
           if (checksToRun.includes("missing_fk")) {
             const fks = fkMap.get(tableName) ?? [];
             const fkColumns = new Set(
-              fks.map((fk) => fk["from"] as string),
+              fks.map((fk) => (fk["from"] as string).toLowerCase()),
             );
 
             for (const col of columns) {
               const colName = col.name;
               if (
                 colName.toLowerCase().endsWith("_id") &&
-                !fkColumns.has(colName) &&
+                !fkColumns.has(colName.toLowerCase()) &&
                 (col.pk) === 0
               ) {
                 let inferredTable = colName.replace(/_id$/i, "");

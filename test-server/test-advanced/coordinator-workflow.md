@@ -76,20 +76,20 @@ mj.core.createEntry({
 - [x] `test-advanced-core-part4.md`
 - [x] `test-advanced-core-part5.md`
 - [x] `test-advanced-core-part6.md`
-- [/] `test-advanced-core-part7.md`
+- [x] `test-advanced-core-part7.md`
 
 ## Phase: geo
-- [ ] `test-advanced-geo-part1.md`
-- [ ] `test-advanced-geo-part2.md`
-- [ ] `test-advanced-geo-part3.md`
-- [ ] `test-advanced-geo-part4.md`
-- [ ] `test-advanced-geo-part5.md`
-- [ ] `test-advanced-geo-part6.md`
+- [x] `test-advanced-geo-part1.md`
+- [x] `test-advanced-geo-part2.md`
+- [x] `test-advanced-geo-part3.md`
+- [x] `test-advanced-geo-part4.md`
+- [x] `test-advanced-geo-part5.md`
+- [x] `test-advanced-geo-part6.md`
 
 ## Phase: introspection
-- [ ] `test-advanced-introspection-part1.md`
-- [ ] `test-advanced-introspection-part2.md`
-- [ ] `test-advanced-introspection-part3.md`
+- [x] `test-advanced-introspection-part1.md`
+- [x] `test-advanced-introspection-part2.md`
+- [/] `test-advanced-introspection-part3.md`
 - [ ] `test-advanced-introspection-part4.md`
 - [ ] `test-advanced-introspection-part5.md`
 

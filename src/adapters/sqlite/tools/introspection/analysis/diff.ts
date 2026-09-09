@@ -264,6 +264,15 @@ export function createSchemaDiffTool(adapter: SqliteAdapter): ToolDefinition {
               if (changes.length > 0) {
                 modified.push({ name: baseTable.name, changes });
               }
+            } else if (baseTable.columnCount !== targetTable.columnCount) {
+              modified.push({
+                name: baseTable.name,
+                changes: [{
+                  type: "column_count_changed",
+                  baseline: String(baseTable.columnCount),
+                  target: String(targetTable.columnCount),
+                }]
+              });
             }
           }
 

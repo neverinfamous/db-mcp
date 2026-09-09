@@ -8,6 +8,7 @@ const ColumnChangeSchema = z.object({
     "column_nullable_changed",
     "column_pk_changed",
     "column_default_changed",
+    "column_count_changed",
   ]),
   column: z.string().optional(),
   baseline: z.string().optional(),
