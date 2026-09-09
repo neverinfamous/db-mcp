@@ -101,8 +101,8 @@ mj.core.createEntry({
 - [x] `test-advanced-json-part5.md`
 - [x] `test-advanced-json-part6.md`
 - [x] `test-advanced-json-part7.md`
-- [/] `test-advanced-json-part8.md`
-- [ ] `test-advanced-json-part9.md`
+- [x] `test-advanced-json-part8.md`
+- [/] `test-advanced-json-part9.md`
 - [ ] `test-advanced-json-part10.md`
 - [ ] `test-advanced-json-part11.md`
 - [ ] `test-advanced-json-part12.md`
