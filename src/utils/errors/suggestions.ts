@@ -126,6 +126,13 @@ const ERROR_SUGGESTIONS: {
     code: "FILE_NOT_FOUND",
   },
   {
+    pattern: /EISDIR.*illegal operation on a directory/i,
+    suggestion:
+      "The specified path is a directory, but a file is required. Specify a valid file path.",
+    category: ErrorCategory.VALIDATION,
+    code: "IS_DIRECTORY",
+  },
+  {
     pattern: /output file already exists/i,
     suggestion:
       "The specified output file already exists. Specify a different file path or remove the existing file.",
