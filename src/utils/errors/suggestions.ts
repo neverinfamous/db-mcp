@@ -182,6 +182,14 @@ const ERROR_SUGGESTIONS: {
     code: "DATABASE_OPEN_FAILED",
   },
 
+  {
+    pattern: /file is not a database|file is encrypted or is not a database/i,
+    suggestion:
+      "The specified file is not a valid SQLite database or it is encrypted. Ensure the file path is correct and points to a valid SQLite database.",
+    category: ErrorCategory.VALIDATION,
+    code: "INVALID_DATABASE_FILE",
+  },
+
   // JSON-specific errors — often caused by wrong column name
   {
     pattern: /malformed JSON/i,
