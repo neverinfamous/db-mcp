@@ -24,7 +24,7 @@ import {
   sanitizeIdentifier,
   validateJsonPath,
 } from "../../../../utils/index.js";
-import { formatHandlerError } from "../../../../utils/errors/index.js";
+import { formatHandlerError, ValidationError } from "../../../../utils/errors/index.js";
 import {
   JsonQueryOutputSchema,
   JsonValidatePathOutputSchema,
@@ -165,6 +165,11 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
               conditions.push(`json_valid(${safeColumn}, 9) = 1 AND json_extract(${safeColumn}, ?) IS NULL`);
               queryParams.push(path);
             } else if (value instanceof Date) {
+              if (isNaN(value.getTime())) {
+                throw new ValidationError("Invalid Date object in filterPaths", "VALIDATION_ERROR", {
+                  suggestion: "Ensure all Date objects are valid."
+                });
+              }
               conditions.push(`json_valid(${safeColumn}, 9) = 1 AND json_extract(${safeColumn}, ?) = ?`);
               queryParams.push(path, value.toISOString());
             } else if (Buffer.isBuffer(value) || value instanceof Uint8Array) {
