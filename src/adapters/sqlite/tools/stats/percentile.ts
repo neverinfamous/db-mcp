@@ -102,11 +102,10 @@ export function createPercentileTool(adapter: SqliteAdapter): ToolDefinition {
             return `(${pSql}) as p${i}`;
           });
 
-          // Duplicate queryParams for each percentile subquery, as each subquery includes the where clause
-          const multiQueryParams = [];
-          for (const _ of input.percentiles) {
+          const multiQueryParams: unknown[] = [];
+          input.percentiles.forEach(() => {
             multiQueryParams.push(...queryParams);
-          }
+          });
 
           const pResult = await adapter.executeReadQuery(`SELECT ${selectParts.join(', ')}`, multiQueryParams);
           const pRow = pResult.rows?.[0];
