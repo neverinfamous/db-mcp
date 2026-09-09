@@ -172,7 +172,7 @@ describe("Core Tools - DDL", () => {
 
     it("should return validation error for invalid table name", async () => {
       const result = (await tools.get("sqlite_create_table")?.({
-        table: "1invalid",
+        table: "invalid\x00table",
         columns: [{ name: "id", type: "INTEGER" }],
       })) as { success: boolean; error: string };
 
@@ -306,7 +306,7 @@ describe("Core Tools - DDL", () => {
 
     it("should return validation error for invalid table name", async () => {
       const result = (await tools.get("sqlite_drop_table")?.({
-        table: "1invalid",
+        table: "invalid\x00table",
       })) as { success: boolean; error: string };
 
       expect(result.success).toBe(false);

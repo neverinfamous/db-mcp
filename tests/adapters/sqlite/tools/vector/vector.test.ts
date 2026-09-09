@@ -38,8 +38,8 @@ describe("createVectorSearchTool", () => {
     const adapter = createMockAdapter();
     adapter.executeReadQuery.mockResolvedValue({
       rows: [
-        { id: 1, vector: "[1,0,0]" },
-        { id: 2, vector: "[0,1,0]" },
+        { id: 1, vector: "[1,0,0]", _json_vec: "[1,0,0]" },
+        { id: 2, vector: "[0,1,0]", _json_vec: "[0,1,0]" },
       ],
     });
     const tool = createVectorSearchTool(adapter);
@@ -61,7 +61,7 @@ describe("createVectorSearchTool", () => {
   it("should search by euclidean distance", async () => {
     const adapter = createMockAdapter();
     adapter.executeReadQuery.mockResolvedValue({
-      rows: [{ id: 1, vector: "[1,0]" }],
+      rows: [{ id: 1, vector: "[1,0]", _json_vec: "[1,0]" }],
     });
     const tool = createVectorSearchTool(adapter);
     const result = (await tool.handler(
@@ -80,7 +80,7 @@ describe("createVectorSearchTool", () => {
   it("should search by dot product", async () => {
     const adapter = createMockAdapter();
     adapter.executeReadQuery.mockResolvedValue({
-      rows: [{ id: 1, vector: "[1,2,3]" }],
+      rows: [{ id: 1, vector: "[1,2,3]", _json_vec: "[1,2,3]" }],
     });
     const tool = createVectorSearchTool(adapter);
     const result = (await tool.handler(
@@ -136,7 +136,7 @@ describe("createVectorSearchTool", () => {
   it("should support returnColumns", async () => {
     const adapter = createMockAdapter();
     adapter.executeReadQuery.mockResolvedValue({
-      rows: [{ id: 1, name: "test", vector: "[1,0]" }],
+      rows: [{ id: 1, name: "test", vector: "[1,0]", _json_vec: "[1,0]" }],
     });
     const tool = createVectorSearchTool(adapter);
     const result = (await tool.handler(
@@ -158,8 +158,8 @@ describe("createVectorSearchTool", () => {
     const adapter = createMockAdapter();
     adapter.executeReadQuery.mockResolvedValue({
       rows: [
-        { id: 1, vector: "[1,0]" },
-        { id: 2, vector: "invalid" },
+        { id: 1, vector: "[1,0]", _json_vec: "[1,0]" },
+        { id: 2, vector: "invalid", _json_vec: "invalid" },
       ],
     });
     const tool = createVectorSearchTool(adapter);
@@ -206,7 +206,7 @@ describe("createVectorGetTool", () => {
   it("should get vector by numeric ID", async () => {
     const adapter = createMockAdapter();
     adapter.executeReadQuery.mockResolvedValue({
-      rows: [{ id: 1, vector: "[1,2,3]", name: "test" }],
+      rows: [{ id: 1, vector: "[1,2,3]", _json_vec: "[1,2,3]", name: "test" }],
     });
     const tool = createVectorGetTool(adapter);
     const result = (await tool.handler(
@@ -221,7 +221,7 @@ describe("createVectorGetTool", () => {
   it("should get vector by string ID", async () => {
     const adapter = createMockAdapter();
     adapter.executeReadQuery.mockResolvedValue({
-      rows: [{ id: "abc", vector: "[1,0]" }],
+      rows: [{ id: "abc", vector: "[1,0]", _json_vec: "[1,0]" }],
     });
     const tool = createVectorGetTool(adapter);
     const result = (await tool.handler(
@@ -250,7 +250,7 @@ describe("createVectorGetTool", () => {
   it("should handle null vector column", async () => {
     const adapter = createMockAdapter();
     adapter.executeReadQuery.mockResolvedValue({
-      rows: [{ id: 1, vector: null }],
+      rows: [{ id: 1, vector: null, _json_vec: null }],
     });
     const tool = createVectorGetTool(adapter);
     const result = (await tool.handler(

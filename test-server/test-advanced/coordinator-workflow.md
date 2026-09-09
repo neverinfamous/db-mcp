@@ -328,5 +328,5 @@ mj.core.createEntry({
 - [x] `test-advanced-vector-part2.md`
 - [x] `test-advanced-vector-part3.md`
 - [x] `test-advanced-vector-part4.md`
-- [/] `test-advanced-vector-part5.md`
-- [ ] `test-advanced-vector-part6.md`
+- [x] `test-advanced-vector-part5.md`
+- [x] `test-advanced-vector-part6.md`
