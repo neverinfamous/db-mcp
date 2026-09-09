@@ -82,9 +82,11 @@ export function createTextNormalizeTool(
             const rowid =
               typeof rawRowid === "number"
                 ? rawRowid
-                : typeof rawRowid === "string"
-                  ? parseInt(rawRowid, 10) || 0
-                  : 0;
+                : typeof rawRowid === "bigint"
+                  ? Number(rawRowid)
+                  : typeof rawRowid === "string"
+                    ? parseInt(rawRowid, 10) || 0
+                    : 0;
             const rawOriginal = row["value"];
             if (rawOriginal === null || rawOriginal === undefined) {
               continue;
@@ -95,9 +97,13 @@ export function createTextNormalizeTool(
             } else if (rawOriginal instanceof Uint8Array) {
               original = new TextDecoder().decode(rawOriginal);
             } else {
-              original = JSON.stringify(rawOriginal, (_: string, v: unknown): unknown =>
-                typeof v === "bigint" ? v.toString() : v
-              );
+              try {
+                original = JSON.stringify(rawOriginal, (_: string, v: unknown): unknown =>
+                  typeof v === "bigint" ? v.toString() : v
+                );
+              } catch {
+                original = "[unserializable]";
+              }
             }
             if (original.length > 100000) {
               original = original.substring(0, 100000);
@@ -223,9 +229,13 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
           } else if (rawValue instanceof Uint8Array) {
             value = new TextDecoder().decode(rawValue);
           } else {
-            value = JSON.stringify(rawValue, (_: string, v: unknown): unknown =>
-              typeof v === "bigint" ? v.toString() : v
-            );
+            try {
+              value = JSON.stringify(rawValue, (_: string, v: unknown): unknown =>
+                typeof v === "bigint" ? v.toString() : v
+              );
+            } catch {
+              value = "[unserializable]";
+            }
           }
           // Truncate massively long strings to prevent CPU exhaustion
           return value.length > 100000 ? value.substring(0, 100000) : value;
@@ -256,6 +266,15 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
             const rowid = row["id"];
             if (typeof rowid === "number") {
               invalidRows.push({ value: displayValue, rowid });
+            } else if (typeof rowid === "bigint") {
+              invalidRows.push({ value: displayValue, rowid: Number(rowid) });
+            } else if (typeof rowid === "string") {
+              const parsed = parseInt(rowid, 10);
+              if (parsed) {
+                invalidRows.push({ value: displayValue, rowid: parsed });
+              } else {
+                invalidRows.push({ value: displayValue });
+              }
             } else {
               invalidRows.push({ value: displayValue });
             }
