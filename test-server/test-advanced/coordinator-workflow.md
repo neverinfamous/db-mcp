@@ -124,8 +124,8 @@ mj.core.createEntry({
 - [x] `test-advanced-performance-part3.md`
 
 ## Phase: schema
-- [/] `test-advanced-schema-part1.md`
-- [ ] `test-advanced-schema-part2.md`
+- [x] `test-advanced-schema-part1.md`
+- [/] `test-advanced-schema-part2.md`
 - [ ] `test-advanced-schema-part3.md`
 - [ ] `test-advanced-schema-part4.md`
 - [ ] `test-advanced-schema-part5.md`

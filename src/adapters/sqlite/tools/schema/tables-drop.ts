@@ -35,7 +35,7 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
       // Validate table name
       let safeTable: string;
       try {
-        safeTable = sanitizeIdentifier(input.table);
+        safeTable = quoteIdentifier(input.table);
       } catch (err: unknown) {
         const truncatedName = input.table.substring(0, 50) + (input.table.length > 50 ? "..." : "");
         return formatHandlerError(
