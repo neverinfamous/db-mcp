@@ -10,7 +10,7 @@ import {
   ConflictError,
   ResourceNotFoundError,
 } from "../../../../utils/errors/index.js";
-import { sanitizeIdentifier } from "../../../../utils/identifiers.js";
+import { quoteIdentifier } from "../../../../utils/identifiers.js";
 import { buildWhereClause } from "../../../../utils/where-clause.js";
 import { preprocessTableParams, validateTableExists } from "./convenience-schemas.js";
 import {
@@ -64,8 +64,8 @@ export function createEnableVersioningTool(
       }
 
       try {
-        const safeTable = sanitizeIdentifier(input.table);
-        const triggerName = sanitizeIdentifier(`_mcp_version_${input.table}`);
+        const safeTable = quoteIdentifier(input.table);
+        const triggerName = quoteIdentifier(`_mcp_version_${input.table}`);
         // Check if _version already exists
         const pragmaCheck = await adapter.executeReadQuery(
           `PRAGMA table_info(${safeTable})`,
@@ -77,10 +77,10 @@ export function createEnableVersioningTool(
         const pkColumns = (pragmaCheck.rows ?? [])
           .filter((col: Record<string, unknown>) => Number(col["pk"]) > 0)
           .sort((a: Record<string, unknown>, b: Record<string, unknown>) => Number(a["pk"]) - Number(b["pk"]))
-          .map((col: Record<string, unknown>) => sanitizeIdentifier(String(col["name"])));
+          .map((col: Record<string, unknown>) => String(col["name"]));
 
         const whereClause = pkColumns.length > 0
-          ? pkColumns.map((col: string) => `${col} = OLD.${col}`).join(" AND ")
+          ? pkColumns.map((col: string) => `${quoteIdentifier(col)} = OLD.${quoteIdentifier(col)}`).join(" AND ")
           : `rowid = OLD.rowid`;
 
         if (!hasVersionColumn) {
@@ -155,8 +155,8 @@ export function createDisableVersioningTool(
           return { ...validationError, sql: "" };
         }
 
-        const safeTable = sanitizeIdentifier(input.table);
-        const triggerName = sanitizeIdentifier(`_mcp_version_${input.table}`);
+        const safeTable = quoteIdentifier(input.table);
+        const triggerName = quoteIdentifier(`_mcp_version_${input.table}`);
 
         const tableCheck = await adapter.executeReadQuery(
           `SELECT type FROM pragma_table_list(?) LIMIT 1`,
@@ -228,7 +228,7 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
       if (validationError) return validationError;
 
       try {
-        const safeTable = sanitizeIdentifier(input.table);
+        const safeTable = quoteIdentifier(input.table);
         
         let whereSql = "";
         let queryParams: unknown[] = [];
@@ -238,7 +238,7 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
           whereSql = clause.sql;
           queryParams = clause.params.map(normalizeValue);
         } else {
-          const safeIdCol = sanitizeIdentifier(input.idColumn ?? "rowid");
+          const safeIdCol = quoteIdentifier(input.idColumn ?? "rowid");
           whereSql = `${safeIdCol} = ?`;
           queryParams = [input.rowId];
         }
@@ -343,9 +343,9 @@ export function createConditionalUpdateTool(
       }
 
       try {
-        const safeTable = sanitizeIdentifier(input.table);
+        const safeTable = quoteIdentifier(input.table);
         const queryParams: unknown[] = [];
-        const setClauses = columns.map((c) => `${sanitizeIdentifier(c)} = ?`).join(", ");
+        const setClauses = columns.map((c) => `${quoteIdentifier(c)} = ?`).join(", ");
         queryParams.push(...Object.values(input.data).map(normalizeValue));
 
         const { sql: whereSql, params: whereParams } = buildWhereClause(
@@ -374,9 +374,9 @@ export function createConditionalUpdateTool(
         const pkColumns = (pragmaCheck.rows ?? [])
           .filter((col: Record<string, unknown>) => Number(col["pk"]) > 0)
           .sort((a: Record<string, unknown>, b: Record<string, unknown>) => Number(a["pk"]) - Number(b["pk"]))
-          .map((col: Record<string, unknown>) => sanitizeIdentifier(String(col["name"])));
+          .map((col: Record<string, unknown>) => String(col["name"]));
 
-        const returningCols = pkColumns.length > 0 ? pkColumns.join(", ") : "rowid";
+        const returningCols = pkColumns.length > 0 ? pkColumns.map(quoteIdentifier).join(", ") : "rowid";
         
         const updateSql = `UPDATE ${safeTable} SET ${setClauses} WHERE (${whereSql}) AND _version = ? RETURNING ${returningCols}`;
         const result = await adapter.executeWriteQuery(updateSql, queryParams);
@@ -435,9 +435,9 @@ export function createConditionalUpdateTool(
           
           for (const row of result.rows) {
             if (pkColumns.length > 0) {
-              const rowConditions = pkColumns.map(pk => `${pk} = ?`);
+              const rowConditions = pkColumns.map(pk => `${quoteIdentifier(pk)} = ?`);
               fetchConditions.push(`(${rowConditions.join(" AND ")})`);
-              fetchParams.push(...pkColumns.map(pk => row[pk.replace(/"/g, '')]));
+              fetchParams.push(...pkColumns.map(pk => row[pk]));
             } else {
               fetchConditions.push(`rowid = ?`);
               fetchParams.push(row["rowid"]);
