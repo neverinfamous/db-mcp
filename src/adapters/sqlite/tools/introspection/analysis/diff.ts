@@ -36,7 +36,8 @@ interface ColumnChange {
     | "column_type_changed"
     | "column_nullable_changed"
     | "column_pk_changed"
-    | "column_default_changed";
+    | "column_default_changed"
+    | "column_count_changed";
   column?: string;
   baseline?: string;
   target?: string;
@@ -244,6 +245,7 @@ export function createSchemaDiffTool(adapter: SqliteAdapter): ToolDefinition {
         if (sections.includes("tables")) {
           interface TableEntry {
             name: string;
+            columnCount: number;
             columns?: TableColumn[];
           }
           const baseTables = (baselineData.tables ?? []) as TableEntry[];

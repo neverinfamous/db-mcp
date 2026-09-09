@@ -467,7 +467,20 @@ export class SqliteAdapter extends DatabaseAdapter {
       : await this.rwLock.acquireWrite();
 
     try {
-      return await executeGeneral(this.ensureDb(), sql, params);
+      const result = await executeGeneral(this.ensureDb(), sql, params);
+      
+      // Auto-invalidate schema cache on DDL operations executed via rawQuery
+      if (!isRead && isDDL(sql)) {
+        const match = DDL_NAME_REGEX.exec(sql);
+        if (match?.[1] && this.schemaManager) {
+          this.schemaManager.clearTableCache(match[1]);
+        } else {
+          this.clearSchemaCache();
+        }
+        this.emit("schemaChanged");
+      }
+      
+      return result;
     } finally {
       release();
     }
