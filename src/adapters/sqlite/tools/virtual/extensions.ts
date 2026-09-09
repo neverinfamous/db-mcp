@@ -61,7 +61,7 @@ export function createRtreeTableTool(adapter: SqliteAdapter): ToolDefinition {
           columns.push(`min${dim}`, `max${dim}`);
         }
 
-        const sql = `CREATE VIRTUAL TABLE IF NOT EXISTS ${tableName} USING rtree(${columns.join(", ")})`;
+        const sql = `CREATE VIRTUAL TABLE ${tableName} USING rtree(${columns.join(", ")})`;
         await adapter.executeWriteQuery(sql);
 
         return {
@@ -122,7 +122,7 @@ export function createSeriesTableTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Create table
         await adapter.executeWriteQuery(
-          `CREATE TABLE IF NOT EXISTS ${tableName} (${columnName} INTEGER PRIMARY KEY)`,
+          `CREATE TABLE ${tableName} (${columnName} INTEGER PRIMARY KEY)`,
         );
 
         // Insert values using a recursive CTE for optimal performance
