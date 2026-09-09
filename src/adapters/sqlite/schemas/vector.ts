@@ -45,11 +45,21 @@ const coerceNumberArray = (val: unknown): unknown => {
   ) {
     try {
       const str = new TextDecoder().decode(val);
-      const parsed: unknown = JSON.parse(str);
-      if (Array.isArray(parsed)) {
-        return (parsed as unknown[]).map(toNum);
+      
+      try {
+        const parsed: unknown = JSON.parse(str);
+        if (Array.isArray(parsed)) {
+          return (parsed as unknown[]).map(toNum);
+        }
+      } catch {
+        // If JSON parsing fails, check if it's clearly a text string before falling back to binary.
+        // Pure printable ASCII text without nulls or control chars is unlikely to be valid Float32 binary data.
+        const isPrintableAscii = /^[\x20-\x7E]*$/.test(str);
+        if (isPrintableAscii && !str.includes("\uFFFD")) {
+           return val; // It's just a string, let Zod fail it.
+        }
       }
-    } catch {
+      
       try {
         const buffer =
           val instanceof Uint8Array
@@ -60,6 +70,8 @@ const coerceNumberArray = (val: unknown): unknown => {
       } catch {
         // ignore
       }
+    } catch {
+      // ignore TextDecoder failures
     }
   }
   return val;
