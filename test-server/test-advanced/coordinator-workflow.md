@@ -89,9 +89,9 @@ mj.core.createEntry({
 ## Phase: introspection
 - [x] `test-advanced-introspection-part1.md`
 - [x] `test-advanced-introspection-part2.md`
-- [/] `test-advanced-introspection-part3.md`
-- [ ] `test-advanced-introspection-part4.md`
-- [ ] `test-advanced-introspection-part5.md`
+- [x] `test-advanced-introspection-part3.md`
+- [x] `test-advanced-introspection-part4.md`
+- [/] `test-advanced-introspection-part5.md`
 
 ## Phase: json
 - [ ] `test-advanced-json-part1.md`

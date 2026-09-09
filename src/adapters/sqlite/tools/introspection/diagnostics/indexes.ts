@@ -211,6 +211,14 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
                   continue;
                 }
 
+                // If the shorter index enforces a UNIQUE constraint, we cannot safely drop it
+                // unless the longer index is exactly the same columns AND also unique
+                if (shorter.unique) {
+                  if (shorter.columns.length < longer.columns.length || !longer.unique) {
+                    continue;
+                  }
+                }
+
                 findings.push({
                   type: "redundant",
                   severity: "warning",
