@@ -260,11 +260,7 @@ export function createVacuumTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         input = VacuumSchema.parse(params);
       } catch (error: unknown) {
-        return {
-          ...formatHandlerError(error),
-          message: "",
-          durationMs: 0,
-        };
+        return formatHandlerError(error);
       }
       const progress = buildProgressContext(context);
 
@@ -329,11 +325,7 @@ export function createVacuumTool(adapter: SqliteAdapter): ToolDefinition {
           } : undefined,
         };
       } catch (error: unknown) {
-        return {
-          ...formatHandlerError(error),
-          message: "",
-          durationMs: 0,
-        };
+        return formatHandlerError(error);
       }
     },
   };
