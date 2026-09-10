@@ -483,6 +483,9 @@ export function suggestTableName(input: string, existingTables: string[]): strin
     return "Table not found. Run sqlite_list_tables to see available tables.";
   }
   const match = fuzzyMatch(input, existingTables);
+  if (match?.toLowerCase() === input.toLowerCase()) {
+    return `'${input}' exists but might not be a table (e.g., it might be a view).`;
+  }
   if (match) return `Table '${input}' not found. Did you mean '${match}'?`;
   return "Table not found. Run sqlite_list_tables to see available tables.";
 }
