@@ -84,6 +84,9 @@ export function createTextSubstringTool(
             if (substring instanceof Uint8Array) {
               substring = new TextDecoder().decode(substring);
             }
+            if (typeof substring === "string" && substring.length > 100000) {
+              substring = substring.substring(0, 100000);
+            }
             results.push({ rowid, substring });
           }
         }

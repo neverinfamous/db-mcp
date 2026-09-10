@@ -184,6 +184,9 @@ export function createTextTrimTool(adapter: SqliteAdapter): ToolDefinition {
             if (trimmed instanceof Uint8Array) {
               trimmed = new TextDecoder().decode(trimmed);
             }
+            if (typeof trimmed === "string" && trimmed.length > 100000) {
+              trimmed = trimmed.substring(0, 100000);
+            }
             results.push({ rowid, trimmed });
           }
         }
@@ -268,6 +271,9 @@ export function createTextCaseTool(adapter: SqliteAdapter): ToolDefinition {
             let transformed = row["transformed"];
             if (transformed instanceof Uint8Array) {
               transformed = new TextDecoder().decode(transformed);
+            }
+            if (typeof transformed === "string" && transformed.length > 100000) {
+              transformed = transformed.substring(0, 100000);
             }
             results.push({ rowid, transformed });
           }
