@@ -115,7 +115,7 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
             table: row["tbl_name"] as string,
             unique:
               /^\s*CREATE\s+UNIQUE\s+INDEX\b/i.test((row["sql"] as string) ?? ""),
-            partial: /\bWHERE\b/i.test((row["sql"] as string) ?? ""),
+            partial: /\)\s*WHERE\b/i.test((row["sql"] as string) ?? ""),
             sql: row["sql"] as string,
           });
         }
