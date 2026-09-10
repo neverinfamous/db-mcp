@@ -89,7 +89,8 @@ export function createVerifyBackupTool(adapter: SqliteAdapter): ToolDefinition {
                 backupPath: input.backupPath,
               };
             }
-            escapedPath = resolvedPath.replace(/'/g, "''");
+            import { pathToFileURL } from "node:url";
+            escapedPath = pathToFileURL(resolvedPath).toString().replace(/'/g, "''");
           } catch (error: unknown) {
             return {
               ...formatHandlerError(
@@ -129,7 +130,8 @@ export function createVerifyBackupTool(adapter: SqliteAdapter): ToolDefinition {
             };
           }
 
-          escapedPath = resolvedPath.replace(/'/g, "''");
+          import { pathToFileURL } from "node:url";
+          escapedPath = pathToFileURL(resolvedPath).toString().replace(/'/g, "''");
         }
 
         const alias = `backup_verify_${crypto.randomUUID().replace(/-/g, "")}`;

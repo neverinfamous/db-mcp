@@ -150,7 +150,8 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
               sourcePath: input.sourcePath,
             };
           }
-          escapedPath = resolvedPath.replace(/'/g, "''");
+          import { pathToFileURL } from "node:url";
+          escapedPath = pathToFileURL(resolvedPath).toString().replace(/'/g, "''");
         } catch (error: unknown) {
           return {
             ...formatHandlerError(
@@ -199,7 +200,8 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
           };
         }
 
-        escapedPath = pathCheck.resolvedPath.replace(/'/g, "''");
+        import { pathToFileURL } from "node:url";
+        escapedPath = pathToFileURL(pathCheck.resolvedPath).toString().replace(/'/g, "''");
       }
 
       await sendProgress(progress, 2, 5, "Attaching backup database...");
