@@ -126,7 +126,7 @@ export function createTextTrimTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Handler-side enum validation (schema uses z.string() to prevent raw MCP -32602)
         if (
-          input.mode &&
+          input.mode !== undefined &&
           !VALID_TRIM_MODES.includes(
             input.mode as (typeof VALID_TRIM_MODES)[number],
           )

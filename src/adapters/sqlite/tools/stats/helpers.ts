@@ -92,7 +92,7 @@ export async function validateNumericColumn(
  */
 export function formatCellValue(val: unknown): unknown {
   if (val instanceof Uint8Array || (typeof Buffer !== 'undefined' && Buffer.isBuffer(val))) {
-    return `<Binary Data: ${(val as Uint8Array).byteLength ?? (val as any).length} bytes>`;
+    return `<Binary Data: ${(val as Uint8Array).byteLength ?? (val as { length: number }).length} bytes>`;
   }
   if (typeof val === 'string' && val.length > 256) {
     return val.substring(0, 256) + '... (truncated)';
