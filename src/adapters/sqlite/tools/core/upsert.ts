@@ -33,8 +33,8 @@ function normalizeValue(v: unknown): unknown {
   
   if (typeof v === 'object') {
     // Handle JSON-serialized Buffers
-    if ('type' in v && (v as Record<string, unknown>).type === 'Buffer' && 'data' in v) {
-      const data = (v as Record<string, unknown>).data;
+    if ('type' in v && (v as Record<string, unknown>)['type'] === 'Buffer' && 'data' in v) {
+      const data = (v as Record<string, unknown>)['data'];
       if (Array.isArray(data)) {
         try {
           return Buffer.from(data as number[]);

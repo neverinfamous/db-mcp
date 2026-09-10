@@ -338,6 +338,9 @@ export function buildWhereClause(
       if (val === null || val === undefined) return null;
       if (typeof val === "object") {
         if (val instanceof Date) {
+          if (isNaN(val.getTime())) {
+            throw new ValidationError("Invalid Date object provided in conditions");
+          }
           return val.toISOString();
         }
         if (
