@@ -102,10 +102,12 @@ export async function validateOrderByColumns(
   orderBy: string,
 ): Promise<void> {
   const parts = orderBy.split(",");
+  let validColumnCount = 0;
   for (const part of parts) {
     const tokens = part.trim().split(/\s+/);
     const firstToken = tokens[0];
     if (!firstToken) continue;
+    validColumnCount++;
     const colName = firstToken.replace(/^"|"$/g, "");
     // Reject expression-like tokens instead of skipping them (CWE-89 remediation)
     if (/[;()+*/]/.test(colName)) {
@@ -139,6 +141,13 @@ export async function validateOrderByColumns(
     }
     await validateColumnInTable(adapter, table, colName);
   }
+  
+  if (validColumnCount === 0) {
+    throw new ValidationError(
+      "ORDER BY clause must contain at least one valid column",
+      "INVALID_INPUT"
+    );
+  }
 }
 
 /**
@@ -154,6 +163,13 @@ export async function validatePartitionByColumns(
     .map((c) => c.trim())
     .filter(Boolean);
   
+  if (columns.length === 0) {
+    throw new ValidationError(
+      "PARTITION BY clause must contain at least one valid column",
+      "INVALID_INPUT"
+    );
+  }
+
   for (const col of columns) {
     const colName = col.replace(/^"|"$/g, "");
     if (colName.includes(".")) {
