@@ -18,6 +18,7 @@ import {
   ValidationError,
 } from "../../../../utils/errors/index.js";
 import { sanitizeIdentifier } from "../../../../utils/index.js";
+import { validateColumnExists } from "../column-validation.js";
 
 import { JsonDiffSchema, JsonDiffOutputSchema } from "../../schemas/json.js";
 
@@ -71,6 +72,7 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
 
         const table = sanitizeIdentifier(input.table);
         const column = sanitizeIdentifier(input.column);
+        await validateColumnExists(adapter, input.table, input.column);
 
         if (!input.path1.startsWith("$")) {
           throw new ValidationError(

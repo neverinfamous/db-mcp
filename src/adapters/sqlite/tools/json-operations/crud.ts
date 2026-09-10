@@ -180,6 +180,7 @@ export function createJsonSetTool(adapter: SqliteAdapter): ToolDefinition {
         // Validate and quote identifiers
         const table = sanitizeIdentifier(input.table);
         const column = sanitizeIdentifier(input.column);
+        await validateColumnExists(adapter, input.table, input.column);
         validateJsonPath(input.path);
 
         if (input.value === undefined) {
@@ -251,6 +252,7 @@ export function createJsonRemoveTool(adapter: SqliteAdapter): ToolDefinition {
         // Validate and quote identifiers
         const table = sanitizeIdentifier(input.table);
         const column = sanitizeIdentifier(input.column);
+        await validateColumnExists(adapter, input.table, input.column);
         validateJsonPath(input.path);
 
         // validateWhereClause() removed
@@ -312,6 +314,7 @@ export function createJsonTypeTool(adapter: SqliteAdapter): ToolDefinition {
         // Validate and quote identifiers
         const table = sanitizeIdentifier(input.table);
         const column = sanitizeIdentifier(input.column);
+        await validateColumnExists(adapter, input.table, input.column);
 
         const path = input.path ?? "$";
         validateJsonPath(path);
@@ -370,6 +373,7 @@ export function createJsonArrayLengthTool(
         // Validate and quote identifiers
         const table = sanitizeIdentifier(input.table);
         const column = sanitizeIdentifier(input.column);
+        await validateColumnExists(adapter, input.table, input.column);
 
         const path = input.path ?? "$";
         validateJsonPath(path);
@@ -428,6 +432,7 @@ export function createJsonArrayAppendTool(
         // Validate and quote identifiers
         const table = sanitizeIdentifier(input.table);
         const column = sanitizeIdentifier(input.column);
+        await validateColumnExists(adapter, input.table, input.column);
         validateJsonPath(input.path);
 
         if (input.value === undefined) {

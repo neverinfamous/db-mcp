@@ -16,6 +16,7 @@ import type {
 } from "../../../../types/index.js";
 import { readOnly, write } from "../../../../utils/annotations.js";
 import { sanitizeIdentifier } from "../../../../utils/index.js";
+import { validateColumnExists } from "../column-validation.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -117,6 +118,7 @@ export function createJsonbConvertTool(adapter: SqliteAdapter): ToolDefinition {
         // Validate and quote identifiers
         const table = sanitizeIdentifier(input.table);
         const column = sanitizeIdentifier(input.column);
+        await validateColumnExists(adapter, input.table, input.column);
 
         // Check JSONB support
         if (!isJsonbSupported()) {
@@ -208,6 +210,7 @@ export function createJsonStorageInfoTool(
 
         // Sample rows to detect format
         const col = sanitizeIdentifier(input.column);
+        await validateColumnExists(adapter, input.table, input.column);
         const isValidExpr = isJsonbSupported() ? `json_valid(${col}, 9)` : `json_valid(${col})`;
         const sql = `SELECT ${col} as val, ${isValidExpr} as is_valid FROM ${table} LIMIT ${input.sampleSize}`;
         const result = await adapter.executeReadQuery(sql, queryParams);
@@ -326,6 +329,7 @@ export function createJsonNormalizeColumnTool(
         // Validate and quote identifiers
         const table = sanitizeIdentifier(input.table);
         const column = sanitizeIdentifier(input.column);
+        await validateColumnExists(adapter, input.table, input.column);
 
         // Select both the raw column value (to detect JSONB format) and the text
         // representation via json(). This allows us to:

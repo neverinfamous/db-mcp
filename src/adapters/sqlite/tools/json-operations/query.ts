@@ -17,6 +17,7 @@ import {
   validateJsonPath,
   validateAggregateFunction,
 } from "../../../../utils/index.js";
+import { validateColumnExists } from "../column-validation.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -58,6 +59,7 @@ export function createJsonKeysTool(adapter: SqliteAdapter): ToolDefinition {
         // Validate and quote identifiers
         const table = sanitizeIdentifier(input.table);
         const column = sanitizeIdentifier(input.column);
+        await validateColumnExists(adapter, input.table, input.column);
 
         const path = input.path ?? "$";
         validateJsonPath(path);
@@ -121,6 +123,7 @@ export function createJsonEachTool(adapter: SqliteAdapter): ToolDefinition {
         // Validate and quote identifiers
         const table = sanitizeIdentifier(input.table);
         const column = sanitizeIdentifier(input.column);
+        await validateColumnExists(adapter, input.table, input.column);
 
         const path = input.path ?? "$";
         validateJsonPath(path);

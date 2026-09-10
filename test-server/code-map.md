@@ -190,7 +190,7 @@ Files that provide shared logic but do **not** register tools:
 | File                             | Purpose                                                                                                                                                                    |
 | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `core/tables.ts`                 | Also exports `isSpatialiteSystemTable()`, `isSpatialiteSystemView()`, `isSpatialiteSystemIndex()` — used by core + introspection tools for `excludeSystemTables` filtering |
-| `column-validation.ts`           | `validateColumnExists()`, `validateTableExists()` — used by geo, stats, text, FTS, window                                                                                  |
+| `column-validation.ts`           | `validateColumnExists()`, `validateTableExists()` — used by geo, stats, text, FTS, window, json                                                                            |
 | `json-operations/helpers.ts`     | JSON path/value normalization                                                                                                                                              |
 | `json-helpers/helpers.ts`        | JSON helper utilities                                                                                                                                                      |
 | `text/helpers.ts`                | Text processing shared logic                                                                                                                                               |
