@@ -51,6 +51,7 @@ export function createConstraintAnalysisTool(
         const schema = await adapter.getSchema();
         let tables: string[] = [];
         for (const t of schema.tables) {
+          if (t.type === 'view') continue;
           const name = t.name;
           if (name.includes('_mcp_')) continue;
           if (input.excludeSystemTables !== false && isSpatialiteSystemTable(name)) continue;
