@@ -110,7 +110,7 @@ export function createJsonExtractTool(adapter: SqliteAdapter): ToolDefinition {
         const column = sanitizeIdentifier(input.column);
         await validateColumnExists(adapter, input.table, input.column);
 
-        let sql = `SELECT CASE WHEN json_error_position(${column}) = 0 THEN json_extract(${column}, ?) ELSE NULL END as value, CASE WHEN json_error_position(${column}) = 0 THEN json_type(${column}, ?) ELSE 'invalid' END as type FROM ${table}`;
+        let sql = `SELECT CASE WHEN json_error_position(${column}) = 0 THEN json_extract(${column}, ?) ELSE NULL END as value, CASE WHEN ${column} IS NULL THEN NULL WHEN json_error_position(${column}) = 0 THEN json_type(${column}, ?) ELSE 'invalid' END as type FROM ${table}`;
         queryParams.push(input.path, input.path);
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
@@ -319,7 +319,7 @@ export function createJsonTypeTool(adapter: SqliteAdapter): ToolDefinition {
         const path = input.path ?? "$";
         validateJsonPath(path);
 
-        let sql = `SELECT CASE WHEN json_error_position(${column}) = 0 THEN json_type(${column}, ?) ELSE 'invalid' END as type FROM ${table}`;
+        let sql = `SELECT CASE WHEN ${column} IS NULL THEN NULL WHEN json_error_position(${column}) = 0 THEN json_type(${column}, ?) ELSE 'invalid' END as type FROM ${table}`;
         queryParams.push(path);
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
