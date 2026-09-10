@@ -1,4 +1,5 @@
 import { buildWhereClause } from "../../../../utils/where-clause.js";
+import { isJsonbSupported } from "../../json-utils.js";
 import {
   JsonSecurityScanOutputSchema,
   JsonSecurityScanSchema,
@@ -101,7 +102,8 @@ export function createJsonSecurityScanTool(
 
         // Build query — wrap column with json() to handle both text and JSONB
         const queryParams: unknown[] = [];
-        let sql = `SELECT CASE WHEN json_error_position(${column}) = 0 THEN json(${column}) ELSE NULL END as json_data, CASE WHEN json_error_position(${column}) = 0 THEN 1 ELSE 0 END as is_valid, ${column} as raw_data FROM ${table}`;
+        const isValidExpr = isJsonbSupported() ? `json_error_position(${column}) = 0` : `json_valid(${column}) = 1`;
+        let sql = `SELECT CASE WHEN ${isValidExpr} THEN json(${column}) ELSE NULL END as json_data, CASE WHEN ${isValidExpr} THEN 1 ELSE 0 END as is_valid, ${column} as raw_data FROM ${table}`;
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
           if (whereSql !== "") {

@@ -327,6 +327,13 @@ export function createJsonNormalizeColumnTool(
           );
         }
 
+        if (input.outputFormat === "jsonb" && !isJsonbSupported()) {
+          throw new ValidationError(
+            "JSONB format requires SQLite 3.45.0 or newer",
+            "VALIDATION_ERROR",
+          );
+        }
+
         // Validate and quote identifiers
         const table = sanitizeIdentifier(input.table);
         const column = sanitizeIdentifier(input.column);
