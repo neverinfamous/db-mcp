@@ -22,12 +22,14 @@ export const GenerateSeriesOutputSchema = z
   .extend(ErrorFieldsMixin.shape);
 
 export const GenerateSeriesSchema = z.object({
-  start: z.preprocess(coerceNumber, z.number().describe("Start value")),
-  stop: z.preprocess(coerceNumber, z.number().describe("Stop value")),
+  start: z.preprocess(coerceNumber, z.number().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER).describe("Start value")),
+  stop: z.preprocess(coerceNumber, z.number().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER).describe("Stop value")),
   step: z.preprocess(
     coerceNumber,
     z
       .number()
+      .min(Number.MIN_SAFE_INTEGER)
+      .max(Number.MAX_SAFE_INTEGER)
       .refine((val) => val !== 0, { message: "Step cannot be zero" })
       .optional()
       .default(1)
