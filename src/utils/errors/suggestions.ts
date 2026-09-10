@@ -237,6 +237,13 @@ const ERROR_SUGGESTIONS: {
     code: "QUERY_ERROR",
   },
   {
+    pattern: /The supplied SQL string contains no statements/i,
+    suggestion:
+      "The supplied SQL string contains no statements. Ensure that the statement is not empty.",
+    category: ErrorCategory.VALIDATION,
+    code: "EMPTY_STATEMENT",
+  },
+  {
     pattern: /UNIQUE constraint failed/i,
     suggestion:
       "A row with this value already exists. Use UPDATE to modify existing data or check for duplicates.",
