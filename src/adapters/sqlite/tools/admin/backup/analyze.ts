@@ -5,7 +5,7 @@ import type {
 } from "../../../../../types/index.js";
 import { admin } from "../../../../../utils/annotations.js";
 import { formatHandlerError, ValidationError } from "../../../../../utils/errors/index.js";
-import { sanitizeIdentifier } from "../../../../../utils/index.js";
+import { quoteIdentifier } from "../../../../../utils/index.js";
 import { AnalyzeOutputSchema } from "../../../schemas/admin.js";
 import { AnalyzeSchema } from "../../../schemas/admin.js";
 
@@ -31,7 +31,7 @@ export function createAnalyzeTool(adapter: SqliteAdapter): ToolDefinition {
           if (parts.length > 2) {
             throw new ValidationError("Invalid table identifier. Use 'table' or 'schema.table'");
           }
-          const sanitized = parts.map((p) => sanitizeIdentifier(p)).join(".");
+          const sanitized = parts.map((p) => quoteIdentifier(p)).join(".");
           sql = `ANALYZE ${sanitized}`;
         } else {
           sql = "ANALYZE";
