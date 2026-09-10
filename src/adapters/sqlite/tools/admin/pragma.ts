@@ -384,13 +384,11 @@ export function createAttachDatabaseTool(
         // Prevent attaching as 'main' or 'temp'
         const aliasLower = input.alias.toLowerCase();
         if (aliasLower === "main" || aliasLower === "temp") {
-          return {
-            success: false,
-            error: `Cannot attach using reserved alias '${input.alias}'`,
-            code: "VALIDATION_ERROR",
-            category: "validation",
-            recoverable: false,
-          };
+          throw new ValidationError(
+            `Cannot attach using reserved alias '${input.alias}'`,
+            "VALIDATION_ERROR",
+            { suggestion: "Choose a different alias for the attached database (e.g., 'archive')" }
+          );
         }
 
         let escapedPath: string;
@@ -414,13 +412,11 @@ export function createAttachDatabaseTool(
             adapter.getConfiguredPath(),
           );
           if (!pathCheck.valid) {
-            return {
-              success: false,
-              error: pathCheck.error,
-              code: "SECURITY_ERROR",
-              category: "validation",
-              recoverable: false,
-            };
+            throw new ValidationError(
+              pathCheck.error,
+              "SECURITY_ERROR",
+              { suggestion: "Check that the target path is within the allowed IO roots." }
+            );
           }
 
           escapedPath = pathCheck.resolvedPath.replace(/'/g, "''");
@@ -465,13 +461,11 @@ export function createDetachDatabaseTool(
 
         const aliasLower = input.alias.toLowerCase();
         if (aliasLower === "main" || aliasLower === "temp") {
-          return {
-            success: false,
-            error: `Cannot detach reserved schema '${input.alias}'`,
-            code: "VALIDATION_ERROR",
-            category: "validation",
-            recoverable: false,
-          };
+          throw new ValidationError(
+            `Cannot detach reserved schema '${input.alias}'`,
+            "VALIDATION_ERROR",
+            { suggestion: "The 'main' and 'temp' schemas cannot be detached." }
+          );
         }
 
         await adapter.rawQuery(
