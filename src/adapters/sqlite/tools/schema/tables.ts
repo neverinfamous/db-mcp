@@ -124,11 +124,24 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
               `Invalid type '${col.type}' for column '${col.name}': ${error instanceof Error ? error.message : String(error)}`,
             );
           }
+          if (col.autoIncrement) {
+            if (!col.primaryKey) {
+              throw new ValidationError(`AUTOINCREMENT requires PRIMARY KEY for column '${col.name}'`);
+            }
+            if (safeType.toUpperCase() !== "INTEGER") {
+              throw new ValidationError(`AUTOINCREMENT requires INTEGER type for column '${col.name}'`);
+            }
+          }
           const parts = [`${quoteIdentifier(col.name)} ${safeType}`];
           if (col.primaryKey) parts.push("PRIMARY KEY");
           if (col.autoIncrement) parts.push("AUTOINCREMENT");
           if (col.unique && !col.primaryKey) parts.push("UNIQUE");
           if (!col.nullable) parts.push("NOT NULL");
+          
+          if (col.generatedAs && col.defaultValue !== undefined) {
+            throw new ValidationError(`Column '${col.name}' cannot have both generatedAs and defaultValue`);
+          }
+          
           if (col.generatedAs) {
             const type = col.generatedType === "STORED" ? "STORED" : "VIRTUAL";
             parts.push(`GENERATED ALWAYS AS (${col.generatedAs}) ${type}`);
