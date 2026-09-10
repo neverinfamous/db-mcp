@@ -100,7 +100,7 @@ export function createDistinctValuesTool(
           success: true,
           column: input.column,
           distinctCount: distinctCount,
-          values: Array.from(new Set(rawValues)),
+          values: rawValues,
         };
       } catch (error: unknown) {
         return formatHandlerError(error);

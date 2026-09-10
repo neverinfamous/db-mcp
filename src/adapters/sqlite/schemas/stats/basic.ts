@@ -161,6 +161,10 @@ export const TopNSchema = z.object({
     coerceEnumValues(["asc", "desc"]),
     z.enum(["asc", "desc"]).optional().default("desc"),
   ),
+  direction: z.preprocess(
+    coerceEnumValues(["asc", "desc"]),
+    z.enum(["asc", "desc"]).optional(),
+  ).describe("Alias for orderDirection"),
   conditions: z
     .array(WhereConditionSchema)
     .optional()

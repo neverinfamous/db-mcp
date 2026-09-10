@@ -40,7 +40,7 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
 
         const table = quoteIdentifier(input.table);
         const column = quoteIdentifier(input.column);
-        const order = input.orderDirection.toUpperCase();
+        const order = (input.direction ?? input.orderDirection).toUpperCase();
 
         let columnList: string;
         let hint: string | undefined;
@@ -142,7 +142,7 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
         const response: Record<string, unknown> = {
           success: true,
           column: input.column,
-          direction: input.orderDirection,
+          direction: input.direction ?? input.orderDirection,
           count: result.rows?.length ?? 0,
           rows: result.rows?.map(row => {
             const newRow: Record<string, unknown> = {};

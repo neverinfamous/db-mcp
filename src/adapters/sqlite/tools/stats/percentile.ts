@@ -13,7 +13,6 @@ import { readOnly } from "../../../../utils/annotations.js";
 import { quoteIdentifier } from "../../../../utils/index.js";
 import {
   formatHandlerError,
-  ValidationError,
 } from "../../../../utils/errors/index.js";
 import {
   StatsPercentileOutputSchema,
