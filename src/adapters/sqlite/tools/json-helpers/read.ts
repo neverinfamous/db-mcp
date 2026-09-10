@@ -65,8 +65,8 @@ export function createJsonSelectTool(adapter: SqliteAdapter): ToolDefinition {
           const columnNames = getUniqueColumnNames(input.paths);
           const extracts = input.paths.map((path, i) => {
             validateJsonPath(path);
-            queryParams.push(path);
-            return `CASE WHEN json_valid(${safeColumn}, 9) = 1 THEN json_extract(${safeColumn}, ?) ELSE NULL END as "${columnNames[i]}"`;
+            queryParams.push(path, path);
+            return `CASE WHEN json_valid(${safeColumn}, 9) = 1 THEN json_extract(${safeColumn}, ?) ELSE NULL END as "${columnNames[i]}", CASE WHEN json_valid(${safeColumn}, 9) = 1 THEN json_type(${safeColumn}, ?) ELSE NULL END as "__type_${i}"`;
           });
           selectClause = extracts.join(", ");
         } else {
@@ -90,9 +90,28 @@ export function createJsonSelectTool(adapter: SqliteAdapter): ToolDefinition {
         const parsedRows =
           result.rows?.map((row) => {
             const parsedRow: Record<string, unknown> = {};
-            for (const key in row) {
-              if (Object.prototype.hasOwnProperty.call(row, key)) {
-                parsedRow[key] = parseJsonValue(row[key]);
+            if (input.paths && input.paths.length > 0) {
+              const columnNames = getUniqueColumnNames(input.paths);
+              for (let i = 0; i < columnNames.length; i++) {
+                const colName = columnNames[i];
+                if (!colName) continue;
+                const typeVal = row[`__type_${i}`];
+                let val: unknown = row[colName];
+                
+                if (typeVal === 'text') {
+                  if (Buffer.isBuffer(val) || val instanceof Uint8Array) {
+                    val = Buffer.isBuffer(val) ? val.toString('utf8') : Buffer.from(val).toString('utf8');
+                  }
+                } else {
+                  val = parseJsonValue(val);
+                }
+                parsedRow[colName] = val;
+              }
+            } else {
+              for (const key in row) {
+                if (Object.prototype.hasOwnProperty.call(row, key)) {
+                  parsedRow[key] = parseJsonValue(row[key]);
+                }
               }
             }
             return parsedRow;
@@ -142,8 +161,8 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
           const columnNames = getUniqueColumnNames(input.selectPaths);
           const extracts = input.selectPaths.map((path, i) => {
             validateJsonPath(path);
-            queryParams.push(path);
-            return `CASE WHEN json_valid(${safeColumn}, 9) = 1 THEN json_extract(${safeColumn}, ?) ELSE NULL END as "${columnNames[i]}"`;
+            queryParams.push(path, path);
+            return `CASE WHEN json_valid(${safeColumn}, 9) = 1 THEN json_extract(${safeColumn}, ?) ELSE NULL END as "${columnNames[i]}", CASE WHEN json_valid(${safeColumn}, 9) = 1 THEN json_type(${safeColumn}, ?) ELSE NULL END as "__type_${i}"`;
           });
           selectClause = extracts.join(", ");
         } else {
@@ -210,9 +229,28 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
         const parsedRows =
           result.rows?.map((row) => {
             const parsedRow: Record<string, unknown> = {};
-            for (const key in row) {
-              if (Object.prototype.hasOwnProperty.call(row, key)) {
-                parsedRow[key] = parseJsonValue(row[key]);
+            if (input.selectPaths && input.selectPaths.length > 0) {
+              const columnNames = getUniqueColumnNames(input.selectPaths);
+              for (let i = 0; i < columnNames.length; i++) {
+                const colName = columnNames[i];
+                if (!colName) continue;
+                const typeVal = row[`__type_${i}`];
+                let val: unknown = row[colName];
+                
+                if (typeVal === 'text') {
+                  if (Buffer.isBuffer(val) || val instanceof Uint8Array) {
+                    val = Buffer.isBuffer(val) ? val.toString('utf8') : Buffer.from(val).toString('utf8');
+                  }
+                } else {
+                  val = parseJsonValue(val);
+                }
+                parsedRow[colName] = val;
+              }
+            } else {
+              for (const key in row) {
+                if (Object.prototype.hasOwnProperty.call(row, key)) {
+                  parsedRow[key] = parseJsonValue(row[key]);
+                }
               }
             }
             return parsedRow;
