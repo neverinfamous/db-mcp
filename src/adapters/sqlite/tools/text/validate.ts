@@ -74,7 +74,7 @@ export function createTextNormalizeTool(
 
         const rawRows = result.rows ?? [];
         const n = rawRows.length;
-        const rows: { rowid: number; original?: string; normalized: string; matches: boolean }[] = [];
+        const rows: { rowid: number; original?: string | null; normalized: string | null; matches: boolean }[] = [];
         for (let i = 0; i < n; i++) {
           const row = rawRows[i];
           if (row) {
@@ -89,6 +89,11 @@ export function createTextNormalizeTool(
                     : 0;
             const rawOriginal = row["value"];
             if (rawOriginal === null || rawOriginal === undefined) {
+              rows.push({
+                rowid,
+                normalized: null,
+                matches: true,
+              });
               continue;
             }
             let original: string;
@@ -221,9 +226,9 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
 
         const values = rawRows.map(row => {
           const rawValue = row["value"];
-          let value: string;
+          let value: string | null;
           if (rawValue === null || rawValue === undefined) {
-            value = "";
+            value = null;
           } else if (typeof rawValue === "string") {
             value = rawValue;
           } else if (rawValue instanceof Uint8Array) {
@@ -238,7 +243,7 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
             }
           }
           // Truncate massively long strings to prevent CPU exhaustion
-          return value.length > 100000 ? value.substring(0, 100000) : value;
+          return value === null ? null : (value.length > 100000 ? value.substring(0, 100000) : value);
         });
 
         const matchResults = executeRegexSafely(patternStr, values, "match", 0, values.length) as boolean[];
@@ -249,12 +254,11 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
         for (let i = 0; i < rawRows.length; i++) {
           const row = rawRows[i];
           if (!row) continue;
-          const rawValue = row["value"];
           const value = values[i];
           if (value === undefined) continue;
           
           const displayValue =
-            rawValue === null || rawValue === undefined
+            value === null
               ? null
               : value.length > 100
                 ? value.slice(0, 100) + "..."
