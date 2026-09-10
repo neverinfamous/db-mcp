@@ -126,7 +126,7 @@ function splitSqlStatements(sql: string): string[] {
         current += ch;
         const upperCurrent = current.toUpperCase();
         if (upperCurrent.includes("CREATE") && upperCurrent.includes("TRIGGER")) {
-          if (/\bBEGIN\s$/i.test(current)) {
+          if (/\bBEGIN\s$/i.test(current) || /\bCASE\s$/i.test(current)) {
             triggerDepth++;
           } else if (/\bEND\s$/i.test(current) && triggerDepth > 0) {
             triggerDepth--;
