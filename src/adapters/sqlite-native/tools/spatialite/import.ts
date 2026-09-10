@@ -30,7 +30,7 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
         if (!VALID_FORMATS.some((format) => format === input.format)) {
           return {
             success: false,
-            error: `Invalid format: '${input.format}'. Must be one of: ${VALID_FORMATS.join(", ")}`,
+            error: `Invalid format: '${input.format.substring(0, 50)}'. Must be one of: ${VALID_FORMATS.join(", ")}`,
             code: "VALIDATION_ERROR",
             category: "validation",
             recoverable: false,
@@ -40,10 +40,10 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
         // Use canonical identifier validation (CWE-89 remediation)
         try {
           validateIdentifier(input.tableName);
-        } catch {
+        } catch (e) {
           return {
             success: false,
-            error: `Invalid table name: '${input.tableName}'`,
+            error: e instanceof Error ? e.message : "Invalid identifier",
             code: "VALIDATION_ERROR",
             category: "validation" as const,
             recoverable: false,

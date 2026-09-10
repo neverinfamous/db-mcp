@@ -55,7 +55,7 @@ export function createSpatialAnalysisTool(
         ) {
           return {
             success: false,
-            error: `Invalid analysisType: '${input.analysisType}'. Must be one of: ${VALID_ANALYSIS_TYPES.join(", ")}`,
+            error: `Invalid analysisType: '${input.analysisType.substring(0, 50)}'. Must be one of: ${VALID_ANALYSIS_TYPES.join(", ")}`,
             code: "VALIDATION_ERROR",
             category: "validation",
             recoverable: false,
@@ -65,10 +65,10 @@ export function createSpatialAnalysisTool(
         // Use canonical identifier validation (CWE-89 remediation)
         try {
           validateIdentifier(input.sourceTable);
-        } catch {
+        } catch (e) {
           return {
             success: false,
-            error: `Invalid source table name: '${input.sourceTable}'`,
+            error: e instanceof Error ? e.message : "Invalid identifier",
             code: "VALIDATION_ERROR",
             category: "validation" as const,
             recoverable: false,
@@ -77,10 +77,10 @@ export function createSpatialAnalysisTool(
         if (input.targetTable) {
           try {
             validateIdentifier(input.targetTable);
-          } catch {
+          } catch (e) {
             return {
               success: false,
-              error: `Invalid target table name: '${input.targetTable}'`,
+              error: e instanceof Error ? e.message : "Invalid identifier",
               code: "VALIDATION_ERROR",
               category: "validation" as const,
               recoverable: false,
@@ -90,10 +90,10 @@ export function createSpatialAnalysisTool(
         // Validate geometry column name
         try {
           validateIdentifier(input.geometryColumn);
-        } catch {
+        } catch (e) {
           return {
             success: false,
-            error: `Invalid geometry column name: '${input.geometryColumn}'`,
+            error: e instanceof Error ? e.message : "Invalid identifier",
             code: "VALIDATION_ERROR",
             category: "validation" as const,
             recoverable: false,

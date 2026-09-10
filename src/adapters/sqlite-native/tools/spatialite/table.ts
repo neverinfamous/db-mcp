@@ -56,10 +56,10 @@ export function createSpatialTableTool(
         // Use canonical identifier validation (CWE-89 remediation)
         try {
           validateIdentifier(input.tableName);
-        } catch {
+        } catch (e) {
           return {
             success: false,
-            error: `Invalid table name: '${input.tableName}'`,
+            error: e instanceof Error ? e.message : "Invalid table name",
             code: "VALIDATION_ERROR",
             category: "validation" as const,
             recoverable: false,
@@ -70,7 +70,7 @@ export function createSpatialTableTool(
         if (!(VALID_GEOMETRY_TYPES as readonly string[]).includes(geometryType)) {
           return {
             success: false,
-            error: `Invalid geometry type: '${input.geometryType}'. Must be one of: ${VALID_GEOMETRY_TYPES.join(", ")}`,
+            error: `Invalid geometry type: '${input.geometryType.substring(0, 50)}'. Must be one of: ${VALID_GEOMETRY_TYPES.join(", ")}`,
             code: "VALIDATION_ERROR",
             category: "validation" as const,
             recoverable: false,
@@ -80,10 +80,10 @@ export function createSpatialTableTool(
         // Validate geometry column name (CWE-89 remediation — M-1a)
         try {
           validateIdentifier(input.geometryColumn);
-        } catch {
+        } catch (e) {
           return {
             success: false,
-            error: `Invalid geometry column name: '${input.geometryColumn}'`,
+            error: e instanceof Error ? e.message : "Invalid geometry column name",
             code: "VALIDATION_ERROR",
             category: "validation" as const,
             recoverable: false,
@@ -96,7 +96,7 @@ export function createSpatialTableTool(
         if (!validDimensions.includes(dimension)) {
           return {
             success: false,
-            error: `Invalid dimension: '${input.dimension}'. Must be one of: ${validDimensions.join(", ")}`,
+            error: `Invalid dimension: '${input.dimension.substring(0, 50)}'. Must be one of: ${validDimensions.join(", ")}`,
             code: "VALIDATION_ERROR",
             category: "validation" as const,
             recoverable: false,
@@ -151,10 +151,10 @@ export function createSpatialTableTool(
           }
           try {
             validateIdentifier(col.name);
-          } catch {
+          } catch (e) {
             return {
               success: false,
-              error: `Invalid column name: '${col.name}'`,
+              error: e instanceof Error ? e.message : "Invalid column name",
               code: "VALIDATION_ERROR",
               category: "validation" as const,
               recoverable: false,

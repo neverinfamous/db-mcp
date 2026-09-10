@@ -32,7 +32,7 @@ export function createGeometryTransformTool(adapter: NativeSqliteAdapter): ToolD
         ) {
           return {
             success: false,
-            error: `Invalid operation: '${input.operation}'. Must be one of: ${VALID_OPERATIONS.join(", ")}`,
+            error: `Invalid operation: '${input.operation.substring(0, 50)}'. Must be one of: ${VALID_OPERATIONS.join(", ")}`,
             code: "VALIDATION_ERROR",
             category: "validation",
             recoverable: false,
@@ -43,7 +43,7 @@ export function createGeometryTransformTool(adapter: NativeSqliteAdapter): ToolD
         if (binaryOps.includes(input.operation) && !input.geometry2) {
           return {
             success: false,
-            error: `Operation '${input.operation}' requires 'geometry2'`,
+            error: `Operation '${input.operation.substring(0, 50)}' requires 'geometry2'`,
             code: "VALIDATION_ERROR",
             category: "validation" as const,
             recoverable: false,

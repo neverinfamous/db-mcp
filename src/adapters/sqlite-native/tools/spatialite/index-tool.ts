@@ -56,10 +56,10 @@ export function createSpatialIndexTool(
         // Use canonical identifier validation (CWE-89 remediation)
         try {
           validateIdentifier(input.tableName);
-        } catch {
+        } catch (e) {
           return {
             success: false,
-            error: `Invalid table name: '${input.tableName}'`,
+            error: e instanceof Error ? e.message : "Invalid identifier",
             code: "VALIDATION_ERROR",
             category: "validation" as const,
             recoverable: false,
@@ -72,7 +72,7 @@ export function createSpatialIndexTool(
         ) {
           return {
             success: false,
-            error: `Invalid action: '${input.action}'. Must be one of: ${VALID_INDEX_ACTIONS.join(", ")}`,
+            error: `Invalid action: '${input.action.substring(0, 50)}'. Must be one of: ${VALID_INDEX_ACTIONS.join(", ")}`,
             code: "VALIDATION_ERROR",
             category: "validation",
             recoverable: false,
@@ -82,10 +82,10 @@ export function createSpatialIndexTool(
         // Validate geometry column name (CWE-89 remediation — M-1a)
         try {
           validateIdentifier(input.geometryColumn);
-        } catch {
+        } catch (e) {
           return {
             success: false,
-            error: `Invalid geometry column name: '${input.geometryColumn}'`,
+            error: e instanceof Error ? e.message : "Invalid identifier",
             code: "VALIDATION_ERROR",
             category: "validation" as const,
             recoverable: false,
@@ -245,7 +245,7 @@ export function createSpatialIndexTool(
           default:
             return {
               success: false,
-              error: `Invalid action: '${input.action}'. Must be one of: ${VALID_INDEX_ACTIONS.join(", ")}`,
+              error: `Invalid action: '${input.action.substring(0, 50)}'. Must be one of: ${VALID_INDEX_ACTIONS.join(", ")}`,
               code: "VALIDATION_ERROR",
               category: "validation" as const,
               recoverable: false,
