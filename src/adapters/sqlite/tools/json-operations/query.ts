@@ -232,11 +232,9 @@ export function createJsonGroupArrayTool(
 
         const parsedRows =
           result.rows?.map((row) => {
-            const parsedRow: Record<string, unknown> = {};
-            for (const key in row) {
-              if (Object.prototype.hasOwnProperty.call(row, key)) {
-                parsedRow[key] = parseJsonValue(row[key]);
-              }
+            const parsedRow: Record<string, unknown> = { ...row };
+            if (Object.prototype.hasOwnProperty.call(parsedRow, "array_result")) {
+              parsedRow["array_result"] = parseJsonValue(parsedRow["array_result"]);
             }
             return parsedRow;
           }) ?? [];
@@ -329,11 +327,9 @@ export function createJsonGroupObjectTool(
 
           const parsedRows =
             result.rows?.map((row) => {
-              const parsedRow: Record<string, unknown> = {};
-              for (const key in row) {
-                if (Object.prototype.hasOwnProperty.call(row, key)) {
-                  parsedRow[key] = parseJsonValue(row[key]);
-                }
+              const parsedRow: Record<string, unknown> = { ...row };
+              if (Object.prototype.hasOwnProperty.call(parsedRow, "object_result")) {
+                parsedRow["object_result"] = parseJsonValue(parsedRow["object_result"]);
               }
               return parsedRow;
             }) ?? [];
@@ -390,11 +386,9 @@ export function createJsonGroupObjectTool(
 
         const parsedRows =
           result.rows?.map((row) => {
-            const parsedRow: Record<string, unknown> = {};
-            for (const key in row) {
-              if (Object.prototype.hasOwnProperty.call(row, key)) {
-                parsedRow[key] = parseJsonValue(row[key]);
-              }
+            const parsedRow: Record<string, unknown> = { ...row };
+            if (Object.prototype.hasOwnProperty.call(parsedRow, "object_result")) {
+              parsedRow["object_result"] = parseJsonValue(parsedRow["object_result"]);
             }
             return parsedRow;
           }) ?? [];
