@@ -341,7 +341,7 @@ export function createJsonCollectionTool(
 
         // Check if table already exists
         const checkSql =
-          "SELECT count(*) as count FROM sqlite_master WHERE type='table' AND name=?";
+          "SELECT count(*) as count FROM sqlite_master WHERE type='table' AND LOWER(name)=LOWER(?)";
         const checkResult = await adapter.executeReadQuery(checkSql, [
           input.tableName,
         ]);

@@ -63,7 +63,7 @@ export function buildFts5SearchUnavailableError(): {
  * @throws ValidationError if it is not an FTS5 table
  */
 export async function verifyFts5Table(adapter: SqliteAdapter, tableName: string): Promise<void> {
-  const sql = `SELECT sql FROM sqlite_master WHERE type='table' AND name=?`;
+  const sql = `SELECT sql FROM sqlite_master WHERE type='table' AND LOWER(name)=LOWER(?)`;
   const result = await adapter.executeReadQuery(sql, [tableName]);
   const row = result.rows ? result.rows[0] : undefined;
   if (!row) {
