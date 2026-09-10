@@ -39,7 +39,7 @@ export function sanitizeErrorMessage(msg: string): string {
       "$1<redacted_credential>",
     )
     .replace(
-      /(password|secret|key|token)[=:]\s*["']?[^"'\s,;]+["']?/gi,
+      /(?<!unrecognized\s)(password|secret|key|token)[=:]\s*["']?[^"'\s,;]+["']?/gi,
       "$1=<redacted_credential>",
     );
 }
