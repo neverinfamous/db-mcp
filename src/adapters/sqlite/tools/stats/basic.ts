@@ -200,10 +200,12 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
         const input = GroupByStatsSchema.parse(params);
         
         const tableName = input.table ?? input.tableName;
-        const valueCol = input.valueColumn ?? input.column;
+        const rawValueCol = input.valueColumn ?? input.column;
         const groupByCol = input.groupByColumn ?? input.groupBy;
         const rawStat = input.stat ?? "count";
         const statType = rawStat.toLowerCase();
+        
+        const valueCol = (!rawValueCol && statType === "count") ? "*" : rawValueCol;
         
         if (!tableName) throw new ValidationError("table (or tableName) is required");
         if (!valueCol) throw new ValidationError("valueColumn (or column) is required");
@@ -222,14 +224,18 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
-        await validateColumnsExist(adapter, tableName, [valueCol, groupByCol]);
+        const colsToValidate = [groupByCol];
+        if (valueCol !== "*") {
+          colsToValidate.push(valueCol);
+        }
+        await validateColumnsExist(adapter, tableName, colsToValidate);
 
         if (statType !== "count") {
           await validateNumericColumn(adapter, tableName, valueCol);
         }
 
         const table = quoteIdentifier(tableName);
-        const valueColumn = quoteIdentifier(valueCol);
+        const valueColumn = valueCol === "*" ? "*" : quoteIdentifier(valueCol);
         const groupByColumn = quoteIdentifier(groupByCol);
 
         const statFunc = statType.toUpperCase();
