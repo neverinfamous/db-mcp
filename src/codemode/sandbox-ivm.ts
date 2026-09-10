@@ -82,9 +82,23 @@ export async function executeIsolatedVm(ivmLib: typeof ivm, code: string, apiBin
               const refName = `fnRef_${groupName}_${methodName}`;
               context.global.setSync(refName, fnRef);
               batchedScript += `globalThis.sqlite[${JSON.stringify(groupName)}][${JSON.stringify(methodName)}] = async (...args) => {
-                  const res = await globalThis[${JSON.stringify(refName)}].apply(undefined, args, { arguments: { copy: true }, result: { promise: true, copy: true } });
-                  if (res && typeof res === 'object' && res.__ivmError) throw new Error(res.__ivmError);
-                  return res;
+                  try {
+                    const res = await globalThis[${JSON.stringify(refName)}].apply(undefined, args, { arguments: { copy: true }, result: { promise: true, copy: true } });
+                    if (res && typeof res === 'object' && res.__ivmError) throw new Error(res.__ivmError);
+                    return res;
+                  } catch(e) {
+                    if (e && e.message && (e.message.includes('Maximum call stack') || e.message.includes('circular structure'))) {
+                      return {
+                        success: false,
+                        error: "The JSON data provided is malformed, circular, or too deeply nested. Ensure the input is valid JSON and not excessively deep.",
+                        code: "MALFORMED_JSON",
+                        category: "validation",
+                        suggestion: "Reduce the nesting depth or remove circular references.",
+                        recoverable: false
+                      };
+                    }
+                    throw e;
+                  }
                 };\n`;
             }
           }
@@ -108,9 +122,23 @@ export async function executeIsolatedVm(ivmLib: typeof ivm, code: string, apiBin
           const refName = `fnRef_${groupName}`;
           context.global.setSync(refName, fnRef);
           batchedScript += `globalThis.sqlite[${JSON.stringify(groupName)}] = async (...args) => {
-              const res = await globalThis[${JSON.stringify(refName)}].apply(undefined, args, { arguments: { copy: true }, result: { promise: true, copy: true } });
-              if (res && typeof res === 'object' && res.__ivmError) throw new Error(res.__ivmError);
-              return res;
+              try {
+                const res = await globalThis[${JSON.stringify(refName)}].apply(undefined, args, { arguments: { copy: true }, result: { promise: true, copy: true } });
+                if (res && typeof res === 'object' && res.__ivmError) throw new Error(res.__ivmError);
+                return res;
+              } catch(e) {
+                if (e && e.message && (e.message.includes('Maximum call stack') || e.message.includes('circular structure'))) {
+                  return {
+                    success: false,
+                    error: "The JSON data provided is malformed, circular, or too deeply nested. Ensure the input is valid JSON and not excessively deep.",
+                    code: "MALFORMED_JSON",
+                    category: "validation",
+                    suggestion: "Reduce the nesting depth or remove circular references.",
+                    recoverable: false
+                  };
+                }
+                throw e;
+              }
             };\n`;
         }
       }
