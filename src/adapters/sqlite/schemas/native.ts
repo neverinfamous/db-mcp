@@ -182,7 +182,7 @@ export const WindowLagLeadOutputSchema = z
  */
 const RunningTotalResultSchema = z
   .object({
-    running_total: z.number(),
+    running_total: z.number().nullable(),
   })
   .loose();
 
@@ -204,7 +204,7 @@ export const WindowRunningTotalOutputSchema = z
  */
 const MovingAvgResultSchema = z
   .object({
-    moving_avg: z.number(),
+    moving_avg: z.number().nullable(),
   })
   .loose();
 
