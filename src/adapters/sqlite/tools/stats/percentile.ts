@@ -38,21 +38,6 @@ export function createPercentileTool(adapter: SqliteAdapter): ToolDefinition {
         const input = PercentileSchema.parse(params);
         const queryParams: unknown[] = [];
 
-        const invalidPercentiles = input.percentiles.filter(
-          (p) => p < 0 || p > 100,
-        );
-        if (invalidPercentiles.length > 0) {
-          throw new ValidationError(
-            `Percentile values must be between 0 and 100. Invalid: ${invalidPercentiles.join(", ")}`,
-            "INVALID_INPUT",
-            {
-              details: {
-                invalidPercentiles,
-              },
-            },
-          );
-        }
-
         await validateColumnExists(adapter, input.table, input.column);
         await validateNumericColumn(adapter, input.table, input.column);
 
