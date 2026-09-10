@@ -18,7 +18,7 @@ import {
   idempotent,
   destructive,
 } from "../../../../utils/annotations.js";
-import { sanitizeIdentifier } from "../../../../utils/index.js";
+import { sanitizeIdentifier, quoteIdentifier } from "../../../../utils/index.js";
 import { formatHandlerError, ValidationError, ResourceNotFoundError } from "../../../../utils/errors/index.js";
 import { resolveAliases } from "../../types.js";
 import {
@@ -301,7 +301,7 @@ export function createDropViewTool(adapter: SqliteAdapter): ToolDefinition {
         // Validate and quote view name
         let viewName: string;
         try {
-          viewName = sanitizeIdentifier(input.viewName);
+          viewName = quoteIdentifier(input.viewName);
         } catch (err: unknown) {
           const truncatedName =
             input.viewName.substring(0, 50) +
