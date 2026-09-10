@@ -76,12 +76,13 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
               }
             } else if (typeof rawValue === "object") {
               try {
-                value = JSON.stringify(rawValue);
+                value = JSON.stringify(rawValue, (_: string, v: unknown) => typeof v === 'bigint' ? v.toString() : v);
               } catch {
                 value = "";
               }
             }
           }
+          if (value.length > 32768) value = value.substring(0, 32768);
 
           if (input.tokenize) {
             // Token-based matching: split into words and find best match

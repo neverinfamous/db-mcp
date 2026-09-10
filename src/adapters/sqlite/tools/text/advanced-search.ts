@@ -108,12 +108,13 @@ export function createAdvancedSearchTool(
               }
             } else if (typeof rawValue === "object") {
               try {
-                text = JSON.stringify(rawValue);
+                text = JSON.stringify(rawValue, (_: string, v: unknown) => typeof v === 'bigint' ? v.toString() : v);
               } catch {
                 text = "";
               }
             }
           }
+          if (text.length > 32768) text = text.substring(0, 32768);
           const textLower = text.toLowerCase();
           const matches: { type: string; score: number }[] = [];
 
