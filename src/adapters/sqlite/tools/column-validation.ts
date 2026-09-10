@@ -19,7 +19,7 @@ export async function validateTableExists(
   tableName: string,
 ): Promise<void> {
   const tableCheck = await adapter.executeReadQuery(
-    "SELECT 1 FROM pragma_table_list(?) WHERE type IN ('table', 'view') LIMIT 1",
+    "SELECT 1 FROM pragma_table_list(?) WHERE type IN ('table', 'view', 'virtual', 'shadow') LIMIT 1",
     [tableName],
   );
   if (!tableCheck.rows || tableCheck.rows.length === 0) {
