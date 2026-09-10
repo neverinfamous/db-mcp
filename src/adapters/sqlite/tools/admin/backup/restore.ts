@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import nodePath from "node:path";
+import { pathToFileURL } from "node:url";
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
 import type {
   ToolDefinition,
@@ -150,7 +151,6 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
               sourcePath: input.sourcePath,
             };
           }
-          import { pathToFileURL } from "node:url";
           escapedPath = pathToFileURL(resolvedPath).toString().replace(/'/g, "''");
         } catch (error: unknown) {
           return {
@@ -200,7 +200,6 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
           };
         }
 
-        import { pathToFileURL } from "node:url";
         escapedPath = pathToFileURL(pathCheck.resolvedPath).toString().replace(/'/g, "''");
       }
 

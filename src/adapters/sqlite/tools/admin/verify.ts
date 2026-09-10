@@ -6,6 +6,7 @@
 
 import fs from "node:fs";
 import nodePath from "node:path";
+import { pathToFileURL } from "node:url";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
   ToolDefinition,
@@ -89,7 +90,6 @@ export function createVerifyBackupTool(adapter: SqliteAdapter): ToolDefinition {
                 backupPath: input.backupPath,
               };
             }
-            import { pathToFileURL } from "node:url";
             escapedPath = pathToFileURL(resolvedPath).toString().replace(/'/g, "''");
           } catch (error: unknown) {
             return {
@@ -130,7 +130,6 @@ export function createVerifyBackupTool(adapter: SqliteAdapter): ToolDefinition {
             };
           }
 
-          import { pathToFileURL } from "node:url";
           escapedPath = pathToFileURL(resolvedPath).toString().replace(/'/g, "''");
         }
 
