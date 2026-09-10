@@ -305,7 +305,7 @@ export function createVectorDistanceTool(): ToolDefinition {
         return Promise.resolve({
           success: true,
           metric: input.metric,
-          distance: Math.round(result * 10000) / 10000,
+          distance: result,
         });
       } catch (error: unknown) {
         return Promise.resolve(formatHandlerError(error));
