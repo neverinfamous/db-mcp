@@ -369,13 +369,13 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
         const snippetExpr = `snippet(${safeTable}, ${String(snippetColumnIndex)}, '${startSel}', '${stopSel}', '...', ${String(input.snippetWords)})`;
         const selectCols = input.includeRowData
           ? `*, ${highlightExpr} as headline, ${snippetExpr} as snippet, rank`
-          : `${highlightExpr} as headline, ${snippetExpr} as snippet, rank`;
+          : `rowid, ${highlightExpr} as headline, ${snippetExpr} as snippet, rank`;
 
         // Handle wildcard query — return all rows without MATCH
         if (input.query === "*" || input.query.trim() === "") {
           const wildcardSelect = input.includeRowData
             ? "*, NULL as headline, NULL as snippet, NULL as rank"
-            : "NULL as headline, NULL as snippet, NULL as rank";
+            : "rowid, NULL as headline, NULL as snippet, NULL as rank";
           const sql = `SELECT ${wildcardSelect} FROM ${safeTable} ORDER BY rowid LIMIT ${String(input.limit)}`;
           const result = await adapter.executeReadQuery(sql, queryParams);
           return {
