@@ -232,6 +232,9 @@ export function createVectorStoreTool(adapter: SqliteAdapter): ToolDefinition {
           for (const key of keys) {
             let val = input.metadata[key];
             if (val instanceof Date) {
+              if (isNaN(val.getTime())) {
+                throw new ValidationError(`Invalid date value for metadata key '${key}'`, "VALIDATION_ERROR");
+              }
               val = val.toISOString();
             } else if (typeof val === "object" && val !== null) {
               val = JSON.stringify(val);
@@ -349,6 +352,9 @@ export function createVectorBatchStoreTool(
         for (const item of input.items) {
           if (item.metadata) {
             for (const key of Object.keys(item.metadata)) {
+              if (item.metadata[key] instanceof Date && isNaN(item.metadata[key].getTime())) {
+                throw new ValidationError(`Invalid date value for metadata key '${key}'`, "VALIDATION_ERROR");
+              }
               metadataKeys.add(key);
             }
           }
