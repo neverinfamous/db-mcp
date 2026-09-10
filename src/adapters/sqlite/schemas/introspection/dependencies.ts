@@ -144,6 +144,12 @@ export const CascadeSimulatorSchema = z
       .describe(
         "Omit path arrays from affected entries to reduce payload (default: false)",
       ),
+    excludeSystemTables: z
+      .boolean()
+      .optional()
+      .describe(
+        "Exclude SpatiaLite system tables from results (default: true)",
+      ),
   });
 
 export type CascadeSimulatorInput = z.infer<typeof CascadeSimulatorSchema>;

@@ -309,6 +309,7 @@ export function createCascadeSimulatorTool(
         input.table = canonicalName;
 
         const { nodes, fkInfo } = await buildForeignKeyGraph(adapter, {
+          excludeSystemTables: input.excludeSystemTables,
           includeRowCounts: true,
         });
         const rowCounts = new Map(nodes.map((n) => [n.table, n.rowCount]));

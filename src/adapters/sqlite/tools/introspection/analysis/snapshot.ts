@@ -287,7 +287,7 @@ export async function captureSchemaSnapshot(
       indexes.push({
         name,
         table,
-        unique: ((idx["sql"] as string) || "").includes("UNIQUE"),
+        unique: /CREATE\s+UNIQUE\s+INDEX/i.test((idx["sql"] as string) || ""),
         sql: idx["sql"] as string,
       });
     }
