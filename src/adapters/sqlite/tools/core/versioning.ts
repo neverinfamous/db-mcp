@@ -283,7 +283,22 @@ function normalizeValue(v: unknown): unknown {
   if (Buffer.isBuffer(v) || v instanceof Uint8Array) return v;
   if (ArrayBuffer.isView(v)) return Buffer.from(v.buffer, v.byteOffset, v.byteLength);
   if (v instanceof ArrayBuffer) return Buffer.from(v);
+  
   if (typeof v === 'object') {
+    // Handle JSON-serialized Buffers
+    if ('type' in v && (v as Record<string, unknown>).type === 'Buffer' && 'data' in v) {
+      const data = (v as Record<string, unknown>).data;
+      if (Array.isArray(data)) {
+        try {
+          return Buffer.from(data as number[]);
+        } catch {
+          throw new ValidationError("Malformed buffer data array provided.");
+        }
+      } else {
+         throw new ValidationError("Malformed buffer object: 'data' must be an array of integers.");
+      }
+    }
+
     try {
       return JSON.stringify(v);
     } catch (err: unknown) {
