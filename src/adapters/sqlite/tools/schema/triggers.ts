@@ -62,6 +62,13 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
               new ValidationError(`Invalid table name '${input.table}': must be a non-empty string`),
             );
           }
+          try {
+            quoteIdentifier(input.table);
+          } catch {
+            return formatHandlerError(
+              new ValidationError(`Invalid table name '${input.table}': must be a valid identifier`),
+            );
+          }
           const tableCheck = await adapter.executeReadQuery(
             `SELECT 1 FROM sqlite_master WHERE name=? COLLATE NOCASE AND type IN ('table', 'view') UNION ALL SELECT 1 FROM sqlite_temp_master WHERE name=? COLLATE NOCASE AND type IN ('table', 'view')`,
             [input.table, input.table],
