@@ -20,7 +20,7 @@ export const VALID_TEST_TYPES = [
 ] as const;
 
 // Re-export validateColumnExists from shared utility so existing consumers keep working
-export { validateColumnExists, validateColumnsExist } from "../column-validation.js";
+export { validateColumnExists, validateColumnsExist, validateTableExists } from "../column-validation.js";
 
 /**
  * Numeric column types for validation.

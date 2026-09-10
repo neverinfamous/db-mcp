@@ -2,6 +2,7 @@ import { buildWhereClause } from "../../../../utils/where-clause.js";
 import {
   validateColumnExists,
   validateColumnsExist,
+  validateTableExists,
   validateNumericColumn,
   VALID_STAT_TYPES,
 } from "./helpers.js";
@@ -21,7 +22,6 @@ import { readOnly } from "../../../../utils/annotations.js";
 import { quoteIdentifier } from "../../../../utils/index.js";
 import {
   formatHandlerError,
-  ResourceNotFoundError,
   ValidationError,
 } from "../../../../utils/errors/index.js";
 import {
@@ -137,21 +137,7 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
         if (input.column && input.column !== "*") {
           await validateColumnExists(adapter, input.table, input.column);
         } else {
-          const tableCheck = await adapter.executeReadQuery(
-            `SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name='${input.table.replace(/'/g, "''")}'`,
-          );
-          if (!tableCheck.rows || tableCheck.rows.length === 0) {
-            throw new ResourceNotFoundError(
-              `Table '${input.table}' does not exist`,
-              "TABLE_NOT_FOUND",
-              {
-                suggestion:
-                  "Table not found. Run sqlite_list_tables to see available tables.",
-                resourceType: "table",
-                resourceName: input.table,
-              },
-            );
-          }
+          await validateTableExists(adapter, input.table);
         }
 
         const table = quoteIdentifier(input.table);
