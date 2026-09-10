@@ -6,6 +6,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { setJsonbSupported } from "../../../../../src/adapters/sqlite/json-utils.js";
 import {
   createValidateJsonTool,
   createJsonExtractTool,
@@ -18,9 +19,16 @@ import {
 
 const ctx = { timestamp: new Date(), requestId: "test" };
 
+setJsonbSupported(true);
+
 function createMockAdapter() {
   return {
-    executeReadQuery: vi.fn().mockResolvedValue({ rows: [] }),
+    executeReadQuery: vi.fn().mockImplementation((sql: string) => {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+        return Promise.resolve({ rows: [{ 1: 1 }] });
+      }
+      return Promise.resolve({ rows: [] });
+    }),
     executeWriteQuery: vi.fn(),
   } as any;
 }
@@ -64,8 +72,13 @@ describe("createJsonExtractTool", () => {
 
   it("should extract values from JSON column", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+        return Promise.resolve({ rows: [{ 1: 1 }] });
+      }
+      return Promise.resolve({
       rows: [{ value: "Alice" }, { value: "Bob" }],
+    });
     });
     const tool = createJsonExtractTool(adapter);
     const result = (await tool.handler(
@@ -89,7 +102,12 @@ describe("createJsonExtractTool", () => {
 
   it("should support whereClause", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({ rows: [{ value: "x" }] });
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+        return Promise.resolve({ rows: [{ 1: 1 }] });
+      }
+      return Promise.resolve({ rows: [{ value: "x" }] });
+    });
     const tool = createJsonExtractTool(adapter);
     const result = (await tool.handler(
       {
@@ -277,8 +295,13 @@ describe("createJsonTypeTool", () => {
 
   it("should return JSON type", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+        return Promise.resolve({ rows: [{ 1: 1 }] });
+      }
+      return Promise.resolve({
       rows: [{ type: "object" }, { type: "array" }],
+    });
     });
     const tool = createJsonTypeTool(adapter);
     const result = (await tool.handler(
@@ -300,7 +323,12 @@ describe("createJsonTypeTool", () => {
 
   it("should support whereClause", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({ rows: [{ type: "text" }] });
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+        return Promise.resolve({ rows: [{ 1: 1 }] });
+      }
+      return Promise.resolve({ rows: [{ type: "text" }] });
+    });
     const tool = createJsonTypeTool(adapter);
     const result = (await tool.handler(
       {
@@ -327,8 +355,13 @@ describe("createJsonArrayLengthTool", () => {
 
   it("should return array lengths", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+        return Promise.resolve({ rows: [{ 1: 1 }] });
+      }
+      return Promise.resolve({
       rows: [{ length: 3 }, { length: 5 }],
+    });
     });
     const tool = createJsonArrayLengthTool(adapter);
     const result = (await tool.handler(
@@ -350,7 +383,12 @@ describe("createJsonArrayLengthTool", () => {
 
   it("should support whereClause", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({ rows: [{ length: 1 }] });
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+        return Promise.resolve({ rows: [{ 1: 1 }] });
+      }
+      return Promise.resolve({ rows: [{ length: 1 }] });
+    });
     const tool = createJsonArrayLengthTool(adapter);
     const result = (await tool.handler(
       {

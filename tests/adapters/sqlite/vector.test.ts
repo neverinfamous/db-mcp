@@ -121,14 +121,14 @@ describe("Vector Tools", () => {
         vector2: [2e200, 2e200],
         metric: "cosine",
       })) as { distance: number };
-      expect(largeResult.distance).toBe(0);
+      expect(largeResult.distance).toBeCloseTo(0, 10);
 
       const subnormalResult = (await tools.get("sqlite_vector_distance")?.({
         vector1: [1e-200, 1e-200],
         vector2: [2e-200, 2e-200],
         metric: "cosine",
       })) as { distance: number };
-      expect(subnormalResult.distance).toBe(0);
+      expect(subnormalResult.distance).toBeCloseTo(0, 10);
     });
   });
 

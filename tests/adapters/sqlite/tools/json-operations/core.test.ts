@@ -6,6 +6,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { setJsonbSupported } from "../../../../../src/adapters/sqlite/json-utils.js";
 import {
   createTestAdapter,
   type TestAdapter,

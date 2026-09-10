@@ -5,6 +5,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { setJsonbSupported } from "../../../../../src/adapters/sqlite/json-utils.js";
 import {
   createJsonKeysTool,
   createJsonEachTool,
@@ -14,9 +15,16 @@ import {
 
 const ctx = { timestamp: new Date(), requestId: "test" };
 
+setJsonbSupported(true);
+
 function createMockAdapter() {
   return {
-    executeReadQuery: vi.fn(),
+    executeReadQuery: vi.fn().mockImplementation((sql: string) => {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+        return Promise.resolve({ rows: [{ 1: 1 }] });
+      }
+      return Promise.resolve({ rows: [] });
+    }),
     executeWriteQuery: vi.fn(),
   } as any;
 }
@@ -36,8 +44,13 @@ describe("createJsonKeysTool", () => {
 
   it("should return keys from JSON column", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+        return Promise.resolve({ rows: [{ 1: 1 }] });
+      }
+      return Promise.resolve({
       rows: [{ key: "name" }, { key: "age" }, { key: "email" }],
+    });
     });
     const tool = createJsonKeysTool(adapter);
     const result = (await tool.handler(
@@ -51,7 +64,12 @@ describe("createJsonKeysTool", () => {
 
   it("should use custom path", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({ rows: [{ key: "x" }] });
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+        return Promise.resolve({ rows: [{ 1: 1 }] });
+      }
+      return Promise.resolve({ rows: [{ key: "x" }] });
+    });
     const tool = createJsonKeysTool(adapter);
     const result = (await tool.handler(
       { table: "users", column: "data", path: "$.address" },
@@ -72,7 +90,12 @@ describe("createJsonKeysTool", () => {
 
   it("should support whereClause", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({ rows: [{ key: "k" }] });
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+        return Promise.resolve({ rows: [{ 1: 1 }] });
+      }
+      return Promise.resolve({ rows: [{ key: "k" }] });
+    });
     const tool = createJsonKeysTool(adapter);
     const result = (await tool.handler(
       {
@@ -91,7 +114,12 @@ describe("createJsonKeysTool", () => {
 
   it("should handle empty result", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({ rows: [] });
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+        return Promise.resolve({ rows: [{ 1: 1 }] });
+      }
+      return Promise.resolve({ rows: [] });
+    });
     const tool = createJsonKeysTool(adapter);
     const result = (await tool.handler(
       { table: "users", column: "data" },
@@ -122,11 +150,16 @@ describe("createJsonEachTool", () => {
 
   it("should expand JSON array to rows", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+        return Promise.resolve({ rows: [{ 1: 1 }] });
+      }
+      return Promise.resolve({
       rows: [
         { row_id: 1, key: 0, value: '"a"', type: "text" },
         { row_id: 1, key: 1, value: '"b"', type: "text" },
       ],
+    });
     });
     const tool = createJsonEachTool(adapter);
     const result = (await tool.handler(
@@ -149,7 +182,6 @@ describe("createJsonEachTool", () => {
 
   it("should support whereClause with id qualification", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({ rows: [] });
     const tool = createJsonEachTool(adapter);
     const result = (await tool.handler(
       {
@@ -191,8 +223,13 @@ describe("createJsonGroupArrayTool", () => {
 
   it("should aggregate values into JSON array", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+        return Promise.resolve({ rows: [{ 1: 1 }] });
+      }
+      return Promise.resolve({
       rows: [{ array_result: '["a","b","c"]' }],
+    });
     });
     const tool = createJsonGroupArrayTool(adapter);
     const result = (await tool.handler(
@@ -205,11 +242,16 @@ describe("createJsonGroupArrayTool", () => {
 
   it("should support groupByColumn", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+        return Promise.resolve({ rows: [{ 1: 1 }] });
+      }
+      return Promise.resolve({
       rows: [
         { category: "A", array_result: '["x"]' },
         { category: "B", array_result: '["y"]' },
       ],
+    });
     });
     const tool = createJsonGroupArrayTool(adapter);
     const result = (await tool.handler(
@@ -224,7 +266,12 @@ describe("createJsonGroupArrayTool", () => {
 
   it("should support whereClause", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({ rows: [] });
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+        return Promise.resolve({ rows: [{ 1: 1 }] });
+      }
+      return Promise.resolve({ rows: [] });
+    });
     const tool = createJsonGroupArrayTool(adapter);
     const result = (await tool.handler(
       {
@@ -262,8 +309,13 @@ describe("createJsonGroupObjectTool", () => {
 
   it("should aggregate pairs into JSON object", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+        return Promise.resolve({ rows: [{ 1: 1 }] });
+      }
+      return Promise.resolve({
       rows: [{ object_result: '{"a":1,"b":2}' }],
+    });
     });
     const tool = createJsonGroupObjectTool(adapter);
     const result = (await tool.handler(
@@ -276,8 +328,13 @@ describe("createJsonGroupObjectTool", () => {
 
   it("should support aggregateFunction", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+        return Promise.resolve({ rows: [{ 1: 1 }] });
+      }
+      return Promise.resolve({
       rows: [{ object_result: '{"A":10,"B":20}' }],
+    });
     });
     const tool = createJsonGroupObjectTool(adapter);
     const result = (await tool.handler(
@@ -320,8 +377,13 @@ describe("createJsonGroupObjectTool", () => {
 
   it("should support whereClause with aggregateFunction", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+        return Promise.resolve({ rows: [{ 1: 1 }] });
+      }
+      return Promise.resolve({
       rows: [{ object_result: '{"A":5}' }],
+    });
     });
     const tool = createJsonGroupObjectTool(adapter);
     const result = (await tool.handler(
@@ -342,7 +404,12 @@ describe("createJsonGroupObjectTool", () => {
 
   it("should support whereClause and groupByColumn", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({ rows: [] });
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+        return Promise.resolve({ rows: [{ 1: 1 }] });
+      }
+      return Promise.resolve({ rows: [] });
+    });
     const tool = createJsonGroupObjectTool(adapter);
     const result = (await tool.handler(
       {

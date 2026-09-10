@@ -25,11 +25,10 @@ function createMockAdapter(columns: Array<{ name: string; type: string }>) {
     }),
   } as any;
 
-  // Default executeReadQuery handler: dispatches based on SQL content
   adapter.executeReadQuery.mockImplementation(
     (sql: string, params?: unknown[]) => {
       // Table existence check (validateTableExists)
-      if (sql.includes("sqlite_master")) {
+      if (sql.includes("pragma_table_list")) {
         return Promise.resolve({ rows: [{ "1": 1 }] });
       }
       // Column existence check (validateColumnExists → pragma_table_info)

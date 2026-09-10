@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import {
   coerceNumber,
   coerceEnumValues,
-  validateTableExists,
+  validateWindowTableExists,
   validateColumnInTable,
   validateOrderByColumns,
   resolveSelectColumns,
@@ -45,12 +45,12 @@ describe("Window Tools Helpers", () => {
       expect(coercer("b")).toBe("b");
     });
 
-    it("should return undefined if not in allowed list", () => {
+    it("should return uncoerced value if not in allowed list", () => {
       const coercer = coerceEnumValues(["a", "b"]);
-      expect(coercer("c")).toBeUndefined();
-      expect(coercer("")).toBeUndefined();
-      expect(coercer(null)).toBeUndefined();
-      expect(coercer(123)).toBeUndefined();
+      expect(coercer("c")).toBe("c");
+      expect(coercer("")).toBe("");
+      expect(coercer(null)).toBeNull();
+      expect(coercer(123)).toBe(123);
     });
   });
 
@@ -109,13 +109,15 @@ describe("Window Tools Helpers", () => {
       }
     });
 
-    describe("validateTableExists", () => {
+    describe("validateWindowTableExists", () => {
       it("should pass for existing table", async () => {
-        await expect(validateTableExists(adapter, "test_table")).resolves.not.toThrow();
+        await expect(validateWindowTableExists(adapter, "test_table")).resolves.toBeUndefined();
       });
 
       it("should throw ResourceNotFoundError for non-existent table", async () => {
-        await expect(validateTableExists(adapter, "missing_table")).rejects.toThrow(ResourceNotFoundError);
+        await expect(validateWindowTableExists(adapter, "missing_table")).rejects.toThrow(
+          "Table 'missing_table' does not exist",
+        );
       });
     });
 

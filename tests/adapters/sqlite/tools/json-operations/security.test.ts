@@ -5,14 +5,21 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { setJsonbSupported } from "../../../../../src/adapters/sqlite/json-utils.js";
 import { createJsonSecurityScanTool } from "../../../../../src/adapters/sqlite/tools/json-operations/security.js";
 
 const ctx = { timestamp: new Date(), requestId: "test" };
 
+setJsonbSupported(true);
+
 function createMockAdapter() {
   return {
-    executeReadQuery: vi.fn(),
-    executeWriteQuery: vi.fn(),
+    executeReadQuery: vi.fn().mockImplementation((sql: string) => {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+        return Promise.resolve({ rows: [{ 1: 1 }] });
+      }
+      return Promise.resolve({ rows: [] });
+    }),
   } as any;
 }
 
@@ -25,11 +32,16 @@ describe("createJsonSecurityScanTool", () => {
 
   it("should return low risk for clean data", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+        return Promise.resolve({ rows: [{ 1: 1 }] });
+      }
+      return Promise.resolve({
       rows: [
         { json_data: '{"name": "Alice", "age": 30}' },
         { json_data: '{"name": "Bob", "age": 25}' },
       ],
+    });
     });
     const tool = createJsonSecurityScanTool(adapter);
     const result = (await tool.handler(
@@ -44,11 +56,16 @@ describe("createJsonSecurityScanTool", () => {
 
   it("should detect sensitive key names", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+        return Promise.resolve({ rows: [{ 1: 1 }] });
+      }
+      return Promise.resolve({
       rows: [
         { json_data: '{"password": "secret123", "name": "Alice"}' },
         { json_data: '{"password": "pass456", "token": "abc"}' },
       ],
+    });
     });
     const tool = createJsonSecurityScanTool(adapter);
     const result = (await tool.handler(
@@ -74,8 +91,13 @@ describe("createJsonSecurityScanTool", () => {
 
   it("should detect sensitive keys case-insensitively", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+        return Promise.resolve({ rows: [{ 1: 1 }] });
+      }
+      return Promise.resolve({
       rows: [{ json_data: '{"API_KEY": "abc123", "SSN": "111-22-3333"}' }],
+    });
     });
     const tool = createJsonSecurityScanTool(adapter);
     const result = (await tool.handler(
@@ -99,13 +121,18 @@ describe("createJsonSecurityScanTool", () => {
 
   it("should detect SQL injection patterns in values", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+        return Promise.resolve({ rows: [{ 1: 1 }] });
+      }
+      return Promise.resolve({
       rows: [
         {
           json_data:
             '{"query": "SELECT * FROM users WHERE id = 1; DROP TABLE users"}',
         },
       ],
+    });
     });
     const tool = createJsonSecurityScanTool(adapter);
     const result = (await tool.handler(
@@ -124,12 +151,17 @@ describe("createJsonSecurityScanTool", () => {
 
   it("should detect XSS patterns in values", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+        return Promise.resolve({ rows: [{ 1: 1 }] });
+      }
+      return Promise.resolve({
       rows: [
         {
           json_data: '{"bio": "<script>alert(\\"xss\\")</script>"}',
         },
       ],
+    });
     });
     const tool = createJsonSecurityScanTool(adapter);
     const result = (await tool.handler(
@@ -147,7 +179,11 @@ describe("createJsonSecurityScanTool", () => {
   it("should calculate risk levels correctly", async () => {
     const adapter = createMockAdapter();
     // 3+ issues → "high"
-    adapter.executeReadQuery.mockResolvedValue({
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+        return Promise.resolve({ rows: [{ 1: 1 }] });
+      }
+      return Promise.resolve({
       rows: [
         {
           json_data: JSON.stringify({
@@ -158,6 +194,7 @@ describe("createJsonSecurityScanTool", () => {
           }),
         },
       ],
+    });
     });
     const tool = createJsonSecurityScanTool(adapter);
     const result = (await tool.handler(
@@ -171,8 +208,13 @@ describe("createJsonSecurityScanTool", () => {
 
   it("should return medium risk for 1-2 issues", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+        return Promise.resolve({ rows: [{ 1: 1 }] });
+      }
+      return Promise.resolve({
       rows: [{ json_data: '{"password": "secret", "name": "Alice"}' }],
+    });
     });
     const tool = createJsonSecurityScanTool(adapter);
     const result = (await tool.handler(
@@ -185,7 +227,12 @@ describe("createJsonSecurityScanTool", () => {
 
   it("should handle empty table gracefully", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({ rows: [] });
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+        return Promise.resolve({ rows: [{ 1: 1 }] });
+      }
+      return Promise.resolve({ rows: [] });
+    });
     const tool = createJsonSecurityScanTool(adapter);
     const result = (await tool.handler(
       { table: "empty_table", column: "data" },
@@ -199,8 +246,13 @@ describe("createJsonSecurityScanTool", () => {
 
   it("should skip NULL json_data rows", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+        return Promise.resolve({ rows: [{ 1: 1 }] });
+      }
+      return Promise.resolve({
       rows: [{ json_data: null }, { json_data: '{"name": "clean"}' }],
+    });
     });
     const tool = createJsonSecurityScanTool(adapter);
     const result = (await tool.handler(
@@ -214,11 +266,16 @@ describe("createJsonSecurityScanTool", () => {
 
   it("should skip invalid JSON without crashing", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+        return Promise.resolve({ rows: [{ 1: 1 }] });
+      }
+      return Promise.resolve({
       rows: [
         { json_data: "not valid json" },
         { json_data: '{"name": "valid"}' },
       ],
+    });
     });
     const tool = createJsonSecurityScanTool(adapter);
     const result = (await tool.handler(
@@ -232,12 +289,17 @@ describe("createJsonSecurityScanTool", () => {
 
   it("should skip non-object JSON (arrays)", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+        return Promise.resolve({ rows: [{ 1: 1 }] });
+      }
+      return Promise.resolve({
       rows: [
         { json_data: '["password", "token"]' },
         { json_data: "42" },
         { json_data: '"just a string"' },
       ],
+    });
     });
     const tool = createJsonSecurityScanTool(adapter);
     const result = (await tool.handler(
@@ -251,7 +313,6 @@ describe("createJsonSecurityScanTool", () => {
 
   it("should pass whereClause to the SQL query", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({ rows: [] });
     const tool = createJsonSecurityScanTool(adapter);
     await tool.handler(
       {
@@ -269,7 +330,6 @@ describe("createJsonSecurityScanTool", () => {
 
   it("should respect sampleSize parameter", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({ rows: [] });
     const tool = createJsonSecurityScanTool(adapter);
     await tool.handler({ table: "users", column: "data", sampleSize: 50 }, ctx);
     expect(adapter.executeReadQuery).toHaveBeenCalledWith(
@@ -299,7 +359,11 @@ describe("createJsonSecurityScanTool", () => {
   it("should only scan string values for injection/XSS", async () => {
     const adapter = createMockAdapter();
     // Numeric and boolean values should not be scanned for patterns
-    adapter.executeReadQuery.mockResolvedValue({
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+        return Promise.resolve({ rows: [{ 1: 1 }] });
+      }
+      return Promise.resolve({
       rows: [
         {
           json_data: JSON.stringify({
@@ -310,6 +374,7 @@ describe("createJsonSecurityScanTool", () => {
           }),
         },
       ],
+    });
     });
     const tool = createJsonSecurityScanTool(adapter);
     const result = (await tool.handler(
@@ -322,7 +387,11 @@ describe("createJsonSecurityScanTool", () => {
 
   it("should detect multiple issue types in the same row", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+        return Promise.resolve({ rows: [{ 1: 1 }] });
+      }
+      return Promise.resolve({
       rows: [
         {
           json_data: JSON.stringify({
@@ -332,6 +401,7 @@ describe("createJsonSecurityScanTool", () => {
           }),
         },
       ],
+    });
     });
     const tool = createJsonSecurityScanTool(adapter);
     const result = (await tool.handler(

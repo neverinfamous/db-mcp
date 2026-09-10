@@ -1,12 +1,12 @@
 import { describe, it, expect, vi } from "vitest";
 import {
-  validateTableExists,
+  validateConvenienceTableExists,
   preprocessTableParams
 } from "../../../../../src/adapters/sqlite/tools/core/convenience-schemas.js";
 import type { SqliteAdapter } from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
 
 describe("convenience-schemas", () => {
-  describe("validateTableExists", () => {
+  describe("validateConvenienceTableExists", () => {
     it("should return null if the table exists", async () => {
       const mockAdapter = {
         executeReadQuery: vi.fn().mockResolvedValue({
@@ -14,7 +14,7 @@ describe("convenience-schemas", () => {
         })
       } as unknown as SqliteAdapter;
 
-      const result = await validateTableExists(mockAdapter, "existing_table");
+      const result = await validateConvenienceTableExists(mockAdapter, "existing_table");
       expect(result).toBeNull();
       expect(mockAdapter.executeReadQuery).toHaveBeenCalledWith(
         expect.stringContaining("pragma_table_list(?)"),
@@ -29,7 +29,7 @@ describe("convenience-schemas", () => {
         })
       } as unknown as SqliteAdapter;
 
-      const result = await validateTableExists(mockAdapter, "missing_table");
+      const result = await validateConvenienceTableExists(mockAdapter, "missing_table");
       expect(result).not.toBeNull();
       expect(result?.success).toBe(false);
       expect(result?.code).toBe("TABLE_NOT_FOUND");

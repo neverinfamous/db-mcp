@@ -5,6 +5,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { setJsonbSupported } from "../../../../../src/adapters/sqlite/json-utils.js";
 import {
   createJsonPrettyTool,
   createJsonbConvertTool,
@@ -14,9 +15,16 @@ import {
 
 const ctx = { timestamp: new Date(), requestId: "test" };
 
+setJsonbSupported(true);
+
 function createMockAdapter() {
   return {
-    executeReadQuery: vi.fn(),
+    executeReadQuery: vi.fn().mockImplementation((sql: string) => {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+        return Promise.resolve({ rows: [{ 1: 1 }] });
+      }
+      return Promise.resolve({ rows: [] });
+    }),
     executeWriteQuery: vi.fn(),
   } as any;
 }
@@ -104,8 +112,13 @@ describe("createJsonStorageInfoTool", () => {
 
   it("should analyze text JSON storage", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+        return Promise.resolve({ rows: [{ 1: 1 }] });
+      }
+      return Promise.resolve({
       rows: [{ val: '{"a":1}', is_valid: 1 }, { val: '{"b":2}', is_valid: 1 }, { val: null }],
+    });
     });
     const tool = createJsonStorageInfoTool(adapter);
     const result = (await tool.handler(
@@ -120,7 +133,12 @@ describe("createJsonStorageInfoTool", () => {
 
   it("should handle empty table", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({ rows: [] });
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+        return Promise.resolve({ rows: [{ 1: 1 }] });
+      }
+      return Promise.resolve({ rows: [] });
+    });
     const tool = createJsonStorageInfoTool(adapter);
     const result = (await tool.handler(
       { table: "users", column: "data", sampleSize: 10 },
@@ -132,8 +150,13 @@ describe("createJsonStorageInfoTool", () => {
 
   it("should detect JSONB (Buffer) storage", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+        return Promise.resolve({ rows: [{ 1: 1 }] });
+      }
+      return Promise.resolve({
       rows: [{ val: Buffer.from([0x01, 0x02]), is_valid: 8 }],
+    });
     });
     const tool = createJsonStorageInfoTool(adapter);
     const result = (await tool.handler(
@@ -169,11 +192,16 @@ describe("createJsonNormalizeColumnTool", () => {
   it("should normalize JSON column rows", async () => {
     const adapter = createMockAdapter();
     // Return rows with json_data that can be normalized (keys out of order)
-    adapter.executeReadQuery.mockResolvedValue({
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+        return Promise.resolve({ rows: [{ 1: 1 }] });
+      }
+      return Promise.resolve({
       rows: [
         { _rid_: 1, raw_data: '{"b":2,"a":1}', json_data: '{"b":2,"a":1}' },
         { _rid_: 2, raw_data: '{"a":1}', json_data: '{"a":1}' },
       ],
+    });
     });
     adapter.executeWriteQuery.mockResolvedValue({ rowsAffected: 1 });
     const tool = createJsonNormalizeColumnTool(adapter);
@@ -189,8 +217,13 @@ describe("createJsonNormalizeColumnTool", () => {
 
   it("should skip null json_data", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+        return Promise.resolve({ rows: [{ 1: 1 }] });
+      }
+      return Promise.resolve({
       rows: [{ _rid_: 1, raw_data: null, json_data: null }],
+    });
     });
     const tool = createJsonNormalizeColumnTool(adapter);
     const result = (await tool.handler(
@@ -214,8 +247,13 @@ describe("createJsonNormalizeColumnTool", () => {
   it("should support text outputFormat with JSONB data", async () => {
     const adapter = createMockAdapter();
     // raw_data is a Buffer (JSONB), outputFormat is 'text' → needs format change
-    adapter.executeReadQuery.mockResolvedValue({
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+        return Promise.resolve({ rows: [{ 1: 1 }] });
+      }
+      return Promise.resolve({
       rows: [{ _rid_: 1, raw_data: Buffer.from([1, 2]), json_data: '{"a":1}' }],
+    });
     });
     adapter.executeWriteQuery.mockResolvedValue({ rowsAffected: 1 });
     const tool = createJsonNormalizeColumnTool(adapter);
@@ -230,8 +268,13 @@ describe("createJsonNormalizeColumnTool", () => {
 
   it("should support jsonb outputFormat with text data", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({
-      rows: [{ _rid_: 1, raw_data: '{"a":1}', json_data: '{"a":1}' }],
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+        return Promise.resolve({ rows: [{ 1: 1 }] });
+      }
+      return Promise.resolve({
+        rows: [{ _rid_: 1, raw_data: '{"a":1}', json_data: '{"a":1}' }],
+      });
     });
     adapter.executeWriteQuery.mockResolvedValue({ rowsAffected: 1 });
     const tool = createJsonNormalizeColumnTool(adapter);
@@ -239,6 +282,7 @@ describe("createJsonNormalizeColumnTool", () => {
       { table: "users", column: "data", outputFormat: "jsonb" },
       ctx,
     )) as any;
+    console.log("RESULT:", result);
     expect(result.success).toBe(true);
     expect(result.normalized).toBe(1);
     // Should use jsonb() wrapper in UPDATE
@@ -250,7 +294,6 @@ describe("createJsonNormalizeColumnTool", () => {
 
   it("should support whereClause", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({ rows: [] });
     const tool = createJsonNormalizeColumnTool(adapter);
     const result = (await tool.handler(
       {
@@ -270,10 +313,15 @@ describe("createJsonNormalizeColumnTool", () => {
   it("should report first error detail on row update failure", async () => {
     const adapter = createMockAdapter();
     // A normalizable row (keys out of order → wasModified: true) but write fails
-    adapter.executeReadQuery.mockResolvedValue({
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+        return Promise.resolve({ rows: [{ 1: 1 }] });
+      }
+      return Promise.resolve({
       rows: [
         { _rid_: 1, raw_data: '{"b":2,"a":1}', json_data: '{"b":2,"a":1}' },
       ],
+    });
     });
     adapter.executeWriteQuery.mockRejectedValue(new Error("disk full"));
     const tool = createJsonNormalizeColumnTool(adapter);

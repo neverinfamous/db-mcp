@@ -261,9 +261,8 @@ describe("Statistics Tools", () => {
       })) as { success: boolean; error: string };
 
       expect(result.success).toBe(false);
-      expect(result.error).toContain(
-        "Percentile values must be between 0 and 100",
-      );
+      expect(String(result.error)).toContain("Too small");
+      expect(String(result.error)).toContain("Too big");
     });
 
     it("should handle empty tables gracefully", async () => {

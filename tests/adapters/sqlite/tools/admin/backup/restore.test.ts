@@ -202,26 +202,8 @@ describe("restore - successful flow", () => {
       if (sql.includes("integrity_check")) {
         return Promise.resolve({ rows: [{ integrity_check: "ok" }] });
       }
-      // Virtual tables in main (cleanup step)
-      if (
-        sql.includes("sqlite_master") &&
-        sql.includes("VIRTUAL TABLE") &&
-        !sql.includes("backup_source")
-      ) {
-        return Promise.resolve({ rows: [] });
-      }
-      // Regular tables from backup (has "sql NOT LIKE 'CREATE VIRTUAL TABLE%'")
-      if (
-        sql.includes("backup_source.sqlite_master") &&
-        sql.includes("sql NOT LIKE 'CREATE VIRTUAL")
-      ) {
-        return Promise.resolve({ rows: [] });
-      }
-      // Virtual tables from backup (has "sql LIKE 'CREATE VIRTUAL TABLE%'" without NOT)
-      if (
-        sql.includes("backup_source.sqlite_master") &&
-        sql.includes("sql LIKE 'CREATE VIRTUAL")
-      ) {
+      if (sql.includes("sql LIKE 'CREATE VIRTUAL TABLE%'")) {
+        console.log("MATCHED VIRTUAL");
         return Promise.resolve({
           rows: [
             {
@@ -231,22 +213,13 @@ describe("restore - successful flow", () => {
           ],
         });
       }
-      // indexes/views/triggers
-      if (
-        sql.includes("type='index'") ||
-        sql.includes("type='view'") ||
-        sql.includes("type='trigger'")
-      ) {
-        return Promise.resolve({ rows: [] });
-      }
       return Promise.resolve({ rows: [] });
     });
 
     // Make the virtual table creation fail (module not available)
     let writeCallCount = 0;
     adapter.rawQuery.mockImplementation((sql: string) => {
-      writeCallCount++;
-      if (sql.includes("CREATE VIRTUAL TABLE fts_index")) {
+      if (typeof sql === "string" && sql.includes("CREATE VIRTUAL TABLE fts_index")) {
         return Promise.reject(new Error("no such module: fts5"));
       }
       return Promise.resolve({ rows: [] });
