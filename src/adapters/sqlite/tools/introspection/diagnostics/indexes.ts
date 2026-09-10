@@ -102,6 +102,10 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
             }
             if (typeof row["colName"] === "string") {
               currentIndex.columns.push(row["colName"]);
+            } else {
+              // Expression index columns show up as null in pragma_index_info
+              // Assign a placeholder so it won't mistakenly be treated as a shorter prefix
+              currentIndex.columns.push("<expression>");
             }
           }
           if (currentIndex !== null) indexes.push(currentIndex);
@@ -127,7 +131,8 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
                   cols = [];
                   colsByIdx.set(idxName, cols);
                 }
-                cols.push(cRow["colName"] as string);
+                const colName = cRow["colName"];
+                cols.push(typeof colName === "string" ? colName : "<expression>");
               }
               for (const row of batch) {
                 const idxName = row["name"] as string;
@@ -151,7 +156,7 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
                     `PRAGMA index_info(${quoteIdentifier(indexName)})`,
                   );
                   const columns = (colResult.rows ?? []).map(
-                    (c) => c["name"] as string,
+                    (c) => (typeof c["name"] === "string" ? c["name"] : "<expression>"),
                   );
 
                   indexes.push({
