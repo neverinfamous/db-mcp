@@ -1,4 +1,5 @@
 import { buildWhereClause } from "../../../../utils/where-clause.js";
+import { formatCellValue } from "./helpers.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
   ToolDefinition,
@@ -146,7 +147,13 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
           table: input.table,
           sampleSize: result.rows?.length ?? 0,
           totalRows,
-          rows: result.rows,
+          rows: result.rows?.map((row) => {
+            const formattedRow: Record<string, unknown> = {};
+            for (const key in row) {
+              formattedRow[key] = formatCellValue(row[key]);
+            }
+            return formattedRow;
+          }) ?? [],
         };
         if (hint) {
           response["hint"] = hint;

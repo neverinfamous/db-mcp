@@ -86,3 +86,25 @@ export async function validateNumericColumn(
 // =============================================================================
 // Input Schemas
 // =============================================================================
+
+/**
+ * Format a cell value for output, avoiding massive buffer or JSON bloat.
+ */
+export function formatCellValue(val: unknown): unknown {
+  if (val instanceof Uint8Array || (typeof Buffer !== 'undefined' && Buffer.isBuffer(val))) {
+    return `<Binary Data: ${(val as Uint8Array).byteLength ?? (val as any).length} bytes>`;
+  }
+  if (typeof val === 'string' && val.length > 256) {
+    return val.substring(0, 256) + '... (truncated)';
+  }
+  if (typeof val === 'object' && val !== null) {
+    try {
+      const str = JSON.stringify(val);
+      if (str.length > 256) return str.substring(0, 256) + '... (truncated)';
+      return val;
+    } catch {
+      /* ignore */
+    }
+  }
+  return val;
+}
