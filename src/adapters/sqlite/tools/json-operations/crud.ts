@@ -197,11 +197,12 @@ export function createJsonSetTool(adapter: SqliteAdapter): ToolDefinition {
         const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
         
         let sql: string;
+        const baseCondition = `(json_error_position(${column}) = 0 OR ${column} IS NULL)`;
         if (isJsonbSupported()) {
-          sql = `UPDATE ${table} SET ${column} = CASE WHEN typeof(${column}) = 'blob' THEN jsonb_set(ifnull(${column}, '{}'), ?, json(?)) ELSE json_set(ifnull(${column}, '{}'), ?, json(?)) END${whereSql ? " WHERE " + whereSql : ""}`;
+          sql = `UPDATE ${table} SET ${column} = CASE WHEN typeof(${column}) = 'blob' THEN jsonb_set(ifnull(${column}, '{}'), ?, json(?)) ELSE json_set(ifnull(${column}, '{}'), ?, json(?)) END WHERE ${baseCondition}${whereSql ? " AND (" + whereSql + ")" : ""}`;
           queryParams.push(input.path, valueJson, input.path, valueJson, ...whereParams);
         } else {
-          sql = `UPDATE ${table} SET ${column} = json_set(ifnull(${column}, '{}'), ?, json(?))${whereSql ? " WHERE " + whereSql : ""}`;
+          sql = `UPDATE ${table} SET ${column} = json_set(ifnull(${column}, '{}'), ?, json(?)) WHERE ${baseCondition}${whereSql ? " AND (" + whereSql + ")" : ""}`;
           queryParams.push(input.path, valueJson, ...whereParams);
         }
 
@@ -256,11 +257,12 @@ export function createJsonRemoveTool(adapter: SqliteAdapter): ToolDefinition {
         const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
         
         let sql: string;
+        const baseCondition = `(json_error_position(${column}) = 0 OR ${column} IS NULL)`;
         if (isJsonbSupported()) {
-          sql = `UPDATE ${table} SET ${column} = CASE WHEN typeof(${column}) = 'blob' THEN jsonb_remove(${column}, ?) ELSE json_remove(${column}, ?) END${whereSql ? " WHERE " + whereSql : ""}`;
+          sql = `UPDATE ${table} SET ${column} = CASE WHEN typeof(${column}) = 'blob' THEN jsonb_remove(${column}, ?) ELSE json_remove(${column}, ?) END WHERE ${baseCondition}${whereSql ? " AND (" + whereSql + ")" : ""}`;
           queryParams.push(input.path, input.path, ...whereParams);
         } else {
-          sql = `UPDATE ${table} SET ${column} = json_remove(${column}, ?)${whereSql ? " WHERE " + whereSql : ""}`;
+          sql = `UPDATE ${table} SET ${column} = json_remove(${column}, ?) WHERE ${baseCondition}${whereSql ? " AND (" + whereSql + ")" : ""}`;
           queryParams.push(input.path, ...whereParams);
         }
 
@@ -442,7 +444,7 @@ export function createJsonArrayAppendTool(
         // validateWhereClause() removed
         const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
 
-        const checkSql = `SELECT count(*) as count FROM ${table} WHERE json_error_position(${column}) = 0 AND (json_type(${column}, ?) NOT IN ('array') AND json_type(${column}, ?) IS NOT NULL)${whereSql ? " AND (" + whereSql + ")" : ""}`;
+        const checkSql = `SELECT count(*) as count FROM ${table} WHERE (json_error_position(${column}) = 0 OR ${column} IS NULL) AND (json_type(${column}, ?) NOT IN ('array') AND json_type(${column}, ?) IS NOT NULL)${whereSql ? " AND (" + whereSql + ")" : ""}`;
         const checkParams = [input.path, input.path, ...whereParams];
         const checkResult = await adapter.executeReadQuery(checkSql, checkParams);
         const row = checkResult.rows?.[0];
@@ -456,11 +458,12 @@ export function createJsonArrayAppendTool(
         }
 
         let sql: string;
+        const baseCondition = `(json_error_position(${column}) = 0 OR ${column} IS NULL)`;
         if (isJsonbSupported()) {
-          sql = `UPDATE ${table} SET ${column} = CASE WHEN typeof(${column}) = 'blob' THEN jsonb_set(ifnull(${column}, '{}'), ?, json_insert(ifnull(json_extract(${column}, ?), '[]'), '$[#]', json(?))) ELSE json_set(ifnull(${column}, '{}'), ?, json_insert(ifnull(json_extract(${column}, ?), '[]'), '$[#]', json(?))) END WHERE json_error_position(${column}) = 0${whereSql ? " AND (" + whereSql + ")" : ""}`;
+          sql = `UPDATE ${table} SET ${column} = CASE WHEN typeof(${column}) = 'blob' THEN jsonb_set(ifnull(${column}, '{}'), ?, json_insert(ifnull(json_extract(${column}, ?), '[]'), '$[#]', json(?))) ELSE json_set(ifnull(${column}, '{}'), ?, json_insert(ifnull(json_extract(${column}, ?), '[]'), '$[#]', json(?))) END WHERE ${baseCondition}${whereSql ? " AND (" + whereSql + ")" : ""}`;
           queryParams.push(input.path, input.path, valueJson, input.path, input.path, valueJson, ...whereParams);
         } else {
-          sql = `UPDATE ${table} SET ${column} = json_set(ifnull(${column}, '{}'), ?, json_insert(ifnull(json_extract(${column}, ?), '[]'), '$[#]', json(?))) WHERE json_error_position(${column}) = 0${whereSql ? " AND (" + whereSql + ")" : ""}`;
+          sql = `UPDATE ${table} SET ${column} = json_set(ifnull(${column}, '{}'), ?, json_insert(ifnull(json_extract(${column}, ?), '[]'), '$[#]', json(?))) WHERE ${baseCondition}${whereSql ? " AND (" + whereSql + ")" : ""}`;
           queryParams.push(input.path, input.path, valueJson, ...whereParams);
         }
 
