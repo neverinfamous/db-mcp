@@ -70,15 +70,15 @@ export function createJsonKeysTool(adapter: SqliteAdapter): ToolDefinition {
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
           if (whereSql !== "") {
-            sql = `SELECT DISTINCT json_each.key FROM (SELECT * FROM ${table} WHERE (${whereSql}) AND json_error_position(${column}) = 0) AS t CROSS JOIN json_each(t.${column}, ?) WHERE json_each.key IS NOT NULL`;
+            sql = `SELECT DISTINCT json_each.key FROM (SELECT * FROM ${table} WHERE (${whereSql}) AND json_error_position(${column}) = 0) AS t CROSS JOIN json_each(t.${column}, ?) WHERE typeof(json_each.key) = 'text'`;
             queryParams.push(...whereParams, path);
           } else {
-            sql = `SELECT DISTINCT json_each.key FROM (SELECT * FROM ${table} WHERE json_error_position(${column}) = 0) AS t CROSS JOIN json_each(t.${column}, ?) WHERE json_each.key IS NOT NULL`;
+            sql = `SELECT DISTINCT json_each.key FROM (SELECT * FROM ${table} WHERE json_error_position(${column}) = 0) AS t CROSS JOIN json_each(t.${column}, ?) WHERE typeof(json_each.key) = 'text'`;
             queryParams.push(path);
           }
         } else {
           // Without WHERE, simpler query avoids 'key' column ambiguity
-          sql = `SELECT DISTINCT json_each.key FROM (SELECT * FROM ${table} WHERE json_error_position(${column}) = 0) AS t CROSS JOIN json_each(t.${column}, ?) WHERE json_each.key IS NOT NULL`;
+          sql = `SELECT DISTINCT json_each.key FROM (SELECT * FROM ${table} WHERE json_error_position(${column}) = 0) AS t CROSS JOIN json_each(t.${column}, ?) WHERE typeof(json_each.key) = 'text'`;
           queryParams.push(path);
         }
 
