@@ -231,7 +231,7 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
         const idColumn = sanitizeIdentifier(input.idColumn);
         const vectorColumn = sanitizeIdentifier(input.vectorColumn);
 
-        const sql = `SELECT *, CASE WHEN json_valid(${vectorColumn}, 9) THEN json(${vectorColumn}) ELSE ${vectorColumn} END as _json_vec FROM ${table} WHERE ${idColumn} = ?`;
+        const sql = `SELECT *, CASE WHEN json_valid(${vectorColumn}, 9) THEN json(${vectorColumn}) ELSE ${vectorColumn} END as _json_vec FROM ${table} WHERE ${idColumn} = ? LIMIT 1`;
 
         const result = await adapter.executeReadQuery(sql, [input.id]);
 
