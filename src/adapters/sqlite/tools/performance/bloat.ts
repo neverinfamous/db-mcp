@@ -95,7 +95,7 @@ export function createDetectBloatRiskTool(adapter: SqliteAdapter): ToolDefinitio
         const totalAnalyzed = tables.length;
 
         if (!input.includeZeroRisk) {
-          tables = tables.filter((t) => t.riskScore >= 10);
+          tables = tables.filter((t) => t.riskScore > 0);
         }
 
         tables.sort((a, b) => b.riskScore - a.riskScore);
