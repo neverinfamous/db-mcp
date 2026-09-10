@@ -162,8 +162,8 @@ export function createTextSentimentTool(
                   : "low",
             positiveCount: positiveScore,
             negativeCount: negativeScore,
-            matchedPositive: parsed.returnWords ? matchedPositive : undefined,
-            matchedNegative: parsed.returnWords ? matchedNegative : undefined,
+            matchedPositive: parsed.returnWords ? Array.from(new Set(matchedPositive)) : undefined,
+            matchedNegative: parsed.returnWords ? Array.from(new Set(matchedNegative)) : undefined,
           };
         };
 
@@ -217,7 +217,9 @@ export function createTextSentimentTool(
                   ? ""
                   : typeof rawOriginal === "object" && (rawOriginal instanceof Uint8Array || Buffer.isBuffer(rawOriginal))
                     ? ""
-                    : JSON.stringify(rawOriginal);
+                    : typeof rawOriginal === "bigint"
+                      ? rawOriginal.toString()
+                      : JSON.stringify(rawOriginal);
 
             const res = analyzeText(original);
             const rawRowid = row["id"];
@@ -226,7 +228,9 @@ export function createTextSentimentTool(
                 ? rawRowid
                 : typeof rawRowid === "string"
                   ? parseInt(rawRowid, 10) || 0
-                  : undefined;
+                  : typeof rawRowid === "bigint"
+                    ? Number(rawRowid)
+                    : undefined;
             
             const obj: { rowid?: number; sentiment: string; score: number; confidence: string; positiveCount: number; negativeCount: number; matchedPositive?: string[]; matchedNegative?: string[] } = {
               sentiment: res.sentiment,
