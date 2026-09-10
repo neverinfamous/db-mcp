@@ -87,8 +87,8 @@ export function createMigrationRollbackTool(
           };
         }
 
-        // Recorded-only migrations were never executed — skip rollback SQL execution
-        if (currentStatus === "recorded") {
+        // Recorded-only migrations were never executed, and failed migrations were rolled back automatically — skip rollback SQL execution
+        if (currentStatus === "recorded" || currentStatus === "failed") {
           await adapter.executeQuery(
             `UPDATE "${MIGRATIONS_TABLE}" SET status = 'rolled_back', rolled_back_at = datetime('now') WHERE id = ?`,
             [migration["id"]],
@@ -106,7 +106,7 @@ export function createMigrationRollbackTool(
             dryRun: false,
             rollbackSql: null,
             warning:
-              "Migration was only recorded (never applied) — marked as rolled_back without executing rollback SQL",
+              `Migration was ${currentStatus} — marked as rolled_back without executing rollback SQL`,
             record: record ? toMigrationRecord(record) : undefined,
           };
         }
@@ -150,8 +150,16 @@ export function createMigrationRollbackTool(
         }
 
         validateMigrationSql(rollbackSql);
+        const hash = migration["migration_hash"] as string || Date.now().toString();
         try {
-          await adapter.executeScript(rollbackSql);
+          await adapter.executeScript(`SAVEPOINT "mcp_rollback_${hash}";`);
+          try {
+            await adapter.executeScript(rollbackSql);
+            await adapter.executeScript(`RELEASE SAVEPOINT "mcp_rollback_${hash}";`);
+          } catch (err) {
+            await adapter.executeScript(`ROLLBACK TO SAVEPOINT "mcp_rollback_${hash}";`);
+            throw err;
+          }
         } catch (execError) {
           const structured = formatHandlerError(execError);
           return {

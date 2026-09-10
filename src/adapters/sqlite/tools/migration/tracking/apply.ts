@@ -114,7 +114,16 @@ export function createMigrationApplyTool(
             2,
             `Applying migration ${input.version}...`,
           );
-          await adapter.executeScript(actualSql);
+          
+          await adapter.executeScript(`SAVEPOINT "mcp_migration_${hash}";`);
+          try {
+            await adapter.executeScript(actualSql);
+            await adapter.executeScript(`RELEASE SAVEPOINT "mcp_migration_${hash}";`);
+          } catch (err) {
+            await adapter.executeScript(`ROLLBACK TO SAVEPOINT "mcp_migration_${hash}";`);
+            throw err;
+          }
+          
           await sendProgress(progress, 2, 2, `Migration applied successfully`);
         } catch (execError) {
           if (existingId !== undefined) {
