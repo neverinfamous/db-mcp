@@ -114,7 +114,7 @@ export function createAnalyzeCsvSchemaTool(
           });
         }
 
-        const options = [`filename='${input.filePath.replace(/'/g, "''")}'`];
+        const options = [`filename='${input.filePath.replace(/'/g, "''")}'`, `header=yes`];
         if (input.delimiter !== ",") {
           options.push(`delimiter='${input.delimiter.replace(/'/g, "''")}'`);
         }

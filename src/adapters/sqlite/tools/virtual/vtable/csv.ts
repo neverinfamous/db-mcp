@@ -110,8 +110,10 @@ export function createCsvTableTool(adapter: SqliteAdapter): ToolDefinition {
         const options: string[] = [
           `filename='${input.filePath.replace(/'/g, "''")}'`,
         ];
-        if (!input.header) {
-          options.push("header=false");
+        if (input.header) {
+          options.push("header=yes");
+        } else {
+          options.push("header=no");
         }
         if (input.delimiter !== ",") {
           options.push(`delimiter='${input.delimiter.replace(/'/g, "''")}'`);
@@ -119,7 +121,7 @@ export function createCsvTableTool(adapter: SqliteAdapter): ToolDefinition {
         if (input.columns && input.columns.length > 0) {
           const colDefs = input.columns.map(c => `"${c.replace(/"/g, '""')}"`).join(", ");
           const safeSchema = `CREATE TABLE x(${colDefs})`.replace(/'/g, "''");
-          options.push(`'schema=${safeSchema}'`);
+          options.push(`schema='${safeSchema}'`);
         }
 
         const sql = `CREATE VIRTUAL TABLE ${safeTableName} USING csv(${options.join(", ")})`;
