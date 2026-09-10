@@ -24,15 +24,17 @@ export const coerceNumber = (val: unknown): unknown => {
 };
 
 /**
- * Create a coercer for optional enum params with defaults.
- * Returns `undefined` for any value NOT in the allowed set,
- * so `.optional().default()` kicks in.
- * Prevents raw MCP -32602 for invalid enum values.
+ * Create a coercer for optional enum params.
+ * Returns the original value for any value NOT in the allowed set,
+ * ensuring Zod validation fails correctly and produces a structured error
+ * instead of silently falling back to defaults.
  */
 export const coerceEnumValues =
   (allowed: readonly string[]) =>
   (val: unknown): unknown =>
-    typeof val === "string" && allowed.includes(val.toLowerCase()) ? val.toLowerCase() : undefined;
+    typeof val === "string"
+      ? allowed.includes(val.toLowerCase()) ? val.toLowerCase() : val
+      : val;
 
 /**
  * Validate table exists in database (format + existence check)
