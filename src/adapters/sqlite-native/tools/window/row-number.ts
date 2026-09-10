@@ -12,7 +12,7 @@ import { resolveAliases } from "../../../sqlite/types.js";
 import { WindowRowNumberOutputSchema } from "../../../sqlite/schemas/index.js";
 import { RowNumberSchema } from "./schemas.js";
 import {
-  validateTableExists,
+  validateWindowTableExists,
   validateOrderByColumns,
   validatePartitionByColumns,
   resolveSelectColumns,
@@ -40,7 +40,7 @@ export function createRowNumberTool(
       try {
         const input = RowNumberSchema.parse(resolveAliases(params, { tableName: "table" }));
 
-        await validateTableExists(adapter, input.table);
+        await validateWindowTableExists(adapter, input.table);
         await validateOrderByColumns(adapter, input.table, input.orderBy);
         if (input.partitionBy) {
           await validatePartitionByColumns(adapter, input.table, input.partitionBy);

@@ -12,7 +12,7 @@ import { resolveAliases } from "../../../sqlite/types.js";
 import { WindowRankOutputSchema } from "../../../sqlite/schemas/index.js";
 import { RankSchema } from "./schemas.js";
 import {
-  validateTableExists,
+  validateWindowTableExists,
   validateOrderByColumns,
   validatePartitionByColumns,
   resolveSelectColumns,
@@ -38,7 +38,7 @@ export function createRankTool(adapter: NativeSqliteAdapter): ToolDefinition {
         const input = RankSchema.parse(resolveAliases(params, { tableName: "table" }));
         const queryParams: unknown[] = [];
 
-        await validateTableExists(adapter, input.table);
+        await validateWindowTableExists(adapter, input.table);
         await validateOrderByColumns(adapter, input.table, input.orderBy);
         if (input.partitionBy) {
           await validatePartitionByColumns(adapter, input.table, input.partitionBy);

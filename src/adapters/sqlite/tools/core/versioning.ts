@@ -12,7 +12,7 @@ import {
 } from "../../../../utils/errors/index.js";
 import { quoteIdentifier } from "../../../../utils/identifiers.js";
 import { buildWhereClause } from "../../../../utils/where-clause.js";
-import { preprocessTableParams, validateTableExists } from "./convenience-schemas.js";
+import { preprocessTableParams, validateConvenienceTableExists } from "./convenience-schemas.js";
 import {
   EnableVersioningSchema,
   EnableVersioningOutputSchema,
@@ -47,7 +47,7 @@ export function createEnableVersioningTool(
         return { ...formatHandlerError(error), sql: "" };
       }
 
-      const validationError = await validateTableExists(adapter, input.table);
+      const validationError = await validateConvenienceTableExists(adapter, input.table);
       if (validationError) return { ...validationError, sql: "" };
       
       const tableCheck = await adapter.executeReadQuery(
@@ -143,7 +143,7 @@ export function createDisableVersioningTool(
       }
 
       try {
-        const validationError = await validateTableExists(adapter, input.table);
+        const validationError = await validateConvenienceTableExists(adapter, input.table);
         if (validationError) {
           if (input.ifExists && validationError.code === "TABLE_NOT_FOUND") {
             return {
@@ -224,7 +224,7 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
         return formatHandlerError(error);
       }
 
-      const validationError = await validateTableExists(adapter, input.table);
+      const validationError = await validateConvenienceTableExists(adapter, input.table);
       if (validationError) return validationError;
 
       try {
@@ -319,7 +319,7 @@ export function createConditionalUpdateTool(
         return formatHandlerError(error);
       }
 
-      const validationError = await validateTableExists(adapter, input.table);
+      const validationError = await validateConvenienceTableExists(adapter, input.table);
       if (validationError) return validationError;
 
       const hasVersionKey = Object.keys(input.data).some(k => k.toLowerCase() === "_version");

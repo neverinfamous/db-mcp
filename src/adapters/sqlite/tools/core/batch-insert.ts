@@ -14,7 +14,7 @@ import {
   BatchInsertSchema,
   WriteQueryOutputSchema,
 } from "../../schemas/core.js";
-import { validateTableExists } from "./convenience-schemas.js";
+import { validateConvenienceTableExists } from "./convenience-schemas.js";
 import { sanitizeIdentifier } from "../../../../utils/identifiers.js";
 
 /**
@@ -67,7 +67,7 @@ export function createBatchInsertTool(adapter: SqliteAdapter): ToolDefinition {
         return { ...formatHandlerError(error), rowsAffected: 0 };
       }
 
-      const validationError = await validateTableExists(adapter, input.table);
+      const validationError = await validateConvenienceTableExists(adapter, input.table);
       if (validationError) return { ...validationError, rowsAffected: 0 };
 
       if (input.rows.length === 0) {

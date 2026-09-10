@@ -11,7 +11,7 @@ import { resolveAliases } from "../../../sqlite/types.js";
 import { WindowRunningTotalOutputSchema } from "../../../sqlite/schemas/index.js";
 import { RunningTotalSchema } from "./schemas.js";
 import {
-  validateTableExists,
+  validateWindowTableExists,
   validateColumnInTable,
   validateOrderByColumns,
   validatePartitionByColumns,
@@ -43,7 +43,7 @@ export function createRunningTotalTool(
           resolveAliases(params, { valueColumn: "column", tableName: "table" }),
         );
 
-        await validateTableExists(adapter, input.table);
+        await validateWindowTableExists(adapter, input.table);
         await validateColumnInTable(adapter, input.table, input.column);
         await validateNumericColumn(adapter, input.table, input.column);
         await validateOrderByColumns(adapter, input.table, input.orderBy);

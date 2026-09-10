@@ -39,7 +39,7 @@ export const coerceEnumValues =
 /**
  * Validate table exists in database (format + existence check)
  */
-export async function validateTableExists(
+export async function validateWindowTableExists(
   adapter: NativeSqliteAdapter,
   table: string,
 ): Promise<void> {

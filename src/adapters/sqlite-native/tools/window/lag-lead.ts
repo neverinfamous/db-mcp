@@ -11,7 +11,7 @@ import { resolveAliases } from "../../../sqlite/types.js";
 import { WindowLagLeadOutputSchema } from "../../../sqlite/schemas/index.js";
 import { LagLeadSchema } from "./schemas.js";
 import {
-  validateTableExists,
+  validateWindowTableExists,
   validateColumnInTable,
   validateOrderByColumns,
   validatePartitionByColumns,
@@ -46,7 +46,7 @@ export function createLagLeadTool(
         // Normalize direction to lowercase (schema describes as LAG/LEAD uppercase)
         const normalizedDirection = input.direction.toLowerCase();
 
-        await validateTableExists(adapter, input.table);
+        await validateWindowTableExists(adapter, input.table);
         await validateColumnInTable(adapter, input.table, input.column);
         await validateOrderByColumns(adapter, input.table, input.orderBy);
         if (input.partitionBy) {

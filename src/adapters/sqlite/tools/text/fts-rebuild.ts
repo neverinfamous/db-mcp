@@ -12,6 +12,7 @@ import {
   isFts5Available,
   isFts5UnavailableError,
   buildFts5UnavailableError,
+  verifyFts5Table,
 } from "./fts-utils.js";
 
 /**
@@ -38,7 +39,6 @@ export function createFtsRebuildTool(adapter: SqliteAdapter): ToolDefinition {
         // Validate FTS table name and existence
         const safeTable = sanitizeIdentifier(input.table);
         await validateTableExists(adapter, input.table);
-        const { verifyFts5Table } = await import("./fts-utils.js");
         await verifyFts5Table(adapter, input.table);
 
         // Rebuild = drop shadow tables and recreate

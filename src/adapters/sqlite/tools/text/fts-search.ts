@@ -16,6 +16,7 @@ import {
   isFts5Available,
   isFts5UnavailableError,
   buildFts5SearchUnavailableError,
+  verifyFts5Table,
 } from "./fts-utils.js";
 
 /**
@@ -43,7 +44,6 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
         // Validate FTS table name and existence
         const safeTable = sanitizeIdentifier(input.table);
         await validateTableExists(adapter, input.table);
-        const { verifyFts5Table } = await import("./fts-utils.js");
         await verifyFts5Table(adapter, input.table);
 
         // Validate columns if specified
@@ -237,7 +237,6 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
         // Validate FTS table name
         const safeTable = sanitizeIdentifier(input.table);
         await validateTableExists(adapter, input.table);
-        const { verifyFts5Table } = await import("./fts-utils.js");
         await verifyFts5Table(adapter, input.table);
 
         // Handle wildcard/list-all query - skip MATCH and return all rows with 0 score
@@ -315,7 +314,6 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
         // Validate FTS table name and existence
         const safeTable = sanitizeIdentifier(input.table);
         await validateTableExists(adapter, input.table);
-        const { verifyFts5Table } = await import("./fts-utils.js");
         await verifyFts5Table(adapter, input.table);
 
         // Escape single quotes in query

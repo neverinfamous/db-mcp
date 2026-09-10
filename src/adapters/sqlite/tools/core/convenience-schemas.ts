@@ -21,7 +21,7 @@ import { resolveAliases } from "../../types.js";
  * Throws a high-signal error instead of letting raw SQLite
  * "no such table" errors propagate.
  */
-export async function validateTableExists(
+export async function validateConvenienceTableExists(
   adapter: SqliteAdapter,
   table: string,
 ): Promise<ErrorResponse | null> {

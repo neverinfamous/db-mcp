@@ -25,7 +25,7 @@ import {
   ExistsSchema,
   TruncateSchema,
 } from "../../schemas/core.js";
-import { validateTableExists } from "./convenience-schemas.js";
+import { validateConvenienceTableExists } from "./convenience-schemas.js";
 import { validateColumnExists } from "../column-validation.js";
 
 import { sanitizeIdentifier } from "../../../../utils/identifiers.js";
@@ -73,7 +73,7 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
         return { ...formatHandlerError(error) };
       }
 
-      const validationError = await validateTableExists(adapter, input.table);
+      const validationError = await validateConvenienceTableExists(adapter, input.table);
       if (validationError) return validationError;
 
       if (input.column && input.column !== "*") {
@@ -149,7 +149,7 @@ export function createExistsTool(adapter: SqliteAdapter): ToolDefinition {
         return { ...formatHandlerError(error) };
       }
 
-      const validationError = await validateTableExists(adapter, input.table);
+      const validationError = await validateConvenienceTableExists(adapter, input.table);
       if (validationError) return validationError;
 
       try {
@@ -208,7 +208,7 @@ export function createTruncateTool(adapter: SqliteAdapter): ToolDefinition {
         return { ...formatHandlerError(error), rowsAffected: 0 };
       }
 
-      const validationError = await validateTableExists(adapter, input.table);
+      const validationError = await validateConvenienceTableExists(adapter, input.table);
       if (validationError) return { ...validationError, rowsAffected: 0 };
 
       try {

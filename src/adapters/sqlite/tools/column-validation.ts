@@ -22,6 +22,7 @@ export async function validateTableExists(
     "SELECT 1 FROM pragma_table_list(?) WHERE type IN ('table', 'view', 'virtual', 'shadow') LIMIT 1",
     [tableName],
   );
+  require("fs").appendFileSync("debug.txt", JSON.stringify({tableName, tableCheck}) + "\n");
   if (!tableCheck.rows || tableCheck.rows.length === 0) {
     throw new ResourceNotFoundError(
       `Table '${tableName}' does not exist`,

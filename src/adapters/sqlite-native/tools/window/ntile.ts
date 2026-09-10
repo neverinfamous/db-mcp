@@ -12,7 +12,7 @@ import { resolveAliases } from "../../../sqlite/types.js";
 import { WindowNtileOutputSchema } from "../../../sqlite/schemas/index.js";
 import { NtileSchema } from "./schemas.js";
 import {
-  validateTableExists,
+  validateWindowTableExists,
   validateOrderByColumns,
   validatePartitionByColumns,
   resolveSelectColumns,
@@ -39,7 +39,7 @@ export function createNtileTool(adapter: NativeSqliteAdapter): ToolDefinition {
         const input = NtileSchema.parse(resolveAliases(params, { tableName: "table" }));
         const queryParams: unknown[] = [];
 
-        await validateTableExists(adapter, input.table);
+        await validateWindowTableExists(adapter, input.table);
         await validateOrderByColumns(adapter, input.table, input.orderBy);
         if (input.partitionBy) {
           await validatePartitionByColumns(adapter, input.table, input.partitionBy);
