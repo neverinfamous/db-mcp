@@ -116,6 +116,7 @@ export const OutlierSchema = z.object({
     coerceNumber,
     z
       .number()
+      .nonnegative()
       .optional()
       .describe(
         "IQR multiplier (default 1.5) or Z-score threshold (default 3)",
@@ -150,7 +151,7 @@ export const RegressionSchema = z.object({
   yColumn: z.string().trim().min(1).describe("Dependent variable column"),
   degree: z.preprocess(
     coerceNumber,
-    z.number().optional().default(1).describe("Polynomial degree (1=linear)"),
+    z.number().int().min(1).max(3).optional().default(1).describe("Polynomial degree (1=linear)"),
   ),
   conditions: z
     .array(WhereConditionSchema)
