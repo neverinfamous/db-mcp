@@ -175,7 +175,7 @@ export const AdvancedSearchSchema = z.object({
     .string()
     .optional()
     .describe("Deprecated: Use conditions instead"),
-  limit: z.preprocess(coerceNumber, z.number().int().optional().default(100)),
+  limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(100)),
   includeFacets: z
     .boolean()
     .optional()
@@ -188,7 +188,7 @@ export const HybridSearchSchema = z.object({
   query: z.string().describe("Text search query (FTS5)"),
   vectorColumn: z.string().describe("Vector column to search"),
   queryVector: z.array(z.number()).min(1).describe("Vector embedding of the query"),
-  limit: z.preprocess(coerceNumber, z.number().int().optional().default(100)),
+  limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(100)),
   rrfK: z.preprocess(
     coerceNumber,
     z.number().min(1).optional().default(60).describe("RRF k constant"),
