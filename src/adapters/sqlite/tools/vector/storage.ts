@@ -124,9 +124,12 @@ export async function validateDimensions(
     const dimCheck = await adapter.executeReadQuery(
       `SELECT dimensions FROM ${quotedTable} LIMIT 1`,
     );
-    const rowDims = dimCheck.rows?.[0]?.["dimensions"] as number | undefined;
-    if (rowDims !== undefined && rowDims !== null) {
-      expectedDims = rowDims;
+    const rowDimsVal = dimCheck.rows?.[0]?.["dimensions"];
+    if (rowDimsVal !== undefined && rowDimsVal !== null) {
+      const parsedDim = Number(rowDimsVal);
+      if (Number.isFinite(parsedDim) && parsedDim > 0) {
+        expectedDims = Math.floor(parsedDim);
+      }
     }
   }
 
