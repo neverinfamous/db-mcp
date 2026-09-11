@@ -289,6 +289,8 @@ function normalizeValue(v: unknown): unknown {
     if ('type' in v && (v as Record<string, unknown>)['type'] === 'Buffer' && 'data' in v) {
       const data = (v as Record<string, unknown>)['data'];
       if (Array.isArray(data)) {
+        const isValid = data.every(n => typeof n === 'number' && n >= 0 && n <= 255 && Number.isInteger(n));
+        if (!isValid) throw new ValidationError("Malformed buffer object: 'data' array contains invalid integers (must be 0-255).");
         try {
           return Buffer.from(data as number[]);
         } catch {
