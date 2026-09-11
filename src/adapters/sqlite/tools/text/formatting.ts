@@ -73,7 +73,8 @@ export function createTextConcatTool(adapter: SqliteAdapter): ToolDefinition {
               if (typeof val === "string") {
                 strVal = val;
               } else if (val instanceof Uint8Array) {
-                strVal = new TextDecoder().decode(val);
+                const slice = val.length > 300000 ? val.subarray(0, 300000) : val;
+                strVal = new TextDecoder().decode(slice);
               } else if (typeof val === "object") {
                 try {
                   strVal = JSON.stringify(val, (_: string, v: unknown) => typeof v === 'bigint' ? v.toString() : v);
@@ -194,7 +195,8 @@ export function createTextTrimTool(adapter: SqliteAdapter): ToolDefinition {
                     : 0;
             let trimmed = row["trimmed"];
             if (trimmed instanceof Uint8Array) {
-              trimmed = new TextDecoder().decode(trimmed);
+              const slice = trimmed.length > 300000 ? trimmed.subarray(0, 300000) : trimmed;
+              trimmed = new TextDecoder().decode(slice);
             }
             if (typeof trimmed === "string" && trimmed.length > 100000) {
               trimmed = trimmed.substring(0, 100000);
@@ -282,7 +284,8 @@ export function createTextCaseTool(adapter: SqliteAdapter): ToolDefinition {
                     : 0;
             let transformed = row["transformed"];
             if (transformed instanceof Uint8Array) {
-              transformed = new TextDecoder().decode(transformed);
+              const slice = transformed.length > 300000 ? transformed.subarray(0, 300000) : transformed;
+              transformed = new TextDecoder().decode(slice);
             }
             if (typeof transformed === "string" && transformed.length > 100000) {
               transformed = transformed.substring(0, 100000);
