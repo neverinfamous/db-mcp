@@ -29,7 +29,7 @@ import {
 import { resolveAliases } from "../../types.js";
 
 function parseTriggerDetails(sql: string): { event: string; timing: string } {
-  const regex = /CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TRIGGER\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:".*?"|'.*?'|\[.*?\]|`.*?`|[^\s]+)\s+(BEFORE|AFTER|INSTEAD\s+OF)?\s*(DELETE|INSERT|UPDATE)\b/i;
+  const regex = /CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TRIGGER\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:".*?"|'.*?'|\[.*?\]|`.*?`|[^\s]+)\s+(BEFORE|AFTER|INSTEAD\s+OF)?\s*(DELETE|INSERT|UPDATE)\b/is;
   const match = regex.exec(sql);
   if (match) {
     const timing = match[1] ? match[1].toUpperCase().replace(/\s+/g, ' ') : "BEFORE";
