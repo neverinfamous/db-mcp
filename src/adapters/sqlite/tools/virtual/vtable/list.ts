@@ -45,7 +45,7 @@ export function createListVirtualTablesTool(
             if (!/^CREATE\s+VIRTUAL\s+TABLE/i.test(cleanedSql)) {
               continue;
             }
-            const match = /USING\s+(?:["'`\[])?([^"'`\]\s(]+)/i.exec(cleanedSql);
+            const match = /USING\s+(?:["'`[])?([^"'`\]\s(]+)/i.exec(cleanedSql);
             virtualTables.push({
               name: typeof row["name"] === "string" ? row["name"] : "",
               module: match?.[1] ?? "unknown",
