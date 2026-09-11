@@ -128,10 +128,13 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
         for (let i = 0; i < input.buckets; i++) {
           const bucketMin = minVal + i * bucketSize;
           const bucketMax = minVal + (i + 1) * bucketSize;
-          const upperOp = i === input.buckets - 1 ? "<=" : "<";
-          bucketCases.push(
-            `SUM(CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} >= ${bucketMin} AND ${column} ${upperOp} ${bucketMax} THEN 1 ELSE 0 END) as bucket_${i}`,
-          );
+          let caseSql: string;
+          if (i === input.buckets - 1) {
+            caseSql = `SUM(CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} >= ${bucketMin} THEN 1 ELSE 0 END) as bucket_${i}`;
+          } else {
+            caseSql = `SUM(CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} >= ${bucketMin} AND ${column} < ${bucketMax} THEN 1 ELSE 0 END) as bucket_${i}`;
+          }
+          bucketCases.push(caseSql);
         }
 
         let sql = `SELECT ${bucketCases.join(", ")} FROM ${table}`;
