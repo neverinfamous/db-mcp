@@ -121,6 +121,7 @@ export function createMigrationApplyTool(
             await adapter.executeScript(`RELEASE SAVEPOINT "mcp_migration_${hash}";`);
           } catch (err) {
             await adapter.executeScript(`ROLLBACK TO SAVEPOINT "mcp_migration_${hash}";`);
+            await adapter.executeScript(`RELEASE SAVEPOINT "mcp_migration_${hash}";`);
             throw err;
           }
           

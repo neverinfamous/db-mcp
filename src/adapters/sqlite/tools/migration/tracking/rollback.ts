@@ -158,6 +158,7 @@ export function createMigrationRollbackTool(
             await adapter.executeScript(`RELEASE SAVEPOINT "mcp_rollback_${hash}";`);
           } catch (err) {
             await adapter.executeScript(`ROLLBACK TO SAVEPOINT "mcp_rollback_${hash}";`);
+            await adapter.executeScript(`RELEASE SAVEPOINT "mcp_rollback_${hash}";`);
             throw err;
           }
         } catch (execError) {
