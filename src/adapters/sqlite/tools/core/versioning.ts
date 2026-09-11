@@ -80,8 +80,8 @@ export function createEnableVersioningTool(
           .map((col: Record<string, unknown>) => String(col["name"]));
 
         const whereClause = pkColumns.length > 0
-          ? pkColumns.map((col: string) => `${quoteIdentifier(col)} = OLD.${quoteIdentifier(col)}`).join(" AND ")
-          : `rowid = OLD.rowid`;
+          ? pkColumns.map((col: string) => `${quoteIdentifier(col)} = NEW.${quoteIdentifier(col)}`).join(" AND ")
+          : `rowid = NEW.rowid`;
 
         if (!hasVersionColumn) {
           await adapter.executeWriteQuery(
