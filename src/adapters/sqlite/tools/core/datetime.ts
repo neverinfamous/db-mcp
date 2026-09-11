@@ -61,7 +61,7 @@ export function createDateAddTool(adapter: SqliteAdapter): ToolDefinition {
               .map((c: string) => quoteIdentifier(c))
               .join(", ") + ", "
           : "";
-      let query = `SELECT ${selectCols}${quotedColumn} as __original_date, datetime(${quotedColumn}, '${modifier}') as date_add_result FROM ${quotedTable}`;
+      let query = `SELECT ${selectCols}${quotedColumn} as __db_mcp_original_date, datetime(${quotedColumn}, '${modifier}') as date_add_result FROM ${quotedTable}`;
 
       const clauses: string[] = [];
       try {
@@ -96,11 +96,11 @@ export function createDateAddTool(adapter: SqliteAdapter): ToolDefinition {
         if (result.rows && result.rows.length > 0) {
           const invalidDate = result.rows.some(
             (row: Record<string, unknown>) =>
-              row["__original_date"] !== null && row["date_add_result"] === null,
+              row["__db_mcp_original_date"] !== null && row["date_add_result"] === null,
           );
           
           for (const row of result.rows) {
-            delete row["__original_date"];
+            delete row["__db_mcp_original_date"];
           }
 
           if (invalidDate) {
@@ -198,7 +198,7 @@ export function createDateDiffTool(adapter: SqliteAdapter): ToolDefinition {
               .map((c: string) => quoteIdentifier(c))
               .join(", ") + ", "
           : "";
-      let query = `SELECT ${selectCols}${quotedCol1} as __original_col1, ${quotedCol2} as __original_col2, ${diffExpr} as date_diff_result FROM ${quotedTable}`;
+      let query = `SELECT ${selectCols}${quotedCol1} as __db_mcp_original_col1, ${quotedCol2} as __db_mcp_original_col2, ${diffExpr} as date_diff_result FROM ${quotedTable}`;
       const clauses: string[] = [];
       try {
         if (input.whereClause && input.whereClause.trim().length > 0) {
@@ -228,14 +228,14 @@ export function createDateDiffTool(adapter: SqliteAdapter): ToolDefinition {
         if (result.rows && result.rows.length > 0) {
           const invalidDate = result.rows.some(
             (row: Record<string, unknown>) =>
-              row["__original_col1"] !== null &&
-              row["__original_col2"] !== null &&
+              row["__db_mcp_original_col1"] !== null &&
+              row["__db_mcp_original_col2"] !== null &&
               row["date_diff_result"] === null,
           );
           
           for (const row of result.rows) {
-            delete row["__original_col1"];
-            delete row["__original_col2"];
+            delete row["__db_mcp_original_col1"];
+            delete row["__db_mcp_original_col2"];
           }
 
           if (invalidDate) {
