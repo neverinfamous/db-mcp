@@ -240,6 +240,11 @@ export const SpatialImportSchema = z.object({
   tableName: z.string().describe("Target table name"),
   format: z.string().describe("Input format: wkt or geojson"),
   data: z.string().describe("Geometry data (WKT string or GeoJSON)"),
+  geometryColumn: z
+    .string()
+    .optional()
+    .default("geom")
+    .describe("Name of the geometry column to insert into"),
   srid: z.preprocess(
     coerceNumber,
     z.number().int().min(-1).max(9999999).optional().default(4326).describe("SRID of input data"),

@@ -96,12 +96,21 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
 
           // Build INSERT with parameterized values
           // Use SetSRID(GeomFromGeoJSON(...), srid) to ensure SRID is set correctly
-          const columns = ["geom"];
+          const columns = [sanitizeIdentifier(input.geometryColumn)];
           const placeholders = [`SetSRID(GeomFromGeoJSON(?), CAST(? AS INTEGER))`];
           const insertParams: unknown[] = [input.data, input.srid];
 
           if (input.additionalData) {
             for (const [key, value] of Object.entries(input.additionalData)) {
+              if (key === input.geometryColumn) {
+                return {
+                  success: false,
+                  error: `Additional data cannot contain the geometry column '${key}'.`,
+                  code: "VALIDATION_ERROR",
+                  category: "validation" as const,
+                  recoverable: false,
+                };
+              }
               if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(key)) {
                 return {
                   success: false,
@@ -201,12 +210,21 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
         }
 
         // Build INSERT with parameterized values
-        const columns = ["geom"];
+        const columns = [sanitizeIdentifier(input.geometryColumn)];
         const placeholders = [`GeomFromText(?, CAST(? AS INTEGER))`];
         const insertParams: unknown[] = [wkt, input.srid];
 
         if (input.additionalData) {
           for (const [key, value] of Object.entries(input.additionalData)) {
+            if (key === input.geometryColumn) {
+              return {
+                success: false,
+                error: `Additional data cannot contain the geometry column '${key}'.`,
+                code: "VALIDATION_ERROR",
+                category: "validation" as const,
+                recoverable: false,
+              };
+            }
             if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(key)) {
               return {
                 success: false,
