@@ -162,7 +162,7 @@ test.describe("Payload Contracts: Text", () => {
     }
   });
 
-  test("sqlite_text_concat returns { success, rowCount, values[] }", async ({}, testInfo) => {
+  test("sqlite_text_concat returns { success, rowCount, rows[] }", async ({}, testInfo) => {
     const client = await createClient(getBaseURL(testInfo));
     try {
       const payload = await callToolAndParse(client, "sqlite_text_concat", {
@@ -173,7 +173,7 @@ test.describe("Payload Contracts: Text", () => {
 
       expectSuccess(payload);
       expect(typeof payload.rowCount).toBe("number");
-      expect(Array.isArray(payload.values)).toBe(true);
+      expect(Array.isArray(payload.rows)).toBe(true);
     } finally {
       await client.close();
     }
