@@ -10,15 +10,16 @@ import { execSync } from 'node:child_process';
 function killDbMcpProcesses() {
     try {
         if (process.platform === 'win32') {
-            const output = execSync('wmic process where "name=\'node.exe\'" get ProcessId,CommandLine /format:csv', { encoding: 'utf-8' });
+            const output = execSync('powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \'Name=\'\'node.exe\'\'\' | Select-Object CommandLine, ProcessId | ConvertTo-Csv -NoTypeInformation"', { encoding: 'utf-8' });
             if (output && output.trim()) {
                 const lines = output.trim().split('\n');
                 let killed = 0;
-                for (const line of lines) {
-                    if (line.includes('db-mcp/dist/cli.js') || line.includes('db-mcp\\dist\\cli.js')) {
-                        const parts = line.trim().split(',');
-                        if (parts.length >= 3) {
-                            const pid = parts[parts.length - 1]; // PID is the last column
+                for (let i = 1; i < lines.length; i++) { // Skip header
+                    const line = lines[i];
+                    if (line.includes('db-mcp/dist/cli.js') || line.includes('db-mcp\\\\dist\\\\cli.js') || line.includes('db-mcp\\dist\\cli.js')) {
+                        const match = line.match(/"(\d+)"\r?$/);
+                        if (match) {
+                            const pid = match[1];
                             if (pid && !isNaN(parseInt(pid))) {
                                 try {
                                     execSync(`taskkill /F /PID ${pid}`, { stdio: 'ignore' });
