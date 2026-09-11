@@ -1,6 +1,5 @@
 import fs from "node:fs";
 import nodePath from "node:path";
-import { pathToFileURL } from "node:url";
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
 import type {
   ToolDefinition,
@@ -151,7 +150,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
               sourcePath: input.sourcePath,
             };
           }
-          escapedPath = pathToFileURL(resolvedPath).toString().replace(/'/g, "''");
+          escapedPath = resolvedPath.replace(/'/g, "''");
         } catch (error: unknown) {
           return {
             ...formatHandlerError(
@@ -200,7 +199,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
           };
         }
 
-        escapedPath = pathToFileURL(pathCheck.resolvedPath).toString().replace(/'/g, "''");
+        escapedPath = pathCheck.resolvedPath.replace(/'/g, "''");
       }
 
       await sendProgress(progress, 2, 5, "Attaching backup database...");

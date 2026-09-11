@@ -6,7 +6,6 @@
 
 import fs from "node:fs";
 import nodePath from "node:path";
-import { pathToFileURL } from "node:url";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
   ToolDefinition,
@@ -90,7 +89,7 @@ export function createVerifyBackupTool(adapter: SqliteAdapter): ToolDefinition {
                 backupPath: input.backupPath,
               };
             }
-            escapedPath = pathToFileURL(resolvedPath).toString().replace(/'/g, "''");
+            escapedPath = resolvedPath.replace(/'/g, "''");
           } catch (error: unknown) {
             return {
               ...formatHandlerError(
@@ -130,7 +129,7 @@ export function createVerifyBackupTool(adapter: SqliteAdapter): ToolDefinition {
             };
           }
 
-          escapedPath = pathToFileURL(resolvedPath).toString().replace(/'/g, "''");
+          escapedPath = resolvedPath.replace(/'/g, "''");
         }
 
         const alias = `backup_verify_${crypto.randomUUID().replace(/-/g, "")}`;
