@@ -206,7 +206,7 @@ describe("createVectorGetTool", () => {
   it("should get vector by numeric ID", async () => {
     const adapter = createMockAdapter();
     adapter.executeReadQuery.mockResolvedValue({
-      rows: [{ id: 1, vector: "[1,2,3]", _json_vec: "[1,2,3]", name: "test" }],
+      rows: [{ id: 1, vector: "[1,2,3]", __db_mcp_vector_data__: "[1,2,3]", name: "test" }],
     });
     const tool = createVectorGetTool(adapter);
     const result = (await tool.handler(
@@ -221,7 +221,7 @@ describe("createVectorGetTool", () => {
   it("should get vector by string ID", async () => {
     const adapter = createMockAdapter();
     adapter.executeReadQuery.mockResolvedValue({
-      rows: [{ id: "abc", vector: "[1,0]", _json_vec: "[1,0]" }],
+      rows: [{ id: "abc", vector: "[1,0]", __db_mcp_vector_data__: "[1,0]" }],
     });
     const tool = createVectorGetTool(adapter);
     const result = (await tool.handler(

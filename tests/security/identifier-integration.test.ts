@@ -251,13 +251,13 @@ describe("Security: Identifier Integration", () => {
   // ==========================================================================
 
   describe("virtual table tools - identifier injection", () => {
-    it("should reject view name with injection in create_view", async () => {
+    it("should safely quote view name with injection in create_view", async () => {
       const result = (await getTool("sqlite_create_view")({
         viewName: "my_view'; DROP TABLE--",
         selectQuery: "SELECT * FROM users",
       })) as { success: boolean; error?: string };
-      expect(result.success).toBe(false);
-      expect(result.error).toMatch(/invalid|does not exist/i);
+      // Since it uses quoteIdentifier now, it succeeds and creates the view literally
+      expect(result.success).toBe(true);
     });
 
     it("should reject view name with injection in drop_view", async () => {
@@ -303,7 +303,7 @@ describe("Security: Identifier Integration", () => {
         table: "users'; DROP TABLE--",
       })) as { success: boolean; error?: string };
       expect(result.success).toBe(false);
-      expect(result.error).toMatch(/invalid|does not exist/i);
+      expect(result.error).toMatch(/invalid|does not exist|not found/i);
     });
   });
 

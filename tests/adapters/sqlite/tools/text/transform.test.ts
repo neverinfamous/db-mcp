@@ -86,13 +86,13 @@ describe("Text Transform Tools", () => {
       })) as {
         success: boolean;
         rowCount: number;
-        values: string[];
+        rows: { rowid: number; value: string }[];
       };
 
       expect(result.success).toBe(true);
       expect(result.rowCount).toBe(1);
-      expect(result.values[0]).toContain("Alice Smith");
-      expect(result.values[0]).toContain("alice@example.com");
+      expect(result.rows[0].value).toContain("Alice Smith");
+      expect(result.rows[0].value).toContain("alice@example.com");
     });
   });
 

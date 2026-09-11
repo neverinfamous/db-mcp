@@ -195,22 +195,24 @@ describe("Transaction Tools", () => {
       adapter.rollbackTransaction();
     });
 
-    it("should reject invalid savepoint names", async () => {
+    it("should successfully accept previously invalid savepoint names", async () => {
+      adapter.beginTransaction();
       const result = (await getSavepointTool().handler(
         { name: "123invalid" },
         mockContext,
-      )) as { success: boolean; error: string };
-      expect(result.success).toBe(false);
-      expect(result.error).toContain("name: Savepoint name must");
+      )) as { success: boolean; error?: string };
+      expect(result.success).toBe(true);
+      adapter.rollbackTransaction();
     });
 
-    it("should reject names with special characters", async () => {
+    it("should accept names with special characters", async () => {
+      adapter.beginTransaction();
       const result = (await getSavepointTool().handler(
         { name: "save-point" },
         mockContext,
-      )) as { success: boolean; error: string };
-      expect(result.success).toBe(false);
-      expect(result.error).toContain("name: Savepoint name must");
+      )) as { success: boolean; error?: string };
+      expect(result.success).toBe(true);
+      adapter.rollbackTransaction();
     });
   });
 
@@ -236,13 +238,13 @@ describe("Transaction Tools", () => {
       adapter.commitTransaction();
     });
 
-    it("should reject invalid names", async () => {
+    it("should fail gracefully for non-existent savepoints instead of failing validation", async () => {
       const result = (await getReleaseTool().handler(
         { name: "bad name" },
         mockContext,
-      )) as { success: boolean; error: string };
+      )) as { success: boolean; code?: string };
       expect(result.success).toBe(false);
-      expect(result.error).toContain("name: Savepoint name must");
+      expect(result.code).toBe("SAVEPOINT_NOT_FOUND");
     });
   });
 
@@ -279,13 +281,13 @@ describe("Transaction Tools", () => {
       adapter.rollbackTransaction();
     });
 
-    it("should reject invalid names", async () => {
+    it("should fail gracefully for non-existent savepoints instead of failing validation", async () => {
       const result = (await getRollbackToTool().handler(
         { name: "DROP TABLE" },
         mockContext,
-      )) as { success: boolean; error: string };
+      )) as { success: boolean; code?: string };
       expect(result.success).toBe(false);
-      expect(result.error).toContain("name: Savepoint name must");
+      expect(result.code).toBe("SAVEPOINT_NOT_FOUND");
     });
   });
 
