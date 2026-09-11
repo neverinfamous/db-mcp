@@ -83,48 +83,33 @@ export function createExecuteInTransactionTool(adapter: NativeSqliteAdapter): To
 
         for (const statement of input.statements) {
           try {
-            const stmt = adapter.getDatabase().prepare(statement);
-            const isSelect = stmt.reader;
+            const result = await adapter.executeQuery(statement, queryParams);
+            const statementResult: {
+              statement: string;
+              rowsAffected?: number;
+              rowCount?: number;
+              rows?: Record<string, unknown>[];
+              error?: string;
+            } = {
+              statement:
+                statement.substring(0, 100) +
+                (statement.length > 100 ? "..." : ""),
+            };
 
-            if (isSelect) {
-              const result = await adapter.executeReadQuery(
-                statement,
-                queryParams,
-              );
-              const rowCount = result.rows?.length ?? 0;
-              const statementResult: {
-                statement: string;
-                rowCount: number;
-                rows?: Record<string, unknown>[];
-                error?: string;
-              } = {
-                statement:
-                  statement.substring(0, 100) +
-                  (statement.length > 100 ? "..." : ""),
-                rowCount,
-              };
-              if (result.rows) {
-                if (result.rows.length > 50) {
-                  statementResult.rows = result.rows.slice(0, 50);
-                  statementResult.error =
-                    "Result truncated to 50 rows. Use sqlite_read_query with LIMIT for larger datasets.";
-                } else {
-                  statementResult.rows = result.rows;
-                }
+            if (result.rows && result.rows.length > 0) {
+              statementResult.rowCount = result.rows.length;
+              if (result.rows.length > 50) {
+                statementResult.rows = result.rows.slice(0, 50);
+                statementResult.error =
+                  "Result truncated to 50 rows. Use sqlite_read_query with LIMIT for larger datasets.";
+              } else {
+                statementResult.rows = result.rows;
               }
-              results.push(statementResult);
-            } else {
-              const result = await adapter.executeWriteQuery(
-                statement,
-                queryParams,
-              );
-              results.push({
-                statement:
-                  statement.substring(0, 100) +
-                  (statement.length > 100 ? "..." : ""),
-                rowsAffected: result.rowsAffected ?? 0,
-              });
             }
+            if (result.rowsAffected !== undefined) {
+              statementResult.rowsAffected = result.rowsAffected;
+            }
+            results.push(statementResult);
           } catch (error: unknown) {
             const message =
               error instanceof Error ? error.message : String(error);
