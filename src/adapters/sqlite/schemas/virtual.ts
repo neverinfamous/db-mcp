@@ -207,6 +207,7 @@ export const CreateCsvTableSchema = z.object({
 
 export const AnalyzeCsvSchemaSchema = z.object({
   filePath: z.string().describe("Path to the CSV file"),
+  header: z.preprocess(coerceBoolean, z.boolean().optional().default(true).describe("First row is header")),
   sampleRows: z.preprocess(
     coerceNumber,
     z.number().int().min(1, "sampleRows must be at least 1").max(1000, "sampleRows cannot exceed 1000").optional().default(100).describe("Rows to sample (1-1000)"),

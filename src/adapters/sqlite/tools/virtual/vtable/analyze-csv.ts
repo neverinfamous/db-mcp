@@ -114,7 +114,12 @@ export function createAnalyzeCsvSchemaTool(
           });
         }
 
-        const options = [`filename='${input.filePath.replace(/'/g, "''")}'`, `header=yes`];
+        const options = [`filename='${input.filePath.replace(/'/g, "''")}'`];
+        if (input.header) {
+          options.push(`header=yes`);
+        } else {
+          options.push(`header=no`);
+        }
         if (input.delimiter !== ",") {
           options.push(`delimiter='${input.delimiter.replace(/'/g, "''")}'`);
         }
@@ -195,7 +200,7 @@ export function createAnalyzeCsvSchemaTool(
 
         return {
           success: true,
-          hasHeader: true,
+          hasHeader: input.header,
           rowCount,
           columns,
         };
