@@ -286,7 +286,10 @@ export function createVacuumIntoTool(adapter: SqliteAdapter): ToolDefinition {
           durationMs: duration,
         };
       } catch (error: unknown) {
-        return formatHandlerError(error);
+        return {
+          ...formatHandlerError(error),
+          outputPath: input.outputPath,
+        };
       }
     },
   };
