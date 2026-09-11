@@ -1,6 +1,6 @@
 import type { RequestContext, ToolDefinition } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { formatHandlerError } from "../../../../utils/errors/index.js";
+import { formatHandlerError, ValidationError } from "../../../../utils/errors/index.js";
 import { SpatialiteTransformOutputSchema } from "../../../sqlite/schemas/index.js";
 import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
 import { ensureSpatialite } from "./loader.js";
@@ -30,24 +30,18 @@ export function createGeometryTransformTool(adapter: NativeSqliteAdapter): ToolD
         if (
           !VALID_OPERATIONS.some((operation) => operation === input.operation)
         ) {
-          return {
-            success: false,
-            error: `Invalid operation: '${input.operation.substring(0, 50)}'. Must be one of: ${VALID_OPERATIONS.join(", ")}`,
-            code: "VALIDATION_ERROR",
-            category: "validation",
-            recoverable: false,
-          };
+          throw new ValidationError(
+            `Invalid operation: '${input.operation.substring(0, 50)}'. Must be one of: ${VALID_OPERATIONS.join(", ")}`,
+            "VALIDATION_ERROR"
+          );
         }
 
         const binaryOps = ["intersection", "union", "difference"];
         if (binaryOps.includes(input.operation) && !input.geometry2) {
-          return {
-            success: false,
-            error: `Operation '${input.operation.substring(0, 50)}' requires 'geometry2'`,
-            code: "VALIDATION_ERROR",
-            category: "validation" as const,
-            recoverable: false,
-          };
+          throw new ValidationError(
+            `Operation '${input.operation.substring(0, 50)}' requires 'geometry2'`,
+            "VALIDATION_ERROR"
+          );
         }
 
         // M-1b: Use parameterized queries for WKT geometry strings (CWE-89 remediation)
@@ -56,13 +50,10 @@ export function createGeometryTransformTool(adapter: NativeSqliteAdapter): ToolD
         switch (input.operation) {
           case "buffer": {
             if (input.distance > 1e6 || input.distance < -1e6) {
-              return {
-                success: false,
-                error: `Invalid distance: '${input.distance}'. Buffer distance must be between -1e6 and 1e6.`,
-                code: "VALIDATION_ERROR",
-                category: "validation" as const,
-                recoverable: false,
-              };
+              throw new ValidationError(
+                `Invalid distance: '${input.distance}'. Buffer distance must be between -1e6 and 1e6.`,
+                "VALIDATION_ERROR"
+              );
             }
             const bufferGeom = `Buffer(GeomFromText(?, CAST(? AS INTEGER)), ?)`;
             // Auto-simplify buffer output with adaptive tolerance based on buffer distance
@@ -72,13 +63,10 @@ export function createGeometryTransformTool(adapter: NativeSqliteAdapter): ToolD
             const tolerance = input.simplifyTolerance ?? defaultTolerance;
             
             if (tolerance < 0) {
-              return {
-                success: false,
-                error: `Invalid simplifyTolerance: '${tolerance}'. Simplify tolerance must be non-negative.`,
-                code: "VALIDATION_ERROR",
-                category: "validation" as const,
-                recoverable: false,
-              };
+              throw new ValidationError(
+                `Invalid simplifyTolerance: '${tolerance}'. Simplify tolerance must be non-negative.`,
+                "VALIDATION_ERROR"
+              );
             }
 
             const finalGeom =
@@ -142,13 +130,10 @@ export function createGeometryTransformTool(adapter: NativeSqliteAdapter): ToolD
 
           case "simplify": {
             if (input.distance < 0) {
-              return {
-                success: false,
-                error: `Invalid distance: '${input.distance}'. Simplify tolerance must be non-negative.`,
-                code: "VALIDATION_ERROR",
-                category: "validation" as const,
-                recoverable: false,
-              };
+              throw new ValidationError(
+                `Invalid distance: '${input.distance}'. Simplify tolerance must be non-negative.`,
+                "VALIDATION_ERROR"
+              );
             }
             const simplifyGeom = `Simplify(GeomFromText(?, CAST(? AS INTEGER)), ?)`;
             query = `SELECT AsText(${simplifyGeom}) as result`;
@@ -183,13 +168,10 @@ export function createGeometryTransformTool(adapter: NativeSqliteAdapter): ToolD
               ? `Invalid geometry: Could not parse '${input.geometry1}' or '${input.geometry2}' as WKT`
               : `Invalid geometry: '${input.geometry1}' could not be parsed as WKT`;
 
-            return {
-              success: false,
-              error: errorMsg,
-              code: "VALIDATION_ERROR",
-              category: "validation" as const,
-              recoverable: false,
-            };
+            throw new ValidationError(
+              errorMsg,
+              "VALIDATION_ERROR"
+            );
           }
 
           // If geometries are valid but result is null, it's a valid empty result (e.g., disjoint intersection, negative buffer shrinking to nothing)

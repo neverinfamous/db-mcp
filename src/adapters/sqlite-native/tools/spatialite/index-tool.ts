@@ -15,7 +15,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
-import { formatHandlerError } from "../../../../utils/errors/index.js";
+import { formatHandlerError, ValidationError, ResourceNotFoundError, InternalError } from "../../../../utils/errors/index.js";
 import { write } from "../../../../utils/annotations.js";
 import {
   validateIdentifier,
@@ -57,39 +57,30 @@ export function createSpatialIndexTool(
         try {
           validateIdentifier(input.tableName);
         } catch (e) {
-          return {
-            success: false,
-            error: e instanceof Error ? e.message : "Invalid identifier",
-            code: "VALIDATION_ERROR",
-            category: "validation" as const,
-            recoverable: false,
-          };
+          throw new ValidationError(
+            e instanceof Error ? e.message : "Invalid identifier",
+            "VALIDATION_ERROR"
+          );
         }
 
         // Handler-level enum validation (schema uses z.string() to avoid silent coercion)
         if (
           !VALID_INDEX_ACTIONS.some((action) => action === input.action)
         ) {
-          return {
-            success: false,
-            error: `Invalid action: '${input.action.substring(0, 50)}'. Must be one of: ${VALID_INDEX_ACTIONS.join(", ")}`,
-            code: "VALIDATION_ERROR",
-            category: "validation",
-            recoverable: false,
-          };
+          throw new ValidationError(
+            `Invalid action: '${input.action.substring(0, 50)}'. Must be one of: ${VALID_INDEX_ACTIONS.join(", ")}`,
+            "VALIDATION_ERROR"
+          );
         }
 
         // Validate geometry column name (CWE-89 remediation — M-1a)
         try {
           validateIdentifier(input.geometryColumn);
         } catch (e) {
-          return {
-            success: false,
-            error: e instanceof Error ? e.message : "Invalid identifier",
-            code: "VALIDATION_ERROR",
-            category: "validation" as const,
-            recoverable: false,
-          };
+          throw new ValidationError(
+            e instanceof Error ? e.message : "Invalid identifier",
+            "VALIDATION_ERROR"
+          );
         }
 
         // Validate table exists before attempting index operations
@@ -98,15 +89,10 @@ export function createSpatialIndexTool(
           [input.tableName],
         );
         if (!tableCheck.rows || tableCheck.rows.length === 0) {
-          return {
-            success: false,
-            error: `Table '${input.tableName}' does not exist`,
-            code: "TABLE_NOT_FOUND",
-            category: "resource" as const,
-            suggestion:
-              "Table not found. Run sqlite_list_tables to see available tables.",
-            recoverable: false,
-          };
+          throw new ResourceNotFoundError(
+            `Table '${input.tableName}' does not exist`,
+            "TABLE_NOT_FOUND"
+          );
         }
 
         // Helper: get geometry column info
@@ -120,14 +106,10 @@ export function createSpatialIndexTool(
 
         const geoCol = await getGeoColumn();
         if (!geoCol) {
-          return {
-            success: false,
-            error: `Geometry column '${input.geometryColumn}' not found in table '${input.tableName}' or not registered as a spatial column`,
-            code: "COLUMN_NOT_FOUND",
-            category: "resource" as const,
-            suggestion: "Ensure the column exists and was created as a spatial geometry column.",
-            recoverable: false,
-          };
+          throw new ResourceNotFoundError(
+            `Geometry column '${input.geometryColumn}' not found in table '${input.tableName}' or not registered as a spatial column`,
+            "COLUMN_NOT_FOUND"
+          );
         }
 
         const indexExists = (): boolean => {
@@ -150,13 +132,10 @@ export function createSpatialIndexTool(
               `SELECT CreateSpatialIndex('${input.tableName}', '${input.geometryColumn}') as res`,
             );
             if (createRes.rows?.[0]?.["res"] === 0) {
-              return {
-                success: false,
-                error: `Failed to create spatial index on ${input.tableName}.${input.geometryColumn}`,
-                code: "SPATIAL_INDEX_CREATE_FAILED",
-                category: "internal",
-                recoverable: false,
-              };
+              throw new InternalError(
+                `Failed to create spatial index on ${input.tableName}.${input.geometryColumn}`,
+                "SPATIAL_INDEX_CREATE_FAILED"
+              );
             }
             return {
               success: true,
@@ -179,13 +158,10 @@ export function createSpatialIndexTool(
               `SELECT DisableSpatialIndex('${input.tableName}', '${input.geometryColumn}') as res`,
             );
             if (dropRes.rows?.[0]?.["res"] === 0) {
-              return {
-                success: false,
-                error: `Failed to drop spatial index on ${input.tableName}.${input.geometryColumn}`,
-                code: "SPATIAL_INDEX_DROP_FAILED",
-                category: "internal",
-                recoverable: false,
-              };
+              throw new InternalError(
+                `Failed to drop spatial index on ${input.tableName}.${input.geometryColumn}`,
+                "SPATIAL_INDEX_DROP_FAILED"
+              );
             }
             return {
               success: true,
@@ -243,13 +219,10 @@ export function createSpatialIndexTool(
           }
 
           default:
-            return {
-              success: false,
-              error: `Invalid action: '${input.action.substring(0, 50)}'. Must be one of: ${VALID_INDEX_ACTIONS.join(", ")}`,
-              code: "VALIDATION_ERROR",
-              category: "validation" as const,
-              recoverable: false,
-            };
+            throw new ValidationError(
+              `Invalid action: '${input.action.substring(0, 50)}'. Must be one of: ${VALID_INDEX_ACTIONS.join(", ")}`,
+              "VALIDATION_ERROR"
+            );
         }
       } catch (error: unknown) {
         return formatHandlerError(error);
