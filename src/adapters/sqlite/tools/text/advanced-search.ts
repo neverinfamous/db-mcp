@@ -80,7 +80,11 @@ export function createAdvancedSearchTool(
         }
 
         const searchLower = input.searchTerm.toLowerCase();
-        const searchSoundex = soundex(input.searchTerm);
+        const searchSoundexes = input.searchTerm
+          .trim()
+          .split(/\s+/)
+          .map((w) => soundex(w))
+          .filter((s) => s !== "0000");
 
         interface Match {
           rowid: number;
@@ -165,13 +169,18 @@ export function createAdvancedSearchTool(
           }
 
           // Phonetic match (Soundex)
-          if (input.techniques.includes("phonetic") && searchSoundex !== "0000") {
+          if (input.techniques.includes("phonetic") && searchSoundexes.length > 0) {
             const words = text.split(/\s+/);
+            let phoneticMatched = false;
             for (const word of words) {
-              if (soundex(word) === searchSoundex) {
-                matches.push({ type: "phonetic", score: 0.8 });
+              const wordSound = soundex(word);
+              if (searchSoundexes.includes(wordSound)) {
+                phoneticMatched = true;
                 break;
               }
+            }
+            if (phoneticMatched) {
+              matches.push({ type: "phonetic", score: 0.8 });
             }
           }
 
