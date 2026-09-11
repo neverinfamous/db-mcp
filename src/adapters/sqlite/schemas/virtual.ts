@@ -138,13 +138,15 @@ export const CreateSeriesTableOutputSchema = z
 
 export const DbStatSchema = z.object({
   table: z.string().min(1, "Table name cannot be empty").optional().describe("Optional table name to filter"),
-  summarize: z
-    .boolean()
-    .optional()
-    .default(true)
-    .describe(
-      "If true, return aggregated per-table stats instead of raw page-level data",
-    ),
+  summarize: z.preprocess(
+    coerceBoolean,
+    z.boolean()
+      .optional()
+      .default(true)
+      .describe(
+        "If true, return aggregated per-table stats instead of raw page-level data",
+      ),
+  ),
   limit: z.preprocess(
     coerceNumber,
     z
@@ -155,13 +157,15 @@ export const DbStatSchema = z.object({
       .default(100)
       .describe("Maximum number of tables/pages to return (default: 100)"),
   ),
-  excludeSystemTables: z
-    .boolean()
-    .optional()
-    .default(true)
-    .describe(
-      "Exclude SpatiaLite system tables and indexes from results (default: true). Set to false to include all tables.",
-    ),
+  excludeSystemTables: z.preprocess(
+    coerceBoolean,
+    z.boolean()
+      .optional()
+      .default(true)
+      .describe(
+        "Exclude SpatiaLite system tables and indexes from results (default: true). Set to false to include all tables.",
+      ),
+  ),
 });
 
 export const VacuumIntoSchema = z.object({
@@ -184,7 +188,7 @@ export const DropVirtualTableSchema = z.object({
 export const CreateCsvTableSchema = z.object({
   tableName: z.string().describe("Name for the virtual table"),
   filePath: z.string().describe("Path to the CSV file"),
-  header: z.boolean().optional().default(true).describe("First row is header"),
+  header: z.preprocess(coerceBoolean, z.boolean().optional().default(true).describe("First row is header")),
   delimiter: z
     .string()
     .length(1, "Delimiter must be exactly one character")

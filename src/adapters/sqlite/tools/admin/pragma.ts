@@ -342,7 +342,7 @@ export function createPragmaTableInfoTool(
             `Table '${input.table}' not found or has no columns`,
             "TABLE_NOT_FOUND",
             {
-              suggestion: "Verify the table name exists using sqlite.schema.listTables()",
+              suggestion: "Run sqlite_list_tables to see available tables",
               resourceType: "table",
               resourceName: input.table,
             }
