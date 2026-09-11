@@ -101,7 +101,7 @@ export function createTextNormalizeTool(
               original = rawOriginal;
             } else if (rawOriginal instanceof Uint8Array) {
               original = new TextDecoder().decode(rawOriginal);
-            } else {
+            } else if (typeof rawOriginal === "object") {
               try {
                 original = JSON.stringify(rawOriginal, (_: string, v: unknown): unknown =>
                   typeof v === "bigint" ? v.toString() : v
@@ -109,6 +109,8 @@ export function createTextNormalizeTool(
               } catch {
                 original = "[unserializable]";
               }
+            } else {
+              original = "" + (rawOriginal as string | number | boolean);
             }
             if (original.length > 100000) {
               original = original.substring(0, 100000);
@@ -193,8 +195,8 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
               { details: { parameter: "customPattern" } },
             );
           }
-          // Normalize pattern: handle common JSON double-escaping issues
-          const normalizedPattern = input.customPattern.replace(/\\\\/g, "\\");
+          // Custom pattern is passed directly; user is expected to handle JSON escaping correctly
+          const normalizedPattern = input.customPattern;
           try {
             new RegExp(normalizedPattern);
           } catch {
@@ -233,7 +235,7 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
             value = rawValue;
           } else if (rawValue instanceof Uint8Array) {
             value = new TextDecoder().decode(rawValue);
-          } else {
+          } else if (typeof rawValue === "object") {
             try {
               value = JSON.stringify(rawValue, (_: string, v: unknown): unknown =>
                 typeof v === "bigint" ? v.toString() : v
@@ -241,6 +243,8 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
             } catch {
               value = "[unserializable]";
             }
+          } else {
+            value = "" + (rawValue as string | number | boolean);
           }
           // Truncate massively long strings to prevent CPU exhaustion
           return value === null ? null : (value.length > 100000 ? value.substring(0, 100000) : value);
