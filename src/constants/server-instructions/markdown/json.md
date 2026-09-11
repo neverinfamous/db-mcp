@@ -37,7 +37,7 @@ sqlite_json_group_array({
 
 // JSON collections: use allowExpressions with json_extract for both columns
 // ⚠️ allowExpressions is for column extraction ONLY, NOT aggregate functions
-// ⚠️ Without groupByColumn, each row creates a key-value pair; duplicate keys if values aren't unique
+// ⚠️ Without groupByColumn, all matched rows are aggregated into a single JSON array
 sqlite_json_group_array({
   table: "docs",
   valueColumn: "json_extract(data, '$.author')",
