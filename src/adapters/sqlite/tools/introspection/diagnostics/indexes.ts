@@ -380,7 +380,12 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
                   ) {
                     const match = /SCAN\s+(?:TABLE\s+)?(.*?)(?:\s+USING\s+|\s*\(|$)/i.exec(detail);
                     const tableName = match ? match[1] : "unknown";
-                    if (tableName && tableName !== "unknown" && !localSyntheticTables.has(tableName.toUpperCase())) {
+                    if (
+                      tableName &&
+                      tableName !== "unknown" &&
+                      !localSyntheticTables.has(tableName.toUpperCase()) &&
+                      !tableName.toUpperCase().includes("VIRTUAL TABLE")
+                    ) {
                       findings.push({
                         type: "missing_composite_index",
                         severity: "warning",

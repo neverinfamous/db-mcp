@@ -157,8 +157,13 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
                 indexScans.push(indexName);
             } else {
               scanType = "full_scan";
-              if (table && !localSyntheticTables.has(table.toUpperCase()))
+              if (
+                table &&
+                !localSyntheticTables.has(table.toUpperCase()) &&
+                !table.toUpperCase().includes("VIRTUAL TABLE")
+              ) {
                 fullScans.push(table);
+              }
             }
           } else if (detailUpper.includes("SEARCH")) {
             scanType = "search";
