@@ -332,6 +332,7 @@ export function createFrequencyTool(adapter: SqliteAdapter): ToolDefinition {
               try {
                 const str = JSON.stringify(val);
                 if (str.length > 256) val = str.substring(0, 256) + '... (truncated)';
+                else val = str;
               } catch {
                 /* ignore */
               }
