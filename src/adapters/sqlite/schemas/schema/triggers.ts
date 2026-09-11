@@ -45,10 +45,16 @@ export const CreateTriggerSchema = z.object({
   name: z.string().describe("Trigger name"),
   table: z.string().describe("Table the trigger is attached to"),
   timing: z
-    .enum(["BEFORE", "AFTER", "INSTEAD OF"])
+    .preprocess(
+      (val) => (typeof val === "string" ? val.toUpperCase() : val),
+      z.enum(["BEFORE", "AFTER", "INSTEAD OF"])
+    )
     .describe("When the trigger fires relative to the event"),
   event: z
-    .enum(["INSERT", "UPDATE", "DELETE"])
+    .preprocess(
+      (val) => (typeof val === "string" ? val.toUpperCase() : val),
+      z.enum(["INSERT", "UPDATE", "DELETE"])
+    )
     .describe("DML event that activates the trigger"),
   body: z
     .string()

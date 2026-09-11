@@ -266,21 +266,39 @@ export function createCreateTriggerTool(
         };
       }
 
-      // Column-specific triggers only valid for UPDATE
-      if (
-        input.columns &&
-        input.columns.length > 0 &&
-        input.event !== "UPDATE"
-      ) {
-        return {
-          ...formatHandlerError(
-            new ValidationError(
-              "'columns' can only be specified for UPDATE triggers",
-              "VALIDATION_ERROR",
+      // Column-specific triggers only valid for UPDATE and columns must exist
+      if (input.columns && input.columns.length > 0) {
+        if (input.event !== "UPDATE") {
+          return {
+            ...formatHandlerError(
+              new ValidationError(
+                "'columns' can only be specified for UPDATE triggers",
+                "VALIDATION_ERROR",
+              ),
             ),
-          ),
-          sql: "",
-        };
+            sql: "",
+          };
+        }
+
+        const pragmaResult = await adapter.executeReadQuery(
+          `PRAGMA table_info(${quotedTable})`,
+        );
+        const validColumns = new Set(
+          (pragmaResult.rows ?? []).map((r) => String(r["name"]).toLowerCase()),
+        );
+        for (const col of input.columns) {
+          if (!validColumns.has(col.toLowerCase())) {
+            return {
+              ...formatHandlerError(
+                new ValidationError(
+                  `Column '${col}' does not exist on table '${input.table}'`,
+                  "VALIDATION_ERROR",
+                ),
+              ),
+              sql: "",
+            };
+          }
+        }
       }
 
       // Validate body is not empty
