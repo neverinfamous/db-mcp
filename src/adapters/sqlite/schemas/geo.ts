@@ -134,7 +134,7 @@ export const GeoNearbySchema = z.object({
     coerceNumber,
     z.number().min(-180).max(180).describe("Center longitude"),
   ),
-  radius: z.preprocess(coerceNumber, z.number().positive().describe("Radius")),
+  radius: z.preprocess(coerceNumber, z.number().nonnegative().describe("Radius")),
   unit: z.preprocess(
     coerceUnit,
     z.enum(["km", "miles", "meters"]).optional().default("km"),

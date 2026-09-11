@@ -182,7 +182,9 @@ function createGeoNearbyTool(adapter: SqliteAdapter): ToolDefinition {
         );
 
         // Validate columns exist
-        await validateColumnsExist(adapter, input.table, [input.latColumn, input.lonColumn]);
+        const colsToValidate = [input.latColumn, input.lonColumn];
+        if (input.returnColumns) colsToValidate.push(...input.returnColumns);
+        await validateColumnsExist(adapter, input.table, colsToValidate);
 
         // Validate and quote identifiers
         const table = sanitizeIdentifier(input.table);
@@ -327,7 +329,9 @@ function createGeoBoundingBoxTool(adapter: SqliteAdapter): ToolDefinition {
         const maxLon = requireCoordinate(input.maxLon, "maxLon", -180, 180);
 
         // Validate columns exist
-        await validateColumnsExist(adapter, input.table, [input.latColumn, input.lonColumn]);
+        const colsToValidate = [input.latColumn, input.lonColumn];
+        if (input.returnColumns) colsToValidate.push(...input.returnColumns);
+        await validateColumnsExist(adapter, input.table, colsToValidate);
 
         // Validate and quote identifiers
         const table = sanitizeIdentifier(input.table);
