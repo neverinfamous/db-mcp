@@ -93,7 +93,7 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
         const distinctStr = input.distinct && column !== "*" ? "DISTINCT " : "";
         let sql = `SELECT COUNT(${distinctStr}${column}) as count FROM ${safeTable}`;
         const clauses: string[] = [];
-        if (input.whereClause) {
+        if (input.whereClause && input.whereClause.trim().length > 0) {
           clauses.push(`(${sanitizeWhereClause(input.whereClause)})`);
         }
         if (input.conditions !== undefined && input.conditions.length > 0) {
@@ -156,7 +156,7 @@ export function createExistsTool(adapter: SqliteAdapter): ToolDefinition {
         const safeTable = sanitizeIdentifier(input.table);
         let sql = `SELECT 1 FROM ${safeTable}`;
         const clauses: string[] = [];
-        if (input.whereClause) {
+        if (input.whereClause && input.whereClause.trim().length > 0) {
           clauses.push(`(${sanitizeWhereClause(input.whereClause)})`);
         }
         if (input.conditions !== undefined && input.conditions.length > 0) {

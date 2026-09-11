@@ -65,7 +65,7 @@ export function createDateAddTool(adapter: SqliteAdapter): ToolDefinition {
 
       const clauses: string[] = [];
       try {
-        if (input.whereClause) {
+        if (input.whereClause && input.whereClause.trim().length > 0) {
           clauses.push(`(${sanitizeWhereClause(input.whereClause)})`);
         }
         if (input.conditions && input.conditions.length > 0) {
@@ -201,7 +201,7 @@ export function createDateDiffTool(adapter: SqliteAdapter): ToolDefinition {
       let query = `SELECT ${selectCols}${quotedCol1} as __original_col1, ${quotedCol2} as __original_col2, ${diffExpr} as date_diff_result FROM ${quotedTable}`;
       const clauses: string[] = [];
       try {
-        if (input.whereClause) {
+        if (input.whereClause && input.whereClause.trim().length > 0) {
           clauses.push(`(${sanitizeWhereClause(input.whereClause)})`);
         }
         if (input.conditions && input.conditions.length > 0) {
