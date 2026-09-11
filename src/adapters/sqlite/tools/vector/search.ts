@@ -231,7 +231,7 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
         const idColumn = sanitizeIdentifier(input.idColumn);
         const vectorColumn = sanitizeIdentifier(input.vectorColumn);
 
-        const sql = `SELECT *, CASE WHEN json_valid(${vectorColumn}, 9) THEN json(${vectorColumn}) ELSE ${vectorColumn} END as _json_vec FROM ${table} WHERE ${idColumn} = ? LIMIT 1`;
+        const sql = `SELECT *, CASE WHEN json_valid(${vectorColumn}, 9) THEN json(${vectorColumn}) ELSE ${vectorColumn} END as __db_mcp_vector_data__ FROM ${table} WHERE ${idColumn} = ? LIMIT 1`;
 
         const result = await adapter.executeReadQuery(sql, [input.id]);
 
@@ -244,7 +244,7 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
           throw new ResourceNotFoundError("Vector not found", "VECTOR_NOT_FOUND", { resourceType: "vector", resourceName: String(input.id) });
         }
 
-        const rawVector = row["_json_vec"];
+        const rawVector = row["__db_mcp_vector_data__"];
         if (rawVector === undefined || rawVector === null) {
           throw new ValidationError(
             `Column '${input.vectorColumn}' not found or contains NULL. Available columns: ${Object.keys(row).join(", ")}`
@@ -253,7 +253,7 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
         const vectorData = parseVector(rawVector);
 
         const metadata = { ...row };
-        delete metadata["_json_vec"];
+        delete metadata["__db_mcp_vector_data__"];
         const vectorKey = Object.keys(metadata).find(k => k.toLowerCase() === input.vectorColumn.toLowerCase());
         // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
         if (vectorKey) delete metadata[vectorKey];
