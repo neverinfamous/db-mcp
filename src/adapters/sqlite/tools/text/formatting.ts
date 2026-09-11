@@ -64,7 +64,7 @@ export function createTextConcatTool(adapter: SqliteAdapter): ToolDefinition {
 
         const result = await adapter.executeReadQuery(sql, queryParams);
         const rows = result.rows ?? [];
-        const values = rows.map((r) => {
+        const outputRows = rows.map((r) => {
           const parts = [];
           for (const col of input.columns) {
             const val = r[col];
@@ -90,13 +90,25 @@ export function createTextConcatTool(adapter: SqliteAdapter): ToolDefinition {
             }
           }
           const joined = parts.join(input.separator);
-          return joined.length > 100000 ? joined.substring(0, 100000) : joined;
+          const finalVal = joined.length > 100000 ? joined.substring(0, 100000) : joined;
+          
+          const rawRowid = r["__rowid"];
+          const rowid =
+            typeof rawRowid === "number"
+              ? rawRowid
+              : typeof rawRowid === "bigint"
+                ? Number(rawRowid)
+                : typeof rawRowid === "string"
+                  ? parseInt(rawRowid, 10) || 0
+                  : 0;
+
+          return { rowid, value: finalVal };
         });
 
         return {
           success: true,
-          rowCount: values.length,
-          values,
+          rowCount: outputRows.length,
+          rows: outputRows,
         };
       } catch (error: unknown) {
         return formatHandlerError(error);
