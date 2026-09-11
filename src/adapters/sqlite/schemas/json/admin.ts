@@ -33,6 +33,7 @@ export const AnalyzeJsonSchemaOutputSchema = z
     schema: z
       .object({
         type: z.string(),
+        itemType: z.string().optional(),
         properties: z.record(z.string(), JsonPropertySchemaSchema),
         sampleSize: z.number(),
         nullCount: z.number(),
@@ -111,8 +112,8 @@ export const ValidateJsonSchema = z.object({
 });
 
 export const AnalyzeJsonSchemaSchema = z.object({
-  table: z.string().describe("Table name"),
-  column: z.string().describe("JSON column to analyze"),
+  table: z.string().min(1).describe("Table name"),
+  column: z.string().min(1).describe("JSON column to analyze"),
   sampleSize: z.preprocess(
     coerceNumber,
     z
@@ -126,7 +127,7 @@ export const AnalyzeJsonSchemaSchema = z.object({
 });
 
 export const CreateJsonCollectionSchema = z.object({
-  tableName: z.string().describe("Collection table name"),
+  tableName: z.string().min(1).describe("Collection table name"),
   idColumn: z.string().optional().default("id").describe("ID column name"),
   dataColumn: z
     .string()

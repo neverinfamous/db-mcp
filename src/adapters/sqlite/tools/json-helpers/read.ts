@@ -461,6 +461,7 @@ export function createAnalyzeJsonSchemaTool(
           success: true,
           schema: {
             type: rootType === "unknown" ? "object" : rootType,
+            itemType: rootItemType,
             properties,
             sampleSize,
             nullCount,
