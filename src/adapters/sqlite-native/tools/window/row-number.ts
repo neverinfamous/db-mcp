@@ -72,7 +72,10 @@ export function createRowNumberTool(
           }
         }
         
-        sql += ` ORDER BY row_number LIMIT ${input.limit}`;
+        const outerOrderBy = input.partitionBy
+          ? `ORDER BY ${sanitizePartitionBy(input.partitionBy)}, ${orderByExpr}`
+          : `ORDER BY ${orderByExpr}`;
+        sql += ` ${outerOrderBy} LIMIT ${input.limit}`;
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 

@@ -77,7 +77,10 @@ export function createRunningTotalTool(
             queryParams.push(...whereParams);
           }
         }
-        sql += ` LIMIT ${input.limit}`;
+        const outerOrderBy = input.partitionBy
+          ? `ORDER BY ${sanitizePartitionBy(input.partitionBy)}, ${orderByExpr}`
+          : `ORDER BY ${orderByExpr}`;
+        sql += ` ${outerOrderBy} LIMIT ${input.limit}`;
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 
