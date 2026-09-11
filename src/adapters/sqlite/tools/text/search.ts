@@ -222,7 +222,7 @@ export function createPhoneticMatchTool(
                 }
               } else if (typeof rawValue === "object") {
                 try {
-                  value = JSON.stringify(rawValue);
+                  value = JSON.stringify(rawValue, (_: string, v: unknown) => typeof v === 'bigint' ? v.toString() : v);
                 } catch {
                   value = "";
                 }
@@ -282,7 +282,7 @@ export function createPhoneticMatchTool(
                 }
               } else if (typeof rawValue === "object") {
                 try {
-                  value = JSON.stringify(rawValue);
+                  value = JSON.stringify(rawValue, (_: string, v: unknown) => typeof v === 'bigint' ? v.toString() : v);
                 } catch {
                   value = "";
                 }
