@@ -210,6 +210,10 @@ export function createJsonSecurityScanTool(
 
           // Recursive scan function
           const scanObject = (obj: unknown, path: string): void => {
+            if (typeof obj === "string") {
+              checkString(obj, path);
+              return;
+            }
             if (typeof obj !== "object" || obj === null) return;
             if (Array.isArray(obj)) {
               for (let i = 0; i < obj.length; i++) {
