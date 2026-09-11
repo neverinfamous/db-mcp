@@ -106,8 +106,8 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
       let tableExisted = false;
       if (input.ifNotExists) {
         const existsResult = await adapter.executeReadQuery(
-          `SELECT 1 FROM sqlite_master WHERE type='table' AND name=? COLLATE NOCASE UNION ALL SELECT 1 FROM sqlite_temp_master WHERE type='table' AND name=? COLLATE NOCASE`,
-          [input.table, input.table],
+          `SELECT 1 FROM sqlite_master WHERE type='table' AND name=? COLLATE NOCASE`,
+          [input.table],
         );
         tableExisted = (existsResult.rows?.length ?? 0) > 0;
       }
@@ -459,8 +459,8 @@ export function createDescribeTableTool(
             if (hasGenerated) {
               // Parse DDL to extract generated column expressions
               const ddlResult = await adapter.executeReadQuery(
-                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ? UNION ALL SELECT sql FROM sqlite_temp_master WHERE type = 'table' AND name = ?",
-                [input.table, input.table],
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
+                [input.table],
               );
               const ddl = (ddlResult.rows?.[0]?.["sql"] as string) ?? "";
 
