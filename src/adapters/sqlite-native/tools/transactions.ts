@@ -41,7 +41,6 @@ const SavepointSchema = z.object({
     .string()
     .min(1)
     .max(255)
-    .regex(/^[a-zA-Z_][a-zA-Z0-9_]*$/, "Savepoint name must start with a letter or underscore and contain only alphanumeric characters or underscores")
     .describe("Savepoint name"),
 }).strict();
 
