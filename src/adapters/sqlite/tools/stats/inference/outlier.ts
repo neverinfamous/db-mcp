@@ -125,7 +125,16 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
           }
 
           let outlierRows: Record<string, unknown>[] = [];
+          let actualTotalOutliers = 0;
           try {
+            const countResult = await adapter.executeReadQuery(
+              `SELECT COUNT(*) as c FROM ${safeTable}
+               WHERE ${safeColumn} IS NOT NULL${conditions}
+                 AND (${safeColumn} < ? OR ${safeColumn} > ?)`,
+              [...whereParams, lowerBound, upperBound]
+            );
+            actualTotalOutliers = Number(countResult.rows?.[0]?.["c"] ?? 0);
+
             const outlierResult = await adapter.executeReadQuery(
               `SELECT rowid, ${safeColumn} as value FROM ${safeTable}
                WHERE ${safeColumn} IS NOT NULL${conditions}
@@ -135,6 +144,14 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
             );
             outlierRows = outlierResult.rows ?? [];
           } catch {
+            const countResult = await adapter.executeReadQuery(
+              `SELECT COUNT(*) as c FROM ${safeTable}
+               WHERE ${safeColumn} IS NOT NULL${conditions}
+                 AND (${safeColumn} < ? OR ${safeColumn} > ?)`,
+              [...whereParams, lowerBound, upperBound]
+            );
+            actualTotalOutliers = Number(countResult.rows?.[0]?.["c"] ?? 0);
+
             const outlierResult = await adapter.executeReadQuery(
               `SELECT ${safeColumn} as value FROM ${safeTable}
                WHERE ${safeColumn} IS NOT NULL${conditions}
@@ -154,16 +171,18 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
           });
 
           const maxOut = input.maxOutliers;
-          const truncated = outliers.length > maxOut;
+          const returnedOutliers = outliers.slice(0, maxOut);
+          const truncated = actualTotalOutliers > returnedOutliers.length;
+          
           return {
             success: true,
             method: "zscore",
             stats: { mean, stdDev, lowerBound, upperBound },
-            outlierCount: truncated ? outliers.length : outliers.length,
+            outlierCount: actualTotalOutliers,
             totalRows: total,
-            outliers: truncated ? outliers.slice(0, maxOut) : outliers,
+            outliers: returnedOutliers,
             ...(truncated
-              ? { truncated: true, totalOutliers: outliers.length }
+              ? { truncated: true, totalOutliers: actualTotalOutliers }
               : {}),
           };
         } else {
@@ -215,7 +234,16 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
           }
 
           let outlierRows: Record<string, unknown>[] = [];
+          let actualTotalOutliers = 0;
           try {
+            const countResult = await adapter.executeReadQuery(
+              `SELECT COUNT(*) as c FROM ${safeTable}
+               WHERE ${safeColumn} IS NOT NULL${conditions}
+                 AND (${safeColumn} < ? OR ${safeColumn} > ?)`,
+              [...whereParams, lowerBound, upperBound]
+            );
+            actualTotalOutliers = Number(countResult.rows?.[0]?.["c"] ?? 0);
+
             const outlierResult = await adapter.executeReadQuery(
               `SELECT rowid, ${safeColumn} as value FROM ${safeTable}
                WHERE ${safeColumn} IS NOT NULL${conditions}
@@ -225,6 +253,14 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
             );
             outlierRows = outlierResult.rows ?? [];
           } catch {
+            const countResult = await adapter.executeReadQuery(
+              `SELECT COUNT(*) as c FROM ${safeTable}
+               WHERE ${safeColumn} IS NOT NULL${conditions}
+                 AND (${safeColumn} < ? OR ${safeColumn} > ?)`,
+              [...whereParams, lowerBound, upperBound]
+            );
+            actualTotalOutliers = Number(countResult.rows?.[0]?.["c"] ?? 0);
+
             const outlierResult = await adapter.executeReadQuery(
               `SELECT ${safeColumn} as value FROM ${safeTable}
                WHERE ${safeColumn} IS NOT NULL${conditions}
@@ -244,16 +280,18 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
           });
 
           const maxOut = input.maxOutliers;
-          const truncated = outliers.length > maxOut;
+          const returnedOutliers = outliers.slice(0, maxOut);
+          const truncated = actualTotalOutliers > returnedOutliers.length;
+          
           return {
             success: true,
             method: "iqr",
             stats: { q1, q3, iqr, lowerBound, upperBound },
-            outlierCount: outliers.length,
+            outlierCount: actualTotalOutliers,
             totalRows: n,
-            outliers: truncated ? outliers.slice(0, maxOut) : outliers,
+            outliers: returnedOutliers,
             ...(truncated
-              ? { truncated: true, totalOutliers: outliers.length }
+              ? { truncated: true, totalOutliers: actualTotalOutliers }
               : {}),
           };
         }
