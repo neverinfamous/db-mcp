@@ -49,9 +49,10 @@ export function createDependencyGraphTool(
             [input.table],
           );
           if ((tableCheck.rows?.length ?? 0) === 0) {
+            const tableNameStr = input.table.length > 100 ? input.table.substring(0, 97) + "..." : input.table;
             return {
               success: false,
-              error: `Table '${input.table}' does not exist`,
+              error: `Table '${tableNameStr}' does not exist`,
               code: "TABLE_NOT_FOUND",
               category: "resource",
               suggestion:
@@ -295,9 +296,10 @@ export function createCascadeSimulatorTool(
           [input.table],
         );
         if ((tableCheck.rows?.length ?? 0) === 0) {
+          const tableNameStr = input.table.length > 100 ? input.table.substring(0, 97) + "..." : input.table;
           return {
             success: false,
-            error: `Table '${input.table}' does not exist`,
+            error: `Table '${tableNameStr}' does not exist`,
             code: "TABLE_NOT_FOUND",
             category: "resource",
             suggestion:

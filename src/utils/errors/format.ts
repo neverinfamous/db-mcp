@@ -113,7 +113,9 @@ function formatZodError(error: Error): string | null {
     path?: unknown[];
   }[];
 
-  return issues
+  const maxIssues = 3;
+  const formatted = issues
+    .slice(0, maxIssues)
     .map((issue) => {
       const pathStr =
         Array.isArray(issue.path) && issue.path.length > 0
@@ -122,6 +124,12 @@ function formatZodError(error: Error): string | null {
       return `${pathStr}${issue.message ?? "Unknown validation error"}`;
     })
     .join("; ");
+    
+  if (issues.length > maxIssues) {
+    return `${formatted}; ...and ${issues.length - maxIssues} more issues`;
+  }
+  
+  return formatted;
 }
 
 // =============================================================================
