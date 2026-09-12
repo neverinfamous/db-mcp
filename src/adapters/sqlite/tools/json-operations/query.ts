@@ -152,10 +152,26 @@ export function createJsonEachTool(adapter: SqliteAdapter): ToolDefinition {
         const result = await adapter.executeReadQuery(sql, queryParams);
 
         const parsedElements =
-          result.rows?.map((row) => ({
-            ...row,
-            value: parseJsonValue(row["value"]),
-          })) ?? [];
+          result.rows?.map((row) => {
+            let val = row["value"];
+            const t = row["type"];
+            
+            if (t === "true") val = true;
+            else if (t === "false") val = false;
+            else if ((t === "object" || t === "array") && typeof val === "string") {
+              try {
+                val = JSON.parse(val);
+              } catch {
+                // Keep original if parsing fails
+              }
+            }
+            // text, integer, real, null remain as is (except text is not double-parsed)
+            
+            return {
+              ...row,
+              value: val,
+            };
+          }) ?? [];
 
         return {
           success: true,
