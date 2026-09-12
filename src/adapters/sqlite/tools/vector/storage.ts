@@ -5,6 +5,7 @@ import { CreateTableOutputSchema } from "../../schemas/schema.js";
  * Create, store, batch store, and delete vectors.
  */
 
+import { parseVector } from "./helpers.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
   ToolDefinition,
@@ -150,7 +151,6 @@ export async function validateDimensions(
         const rawVec = row["_vec"];
         if (rawVec !== undefined && rawVec !== null) {
           try {
-            const { parseVector } = await import("./helpers.js");
             const parsed = parseVector(rawVec);
             if (parsed.length > 0) {
               expectedDims = parsed.length;
