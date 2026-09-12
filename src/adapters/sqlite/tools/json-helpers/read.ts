@@ -179,7 +179,7 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
           typeof input.filterPaths === "object" &&
           !Array.isArray(input.filterPaths)
         ) {
-          for (const [path, value] of Object.entries(input.filterPaths || {})) {
+          for (const [path, value] of Object.entries(input.filterPaths ?? {})) {
             validateJsonPath(path);
             if (value === null) {
               conditions.push(`json_valid(${safeColumn}, 9) = 1 AND json_extract(${safeColumn}, ?) IS NULL`);
