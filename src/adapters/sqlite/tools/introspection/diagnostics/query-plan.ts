@@ -62,11 +62,11 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
         const stripped = sql.replace(/--.*$|\/\*[\s\S]*?\*\//gm, "").trim().toUpperCase();
         
         // Only allow data statements that can be planned
-        if (!/^(?:SELECT|WITH|UPDATE|DELETE|INSERT)\b/.test(stripped)) {
+        if (!/^(?:SELECT|WITH|UPDATE|DELETE|INSERT|REPLACE|VALUES)\b/.test(stripped)) {
           return {
             success: false,
             error:
-              "Only SELECT, WITH, UPDATE, DELETE, and INSERT queries can be analyzed. Received: " +
+              "Only SELECT, WITH, UPDATE, DELETE, INSERT, REPLACE, and VALUES queries can be analyzed. Received: " +
               stripped.substring(0, 20),
             code: "VALIDATION_ERROR",
             category: "validation",
