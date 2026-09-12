@@ -114,9 +114,9 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
 
         if (input.onlyDifferences) {
           // Use SQLite's string-based IS NOT as a bloom filter.
-          // It will catch all true differences and some false positives (which we filter in JS).
-          baseSql += ` AND json_extract(${column}, ?) IS NOT json_extract(${column}, ?)`;
-          queryParams.push(input.path1, input.path2);
+          // We check both value and type to correctly distinguish explicit null from missing paths.
+          baseSql += ` AND (json_extract(${column}, ?) IS NOT json_extract(${column}, ?) OR json_type(${column}, ?) IS NOT json_type(${column}, ?))`;
+          queryParams.push(input.path1, input.path2, input.path1, input.path2);
         }
 
         const diffs: { rowid?: number; path1Value: unknown; path2Value: unknown; identical: boolean }[] = [];
@@ -159,7 +159,8 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
             if (row !== null && row !== undefined) {
               const p1Type = row["path1_type"];
               let p1Val = row["path1_value"];
-              if (p1Type === "null") p1Val = null;
+              if (p1Type === null) p1Val = undefined;
+              else if (p1Type === "null") p1Val = null;
               else if (p1Type === "true") p1Val = true;
               else if (p1Type === "false") p1Val = false;
               else if (p1Type === "object" || p1Type === "array") {
@@ -172,7 +173,8 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
 
               const p2Type = row["path2_type"];
               let p2Val = row["path2_value"];
-              if (p2Type === "null") p2Val = null;
+              if (p2Type === null) p2Val = undefined;
+              else if (p2Type === "null") p2Val = null;
               else if (p2Type === "true") p2Val = true;
               else if (p2Type === "false") p2Val = false;
               else if (p2Type === "object" || p2Type === "array") {
