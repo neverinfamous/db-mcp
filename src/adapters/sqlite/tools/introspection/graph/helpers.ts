@@ -109,6 +109,12 @@ export async function buildForeignKeyGraph(
   // Filter out FTS/RTree shadow tables correctly
   const targetTables = filteredNames.filter((name) => !shadowTables.has(name));
 
+  const validTableSet = new Set(targetTables);
+  const canonicalNames = new Map<string, string>();
+  for (const t of targetTables) {
+    canonicalNames.set(t.toLowerCase(), t);
+  }
+
   // Get foreign keys in a single batched query to avoid N+1
   try {
     const batchedFkResult = await adapter.executeReadQuery(
@@ -124,14 +130,16 @@ export async function buildForeignKeyGraph(
        WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite_%'`
     );
     
-    const validTableSet = new Set(targetTables);
     for (const row of batchedFkResult.rows ?? []) {
       const tableName = row["tableName"] as string;
       if (!validTableSet.has(tableName)) continue;
       
+      const rawToTable = row["toTable"] as string;
+      const toTable = canonicalNames.get(rawToTable.toLowerCase()) || rawToTable;
+      
       const info: ForeignKeyInfo = {
         fromTable: tableName,
-        toTable: row["toTable"] as string,
+        toTable: toTable,
         fromColumn: row["fromColumn"] as string,
         toColumn: row["toColumn"] as string,
         onDelete: (row["onDelete"] as string) || "NO ACTION",
@@ -156,9 +164,12 @@ export async function buildForeignKeyGraph(
           `PRAGMA foreign_key_list(${quoteIdentifier(tableName)})`
         );
         for (const row of fkResult.rows ?? []) {
+          const rawToTable = row["table"] as string;
+          const toTable = canonicalNames.get(rawToTable.toLowerCase()) || rawToTable;
+          
           const info: ForeignKeyInfo = {
             fromTable: tableName,
-            toTable: row["table"] as string,
+            toTable: toTable,
             fromColumn: row["from"] as string,
             toColumn: row["to"] as string,
             onDelete: (row["on_delete"] as string) || "NO ACTION",
