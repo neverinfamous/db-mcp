@@ -1,0 +1,1 @@
+{"target":"wsl2","type":"eval","code":"const b = Buffer.from([123, 32, 109, 97, 108, 102, 111, 114, 109, 101, 100, 32, 58, 32, 106, 115, 111, 110, 32]); try { JSON.parse(b.toString(\"utf8\")); } catch (e) { console.log(e); }","interpreter":"node"}
