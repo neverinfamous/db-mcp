@@ -111,20 +111,20 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
         };
       }
 
-      // Verify table exists
+      // Verify table exists (or view for rename_table)
       const tableCheck = await adapter.executeReadQuery(
-        `SELECT name FROM sqlite_master WHERE type='table' AND name COLLATE NOCASE = ? UNION ALL SELECT name FROM sqlite_temp_master WHERE type='table' AND name COLLATE NOCASE = ?`,
+        `SELECT name, type FROM sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ? UNION ALL SELECT name, type FROM sqlite_temp_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
         [input.table, input.table],
       );
       if ((tableCheck.rows?.length ?? 0) === 0) {
         return {
           ...formatHandlerError(
             new ResourceNotFoundError(
-              `Table '${input.table}' does not exist`,
+              `Table or view '${input.table}' does not exist`,
               "TABLE_NOT_FOUND",
               {
                 suggestion:
-                  "Table not found. Run sqlite_list_tables to see available tables.",
+                  "Table or view not found. Run sqlite_list_tables or sqlite_list_views to see available resources.",
                 resourceType: "table",
                 resourceName: input.table,
               },
@@ -137,7 +137,20 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
       const row = rows[0];
       if (!row) throw new Error("Unreachable");
       const actualTableName = row["name"] as string;
+      const resourceType = row["type"] as string;
       quotedTable = quoteIdentifier(actualTableName);
+
+      if (resourceType === "view" && input.operation !== "rename_table") {
+        return {
+          ...formatHandlerError(
+            new ValidationError(
+              `Operation '${input.operation}' is not supported on views. Only rename_table is supported.`,
+              "SQLITE_LIMITATION",
+            ),
+          ),
+          sql: "",
+        };
+      }
 
       let sql = "";
       try {
@@ -432,7 +445,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
           add_column: `Column '${input.column}' added to table '${input.table}'`,
           rename_column: `Column '${input.column}' renamed to '${input.newName}' in table '${input.table}'`,
           drop_column: `Column '${input.column}' dropped from table '${input.table}'`,
-          rename_table: `Table '${input.table}' renamed to '${input.newName}'`,
+          rename_table: `Table or view '${input.table}' renamed to '${input.newName}'`,
         };
 
         return {

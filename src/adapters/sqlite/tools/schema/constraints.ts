@@ -240,12 +240,12 @@ export function createListConstraintsTool(
         try {
           const batchedIndexQuery = `
             SELECT l.name as indexName, i.name as colName
-            FROM pragma_index_list(?) l
+            FROM pragma_index_list(${table}) l
             JOIN pragma_index_info(l.name) i
             WHERE l."unique" = 1
             ORDER BY l.name, i.seqno
           `;
-          const batchedResult = await adapter.executeReadQuery(batchedIndexQuery, [input.table]);
+          const batchedResult = await adapter.executeReadQuery(batchedIndexQuery);
           
           let currentIndex: { name: string; columns: string[] } | null = null;
           for (const row of batchedResult.rows ?? []) {
