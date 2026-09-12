@@ -12,7 +12,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { destructive } from "../../../../utils/annotations.js";
-import { validateColumnType, quoteIdentifier } from "../../../../utils/index.js";
+import { validateColumnType, quoteIdentifier, validateIdentifier } from "../../../../utils/index.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -386,7 +386,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
 
             // Validate new table name
             try {
-              quoteIdentifier(input.newName);
+              validateIdentifier(input.newName);
             } catch {
               const truncatedNewName = input.newName.length > 50 ? input.newName.substring(0, 50) + "..." : input.newName;
               return {
