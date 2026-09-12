@@ -41,7 +41,7 @@ export function createListVirtualTablesTool(
           if (row) {
             const sqlStr = typeof row["sql"] === "string" ? row["sql"] : "";
             // Remove C-style and SQL-style comments from the beginning
-            const cleanedSql = sqlStr.replace(/^(?:\s*--.*|\s*\/\*[\s\S]*?\*\/|\s+)+/, "");
+            const cleanedSql = sqlStr.replace(/^(?:\s+|--[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)*/, "");
             if (!/^CREATE\s+VIRTUAL\s+TABLE/i.test(cleanedSql)) {
               continue;
             }
