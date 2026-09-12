@@ -89,6 +89,16 @@ export function createMigrationRollbackTool(
 
         // Recorded-only migrations were never executed, and failed migrations were rolled back automatically — skip rollback SQL execution
         if (currentStatus === "recorded" || currentStatus === "failed") {
+          if (input.dryRun) {
+            return {
+              success: true,
+              dryRun: true,
+              rollbackSql: null,
+              warning:
+                `Migration was ${currentStatus} — marked as rolled_back without executing rollback SQL`,
+            };
+          }
+
           await adapter.executeQuery(
             `UPDATE "${MIGRATIONS_TABLE}" SET status = 'rolled_back', rolled_back_at = datetime('now') WHERE id = ?`,
             [migration["id"]],
