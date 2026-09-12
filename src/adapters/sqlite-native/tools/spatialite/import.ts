@@ -128,10 +128,30 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
                   // leave as is
                 } else if (ArrayBuffer.isView(finalValue) || Object.prototype.toString.call(finalValue) === "[object ArrayBuffer]" || Object.prototype.toString.call(finalValue) === "[object Uint8Array]") {
                   finalValue = Buffer.from(finalValue as ArrayBuffer);
-                } else if (finalValue !== null && typeof finalValue === "object" && 'type' in finalValue && finalValue.type === 'Buffer' && 'data' in finalValue) {
+                } else if (finalValue !== null && typeof finalValue === "object" && 'type' in finalValue && finalValue.type === 'Buffer') {
+                  if (!('data' in finalValue)) {
+                    return {
+                      success: false,
+                      error: `Invalid buffer data format for column: '${key}': missing data`,
+                      code: "VALIDATION_ERROR",
+                      category: "validation" as const,
+                      recoverable: false,
+                    };
+                  }
                   if (Array.isArray(finalValue.data)) {
                     finalValue = Buffer.from(finalValue.data as number[]);
                   } else if (typeof finalValue.data === 'string') {
+                    // Validate base64 string
+                    const isBase64 = /^[A-Za-z0-9+/]*={0,2}$/.test(finalValue.data) && (finalValue.data.length % 4 === 0);
+                    if (!isBase64) {
+                      return {
+                        success: false,
+                        error: `Invalid buffer data format for column: '${key}': invalid base64`,
+                        code: "VALIDATION_ERROR",
+                        category: "validation" as const,
+                        recoverable: false,
+                      };
+                    }
                     finalValue = Buffer.from(finalValue.data, 'base64');
                   } else {
                     return {
@@ -242,10 +262,30 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
                 // leave as is
               } else if (ArrayBuffer.isView(finalValue) || Object.prototype.toString.call(finalValue) === "[object ArrayBuffer]" || Object.prototype.toString.call(finalValue) === "[object Uint8Array]") {
                 finalValue = Buffer.from(finalValue as ArrayBuffer);
-              } else if (finalValue !== null && typeof finalValue === "object" && 'type' in finalValue && finalValue.type === 'Buffer' && 'data' in finalValue) {
+              } else if (finalValue !== null && typeof finalValue === "object" && 'type' in finalValue && finalValue.type === 'Buffer') {
+                if (!('data' in finalValue)) {
+                  return {
+                    success: false,
+                    error: `Invalid buffer data format for column: '${key}': missing data`,
+                    code: "VALIDATION_ERROR",
+                    category: "validation" as const,
+                    recoverable: false,
+                  };
+                }
                 if (Array.isArray(finalValue.data)) {
                   finalValue = Buffer.from(finalValue.data as number[]);
                 } else if (typeof finalValue.data === 'string') {
+                  // Validate base64 string
+                  const isBase64 = /^[A-Za-z0-9+/]*={0,2}$/.test(finalValue.data) && (finalValue.data.length % 4 === 0);
+                  if (!isBase64) {
+                    return {
+                      success: false,
+                      error: `Invalid buffer data format for column: '${key}': invalid base64`,
+                      code: "VALIDATION_ERROR",
+                      category: "validation" as const,
+                      recoverable: false,
+                    };
+                  }
                   finalValue = Buffer.from(finalValue.data, 'base64');
                 } else {
                   return {
