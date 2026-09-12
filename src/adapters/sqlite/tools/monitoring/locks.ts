@@ -34,9 +34,15 @@ export function createActiveLocksTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
 
+        let message: string | undefined = undefined;
+        if (n === 0) {
+          message = "PRAGMA lock_status returned no rows. This usually means SQLite was not compiled with the SQLITE_DEBUG flag, which is required for this PRAGMA to function.";
+        }
+
         return {
           success: true,
           locks,
+          message,
         };
       } catch (error: unknown) {
         return formatHandlerError(error);
