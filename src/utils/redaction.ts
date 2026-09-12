@@ -19,8 +19,12 @@ export function redactObject<T>(obj: T, depth = 0, maxDepth = 15): T {
     return obj;
   }
 
-  if (obj instanceof Uint8Array || (typeof Buffer !== "undefined" && Buffer.isBuffer(obj))) {
-    const bytes = obj as Uint8Array;
+  if (
+    obj instanceof Uint8Array ||
+    (typeof Buffer !== "undefined" && Buffer.isBuffer(obj)) ||
+    ((obj as Record<string, unknown>).constructor?.name === "Uint8Array" || (obj as Record<string, unknown>).constructor?.name === "Buffer")
+  ) {
+    const bytes = obj as unknown as Uint8Array;
     if (bytes.length > 256) {
       return `[Buffer: ${bytes.length} bytes]` as unknown as T;
     }
