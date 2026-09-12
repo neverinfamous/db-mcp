@@ -39,7 +39,7 @@ export function createExecuteInTransactionTool(adapter: NativeSqliteAdapter): To
         }
 
         // Validate that no transaction control statements are used
-        const txControlRegex = /^\s*(?:--.*(?:\r?\n|$)\s*)*(?:BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE|END)\b/i;
+        const txControlRegex = /^\s*(?:(?:--.*(?:\r?\n|$)|(?:\/\*[\s\S]*?\*\/))\s*)*(?:BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE|END)\b/i;
         let stmtIdx = 0;
         for (const stmt of input.statements) {
           if (stmt && txControlRegex.test(stmt)) {
@@ -176,6 +176,7 @@ export function createExecuteInTransactionTool(adapter: NativeSqliteAdapter): To
         } else if (savepointCreated && input.rollbackOnError) {
           try {
             adapter.rollbackToSavepoint(savepointName);
+            adapter.releaseSavepoint(savepointName);
           } catch (rbError) {
             rollbackFailure =
               rbError instanceof Error ? rbError.message : String(rbError);
