@@ -209,7 +209,7 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
               // Check if shorter is a prefix of longer
               if (
                 shorter.columns.length <= longer.columns.length &&
-                shorter.columns.every((col, k) => col === longer.columns[k])
+                shorter.columns.every((col, k) => col !== "<expression>" && col === longer.columns[k])
               ) {
                 // For exact duplicates, ensure we only flag one of them
                 if (shorter.columns.length === longer.columns.length && shorter.name <= longer.name) {
