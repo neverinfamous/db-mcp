@@ -265,44 +265,48 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
 
         await adapter.rawQuery("PRAGMA foreign_keys = OFF", undefined);
 
-        const tablesResult = await adapter.executeReadQuery(
-          `SELECT name, sql FROM ${alias}.sqlite_master
-           WHERE type='table'
-           AND name NOT LIKE 'sqlite_%'
-           AND sql NOT LIKE 'CREATE VIRTUAL TABLE%'
-           AND name NOT LIKE '%_data'
-           AND name NOT LIKE '%_idx'
-           AND name NOT LIKE '%_content'
-           AND name NOT LIKE '%_docsize'
-           AND name NOT LIKE '%_config'
-           AND name NOT LIKE '%_node'
-           AND name NOT LIKE '%_rowid'
-           AND name NOT LIKE '%_parent'
-           ORDER BY name`,
-        );
-
-        const backupVirtualTables = await adapter.executeReadQuery(
-          `SELECT name, sql FROM ${alias}.sqlite_master
-           WHERE type='table'
-           AND sql LIKE 'CREATE VIRTUAL TABLE%'
-           AND name NOT LIKE 'sqlite_%'`,
-        );
-
         const skippedTables: string[] = [];
+        let transactionActive = false;
+        try {
+          await adapter.rawQuery("BEGIN TRANSACTION", undefined);
+          transactionActive = true;
 
-        if (adapter.isNativeBackend()) {
-          for (const row of backupVirtualTables.rows ?? []) {
-            const tableName = row["name"] as string;
-            const createSql = row["sql"] as string;
-            const quotedName = quoteIdentifier(tableName);
+          const tablesResult = await adapter.executeReadQuery(
+            `SELECT name, sql FROM ${alias}.sqlite_master
+             WHERE type='table'
+             AND name NOT LIKE 'sqlite_%'
+             AND sql NOT LIKE 'CREATE VIRTUAL TABLE%'
+             AND name NOT LIKE '%_data'
+             AND name NOT LIKE '%_idx'
+             AND name NOT LIKE '%_content'
+             AND name NOT LIKE '%_docsize'
+             AND name NOT LIKE '%_config'
+             AND name NOT LIKE '%_node'
+             AND name NOT LIKE '%_rowid'
+             AND name NOT LIKE '%_parent'
+             ORDER BY name`,
+          );
 
-            try {
-              validateDdl(createSql, "table", tableName);
-              await adapter
-                .rawQuery(`DROP TABLE IF EXISTS main.${quotedName}`, undefined)
-                .catch(() => {
-                  /* ignore */
-                });
+          const backupVirtualTables = await adapter.executeReadQuery(
+            `SELECT name, sql FROM ${alias}.sqlite_master
+             WHERE type='table'
+             AND sql LIKE 'CREATE VIRTUAL TABLE%'
+             AND name NOT LIKE 'sqlite_%'`,
+          );
+
+          if (adapter.isNativeBackend()) {
+            for (const row of backupVirtualTables.rows ?? []) {
+              const tableName = row["name"] as string;
+              const createSql = row["sql"] as string;
+              const quotedName = quoteIdentifier(tableName);
+
+              try {
+                validateDdl(createSql, "table", tableName);
+                await adapter
+                  .rawQuery(`DROP TABLE IF EXISTS main.${quotedName}`, undefined)
+                  .catch(() => {
+                    /* ignore */
+                  });
 
               await adapter.rawQuery(createSql, undefined);
             } catch (error: unknown) {
@@ -427,7 +431,20 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
 
-        await adapter.rawQuery("PRAGMA foreign_keys = ON", undefined);
+        if (transactionActive) {
+          await adapter.rawQuery("COMMIT", undefined);
+          transactionActive = false;
+        }
+      } catch (err) {
+        if (transactionActive) {
+          await adapter.rawQuery("ROLLBACK", undefined).catch(() => {
+            /* ignore */
+          });
+        }
+        throw err;
+      }
+
+      await adapter.rawQuery("PRAGMA foreign_keys = ON", undefined);
 
         const duration = Date.now() - start;
 
