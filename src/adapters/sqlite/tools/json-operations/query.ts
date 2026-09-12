@@ -16,6 +16,7 @@ import {
   sanitizeIdentifier,
   validateJsonPath,
   validateAggregateFunction,
+  validateSafeExpression,
 } from "../../../../utils/index.js";
 import { validateColumnExists } from "../column-validation.js";
 import {
@@ -216,13 +217,13 @@ export function createJsonGroupArrayTool(
         // Validate as identifier unless allowExpressions is true
         // Build inner query to apply limit BEFORE aggregation to prevent massive payloads/OOM
         const valCol = input.allowExpressions
-          ? input.valueColumn
+          ? (validateSafeExpression(input.valueColumn, "valueColumn"), input.valueColumn)
           : sanitizeIdentifier(input.valueColumn);
         let innerSelect = `${valCol} as agg_value`;
 
         if (input.groupByColumn) {
           const groupByCol = input.allowExpressions
-            ? input.groupByColumn
+            ? (validateSafeExpression(input.groupByColumn, "groupByColumn"), input.groupByColumn)
             : sanitizeIdentifier(input.groupByColumn);
           innerSelect += `, ${groupByCol} as agg_group`;
         }
@@ -310,7 +311,7 @@ export function createJsonGroupObjectTool(
 
           // Build the key column expression
           const keyCol = input.keyColumn
-              ? (input.allowExpressions ? input.keyColumn : sanitizeIdentifier(input.keyColumn))
+              ? (input.allowExpressions ? (validateSafeExpression(input.keyColumn, "keyColumn"), input.keyColumn) : sanitizeIdentifier(input.keyColumn))
               : "rowid";
 
           // Build subquery that computes the aggregate grouped by key
@@ -367,16 +368,16 @@ export function createJsonGroupObjectTool(
 
         // Validate as identifiers unless allowExpressions is true
         const keyColumn = input.keyColumn
-            ? (input.allowExpressions ? input.keyColumn : sanitizeIdentifier(input.keyColumn))
+            ? (input.allowExpressions ? (validateSafeExpression(input.keyColumn, "keyColumn"), input.keyColumn) : sanitizeIdentifier(input.keyColumn))
             : "rowid";
         const valueColumn = input.allowExpressions
-          ? input.valueColumn
+          ? (validateSafeExpression(input.valueColumn, "valueColumn"), input.valueColumn)
           : sanitizeIdentifier(input.valueColumn);
 
         let innerSelect = `${keyColumn} as agg_key, ${valueColumn} as agg_value`;
         if (input.groupByColumn) {
           const groupByCol = input.allowExpressions
-            ? input.groupByColumn
+            ? (validateSafeExpression(input.groupByColumn, "groupByColumn"), input.groupByColumn)
             : sanitizeIdentifier(input.groupByColumn);
           innerSelect += `, ${groupByCol} as agg_group`;
         }

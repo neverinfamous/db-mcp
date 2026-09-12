@@ -156,3 +156,34 @@ export function validateAggregateFunction(fn: string): void {
     );
   }
 }
+
+// =============================================================================
+// Safe Expression Validation (C-3)
+// =============================================================================
+
+/**
+ * Validate a SQL expression for safe interpolation into SQL.
+ * Used when allowExpressions=true in JSON aggregations.
+ *
+ * @param expr The SQL expression string (e.g., "json_extract(data, '$.name')")
+ * @param param Human-readable parameter name for error messages
+ * @throws {ValidationError} If the expression contains forbidden SQL keywords or injection patterns
+ */
+export function validateSafeExpression(expr: string, param = "expression"): void {
+  // Disallow forbidden SQL keywords
+  if (/\b(select|insert|update|delete|drop|alter|create|union|join|where|from|limit|offset|into|table)\b/i.test(expr)) {
+    throw new ValidationError(
+      `Invalid ${param}: contains forbidden SQL keywords`,
+      "INVALID_EXPRESSION",
+      { suggestion: "Expressions must only use safe functions like json_extract without subqueries or structural SQL commands." }
+    );
+  }
+  
+  // Check for semi-colons, comments
+  if (/[;]|(--)|(\/\*)/.test(expr)) {
+    throw new ValidationError(
+      `Invalid ${param}: contains forbidden characters (;, --, /*)`,
+      "INVALID_EXPRESSION"
+    );
+  }
+}
