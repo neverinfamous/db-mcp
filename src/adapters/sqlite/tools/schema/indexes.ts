@@ -175,8 +175,8 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
         quoteIdentifier(input.indexName);
         quoteIdentifier(input.table);
         for (const col of input.columns) {
-          // Allow expressions or ASC/DESC modifiers by checking for spaces or parentheses
-          if (!col.includes("(") && !col.includes(" ")) {
+          // Allow expressions or ASC/DESC modifiers by checking for spaces, parentheses, or JSON operators
+          if (!col.includes("(") && !col.includes(" ") && !col.includes("->")) {
             quoteIdentifier(col);
           }
         }
@@ -201,7 +201,7 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
       const unique = input.unique ? "UNIQUE " : "";
       const ifNotExists = input.ifNotExists ? "IF NOT EXISTS " : "";
       const columns = input.columns.map(col => {
-        if (col.includes("(") || col.includes(" ")) return col;
+        if (col.includes("(") || col.includes(" ") || col.includes("->")) return col;
         return quoteIdentifier(col);
       }).join(", ");
       const condition = input.condition ? ` WHERE ${input.condition}` : "";
