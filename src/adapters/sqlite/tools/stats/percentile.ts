@@ -54,7 +54,7 @@ export function createPercentileTool(adapter: SqliteAdapter): ToolDefinition {
 
         let countSql = `SELECT COUNT(${column}) as count FROM ${table} WHERE ${column} IS NOT NULL`;
         if (whereSql !== "") {
-          countSql += ` AND ${whereSql}`;
+          countSql += ` AND (${whereSql})`;
         }
         
         const countResult = await adapter.executeReadQuery(countSql, queryParams);
@@ -80,7 +80,7 @@ export function createPercentileTool(adapter: SqliteAdapter): ToolDefinition {
             
             let pSql = `SELECT ${column} FROM ${table} WHERE ${column} IS NOT NULL`;
             if (whereSql !== "") {
-              pSql += ` AND ${whereSql}`;
+              pSql += ` AND (${whereSql})`;
             }
             pSql += ` ORDER BY ${column} LIMIT 1 OFFSET ${safeIndex}`;
             return `(${pSql}) as p${i}`;
@@ -96,10 +96,17 @@ export function createPercentileTool(adapter: SqliteAdapter): ToolDefinition {
 
           for (let i = 0; i < input.percentiles.length; i++) {
             const p = input.percentiles[i];
-            const val = pRow ? Number(pRow[`p${i}`]) : null;
+            const rawVal = pRow ? pRow[`p${i}`] : null;
+            let finalVal: number | null = null;
+            if (rawVal !== null && rawVal !== undefined) {
+              const numVal = Number(rawVal);
+              if (!Number.isNaN(numVal)) {
+                finalVal = numVal;
+              }
+            }
             percentiles.push({
               percentile: p,
-              value: val !== null && Number.isNaN(val) ? null : val,
+              value: finalVal,
             });
           }
         }

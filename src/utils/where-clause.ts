@@ -378,7 +378,7 @@ export function buildWhereClause(
   if (whereClause) {
     const safeWhere = sanitizeWhereClause(whereClause);
     if (finalSql) {
-      finalSql = `${finalSql} AND ${safeWhere}`;
+      finalSql = `${finalSql} AND (${safeWhere})`;
     } else {
       finalSql = safeWhere;
     }
