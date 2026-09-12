@@ -15,7 +15,7 @@ import {
   formatHandlerError,
   ResourceNotFoundError,
 } from "../../../../utils/errors/index.js";
-import { sanitizeIdentifier, quoteIdentifier } from "../../../../utils/index.js";
+import { quoteIdentifier } from "../../../../utils/index.js";
 import { resolveAliases } from "../../types.js";
 import {
   ListConstraintsSchema,
@@ -187,7 +187,7 @@ export function createListConstraintsTool(
       }
       
       try {
-        const table = sanitizeIdentifier(input.table);
+        const table = quoteIdentifier(input.table);
 
         // Verify table exists
         const tableCheck = await adapter.executeReadQuery(

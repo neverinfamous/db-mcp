@@ -12,7 +12,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { destructive } from "../../../../utils/annotations.js";
-import { sanitizeIdentifier, validateColumnType, quoteIdentifier } from "../../../../utils/index.js";
+import { validateColumnType, quoteIdentifier } from "../../../../utils/index.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -98,13 +98,13 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
       // Validate table name
       let quotedTable: string;
       try {
-        quotedTable = sanitizeIdentifier(input.table);
+        quotedTable = quoteIdentifier(input.table);
       } catch {
         const truncatedTable = input.table.length > 50 ? input.table.substring(0, 50) + "..." : input.table;
         return {
           ...formatHandlerError(
             new ValidationError(
-              `Invalid table name '${truncatedTable}': must be a non-empty string starting with a letter or underscore`,
+              `Invalid table name '${truncatedTable}': must be a non-empty string`,
             ),
           ),
           sql: "",
@@ -137,7 +137,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
       const row = rows[0];
       if (!row) throw new Error("Unreachable");
       const actualTableName = row["name"] as string;
-      quotedTable = sanitizeIdentifier(actualTableName);
+      quotedTable = quoteIdentifier(actualTableName);
 
       let sql = "";
       try {
@@ -238,7 +238,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
               };
             }
 
-            const quotedCol = sanitizeIdentifier(input.column);
+            const quotedCol = quoteIdentifier(input.column);
             const parts = [
               `ALTER TABLE ${quotedTable} ADD COLUMN ${quotedCol} ${safeType}`,
             ];
