@@ -168,7 +168,7 @@ const ERROR_SUGGESTIONS: {
     code: "TRIGGER_ALREADY_EXISTS",
   },
   {
-    pattern: /no such database/i,
+    pattern: /(no such database|unknown database)/i,
     suggestion:
       "Database alias not found. Check if the database was attached or if the alias is correct.",
     category: ErrorCategory.RESOURCE,
