@@ -150,12 +150,14 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
         };
       }
 
+      const safeQuery = input.query
+        .replace(/--.*$/gm, "")
+        .replace(/\/\*[\s\S]*?\*\//g, "")
+        .trim();
+
       if (input.expectedVersion === undefined) {
         // Strict Enforcement: Check if any modified table is versioned
-        const cleanQuery = input.query
-          .replace(/--.*$/gm, "")
-          .replace(/\/\*[\s\S]*?\*\//g, "")
-          .trim();
+        const cleanQuery = safeQuery;
         const tables: string[] = [];
         const tableRegex =
           /\b(?:UPDATE|DELETE\s+FROM|REPLACE\s+INTO)\s+(?:["'`[]?\w+["'`\]]?\.)?["'`[]?([a-zA-Z0-9_]+)["'`\]]?\b/gi;
@@ -199,8 +201,7 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
       } else {
-        // If expectedVersion is provided, ensure the query actually checks for it
-        if (!input.query.toLowerCase().includes('_version')) {
+        if (!/\b_version\b/i.test(safeQuery)) {
           return {
             ...formatHandlerError(
               new ValidationError(
