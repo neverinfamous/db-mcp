@@ -141,7 +141,7 @@ export const MigrationRecordSchema = z.object({
     .string()
     .optional()
     .describe("ISO 8601 timestamp of when it was applied (defaults to now)"),
-});
+}).strict();
 
 export const MigrationRecordValidationSchema =
   MigrationRecordSchema.superRefine((data, ctx) => {
@@ -197,7 +197,7 @@ export const MigrationRollbackSchema = z.object({
     .describe(
       "If true, return the rollback SQL without executing (default: false)",
     ),
-});
+}).strict();
 
 export const MigrationRollbackValidationSchema =
   MigrationRollbackSchema.superRefine((data, ctx) => {
@@ -240,6 +240,7 @@ export const MigrationHistorySchema = z
         "Omit migrationHash and sourceSystem from records to reduce payload (default: false)",
       ),
   })
+  .strict()
   .default({});
 
 export const MigrationStatusSchema = z.object({}).strict().default({});
