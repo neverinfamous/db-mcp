@@ -378,7 +378,7 @@ export function createVectorBatchStoreTool(
         
         if (metadataKeysArr.length > 0) {
           metadataCols = ", " + metadataKeysArr.map(k => sanitizeIdentifier(k)).join(", ");
-          metadataUpdates = ", " + metadataKeysArr.map(k => `${sanitizeIdentifier(k)} = excluded.${sanitizeIdentifier(k)}`).join(", ");
+          metadataUpdates = ", " + metadataKeysArr.map(k => `${sanitizeIdentifier(k)} = CASE WHEN json_type(value, '$.metadata.${escapePath(k)}') IS NOT NULL THEN excluded.${sanitizeIdentifier(k)} ELSE ${table}.${sanitizeIdentifier(k)} END`).join(", ");
         }
 
         // Use json_each to execute the batch in a single atomic statement
