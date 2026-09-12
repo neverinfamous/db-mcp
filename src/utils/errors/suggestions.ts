@@ -201,7 +201,7 @@ const ERROR_SUGGESTIONS: {
   {
     pattern: /malformed JSON/i,
     suggestion:
-      "The JSON data is malformed. This commonly occurs when the column name is incorrect — SQLite treats the unresolved identifier as a literal string. Verify the column exists with sqlite_describe_table.",
+      "The JSON data is malformed, or it is too deeply nested for SQLite to parse. This also commonly occurs when the column name is incorrect — SQLite treats the unresolved identifier as a literal string. Verify the column exists with sqlite_describe_table.",
     category: ErrorCategory.QUERY,
     code: "MALFORMED_JSON",
   },
