@@ -387,10 +387,16 @@ export function createAnalyzeJsonSchemaTool(
             } else if (Array.isArray(parsed)) {
               currentRootType = "array";
               if (parsed.length > 0) {
-                const typeOfFirst = typeof parsed[0];
+                let currentItemType: string = typeof parsed[0];
+                for (let j = 1; j < parsed.length; j++) {
+                  if (parsed[j] !== null && typeof parsed[j] !== currentItemType) {
+                    currentItemType = "mixed";
+                    break;
+                  }
+                }
                 if (!rootItemType) {
-                  rootItemType = typeOfFirst;
-                } else if (rootItemType !== typeOfFirst) {
+                  rootItemType = currentItemType;
+                } else if (rootItemType !== currentItemType) {
                   rootItemType = "mixed";
                 }
               }
@@ -427,7 +433,18 @@ export function createAnalyzeJsonSchemaTool(
                 } else if (Array.isArray(value)) {
                   valueType = "array";
                   if (value.length > 0) {
-                    properties[key].itemType = typeof value[0];
+                    let currentItemType: string = typeof value[0];
+                    for (let j = 1; j < value.length; j++) {
+                      if (value[j] !== null && typeof value[j] !== currentItemType) {
+                        currentItemType = "mixed";
+                        break;
+                      }
+                    }
+                    if (!properties[key].itemType) {
+                      properties[key].itemType = currentItemType;
+                    } else if (properties[key].itemType !== currentItemType) {
+                      properties[key].itemType = "mixed";
+                    }
                   }
                 } else {
                   valueType = typeof value;
