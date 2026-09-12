@@ -41,6 +41,7 @@ const SavepointSchema = z.object({
     .string()
     .min(1)
     .max(255)
+    .regex(/^[^\0]+$/, "Savepoint name cannot contain null bytes")
     .describe("Savepoint name"),
 }).strict();
 
