@@ -361,54 +361,58 @@ export function createVectorBatchStoreTool(
 
         let stored = 0;
 
-        // Collect all unique metadata keys across all items
-        const metadataKeys = new Set<string>();
+        // Group items by their exact metadata keys to perform exact updates
+        const groups = new Map<string, typeof input.items>();
         for (const item of input.items) {
-          if (item.metadata) {
-            for (const key of Object.keys(item.metadata)) {
-              if (item.metadata[key] instanceof Date && isNaN(item.metadata[key].getTime())) {
-                throw new ValidationError(`Invalid date value for metadata key '${key}'`, "VALIDATION_ERROR");
-              }
-              metadataKeys.add(key);
-            }
+          const keys = item.metadata ? Object.keys(item.metadata).sort() : [];
+          const groupKey = JSON.stringify(keys);
+          if (!groups.has(groupKey)) {
+            groups.set(groupKey, []);
           }
-        }
-        
-        const coreCols = new Set([input.idColumn.toLowerCase(), input.vectorColumn.toLowerCase(), "dimensions"]);
-        for (const key of metadataKeys) {
-          if (coreCols.has(key.toLowerCase())) {
-            throw new ValidationError(`Metadata key '${key}' conflicts with core column`, "INVALID_METADATA");
+          const groupItems = groups.get(groupKey);
+          if (groupItems) {
+            groupItems.push(item);
           }
-        }
-        
-        const metadataKeysArr = Array.from(metadataKeys);
-        let metadataCols = "";
-        let metadataUpdates = "";
-        
-        const escapePath = (k: string): string => '"' + k.replace(/"/g, '\\"') + '"';
-        
-        if (metadataKeysArr.length > 0) {
-          metadataCols = ", " + metadataKeysArr.map(k => sanitizeIdentifier(k)).join(", ");
-          metadataUpdates = ", " + metadataKeysArr.map(k => `${sanitizeIdentifier(k)} = CASE WHEN json_type(value, '$.metadata.${escapePath(k)}') IS NOT NULL THEN excluded.${sanitizeIdentifier(k)} ELSE ${table}.${sanitizeIdentifier(k)} END`).join(", ");
         }
 
-        // Use json_each to execute the batch in a single atomic statement
-        // This avoids rwLock interleaving and eliminates the variables limit
-        let selectCols = `json_extract(value, '$.id'), json_extract(value, '$.vector')`;
-        if (hasDimsColumn) {
-           selectCols += `, json_array_length(json_extract(value, '$.vector'))`;
-        }
+
+        const coreCols = new Set([input.idColumn.toLowerCase(), input.vectorColumn.toLowerCase(), "dimensions"]);
         
-        for (const key of metadataKeysArr) {
-           selectCols += `, json_extract(value, '$.metadata.${escapePath(key)}')`;
-        }
-        
-        const sql = hasDimsColumn
-          ? `INSERT INTO ${table} (${idColumn}, ${vectorColumn}, dimensions${metadataCols}) SELECT ${selectCols} FROM json_each(?) WHERE true ON CONFLICT(${idColumn}) DO UPDATE SET ${vectorColumn} = excluded.${vectorColumn}${metadataUpdates}`
-          : `INSERT INTO ${table} (${idColumn}, ${vectorColumn}${metadataCols}) SELECT ${selectCols} FROM json_each(?) WHERE true ON CONFLICT(${idColumn}) DO UPDATE SET ${vectorColumn} = excluded.${vectorColumn}${metadataUpdates}`;
+        for (const [groupKey, items] of groups.entries()) {
+          const metadataKeysArr = JSON.parse(groupKey) as string[];
+          for (const key of metadataKeysArr) {
+            if (coreCols.has(key.toLowerCase())) {
+              throw new ValidationError(`Metadata key '${key}' conflicts with core column`, "INVALID_METADATA");
+            }
+          }
           
-        await adapter.executeWriteQuery(sql, [JSON.stringify(input.items)]);
-        stored = input.items.length;
+          let metadataCols = "";
+          let metadataUpdates = "";
+          
+          const escapePath = (k: string): string => '"' + k.replace(/"/g, '\\"') + '"';
+          
+          if (metadataKeysArr.length > 0) {
+            metadataCols = ", " + metadataKeysArr.map(k => sanitizeIdentifier(k)).join(", ");
+            metadataUpdates = ", " + metadataKeysArr.map(k => `${sanitizeIdentifier(k)} = excluded.${sanitizeIdentifier(k)}`).join(", ");
+          }
+
+          // Use json_each to execute the batch in a single atomic statement per group
+          let selectCols = `json_extract(value, '$.id'), json_extract(value, '$.vector')`;
+          if (hasDimsColumn) {
+             selectCols += `, json_array_length(json_extract(value, '$.vector'))`;
+          }
+          
+          for (const key of metadataKeysArr) {
+             selectCols += `, json_extract(value, '$.metadata.${escapePath(key)}')`;
+          }
+          
+          const sql = hasDimsColumn
+            ? `INSERT INTO ${table} (${idColumn}, ${vectorColumn}, dimensions${metadataCols}) SELECT ${selectCols} FROM json_each(?) WHERE true ON CONFLICT(${idColumn}) DO UPDATE SET ${vectorColumn} = excluded.${vectorColumn}${metadataUpdates}`
+            : `INSERT INTO ${table} (${idColumn}, ${vectorColumn}${metadataCols}) SELECT ${selectCols} FROM json_each(?) WHERE true ON CONFLICT(${idColumn}) DO UPDATE SET ${vectorColumn} = excluded.${vectorColumn}${metadataUpdates}`;
+            
+          await adapter.executeWriteQuery(sql, [JSON.stringify(items)]);
+          stored += items.length;
+        }
 
         return {
           success: true,
