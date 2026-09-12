@@ -11,12 +11,21 @@ const coerceNumber = (val: unknown): unknown => {
   return val;
 };
 
-const JsonPropertySchemaSchema = z.object({
+export interface JsonPropertySchemaType {
+  type: string;
+  nullable: boolean;
+  count: number;
+  itemType?: string | undefined;
+  properties?: Record<string, JsonPropertySchemaType> | undefined;
+}
+
+const JsonPropertySchemaSchema: z.ZodType<JsonPropertySchemaType> = z.lazy(() => z.object({
   type: z.string(),
   nullable: z.boolean(),
   count: z.number(),
   itemType: z.string().optional(),
-});
+  properties: z.record(z.string(), JsonPropertySchemaSchema).optional(),
+}));
 export const JsonValidatePathOutputSchema = z
   .object({
     success: z.boolean(),

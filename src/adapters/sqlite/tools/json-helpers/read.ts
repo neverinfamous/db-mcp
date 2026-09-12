@@ -347,10 +347,8 @@ export function createAnalyzeJsonSchemaTool(
         const result = await adapter.executeReadQuery(sql, queryParams);
 
         // Infer schema
-        const properties: Record<
-          string,
-          { type: string; nullable: boolean; count: number; itemType?: string }
-        > = {};
+        interface PropertyType { type: string; nullable: boolean; count: number; itemType?: string; properties?: Record<string, PropertyType> }
+        const properties: Record<string, PropertyType> = {};
         let nullCount = 0;
         let errorCount = 0;
         let rootType = "unknown";
@@ -410,26 +408,24 @@ export function createAnalyzeJsonSchemaTool(
               rootType = "mixed";
             }
 
-            if (
-              typeof parsed === "object" &&
-              parsed !== null &&
-              !Array.isArray(parsed)
-            ) {
-              for (const key in parsed) {
-                if (!Object.prototype.hasOwnProperty.call(parsed, key)) continue;
-                const value = (parsed as Record<string, unknown>)[key];
-                properties[key] ??= {
+            const analyzeObject = (
+              obj: Record<string, unknown>,
+              targetProps: Record<string, PropertyType>
+            ): void => {
+              for (const key in obj) {
+                if (!Object.prototype.hasOwnProperty.call(obj, key)) continue;
+                const value = obj[key];
+                targetProps[key] ??= {
                   type: "unknown",
                   nullable: false,
                   count: 0,
                 };
-                properties[key].count++;
+                targetProps[key].count++;
 
-                // Determine type
                 let valueType: string;
                 if (value === null) {
                   valueType = "null";
-                  properties[key].nullable = true;
+                  targetProps[key].nullable = true;
                 } else if (Array.isArray(value)) {
                   valueType = "array";
                   if (value.length > 0) {
@@ -440,26 +436,42 @@ export function createAnalyzeJsonSchemaTool(
                         break;
                       }
                     }
-                    if (!properties[key].itemType) {
-                      properties[key].itemType = currentItemType;
-                    } else if (properties[key].itemType !== currentItemType) {
-                      properties[key].itemType = "mixed";
+                    if (!targetProps[key].itemType) {
+                      targetProps[key].itemType = currentItemType;
+                    } else if (targetProps[key].itemType !== currentItemType) {
+                      targetProps[key].itemType = "mixed";
                     }
                   }
                 } else {
                   valueType = typeof value;
                 }
 
-                // Set or merge type
-                if (properties[key].type === "unknown") {
-                  properties[key].type = valueType;
+                if (targetProps[key].type === "unknown") {
+                  targetProps[key].type = valueType;
                 } else if (
-                  properties[key].type !== valueType &&
+                  targetProps[key].type !== valueType &&
                   valueType !== "null"
                 ) {
-                  properties[key].type = "mixed";
+                  targetProps[key].type = "mixed";
+                }
+
+                if (
+                  typeof value === "object" &&
+                  value !== null &&
+                  !Array.isArray(value)
+                ) {
+                  targetProps[key].properties ??= {};
+                  analyzeObject(value as Record<string, unknown>, targetProps[key].properties);
                 }
               }
+            };
+
+            if (
+              typeof parsed === "object" &&
+              parsed !== null &&
+              !Array.isArray(parsed)
+            ) {
+              analyzeObject(parsed as Record<string, unknown>, properties);
             }
           } catch {
             errorCount++;
