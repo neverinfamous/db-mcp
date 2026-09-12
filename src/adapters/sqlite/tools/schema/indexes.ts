@@ -27,6 +27,7 @@ import {
   ResourceNotFoundError,
 } from "../../../../utils/errors/index.js";
 import { resolveAliases } from "../../types.js";
+import { validateSafeExpression } from "../../../../utils/validate-json-path.js";
 import {
   GetIndexesOutputSchema,
   CreateIndexOutputSchema,
@@ -202,9 +203,16 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
       const unique = input.unique ? "UNIQUE " : "";
       const ifNotExists = input.ifNotExists ? "IF NOT EXISTS " : "";
       const columns = input.columns.map(col => {
-        if (col.includes("(") || col.includes(" ") || col.includes("->")) return col;
+        if (col.includes("(") || col.includes(" ") || col.includes("->")) {
+          validateSafeExpression(col, "index column");
+          return col;
+        }
         return quoteIdentifier(col);
       }).join(", ");
+      
+      if (input.condition) {
+        validateSafeExpression(input.condition, "where condition");
+      }
       const condition = input.condition ? ` WHERE ${input.condition}` : "";
 
       // Check if index already exists (when using IF NOT EXISTS)
