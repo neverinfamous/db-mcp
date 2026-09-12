@@ -255,8 +255,16 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const row = result.rows[0];
-        if (row && typeof row["_version"] === "number") {
-          return { success: true, version: row["_version"], row };
+        if (row && "_version" in row) {
+          if (typeof row["_version"] === "number") {
+            return { success: true, version: row["_version"], row };
+          } else {
+            return formatHandlerError(
+              new ValidationError(
+                `Table '${input.table}' has a corrupted _version column (expected number, got ${typeof row["_version"]}).`,
+              )
+            );
+          }
         } else {
           return formatHandlerError(
             new ValidationError(
