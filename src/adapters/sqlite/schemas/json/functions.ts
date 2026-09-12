@@ -164,7 +164,7 @@ export const JsonArrayLengthSchema = z.object({
 export const JsonArrayAppendSchema = z.object({
   table: z.string().describe("Table name"),
   column: z.string().describe("JSON column name"),
-  path: z.string().describe("Path to array"),
+  path: z.string().optional().describe("Path to array (defaults to $)"),
   value: z.unknown().describe("Value to append"),
   conditions: z
     .array(WhereConditionSchema)

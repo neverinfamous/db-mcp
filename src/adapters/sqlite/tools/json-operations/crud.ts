@@ -433,7 +433,8 @@ export function createJsonArrayAppendTool(
         const table = sanitizeIdentifier(input.table);
         const column = sanitizeIdentifier(input.column);
         await validateColumnExists(adapter, input.table, input.column);
-        validateJsonPath(input.path);
+        const path = input.path ?? "$";
+        validateJsonPath(path);
 
         if (input.value === undefined) {
           throw new ValidationError(
@@ -450,13 +451,13 @@ export function createJsonArrayAppendTool(
         const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
 
         const checkSql = `SELECT count(*) as count FROM ${table} WHERE (json_error_position(${column}) = 0 OR ${column} IS NULL) AND (json_type(${column}, ?) NOT IN ('array') AND json_type(${column}, ?) IS NOT NULL)${whereSql ? " AND (" + whereSql + ")" : ""}`;
-        const checkParams = [input.path, input.path, ...whereParams];
+        const checkParams = [path, path, ...whereParams];
         const checkResult = await adapter.executeReadQuery(checkSql, checkParams);
         const row = checkResult.rows?.[0];
         
         if (row && typeof row === "object" && "count" in row && typeof (row as { count?: unknown }).count === "number" && (row as { count: number }).count > 0) {
           throw new ValidationError(
-            `Target path ${input.path} is not an array in one or more matching rows`,
+            `Target path ${path} is not an array in one or more matching rows`,
             "VALIDATION_ERROR",
             { suggestion: "Ensure the path points to a JSON array or does not exist." }
           );
@@ -466,17 +467,17 @@ export function createJsonArrayAppendTool(
         const baseCondition = `(json_error_position(${column}) = 0 OR ${column} IS NULL)`;
         if (isJsonbSupported()) {
           sql = `UPDATE ${table} SET ${column} = CASE WHEN typeof(${column}) = 'blob' THEN jsonb_set(ifnull(${column}, '{}'), ?, json_insert(ifnull(json_extract(${column}, ?), '[]'), '$[#]', json(?))) ELSE json_set(ifnull(${column}, '{}'), ?, json_insert(ifnull(json_extract(${column}, ?), '[]'), '$[#]', json(?))) END WHERE ${baseCondition}${whereSql ? " AND (" + whereSql + ")" : ""}`;
-          queryParams.push(input.path, input.path, valueJson, input.path, input.path, valueJson, ...whereParams);
+          queryParams.push(path, path, valueJson, path, path, valueJson, ...whereParams);
         } else {
           sql = `UPDATE ${table} SET ${column} = json_set(ifnull(${column}, '{}'), ?, json_insert(ifnull(json_extract(${column}, ?), '[]'), '$[#]', json(?))) WHERE ${baseCondition}${whereSql ? " AND (" + whereSql + ")" : ""}`;
-          queryParams.push(input.path, input.path, valueJson, ...whereParams);
+          queryParams.push(path, path, valueJson, ...whereParams);
         }
 
         const result = await adapter.executeWriteQuery(sql, queryParams);
 
         return {
           success: true,
-          message: `Appended to ${input.path} in ${table}.${column}`,
+          message: `Appended to ${path} in ${table}.${column}`,
           rowsAffected: result.rowsAffected,
           ...(result.rowsAffected === 0
             ? {
