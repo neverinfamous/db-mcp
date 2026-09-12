@@ -167,7 +167,7 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
           );
           if (res.rows && res.rows.length > 0 && typeof res.rows[0]?.["sql"] === "string") {
             const dbName = res.rows[0]["db"];
-            let sqlToRestore = res.rows[0]["sql"] as string;
+            let sqlToRestore = res.rows[0]["sql"];
             
             if (dbName === 'temp' && !/CREATE\s+TEMP(?:ORARY)?\s+VIEW/i.test(sqlToRestore)) {
               sqlToRestore = sqlToRestore.replace(/CREATE\s+VIEW/i, 'CREATE TEMP VIEW');
