@@ -137,18 +137,23 @@ export async function validateDimensions(
   if (expectedDims === undefined && vectorColumn) {
     const quotedVecCol = sanitizeIdentifier(vectorColumn);
     const vecCheck = await adapter.executeReadQuery(
-      `SELECT CASE WHEN json_valid(${quotedVecCol}, 9) THEN json(${quotedVecCol}) ELSE ${quotedVecCol} END as _vec FROM ${quotedTable} WHERE ${quotedVecCol} IS NOT NULL LIMIT 1`,
+      `SELECT CASE WHEN json_valid(${quotedVecCol}, 9) THEN json(${quotedVecCol}) ELSE ${quotedVecCol} END as _vec FROM ${quotedTable} WHERE ${quotedVecCol} IS NOT NULL LIMIT 50`,
     );
-    const rawVec = vecCheck.rows?.[0]?.["_vec"];
-    if (rawVec !== undefined && rawVec !== null) {
-      try {
-        const { parseVector } = await import("./helpers.js");
-        const parsed = parseVector(rawVec);
-        if (parsed.length > 0) {
-          expectedDims = parsed.length;
+    if (vecCheck.rows && vecCheck.rows.length > 0) {
+      for (const row of vecCheck.rows) {
+        const rawVec = row["_vec"];
+        if (rawVec !== undefined && rawVec !== null) {
+          try {
+            const { parseVector } = await import("./helpers.js");
+            const parsed = parseVector(rawVec);
+            if (parsed.length > 0) {
+              expectedDims = parsed.length;
+              break;
+            }
+          } catch {
+            // Not valid format — skip inference, try next row
+          }
         }
-      } catch {
-        // Not valid format — skip inference
       }
     }
   }
