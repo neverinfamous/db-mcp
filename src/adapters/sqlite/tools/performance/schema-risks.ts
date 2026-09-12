@@ -81,14 +81,13 @@ export function createDetectSchemaRisksTool(
           recommendations: string[];
         }
 
-        // Pre-fetch foreign keys and indexes to avoid N+1 queries
         const fkMap = new Map<string, Record<string, unknown>[]>();
         try {
           const allFksResult = await adapter.executeReadQuery(
             `WITH user_tables AS (
                SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
              )
-             SELECT t.name as tableName, f."table" as referencedTable, f."from" as fromCol 
+             SELECT t.name as tableName, f."id" as fkId, f."seq" as fkSeq, f."table" as referencedTable, f."from" as fromCol 
              FROM user_tables t 
              JOIN pragma_foreign_key_list(t.name) f`
           );
@@ -97,7 +96,7 @@ export function createDetectSchemaRisksTool(
             if (!fkMap.has(tName)) fkMap.set(tName, []);
             const arr = fkMap.get(tName);
             if (arr) {
-              arr.push({ table: row["referencedTable"], from: row["fromCol"] });
+              arr.push({ fkId: row["fkId"], fkSeq: row["fkSeq"], table: row["referencedTable"], from: row["fromCol"] });
             }
           }
         } catch {
@@ -126,12 +125,12 @@ export function createDetectSchemaRisksTool(
         for (const row of tablesResult.rows ?? []) {
           const name = row["name"] as string;
           if (excludeSystem && isSpatialiteSystemTable(name)) continue;
-          tablesToAnalyze.push(name);
           if (virtualTableNames.has(name)) {
             virtualTables.push(name);
-          } else {
-            safeTables.push(name);
+            continue; // Virtual tables manage their own schema, do not analyze them for schema risks
           }
+          tablesToAnalyze.push(name);
+          safeTables.push(name);
         }
         
         // Batch row counts to avoid N+1 queries
@@ -164,33 +163,7 @@ export function createDetectSchemaRisksTool(
           }
         }
         
-        const V_BATCH_SIZE = 10;
-        for (let i = 0; i < virtualTables.length; i += V_BATCH_SIZE) {
-          const batch = virtualTables.slice(i, i + V_BATCH_SIZE);
-          const queryParts = batch.map(
-            (t) =>
-              `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as cnt FROM ${quoteIdentifier(t)}`,
-          );
-          const query = queryParts.join(" UNION ALL ");
-          try {
-            const countResult = await adapter.executeReadQuery(query);
-            for (const row of countResult.rows ?? []) {
-              rowCounts.set(row["tableName"] as string, toNum(row["cnt"]));
-            }
-          } catch {
-            for (const t of batch) {
-              try {
-                const res = await adapter.executeReadQuery(
-                  `SELECT COUNT(*) as cnt FROM ${quoteIdentifier(t)}`,
-                );
-                rowCounts.set(t, toNum(res.rows?.[0]?.["cnt"]));
-              } catch {
-                rowCounts.set(t, 0);
-              }
-            }
-          }
-        }
-
+        // Removed virtualTables row counting as they are excluded from analysis
         const tableInfoByName = new Map<string, NonNullable<typeof schema.tables>[0]>();
         for (const t of schema.tables ?? []) {
           tableInfoByName.set(t.name, t);
@@ -246,6 +219,8 @@ export function createDetectSchemaRisksTool(
 
           for (const fk of foreignKeys) {
             const fkCol = fk["from"];
+            const fkSeq = fk["fkSeq"];
+            if (fkSeq !== 0) continue; // Only check the leading column of the foreign key constraint
             if (
               typeof fkCol === "string" &&
               !indexedFirstColumns.has(fkCol.toLowerCase()) &&
