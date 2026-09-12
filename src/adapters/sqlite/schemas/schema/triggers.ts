@@ -49,7 +49,9 @@ export const CreateTriggerSchema = z.object({
       (val) => (typeof val === "string" ? val.toUpperCase() : val),
       z.enum(["BEFORE", "AFTER", "INSTEAD OF"])
     )
-    .describe("When the trigger fires relative to the event"),
+    .optional()
+    .default("BEFORE")
+    .describe("When the trigger fires relative to the event (default: BEFORE)"),
   event: z
     .preprocess(
       (val) => (typeof val === "string" ? val.toUpperCase() : val),
