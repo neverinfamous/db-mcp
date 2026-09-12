@@ -70,6 +70,14 @@ export const DropTableOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
+const coerceBoolean = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    if (val.toLowerCase() === "true" || val === "1") return true;
+    if (val.toLowerCase() === "false" || val === "0") return false;
+  }
+  return val;
+};
+
 export const CreateTableSchema = z.object({
   table: z.string().default("").describe("Name of the table to create"),
   tableName: z.string().optional().describe("Alias for table"),
@@ -78,10 +86,10 @@ export const CreateTableSchema = z.object({
       z.object({
         name: z.string(),
         type: z.string(),
-        nullable: z.boolean().optional().default(true),
-        primaryKey: z.boolean().optional().default(false),
-        autoIncrement: z.boolean().optional().default(false),
-        unique: z.boolean().optional().default(false),
+        nullable: z.preprocess(coerceBoolean, z.boolean().optional().default(true)),
+        primaryKey: z.preprocess(coerceBoolean, z.boolean().optional().default(false)),
+        autoIncrement: z.preprocess(coerceBoolean, z.boolean().optional().default(false)),
+        unique: z.preprocess(coerceBoolean, z.boolean().optional().default(false)),
         defaultValue: z.unknown().optional(),
         generatedAs: z.string().optional().describe("Expression for generated column (e.g. 'price * quantity')"),
         generatedType: z.enum(["VIRTUAL", "STORED"]).optional().describe("Type of generated column (defaults to VIRTUAL)"),
@@ -111,18 +119,8 @@ export const CreateTableSchema = z.object({
     .array(z.string())
     .optional()
     .describe("CHECK constraints (e.g., 'price > 0')"),
-  ifNotExists: z
-    .boolean()
-    .optional()
-    .default(true)
-    .describe("Add IF NOT EXISTS clause"),
-  strict: z
-    .boolean()
-    .optional()
-    .default(false)
-    .describe(
-      "Create a STRICT table (SQLite 3.37+). Enforces column type checking instead of dynamic typing.",
-    ),
+  ifNotExists: z.preprocess(coerceBoolean, z.boolean().optional().default(true).describe("Add IF NOT EXISTS clause")),
+  strict: z.preprocess(coerceBoolean, z.boolean().optional().default(false).describe("Create a STRICT table (SQLite 3.37+). Enforces column type checking instead of dynamic typing.")),
 });
 
 export const DescribeTableSchema = z.object({
@@ -133,21 +131,11 @@ export const DescribeTableSchema = z.object({
 export const DropTableSchema = z.object({
   table: z.string().default("").describe("Name of the table to drop"),
   tableName: z.string().optional().describe("Alias for table"),
-  ifExists: z
-    .boolean()
-    .optional()
-    .default(true)
-    .describe("Add IF EXISTS clause"),
+  ifExists: z.preprocess(coerceBoolean, z.boolean().optional().default(false).describe("Add IF EXISTS clause")),
 });
 
 export const ListTablesSchema = z.object({
-  excludeSystemTables: z
-    .boolean()
-    .optional()
-    .default(true)
-    .describe(
-      "Exclude SpatiaLite system tables (geometry_columns, spatial_ref_sys, etc.)",
-    ),
+  excludeSystemTables: z.preprocess(coerceBoolean, z.boolean().optional().default(true).describe("Exclude SpatiaLite system tables (geometry_columns, spatial_ref_sys, etc.)")),
 });
 
 export type CreateTableInput = z.infer<typeof CreateTableSchema>;
