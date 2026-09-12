@@ -62,7 +62,13 @@ export function createVectorCreateTableTool(
         ];
 
         if (input.additionalColumns.length > 0) {
+          const reservedNames = ["id", "vector", "dimensions"];
           for (const col of input.additionalColumns) {
+            if (reservedNames.includes(col.name.toLowerCase())) {
+              throw new ValidationError(
+                `Column name '${col.name}' is reserved in vector tables`
+              );
+            }
             const colName = sanitizeIdentifier(col.name);
             let safeType = "";
             try {
