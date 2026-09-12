@@ -26,14 +26,8 @@ const coerceNumberArray = (val: unknown): unknown => {
       /* ignore */
     }
     if (val.includes(",")) {
-      const parts = val
-        .split(",")
-        .map((s) => s.trim())
-        .filter((s) => s.length > 0);
-      const nums = parts.map(Number);
-      if (nums.length > 0 && nums.every((n) => !Number.isNaN(n))) {
-        return nums;
-      }
+      const parts = val.split(",").map((s) => s.trim());
+      return parts.map(toNum);
     }
   } else if (val instanceof Float32Array || val instanceof Float64Array) {
     return Array.from(val);
