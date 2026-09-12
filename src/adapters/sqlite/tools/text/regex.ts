@@ -121,10 +121,9 @@ export function createRegexExtractTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Validate and quote identifiers, then verify column exists
         const table = sanitizeIdentifier(input.table);
-        const column = sanitizeIdentifier(input.column);
         await validateColumnExists(adapter, input.table, input.column);
 
-        let sql = `SELECT rowid as id, ${column} as value FROM ${table}`;
+        let sql = `SELECT * FROM ${table}`;
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
           if (whereSql !== "") {
@@ -139,7 +138,7 @@ export function createRegexExtractTool(adapter: SqliteAdapter): ToolDefinition {
         // Apply regex safely in JavaScript
         const rawRows = result.rows ?? [];
         const values = rawRows.map(row => {
-            const rawValue = row["value"];
+            const rawValue = row[input.column];
             let value: string | null;
             if (rawValue === null || rawValue === undefined) {
               value = null;
@@ -168,14 +167,7 @@ export function createRegexExtractTool(adapter: SqliteAdapter): ToolDefinition {
             const extracted = extractResults[i];
             const row = rawRows[i];
             if (extracted !== undefined && row) {
-                const rawRowid = row["id"];
-                const rowid =
-                  typeof rawRowid === "number"
-                    ? rawRowid
-                    : typeof rawRowid === "string"
-                      ? parseInt(rawRowid, 10) || 0
-                      : 0;
-                extracts.push({ rowid, extracted });
+                extracts.push({ ...row, extracted });
             }
         }
 
@@ -210,10 +202,9 @@ export function createRegexMatchTool(adapter: SqliteAdapter): ToolDefinition {
         const queryParams: unknown[] = [];
         // Validate and quote identifiers, then verify column exists
         const table = sanitizeIdentifier(input.table);
-        const column = sanitizeIdentifier(input.column);
         await validateColumnExists(adapter, input.table, input.column);
 
-        let sql = `SELECT rowid as id, ${column} as value FROM ${table}`;
+        let sql = `SELECT * FROM ${table}`;
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
           if (whereSql !== "") {
@@ -228,7 +219,7 @@ export function createRegexMatchTool(adapter: SqliteAdapter): ToolDefinition {
         // Apply regex safely in JavaScript
         const rawRows = result.rows ?? [];
         const values = rawRows.map(row => {
-            const rawValue = row["value"];
+            const rawValue = row[input.column];
             let value: string | null;
             if (rawValue === null || rawValue === undefined) {
               value = null;
@@ -256,15 +247,7 @@ export function createRegexMatchTool(adapter: SqliteAdapter): ToolDefinition {
             if (matches.length >= (input.limit ?? 100)) break;
             const row = rawRows[i];
             if (matchResults[i] && row) {
-                // Ensure rowid is a number for output schema compliance
-                const rawRowid = row["id"];
-                const rowid =
-                  typeof rawRowid === "number"
-                    ? rawRowid
-                    : typeof rawRowid === "string"
-                      ? parseInt(rawRowid, 10) || 0
-                      : 0;
-                matches.push({ ...row, rowid });
+                matches.push({ ...row });
             }
         }
 
@@ -298,10 +281,9 @@ export function createTextSplitTool(adapter: SqliteAdapter): ToolDefinition {
         const queryParams: unknown[] = [];
         // Validate and quote identifiers, then verify column exists
         const table = sanitizeIdentifier(input.table);
-        const column = sanitizeIdentifier(input.column);
         await validateColumnExists(adapter, input.table, input.column);
 
-        let sql = `SELECT rowid as id, ${column} as value FROM ${table}`;
+        let sql = `SELECT * FROM ${table}`;
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
           if (whereSql !== "") {
@@ -321,14 +303,14 @@ export function createTextSplitTool(adapter: SqliteAdapter): ToolDefinition {
           if (rows.length >= (input.limit ?? 100)) break;
           const row = rawRows[i];
           if (row) {
-            const rawRowid = row["id"];
+            const rawRowid = row["rowid"] ?? row["id"];
             const rowid =
               typeof rawRowid === "number"
                 ? rawRowid
                 : typeof rawRowid === "string"
                   ? parseInt(rawRowid, 10) || 0
-                  : 0;
-            const rawValue = row["value"];
+                  : i;
+            const rawValue = row[input.column];
             let original: string;
             let parts: string[];
             if (rawValue === null || rawValue === undefined) {
