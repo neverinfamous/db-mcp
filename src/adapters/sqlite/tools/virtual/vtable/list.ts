@@ -40,15 +40,22 @@ export function createListVirtualTablesTool(
           const row = rows[i];
           if (row) {
             const sqlStr = typeof row["sql"] === "string" ? row["sql"] : "";
-            // Remove C-style and SQL-style comments from the beginning
-            const cleanedSql = sqlStr.replace(/^(?:\s+|--[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)*/, "");
-            if (!/^CREATE\s+VIRTUAL\s+TABLE/i.test(cleanedSql)) {
+            // We use a robust regex to ensure it is actually a virtual table
+            if (!/^CREATE\s+(?:(?:--[^\n]*\n|\/\*[\s\S]*?\*\/)\s*)*VIRTUAL\s+(?:(?:--[^\n]*\n|\/\*[\s\S]*?\*\/)\s*)*TABLE/i.test(sqlStr.trim())) {
               continue;
             }
-            const match = /USING\s+(?:["'`[])?([^"'`\]\s(]+)/i.exec(cleanedSql);
+            
+            // Clean up comments from the entire string before extracting module name
+            const cleanedSql = sqlStr.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/--.*$/gm, ' ');
+            const match = /USING\s+("[^"]+"|'[^']+'|`[^`]+`|\[[^\]]+\]|[^\s(;]+)/i.exec(cleanedSql);
+            let moduleName = "unknown";
+            if (match?.[1]) {
+              moduleName = match[1].replace(/^["'`[]|["'`\]]$/g, "");
+            }
+            
             virtualTables.push({
               name: typeof row["name"] === "string" ? row["name"] : "",
-              module: match?.[1] ?? "unknown",
+              module: moduleName,
               sql: sqlStr,
             });
           }
