@@ -46,7 +46,8 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
           const sanitizedQuery = sanitizeFtsQuery(input.query);
           if (sanitizedQuery) {
             const queryEscaped = sanitizedQuery.replace(/'/g, "''");
-            const ftsSql = `SELECT rowid as id, rank as score FROM ${table} WHERE ${table} MATCH '${queryEscaped}' ORDER BY rank LIMIT 1000`;
+            const ftsTableName = input.ftsTable ? sanitizeIdentifier(input.ftsTable) : table;
+            const ftsSql = `SELECT rowid as id, rank as score FROM ${ftsTableName} WHERE ${ftsTableName} MATCH '${queryEscaped}' ORDER BY rank LIMIT 1000`;
             const result = await adapter.executeReadQuery(ftsSql, []);
             const rows = result.rows ?? [];
             const n = rows.length;

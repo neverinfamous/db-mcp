@@ -130,7 +130,8 @@ sqlite_advanced_search({
 
 // Hybrid Search — combines FTS5 text search and vector embedding search via Reciprocal Rank Fusion (RRF)
 sqlite_hybrid_search({
-  table: "articles_fts",
+  table: "articles",
+  ftsTable: "articles_fts", // optionally specify FTS virtual table if different from table
   query: "machine learning",
   vectorColumn: "embedding",
   queryVector: [0.1, 0.2, 0.3], // vector data from external embedding API

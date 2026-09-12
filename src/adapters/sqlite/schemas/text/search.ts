@@ -198,6 +198,7 @@ export const HybridSearchSchema = z.object({
     .optional()
     .default("cosine")
     .describe("Vector similarity metric"),
+  ftsTable: z.string().optional().describe("Optional FTS virtual table name. If provided, text search runs against this table and vector search against 'table' (assuming they share rowids)."),
 });
 
 export const TextSentimentSchema = z.object({
