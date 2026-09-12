@@ -137,11 +137,12 @@ export function createTextTrimTool(adapter: SqliteAdapter): ToolDefinition {
         const input = TextTrimSchema.parse(params);
         const queryParams: unknown[] = [];
 
+        const normalizedMode = input.mode ? input.mode.toLowerCase() : "both";
+
         // Handler-side enum validation (schema uses z.string() to prevent raw MCP -32602)
         if (
-          input.mode !== undefined &&
           !VALID_TRIM_MODES.includes(
-            input.mode as (typeof VALID_TRIM_MODES)[number],
+            normalizedMode as (typeof VALID_TRIM_MODES)[number],
           )
         ) {
           throw new ValidationError(
@@ -155,7 +156,7 @@ export function createTextTrimTool(adapter: SqliteAdapter): ToolDefinition {
         await validateColumnExists(adapter, input.table, input.column);
 
         let trimFunc: string;
-        switch (input.mode) {
+        switch (normalizedMode) {
           case "left":
             trimFunc = "ltrim";
             break;
