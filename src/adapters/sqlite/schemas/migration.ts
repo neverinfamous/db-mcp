@@ -160,6 +160,16 @@ export const MigrationRecordValidationSchema =
         message: "Either sql or migrationSql must be provided",
       });
     }
+    if (data.appliedAt) {
+      const d = new Date(data.appliedAt);
+      if (isNaN(d.getTime())) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["appliedAt"],
+          message: "appliedAt must be a valid timestamp string",
+        });
+      }
+    }
   });
 
 export const MigrationApplySchema = MigrationRecordSchema;
