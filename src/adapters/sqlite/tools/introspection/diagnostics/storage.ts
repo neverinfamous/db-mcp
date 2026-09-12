@@ -114,8 +114,15 @@ export function createStorageAnalysisTool(
                ORDER BY size_bytes DESC`,
             );
 
+            // Filter system tables and apply limit before expensive COUNT(*) queries
+            let validRows = dbstatResult.rows ?? [];
+            if (excludeSystem) {
+              validRows = validRows.filter(r => !isSpatialiteSystemTable(r["name"] as string));
+            }
+            validRows = validRows.slice(0, limit);
+
             // Fetch row counts in batches to avoid N+1 queries
-            const targetTables = (dbstatResult.rows ?? []).map(r => r["name"] as string);
+            const targetTables = validRows.map(r => r["name"] as string);
             const rowCounts = new Map<string, number>();
             const BATCH_SIZE = 50;
             for (let i = 0; i < targetTables.length; i += BATCH_SIZE) {
@@ -140,7 +147,7 @@ export function createStorageAnalysisTool(
                }
             }
 
-            for (const row of dbstatResult.rows ?? []) {
+            for (const row of validRows) {
               const tableName = row["name"] as string;
               const sizeBytes = Number(row["size_bytes"] ?? 0);
               const pageCount = Number(row["page_count"] ?? 0);
@@ -160,11 +167,6 @@ export function createStorageAnalysisTool(
               });
             }
 
-            // Filter SpatiaLite system tables, then apply limit
-            if (excludeSystem) {
-              tables = tables.filter((t) => !isSpatialiteSystemTable(t.name));
-            }
-            tables = tables.slice(0, limit);
           } catch {
             // dbstat not available — fallback to basic table list
             const tablesResult = await adapter.executeReadQuery(

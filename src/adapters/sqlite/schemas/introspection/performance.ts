@@ -212,7 +212,8 @@ export const MigrationRisksSchema = z
         (val: unknown): unknown => (typeof val === "string" ? [val] : val),
         z
           .array(z.string().min(1, "statement cannot be empty string"))
-          .min(1, "statements array cannot be empty"),
+          .min(1, "statements array cannot be empty")
+          .max(100, "Maximum 100 statements can be analyzed at once"),
       )
       .optional()
       .describe("Array of DDL statements to analyze for risks"),
