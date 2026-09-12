@@ -137,6 +137,10 @@ export const MigrationRecordSchema = z.object({
     .string()
     .optional()
     .describe("Who/what applied this migration (e.g., agent name, user)"),
+  appliedAt: z
+    .string()
+    .optional()
+    .describe("ISO 8601 timestamp of when it was applied (defaults to now)"),
 });
 
 export const MigrationRecordValidationSchema =

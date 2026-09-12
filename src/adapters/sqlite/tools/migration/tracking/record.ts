@@ -85,8 +85,8 @@ export function createMigrationRecordTool(
 
         try {
           await adapter.executeQuery(
-            `INSERT INTO "${MIGRATIONS_TABLE}" (version, description, migration_sql, rollback_sql, migration_hash, source_system, applied_by, status)
-             VALUES (?, ?, ?, ?, ?, ?, ?, 'recorded')`,
+            `INSERT INTO "${MIGRATIONS_TABLE}" (version, description, migration_sql, rollback_sql, migration_hash, source_system, applied_by, status${input.appliedAt ? ", applied_at" : ""})
+             VALUES (?, ?, ?, ?, ?, ?, ?, 'recorded'${input.appliedAt ? ", datetime(?)" : ""})`,
             [
               input.version,
               input.description ?? null,
@@ -95,6 +95,7 @@ export function createMigrationRecordTool(
               hash,
               input.sourceSystem ?? "manual",
               input.appliedBy ?? null,
+              ...(input.appliedAt ? [input.appliedAt] : []),
             ],
           );
         } catch (err: unknown) {

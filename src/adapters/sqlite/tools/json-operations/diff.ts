@@ -95,7 +95,7 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
           json_extract(${column}, ?) as path2_value,
           json_type(${column}, ?) as path2_type
         FROM ${table}
-        WHERE json_error_position(${column}) = 0`;
+        WHERE (json_error_position(${column}) = 0 OR ${column} IS NULL)`;
 
         const queryParams: unknown[] = [
           input.path1,

@@ -23,6 +23,7 @@ sqlite_migration_record({
   description: "Initial schema (pre-existing)",
   sql: "CREATE TABLE orders (...)",
   sourceSystem: "manual",
+  appliedAt: "2024-01-10T08:00:00Z" // Optional: record the original application date
 });
 
 // Rollback by ID or version — requires rollbackSql to have been recorded
