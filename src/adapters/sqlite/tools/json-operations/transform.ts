@@ -419,8 +419,12 @@ export function createJsonNormalizeColumnTool(
             const needsFormatChange =
               (wasJsonb && targetFormat === "text") ||
               (!wasJsonb && targetFormat === "jsonb");
+            
+            // If it's stored as text, we must also check if the raw text differs from normalized text
+            // (e.g. if the raw text had extra spaces but SQLite's json() already stripped them)
+            const isTextButMismatched = !wasJsonb && typeof rawData === "string" && rawData !== normalized;
 
-            if (wasModified || needsFormatChange) {
+            if (wasModified || needsFormatChange || isTextButMismatched) {
               if (shouldOutputJsonb) {
                 updatesJsonb.push({ idValues, normalized });
               } else {
