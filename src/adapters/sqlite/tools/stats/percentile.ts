@@ -52,7 +52,7 @@ export function createPercentileTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
 
-        let countSql = `SELECT COUNT(${column}) as count FROM ${table} WHERE ${column} IS NOT NULL`;
+        let countSql = `SELECT COUNT(${column}) as count FROM ${table} WHERE ${column} IS NOT NULL AND typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999`;
         if (whereSql !== "") {
           countSql += ` AND (${whereSql})`;
         }
@@ -78,7 +78,7 @@ export function createPercentileTool(adapter: SqliteAdapter): ToolDefinition {
             const index = Math.ceil((p / 100) * count) - 1;
             const safeIndex = Math.max(0, Math.min(index, count - 1));
             
-            let pSql = `SELECT ${column} FROM ${table} WHERE ${column} IS NOT NULL`;
+            let pSql = `SELECT ${column} FROM ${table} WHERE ${column} IS NOT NULL AND typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999`;
             if (whereSql !== "") {
               pSql += ` AND (${whereSql})`;
             }

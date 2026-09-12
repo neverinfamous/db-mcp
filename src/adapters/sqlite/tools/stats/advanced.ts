@@ -203,7 +203,8 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
         const validColumns: string[] = [];
         for (const col of columns) {
           const colType = columnTypeMap.get(col.toLowerCase()) ?? "";
-          const isNumeric = [...numericTypes].some(
+          const isExplicit = input.columns && input.columns.some(c => c.toLowerCase() === col.toLowerCase());
+          const isNumeric = isExplicit || [...numericTypes].some(
             (nt) => colType === nt || colType.startsWith(nt),
           );
           if (!isNumeric) {

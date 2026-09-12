@@ -82,7 +82,8 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
           SUM(CAST(${col1} AS REAL) * CAST(${col1} AS REAL)) as sumX2,
           SUM(CAST(${col2} AS REAL) * CAST(${col2} AS REAL)) as sumY2
           FROM ${table}
-          WHERE ${col1} IS NOT NULL AND ${col2} IS NOT NULL`;
+          WHERE ${col1} IS NOT NULL AND typeof(${col1}) IN ('integer', 'real') AND ${col1} > -9e999 AND ${col1} < 9e999 
+            AND ${col2} IS NOT NULL AND typeof(${col2}) IN ('integer', 'real') AND ${col2} > -9e999 AND ${col2} < 9e999`;
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
           if (whereSql !== "") {
