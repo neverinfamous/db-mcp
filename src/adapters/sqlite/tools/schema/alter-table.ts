@@ -100,10 +100,11 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         quotedTable = sanitizeIdentifier(input.table);
       } catch {
+        const truncatedTable = input.table.length > 50 ? input.table.substring(0, 50) + "..." : input.table;
         return {
           ...formatHandlerError(
             new ValidationError(
-              `Invalid table name '${input.table}': must be a non-empty string starting with a letter or underscore`,
+              `Invalid table name '${truncatedTable}': must be a non-empty string starting with a letter or underscore`,
             ),
           ),
           sql: "",
@@ -385,12 +386,13 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
 
             // Validate new table name
             try {
-              sanitizeIdentifier(input.newName);
+              quoteIdentifier(input.newName);
             } catch {
+              const truncatedNewName = input.newName.length > 50 ? input.newName.substring(0, 50) + "..." : input.newName;
               return {
                 ...formatHandlerError(
                   new ValidationError(
-                    `Invalid new table name '${input.newName}': must be a non-empty string starting with a letter or underscore`,
+                    `Invalid new table name '${truncatedNewName}': must be a non-empty string starting with a letter or underscore`,
                   ),
                 ),
                 sql: "",

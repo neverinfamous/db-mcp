@@ -74,10 +74,11 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
         try {
           quoteIdentifier(input.table);
         } catch {
+          const truncatedTable = input.table.length > 50 ? input.table.substring(0, 50) + "..." : input.table;
           return {
             ...formatHandlerError(
               new ValidationError(
-                `Invalid table name '${input.table}': must be a non-empty string without null bytes`,
+                `Invalid table name '${truncatedTable}': must be a non-empty string without null bytes`,
               ),
             ),
             count: 0,

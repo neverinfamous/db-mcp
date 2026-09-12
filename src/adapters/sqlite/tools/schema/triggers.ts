@@ -65,8 +65,9 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
           try {
             quoteIdentifier(input.table);
           } catch {
+            const truncatedTable = input.table.length > 50 ? input.table.substring(0, 50) + "..." : input.table;
             return formatHandlerError(
-              new ValidationError(`Invalid table name '${input.table}': must be a valid identifier`),
+              new ValidationError(`Invalid table name '${truncatedTable}': must be a valid identifier`),
             );
           }
           const tableCheck = await adapter.executeReadQuery(
@@ -178,10 +179,11 @@ export function createCreateTriggerTool(
         quoteIdentifier(input.name);
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : String(error);
+        const truncatedName = input.name.length > 50 ? input.name.substring(0, 50) + "..." : input.name;
         return {
           ...formatHandlerError(
             new ValidationError(
-              `Invalid trigger name '${input.name}': ${msg}`,
+              `Invalid trigger name '${truncatedName}': ${msg}`,
             ),
           ),
           sql: "",
@@ -206,10 +208,11 @@ export function createCreateTriggerTool(
         quotedTable = quoteIdentifier(input.table);
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : String(error);
+        const truncatedTable = input.table.length > 50 ? input.table.substring(0, 50) + "..." : input.table;
         return {
           ...formatHandlerError(
             new ValidationError(
-              `Invalid table name '${input.table}': ${msg}`,
+              `Invalid table name '${truncatedTable}': ${msg}`,
             ),
           ),
           sql: "",

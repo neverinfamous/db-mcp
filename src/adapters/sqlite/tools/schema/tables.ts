@@ -82,10 +82,11 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         safeTable = quoteIdentifier(input.table);
       } catch (err: unknown) {
+        const truncatedTable = input.table.length > 50 ? input.table.substring(0, 50) + "..." : input.table;
         return {
           ...formatHandlerError(
             new ValidationError(
-              `Invalid table name '${input.table}': ${err instanceof Error ? err.message : String(err)}`,
+              `Invalid table name '${truncatedTable}': ${err instanceof Error ? err.message : String(err)}`,
             ),
           ),
           sql: "",
