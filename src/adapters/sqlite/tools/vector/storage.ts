@@ -123,6 +123,12 @@ export async function validateDimensions(
     const defaultMatch = /dimensions\s+INTEGER\s+DEFAULT\s+(\d+)/i.exec(ddlSql);
     if (defaultMatch?.[1]) {
       expectedDims = parseInt(defaultMatch[1], 10);
+    } else if (vectorColumn) {
+      const escapedCol = vectorColumn.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const typeMatch = new RegExp(`(?:\"|'|\\[|\`)?${escapedCol}(?:\"|'|\\]|\`)?\\s+(?:FLOAT32|FLOAT|NUMERIC|VECTOR)\\s*\\(\\s*(\\d+)\\s*\\)`, 'i').exec(ddlSql);
+      if (typeMatch?.[1]) {
+        expectedDims = parseInt(typeMatch[1], 10);
+      }
     }
   }
 
