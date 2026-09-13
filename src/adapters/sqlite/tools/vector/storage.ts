@@ -125,7 +125,7 @@ export async function validateDimensions(
       expectedDims = parseInt(defaultMatch[1], 10);
     } else if (vectorColumn) {
       const escapedCol = vectorColumn.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const typeMatch = new RegExp(`(?:\"|'|\\[|\`)?${escapedCol}(?:\"|'|\\]|\`)?\\s+(?:FLOAT32|FLOAT|NUMERIC|VECTOR)\\s*\\(\\s*(\\d+)\\s*\\)`, 'i').exec(ddlSql);
+      const typeMatch = new RegExp(`(?:"|'|\\[|\`)?${escapedCol}(?:"|'|\\]|\`)?\\s+(?:FLOAT32|FLOAT|NUMERIC|VECTOR)\\s*\\(\\s*(\\d+)\\s*\\)`, 'i').exec(ddlSql);
       if (typeMatch?.[1]) {
         expectedDims = parseInt(typeMatch[1], 10);
       }
