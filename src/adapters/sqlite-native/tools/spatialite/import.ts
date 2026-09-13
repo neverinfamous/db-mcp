@@ -220,9 +220,10 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
         );
         const isValid = wktCheck.rows?.[0]?.["valid"];
         if (isValid !== 1) {
+          const preview = wkt.length > 50 ? wkt.substring(0, 50) + "..." : wkt;
           return {
             success: false,
-            error: `Invalid WKT geometry: '${wkt}' could not be parsed`,
+            error: `Invalid WKT geometry: '${preview}' could not be parsed`,
             code: "VALIDATION_ERROR",
             category: "validation" as const,
             recoverable: false,
