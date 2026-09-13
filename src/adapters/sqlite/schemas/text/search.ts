@@ -91,6 +91,8 @@ export const HybridSearchOutputSchema = z
           .loose(),
       )
       .optional(),
+    skipped: z.number().optional(),
+    warning: z.string().optional(),
   })
   .extend(ErrorFieldsMixin.shape);
 

@@ -7,7 +7,7 @@ import type {
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import { sanitizeIdentifier } from "../../../../utils/index.js";
-import { formatHandlerError } from "../../../../utils/errors/index.js";
+import { formatHandlerError, ValidationError } from "../../../../utils/errors/index.js";
 import {
   HybridSearchOutputSchema,
   HybridSearchSchema,
@@ -41,6 +41,38 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
         const vectorColumn = sanitizeIdentifier(input.vectorColumn);
         await validateColumnExists(adapter, input.table, input.vectorColumn);
 
+        if (input.queryVector.length === 0) {
+          throw new ValidationError(
+            "queryVector is required and must be a non-empty array of numbers",
+          );
+        }
+
+        // Validate dimensions against table schema
+        let expectedDims: number | undefined;
+        try {
+          // Import inline to avoid circular dependencies or structural issues if needed, but we can also just import at top.
+          const { validateDimensions } = await import("../vector/storage.js");
+          const dims = await validateDimensions(
+            adapter,
+            input.table,
+            table,
+            input.vectorColumn,
+          );
+          expectedDims = dims.expectedDims;
+        } catch {
+          // Table lacks dimensions column — skip validation
+        }
+
+        if (
+          expectedDims !== undefined &&
+          input.queryVector.length !== expectedDims
+        ) {
+          throw new ValidationError(
+            `Dimension mismatch: queryVector has ${input.queryVector.length} dimensions but table expects ${expectedDims}`,
+            "DIMENSION_MISMATCH"
+          );
+        }
+
         let textResults: { id: number; rank: number }[] = [];
         try {
           const sanitizedQuery = sanitizeFtsQuery(input.query);
@@ -71,6 +103,7 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
         const queryVector = input.queryVector;
 
         const vecScored: { id: number; score: number }[] = [];
+        let skipped = 0;
         for (const row of vecResult.rows ?? []) {
           try {
             const storedVector = parseVector(row["vec"]);
@@ -89,6 +122,7 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
             }
             vecScored.push({ id: Number(row["id"] ?? row["rowid"]), score });
           } catch {
+            skipped++;
             // skip bad vectors and mismatched dimensions
           }
         }
@@ -156,12 +190,20 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
                 : null,
           }));
 
-        return {
+        const response: Record<string, unknown> = {
           success: true,
           query: input.query.length > 100 ? input.query.slice(0, 100) + "..." : input.query,
           matchCount: combined.size,
           results: sortedCombined,
         };
+
+        if (skipped > 0) {
+          response["skipped"] = skipped;
+          response["warning"] =
+            `${skipped} vector(s) skipped due to dimension mismatch or parse errors`;
+        }
+
+        return response;
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
