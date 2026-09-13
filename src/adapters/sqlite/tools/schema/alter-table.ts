@@ -454,7 +454,16 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
           sql,
         };
       } catch (error: unknown) {
-        return { ...formatHandlerError(error), sql: "" };
+        const formatted = formatHandlerError(error);
+        if (formatted.code === "TABLE_NOT_FOUND" && typeof formatted.details?.['resourceName'] === "string") {
+          const missingTable = formatted.details['resourceName'].replace(/^main\./, "");
+          if (missingTable.toLowerCase() !== actualTableName.toLowerCase()) {
+            formatted.error = `ALTER TABLE failed due to broken database schema. SQLite requires all views and triggers to be valid before altering tables, but it found a reference to missing table '${missingTable}'. Please drop or fix the broken view/trigger.`;
+            formatted.code = "SCHEMA_CORRUPTION";
+            formatted.suggestion = undefined;
+          }
+        }
+        return { ...formatted, sql: "" };
       }
     },
   };
