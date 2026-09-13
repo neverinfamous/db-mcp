@@ -486,7 +486,7 @@ export function createAnalyzeJsonSchemaTool(
         const sampleSize = result.rows?.length ?? 0;
 
         // Mark missing properties as nullable (recursively)
-        const markNullable = (props: Record<string, PropertyType>, parentCount: number) => {
+        const markNullable = (props: Record<string, PropertyType>, parentCount: number): void => {
           for (const prop of Object.values(props)) {
             if (prop.count < parentCount) {
               prop.nullable = true;
