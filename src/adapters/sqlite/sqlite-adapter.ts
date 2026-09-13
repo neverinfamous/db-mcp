@@ -49,7 +49,7 @@ import {
   fallBackGetSchema,
 } from "./sqlite-adapter/schema.js";
 
-const DDL_NAME_REGEX = /(?:table|view|index)\s+([a-zA-Z0-9_]+)/i;
+const DDL_NAME_REGEX = /(?:table|view|index)(?:\s+IF\s+NOT\s+EXISTS)?\s+([a-zA-Z0-9_]+)/i;
 
 /**
  * SQLite Database Adapter

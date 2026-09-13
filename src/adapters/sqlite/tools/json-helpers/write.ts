@@ -37,6 +37,7 @@ import {
 } from "../../../../utils/errors/index.js";
 
 import { serializeJson } from "./helpers.js";
+import { validateColumnExists } from "../column-validation.js";
 
 /**
  * Insert JSON data as a new row
@@ -65,6 +66,7 @@ export function createJsonInsertTool(adapter: SqliteAdapter): ToolDefinition {
         // Validate table and column names
         const safeTable = quoteIdentifier(input.table);
         const safeColumn = quoteIdentifier(input.column);
+        await validateColumnExists(adapter, input.table, input.column);
 
         if (input.data === undefined) {
           throw new ValidationError(
@@ -131,6 +133,7 @@ export function createJsonUpdateTool(adapter: SqliteAdapter): ToolDefinition {
         // Validate table and column names
         const safeTable = quoteIdentifier(input.table);
         const safeColumn = quoteIdentifier(input.column);
+        await validateColumnExists(adapter, input.table, input.column);
 
         // Validate JSON path format
         validateJsonPath(input.path);
@@ -148,19 +151,17 @@ export function createJsonUpdateTool(adapter: SqliteAdapter): ToolDefinition {
         const valueJson = serializeJson(input.value);
         // validateWhereClause() removed
         const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
+        
+        const baseCondition = `(json_error_position(${safeColumn}) = 0 OR ${safeColumn} IS NULL)`;
         let sql: string;
         
         if (isJsonbSupported()) {
           sql = `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN typeof(${safeColumn}) = 'blob' THEN jsonb_replace(${safeColumn}, ?, json(?)) ELSE json_replace(${safeColumn}, ?, json(?)) END`;
-          if (whereSql) {
-            sql += ` WHERE ${whereSql}`;
-          }
+          sql += ` WHERE ${baseCondition}${whereSql ? " AND (" + whereSql + ")" : ""}`;
           queryParams.push(input.path, valueJson, input.path, valueJson, ...whereParams);
         } else {
           sql = `UPDATE ${safeTable} SET ${safeColumn} = json_replace(${safeColumn}, ?, json(?))`;
-          if (whereSql) {
-            sql += ` WHERE ${whereSql}`;
-          }
+          sql += ` WHERE ${baseCondition}${whereSql ? " AND (" + whereSql + ")" : ""}`;
           queryParams.push(input.path, valueJson, ...whereParams);
         }
 
@@ -211,6 +212,7 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
         // Validate names
         const safeTable = quoteIdentifier(input.table);
         const safeColumn = quoteIdentifier(input.column);
+        await validateColumnExists(adapter, input.table, input.column);
 
         if (input.mergeData === undefined) {
           throw new ValidationError(
@@ -226,6 +228,8 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Use json_patch for deep merge (RFC 7396) or json_set for shallow merge
         const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
+        
+        const baseCondition = `(json_error_position(${safeColumn}) = 0 OR ${safeColumn} IS NULL)`;
         let sql: string;
         
         // Deep merge or non-object primitives -> use json_patch
@@ -281,9 +285,7 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
         
-        if (whereSql) {
-          sql += ` WHERE ${whereSql}`;
-        }
+        sql += ` WHERE ${baseCondition}${whereSql ? " AND (" + whereSql + ")" : ""}`;
         queryParams.push(...whereParams);
 
         const result = await adapter.executeWriteQuery(sql, queryParams);
