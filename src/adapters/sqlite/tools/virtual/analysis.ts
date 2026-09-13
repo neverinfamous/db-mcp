@@ -75,7 +75,12 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
             if (row) {
               const name = row["name"] as string;
               if (!input.table && input.excludeSystemTables) {
-                if (isSpatialiteSystemTable(name) || isSpatialiteSystemIndex(name) || name.includes("_fts_")) {
+                if (
+                  isSpatialiteSystemTable(name) || 
+                  isSpatialiteSystemIndex(name) || 
+                  name.includes("_fts_") || 
+                  name.startsWith("sqlite_")
+                ) {
                   continue;
                 }
               }
@@ -140,7 +145,9 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
               !isSpatialiteSystemTable(row["name"] as string) &&
               !isSpatialiteSystemIndex(row["name"] as string) &&
               // Also filter FTS5 shadow tables (e.g., articles_fts_config, articles_fts_data)
-              !(row["name"] as string).includes("_fts_"),
+              !(row["name"] as string).includes("_fts_") &&
+              // Filter SQLite system tables
+              !(row["name"] as string).startsWith("sqlite_")
           );
           if (stats.length > input.limit) {
             stats = stats.slice(0, input.limit);
