@@ -162,14 +162,22 @@ test.describe.serial("OAuth 2.1 Scope Enforcement E2E", () => {
     serverProcess.stderr?.on("data", (d) => process.stderr.write(`[MCP] ${d}`));
 
     // Wait for server readiness
-    for (let i = 0; i < 30; i++) {
+    let isReady = false;
+    for (let i = 0; i < 60; i++) {
       try {
         const res = await fetch(`http://127.0.0.1:${MCP_PORT}/health`);
-        if (res.ok) break;
+        if (res.ok) {
+          isReady = true;
+          break;
+        }
       } catch {
         // Not ready yet
       }
       await delay(500);
+    }
+    
+    if (!isReady) {
+      throw new Error(`MCP Server failed to start on port ${MCP_PORT} within 30 seconds.`);
     }
   });
 
