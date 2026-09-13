@@ -33,9 +33,12 @@ export function translateSqliteError(
   const message = error instanceof Error ? error.message : String(error);
   const match = findSuggestion(message);
 
+  // Truncate massive SQL strings to prevent error payload bloat
+  const truncatedSql = sql.length > 2000 ? sql.slice(0, 2000) + "... [truncated]" : sql;
+
   // Extract table/column names if possible for better error messages
   const improvedMessage = `${operation} failed: ${message}`;
-  const details: Record<string, unknown> = { sql };
+  const details: Record<string, unknown> = { sql: truncatedSql };
 
   if (match?.code === "TABLE_NOT_FOUND" || match?.code === "OBJECT_NOT_FOUND") {
     const tableName = match.match?.[2] ?? "unknown";
@@ -73,7 +76,7 @@ export function translateSqliteError(
   });
 
   throw new QueryError(improvedMessage, match?.code ?? "DB_QUERY_FAILED", {
-    sql,
+    sql: truncatedSql,
     cause: error instanceof Error ? error : undefined,
     suggestion: match?.suggestion,
   });
