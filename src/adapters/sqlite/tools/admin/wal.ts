@@ -11,7 +11,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { admin } from "../../../../utils/annotations.js";
-import { formatHandlerError, ValidationError } from "../../../../utils/errors/index.js";
+import { formatHandlerError } from "../../../../utils/errors/index.js";
 import { WalSchema, WalOutputSchema } from "../../schemas/admin.js";
 
 export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
@@ -117,16 +117,8 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
             const currentMode =
               (modeResult.rows?.[0]?.["journal_mode"] as string) ?? "unknown";
 
-            if (currentMode !== "wal") {
-              throw new ValidationError(
-                `Cannot checkpoint: database is not in WAL mode (current mode: ${currentMode})`,
-                "VALIDATION_ERROR",
-                {
-                  suggestion: "Switch to WAL mode using action: 'enable' before checkpointing",
-                  details: { journalMode: currentMode },
-                }
-              );
-            }
+            // Removed the WAL mode check here to allow checkpointing 
+            // attached databases that might be in WAL mode even if main is not.
 
             // Run checkpoint with specified mode
             const checkpointResult = await adapter.rawQuery(
@@ -144,7 +136,7 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
             return {
               success: true,
               message: `WAL checkpoint ${statusText} (${input.checkpointMode}): ${checkpointedPages}/${walPages} pages checkpointed`,
-              journalMode: "wal",
+              journalMode: currentMode,
               walPages,
               checkpointedPages,
               busy,
