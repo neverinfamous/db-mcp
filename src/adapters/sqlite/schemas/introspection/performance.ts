@@ -164,6 +164,7 @@ export type StorageAnalysisInput = z.infer<typeof StorageAnalysisSchema>;
 
 export const QueryPlanSchema = z.object({
   sql: z.string().default("").describe("SQL query to analyze (SELECT only)"), query: z.string().optional().describe("Legacy alias for sql"),
+  parameters: z.array(z.unknown()).optional().describe("Optional parameters to bind to the query"),
 });
 
 export type QueryPlanInput = z.infer<typeof QueryPlanSchema>;

@@ -76,6 +76,7 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
 
         const result = await adapter.executeReadQuery(
           `EXPLAIN QUERY PLAN ${sql}`,
+          input.parameters
         );
 
         // Parse plan rows
