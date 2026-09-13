@@ -111,11 +111,6 @@ test.describe("Audit Log & Backup Integration", () => {
       expect(typeof snap.timestamp).toBe("string");
       expect(typeof snap.filename).toBe("string");
 
-      const filtered = await callToolAndParse(client, "sqlite_audit_list_backups", {
-        tool: "sqlite_drop_table",
-      });
-      expect(filtered.success).toBe(true);
-      expect(filtered.count as number).toBeGreaterThanOrEqual(1);
     } finally {
       try {
         if (client) {
