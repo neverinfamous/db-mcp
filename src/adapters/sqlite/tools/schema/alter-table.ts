@@ -70,6 +70,9 @@ async function formatDefaultValue(value: unknown, adapter: SqliteAdapter): Promi
     }
     return `X'${hex}'`;
   } else if (value instanceof Date) {
+    if (isNaN(value.getTime())) {
+      throw new ValidationError(`Invalid Date provided for defaultValue`);
+    }
     return `'${value.toISOString()}'`;
   }
   return `'${JSON.stringify(value).replace(/'/g, "''")}'`;

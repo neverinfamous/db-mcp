@@ -183,6 +183,9 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
               const hex = Buffer.from(col.defaultValue as Uint8Array).toString("hex").toUpperCase();
               defaultVal = `X'${hex}'`;
             } else if (col.defaultValue instanceof Date) {
+              if (isNaN(col.defaultValue.getTime())) {
+                throw new ValidationError(`Invalid Date provided for defaultValue of column '${col.name}'`);
+              }
               defaultVal = `'${col.defaultValue.toISOString()}'`;
             } else {
               defaultVal = `'${JSON.stringify(col.defaultValue).replace(/'/g, "''")}'`;
