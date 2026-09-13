@@ -227,6 +227,16 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
       const validationError = await validateConvenienceTableExists(adapter, input.table);
       if (validationError) return validationError;
 
+      const tableCheck = await adapter.executeReadQuery(
+        `SELECT type FROM pragma_table_list(?) LIMIT 1`,
+        [input.table],
+      );
+      if (tableCheck.rows && tableCheck.rows.length > 0 && tableCheck.rows[0]?.["type"] === "view") {
+        return formatHandlerError(
+          new ValidationError(`Cannot check version on a view ('${input.table}'). Versioning is only supported on tables.`),
+        );
+      }
+
       try {
         const safeTable = quoteIdentifier(input.table);
         
@@ -346,6 +356,16 @@ export function createConditionalUpdateTool(
 
       const validationError = await validateConvenienceTableExists(adapter, input.table);
       if (validationError) return validationError;
+
+      const tableCheck = await adapter.executeReadQuery(
+        `SELECT type FROM pragma_table_list(?) LIMIT 1`,
+        [input.table],
+      );
+      if (tableCheck.rows && tableCheck.rows.length > 0 && tableCheck.rows[0]?.["type"] === "view") {
+        return formatHandlerError(
+          new ValidationError(`Cannot conditionally update a view ('${input.table}'). Versioning is only supported on tables.`),
+        );
+      }
 
       const hasVersionKey = Object.keys(input.data).some(k => k.toLowerCase() === "_version");
       if (hasVersionKey) {
