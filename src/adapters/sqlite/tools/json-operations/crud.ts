@@ -464,13 +464,13 @@ export function createJsonArrayAppendTool(
         }
 
         let sql: string;
-        const baseCondition = `(json_error_position(${column}) = 0 OR ${column} IS NULL)`;
+        const baseCondition = `(json_error_position(${column}) = 0 OR ${column} IS NULL) AND (json_type(${column}, ?) IN ('array') OR json_type(${column}, ?) IS NULL)`;
         if (isJsonbSupported()) {
           sql = `UPDATE ${table} SET ${column} = CASE WHEN typeof(${column}) = 'blob' THEN jsonb_set(ifnull(${column}, '{}'), ?, json_insert(ifnull(json_extract(${column}, ?), '[]'), '$[#]', json(?))) ELSE json_set(ifnull(${column}, '{}'), ?, json_insert(ifnull(json_extract(${column}, ?), '[]'), '$[#]', json(?))) END WHERE ${baseCondition}${whereSql ? " AND (" + whereSql + ")" : ""}`;
-          queryParams.push(path, path, valueJson, path, path, valueJson, ...whereParams);
+          queryParams.push(path, path, valueJson, path, path, valueJson, path, path, ...whereParams);
         } else {
           sql = `UPDATE ${table} SET ${column} = json_set(ifnull(${column}, '{}'), ?, json_insert(ifnull(json_extract(${column}, ?), '[]'), '$[#]', json(?))) WHERE ${baseCondition}${whereSql ? " AND (" + whereSql + ")" : ""}`;
-          queryParams.push(path, path, valueJson, ...whereParams);
+          queryParams.push(path, path, valueJson, path, path, ...whereParams);
         }
 
         const result = await adapter.executeWriteQuery(sql, queryParams);
