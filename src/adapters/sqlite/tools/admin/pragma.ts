@@ -278,7 +278,7 @@ export function createPragmaSettingsTool(
         const msg = error instanceof Error ? error.message : String(error);
         // Unknown PRAGMAs: better-sqlite3 treats them as statements (no cursor),
         // so executeReadQuery throws "does not return data"
-        if (msg.includes("does not return data")) {
+        if (msg.includes("does not return data") || msg.includes("SQL logic error") || msg.includes("syntax error")) {
           return formatHandlerError(
             new ValidationError(
               "Unknown or write-only PRAGMA",
