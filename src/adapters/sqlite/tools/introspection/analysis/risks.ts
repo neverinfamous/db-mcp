@@ -197,6 +197,7 @@ export function createMigrationRisksTool(
         }
 
         const existingTables = new Set(tableNames.map((name) => name.toLowerCase()));
+        const createdInBatch = new Set<string>();
 
         // Pre-compute FK dependencies to avoid N+1 queries
         const dependentMap = new Map<string, Set<string>>();
@@ -247,6 +248,17 @@ export function createMigrationRisksTool(
             if (cleanedPart.length === 0) continue;
 
             const upper = cleanedPart.toUpperCase();
+
+            // Track table creations in this batch to prevent false alarms on DROP
+            if (/^CREATE\s+TABLE/i.test(cleanedPart)) {
+              const createTableRegex =
+                /CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:(?:\w+|"[^"]+"|'[^']+'|`[^`]+`|\[[^\]]+\])\.)?(?:"([^"]+)"|'([^']+)'|`([^`]+)`|\[([^\]]+)\]|(\w+))/i;
+              const match = createTableRegex.exec(cleanedPart);
+              const tableName = match?.[1] ?? match?.[2] ?? match?.[3] ?? match?.[4] ?? match?.[5];
+              if (tableName) {
+                createdInBatch.add(tableName.toLowerCase());
+              }
+            }
 
             const addRisk = (
               riskLevel: Risk["riskLevel"],
@@ -369,7 +381,16 @@ export function createMigrationRisksTool(
                 tableMatch?.[3] ??
                 tableMatch?.[4] ??
                 tableMatch?.[5];
-              if (
+              
+              const lowerTableName = tableName?.toLowerCase();
+              if (lowerTableName && createdInBatch.has(lowerTableName)) {
+                // Table was created in this same migration batch, so dropping it is not a data loss risk
+                addRisk(
+                  "low",
+                  "destructive",
+                  `DROP TABLE '${tableName}' is dropping a table created in the same batch.`,
+                );
+              } else if (
                 tableName !== undefined &&
                 tableName !== null &&
                 existingTables.has(tableName.toLowerCase())
