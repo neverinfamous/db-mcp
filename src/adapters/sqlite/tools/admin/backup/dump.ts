@@ -140,6 +140,12 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
 
         const tables: { name: string; isWithoutRowid: boolean }[] = [];
 
+        const tableListResult = await adapter.executeReadQuery("PRAGMA table_list");
+        const shadowTables = new Set<string>();
+        for (const r of tableListResult.rows ?? []) {
+          if (r["type"] === "shadow") shadowTables.add(r["name"] as string);
+        }
+
         const schemaResult = await adapter.executeReadQuery(
           `SELECT type, name, sql FROM sqlite_master WHERE type IN ('table', 'index', 'view', 'trigger') AND sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY CASE type WHEN 'table' THEN 1 WHEN 'index' THEN 2 WHEN 'view' THEN 3 WHEN 'trigger' THEN 4 END, name`,
         );
@@ -149,17 +155,29 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
         for (let i = 0; i < n; i++) {
           const row = rows[i];
           if (row) {
+            const name = row["name"] as string;
+            if (shadowTables.has(name)) continue;
+
             const sqlStr = String(row["sql"]);
             const type = row["type"] as string;
             stream.write(`${sqlStr};\n`);
-            if (
-              type === "table" &&
-              !sqlStr.toUpperCase().includes("VIRTUAL TABLE")
-            ) {
-              tables.push({
-                name: row["name"] as string,
-                isWithoutRowid: sqlStr.toUpperCase().includes("WITHOUT ROWID"),
-              });
+            if (type === "table") {
+              const isVirtual = sqlStr.toUpperCase().includes("VIRTUAL TABLE");
+              let shouldDumpData = !isVirtual;
+              
+              if (isVirtual) {
+                const upperSql = sqlStr.toUpperCase();
+                if (upperSql.includes("USING FTS") || upperSql.includes("USING RTREE") || upperSql.includes("USING GEOPOLY")) {
+                  shouldDumpData = true;
+                }
+              }
+
+              if (shouldDumpData) {
+                tables.push({
+                  name,
+                  isWithoutRowid: sqlStr.toUpperCase().includes("WITHOUT ROWID"),
+                });
+              }
             }
           }
         }
