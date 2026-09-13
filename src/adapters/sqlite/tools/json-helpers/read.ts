@@ -378,7 +378,9 @@ export function createAnalyzeJsonSchemaTool(
           }
 
           try {
-            const jsonStr = Buffer.isBuffer(jsonData) ? jsonData.toString("utf8") : jsonData;
+            const jsonStr = Buffer.isBuffer(jsonData) 
+              ? jsonData.toString("utf8") 
+              : (jsonData instanceof Uint8Array ? Buffer.from(jsonData).toString("utf8") : jsonData);
             const parsed: unknown =
               typeof jsonStr === "string" ? JSON.parse(jsonStr) : jsonStr;
 
@@ -483,12 +485,19 @@ export function createAnalyzeJsonSchemaTool(
 
         const sampleSize = result.rows?.length ?? 0;
 
-        // Mark missing properties as nullable
-        for (const prop of Object.values(properties)) {
-          if (prop.count < sampleSize - nullCount - errorCount) {
-            prop.nullable = true;
+        // Mark missing properties as nullable (recursively)
+        const markNullable = (props: Record<string, PropertyType>, parentCount: number) => {
+          for (const prop of Object.values(props)) {
+            if (prop.count < parentCount) {
+              prop.nullable = true;
+            }
+            if (prop.properties) {
+              markNullable(prop.properties, prop.count);
+            }
           }
-        }
+        };
+        
+        markNullable(properties, sampleSize - nullCount - errorCount);
 
         return {
           success: true,
