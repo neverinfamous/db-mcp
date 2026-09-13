@@ -48,6 +48,9 @@ sqlite_spatialite_create_table({
   geometryType: "POINT",
   dimension: "XY", // Optional: XY, XYZ, XYM, XYZM, 2D, 3D
   srid: 4326,
+  additionalColumns: [
+    { name: "name", type: "TEXT" } // Optional: Define additional columns
+  ]
 });
 
 // Import data (WKT or GeoJSON)
