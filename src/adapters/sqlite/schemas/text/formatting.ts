@@ -143,6 +143,10 @@ export const TextTrimSchema = z.object({
     .optional()
     .default("both")
     .describe("Trim mode: 'both', 'left', or 'right'"),
+  characters: z
+    .string()
+    .optional()
+    .describe("Characters to remove (default: whitespace)"),
   conditions: z
     .array(WhereConditionSchema)
     .optional()

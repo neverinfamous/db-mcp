@@ -167,7 +167,14 @@ export function createTextTrimTool(adapter: SqliteAdapter): ToolDefinition {
             trimFunc = "trim";
         }
 
-        let sql = `SELECT rowid as __rowid, ${trimFunc}(${column}) as trimmed FROM ${table}`;
+        let sql = "";
+        if (input.characters !== undefined) {
+          sql = `SELECT rowid as __rowid, ${trimFunc}(${column}, ?) as trimmed FROM ${table}`;
+          queryParams.push(input.characters);
+        } else {
+          sql = `SELECT rowid as __rowid, ${trimFunc}(${column}) as trimmed FROM ${table}`;
+        }
+        
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
           if (whereSql !== "") {
