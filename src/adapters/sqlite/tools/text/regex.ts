@@ -291,7 +291,7 @@ export function createTextSplitTool(adapter: SqliteAdapter): ToolDefinition {
             queryParams.push(...whereParams);
           }
         }
-        sql += ` LIMIT 10000`;
+        sql += ` LIMIT ${input.limit}`;
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 
