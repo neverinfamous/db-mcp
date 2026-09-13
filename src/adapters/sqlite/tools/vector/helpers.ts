@@ -147,6 +147,9 @@ export function parseVector(value: unknown): number[] {
   }
 
   if (result !== undefined) {
+    if (result.length === 0) {
+      throw new DbMcpError("Invalid vector format: vector cannot be empty", "VECTOR_INVALID", ErrorCategory.VALIDATION);
+    }
     if (result.some(n => Number.isNaN(n) || !Number.isFinite(n))) {
       throw new DbMcpError("Invalid vector format: contains non-finite numbers", "VECTOR_INVALID", ErrorCategory.VALIDATION);
     }

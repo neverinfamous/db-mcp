@@ -97,7 +97,12 @@ export function createVectorStatsTool(adapter: SqliteAdapter): ToolDefinition {
         const sql = `SELECT ${vectorColumn} FROM ${table} LIMIT ${input.sampleSize}`;
         const result = await adapter.executeReadQuery(sql, queryParams);
 
-        const vectors: number[][] = [];
+        let validCount = 0;
+        let minMag = Infinity;
+        let maxMag = -Infinity;
+        let sumMag = 0;
+        let inferredDims: number | null = null;
+
         const rows = result.rows ?? [];
 
         for (let i = 0; i < rows.length; i++) {
@@ -110,25 +115,22 @@ export function createVectorStatsTool(adapter: SqliteAdapter): ToolDefinition {
             const vectorKey = Object.keys(row).find(k => k.toLowerCase() === input.vectorColumn.toLowerCase());
             const rawVector = vectorKey ? row[vectorKey] : undefined;
             const v = parseVector(rawVector);
-            vectors.push(v);
+            
+            inferredDims ??= v.length;
+            
+            const mag = vectorMagnitude(v);
+            if (Number.isFinite(mag)) {
+              validCount++;
+              sumMag += mag;
+              if (mag < minMag) minMag = mag;
+              if (mag > maxMag) maxMag = mag;
+            }
           } catch {
             // Ignore malformed vectors in stats
           }
         }
 
-        if (vectors.length === 0) {
-          return {
-            success: true,
-            sampleSize: 0,
-            message: "No valid vectors found",
-          };
-        }
-
-        const validMagnitudes = vectors
-          .map((v) => vectorMagnitude(v))
-          .filter((m) => Number.isFinite(m));
-
-        if (validMagnitudes.length === 0) {
+        if (validCount === 0) {
           return {
             success: true,
             sampleSize: 0,
@@ -136,7 +138,7 @@ export function createVectorStatsTool(adapter: SqliteAdapter): ToolDefinition {
           };
         }
 
-        let dimensions: number | null = vectors[0]?.length ?? null;
+        let dimensions: number | null = inferredDims;
         try {
           const dims = await validateDimensions(adapter, input.table, table, input.vectorColumn);
           dimensions = dims.expectedDims ?? dimensions;
@@ -146,12 +148,12 @@ export function createVectorStatsTool(adapter: SqliteAdapter): ToolDefinition {
 
         return {
           success: true,
-          sampleSize: validMagnitudes.length,
+          sampleSize: validCount,
           ...(dimensions !== null ? { dimensions } : {}),
           magnitudeStats: {
-            min: validMagnitudes.reduce((min, val) => Math.min(min, val), Infinity),
-            max: validMagnitudes.reduce((max, val) => Math.max(max, val), -Infinity),
-            avg: validMagnitudes.reduce((s, m) => s + m, 0) / validMagnitudes.length,
+            min: minMag,
+            max: maxMag,
+            avg: sumMag / validCount,
           },
         };
       } catch (error: unknown) {
