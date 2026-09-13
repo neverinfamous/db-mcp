@@ -204,7 +204,7 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
             for (const triggerSql of originalTriggers) {
               try {
                 await adapter.executeQuery(triggerSql);
-              } catch (triggerErr) {
+              } catch {
                 // Ignore trigger restoration errors in case schema changed incompatibly
               }
             }

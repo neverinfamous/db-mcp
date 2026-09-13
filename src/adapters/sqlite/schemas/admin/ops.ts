@@ -6,6 +6,10 @@ const coerceBoolean = (val: unknown): unknown => {
     if (lower === "true" || lower === "1") return true;
     if (lower === "false" || lower === "0") return false;
   }
+  if (typeof val === "number") {
+    if (val === 1) return true;
+    if (val === 0) return false;
+  }
   return val;
 };
 
