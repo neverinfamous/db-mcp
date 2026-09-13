@@ -107,13 +107,13 @@ export function createBatchInsertTool(adapter: SqliteAdapter): ToolDefinition {
         };
       }
 
+      let totalRowsAffected = 0;
       try {
         const safeTable = sanitizeIdentifier(input.table);
         const safeColumns = columns.map(sanitizeIdentifier);
 
         const MAX_VARIABLES = 30000;
         const chunkSize = Math.max(1, Math.floor(MAX_VARIABLES / columns.length));
-        let totalRowsAffected = 0;
         const allRows: Record<string, unknown>[] = [];
         let executionTimeMs = 0;
 
@@ -170,7 +170,7 @@ export function createBatchInsertTool(adapter: SqliteAdapter): ToolDefinition {
         }
         return response;
       } catch (error: unknown) {
-        return { ...formatHandlerError(error), rowsAffected: 0 };
+        return { ...formatHandlerError(error), rowsAffected: totalRowsAffected };
       }
     },
   };
