@@ -209,18 +209,24 @@ function createGeoNearbyTool(adapter: SqliteAdapter): ToolDefinition {
             : input.unit === "meters"
               ? radius / 1000
               : radius;
-        let latDelta = radiusKm / KM_PER_DEGREE_LAT;
-        if (latDelta > 90 || !isFinite(latDelta)) latDelta = 90;
+        const latDelta = radiusKm / KM_PER_DEGREE_LAT;
+        
+        let minLat = centerLat - latDelta;
+        let maxLat = centerLat + latDelta;
 
         let lonDelta: number;
-        if (Math.abs(centerLat) === 90) {
+        if (minLat <= -90 || maxLat >= 90) {
           lonDelta = 180;
         } else {
+          const extremeLat = Math.max(Math.abs(minLat), Math.abs(maxLat));
           lonDelta =
             radiusKm /
-            (KM_PER_DEGREE_LAT * Math.cos((centerLat * Math.PI) / 180));
+            (KM_PER_DEGREE_LAT * Math.cos((extremeLat * Math.PI) / 180));
           if (lonDelta > 180 || !isFinite(lonDelta)) lonDelta = 180;
         }
+
+        if (minLat < -90) minLat = -90;
+        if (maxLat > 90) maxLat = 90;
 
         const minLon = centerLon - lonDelta;
         const maxLon = centerLon + lonDelta;
@@ -239,7 +245,7 @@ function createGeoNearbyTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const sql = `SELECT ${selectCols} FROM ${table}
-                  WHERE ${latColumn} BETWEEN ${centerLat - latDelta} AND ${centerLat + latDelta}
+                  WHERE ${latColumn} BETWEEN ${minLat} AND ${maxLat}
                   AND ${lonCondition}`;
 
         const result = await adapter.executeReadQuery(sql, queryParams);
