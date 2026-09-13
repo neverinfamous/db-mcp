@@ -18,6 +18,7 @@ import {
   ValidationError,
   ResourceNotFoundError,
 } from "../../../../utils/errors/index.js";
+import { validateColumnsExist } from "../column-validation.js";
 import {
   ListTriggersSchema,
   ListTriggersOutputSchema,
@@ -283,24 +284,10 @@ export function createCreateTriggerTool(
           };
         }
 
-        const pragmaResult = await adapter.executeReadQuery(
-          `PRAGMA table_info(${quotedTable})`,
-        );
-        const validColumns = new Set(
-          (pragmaResult.rows ?? []).map((r) => String(r["name"]).toLowerCase()),
-        );
-        for (const col of input.columns) {
-          if (!validColumns.has(col.toLowerCase())) {
-            return {
-              ...formatHandlerError(
-                new ValidationError(
-                  `Column '${col}' does not exist on table '${input.table}'`,
-                  "VALIDATION_ERROR",
-                ),
-              ),
-              sql: "",
-            };
-          }
+        try {
+          await validateColumnsExist(adapter, input.table, input.columns);
+        } catch (error: unknown) {
+          return { ...formatHandlerError(error), sql: "" };
         }
       }
 
