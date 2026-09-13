@@ -2,7 +2,7 @@ import { z } from "zod";
 import { ErrorResponseFields } from "../../../../utils/errors/error-response-fields.js";
 export const BackupSchema = z.object({
   targetPath: z.string().describe("Path for backup file"),
-});
+}).strict();
 
 export const RestoreSchema = z.object({
   sourcePath: z.string().describe("Path to backup file to restore from"),
@@ -13,11 +13,11 @@ export const RestoreSchema = z.object({
     .describe(
       "If true, allows triggers in the backup file to be restored. This is a security risk if the backup file is untrusted.",
     ),
-});
+}).strict();
 
 export const VerifyBackupSchema = z.object({
   backupPath: z.string().describe("Path to backup file to verify"),
-});
+}).strict();
 
 export const AttachDatabaseSchema = z.object({
   filepath: z.string().describe("Path to the database file to attach"),
@@ -28,7 +28,7 @@ export const AttachDatabaseSchema = z.object({
       "Alias must start with a letter or underscore and contain only alphanumeric characters",
     )
     .describe("Schema alias for the attached database (e.g., 'analytics')"),
-});
+}).strict();
 
 export const DetachDatabaseSchema = z.object({
   alias: z
@@ -38,7 +38,7 @@ export const DetachDatabaseSchema = z.object({
       "Alias must start with a letter or underscore and contain only alphanumeric characters",
     )
     .describe("Schema alias of the database to detach (cannot be 'main')"),
-});
+}).strict();
 
 export const SqlDumpSchema = z.object({
   outputPath: z
@@ -47,7 +47,7 @@ export const SqlDumpSchema = z.object({
     .describe(
       "Absolute path where the SQL text dump file will be written (e.g. '/path/to/dump.sql')",
     ),
-});
+}).strict();
 
 export const BackupOutputSchema = z
   .object({

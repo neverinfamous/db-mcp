@@ -54,7 +54,7 @@ export const IndexStatsSchema = z.object({
     .describe(
       "Exclude SpatiaLite system indexes (default: true). Set to false to include all indexes.",
     ),
-});
+}).strict();
 
 export const IntegrityCheckOutputSchema = z
   .object({

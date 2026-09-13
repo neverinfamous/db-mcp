@@ -25,7 +25,7 @@ export const AuditListBackupsSchema = z.object({
     coerceNumber,
     z.number().int().min(0).optional().default(0).describe("Pagination offset"),
   ),
-});
+}).strict();
 
 export const AuditRestoreBackupSchema = z.object({
   filename: z
@@ -40,13 +40,13 @@ export const AuditRestoreBackupSchema = z.object({
     .describe(
       "If true, returns the DDL that would be executed without applying changes",
     ),
-});
+}).strict();
 
 export const AuditDiffBackupSchema = z.object({
   filename: z
     .string()
     .describe("Snapshot filename to compare against the live database schema"),
-});
+}).strict();
 
 export const AuditSearchSchema = z.object({
   tool: z.string().optional().describe("Filter by exact tool name"),
@@ -79,7 +79,7 @@ export const AuditSearchSchema = z.object({
     coerceNumber,
     z.number().int().min(0).optional().default(0).describe("Pagination offset"),
   ),
-});
+}).strict();
 
 export const AuditListBackupsOutputSchema = z
   .object({

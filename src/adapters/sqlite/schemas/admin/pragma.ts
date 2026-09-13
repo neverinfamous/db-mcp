@@ -32,7 +32,7 @@ export const PragmaOptimizeSchema = z.object({
       .optional()
       .describe("Optional optimization mask (default: 0xfffe)"),
   ),
-});
+}).strict();
 
 export const PragmaSettingsSchema = z.object({
   pragma: z
@@ -42,11 +42,11 @@ export const PragmaSettingsSchema = z.object({
     .union([z.string(), z.number(), z.boolean()])
     .optional()
     .describe("Value to set (omit to only read)"),
-});
+}).strict();
 
 export const PragmaTableInfoSchema = z.object({
   table: z.string().min(1, "Table name cannot be empty").describe("Table name to get column information for"),
-});
+}).strict();
 
 export const PragmaDatabaseListSchema = z.object({}).strict();
 
