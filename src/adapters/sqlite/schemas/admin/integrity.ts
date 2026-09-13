@@ -39,7 +39,7 @@ export const IntegrityCheckSchema = z.object({
       .default(100)
       .describe("Maximum errors to report"),
   ),
-});
+}).strict();
 
 export const IndexStatsSchema = z.object({
   table: z
