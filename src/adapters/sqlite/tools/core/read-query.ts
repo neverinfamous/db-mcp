@@ -279,7 +279,7 @@ export function createReadQueryTool(adapter: SqliteAdapter): ToolDefinition {
           cleanUpper.startsWith(p),
         );
         const message = rejectedPrefix
-          ? `Statement type not allowed: ${rejectedPrefix} is not a SELECT query. Use sqlite_write_query for INSERT/UPDATE/DELETE, or appropriate admin tools for DDL.`
+          ? `Statement type not allowed: ${rejectedPrefix} is not a SELECT query. Use sqlite_write_query for INSERT, UPDATE, or DELETE, or appropriate admin tools for DDL.`
           : "Statement type not allowed in sqlite_read_query. Only SELECT, PRAGMA, EXPLAIN, or WITH statements are permitted.";
         return {
           ...formatHandlerError(
