@@ -283,7 +283,8 @@ export function createTextSplitTool(adapter: SqliteAdapter): ToolDefinition {
         const table = sanitizeIdentifier(input.table);
         await validateColumnExists(adapter, input.table, input.column);
 
-        let sql = `SELECT * FROM ${table}`;
+        const quotedCol = sanitizeIdentifier(input.column);
+        let sql = `SELECT rowid as __rowid, ${quotedCol} FROM ${table}`;
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
           if (whereSql !== "") {
@@ -303,13 +304,15 @@ export function createTextSplitTool(adapter: SqliteAdapter): ToolDefinition {
           if (rows.length >= (input.limit ?? 100)) break;
           const row = rawRows[i];
           if (row) {
-            const rawRowid = row["rowid"] ?? row["id"];
+            const rawRowid = row["__rowid"];
             const rowid =
               typeof rawRowid === "number"
                 ? rawRowid
-                : typeof rawRowid === "string"
-                  ? parseInt(rawRowid, 10) || 0
-                  : i;
+                : typeof rawRowid === "bigint"
+                  ? Number(rawRowid)
+                  : typeof rawRowid === "string"
+                    ? parseInt(rawRowid, 10) || 0
+                    : i;
             const rawValue = row[input.column];
             let original: string;
             let parts: string[];
