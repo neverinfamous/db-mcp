@@ -206,11 +206,14 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
                 queryParams.push(path, bufferVal.toString('utf8'));
               }
             } else if (typeof value === "string") {
-              conditions.push(`json_valid(${safeColumn}, 9) = 1 AND json_extract(${safeColumn}, ?) = ?`);
-              queryParams.push(path, value);
-            } else if (typeof value === "number" || typeof value === "boolean") {
-              conditions.push(`json_valid(${safeColumn}, 9) = 1 AND json_extract(${safeColumn}, ?) = ?`);
-              queryParams.push(path, value);
+              conditions.push(`json_valid(${safeColumn}, 9) = 1 AND json_type(${safeColumn}, ?) = 'text' AND json_extract(${safeColumn}, ?) = ?`);
+              queryParams.push(path, path, value);
+            } else if (typeof value === "boolean") {
+              conditions.push(`json_valid(${safeColumn}, 9) = 1 AND json_type(${safeColumn}, ?) = ?`);
+              queryParams.push(path, value ? "true" : "false");
+            } else if (typeof value === "number") {
+              conditions.push(`json_valid(${safeColumn}, 9) = 1 AND json_type(${safeColumn}, ?) IN ('integer', 'real') AND json_extract(${safeColumn}, ?) = ?`);
+              queryParams.push(path, path, value);
             } else {
               const jsonStr = serializeJson(value);
               conditions.push(`json_valid(${safeColumn}, 9) = 1 AND json_extract(${safeColumn}, ?) = json(?)`);
