@@ -1,6 +1,7 @@
 import { buildWhereClause } from "../../../../utils/where-clause.js";
 import {
   validateColumnExists,
+  validateTableExists,
   NUMERIC_TYPES,
 } from "./helpers.js";
 /**
@@ -130,21 +131,7 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
 
         const table = quoteIdentifier(input.table);
 
-        const tableCheck = await adapter.executeReadQuery(
-          `SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name='${input.table.replace(/'/g, "''")}'`,
-        );
-        if (!tableCheck.rows || tableCheck.rows.length === 0) {
-          throw new ResourceNotFoundError(
-            `Table '${input.table}' does not exist`,
-            "TABLE_NOT_FOUND",
-            {
-              suggestion:
-                "Table not found. Run sqlite_list_tables to see available tables.",
-              resourceType: "table",
-              resourceName: input.table,
-            },
-          );
-        }
+        await validateTableExists(adapter, input.table);
 
         const tableInfo = await adapter.describeTable(input.table);
         const columnTypeMap = new Map(
