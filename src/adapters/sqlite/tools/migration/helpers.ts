@@ -98,8 +98,8 @@ export function validateMigrationSql(sql: string): void {
   const upperSql = cleanSql.toUpperCase();
   
   if (
-    /\bATTACH\s+DATABASE\b/.test(upperSql) ||
-    /\bDETACH\s+DATABASE\b/.test(upperSql) ||
+    /(?:^|;)\s*ATTACH\b/.test(upperSql) ||
+    /(?:^|;)\s*DETACH\b/.test(upperSql) ||
     /(?:^|;)\s*PRAGMA\b/.test(upperSql) ||
     /\bLOAD_EXTENSION\b/.test(upperSql)
   ) {
