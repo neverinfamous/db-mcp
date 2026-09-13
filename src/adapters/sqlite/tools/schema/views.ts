@@ -156,6 +156,7 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         let originalSql: string | null = null;
+        let originalTriggers: string[] = [];
         let didDrop = false;
 
         // SQLite doesn't support CREATE OR REPLACE VIEW
@@ -173,6 +174,18 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
               sqlToRestore = sqlToRestore.replace(/CREATE\s+VIEW/i, 'CREATE TEMP VIEW');
             }
             originalSql = sqlToRestore;
+
+            // Backup triggers since DROP VIEW will cascade delete them
+            const triggerRes = await adapter.executeReadQuery(
+              `SELECT sql FROM sqlite_master WHERE type='trigger' AND tbl_name=? COLLATE NOCASE UNION ALL SELECT sql FROM sqlite_temp_master WHERE type='trigger' AND tbl_name=? COLLATE NOCASE`,
+              [input.viewName, input.viewName]
+            );
+            if (triggerRes.rows) {
+              originalTriggers = triggerRes.rows
+                .map((r) => r["sql"])
+                .filter((s): s is string => typeof s === "string" && s.trim().length > 0);
+            }
+
             await adapter.executeQuery(`DROP VIEW IF EXISTS ${viewName}`);
             didDrop = true;
           } else {
@@ -185,10 +198,24 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
 
         try {
           await adapter.executeQuery(sql);
+          
+          // Restore triggers if we dropped them
+          if (didDrop && originalTriggers.length > 0) {
+            for (const triggerSql of originalTriggers) {
+              try {
+                await adapter.executeQuery(triggerSql);
+              } catch (triggerErr) {
+                // Ignore trigger restoration errors in case schema changed incompatibly
+              }
+            }
+          }
         } catch (error: unknown) {
           if (didDrop && originalSql) {
             try {
               await adapter.executeQuery(originalSql);
+              for (const triggerSql of originalTriggers) {
+                await adapter.executeQuery(triggerSql);
+              }
             } catch {
               // Ignore rollback errors, we want to throw the original error
             }
