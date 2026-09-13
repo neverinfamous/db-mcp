@@ -78,7 +78,7 @@ export function createWalSizeTool(adapter: SqliteAdapter): ToolDefinition {
           const resolvedPath = resolveDbPath(dbPath);
           const walPath = `${resolvedPath}-wal`;
           try {
-            const stats = fs.statSync(walPath);
+            const stats = await fs.promises.stat(walPath);
             walSizeBytes = stats.size;
           } catch {
             // file might not exist if no WAL
@@ -208,7 +208,7 @@ export function createDatabaseStatsTool(adapter: SqliteAdapter): ToolDefinition 
         if (dbPath !== null && dbPath !== ":memory:" && dbPath !== "") {
           try {
             const resolvedPath = resolveDbPath(dbPath);
-            const stats = fs.statSync(resolvedPath);
+            const stats = await fs.promises.stat(resolvedPath);
             dbSizeBytes = stats.size;
           } catch {
             // Ignore
