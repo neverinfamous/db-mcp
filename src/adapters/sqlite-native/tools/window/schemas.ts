@@ -66,7 +66,7 @@ export const LagLeadSchema = z.object({
       .describe("Number of rows to look back/ahead"),
   ),
   defaultValue: z.preprocess(
-    (val) => (val !== undefined && val !== null ? String(val) : val),
+    (val) => (val !== undefined && val !== null ? (typeof val === "object" ? JSON.stringify(val) : String(val)) : val),
     z.string().optional()
   ).describe("Default value if no row exists"),
   partitionBy: z.string().trim().min(1).optional().describe("Column(s) to partition by"),
