@@ -40,13 +40,15 @@ export function createListVirtualTablesTool(
           const row = rows[i];
           if (row) {
             const sqlStr = typeof row["sql"] === "string" ? row["sql"] : "";
-            // We use a robust regex to ensure it is actually a virtual table
-            if (!/^CREATE\s+(?:(?:--[^\n]*\n|\/\*[\s\S]*?\*\/)\s*)*VIRTUAL\s+(?:(?:--[^\n]*\n|\/\*[\s\S]*?\*\/)\s*)*TABLE/i.test(sqlStr.trim())) {
+            
+            // Clean up comments from the entire string to simplify parsing
+            const cleanedSql = sqlStr.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/--.*$/gm, ' ').trim();
+            
+            // Ensure it is actually a virtual table, allowing for spaces/newlines
+            if (!/^CREATE\s+VIRTUAL\s+TABLE/i.test(cleanedSql)) {
               continue;
             }
             
-            // Clean up comments from the entire string before extracting module name
-            const cleanedSql = sqlStr.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/--.*$/gm, ' ');
             const match = /USING\s+("[^"]+"|'[^']+'|`[^`]+`|\[[^\]]+\]|[^\s(;]+)/i.exec(cleanedSql);
             let moduleName = "unknown";
             if (match?.[1]) {
