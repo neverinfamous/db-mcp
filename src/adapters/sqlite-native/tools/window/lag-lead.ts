@@ -20,6 +20,7 @@ import {
   validateDefaultValue,
   sanitizeOrderByExpr,
 } from "./helpers.js";
+import { formatCellValue } from "../../../sqlite/tools/stats/helpers.js";
 
 /**
  * LAG/LEAD window functions
@@ -98,7 +99,13 @@ export function createLagLeadTool(
           direction: normalizedDirection,
           offset: input.offset,
           rowCount: result.rows?.length ?? 0,
-          rows: result.rows,
+          rows: result.rows?.map((row) => {
+            const formattedRow: Record<string, unknown> = {};
+            for (const key in row) {
+              formattedRow[key] = formatCellValue(row[key]);
+            }
+            return formattedRow;
+          }) ?? [],
         };
         if (hint) response["hint"] = hint;
         return response;
