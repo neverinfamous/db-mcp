@@ -9,7 +9,6 @@ import type {
 import { readOnly } from "../../../../utils/annotations.js";
 import {
   formatHandlerError,
-  ValidationError,
 } from "../../../../utils/errors/index.js";
 import { quoteIdentifier } from "../../../../utils/index.js";
 import { DateAddSchema, DateDiffSchema } from "../../schemas/core.js";
@@ -82,30 +81,9 @@ export function createDateAddTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         const result = await adapter.executeReadQuery(query, queryParams);
 
-        // SQLite's datetime() silently returns NULL if the resulting date is outside
-        // the supported bounds of 0000-01-01 to 9999-12-31. Detect this by checking
-        // if the original column was non-null but the result is null.
         if (result.rows && result.rows.length > 0) {
-          const invalidDate = result.rows.some(
-            (row: Record<string, unknown>) =>
-              row["__db_mcp_original_date"] !== null && row["date_add_result"] === null,
-          );
-          
           for (const row of result.rows) {
             delete row["__db_mcp_original_date"];
-          }
-
-          if (invalidDate) {
-            return formatHandlerError(
-              new ValidationError(
-                "Date calculation failed. One or more dates are invalid or outside SQLite's supported range (0000-01-01 to 9999-12-31).",
-                "VALIDATION_ERROR",
-                {
-                  suggestion:
-                    "Ensure dates are in a valid format (e.g., YYYY-MM-DD HH:MM:SS) and within the supported 0000-9999 year range.",
-                },
-              ),
-            );
           }
         }
 
@@ -212,29 +190,9 @@ export function createDateDiffTool(adapter: SqliteAdapter): ToolDefinition {
         const result = await adapter.executeReadQuery(query, queryParams);
 
         if (result.rows && result.rows.length > 0) {
-          const invalidDate = result.rows.some(
-            (row: Record<string, unknown>) =>
-              row["__db_mcp_original_col1"] !== null &&
-              row["__db_mcp_original_col2"] !== null &&
-              row["date_diff_result"] === null,
-          );
-          
           for (const row of result.rows) {
             delete row["__db_mcp_original_col1"];
             delete row["__db_mcp_original_col2"];
-          }
-
-          if (invalidDate) {
-            return formatHandlerError(
-              new ValidationError(
-                "Date calculation failed. One or both dates are invalid or outside SQLite's supported range (0000-01-01 to 9999-12-31).",
-                "VALIDATION_ERROR",
-                {
-                  suggestion:
-                    "Ensure both dates are in a valid format (e.g., YYYY-MM-DD HH:MM:SS) and within the supported 0000-9999 year range.",
-                },
-              ),
-            );
           }
         }
 
