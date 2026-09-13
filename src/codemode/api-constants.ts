@@ -188,8 +188,8 @@ export const GROUP_EXAMPLES: Record<string, string[]> = {
  */
 export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
   // Core
-  readQuery: "query",
-  writeQuery: "query",
+  readQuery: ["query", "params"],
+  writeQuery: ["query", "params"],
   describeTable: "table",
   dropTable: "table",
   getIndexes: "table",
