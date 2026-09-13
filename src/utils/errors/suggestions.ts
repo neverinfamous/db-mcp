@@ -188,6 +188,13 @@ const ERROR_SUGGESTIONS: {
     category: ErrorCategory.RESOURCE,
     code: "DATABASE_OPEN_FAILED",
   },
+  {
+    pattern: /too many attached databases/i,
+    suggestion:
+      "SQLite allows a maximum of 10 attached databases by default. Detach an existing database before attaching a new one.",
+    category: ErrorCategory.RESOURCE,
+    code: "TOO_MANY_ATTACHED_DATABASES",
+  },
 
   {
     pattern: /file is not a database|file is encrypted or is not a database/i,
