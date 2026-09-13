@@ -364,6 +364,16 @@ export function createVectorBatchStoreTool(
         // Group items by their exact metadata keys to perform exact updates
         const groups = new Map<string, typeof input.items>();
         for (const item of input.items) {
+          if (item.metadata) {
+            for (const key of Object.keys(item.metadata)) {
+              const val = item.metadata[key];
+              if (val instanceof Date) {
+                if (isNaN(val.getTime())) {
+                  throw new ValidationError(`Invalid date value for metadata key '${key}'`, "VALIDATION_ERROR");
+                }
+              }
+            }
+          }
           const keys = item.metadata ? Object.keys(item.metadata).sort() : [];
           const groupKey = JSON.stringify(keys);
           if (!groups.has(groupKey)) {
