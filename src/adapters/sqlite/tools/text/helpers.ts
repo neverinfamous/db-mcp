@@ -73,7 +73,13 @@ export function sanitizeFtsQuery(query: string): string {
   // Allows optional * at the end for prefix searches.
   clean = clean.replace(/(^|\s|:)(?!")([a-zA-Z0-9_]+(?:[-@.'][a-zA-Z0-9_]+)+)(?!")(\*?)(?=\s|$)/g, '$1"$2"$3');
 
-  // 5. Escape single quotes for SQLite string literals
+  // 5. Remove invalid asterisks (FTS5 only supports * at the end of a token for prefix search)
+  // Remove * at the beginning of a string or after a space
+  clean = clean.replace(/(^|\s)\*+/g, "$1");
+  // Remove * that is not at the end of a word token
+  clean = clean.replace(/\*(?=[^\s])/g, "");
+
+  // 6. Escape single quotes for SQLite string literals
   // Notice: The tool handlers often already do `replace(/'/g, "''")`.
   // We don't do it here to avoid double escaping if we apply this to the raw query string.
   // Instead, the handlers will do it after sanitization.
