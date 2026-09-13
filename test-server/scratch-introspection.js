@@ -1,4 +1,5 @@
 const results = [];
+(async () => {
 try {
   // 1. cascadeSimulator - Happy path
   const cascade1 = await sqlite.introspection.cascadeSimulator({ table: "test_users", operation: "DELETE" });
@@ -47,3 +48,4 @@ try {
   results.push({ name: "unhandled_exception", error: e.message });
 }
 return results;
+})();

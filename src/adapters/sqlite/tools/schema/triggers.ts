@@ -94,14 +94,14 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
           "SELECT name, tbl_name, sql FROM sqlite_master WHERE type = 'trigger'";
 
         if (input.table) {
-          sql += " AND tbl_name = ?";
+          sql += " AND tbl_name = ? COLLATE NOCASE";
           queryParams.push(input.table);
         }
 
         let tempSql =
           "SELECT name, tbl_name, sql FROM sqlite_temp_master WHERE type = 'trigger'";
         if (input.table) {
-          tempSql += " AND tbl_name = ?";
+          tempSql += " AND tbl_name = ? COLLATE NOCASE";
           queryParams.push(input.table);
         }
 

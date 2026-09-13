@@ -98,7 +98,7 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
           };
         }
 
-        sql += ` AND tbl_name = ?`;
+        sql += ` AND tbl_name = ? COLLATE NOCASE`;
       }
 
       const result = await adapter.executeReadQuery(
@@ -278,9 +278,17 @@ export function createDropIndexTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         quoteIdentifier(input.indexName);
       } catch {
+        if (input.indexName === "") {
+          return formatHandlerError(
+            new ValidationError(
+              `Invalid index name '': must be a non-empty string`,
+            ),
+          );
+        }
+        const truncatedName = input.indexName.length > 50 ? input.indexName.substring(0, 50) + "..." : input.indexName;
         return formatHandlerError(
           new ValidationError(
-            `Invalid index name '': must be a non-empty string`, // match existing tests expecting this message
+            `Invalid index name '${truncatedName}': must be a valid identifier`,
           ),
         );
       }
