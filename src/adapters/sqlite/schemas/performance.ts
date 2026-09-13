@@ -11,6 +11,14 @@ const coerceNumber = (val: unknown): unknown => {
   return val;
 };
 
+const coerceBoolean = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    if (val.toLowerCase() === "true") return true;
+    if (val.toLowerCase() === "false") return false;
+  }
+  return val;
+};
+
 // =============================================================================
 // Performance Inputs
 // =============================================================================
@@ -49,15 +57,21 @@ export const DetectSchemaRisksSchema = z
         .default(50)
         .describe("Maximum tables to analyze (default: 50)"),
     ),
-    excludeSystemTables: z
-      .boolean()
-      .optional()
-      .describe("Exclude SpatiaLite system tables (default: true)"),
-    includeZeroRisk: z
-      .boolean()
-      .optional()
-      .default(false)
-      .describe("Include tables with 0 risk score (default: false)"),
+    excludeSystemTables: z.preprocess(
+      coerceBoolean,
+      z
+        .boolean()
+        .optional()
+        .describe("Exclude SpatiaLite system tables (default: true)"),
+    ),
+    includeZeroRisk: z.preprocess(
+      coerceBoolean,
+      z
+        .boolean()
+        .optional()
+        .default(false)
+        .describe("Include tables with 0 risk score (default: false)"),
+    ),
   })
   .default(() => ({ limit: 50, includeZeroRisk: false }));
 export type DetectSchemaRisksInput = z.infer<typeof DetectSchemaRisksSchema>;
@@ -115,15 +129,21 @@ export const DetectBloatSchema = z
         .default(25)
         .describe("Maximum tables to analyze (default: 25)"),
     ),
-    excludeSystemTables: z
-      .boolean()
-      .optional()
-      .describe("Exclude SpatiaLite system tables (default: true)"),
-    includeZeroRisk: z
-      .boolean()
-      .optional()
-      .default(false)
-      .describe("Include tables with 0 risk score (default: false)"),
+    excludeSystemTables: z.preprocess(
+      coerceBoolean,
+      z
+        .boolean()
+        .optional()
+        .describe("Exclude SpatiaLite system tables (default: true)"),
+    ),
+    includeZeroRisk: z.preprocess(
+      coerceBoolean,
+      z
+        .boolean()
+        .optional()
+        .default(false)
+        .describe("Include tables with 0 risk score (default: false)"),
+    ),
   })
   .default(() => ({ limit: 25, includeZeroRisk: false }));
 export type DetectBloatInput = z.infer<typeof DetectBloatSchema>;
