@@ -281,32 +281,60 @@ export function detectCycles(
   const visited = new Set<string>();
   const inStack = new Set<string>();
 
-  function dfs(node: string, path: string[]): void {
-    if (inStack.has(node)) {
-      // Found a cycle — extract it from the path
-      const cycleStart = path.indexOf(node);
-      if (cycleStart !== -1) {
-        cycles.push([...path.slice(cycleStart), node]);
+  for (const startNode of tables) {
+    if (visited.has(startNode)) continue;
+
+    // Stack stores: { node, path, neighbors, neighborIndex }
+    const stack: {
+      node: string;
+      path: string[];
+      neighbors: string[];
+      neighborIndex: number;
+    }[] = [
+      {
+        node: startNode,
+        path: [startNode],
+        neighbors: adjacency.get(startNode) ?? [],
+        neighborIndex: 0,
+      },
+    ];
+
+    visited.add(startNode);
+    inStack.add(startNode);
+
+    while (stack.length > 0) {
+      const current = stack[stack.length - 1];
+      if (!current) {
+        stack.pop();
+        continue;
       }
-      return;
-    }
-    if (visited.has(node)) return;
 
-    visited.add(node);
-    inStack.add(node);
-    path.push(node);
+      if (current.neighborIndex < current.neighbors.length) {
+        const neighbor = current.neighbors[current.neighborIndex];
+        current.neighborIndex++;
+        if (neighbor === undefined) continue;
 
-    for (const neighbor of adjacency.get(node) ?? []) {
-      dfs(neighbor, path);
-    }
-
-    path.pop();
-    inStack.delete(node);
-  }
-
-  for (const table of tables) {
-    if (!visited.has(table)) {
-      dfs(table, []);
+        if (inStack.has(neighbor)) {
+          // Found a cycle
+          const cycleStart = current.path.indexOf(neighbor);
+          if (cycleStart !== -1) {
+            cycles.push([...current.path.slice(cycleStart), neighbor]);
+          }
+        } else if (!visited.has(neighbor)) {
+          visited.add(neighbor);
+          inStack.add(neighbor);
+          stack.push({
+            node: neighbor,
+            path: [...current.path, neighbor],
+            neighbors: adjacency.get(neighbor) ?? [],
+            neighborIndex: 0,
+          });
+        }
+      } else {
+        // Backtrack
+        inStack.delete(current.node);
+        stack.pop();
+      }
     }
   }
 
