@@ -19,7 +19,7 @@ export const AnalyzeSchema = z.object({
     .min(1, "Table name cannot be empty")
     .optional()
     .describe("Specific table to analyze (default: all)"),
-});
+}).strict();
 
 export const OptimizeSchema = z.object({
   table: z.string().min(1, "Table name cannot be empty").optional().describe("Specific table to optimize"),
@@ -36,7 +36,7 @@ export const VacuumSchema = z.object({
       .default(true)
       .describe("Run ANALYZE after VACUUM")
   ),
-});
+}).strict();
 
 export const VacuumIntoCopySchema = z.object({
   outputPath: z
@@ -45,7 +45,7 @@ export const VacuumIntoCopySchema = z.object({
     .describe(
       "Path for the output database file. Creates a compacted copy of the database.",
     ),
-});
+}).strict();
 
 export const VacuumOutputSchema = z
   .object({
@@ -100,7 +100,7 @@ export const ReindexSchema = z.object({
     .describe(
       "Index name, table name, or collation name to reindex. Omit to reindex the entire database.",
     ),
-});
+}).strict();
 
 export const ReindexOutputSchema = z
   .object({
@@ -124,7 +124,7 @@ export const WalSchema = z.object({
   ).describe(
     "Checkpoint mode (only used with 'checkpoint' action). PASSIVE = checkpoint without blocking readers (default). FULL = wait for readers to finish. RESTART = same as FULL but restart WAL file. TRUNCATE = same as RESTART but truncate WAL file to zero bytes.",
   ),
-});
+}).strict();
 
 export const WalOutputSchema = z
   .object({
