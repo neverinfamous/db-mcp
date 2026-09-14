@@ -62,7 +62,7 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
             );
             const cursorData = typeof parsed === "object" && parsed !== null ? parsed : {};
             const cursorOffset = Reflect.get(cursorData, "offset") as unknown;
-            if (typeof cursorOffset === "number")
+            if (typeof cursorOffset === "number" && Number.isSafeInteger(cursorOffset) && cursorOffset >= 0)
               offset = cursorOffset;
             else {
               throw new Error("Invalid offset in cursor");
@@ -86,7 +86,7 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
           const result = await adapter.executeReadQuery(sql, queryParams);
 
           let nextCursor: string | undefined;
-          if (result.rows?.length === input.limit) {
+          if (input.limit > 0 && result.rows?.length === input.limit) {
             nextCursor = Buffer.from(
               JSON.stringify({ offset: offset + input.limit }),
             ).toString("base64");
@@ -172,7 +172,7 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
         const result = await adapter.executeReadQuery(sql, queryParams);
 
         let nextCursor: string | undefined;
-        if (result.rows?.length === input.limit) {
+        if (input.limit > 0 && result.rows?.length === input.limit) {
           nextCursor = Buffer.from(
             JSON.stringify({ offset: offset + input.limit }),
           ).toString("base64");
