@@ -170,24 +170,24 @@ export const DbStatSchema = z.object({
         "Exclude SpatiaLite system tables and indexes from results (default: true). Set to false to include all tables.",
       ),
   ),
-});
+}).strict();
 
 export const VacuumIntoSchema = z.object({
   into: z.string().optional().describe("Optional file path to vacuum into"),
-});
+}).strict();
 
 export const ListVirtualTablesSchema = z.object({
   pattern: z.string().optional().describe("Optional LIKE pattern to filter"),
-});
+}).strict();
 
 export const VirtualTableInfoSchema = z.object({
   tableName: z.string().describe("Name of the virtual table"),
-});
+}).strict();
 
 export const DropVirtualTableSchema = z.object({
   tableName: z.string().describe("Name of the virtual table to drop"),
   ifExists: z.preprocess(coerceBoolean, z.boolean().optional().default(true)),
-});
+}).strict();
 
 export const CreateCsvTableSchema = z.object({
   tableName: z.string().describe("Name for the virtual table"),
@@ -207,7 +207,7 @@ export const CreateCsvTableSchema = z.object({
     .array(z.string())
     .optional()
     .describe("Manual column names if no header"),
-});
+}).strict();
 
 export const AnalyzeCsvSchemaSchema = z.object({
   filePath: z.string().describe("Path to the CSV file"),
@@ -226,7 +226,7 @@ export const AnalyzeCsvSchemaSchema = z.object({
     .optional()
     .default(",")
     .describe("Column delimiter"),
-});
+}).strict();
 
 export const CreateRtreeTableSchema = z.object({
   tableName: z.string().describe("Name for the R-Tree table"),
@@ -235,7 +235,7 @@ export const CreateRtreeTableSchema = z.object({
     z.number().int().min(1, "Dimensions must be at least 1").max(5, "Dimensions cannot exceed 5").optional().default(2).describe("Number of dimensions (1-5)"),
   ),
   idColumn: z.string().optional().default("id").describe("ID column name"),
-});
+}).strict();
 
 export const CreateSeriesTableSchema = z.object({
   tableName: z.string().describe("Name for the series table"),
@@ -246,7 +246,7 @@ export const CreateSeriesTableSchema = z.object({
     z.number().int().refine(val => val !== 0, { message: "Step cannot be zero" }).optional().default(1).describe("Step value"),
   ),
   columnName: z.string().optional().default("value").describe("Column name"),
-});
+}).strict();
 
 // =============================================================================
 // Types
