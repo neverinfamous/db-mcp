@@ -395,6 +395,18 @@ export function createAttachDatabaseTool(
         let finalResolvedPath: string;
         const allowedIoRoots = adapter.getAllowedIoRoots();
 
+        if (
+          input.filepath !== ":memory:" &&
+          input.filepath !== "" &&
+          !adapter.isNativeBackend()
+        ) {
+          throw new ValidationError(
+            "Attach external database not available: file system access is not supported in WASM mode.",
+            "VALIDATION_ERROR",
+            { suggestion: "You can only attach in-memory databases (filepath='') in WASM mode." }
+          );
+        }
+
         if (input.filepath === ":memory:" || input.filepath === "") {
           escapedPath = input.filepath;
           finalResolvedPath = input.filepath;

@@ -37,7 +37,7 @@ export const DetachDatabaseSchema = z.object({
       /^[a-zA-Z_]\w*$/,
       "Alias must start with a letter or underscore and contain only alphanumeric characters",
     )
-    .describe("Schema alias of the database to detach (cannot be 'main')"),
+    .describe("Schema alias of the database to detach (cannot be 'main' or 'temp')"),
 }).strict();
 
 export const SqlDumpSchema = z.object({
