@@ -186,7 +186,7 @@ export const VirtualTableInfoSchema = z.object({
 
 export const DropVirtualTableSchema = z.object({
   tableName: z.string().describe("Name of the virtual table to drop"),
-  ifExists: z.preprocess(coerceBoolean, z.boolean().optional().default(true)),
+  ifExists: z.preprocess(coerceBoolean, z.boolean().optional().default(false)),
 }).strict();
 
 export const CreateCsvTableSchema = z.object({
