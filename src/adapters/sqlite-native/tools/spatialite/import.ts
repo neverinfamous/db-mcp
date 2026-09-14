@@ -274,7 +274,16 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
                   };
                 }
                 if (Array.isArray(finalValue.data)) {
-                  finalValue = Buffer.from(finalValue.data as number[]);
+                  if (!finalValue.data.every(n => typeof n === 'number')) {
+                    return {
+                      success: false,
+                      error: `Invalid buffer data format for column: '${key}': data array must contain only numbers`,
+                      code: "VALIDATION_ERROR",
+                      category: "validation" as const,
+                      recoverable: false,
+                    };
+                  }
+                  finalValue = Buffer.from(finalValue.data);
                 } else if (typeof finalValue.data === 'string') {
                   // Validate base64 string
                   const isBase64 = /^[A-Za-z0-9+/]*={0,2}$/.test(finalValue.data) && (finalValue.data.length % 4 === 0);
