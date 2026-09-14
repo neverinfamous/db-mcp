@@ -350,15 +350,16 @@ function createGeoBoundingBoxTool(adapter: SqliteAdapter): ToolDefinition {
           selectCols = createColumnList(input.returnColumns);
         }
 
-        let lonCondition = `${lonColumn} BETWEEN ${minLon} AND ${maxLon}`;
+        let lonCondition = `${lonColumn} BETWEEN ? AND ?`;
         if (minLon > maxLon) {
-          lonCondition = `(${lonColumn} >= ${minLon} OR ${lonColumn} <= ${maxLon})`;
+          lonCondition = `(${lonColumn} >= ? OR ${lonColumn} <= ?)`;
         }
 
         const sql = `SELECT ${selectCols} FROM ${table}
-                  WHERE ${latColumn} BETWEEN ${minLat} AND ${maxLat}
+                  WHERE ${latColumn} BETWEEN ? AND ?
                   AND ${lonCondition}
-                  LIMIT ${input.limit}`;
+                  LIMIT ?`;
+        queryParams.push(minLat, maxLat, minLon, maxLon, input.limit);
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 
@@ -405,10 +406,9 @@ function createGeoClusterTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Use ROUND to create grid cells
-        const gridSize = input.gridSize;
         const sql = `SELECT
-                  ROUND(${latColumn} / ${gridSize}) * ${gridSize} as grid_lat,
-                  ROUND(${lonColumn} / ${gridSize}) * ${gridSize} as grid_lon,
+                  ROUND(${latColumn} / ?) * ? as grid_lat,
+                  ROUND(${lonColumn} / ?) * ? as grid_lon,
                   COUNT(*) as point_count,
                   AVG(${latColumn}) as center_lat,
                   AVG(${lonColumn}) as center_lon
@@ -424,9 +424,16 @@ function createGeoClusterTool(adapter: SqliteAdapter): ToolDefinition {
               })()}
               GROUP BY grid_lat, grid_lon
               ORDER BY point_count DESC
-              LIMIT ${input.limit}`;
+              LIMIT ?`;
 
-        const result = await adapter.executeReadQuery(sql, queryParams);
+        const finalQueryParams = [
+            input.gridSize, input.gridSize,
+            input.gridSize, input.gridSize,
+            ...queryParams,
+            input.limit
+        ];
+        
+        const result = await adapter.executeReadQuery(sql, finalQueryParams);
 
         // Transform raw SQL results to match output schema
         const rows = result.rows ?? [];
