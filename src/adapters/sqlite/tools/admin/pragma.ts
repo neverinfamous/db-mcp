@@ -79,7 +79,9 @@ export function createPragmaDatabaseListTool(
         // Normalize slashes for comparison — Windows SQLite returns backslashes
         const normalize = (p: string): string => p.replace(/\\/g, "/");
         const mainDbRow = rows.find((r) => r?.["name"] === "main");
+        const isMemory = configuredPath === ":memory:" && mainDbRow?.["file"] === "";
         const internalPathDiffers =
+          !isMemory &&
           mainDbRow !== undefined &&
           typeof mainDbRow["file"] === "string" &&
           normalize(mainDbRow["file"]) !== normalize(configuredPath);

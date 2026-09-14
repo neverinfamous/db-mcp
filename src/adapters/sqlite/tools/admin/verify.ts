@@ -351,7 +351,7 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
             table: tableName,
             unique: meta.unique,
             partial: meta.partial,
-            columns: columnsByIndex.get(indexName) ?? [],
+            columns: (columnsByIndex.get(indexName) ?? []).sort((a, b) => a.seqno - b.seqno),
           });
         }
 

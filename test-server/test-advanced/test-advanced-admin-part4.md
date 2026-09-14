@@ -68,8 +68,8 @@
 
 | Tool | Code Mode (Happy Path) | Code Mode (Domain Error/Zod Error) |
 |---|---|---|
-| `sqlite.admin.indexStats` |   |   |
-| `sqlite.admin.pragmaDatabaseList` |   |   |
+| `sqlite.admin.indexStats` | ✅ | ✅ |
+| `sqlite.admin.pragmaDatabaseList` | ✅ | ✅ |
 
 ---
 
@@ -90,8 +90,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite.admin.indexStats
-- [ ] Ensure full coverage for sqlite.admin.pragmaDatabaseList
+- [x] Ensure full coverage for sqlite.admin.indexStats
+- [x] Ensure full coverage for sqlite.admin.pragmaDatabaseList
 
 
 ---
