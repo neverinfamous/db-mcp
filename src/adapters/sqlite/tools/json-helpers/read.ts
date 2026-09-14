@@ -391,10 +391,25 @@ export function createAnalyzeJsonSchemaTool(
               currentRootType = "array";
               if (parsed.length > 0) {
                 let currentItemType: string = typeof parsed[0];
+                if (currentItemType === "string") {
+                  const isoDateTimeRegex = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?(Z|[+-]\d{2}:\d{2})$/;
+                  const isoDateRegex = /^\d{4}-\d{2}-\d{2}$/;
+                  if (isoDateTimeRegex.test(parsed[0] as string)) currentItemType = "datetime";
+                  else if (isoDateRegex.test(parsed[0] as string)) currentItemType = "date";
+                }
                 for (let j = 1; j < parsed.length; j++) {
-                  if (parsed[j] !== null && typeof parsed[j] !== currentItemType) {
-                    currentItemType = "mixed";
-                    break;
+                  if (parsed[j] !== null) {
+                    let nextItemType: string = typeof parsed[j];
+                    if (nextItemType === "string") {
+                      const isoDateTimeRegex = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?(Z|[+-]\d{2}:\d{2})$/;
+                      const isoDateRegex = /^\d{4}-\d{2}-\d{2}$/;
+                      if (isoDateTimeRegex.test(parsed[j] as string)) nextItemType = "datetime";
+                      else if (isoDateRegex.test(parsed[j] as string)) nextItemType = "date";
+                    }
+                    if (nextItemType !== currentItemType) {
+                      currentItemType = "mixed";
+                      break;
+                    }
                   }
                 }
                 if (!rootItemType) {
@@ -413,10 +428,13 @@ export function createAnalyzeJsonSchemaTool(
               rootType = "mixed";
             }
 
+            const MAX_DEPTH = 100;
             const analyzeObject = (
               obj: Record<string, unknown>,
-              targetProps: Record<string, PropertyType>
+              targetProps: Record<string, PropertyType>,
+              depth: number
             ): void => {
+              if (depth > MAX_DEPTH) return;
               for (const key in obj) {
                 if (!Object.prototype.hasOwnProperty.call(obj, key)) continue;
                 const value = obj[key];
@@ -435,10 +453,25 @@ export function createAnalyzeJsonSchemaTool(
                   valueType = "array";
                   if (value.length > 0) {
                     let currentItemType: string = typeof value[0];
+                    if (currentItemType === "string") {
+                      const isoDateTimeRegex = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?(Z|[+-]\d{2}:\d{2})$/;
+                      const isoDateRegex = /^\d{4}-\d{2}-\d{2}$/;
+                      if (isoDateTimeRegex.test(value[0] as string)) currentItemType = "datetime";
+                      else if (isoDateRegex.test(value[0] as string)) currentItemType = "date";
+                    }
                     for (let j = 1; j < value.length; j++) {
-                      if (value[j] !== null && typeof value[j] !== currentItemType) {
-                        currentItemType = "mixed";
-                        break;
+                      if (value[j] !== null) {
+                        let nextItemType: string = typeof value[j];
+                        if (nextItemType === "string") {
+                          const isoDateTimeRegex = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?(Z|[+-]\d{2}:\d{2})$/;
+                          const isoDateRegex = /^\d{4}-\d{2}-\d{2}$/;
+                          if (isoDateTimeRegex.test(value[j] as string)) nextItemType = "datetime";
+                          else if (isoDateRegex.test(value[j] as string)) nextItemType = "date";
+                        }
+                        if (nextItemType !== currentItemType) {
+                          currentItemType = "mixed";
+                          break;
+                        }
                       }
                     }
                     if (!targetProps[key].itemType) {
@@ -449,6 +482,17 @@ export function createAnalyzeJsonSchemaTool(
                   }
                 } else {
                   valueType = typeof value;
+                  if (valueType === "string") {
+                    const isoDateTimeRegex = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?(Z|[+-]\d{2}:\d{2})$/;
+                    if (isoDateTimeRegex.test(value as string)) {
+                      valueType = "datetime";
+                    } else {
+                      const isoDateRegex = /^\d{4}-\d{2}-\d{2}$/;
+                      if (isoDateRegex.test(value as string)) {
+                        valueType = "date";
+                      }
+                    }
+                  }
                 }
 
                 if (targetProps[key].type === "unknown") {
@@ -466,7 +510,14 @@ export function createAnalyzeJsonSchemaTool(
                   !Array.isArray(value)
                 ) {
                   targetProps[key].properties ??= {};
-                  analyzeObject(value as Record<string, unknown>, targetProps[key].properties);
+                  analyzeObject(value as Record<string, unknown>, targetProps[key].properties, depth + 1);
+                } else if (Array.isArray(value)) {
+                  for (const item of value) {
+                    if (typeof item === "object" && item !== null && !Array.isArray(item)) {
+                      targetProps[key].properties ??= {};
+                      analyzeObject(item as Record<string, unknown>, targetProps[key].properties, depth + 1);
+                    }
+                  }
                 }
               }
             };
@@ -476,7 +527,13 @@ export function createAnalyzeJsonSchemaTool(
               parsed !== null &&
               !Array.isArray(parsed)
             ) {
-              analyzeObject(parsed as Record<string, unknown>, properties);
+              analyzeObject(parsed as Record<string, unknown>, properties, 1);
+            } else if (Array.isArray(parsed)) {
+              for (const item of parsed) {
+                if (typeof item === "object" && item !== null && !Array.isArray(item)) {
+                  analyzeObject(item as Record<string, unknown>, properties, 1);
+                }
+              }
             }
           } catch {
             errorCount++;
