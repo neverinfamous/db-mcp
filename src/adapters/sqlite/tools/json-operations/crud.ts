@@ -378,8 +378,8 @@ export function createJsonArrayLengthTool(
         const path = input.path ?? "$";
         validateJsonPath(path);
 
-        let sql = `SELECT CASE WHEN json_error_position(${column}) = 0 THEN json_array_length(${column}, ?) ELSE NULL END as length FROM ${table}`;
-        queryParams.push(path);
+        let sql = `SELECT CASE WHEN json_error_position(${column}) = 0 THEN CASE WHEN json_type(${column}, ?) = 'array' THEN json_array_length(${column}, ?) ELSE NULL END ELSE NULL END as length FROM ${table}`;
+        queryParams.push(path, path);
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
           if (whereSql !== "") {
