@@ -100,7 +100,8 @@ export function createTextNormalizeTool(
             if (typeof rawOriginal === "string") {
               original = rawOriginal;
             } else if (rawOriginal instanceof Uint8Array) {
-              original = new TextDecoder().decode(rawOriginal);
+              const slice = rawOriginal.length > 300000 ? rawOriginal.subarray(0, 300000) : rawOriginal;
+              original = new TextDecoder().decode(slice);
             } else if (typeof rawOriginal === "object") {
               try {
                 original = JSON.stringify(rawOriginal, (_: string, v: unknown): unknown =>
@@ -234,7 +235,8 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
           } else if (typeof rawValue === "string") {
             value = rawValue;
           } else if (rawValue instanceof Uint8Array) {
-            value = new TextDecoder().decode(rawValue);
+            const slice = rawValue.length > 300000 ? rawValue.subarray(0, 300000) : rawValue;
+            value = new TextDecoder().decode(slice);
           } else if (typeof rawValue === "object") {
             try {
               value = JSON.stringify(rawValue, (_: string, v: unknown): unknown =>
