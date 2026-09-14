@@ -106,6 +106,8 @@ export function createMigrationApplyTool(
           existingId = existing?.["id"] as number;
         }
 
+        const formattedAppliedAt = input.appliedAt ? new Date(input.appliedAt).toISOString() : undefined;
+        
         try {
           const progress = buildProgressContext(_context);
           await sendProgress(
@@ -129,7 +131,7 @@ export function createMigrationApplyTool(
         } catch (execError) {
           if (existingId !== undefined) {
             await adapter.executeQuery(
-              `UPDATE "${MIGRATIONS_TABLE}" SET description = COALESCE(?, description), migration_sql = ?, rollback_sql = ?, migration_hash = ?, source_system = ?, applied_by = ?, status = 'failed', applied_at = CURRENT_TIMESTAMP, rolled_back_at = NULL WHERE id = ?`,
+              `UPDATE "${MIGRATIONS_TABLE}" SET description = COALESCE(?, description), migration_sql = ?, rollback_sql = ?, migration_hash = ?, source_system = ?, applied_by = ?, status = 'failed', applied_at = COALESCE(?, CURRENT_TIMESTAMP), rolled_back_at = NULL WHERE id = ?`,
               [
                 input.description ?? null,
                 actualSql,
@@ -137,14 +139,15 @@ export function createMigrationApplyTool(
                 hash,
                 input.sourceSystem ?? "agent",
                 input.appliedBy ?? null,
+                formattedAppliedAt ?? null,
                 existingId,
               ],
             );
           } else {
           try {
             await adapter.executeQuery(
-              `INSERT INTO "${MIGRATIONS_TABLE}" (version, description, migration_sql, rollback_sql, migration_hash, source_system, applied_by, status)
-               VALUES (?, ?, ?, ?, ?, ?, ?, 'failed')`,
+              `INSERT INTO "${MIGRATIONS_TABLE}" (version, description, migration_sql, rollback_sql, migration_hash, source_system, applied_by, status${formattedAppliedAt ? ", applied_at" : ""})
+               VALUES (?, ?, ?, ?, ?, ?, ?, 'failed'${formattedAppliedAt ? ", datetime(?)" : ""})`,
               [
                 input.version,
                 input.description ?? null,
@@ -153,6 +156,7 @@ export function createMigrationApplyTool(
                 hash,
                 input.sourceSystem ?? "agent",
                 input.appliedBy ?? null,
+                ...(formattedAppliedAt ? [formattedAppliedAt] : []),
               ],
             );
           } catch (err: unknown) {
@@ -176,7 +180,7 @@ export function createMigrationApplyTool(
 
         if (existingId !== undefined) {
           await adapter.executeQuery(
-            `UPDATE "${MIGRATIONS_TABLE}" SET description = COALESCE(?, description), migration_sql = ?, rollback_sql = ?, migration_hash = ?, source_system = ?, applied_by = ?, status = 'applied', applied_at = CURRENT_TIMESTAMP, rolled_back_at = NULL WHERE id = ?`,
+            `UPDATE "${MIGRATIONS_TABLE}" SET description = COALESCE(?, description), migration_sql = ?, rollback_sql = ?, migration_hash = ?, source_system = ?, applied_by = ?, status = 'applied', applied_at = COALESCE(?, CURRENT_TIMESTAMP), rolled_back_at = NULL WHERE id = ?`,
             [
               input.description ?? null,
               actualSql,
@@ -184,14 +188,15 @@ export function createMigrationApplyTool(
               hash,
               input.sourceSystem ?? "agent",
               input.appliedBy ?? null,
+              formattedAppliedAt ?? null,
               existingId,
             ],
           );
         } else {
           try {
             await adapter.executeQuery(
-              `INSERT INTO "${MIGRATIONS_TABLE}" (version, description, migration_sql, rollback_sql, migration_hash, source_system, applied_by)
-               VALUES (?, ?, ?, ?, ?, ?, ?)`,
+              `INSERT INTO "${MIGRATIONS_TABLE}" (version, description, migration_sql, rollback_sql, migration_hash, source_system, applied_by, status${formattedAppliedAt ? ", applied_at" : ""})
+               VALUES (?, ?, ?, ?, ?, ?, ?, 'applied'${formattedAppliedAt ? ", datetime(?)" : ""})`,
               [
                 input.version,
                 input.description ?? null,
@@ -200,6 +205,7 @@ export function createMigrationApplyTool(
                 hash,
                 input.sourceSystem ?? "agent",
                 input.appliedBy ?? null,
+                ...(formattedAppliedAt ? [formattedAppliedAt] : []),
               ],
             );
           } catch (err: unknown) {
