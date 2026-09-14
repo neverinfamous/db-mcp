@@ -124,11 +124,13 @@ function splitSqlStatements(sql: string): string[] {
         }
       } else {
         current += ch;
-        const upperCurrent = current.toUpperCase();
-        if (upperCurrent.includes("CREATE") && upperCurrent.includes("TRIGGER")) {
-          if (/\bBEGIN\s$/i.test(current) || /\bCASE\s$/i.test(current)) {
-            triggerDepth++;
-          } else if (/\bEND\s$/i.test(current) && triggerDepth > 0) {
+        if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r") {
+          const last6 = current.slice(-7).toUpperCase();
+          if (/\bBEGIN\s$/.test(last6) || /\bCASE\s$/.test(last6)) {
+            if (/CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TRIGGER/i.test(current)) {
+              triggerDepth++;
+            }
+          } else if (/\bEND\s$/.test(last6) && triggerDepth > 0) {
             triggerDepth--;
           }
         }
