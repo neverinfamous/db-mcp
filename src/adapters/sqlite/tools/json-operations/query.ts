@@ -219,16 +219,8 @@ export function createJsonGroupArrayTool(
         const valCol = input.allowExpressions
           ? (validateSafeExpression(input.valueColumn, "valueColumn"), input.valueColumn)
           : sanitizeIdentifier(input.valueColumn);
-        let innerSelect = `${valCol} as agg_value`;
 
-        if (input.groupByColumn) {
-          const groupByCol = input.allowExpressions
-            ? (validateSafeExpression(input.groupByColumn, "groupByColumn"), input.groupByColumn)
-            : sanitizeIdentifier(input.groupByColumn);
-          innerSelect += `, ${groupByCol} as agg_group`;
-        }
-
-        let innerSql = `SELECT ${innerSelect} FROM ${table}`;
+        let innerSql = `SELECT * FROM ${table}`;
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
           if (whereSql !== "") {
@@ -239,10 +231,13 @@ export function createJsonGroupArrayTool(
         
         innerSql += ` LIMIT ${input.limit}`;
 
-        let sql = `SELECT json_group_array(agg_value) as array_result FROM (${innerSql})`;
+        let sql = `SELECT json_group_array(${valCol}) as array_result FROM (${innerSql})`;
         if (input.groupByColumn) {
+          const groupByCol = input.allowExpressions
+            ? (validateSafeExpression(input.groupByColumn, "groupByColumn"), input.groupByColumn)
+            : sanitizeIdentifier(input.groupByColumn);
           const groupAlias = input.allowExpressions ? '"group_val"' : sanitizeIdentifier(input.groupByColumn);
-          sql = `SELECT agg_group AS ${groupAlias}, json_group_array(agg_value) as array_result FROM (${innerSql}) GROUP BY agg_group`;
+          sql = `SELECT ${groupByCol} AS ${groupAlias}, json_group_array(${valCol}) as array_result FROM (${innerSql}) GROUP BY ${groupAlias}`;
         }
 
         const result = await adapter.executeReadQuery(sql, queryParams);
@@ -374,15 +369,7 @@ export function createJsonGroupObjectTool(
           ? (validateSafeExpression(input.valueColumn, "valueColumn"), input.valueColumn)
           : sanitizeIdentifier(input.valueColumn);
 
-        let innerSelect = `${keyColumn} as agg_key, ${valueColumn} as agg_value`;
-        if (input.groupByColumn) {
-          const groupByCol = input.allowExpressions
-            ? (validateSafeExpression(input.groupByColumn, "groupByColumn"), input.groupByColumn)
-            : sanitizeIdentifier(input.groupByColumn);
-          innerSelect += `, ${groupByCol} as agg_group`;
-        }
-
-        let innerSql = `SELECT ${innerSelect} FROM ${table}`;
+        let innerSql = `SELECT * FROM ${table}`;
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
           if (whereSql !== "") {
@@ -393,10 +380,13 @@ export function createJsonGroupObjectTool(
         
         innerSql += ` LIMIT ${input.limit}`;
 
-        let sql = `SELECT json_group_object(agg_key, agg_value) as object_result FROM (${innerSql})`;
+        let sql = `SELECT json_group_object(${keyColumn}, ${valueColumn}) as object_result FROM (${innerSql})`;
         if (input.groupByColumn) {
+          const groupByCol = input.allowExpressions
+            ? (validateSafeExpression(input.groupByColumn, "groupByColumn"), input.groupByColumn)
+            : sanitizeIdentifier(input.groupByColumn);
           const groupAlias = input.allowExpressions ? '"group_val"' : sanitizeIdentifier(input.groupByColumn);
-          sql = `SELECT agg_group AS ${groupAlias}, json_group_object(agg_key, agg_value) as object_result FROM (${innerSql}) GROUP BY agg_group`;
+          sql = `SELECT ${groupByCol} AS ${groupAlias}, json_group_object(${keyColumn}, ${valueColumn}) as object_result FROM (${innerSql}) GROUP BY ${groupAlias}`;
         }
 
         const result = await adapter.executeReadQuery(sql, queryParams);
