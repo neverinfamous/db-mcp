@@ -20,7 +20,7 @@ export const VerifyBackupSchema = z.object({
 }).strict();
 
 export const AttachDatabaseSchema = z.object({
-  filepath: z.string().min(1, "File path cannot be empty").describe("Path to the database file to attach"),
+  filepath: z.string().describe("Path to the database file to attach (use '' for unnamed temporary database, or ':memory:' for in-memory)"),
   alias: z
     .string()
     .regex(
