@@ -280,7 +280,7 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
           } else {
             return formatHandlerError(
               new ValidationError(
-                `Table '${input.table}' does not appear to have versioning enabled (missing _version column).`,
+                `Table '${input.table}' does not appear to have versioning enabled (missing _version column). Debug: row keys = ${JSON.stringify(Object.keys(row))}, row = ${JSON.stringify(row)}`,
               ),
             );
           }
@@ -331,10 +331,11 @@ function normalizeValue(v: unknown): unknown {
     try {
       return JSON.stringify(v);
     } catch (err: unknown) {
-      if (err instanceof Error && err.message.includes("circular")) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.toLowerCase().includes("circular")) {
         throw new ValidationError("Cannot stringify circular objects to JSON.");
       }
-      throw new ValidationError(err instanceof Error ? err.message : String(err));
+      throw new ValidationError(msg);
     }
   }
   return v;
