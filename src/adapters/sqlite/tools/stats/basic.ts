@@ -198,12 +198,18 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Group By Stats"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = GroupByStatsSchema.parse(params);
+        const aliasedParams = resolveAliases(params, {
+          tableName: "table",
+          valueColumn: "column",
+          groupByColumn: "groupBy",
+          statistic: "stat",
+        });
+        const input = GroupByStatsSchema.parse(aliasedParams);
         
         const tableName = input.table ?? input.tableName;
         const rawValueCol = input.valueColumn ?? input.column;
         const groupByCol = input.groupByColumn ?? input.groupBy;
-        const rawStat = input.stat ?? "count";
+        const rawStat = input.stat ?? input.statistic ?? "count";
         const statType = rawStat.toLowerCase();
         
         const valueCol = (!rawValueCol && statType === "count") ? "*" : rawValueCol;

@@ -135,6 +135,7 @@ export const GroupByStatsSchema = z.object({
     .string()
     .optional()
     .describe("Statistic type: 'sum', 'avg', 'min', 'max', or 'count' (default: 'count')"),
+  statistic: z.string().optional().describe("Alias for stat"),
   conditions: z
     .array(WhereConditionSchema)
     .optional()
