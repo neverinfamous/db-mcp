@@ -269,7 +269,7 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
           const versionKey = Object.keys(row).find(k => k.toLowerCase() === "_version");
           if (versionKey) {
             if (typeof row[versionKey] === "number") {
-              return { success: true, version: row[versionKey] as number, row };
+              return { success: true, version: row[versionKey], row };
             } else {
               return formatHandlerError(
                 new ValidationError(
