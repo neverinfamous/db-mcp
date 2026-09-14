@@ -3,6 +3,7 @@ import {
   validateColumnExists,
   validateTableExists,
   NUMERIC_TYPES,
+  formatCellValue,
 } from "./helpers.js";
 /**
  * Advanced Statistics Tools
@@ -77,25 +78,7 @@ export function createDistinctValuesTool(
         const distinctResult = await adapter.executeReadQuery(distinctSql, queryParams);
         const distinctCount = Number(distinctResult.rows?.[0]?.["cnt"] ?? 0);
 
-        const rawValues = result.rows?.map((r) => {
-          const val = r["value"];
-          if (val instanceof Uint8Array || Buffer.isBuffer(val)) {
-            return `<Binary Data: ${val.byteLength ?? val.length} bytes>`;
-          }
-          if (typeof val === 'string' && val.length > 256) {
-            return val.substring(0, 256) + '... (truncated)';
-          }
-          if (typeof val === 'object' && val !== null) {
-            try {
-              const str = JSON.stringify(val);
-              if (str.length > 256) return str.substring(0, 256) + '... (truncated)';
-              return str;
-            } catch {
-              /* ignore */
-            }
-          }
-          return val;
-        }) ?? [];
+        const rawValues = result.rows?.map((r) => formatCellValue(r["value"])) ?? [];
 
         return {
           success: true,
@@ -310,26 +293,10 @@ export function createFrequencyTool(adapter: SqliteAdapter): ToolDefinition {
           success: true,
           column: input.column,
           distinctValues: distinctValues,
-          distribution: result.rows?.map((r) => {
-            let val = r["value"];
-            if (val instanceof Uint8Array || Buffer.isBuffer(val)) {
-              val = `<Binary Data: ${val.byteLength ?? val.length} bytes>`;
-            } else if (typeof val === 'string' && val.length > 256) {
-              val = val.substring(0, 256) + '... (truncated)';
-            } else if (typeof val === 'object' && val !== null) {
-              try {
-                const str = JSON.stringify(val);
-                if (str.length > 256) val = str.substring(0, 256) + '... (truncated)';
-                else val = str;
-              } catch {
-                /* ignore */
-              }
-            }
-            return {
-              value: val,
-              frequency: r["frequency"]
-            };
-          }),
+          distribution: result.rows?.map((r) => ({
+            value: formatCellValue(r["value"]),
+            frequency: r["frequency"]
+          })),
         };
       } catch (error: unknown) {
         return formatHandlerError(error);
