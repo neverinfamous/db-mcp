@@ -36,7 +36,7 @@ export function createSpatialAnalysisTool(
   return {
     name: "sqlite_spatialite_analyze",
     description:
-      "Perform spatial analysis: nearest neighbor, point in polygon, distance matrix. For point_in_polygon, sourceTable should contain POINTs and targetTable should contain POLYGONs.",
+      "Perform spatial analysis: nearest neighbor, point in polygon, distance matrix, spatial_extent. For point_in_polygon, sourceTable should contain POINTs and targetTable should contain POLYGONs.",
     group: "geo",
     inputSchema: SpatialAnalysisSchema,
     outputSchema: SpatialiteAnalyzeOutputSchema,
@@ -168,7 +168,7 @@ export function createSpatialAnalysisTool(
           case "distance_matrix": {
             const dmTarget = input.targetTable ?? input.sourceTable;
             const dmSameTable = dmTarget === input.sourceTable;
-            const dmFilter = dmSameTable ? "WHERE a.rowid < b.rowid" : "";
+            const dmFilter = dmSameTable && input.excludeSelf ? "WHERE a.rowid < b.rowid" : "";
             const geomCol = sanitizeIdentifier(input.geometryColumn);
             const srcTable = sanitizeIdentifier(input.sourceTable);
             const dmTgtTable = sanitizeIdentifier(dmTarget);

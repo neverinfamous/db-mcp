@@ -176,7 +176,7 @@ export const SpatialAnalysisSchema = z.object({
       .optional()
       .default(true)
       .describe(
-        "For nearest_neighbor: exclude self-matches when source and target tables are the same (default: true)",
+        "For nearest_neighbor and distance_matrix: exclude self-matches when source and target tables are the same (default: true)",
       ),
   ),
   includeGeometry: z.preprocess(
