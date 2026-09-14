@@ -122,8 +122,8 @@ describe("codemode api", () => {
   describe("API Method Parameter Normalization", () => {
     // We are testing normalizeParams implicitly through the generated method
     const mockTool: ToolDefinition = {
-      name: "sqlite_read_query", // readQuery maps to ['sql', 'params'] or ['query', 'params']
-      description: "Read query",
+      name: "sqlite_describe_table", 
+      description: "Describe table",
       group: "core",
       handler: vi.fn().mockResolvedValue({}),
     };
@@ -134,28 +134,24 @@ describe("codemode api", () => {
 
     it("should normalize single string positional argument", async () => {
       const api = createSqliteApi([mockTool]);
-      await api.core.readQuery("SELECT 1");
+      await api.core.describeTable("users");
 
       expect(mockTool.handler).toHaveBeenCalledWith(
-        // The fallback maps the string strictly based on POSITIONAL_PARAM_MAP["readQuery"]
-        // Let's assert that it builds the expected object based on the mapped key (e.g. query)
-        expect.objectContaining({ query: "SELECT 1" }),
+        expect.objectContaining({ table: "users" }),
         expect.any(Object),
       );
     });
 
     it("should merge trailing options object for named parameters", async () => {
       const api = createSqliteApi([mockTool]);
-      // If POSITIONAL_PARAM_MAP["readQuery"] is just "query", positional arguments beyond the first
-      // are ignored unless they are a trailing options object.
-      await api.core.readQuery("SELECT * FROM users WHERE id = ?", {
-        params: [1],
+      await api.core.describeTable("users", {
+        extra: true,
       });
 
       expect(mockTool.handler).toHaveBeenCalledWith(
         expect.objectContaining({
-          query: "SELECT * FROM users WHERE id = ?",
-          params: [1],
+          table: "users",
+          extra: true,
         }),
         expect.any(Object),
       );
@@ -163,8 +159,8 @@ describe("codemode api", () => {
 
     it("should pass through object arguments unchanged", async () => {
       const api = createSqliteApi([mockTool]);
-      const arg = { sql: "SELECT 1", params: [] };
-      await api.core.readQuery(arg);
+      const arg = { table: "users", extra: false };
+      await api.core.describeTable(arg);
 
       expect(mockTool.handler).toHaveBeenCalledWith(arg, expect.any(Object));
     });
