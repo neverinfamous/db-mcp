@@ -412,6 +412,7 @@ export const VectorCountSchema = z.preprocess(
   (val) => resolveAliases(val, { tableName: "table" }),
   z.object({
     table: z.string().describe("Table name"),
+    vectorColumn: z.string().optional().describe("Vector column name (required if filtering by dimensions and table lacks a dimensions column)"),
     dimensions: z.preprocess(
       coerceNumber,
       z.number().int().min(1).optional().describe("Filter by dimension count"),
