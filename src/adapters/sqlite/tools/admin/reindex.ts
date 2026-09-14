@@ -68,7 +68,20 @@ export function createReindexTool(adapter: SqliteAdapter): ToolDefinition {
           durationMs,
         };
       } catch (error: unknown) {
-        return { ...formatHandlerError(error), sql: "" };
+        const response = formatHandlerError(error);
+        
+        // Extract target from params if available for better error reporting
+        const target = typeof params === 'object' && params !== null && 'target' in params && typeof (params as Record<string, unknown>)["target"] === 'string' 
+          ? (params as Record<string, unknown>)["target"] 
+          : undefined;
+          
+        if (response.code === "OBJECT_NOT_FOUND" && target !== undefined) {
+          response.details = {
+            ...response.details,
+            resourceName: target
+          };
+        }
+        return { ...response, sql: "" };
       }
     },
   };
