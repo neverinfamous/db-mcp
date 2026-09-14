@@ -69,6 +69,7 @@ const ERROR_SUGGESTIONS: {
     suggestion:
       "JSON paths use $ as the root. Example: $.name, $.items[0], $.nested.property",
     category: ErrorCategory.VALIDATION,
+    code: "INVALID_JSON_PATH",
   },
   {
     pattern: /vector dimensions must match/i,
