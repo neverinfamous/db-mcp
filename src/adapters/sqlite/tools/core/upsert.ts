@@ -112,7 +112,7 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
             `PRAGMA table_info(${sanitizeIdentifier(input.table)})`,
           );
           const isVersioned = (pragmaCheck.rows ?? []).some(
-            (col: Record<string, unknown>) => col["name"] === "_version",
+            (col: Record<string, unknown>) => String(col["name"]).toLowerCase() === "_version",
           );
           if (isVersioned) {
             return {

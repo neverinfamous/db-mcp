@@ -71,7 +71,7 @@ export function createEnableVersioningTool(
           `PRAGMA table_info(${safeTable})`,
         );
         const hasVersionColumn = (pragmaCheck.rows ?? []).some(
-          (col: Record<string, unknown>) => col["name"] === "_version",
+          (col: Record<string, unknown>) => String(col["name"]).toLowerCase() === "_version",
         );
 
         const pkColumns = (pragmaCheck.rows ?? [])
@@ -176,7 +176,7 @@ export function createDisableVersioningTool(
           `PRAGMA table_info(${safeTable})`,
         );
         const hasVersionColumn = (pragmaCheck.rows ?? []).some(
-          (col: Record<string, unknown>) => col["name"] === "_version",
+          (col: Record<string, unknown>) => String(col["name"]).toLowerCase() === "_version",
         );
 
         await adapter.executeWriteQuery(`DROP TRIGGER IF EXISTS ${triggerName};`);
@@ -265,14 +265,23 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const row = result.rows[0];
-        if (row && "_version" in row) {
-          if (typeof row["_version"] === "number") {
-            return { success: true, version: row["_version"], row };
+        if (row) {
+          const versionKey = Object.keys(row).find(k => k.toLowerCase() === "_version");
+          if (versionKey) {
+            if (typeof row[versionKey] === "number") {
+              return { success: true, version: row[versionKey] as number, row };
+            } else {
+              return formatHandlerError(
+                new ValidationError(
+                  `Table '${input.table}' has a corrupted _version column (expected number, got ${typeof row[versionKey]}).`,
+                )
+              );
+            }
           } else {
             return formatHandlerError(
               new ValidationError(
-                `Table '${input.table}' has a corrupted _version column (expected number, got ${typeof row["_version"]}).`,
-              )
+                `Table '${input.table}' does not appear to have versioning enabled (missing _version column).`,
+              ),
             );
           }
         } else {
@@ -405,7 +414,7 @@ export function createConditionalUpdateTool(
         // Determine primary key columns or fallback to rowid
         const pragmaCheck = await adapter.executeReadQuery(`PRAGMA table_info(${safeTable})`);
         const hasVersionCol = (pragmaCheck.rows ?? []).some(
-          (col: Record<string, unknown>) => col["name"] === "_version"
+          (col: Record<string, unknown>) => String(col["name"]).toLowerCase() === "_version"
         );
         
         if (!hasVersionCol) {
@@ -442,7 +451,9 @@ export function createConditionalUpdateTool(
             );
           }
 
-          const currentVersionRaw = checkResult.rows[0]?.["_version"];
+          const checkRow = checkResult.rows[0];
+          const checkVersionKey = checkRow ? Object.keys(checkRow).find(k => k.toLowerCase() === "_version") : undefined;
+          const currentVersionRaw = checkVersionKey && checkRow ? checkRow[checkVersionKey] : undefined;
           if (currentVersionRaw === undefined || currentVersionRaw === null) {
             return formatHandlerError(
               new ValidationError(
@@ -494,7 +505,9 @@ export function createConditionalUpdateTool(
           
           if (fetchResult.rows && fetchResult.rows.length > 0) {
             updatedRows = fetchResult.rows;
-            const currentVersionRaw = updatedRows[0]?.["_version"];
+            const updatedRow = updatedRows[0];
+            const updatedVersionKey = updatedRow ? Object.keys(updatedRow).find(k => k.toLowerCase() === "_version") : undefined;
+            const currentVersionRaw = updatedVersionKey && updatedRow ? updatedRow[updatedVersionKey] : undefined;
             if (currentVersionRaw !== undefined && currentVersionRaw !== null) {
               currentVersion = Number(currentVersionRaw);
             }

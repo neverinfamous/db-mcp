@@ -177,7 +177,7 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
             const sql = `SELECT m.name as tableName
                          FROM sqlite_master m
                          JOIN pragma_table_info(m.name) p
-                         WHERE m.name IN (${placeholders}) AND p.name = '_version' LIMIT 1`;
+                         WHERE m.name IN (${placeholders}) AND lower(p.name) = '_version' LIMIT 1`;
             const versionCheck = await adapter.executeReadQuery(sql, tables);
             if (versionCheck.rows && versionCheck.rows.length > 0 && versionCheck.rows[0]) {
               const tableName = versionCheck.rows[0]["tableName"] as string;
