@@ -177,11 +177,12 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
           | "redundant"
           | "missing_fk_index"
           | "unindexed_large_table"
-          | "missing_composite_index";
+          | "missing_composite_index"
+          | "invalid_query";
         const findings: {
           type: FindingType;
           severity: "info" | "warning" | "error";
-          table: string;
+          table?: string;
           index?: string;
           redundantOf?: string;
           column?: string;
@@ -395,9 +396,13 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
                     }
                   }
                 }
-              } catch {
-                // It could be an invalid rowid or table not found if concurrent modification happened
-                // Skip gathering stats if they can't be computed
+              } catch (e: unknown) {
+                const errorMessage = e instanceof Error ? e.message : String(e);
+                findings.push({
+                  type: "invalid_query",
+                  severity: "error",
+                  suggestion: `Failed to analyze query: ${errorMessage}`,
+                });
               }
             }
           }
@@ -426,6 +431,10 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
           (f) => f.type === "missing_composite_index",
         ).length;
 
+        const invalidQueryCount = filteredFindings.filter(
+          (f) => f.type === "invalid_query",
+        ).length;
+
         return {
           success: true,
           totalIndexes: indexes.length,
@@ -435,6 +444,7 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
             missingFk: missingFkCount,
             unindexedLarge: unindexedCount,
             missingComposite: missingCompositeCount,
+            invalidQuery: invalidQueryCount,
             total: filteredFindings.length,
           },
         };

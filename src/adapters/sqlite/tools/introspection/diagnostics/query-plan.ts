@@ -170,6 +170,11 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
             scanType = "search";
             const searchMatch = /SEARCH\s+(?:TABLE\s+)?(.*?)(?:\s+USING\s+|\s*\(|$)/i.exec(detail);
             table = searchMatch?.[1];
+            
+            if (table?.toUpperCase().startsWith("ON TABLE ")) {
+              table = table.substring(9).split(/\s+/)[0];
+            }
+
             const indexMatch =
               /USING\s+(?:COVERING\s+)?INDEX\s+(.*?)(?:\s*\(|$)/i.exec(detail);
             const indexName = indexMatch?.[1] ?? table;

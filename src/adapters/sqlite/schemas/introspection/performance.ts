@@ -84,9 +84,10 @@ export const IndexAuditOutputSchema = z
             "missing_fk_index",
             "unindexed_large_table",
             "missing_composite_index",
+            "invalid_query",
           ]),
           severity: z.enum(["info", "warning", "error"]),
-          table: z.string(),
+          table: z.string().optional(),
           index: z.string().optional(),
           redundantOf: z.string().optional(),
           column: z.string().optional(),
@@ -99,6 +100,8 @@ export const IndexAuditOutputSchema = z
         redundant: z.number(),
         missingFk: z.number(),
         unindexedLarge: z.number(),
+        missingComposite: z.number().optional(),
+        invalidQuery: z.number().optional(),
         total: z.number(),
       })
       .optional(),
@@ -163,7 +166,7 @@ export const StorageAnalysisSchema = z
 export type StorageAnalysisInput = z.infer<typeof StorageAnalysisSchema>;
 
 export const QueryPlanSchema = z.object({
-  sql: z.string().default("").describe("SQL query to analyze (SELECT only)"), query: z.string().optional().describe("Legacy alias for sql"),
+  sql: z.string().default("").describe("SQL query to analyze (SELECT/WITH/UPDATE/DELETE/INSERT/REPLACE/VALUES)"), query: z.string().optional().describe("Legacy alias for sql"),
   parameters: z.array(z.unknown()).optional().describe("Optional parameters to bind to the query"),
 });
 

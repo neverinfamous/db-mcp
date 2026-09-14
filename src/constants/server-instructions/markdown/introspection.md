@@ -79,7 +79,7 @@ sqlite_index_audit({
   ],
 });
 
-// EXPLAIN QUERY PLAN with scan-type classification and optimization suggestions (SELECT/WITH only)
+// EXPLAIN QUERY PLAN with scan-type classification and optimization suggestions (SELECT/WITH/UPDATE/DELETE/INSERT/REPLACE/VALUES)
 sqlite_query_plan({ sql: "SELECT * FROM orders WHERE status = 'active'" });
 sqlite_query_plan({ sql: "SELECT * FROM orders WHERE status = ?", parameters: ["active"] });
 ```
