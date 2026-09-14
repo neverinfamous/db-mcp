@@ -83,10 +83,11 @@ export function createMigrationRecordTool(
           };
         }
 
+        const formattedAppliedAt = input.appliedAt ? new Date(input.appliedAt).toISOString() : undefined;
         try {
           await adapter.executeQuery(
-            `INSERT INTO "${MIGRATIONS_TABLE}" (version, description, migration_sql, rollback_sql, migration_hash, source_system, applied_by, status${input.appliedAt ? ", applied_at" : ""})
-             VALUES (?, ?, ?, ?, ?, ?, ?, 'recorded'${input.appliedAt ? ", datetime(?)" : ""})`,
+            `INSERT INTO "${MIGRATIONS_TABLE}" (version, description, migration_sql, rollback_sql, migration_hash, source_system, applied_by, status${formattedAppliedAt ? ", applied_at" : ""})
+             VALUES (?, ?, ?, ?, ?, ?, ?, 'recorded'${formattedAppliedAt ? ", datetime(?)" : ""})`,
             [
               input.version,
               input.description ?? null,
@@ -95,7 +96,7 @@ export function createMigrationRecordTool(
               hash,
               input.sourceSystem ?? "manual",
               input.appliedBy ?? null,
-              ...(input.appliedAt ? [input.appliedAt] : []),
+              ...(formattedAppliedAt ? [formattedAppliedAt] : []),
             ],
           );
         } catch (err: unknown) {

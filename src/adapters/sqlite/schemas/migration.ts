@@ -115,9 +115,11 @@ export const MigrationInitSchema = z.object({}).strict().default({});
 export const MigrationRecordSchema = z.object({
   version: z
     .string()
+    .max(100, "Version must be 100 characters or less")
     .describe("Version identifier (e.g., '1.0.0', '2024-01-15-add-users')"),
   description: z
     .string()
+    .max(1024, "Description must be 1024 characters or less")
     .optional()
     .describe("Human-readable description of the migration"),
   migrationSql: z
@@ -131,10 +133,12 @@ export const MigrationRecordSchema = z.object({
   rollbackSql: z.string().optional().describe("SQL to reverse this migration"),
   sourceSystem: z
     .string()
+    .max(50, "Source system must be 50 characters or less")
     .optional()
     .describe("Origin system (e.g., 'manual', 'agent', 'prisma')"),
   appliedBy: z
     .string()
+    .max(100, "Applied by must be 100 characters or less")
     .optional()
     .describe("Who/what applied this migration (e.g., agent name, user)"),
   appliedAt: z
