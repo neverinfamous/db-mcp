@@ -96,6 +96,7 @@ export const CreateTableSchema = z.object({
         autoIncrement: z.preprocess(coerceBoolean, z.boolean().optional().default(false)),
         unique: z.preprocess(coerceBoolean, z.boolean().optional().default(false)),
         defaultValue: z.unknown().optional(),
+        check: z.string().optional().describe("Column-level CHECK constraint (e.g., 'length(name) > 0')"),
         generatedAs: z.string().optional().describe("Expression for generated column (e.g. 'price * quantity')"),
         generatedType: z.enum(["VIRTUAL", "STORED"]).optional().describe("Type of generated column (defaults to VIRTUAL)"),
       }),
@@ -126,6 +127,7 @@ export const CreateTableSchema = z.object({
     .describe("CHECK constraints (e.g., 'price > 0')"),
   ifNotExists: z.preprocess(coerceBoolean, z.boolean().optional().default(true).describe("Add IF NOT EXISTS clause")),
   strict: z.preprocess(coerceBoolean, z.boolean().optional().default(false).describe("Create a STRICT table (SQLite 3.37+). Enforces column type checking instead of dynamic typing.")),
+  withoutRowid: z.preprocess(coerceBoolean, z.boolean().optional().default(false).describe("Create a WITHOUT ROWID table")),
 });
 
 export const DescribeTableSchema = z.object({

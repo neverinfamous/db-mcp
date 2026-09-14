@@ -192,6 +192,7 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
             }
             parts.push(`DEFAULT ${defaultVal}`);
           }
+          if (col.check !== undefined) parts.push(`CHECK (${col.check})`);
           return parts.join(" ");
         }));
       } catch (error: unknown) {
@@ -224,8 +225,13 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
 
       const allDefs = [...columnDefs, ...tableConstraints];
       const ifNotExists = input.ifNotExists ? "IF NOT EXISTS " : "";
-      const strictSuffix = input.strict ? " STRICT" : "";
-      const sql = `CREATE TABLE ${ifNotExists}${safeTable} (${allDefs.join(", ")})${strictSuffix}`;
+      
+      const tableOptions: string[] = [];
+      if (input.withoutRowid) tableOptions.push("WITHOUT ROWID");
+      if (input.strict) tableOptions.push("STRICT");
+      const optionsSuffix = tableOptions.length > 0 ? ` ${tableOptions.join(", ")}` : "";
+
+      const sql = `CREATE TABLE ${ifNotExists}${safeTable} (${allDefs.join(", ")})${optionsSuffix}`;
 
       try {
         await adapter.executeQuery(sql);
