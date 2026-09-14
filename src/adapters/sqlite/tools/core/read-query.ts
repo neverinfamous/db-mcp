@@ -28,6 +28,7 @@ export function createReadQueryTool(adapter: SqliteAdapter): ToolDefinition {
         cursor?: string | undefined;
         stream?: boolean | undefined;
         chunkSize?: number | undefined;
+        limit?: number | undefined;
       };
       try {
         input = ReadQuerySchema.parse(resolveAliases(params, { sql: "query" }));
@@ -344,7 +345,7 @@ export function createReadQueryTool(adapter: SqliteAdapter): ToolDefinition {
           cleanUpper.startsWith("SELECT") ||
           cleanUpper.startsWith("WITH");
 
-        const limit = 50;
+        const limit = input.limit ?? 50;
 
         if (isLimitable) {
           // Wrap in a subquery to strictly enforce the limit.

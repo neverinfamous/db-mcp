@@ -105,6 +105,12 @@ export const ReadQuerySchema = z.object({
     .describe(
       "When streaming, the number of rows to include in each progress notification chunk (default 10)",
     ),
+  limit: z
+    .preprocess(
+      coerceNumber,
+      z.number().int().min(1).max(2000).optional().default(50)
+    )
+    .describe("Maximum number of rows to return (default: 50, max: 2000)"),
 });
 
 export const WriteQuerySchema = z.object({
