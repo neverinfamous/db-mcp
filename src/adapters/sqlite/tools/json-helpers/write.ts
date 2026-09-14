@@ -232,8 +232,8 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
         const baseCondition = `(json_error_position(${safeColumn}) = 0 OR ${safeColumn} IS NULL)`;
         let sql: string;
         
-        // Deep merge or non-object primitives -> use json_patch
-        if (input.deep || typeof input.mergeData !== "object" || input.mergeData === null || Array.isArray(input.mergeData)) {
+        // Deep merge -> use json_patch
+        if (input.deep) {
           if (isJsonbSupported()) {
             sql = `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN typeof(${safeColumn}) = 'blob' THEN jsonb_patch(${safeColumn}, json(?)) ELSE json_patch(${safeColumn}, json(?)) END`;
             queryParams.push(mergeJson, mergeJson);
