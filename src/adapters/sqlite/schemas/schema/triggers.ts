@@ -8,6 +8,7 @@ import { ErrorFieldsMixin } from "../error-mixin.js";
 export const ListTriggersSchema = z.object({
   table: z
     .string()
+    .min(1)
     .optional()
     .describe("Filter triggers by associated table name"),
   excludeSystemTriggers: z
@@ -42,8 +43,8 @@ export const ListTriggersOutputSchema = z
 // =============================================================================
 
 export const CreateTriggerSchema = z.object({
-  name: z.string().describe("Trigger name"),
-  table: z.string().describe("Table the trigger is attached to"),
+  name: z.string().min(1).describe("Trigger name"),
+  table: z.string().min(1).describe("Table the trigger is attached to"),
   timing: z
     .preprocess(
       (val) => (typeof val === "string" ? val.toUpperCase() : val),
@@ -60,6 +61,7 @@ export const CreateTriggerSchema = z.object({
     .describe("DML event that activates the trigger"),
   body: z
     .string()
+    .min(1)
     .describe(
       "SQL statements to execute (e.g. \"INSERT INTO log(msg) VALUES ('row changed')\")",
     ),
@@ -71,6 +73,7 @@ export const CreateTriggerSchema = z.object({
     ),
   whenClause: z
     .string()
+    .min(1)
     .optional()
     .describe('Optional WHEN condition (e.g. "NEW.status != OLD.status")'),
   forEachRow: z
@@ -101,7 +104,7 @@ export const CreateTriggerOutputSchema = z
   .extend(ErrorFieldsMixin.shape);
 
 export const DropTriggerSchema = z.object({
-  name: z.string().describe("Trigger name to drop"),
+  name: z.string().min(1).describe("Trigger name to drop"),
   ifExists: z
     .boolean()
     .optional()

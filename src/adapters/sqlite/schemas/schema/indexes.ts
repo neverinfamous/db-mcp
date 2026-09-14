@@ -45,18 +45,18 @@ export const DropIndexOutputSchema = z
   .extend(ErrorFieldsMixin.shape);
 
 export const CreateIndexSchema = z.object({
-  indexName: z.string().default("").describe("Name of the index"),
+  indexName: z.string().min(1).describe("Name of the index"),
   name: z.string().optional().describe("Alias for indexName"),
-  table: z.string().default("").describe("Table to create index on"),
+  table: z.string().min(1).describe("Table to create index on"),
   tableName: z.string().optional().describe("Alias for table"),
-  columns: z.array(z.string()).describe("Columns to index"),
+  columns: z.array(z.string()).min(1).describe("Columns to index"),
   unique: z.boolean().optional().default(false).describe("Create unique index"),
   ifNotExists: z.boolean().optional().default(true),
   condition: z.string().optional().describe("Optional WHERE condition for partial indexes"),
 });
 
 export const GetIndexesSchema = z.object({
-  table: z.string().optional().describe("Filter indexes by table name"),
+  table: z.string().min(1).optional().describe("Filter indexes by table name"),
   tableName: z.string().optional().describe("Alias for table"),
   excludeSystemIndexes: z
     .boolean()
@@ -68,7 +68,7 @@ export const GetIndexesSchema = z.object({
 });
 
 export const DropIndexSchema = z.object({
-  indexName: z.string().default("").describe("Name of the index to drop"),
+  indexName: z.string().min(1).describe("Name of the index to drop"),
   name: z.string().optional().describe("Alias for indexName"),
   ifExists: z
     .boolean()
