@@ -5,15 +5,15 @@
 - `sqlite_create_json_collection({ tableName, indexes: [{ path: "$.type" }, { path: "$.author" }] })` — creates table with JSON indexes
 - `sqlite_json_insert({ table, column, data: { type: "article", title: "Hello", tags: ["news"] } })` — insert JSON document
 - `sqlite_json_select({ table, column, paths? })` — select rows, optionally extract specific JSON paths
-- `sqlite_json_update({ table, column, path, value, whereClause })` — update value at JSON path
+- `sqlite_json_update({ table, column, path, value, conditions })` — update value at JSON path
 - `sqlite_json_query({ table, column, filterPaths: { "$.type": "article" }, selectPaths: ["$.title"] })` — query with path-based filters and projections
 
 ## Path Operations
 
 - `sqlite_json_extract({ table, column, path: "$.title", limit?: 100 })` — extract value at path. Returns null if path doesn't exist. Use `limit` for large tables (default: 100).
-- `sqlite_json_set({ table, column, path: "$.views", value: 100, whereClause: "id = 1" })` — set value at path (creates if missing)
-- `sqlite_json_merge({ table, column, mergeData: { featured: true }, whereClause: "id = 1" })` — merge object into existing JSON
-- `sqlite_json_remove({ table, column, path, whereClause })` — remove key at path
+- `sqlite_json_set({ table, column, path: "$.views", value: 100, conditions: [{ column: "id", operator: "=", value: 1 }] })` — set value at path (creates if missing)
+- `sqlite_json_merge({ table, column, mergeData: { featured: true }, conditions: [{ column: "id", operator: "=", value: 1 }] })` — merge object into existing JSON
+- `sqlite_json_remove({ table, column, path, conditions })` — remove key at path
 - `sqlite_json_validate_path({ path: "$.store.books[0].title" })` — validate JSON path syntax without executing a query
 - `sqlite_json_type({ table, column, path?, limit?: 100 })` — get JSON type (null, true, false, integer, real, text, array, object)
 
@@ -21,7 +21,7 @@
 
 ⚠️ `json_each` multiplies output rows — use `limit` param for large arrays
 
-- `sqlite_json_array_append({ table, column, path: "$.tags", value: "featured", whereClause: "id = 1" })` — append to array
+- `sqlite_json_array_append({ table, column, path: "$.tags", value: "featured", conditions: [{ column: "id", operator: "=", value: 1 }] })` — append to array
 - `sqlite_json_array_length({ table, column, path?, limit?: 100 })` — get array length
 - `sqlite_json_each({ table, column, path: "$.tags", limit: 50 })` — expand array to rows
 
@@ -66,7 +66,7 @@ sqlite_json_group_object({
 
 ## Security
 
-- `sqlite_json_security_scan({ table, column, sampleSize?, whereClause? })` — scan JSON column for sensitive keys (password, token, ssn, etc.), SQL injection patterns, and XSS patterns. Returns `riskLevel` (low/medium/high) and issue details. Use larger `sampleSize` for thorough scans
+- `sqlite_json_security_scan({ table, column, sampleSize?, conditions? })` — scan JSON column for sensitive keys (password, token, ssn, etc.), SQL injection patterns, and XSS patterns. Returns `riskLevel` (low/medium/high) and issue details. Use larger `sampleSize` for thorough scans
 
 ## JSONB Optimization (SQLite 3.45+)
 
