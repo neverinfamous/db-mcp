@@ -127,7 +127,7 @@ export function createCsvTableTool(adapter: SqliteAdapter): ToolDefinition {
         const sql = `CREATE VIRTUAL TABLE ${safeTableName} USING csv(${options.join(", ")})`;
         await adapter.executeWriteQuery(sql);
 
-        const colResult = await adapter.executeReadQuery(
+        const colResult = await adapter.executeWriteQuery(
           `PRAGMA table_info(${safeTableName})`,
         );
         const columns = (colResult.rows ?? []).map((row) =>

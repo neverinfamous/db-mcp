@@ -128,7 +128,7 @@ export function createAnalyzeCsvSchemaTool(
           `CREATE VIRTUAL TABLE temp."${tempName}" USING csv(${options.join(", ")})`,
         );
 
-        const colResult = await adapter.executeReadQuery(
+        const colResult = await adapter.executeWriteQuery(
           `PRAGMA table_info("${tempName}")`,
         );
         const columnNames = (colResult.rows ?? []).map((row) => {
@@ -140,7 +140,7 @@ export function createAnalyzeCsvSchemaTool(
 
         let sampleResult;
         try {
-          sampleResult = await adapter.executeReadQuery(
+          sampleResult = await adapter.executeWriteQuery(
             `SELECT * FROM "${tempName}" LIMIT ${input.sampleRows}`,
           );
         } catch (error: unknown) {
@@ -183,7 +183,7 @@ export function createAnalyzeCsvSchemaTool(
 
         let countResult;
         try {
-          countResult = await adapter.executeReadQuery(
+          countResult = await adapter.executeWriteQuery(
             `SELECT COUNT(*) as cnt FROM "${tempName}"`,
           );
         } catch (error: unknown) {
