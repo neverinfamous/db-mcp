@@ -119,6 +119,9 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
           queryParams.push(input.path1, input.path2, input.path1, input.path2);
         }
 
+        // Add deterministic ordering for reliable pagination
+        baseSql += ` ORDER BY rowid ASC`;
+
         const diffs: { rowid?: number; path1Value: unknown; path2Value: unknown; identical: boolean }[] = [];
         let offset = 0;
         const batchSize = Math.max(50, effectiveLimit * 2);
@@ -141,6 +144,7 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
               msg.toLowerCase().includes("rowid")
             ) {
               baseSql = baseSql.replace(/^SELECT\s+rowid,/i, "SELECT NULL as rowid,");
+              baseSql = baseSql.replace(/\s+ORDER BY rowid ASC/i, "");
               const fallbackSql = baseSql + ` LIMIT ${batchSize} OFFSET ${offset}`;
               result = await adapter.executeReadQuery(fallbackSql, queryParams);
             } else {
