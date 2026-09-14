@@ -30,25 +30,44 @@ export function isDDL(sql: string): boolean {
  * Shared between WASM and native adapters.
  */
 export function normalizeSqliteParams(
-  params?: unknown[],
-): unknown[] | undefined {
+  params?: unknown[] | Record<string, unknown>,
+): unknown[] | Record<string, unknown> | undefined {
   if (!params) return undefined;
   
-  return params.map((p) => {
-    if (typeof p === "boolean") return p ? 1 : 0;
-    if (p instanceof Date) return p.toISOString();
-    
-    // Check if it is a plain object or array
-    if (p !== null && typeof p === "object" && !(p instanceof Uint8Array)) {
-      // Buffer from node? (in case native buffer passes through)
-      if (Buffer.isBuffer(p)) {
-        return new Uint8Array(p);
+  if (Array.isArray(params)) {
+    return params.map((p) => {
+      if (typeof p === "boolean") return p ? 1 : 0;
+      if (p instanceof Date) return p.toISOString();
+      
+      // Check if it is a plain object or array
+      if (p !== null && typeof p === "object" && !(p instanceof Uint8Array)) {
+        // Buffer from node? (in case native buffer passes through)
+        if (Buffer.isBuffer(p)) {
+          return new Uint8Array(p);
+        }
+        return JSON.stringify(p);
       }
-      return JSON.stringify(p);
+      
+      return p;
+    });
+  }
+
+  // Handle Record<string, unknown>
+  const result: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(params)) {
+    let p = value;
+    if (typeof p === "boolean") p = p ? 1 : 0;
+    else if (p instanceof Date) p = p.toISOString();
+    else if (p !== null && typeof p === "object" && !(p instanceof Uint8Array)) {
+      if (Buffer.isBuffer(p)) {
+        p = new Uint8Array(p);
+      } else {
+        p = JSON.stringify(p);
+      }
     }
-    
-    return p;
-  });
+    result[key] = p;
+  }
+  return result;
 }
 
 // =============================================================================

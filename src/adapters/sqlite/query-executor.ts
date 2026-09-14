@@ -83,7 +83,7 @@ export function translateSqliteError(
 }
 
 /** sql.js binding parameter types */
-type SqlJsParams = (string | number | null | Uint8Array)[] | undefined;
+type SqlJsParams = (string | number | null | Uint8Array)[] | Record<string, string | number | null | Uint8Array> | undefined;
 
 /**
  * Convert sql.js query results to row objects.
@@ -125,7 +125,7 @@ export function rowsFromSqlJsResult(result: {
 export function executeRead(
   db: Database,
   sql: string,
-  params?: unknown[],
+  params?: unknown[] | Record<string, unknown>,
 ): Promise<QueryResult> {
   const start = Date.now();
 
@@ -187,7 +187,7 @@ export function executeRead(
 export function executeWrite(
   db: Database,
   sql: string,
-  params?: unknown[],
+  params?: unknown[] | Record<string, unknown>,
 ): Promise<QueryResult> {
   const start = Date.now();
 
@@ -262,7 +262,7 @@ export function executeWrite(
 export function executeGeneral(
   db: Database,
   sql: string,
-  params?: unknown[],
+  params?: unknown[] | Record<string, unknown>,
 ): Promise<QueryResult> {
   const start = Date.now();
 

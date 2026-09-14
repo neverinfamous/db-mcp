@@ -19,7 +19,7 @@ import { translateSqliteError } from "../sqlite/query-executor.js";
 export function nativeExecuteRead(
   db: BetterSqliteDb,
   sql: string,
-  params: unknown[] | undefined,
+  params: unknown[] | Record<string, unknown> | undefined,
   log: ModuleLogger,
 ): Promise<QueryResult> {
   const start = Date.now();
@@ -30,8 +30,13 @@ export function nativeExecuteRead(
     
     // Some PRAGMAs might not return data (reader is false), calling .all() on them throws
     if (!stmt.reader) {
-      if (normalizedParams) stmt.run(...normalizedParams);
-      else stmt.run();
+      if (Array.isArray(normalizedParams)) {
+        stmt.run(...normalizedParams);
+      } else if (normalizedParams) {
+        stmt.run(normalizedParams);
+      } else {
+        stmt.run();
+      }
       return Promise.resolve({
         rows: [],
         columns: [],
@@ -39,7 +44,14 @@ export function nativeExecuteRead(
       });
     }
 
-    const rows = normalizedParams ? stmt.all(...normalizedParams) : stmt.all();
+    let rows;
+    if (Array.isArray(normalizedParams)) {
+      rows = stmt.all(...normalizedParams);
+    } else if (normalizedParams) {
+      rows = stmt.all(normalizedParams);
+    } else {
+      rows = stmt.all();
+    }
 
     return Promise.resolve({
       rows: Array.isArray(rows) ? (rows as Record<string, unknown>[]) : [],
@@ -61,7 +73,7 @@ export function nativeExecuteRead(
 export function nativeExecuteWrite(
   db: BetterSqliteDb,
   sql: string,
-  params: unknown[] | undefined,
+  params: unknown[] | Record<string, unknown> | undefined,
   log: ModuleLogger,
 ): Promise<QueryResult> {
   const start = Date.now();
@@ -72,9 +84,14 @@ export function nativeExecuteWrite(
 
     if (stmt.reader) {
       // If the query returns data (e.g., INSERT ... RETURNING)
-      const iterator = normalizedParams
-        ? stmt.iterate(...normalizedParams)
-        : stmt.iterate();
+      let iterator;
+      if (Array.isArray(normalizedParams)) {
+        iterator = stmt.iterate(...normalizedParams);
+      } else if (normalizedParams) {
+        iterator = stmt.iterate(normalizedParams);
+      } else {
+        iterator = stmt.iterate();
+      }
       const rows: Record<string, unknown>[] = [];
       let rowsAffected = 0;
       for (const row of iterator) {
@@ -90,7 +107,14 @@ export function nativeExecuteWrite(
       });
     }
 
-    const info = normalizedParams ? stmt.run(...normalizedParams) : stmt.run();
+    let info;
+    if (Array.isArray(normalizedParams)) {
+      info = stmt.run(...normalizedParams);
+    } else if (normalizedParams) {
+      info = stmt.run(normalizedParams);
+    } else {
+      info = stmt.run();
+    }
 
     const result: QueryResult = {
       rows: [],
@@ -112,7 +136,7 @@ export function nativeExecuteWrite(
 export function nativeExecuteGeneral(
   db: BetterSqliteDb,
   sql: string,
-  params: unknown[] | undefined,
+  params: unknown[] | Record<string, unknown> | undefined,
   log: ModuleLogger,
 ): Promise<QueryResult> {
   const trimmed = sql.trim().toUpperCase();

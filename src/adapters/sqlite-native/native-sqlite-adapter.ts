@@ -193,7 +193,7 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
    */
   override async executeReadQuery(
     sql: string,
-    params?: unknown[],
+    params?: unknown[] | Record<string, unknown>,
   ): Promise<QueryResult> {
     this.ensureConnected();
     this.validateQuery(sql, true);
@@ -205,7 +205,7 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
    */
   override async executeWriteQuery(
     sql: string,
-    params?: unknown[],
+    params?: unknown[] | Record<string, unknown>,
   ): Promise<QueryResult> {
     this.ensureConnected();
     this.validateQuery(sql, false);
@@ -223,7 +223,7 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
   /**
    * Execute any query
    */
-  override async executeQuery(sql: string, params?: unknown[]): Promise<QueryResult> {
+  override async executeQuery(sql: string, params?: unknown[] | Record<string, unknown>): Promise<QueryResult> {
     const trimmed = sql.trim().toUpperCase();
 
     // PRAGMAs that mutate state must go through write validation
@@ -416,7 +416,7 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
   /**
    * Execute raw SQL and return results (for tools)
    */
-  async rawQuery(sql: string, params?: unknown[]): Promise<QueryResult> {
+  async rawQuery(sql: string, params?: unknown[] | Record<string, unknown>): Promise<QueryResult> {
     const trimmed = sql.trim().toUpperCase();
     if (
       trimmed.startsWith("SELECT") ||
