@@ -44,6 +44,25 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       try {
+        let allowedTablesSql = "";
+        if (!input.table && input.excludeSystemTables) {
+          const masterResult = await adapter.executeReadQuery("SELECT name FROM sqlite_master WHERE type IN ('table', 'index')");
+          let allowedTables = masterResult.rows?.map(r => r["name"] as string) ?? [];
+          allowedTables = allowedTables.filter(name =>
+            !isSpatialiteSystemTable(name) &&
+            !isSpatialiteSystemIndex(name) &&
+            !name.includes("_fts_") &&
+            !name.startsWith("sqlite_")
+          );
+          
+          if (allowedTables.length > 0) {
+            const inClause = allowedTables.map(t => `'${t.replace(/'/g, "''")}'`).join(", ");
+            allowedTablesSql = ` WHERE name IN (${inClause})`;
+          } else {
+            allowedTablesSql = ` WHERE 1=0`;
+          }
+        }
+
         // Summarize mode: aggregate per-table stats
         if (input.summarize) {
           let sql = `SELECT
@@ -57,13 +76,11 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
 
           if (input.table) {
             sql += ` WHERE name = '${input.table.replace(/'/g, "''")}'`;
+          } else if (input.excludeSystemTables) {
+            sql += allowedTablesSql;
           }
 
-          sql += ` GROUP BY name ORDER BY name`;
-
-          if (input.table || !input.excludeSystemTables) {
-            sql += ` LIMIT ${input.limit}`;
-          }
+          sql += ` GROUP BY name ORDER BY name LIMIT ${input.limit}`;
 
           const result = await adapter.executeReadQuery(sql);
 
@@ -74,16 +91,6 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
             const row = rows[i];
             if (row) {
               const name = row["name"] as string;
-              if (!input.table && input.excludeSystemTables) {
-                if (
-                  isSpatialiteSystemTable(name) || 
-                  isSpatialiteSystemIndex(name) || 
-                  name.includes("_fts_") || 
-                  name.startsWith("sqlite_")
-                ) {
-                  continue;
-                }
-              }
               tables.push({
                 name,
                 pageCount: row["page_count"] as number,
@@ -92,9 +99,6 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
                 totalCells: row["total_cells"] as number,
                 maxPayload: row["max_payload"] as number,
               });
-              if (tables.length >= input.limit) {
-                break;
-              }
             }
           }
 
@@ -128,31 +132,15 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
                     FROM dbstat`;
 
         if (input.table) {
-          // For WHERE clause, we need raw table name without quotes for string comparison
           sql += ` WHERE name = '${input.table.replace(/'/g, "''")}'`;
-          sql += ` LIMIT ${input.limit}`;
-        } else if (!input.excludeSystemTables) {
-          sql += ` LIMIT ${input.limit}`;
+        } else if (input.excludeSystemTables) {
+          sql += allowedTablesSql;
         }
+        
+        sql += ` LIMIT ${input.limit}`;
 
         const result = await adapter.executeReadQuery(sql);
-
-        // Filter out SpatiaLite system tables/indexes if requested
-        let stats = result.rows ?? [];
-        if (!input.table && input.excludeSystemTables) {
-          stats = stats.filter(
-            (row) =>
-              !isSpatialiteSystemTable(row["name"] as string) &&
-              !isSpatialiteSystemIndex(row["name"] as string) &&
-              // Also filter FTS5 shadow tables (e.g., articles_fts_config, articles_fts_data)
-              !(row["name"] as string).includes("_fts_") &&
-              // Filter SQLite system tables
-              !(row["name"] as string).startsWith("sqlite_")
-          );
-          if (stats.length > input.limit) {
-            stats = stats.slice(0, input.limit);
-          }
-        }
+        const stats = result.rows ?? [];
 
         if (input.table && stats.length === 0) {
           const tableCheck = await adapter.executeReadQuery(
