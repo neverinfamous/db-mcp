@@ -1,11 +1,11 @@
 import { z } from "zod";
 import { ErrorResponseFields } from "../../../../utils/errors/error-response-fields.js";
 export const BackupSchema = z.object({
-  targetPath: z.string().describe("Path for backup file"),
+  targetPath: z.string().min(1, "Target path cannot be empty").describe("Path for backup file"),
 }).strict();
 
 export const RestoreSchema = z.object({
-  sourcePath: z.string().describe("Path to backup file to restore from"),
+  sourcePath: z.string().min(1, "Source path cannot be empty").describe("Path to backup file to restore from"),
   allowTriggers: z
     .boolean()
     .optional()
@@ -16,11 +16,11 @@ export const RestoreSchema = z.object({
 }).strict();
 
 export const VerifyBackupSchema = z.object({
-  backupPath: z.string().describe("Path to backup file to verify"),
+  backupPath: z.string().min(1, "Backup path cannot be empty").describe("Path to backup file to verify"),
 }).strict();
 
 export const AttachDatabaseSchema = z.object({
-  filepath: z.string().describe("Path to the database file to attach"),
+  filepath: z.string().min(1, "File path cannot be empty").describe("Path to the database file to attach"),
   alias: z
     .string()
     .regex(
