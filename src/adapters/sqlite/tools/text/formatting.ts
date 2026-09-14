@@ -64,7 +64,7 @@ export function createTextConcatTool(adapter: SqliteAdapter): ToolDefinition {
 
         const result = await adapter.executeReadQuery(sql, queryParams);
         const rows = result.rows ?? [];
-        const outputRows = rows.map((r) => {
+        const outputRows = rows.map((r, i) => {
           const parts = [];
           for (const col of input.columns) {
             const val = r[col];
@@ -101,7 +101,7 @@ export function createTextConcatTool(adapter: SqliteAdapter): ToolDefinition {
                 ? Number(rawRowid)
                 : typeof rawRowid === "string"
                   ? parseInt(rawRowid, 10) || 0
-                  : 0;
+                  : i;
 
           return { rowid, value: finalVal };
         });
@@ -200,7 +200,7 @@ export function createTextTrimTool(adapter: SqliteAdapter): ToolDefinition {
                   ? Number(rawRowid)
                   : typeof rawRowid === "string"
                     ? parseInt(rawRowid, 10) || 0
-                    : 0;
+                    : i;
             let trimmed = row["trimmed"];
             if (trimmed instanceof Uint8Array) {
               const slice = trimmed.length > 300000 ? trimmed.subarray(0, 300000) : trimmed;
@@ -289,7 +289,7 @@ export function createTextCaseTool(adapter: SqliteAdapter): ToolDefinition {
                   ? Number(rawRowid)
                   : typeof rawRowid === "string"
                     ? parseInt(rawRowid, 10) || 0
-                    : 0;
+                    : i;
             let transformed = row["transformed"];
             if (transformed instanceof Uint8Array) {
               const slice = transformed.length > 300000 ? transformed.subarray(0, 300000) : transformed;
