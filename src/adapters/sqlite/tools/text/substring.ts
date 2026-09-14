@@ -79,7 +79,7 @@ export function createTextSubstringTool(
                   ? Number(rawRowid)
                   : typeof rawRowid === "string"
                     ? parseInt(rawRowid, 10) || 0
-                    : 0;
+                    : i;
             let substring = row["substring"];
             if (substring instanceof Uint8Array) {
               const slice = substring.length > 300000 ? substring.subarray(0, 300000) : substring;
