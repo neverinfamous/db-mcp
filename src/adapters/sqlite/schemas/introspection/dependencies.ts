@@ -102,6 +102,7 @@ export const DependencyGraphSchema = z
         "Exclude SpatiaLite system tables from results (default: true)",
       ),
   })
+  .strict()
   .default({});
 
 export type DependencyGraphInput = z.infer<typeof DependencyGraphSchema>;
@@ -121,6 +122,7 @@ export const TopologicalSortSchema = z
         "Exclude SpatiaLite system tables from results (default: true)",
       ),
   })
+  .strict()
   .default({});
 
 export type TopologicalSortInput = z.infer<typeof TopologicalSortSchema>;
@@ -150,7 +152,8 @@ export const CascadeSimulatorSchema = z
       .describe(
         "Exclude SpatiaLite system tables from results (default: true)",
       ),
-  });
+  })
+  .strict();
 
 export type CascadeSimulatorInput = z.infer<typeof CascadeSimulatorSchema>;
 
