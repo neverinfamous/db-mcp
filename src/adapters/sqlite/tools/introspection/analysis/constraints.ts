@@ -49,12 +49,40 @@ export function createConstraintAnalysisTool(
         ];
         // Get schema (tables and indexes) to avoid N+1 queries
         const schema = await adapter.getSchema();
+        
+        const shadowTables = new Set<string>();
+        const virtualTableNames = new Set<string>();
+        try {
+          const sqlQuery = `SELECT name, sql FROM sqlite_master WHERE type='table'`;
+          const sqlResult = await adapter.executeReadQuery(sqlQuery);
+          for (const r of sqlResult.rows ?? []) {
+            if ((r["sql"] as string)?.toUpperCase().includes("VIRTUAL TABLE")) {
+              const v = r["name"] as string;
+              virtualTableNames.add(v);
+              shadowTables.add(`${v}_data`);
+              shadowTables.add(`${v}_idx`);
+              shadowTables.add(`${v}_content`);
+              shadowTables.add(`${v}_docsize`);
+              shadowTables.add(`${v}_config`);
+              shadowTables.add(`${v}_segments`);
+              shadowTables.add(`${v}_segdir`);
+              shadowTables.add(`${v}_stat`);
+              shadowTables.add(`${v}_node`);
+              shadowTables.add(`${v}_parent`);
+              shadowTables.add(`${v}_rowid`);
+            }
+          }
+        } catch {
+          // Ignore
+        }
+
         let tables: string[] = [];
         for (const t of schema.tables) {
           if (t.type === 'view') continue;
           const name = t.name;
           if (name.includes('_mcp_')) continue;
           if (input.excludeSystemTables !== false && isSpatialiteSystemTable(name)) continue;
+          if (shadowTables.has(name) || virtualTableNames.has(name)) continue;
           tables.push(name);
         }
 
