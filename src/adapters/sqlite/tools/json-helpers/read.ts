@@ -182,7 +182,7 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
           for (const [path, value] of Object.entries(input.filterPaths ?? {})) {
             validateJsonPath(path);
             if (value === null) {
-              conditions.push(`json_valid(${safeColumn}, 9) = 1 AND json_extract(${safeColumn}, ?) IS NULL`);
+              conditions.push(`json_valid(${safeColumn}, 9) = 1 AND json_type(${safeColumn}, ?) = 'null'`);
               queryParams.push(path);
             } else if (value instanceof Date) {
               if (isNaN(value.getTime())) {
