@@ -8,13 +8,21 @@ const coerceNumber = (val: unknown): unknown => {
     const num = Number(val);
     return isNaN(num) ? val : num;
   }
+  if (typeof val === "boolean") {
+    return val ? 1 : 0;
+  }
   return val;
 };
 
 const coerceBoolean = (val: unknown): unknown => {
   if (typeof val === "string") {
-    if (val.toLowerCase() === "true") return true;
-    if (val.toLowerCase() === "false") return false;
+    const lower = val.toLowerCase();
+    if (lower === "true" || lower === "1") return true;
+    if (lower === "false" || lower === "0") return false;
+  }
+  if (typeof val === "number") {
+    if (val === 1) return true;
+    if (val === 0) return false;
   }
   return val;
 };

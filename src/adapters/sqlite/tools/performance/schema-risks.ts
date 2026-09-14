@@ -179,6 +179,56 @@ export function createDetectSchemaRisksTool(
           arr.push(idx);
         }
 
+        const pkFirstCols = new Map<string, string>(); // tableName -> first pk column
+        try {
+          const pkQuery = await adapter.executeReadQuery(
+            `WITH user_tables AS (
+               SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
+             )
+             SELECT t.name as tableName, p.name as columnName
+             FROM user_tables t
+             JOIN pragma_table_info(t.name) p
+             WHERE p.pk = 1`
+          );
+          for (const row of pkQuery.rows ?? []) {
+             pkFirstCols.set(row["tableName"] as string, (row["columnName"] as string).toLowerCase());
+          }
+        } catch {
+          // Ignore
+        }
+
+        const indexedFirstCols = new Map<string, Set<string>>(); // tableName -> Set of lowercase column names
+        try {
+          const idxQuery = await adapter.executeReadQuery(
+            `WITH user_tables AS (
+               SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
+             ),
+             all_indexes AS (
+               SELECT t.name as tableName, i.name as indexName
+               FROM user_tables t
+               JOIN pragma_index_list(t.name) i
+             )
+             SELECT a.tableName, p.name as columnName
+             FROM all_indexes a
+             JOIN pragma_index_info(a.indexName) p
+             WHERE p.seqno = 0`
+          );
+          for (const row of idxQuery.rows ?? []) {
+             const tName = row["tableName"] as string;
+             const cName = row["columnName"] as string | null;
+             if (cName) {
+               let set = indexedFirstCols.get(tName);
+               if (!set) {
+                 set = new Set();
+                 indexedFirstCols.set(tName, set);
+               }
+               set.add(cName.toLowerCase());
+             }
+          }
+        } catch {
+          // Ignore
+        }
+
         let tables: TableRisk[] = [];
 
         for (const tableName of tablesToAnalyze) {
@@ -191,11 +241,9 @@ export function createDetectSchemaRisksTool(
 
           const columnCount = tableInfo.columns.length;
           let hasPrimaryKey = false;
-          const pkColumnNames = new Set<string>();
           for (const c of tableInfo.columns) {
             if (c.primaryKey) {
               hasPrimaryKey = true;
-              pkColumnNames.add(c.name.toLowerCase());
             }
           }
           const rowCount = rowCounts.get(tableName) ?? 0;
@@ -203,15 +251,6 @@ export function createDetectSchemaRisksTool(
           const tableIndexes = indexesByTable.get(tableName) ?? [];
           const indexCount = tableIndexes.length;
           
-          const indexedFirstColumns = new Set<string>();
-          for (const idx of tableIndexes) {
-             const firstCol = idx.columns[0];
-             if (firstCol !== undefined) {
-                // For FK lookups, the column must be the first column in the index
-                indexedFirstColumns.add(firstCol.toLowerCase());
-             }
-          }
-
           // Get foreign keys and check if their columns are indexed
           const foreignKeys = fkMap.get(tableName) ?? [];
           const foreignKeyCount = foreignKeys.length;
@@ -221,12 +260,14 @@ export function createDetectSchemaRisksTool(
             const fkCol = fk["from"];
             const fkSeq = fk["fkSeq"];
             if (fkSeq !== 0) continue; // Only check the leading column of the foreign key constraint
-            if (
-              typeof fkCol === "string" &&
-              !indexedFirstColumns.has(fkCol.toLowerCase()) &&
-              !pkColumnNames.has(fkCol.toLowerCase())
-            ) {
-              unindexedFkSet.add(fkCol);
+            if (typeof fkCol === "string") {
+              const colLower = fkCol.toLowerCase();
+              if (
+                !indexedFirstCols.get(tableName)?.has(colLower) &&
+                pkFirstCols.get(tableName) !== colLower
+              ) {
+                unindexedFkSet.add(fkCol);
+              }
             }
           }
           const unindexedForeignKeys = Array.from(unindexedFkSet);
