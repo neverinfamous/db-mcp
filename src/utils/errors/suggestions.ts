@@ -258,6 +258,13 @@ const ERROR_SUGGESTIONS: {
     code: "CONSTRAINT_VIOLATION",
   },
   {
+    pattern: /cannot modify .* because it is a view/i,
+    suggestion:
+      "Cannot perform write operations (INSERT/UPDATE/DELETE) directly on a view unless INSTEAD OF triggers are defined.",
+    category: ErrorCategory.VALIDATION,
+    code: "VIEW_MODIFICATION_FAILED",
+  },
+  {
     pattern: /FOREIGN KEY constraint failed/i,
     suggestion:
       "The referenced row does not exist. Ensure the parent record exists before inserting.",
