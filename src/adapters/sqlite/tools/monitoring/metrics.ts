@@ -235,12 +235,24 @@ export function createDatabaseStatsTool(adapter: SqliteAdapter): ToolDefinition 
         const journalModeRaw = pragmaResult.rows?.[0]?.["journal_mode"];
         const journalMode = typeof journalModeRaw === "string" ? journalModeRaw : "unknown";
 
+        let compileOptions: string[] = [];
+        try {
+          const compileOptionsResult = await adapter.executeReadQuery("PRAGMA compile_options");
+          compileOptions = (compileOptionsResult.rows ?? []).map(r => {
+            const val = r["compile_option"] ?? r["compile_options"] ?? Object.values(r)[0];
+            return String(val);
+          });
+        } catch {
+          // Ignore
+        }
+
         return {
           success: true,
           stats: {
             version,
             dbSizeBytes,
             journalMode,
+            compileOptions,
           },
         };
       } catch (error: unknown) {
