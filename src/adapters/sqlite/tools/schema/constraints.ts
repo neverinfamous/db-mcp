@@ -98,7 +98,29 @@ function parseCheckConstraints(ddl: string): string[] {
       if (!isWordCharAfter) {
         // Found CHECK keyword. Find the opening parenthesis '('
         let j = i + 5;
-        while (j < ddl.length && /\s/.test(ddl[j] ?? "")) {
+        let cInLineComment = false;
+        let cInBlockComment = false;
+        while (j < ddl.length) {
+          const char = ddl[j] ?? "";
+          const nextChar = j + 1 < ddl.length ? (ddl[j + 1] ?? "") : "";
+          if (cInLineComment) {
+            if (char === "\n") cInLineComment = false;
+          } else if (cInBlockComment) {
+            if (char === "*" && nextChar === "/") {
+              cInBlockComment = false;
+              j++;
+            }
+          } else {
+            if (char === "-" && nextChar === "-") {
+              cInLineComment = true;
+              j++;
+            } else if (char === "/" && nextChar === "*") {
+              cInBlockComment = true;
+              j++;
+            } else if (!/\s/.test(char)) {
+              break;
+            }
+          }
           j++;
         }
         if (j < ddl.length && ddl[j] === "(") {
