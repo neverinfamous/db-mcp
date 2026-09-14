@@ -1,6 +1,7 @@
 import { buildWhereClause } from "../../../../utils/where-clause.js";
 import {
   validateColumnExists,
+  formatCellValue,
 } from "./helpers.js";
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
@@ -147,24 +148,7 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
           rows: result.rows?.map(row => {
             const newRow: Record<string, unknown> = {};
             for (const [k, v] of Object.entries(row)) {
-              if (v instanceof Uint8Array || Buffer.isBuffer(v)) {
-                newRow[k] = `<Binary Data: ${v.byteLength ?? v.length} bytes>`;
-              } else if (typeof v === 'string' && v.length > 256) {
-                newRow[k] = v.substring(0, 256) + '... (truncated)';
-              } else if (typeof v === 'object' && v !== null) {
-                try {
-                  const str = JSON.stringify(v);
-                  if (str.length > 256) {
-                    newRow[k] = str.substring(0, 256) + '... (truncated)';
-                  } else {
-                    newRow[k] = v;
-                  }
-                } catch {
-                  newRow[k] = v;
-                }
-              } else {
-                newRow[k] = v;
-              }
+              newRow[k] = formatCellValue(v);
             }
             return newRow;
           }),

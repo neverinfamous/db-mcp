@@ -5,6 +5,7 @@ import {
   validateTableExists,
   validateNumericColumn,
   VALID_STAT_TYPES,
+  formatCellValue,
 } from "./helpers.js";
 /**
  * Basic Statistics Tools
@@ -262,11 +263,19 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 
+        const formattedResults = result.rows?.map(row => {
+          const formatted: Record<string, unknown> = {};
+          for (const key in row) {
+            formatted[key] = formatCellValue(row[key]);
+          }
+          return formatted;
+        }) ?? [];
+
         return {
           success: true,
           statistic: statType,
           rowCount: result.rows?.length ?? 0,
-          results: result.rows,
+          results: formattedResults,
         };
       } catch (error: unknown) {
         return formatHandlerError(error);
