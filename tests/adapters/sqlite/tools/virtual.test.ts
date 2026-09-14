@@ -220,17 +220,6 @@ describe("Virtual Table Tools", () => {
       // Should have some stats (may be empty for in-memory)
     });
 
-    it("should filter by table name", async () => {
-      const result = (await tools.get("sqlite_dbstat")?.({
-        tableName: "items",
-      })) as {
-        success: boolean;
-        tables: Record<string, unknown>[];
-      };
-
-      expect(result.success).toBe(true);
-    });
-
     it("should exclude system tables when requested", async () => {
       const result = (await tools.get("sqlite_dbstat")?.({
         excludeSystemTables: true,

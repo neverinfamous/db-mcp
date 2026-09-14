@@ -282,10 +282,15 @@ describe("createCsvTableTool", () => {
     } as any);
 
     const adapter = createMockAdapter();
-    adapter.executeWriteQuery.mockResolvedValue({ rows: [] });
-    adapter.executeReadQuery.mockResolvedValue({
-      rows: [{ name: "col1" }, { name: "col2" }],
+    adapter.executeWriteQuery.mockImplementation((sql: string) => {
+      if (sql.includes("PRAGMA table_info")) {
+        return Promise.resolve({
+          rows: [{ name: "col1" }, { name: "col2" }],
+        });
+      }
+      return Promise.resolve({ rows: [] });
     });
+    adapter.executeReadQuery.mockResolvedValue({ rows: [] });
 
     const tool = createCsvTableTool(adapter);
     const result = (await tool.handler(
@@ -344,8 +349,7 @@ describe("createAnalyzeCsvSchemaTool", () => {
       available: true,
     } as any);
     const adapter = createMockAdapter();
-    adapter.executeWriteQuery.mockResolvedValue({ rows: [] });
-    adapter.executeReadQuery.mockImplementation((sql: string) => {
+    const mockImpl = (sql: string) => {
       if (sql.includes("PRAGMA table_info")) {
         return Promise.resolve({
           rows: [
@@ -366,7 +370,9 @@ describe("createAnalyzeCsvSchemaTool", () => {
         return Promise.resolve({ rows: [{ cnt: 100 }] });
       }
       return Promise.resolve({ rows: [] });
-    });
+    };
+    adapter.executeWriteQuery.mockImplementation(mockImpl);
+    adapter.executeReadQuery.mockImplementation(mockImpl);
 
     const tool = createAnalyzeCsvSchemaTool(adapter);
     const result = (await tool.handler(
@@ -387,8 +393,7 @@ describe("createAnalyzeCsvSchemaTool", () => {
       available: true,
     } as any);
     const adapter = createMockAdapter();
-    adapter.executeWriteQuery.mockResolvedValue({ rows: [] });
-    adapter.executeReadQuery.mockImplementation((sql: string) => {
+    const mockImpl = (sql: string) => {
       if (sql.includes("PRAGMA table_info")) {
         return Promise.resolve({ rows: [{ name: "num", cid: 0 }] });
       }
@@ -400,7 +405,9 @@ describe("createAnalyzeCsvSchemaTool", () => {
       if (sql.includes("COUNT(*)"))
         return Promise.resolve({ rows: [{ cnt: 3 }] });
       return Promise.resolve({ rows: [] });
-    });
+    };
+    adapter.executeWriteQuery.mockImplementation(mockImpl);
+    adapter.executeReadQuery.mockImplementation(mockImpl);
 
     const tool = createAnalyzeCsvSchemaTool(adapter);
     const result = (await tool.handler(
@@ -417,8 +424,7 @@ describe("createAnalyzeCsvSchemaTool", () => {
       available: true,
     } as any);
     const adapter = createMockAdapter();
-    adapter.executeWriteQuery.mockResolvedValue({ rows: [] });
-    adapter.executeReadQuery.mockImplementation((sql: string) => {
+    const mockImpl = (sql: string) => {
       if (sql.includes("PRAGMA table_info")) {
         return Promise.resolve({ rows: [{ name: "col", cid: 0 }] });
       }
@@ -430,7 +436,9 @@ describe("createAnalyzeCsvSchemaTool", () => {
       if (sql.includes("COUNT(*)"))
         return Promise.resolve({ rows: [{ cnt: 3 }] });
       return Promise.resolve({ rows: [] });
-    });
+    };
+    adapter.executeWriteQuery.mockImplementation(mockImpl);
+    adapter.executeReadQuery.mockImplementation(mockImpl);
 
     const tool = createAnalyzeCsvSchemaTool(adapter);
     const result = (await tool.handler(
