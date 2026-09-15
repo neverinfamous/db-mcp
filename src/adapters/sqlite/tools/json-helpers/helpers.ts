@@ -66,6 +66,11 @@ export function getUniqueColumnNames(paths: string[]): string[] {
  * Safely serialize data to JSON, converting TypedArrays and Buffers to standard arrays.
  */
 export function serializeJson(data: unknown): string {
+  if (data === undefined) {
+    throw new ValidationError("Cannot serialize undefined to JSON", "VALIDATION_ERROR", {
+      suggestion: "Use null instead of undefined for JSON values."
+    });
+  }
   try {
     return JSON.stringify(data, function (this: unknown, key: string, value: unknown) {
       const obj = this as Record<string, unknown>;
