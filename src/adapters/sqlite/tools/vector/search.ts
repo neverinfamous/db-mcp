@@ -93,7 +93,7 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Always fetch vector column for similarity calculation, but may remove from results
-        let sql = `SELECT ${selectCols}, CASE WHEN json_valid(${vectorColumn}, 9) THEN json(${vectorColumn}) ELSE ${vectorColumn} END as _json_vec FROM ${table}`;
+        let sql = `SELECT ${selectCols}, CASE WHEN json_valid(${vectorColumn}, 9) THEN json(${vectorColumn}) ELSE ${vectorColumn} END as __db_mcp_vector_data__ FROM ${table}`;
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
           if (whereSql !== "") {
@@ -139,7 +139,7 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
           const row = rows[i];
           if (!row) continue;
           try {
-            const rawVector = row["_json_vec"];
+            const rawVector = row["__db_mcp_vector_data__"];
             const storedVector = parseVector(rawVector);
             const score = scoreFn(queryVector, storedVector);
 
@@ -167,7 +167,12 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
             for (const col of input.returnColumns) {
               const colKey = Object.keys(rowData).find(k => k.toLowerCase() === col.toLowerCase());
               if (colKey) {
-                filtered[colKey] = rowData[colKey];
+                // If this is the vector column, return the parsed array instead of the raw string
+                if (col.toLowerCase() === input.vectorColumn.toLowerCase() && rowData["__db_mcp_vector_data__"] !== undefined) {
+                  filtered[colKey] = parseVector(rowData["__db_mcp_vector_data__"]);
+                } else {
+                  filtered[colKey] = rowData[colKey];
+                }
               }
             }
             filtered["_similarity"] = row._similarity;
@@ -176,14 +181,14 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
           // No returnColumns specified: include all except vector column (for cleaner output)
           if (!includeVectorInResults) {
             const cleanRow = { ...rowData };
-            delete cleanRow["_json_vec"];
+            delete cleanRow["__db_mcp_vector_data__"];
             const vectorKey = Object.keys(cleanRow).find(k => k.toLowerCase() === input.vectorColumn.toLowerCase());
             // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
             if (vectorKey) delete cleanRow[vectorKey];
             return cleanRow;
           } else {
             const cleanRow = { ...rowData };
-            delete cleanRow["_json_vec"];
+            delete cleanRow["__db_mcp_vector_data__"];
             return cleanRow;
           }
         });
