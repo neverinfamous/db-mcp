@@ -37,8 +37,29 @@ export function createDateAddTool(adapter: SqliteAdapter): ToolDefinition {
 
       const { table, column, amount, unit, limit, selectColumns } = input;
 
+      const isLiteral = (val: string): boolean => {
+        if (val.startsWith("'") && val.endsWith("'")) return true;
+        const upper = val.toUpperCase();
+        if (upper === "CURRENT_TIMESTAMP" || upper === "CURRENT_DATE" || upper === "CURRENT_TIME") return true;
+        return false;
+      };
+
+      const formatOperand = (val: string): string => {
+        if (val.startsWith("'") && val.endsWith("'")) {
+          const inner = val.slice(1, -1);
+          return `'${inner.replace(/'/g, "''")}'`;
+        }
+        const upper = val.toUpperCase();
+        if (upper === "CURRENT_TIMESTAMP" || upper === "CURRENT_DATE" || upper === "CURRENT_TIME") {
+          return upper;
+        }
+        return quoteIdentifier(val);
+      };
+
       try {
-        await validateColumnExists(adapter, table, column);
+        if (!isLiteral(column)) {
+          await validateColumnExists(adapter, table, column);
+        }
         if (selectColumns && selectColumns.length > 0) {
           await validateColumnsExist(adapter, table, selectColumns);
         }
@@ -47,7 +68,7 @@ export function createDateAddTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       const quotedTable = quoteIdentifier(table);
-      const quotedColumn = quoteIdentifier(column);
+      const formattedColumn = formatOperand(column);
 
       // Map unit to SQLite modifier
       const modifier = `${amount > 0 ? "+" : ""}${amount} ${unit}`;
@@ -59,7 +80,7 @@ export function createDateAddTool(adapter: SqliteAdapter): ToolDefinition {
               .map((c: string) => quoteIdentifier(c))
               .join(", ") + ", "
           : "";
-      let query = `SELECT ${selectCols}${quotedColumn} as __db_mcp_original_date, datetime(${quotedColumn}, '${modifier}') as date_add_result FROM ${quotedTable}`;
+      let query = `SELECT ${selectCols}${formattedColumn} as __db_mcp_original_date, datetime(${formattedColumn}, '${modifier}') as date_add_result FROM ${quotedTable}`;
 
       try {
         const { sql: whereSql, params: whereParams } = buildWhereClause(
@@ -132,6 +153,8 @@ export function createDateDiffTool(adapter: SqliteAdapter): ToolDefinition {
 
       const isLiteral = (val: string): boolean => {
         if (val.startsWith("'") && val.endsWith("'")) return true;
+        const upper = val.toUpperCase();
+        if (upper === "CURRENT_TIMESTAMP" || upper === "CURRENT_DATE" || upper === "CURRENT_TIME") return true;
         return false;
       };
 
@@ -154,6 +177,10 @@ export function createDateDiffTool(adapter: SqliteAdapter): ToolDefinition {
         if (val.startsWith("'") && val.endsWith("'")) {
           const inner = val.slice(1, -1);
           return `'${inner.replace(/'/g, "''")}'`;
+        }
+        const upper = val.toUpperCase();
+        if (upper === "CURRENT_TIMESTAMP" || upper === "CURRENT_DATE" || upper === "CURRENT_TIME") {
+          return upper;
         }
         return quoteIdentifier(val);
       };

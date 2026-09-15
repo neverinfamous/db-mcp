@@ -70,9 +70,21 @@ export function createEnableVersioningTool(
         const pragmaCheck = await adapter.executeReadQuery(
           `PRAGMA table_info(${safeTable})`,
         );
-        const hasVersionColumn = (pragmaCheck.rows ?? []).some(
+        const versionCol = (pragmaCheck.rows ?? []).find(
           (col: Record<string, unknown>) => String(col["name"]).toLowerCase() === "_version",
         );
+        const hasVersionColumn = !!versionCol;
+        
+        if (hasVersionColumn) {
+          const colType = String(versionCol["type"]).toUpperCase();
+          if (colType !== "INTEGER" && colType !== "INT" && colType !== "NUMERIC") {
+            return formatHandlerError(
+              new ValidationError(
+                `Table '${input.table}' already has a '_version' column, but its type is '${colType}' instead of 'INTEGER'. OCC requires an integer version column.`
+              )
+            );
+          }
+        }
 
         const pkColumns = (pragmaCheck.rows ?? [])
           .filter((col: Record<string, unknown>) => Number(col["pk"]) > 0)
