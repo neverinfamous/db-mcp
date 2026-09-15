@@ -87,7 +87,9 @@ export function createDateAddTool(adapter: SqliteAdapter): ToolDefinition {
               return {
                 success: false,
                 error: "Date calculation failed. One or more dates are invalid or out of bounds.",
-                code: "VALIDATION_ERROR"
+                code: "VALIDATION_ERROR",
+                category: "validation",
+                recoverable: false
               };
             }
             delete row["__db_mcp_original_date"];
@@ -202,7 +204,9 @@ export function createDateDiffTool(adapter: SqliteAdapter): ToolDefinition {
               return {
                 success: false,
                 error: "Date calculation failed. One or more dates are invalid or out of bounds.",
-                code: "VALIDATION_ERROR"
+                code: "VALIDATION_ERROR",
+                category: "validation",
+                recoverable: false
               };
             }
             delete row["__db_mcp_original_col1"];
