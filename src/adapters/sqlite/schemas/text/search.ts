@@ -187,7 +187,7 @@ export const AdvancedSearchSchema = z.object({
 
 export const HybridSearchSchema = z.object({
   table: z.string().describe("Table name"),
-  query: z.string().describe("Text search query (FTS5)"),
+  query: z.string().min(1, "Query cannot be empty").describe("Text search query (FTS5)"),
   vectorColumn: z.string().describe("Vector column to search"),
   queryVector: z.array(z.number()).min(1).describe("Vector embedding of the query"),
   limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(100)),
@@ -243,7 +243,7 @@ export const FtsHeadlineSchema = z.preprocess(
     table: z.string().describe("FTS5 table name"),
     tableName: z.string().optional().describe("Alias for table"),
     ftsTable: z.string().optional().describe("Alias for table"),
-    query: z.string().describe("Full-text search query"),
+    query: z.string().min(1, "Query cannot be empty").describe("Full-text search query"),
     column: z
       .string()
       .optional()
