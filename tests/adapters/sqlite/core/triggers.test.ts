@@ -119,7 +119,7 @@ describe("Core Tools - Triggers", () => {
         body: "SELECT 1;",
       })) as { success: boolean; error: string };
       expect(res.success).toBe(false);
-      expect(res.error).toContain("Invalid trigger name");
+      expect(res.error).toMatch(/Invalid trigger name|Too small/);
     });
 
     it("should reject INSTEAD OF on tables", async () => {

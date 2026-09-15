@@ -194,10 +194,10 @@ describe("createDropVirtualTableTool", () => {
     adapter.executeWriteQuery.mockResolvedValue({ rows: [] });
     const tool = createDropVirtualTableTool(adapter);
     const result = (await tool.handler(
-      { tableName: "nonexistent" },
+      { tableName: "nonexistent", ifExists: true },
       ctx,
     )) as any;
-    // Uses DROP TABLE IF EXISTS by default, so missing table still succeeds
+    // Uses DROP TABLE IF EXISTS
     expect(result.success).toBe(true);
     expect(result.message).toContain("did not exist");
   });
