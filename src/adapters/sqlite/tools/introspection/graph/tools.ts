@@ -111,7 +111,9 @@ export function createDependencyGraphTool(
           adjacency.set(node.table, []);
         }
         for (const edge of finalEdges) {
-          adjacency.get(edge.from)?.push(edge.to);
+          if (edge.from !== edge.to) {
+            adjacency.get(edge.from)?.push(edge.to);
+          }
         }
 
         const cycles = detectCycles(
@@ -194,6 +196,7 @@ export function createTopologicalSortTool(
 
         for (const edge of edges) {
           if (!adjacency.has(edge.to)) continue; // ignore edges to excluded/missing nodes
+          if (edge.from === edge.to) continue; // Self-referencing FKs do not affect topological ordering
 
           // from depends on to: from -> to is a dependency
           adjacency.get(edge.to)?.push(edge.from);
