@@ -95,7 +95,8 @@ export async function captureSchemaSnapshot(
       const sqlQuery = `SELECT name, sql FROM sqlite_master WHERE type='table'`;
       const sqlResult = await adapter.executeReadQuery(sqlQuery);
       for (const r of sqlResult.rows ?? []) {
-        if ((r["sql"] as string)?.toUpperCase().includes("VIRTUAL TABLE")) {
+        const sql = r["sql"] as string;
+        if (sql && /^\s*CREATE\s+VIRTUAL\s+TABLE/i.test(sql)) {
           const v = r["name"] as string;
           virtualTableNames.add(v);
           shadowTables.add(`${v}_data`);
@@ -135,7 +136,8 @@ export async function captureSchemaSnapshot(
       const sqlResult = await adapter.executeReadQuery(sqlQuery);
       const virtualTableNames = new Set<string>();
       for (const r of sqlResult.rows ?? []) {
-        if ((r["sql"] as string)?.toUpperCase().includes("VIRTUAL TABLE")) {
+        const sql = r["sql"] as string;
+        if (sql && /^\s*CREATE\s+VIRTUAL\s+TABLE/i.test(sql)) {
           virtualTableNames.add(r["name"] as string);
         }
       }

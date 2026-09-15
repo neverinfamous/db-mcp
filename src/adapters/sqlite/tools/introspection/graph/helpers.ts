@@ -86,7 +86,8 @@ export async function buildForeignKeyGraph(
   try {
     const sqlResult = await adapter.executeReadQuery(`SELECT name, sql FROM sqlite_master WHERE type='table'`);
     for (const row of sqlResult.rows ?? []) {
-      if ((row["sql"] as string)?.toUpperCase().includes("VIRTUAL TABLE")) {
+      const sql = row["sql"] as string;
+      if (sql && /^\s*CREATE\s+VIRTUAL\s+TABLE/i.test(sql)) {
         const v = row["name"] as string;
         virtualTableNames.add(v);
         shadowTables.add(`${v}_data`);
