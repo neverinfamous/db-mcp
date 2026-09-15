@@ -56,7 +56,8 @@ export function createConstraintAnalysisTool(
           const sqlQuery = `SELECT name, sql FROM sqlite_master WHERE type='table'`;
           const sqlResult = await adapter.executeReadQuery(sqlQuery);
           for (const r of sqlResult.rows ?? []) {
-            if ((r["sql"] as string)?.toUpperCase().includes("VIRTUAL TABLE")) {
+            const sql = r["sql"] as string;
+            if (sql && /^\s*CREATE\s+VIRTUAL\s+TABLE/i.test(sql)) {
               const v = r["name"] as string;
               virtualTableNames.add(v);
               shadowTables.add(`${v}_data`);
