@@ -52,6 +52,10 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
 
         // M-1b: Use parameterized queries for all user data (CWE-89 remediation)
         let wkt: string;
+        let columns: string[];
+        let placeholders: string[];
+        let insertParams: unknown[];
+        let successMessage: string;
         if (input.format === "geojson") {
           // Parse GeoJSON and convert with SRID
           try {
@@ -96,102 +100,10 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
 
           // Build INSERT with parameterized values
           // Use SetSRID(GeomFromGeoJSON(...), srid) to ensure SRID is set correctly
-          const columns = [sanitizeIdentifier(input.geometryColumn)];
-          const placeholders = [`SetSRID(GeomFromGeoJSON(?), CAST(? AS INTEGER))`];
-          const insertParams: unknown[] = [input.data, input.srid];
-
-          if (input.additionalData) {
-            for (const [key, value] of Object.entries(input.additionalData)) {
-              if (key === input.geometryColumn) {
-                return {
-                  success: false,
-                  error: `Additional data cannot contain the geometry column '${key}'.`,
-                  code: "VALIDATION_ERROR",
-                  category: "validation" as const,
-                  recoverable: false,
-                };
-              }
-              if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(key)) {
-                return {
-                  success: false,
-                  error: `Invalid column name: '${key}'`,
-                  code: "VALIDATION_ERROR",
-                  category: "validation" as const,
-                  recoverable: false,
-                };
-              }
-              columns.push(sanitizeIdentifier(key));
-              placeholders.push("?");
-              let finalValue = value;
-              if (finalValue !== null && typeof finalValue === "object") {
-                if (Buffer.isBuffer(finalValue)) {
-                  // leave as is
-                } else if (ArrayBuffer.isView(finalValue) || Object.prototype.toString.call(finalValue) === "[object ArrayBuffer]" || Object.prototype.toString.call(finalValue) === "[object Uint8Array]") {
-                  finalValue = Buffer.from(finalValue as ArrayBuffer);
-                } else if (finalValue !== null && typeof finalValue === "object" && 'type' in finalValue && finalValue.type === 'Buffer') {
-                  if (!('data' in finalValue)) {
-                    return {
-                      success: false,
-                      error: `Invalid buffer data format for column: '${key}': missing data`,
-                      code: "VALIDATION_ERROR",
-                      category: "validation" as const,
-                      recoverable: false,
-                    };
-                  }
-                  if (Array.isArray(finalValue.data)) {
-                    finalValue = Buffer.from(finalValue.data as number[]);
-                  } else if (typeof finalValue.data === 'string') {
-                    // Validate base64 string
-                    const isBase64 = /^[A-Za-z0-9+/]*={0,2}$/.test(finalValue.data) && (finalValue.data.length % 4 === 0);
-                    if (!isBase64) {
-                      return {
-                        success: false,
-                        error: `Invalid buffer data format for column: '${key}': invalid base64`,
-                        code: "VALIDATION_ERROR",
-                        category: "validation" as const,
-                        recoverable: false,
-                      };
-                    }
-                    finalValue = Buffer.from(finalValue.data, 'base64');
-                  } else {
-                    return {
-                      success: false,
-                      error: `Invalid buffer data format for column: '${key}'`,
-                      code: "VALIDATION_ERROR",
-                      category: "validation" as const,
-                      recoverable: false,
-                    };
-                  }
-                } else if (finalValue instanceof Date || Object.prototype.toString.call(finalValue) === "[object Date]") {
-                  const timeValue = finalValue instanceof Date ? finalValue.getTime() : new Date(finalValue as string | number | Date).getTime();
-                  if (isNaN(timeValue)) {
-                    return {
-                      success: false,
-                      error: `Invalid date value for column: '${key}'`,
-                      code: "VALIDATION_ERROR",
-                      category: "validation" as const,
-                      recoverable: false,
-                    };
-                  }
-                  finalValue = new Date(finalValue as string | number | Date).toISOString();
-                } else {
-                  finalValue = JSON.stringify(finalValue);
-                }
-              }
-              insertParams.push(finalValue);
-            }
-          }
-
-          const sql = `INSERT INTO ${sanitizeIdentifier(input.tableName)} (${columns.join(", ")}) VALUES (${placeholders.join(", ")})`;
-          const insertResult = await adapter.executeWriteQuery(
-            sql,
-            insertParams,
-          );
-          return {
-            success: true,
-            message: "GeoJSON geometry imported",
-            rowsAffected: insertResult.rowsAffected ?? 1,
-          };
+          columns = [sanitizeIdentifier(input.geometryColumn)];
+          placeholders = [`SetSRID(GeomFromGeoJSON(?), CAST(? AS INTEGER))`];
+          insertParams = [input.data, input.srid];
+          successMessage = "GeoJSON geometry imported";
         } else {
           wkt = input.data;
           const trimmedData = wkt.trim().toUpperCase();
@@ -211,29 +123,30 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
               recoverable: false,
             };
           }
-        }
 
-        // Validate WKT by attempting to parse it
-        const wktCheck = await adapter.executeReadQuery(
-          `SELECT ST_IsValid(GeomFromText(?, CAST(? AS INTEGER))) as valid`,
-          [wkt, input.srid],
-        );
-        const isValid = wktCheck.rows?.[0]?.["valid"];
-        if (isValid !== 1) {
-          const preview = wkt.length > 50 ? wkt.substring(0, 50) + "..." : wkt;
-          return {
-            success: false,
-            error: `Invalid WKT geometry: '${preview}' could not be parsed`,
-            code: "VALIDATION_ERROR",
-            category: "validation" as const,
-            recoverable: false,
-          };
-        }
+          // Validate WKT by attempting to parse it
+          const wktCheck = await adapter.executeReadQuery(
+            `SELECT ST_IsValid(GeomFromText(?, CAST(? AS INTEGER))) as valid`,
+            [wkt, input.srid],
+          );
+          const isValid = wktCheck.rows?.[0]?.["valid"];
+          if (isValid !== 1) {
+            const preview = wkt.length > 50 ? wkt.substring(0, 50) + "..." : wkt;
+            return {
+              success: false,
+              error: `Invalid WKT geometry: '${preview}' could not be parsed`,
+              code: "VALIDATION_ERROR",
+              category: "validation" as const,
+              recoverable: false,
+            };
+          }
 
-        // Build INSERT with parameterized values
-        const columns = [sanitizeIdentifier(input.geometryColumn)];
-        const placeholders = [`GeomFromText(?, CAST(? AS INTEGER))`];
-        const insertParams: unknown[] = [wkt, input.srid];
+          // Build INSERT with parameterized values
+          columns = [sanitizeIdentifier(input.geometryColumn)];
+          placeholders = [`GeomFromText(?, CAST(? AS INTEGER))`];
+          insertParams = [wkt, input.srid];
+          successMessage = "WKT geometry imported";
+        }
 
         if (input.additionalData) {
           for (const [key, value] of Object.entries(input.additionalData)) {
@@ -331,7 +244,7 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
 
         return {
           success: true,
-          message: "WKT geometry imported",
+          message: successMessage,
           rowsAffected: insertResult.rowsAffected ?? 1,
         };
       } catch (error: unknown) {
