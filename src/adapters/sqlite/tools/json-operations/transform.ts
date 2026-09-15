@@ -253,8 +253,10 @@ export function createJsonStorageInfoTool(
         let recommendation = "";
         if (textCount > 0 && jsonbCount > 0) {
           recommendation = `Column has mixed formats (${textCount} text, ${jsonbCount} JSONB). Run sqlite_jsonb_convert to unify.`;
-        } else if (jsonbCount === 0 && textCount > 0 && isJsonbSupported()) {
-          recommendation = "Column uses text JSON. Consider converting to JSONB for better performance.";
+        } else if (jsonbCount === 0 && textCount > 0) {
+          recommendation = isJsonbSupported() 
+            ? "Column uses text JSON. Consider converting to JSONB for better performance."
+            : "Column uses text JSON. (JSONB requires SQLite 3.45+)";
         } else if (jsonbCount > 0) {
           recommendation = "Column already uses JSONB format.";
         } else {
