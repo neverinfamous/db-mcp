@@ -33,7 +33,14 @@ export function createIntegrityCheckTool(
 
         let sql = `PRAGMA integrity_check(${input.maxErrors})`;
         if (input.tableName) {
-          sql = `PRAGMA integrity_check('${input.tableName.replace(/'/g, "''")}')`;
+          const parts = input.tableName.split(".");
+          if (parts.length === 2 && parts[0] && parts[1]) {
+            const schema = parts[0].replace(/"/g, '""');
+            const table = parts[1].replace(/'/g, "''");
+            sql = `PRAGMA "${schema}".integrity_check('${table}')`;
+          } else {
+            sql = `PRAGMA integrity_check('${input.tableName.replace(/'/g, "''")}')`;
+          }
         }
         
         const result = await adapter.executeReadQuery(sql);

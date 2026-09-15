@@ -18,10 +18,35 @@ export async function validateTableExists(
   adapter: SqliteAdapter,
   tableName: string,
 ): Promise<void> {
-  const tableCheck = await adapter.executeReadQuery(
-    "SELECT 1 FROM pragma_table_list(?) WHERE type IN ('table', 'view', 'virtual', 'shadow') LIMIT 1",
-    [tableName],
-  );
+  let schema: string | null = null;
+  let table = tableName;
+
+  const parts = tableName.split(".");
+  if (parts.length === 2 && parts[0] && parts[1]) {
+    schema = parts[0];
+    table = parts[1];
+  } else if (parts.length > 2) {
+    throw new ResourceNotFoundError(
+      `Invalid table identifier: '${tableName}'`,
+      "TABLE_NOT_FOUND",
+      {
+        suggestion: "Use 'table' or 'schema.table' format.",
+        resourceType: "table",
+        resourceName: tableName,
+      },
+    );
+  }
+
+  let query = "SELECT 1 FROM pragma_table_list(?) WHERE type IN ('table', 'view', 'virtual', 'shadow')";
+  const params: unknown[] = [table];
+
+  if (schema) {
+    query += " AND LOWER(schema) = LOWER(?)";
+    params.push(schema);
+  }
+  query += " LIMIT 1";
+
+  const tableCheck = await adapter.executeReadQuery(query, params);
 
   if (!tableCheck.rows || tableCheck.rows.length === 0) {
     throw new ResourceNotFoundError(
