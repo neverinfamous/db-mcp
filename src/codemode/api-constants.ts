@@ -305,6 +305,12 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
   vectorDistance: ["vector1", "vector2", "metric"],
   distance: ["vector1", "vector2", "metric"],
 
+  // Geo
+  "geo.distance": ["lat1", "lon1", "lat2", "lon2", "unit"],
+  "geo.nearby": ["table", "latColumn", "lonColumn", "centerLat", "centerLon", "radius", "unit"],
+  "geo.boundingBox": ["table", "latColumn", "lonColumn", "minLat", "maxLat", "minLon", "maxLon"],
+  "geo.cluster": ["table", "latColumn", "lonColumn", "gridSize", "limit"],
+
   // Admin
   analyze: "table",
   backup: "targetPath",
