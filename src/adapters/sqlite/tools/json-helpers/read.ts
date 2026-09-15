@@ -353,6 +353,8 @@ export function createAnalyzeJsonSchemaTool(
         // Infer schema
         interface PropertyType { type: string; nullable: boolean; count: number; itemType?: string; properties?: Record<string, PropertyType> }
         const properties: Record<string, PropertyType> = {};
+        const objectCounts = new WeakMap<Record<string, PropertyType>, number>();
+        objectCounts.set(properties, 0);
         let nullCount = 0;
         let errorCount = 0;
         let rootType = "unknown";
@@ -435,8 +437,10 @@ export function createAnalyzeJsonSchemaTool(
               targetProps: Record<string, PropertyType>,
               depth: number
             ): void => {
+              objectCounts.set(targetProps, (objectCounts.get(targetProps) ?? 0) + 1);
               if (depth > MAX_DEPTH) return;
               for (const key in obj) {
+                if (key === "__proto__" || key === "constructor" || key === "prototype") continue;
                 if (!Object.prototype.hasOwnProperty.call(obj, key)) continue;
                 const value = obj[key];
                 targetProps[key] ??= {
@@ -550,12 +554,12 @@ export function createAnalyzeJsonSchemaTool(
               prop.nullable = true;
             }
             if (prop.properties) {
-              markNullable(prop.properties, prop.count);
+              markNullable(prop.properties, objectCounts.get(prop.properties) ?? prop.count);
             }
           }
         };
         
-        markNullable(properties, sampleSize - nullCount - errorCount);
+        markNullable(properties, objectCounts.get(properties) ?? (sampleSize - nullCount - errorCount));
 
         return {
           success: true,
