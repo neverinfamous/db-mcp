@@ -44,6 +44,7 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
 
         const safeTable = quoteIdentifier(input.table);
         const safeColumn = quoteIdentifier(input.column);
+        const queryLimit = Math.max(input.limit, input.maxOutliers);
 
         if (input.conditions || input.whereClause) {
           // validateWhereClause() removed
@@ -139,7 +140,7 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
               `SELECT rowid, ${safeColumn} as value FROM ${safeTable}
                WHERE ${safeColumn} IS NOT NULL${conditions}
                  AND (${safeColumn} < ? OR ${safeColumn} > ?)
-               LIMIT ${input.limit}`,
+               LIMIT ${queryLimit}`,
               [...whereParams, lowerBound, upperBound]
             );
             outlierRows = outlierResult.rows ?? [];
@@ -156,7 +157,7 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
               `SELECT ${safeColumn} as value FROM ${safeTable}
                WHERE ${safeColumn} IS NOT NULL${conditions}
                  AND (${safeColumn} < ? OR ${safeColumn} > ?)
-               LIMIT ${input.limit}`,
+               LIMIT ${queryLimit}`,
               [...whereParams, lowerBound, upperBound]
             );
             outlierRows = outlierResult.rows ?? [];
@@ -248,7 +249,7 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
               `SELECT rowid, ${safeColumn} as value FROM ${safeTable}
                WHERE ${safeColumn} IS NOT NULL${conditions}
                  AND (${safeColumn} < ? OR ${safeColumn} > ?)
-               LIMIT ${input.limit}`,
+               LIMIT ${queryLimit}`,
               [...whereParams, lowerBound, upperBound]
             );
             outlierRows = outlierResult.rows ?? [];
@@ -265,7 +266,7 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
               `SELECT ${safeColumn} as value FROM ${safeTable}
                WHERE ${safeColumn} IS NOT NULL${conditions}
                  AND (${safeColumn} < ? OR ${safeColumn} > ?)
-               LIMIT ${input.limit}`,
+               LIMIT ${queryLimit}`,
               [...whereParams, lowerBound, upperBound]
             );
             outlierRows = outlierResult.rows ?? [];
