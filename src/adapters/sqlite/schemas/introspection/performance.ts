@@ -9,6 +9,19 @@ const coerceNumber = (val: unknown): unknown => {
   }
   return val;
 };
+
+const coerceBoolean = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    const lower = val.toLowerCase().trim();
+    if (lower === "true" || lower === "1") return true;
+    if (lower === "false" || lower === "0") return false;
+  }
+  if (typeof val === "number") {
+    if (val === 1) return true;
+    if (val === 0) return false;
+  }
+  return val;
+};
 export const MigrationRisksOutputSchema = z
   .object({
     success: z.boolean(),
@@ -147,16 +160,22 @@ export const QueryPlanOutputSchema = z
 
 export const StorageAnalysisSchema = z
   .object({
-    includeTableDetails: z
-      .boolean()
-      .optional()
-      .describe("Include per-table size breakdown (default: true)"),
-    excludeSystemTables: z
-      .boolean()
-      .optional()
-      .describe(
-        "Exclude SpatiaLite system tables from per-table breakdown (default: true)",
-      ),
+    includeTableDetails: z.preprocess(
+      coerceBoolean,
+      z
+        .boolean()
+        .optional()
+        .describe("Include per-table size breakdown (default: true)")
+    ),
+    excludeSystemTables: z.preprocess(
+      coerceBoolean,
+      z
+        .boolean()
+        .optional()
+        .describe(
+          "Exclude SpatiaLite system tables from per-table breakdown (default: true)",
+        )
+    ),
     limit: z
       .preprocess(coerceNumber, z.number().min(1).max(500).optional())
       .describe("Maximum number of tables to include (default: 50)"),
@@ -178,25 +197,31 @@ export const IndexAuditSchema = z
       .string()
       .optional()
       .describe("Optional table name to audit (default: all tables)"),
-    excludeSystemTables: z
-      .boolean()
-      .optional()
-      .describe(
-        "Exclude SpatiaLite system tables from audit findings (default: true)",
-      ),
+    excludeSystemTables: z.preprocess(
+      coerceBoolean,
+      z
+        .boolean()
+        .optional()
+        .describe(
+          "Exclude SpatiaLite system tables from audit findings (default: true)",
+        )
+    ),
     minSeverity: z
       .enum(["info", "warning", "error"])
       .optional()
       .describe(
         "Minimum severity to include in findings (default: all). Reduces payload for large databases.",
       ),
-    recommendComposite: z
-      .boolean()
-      .optional()
-      .default(false)
-      .describe(
-        "Analyze queriesToAnalyze to recommend composite/partial indexes",
-      ),
+    recommendComposite: z.preprocess(
+      coerceBoolean,
+      z
+        .boolean()
+        .optional()
+        .default(false)
+        .describe(
+          "Analyze queriesToAnalyze to recommend composite/partial indexes",
+        )
+    ),
     queriesToAnalyze: z
       .array(z.string())
       .max(50, "Maximum 50 queries can be analyzed at once")

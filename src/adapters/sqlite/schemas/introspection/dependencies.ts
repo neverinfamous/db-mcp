@@ -1,5 +1,18 @@
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
+
+const coerceBoolean = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    const lower = val.toLowerCase().trim();
+    if (lower === "true" || lower === "1") return true;
+    if (lower === "false" || lower === "0") return false;
+  }
+  if (typeof val === "number") {
+    if (val === 1) return true;
+    if (val === 0) return false;
+  }
+  return val;
+};
 export const DependencyGraphOutputSchema = z
   .object({
     success: z.boolean(),
@@ -85,22 +98,31 @@ export const DependencyGraphSchema = z
       .min(1, "Table name cannot be empty")
       .optional()
       .describe("Optional table name to filter the graph"),
-    includeRowCounts: z
-      .boolean()
-      .optional()
-      .describe("Include row counts per table (default: true)"),
-    nodesOnly: z
-      .boolean()
-      .optional()
-      .describe(
-        "Return only nodes without edges for a lightweight response (default: false)",
-      ),
-    excludeSystemTables: z
-      .boolean()
-      .optional()
-      .describe(
-        "Exclude SpatiaLite system tables from results (default: true)",
-      ),
+    includeRowCounts: z.preprocess(
+      coerceBoolean,
+      z
+        .boolean()
+        .optional()
+        .describe("Include row counts per table (default: true)")
+    ),
+    nodesOnly: z.preprocess(
+      coerceBoolean,
+      z
+        .boolean()
+        .optional()
+        .describe(
+          "Return only nodes without edges for a lightweight response (default: false)",
+        )
+    ),
+    excludeSystemTables: z.preprocess(
+      coerceBoolean,
+      z
+        .boolean()
+        .optional()
+        .describe(
+          "Exclude SpatiaLite system tables from results (default: true)",
+        )
+    ),
   })
   .strict()
   .default({});
@@ -115,12 +137,15 @@ export const TopologicalSortSchema = z
       .describe(
         "Sort direction: 'create' = dependencies first, 'drop' = dependents first (default: create)",
       ),
-    excludeSystemTables: z
-      .boolean()
-      .optional()
-      .describe(
-        "Exclude SpatiaLite system tables from results (default: true)",
-      ),
+    excludeSystemTables: z.preprocess(
+      coerceBoolean,
+      z
+        .boolean()
+        .optional()
+        .describe(
+          "Exclude SpatiaLite system tables from results (default: true)",
+        )
+    ),
   })
   .strict()
   .default({});
@@ -140,18 +165,24 @@ export const CascadeSimulatorSchema = z
       )
       .optional()
       .describe("Operation to simulate (default: DELETE)"),
-    compact: z
-      .boolean()
-      .optional()
-      .describe(
-        "Omit path arrays from affected entries to reduce payload (default: false)",
-      ),
-    excludeSystemTables: z
-      .boolean()
-      .optional()
-      .describe(
-        "Exclude SpatiaLite system tables from results (default: true)",
-      ),
+    compact: z.preprocess(
+      coerceBoolean,
+      z
+        .boolean()
+        .optional()
+        .describe(
+          "Omit path arrays from affected entries to reduce payload (default: false)",
+        )
+    ),
+    excludeSystemTables: z.preprocess(
+      coerceBoolean,
+      z
+        .boolean()
+        .optional()
+        .describe(
+          "Exclude SpatiaLite system tables from results (default: true)",
+        )
+    ),
   })
   .strict();
 

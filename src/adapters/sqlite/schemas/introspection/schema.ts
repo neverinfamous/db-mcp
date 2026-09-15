@@ -1,5 +1,18 @@
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
+
+const coerceBoolean = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    const lower = val.toLowerCase().trim();
+    if (lower === "true" || lower === "1") return true;
+    if (lower === "false" || lower === "0") return false;
+  }
+  if (typeof val === "number") {
+    if (val === 1) return true;
+    if (val === 0) return false;
+  }
+  return val;
+};
 const ColumnChangeSchema = z.object({
   type: z.enum([
     "column_added",
@@ -116,19 +129,25 @@ export const SchemaSnapshotSchema = z
       .array(z.enum(["tables", "views", "indexes", "triggers"]))
       .optional()
       .describe("Specific sections to include (default: all)"),
-    compact: z
-      .boolean()
-      .optional()
-      .default(true)
-      .describe(
-        "Omit column details from tables section for reduced payload (default: true)",
-      ),
-    excludeSystemTables: z
-      .boolean()
-      .optional()
-      .describe(
-        "Exclude SpatiaLite system tables, views, indexes, and triggers (default: true)",
-      ),
+    compact: z.preprocess(
+      coerceBoolean,
+      z
+        .boolean()
+        .optional()
+        .default(true)
+        .describe(
+          "Omit column details from tables section for reduced payload (default: true)",
+        )
+    ),
+    excludeSystemTables: z.preprocess(
+      coerceBoolean,
+      z
+        .boolean()
+        .optional()
+        .describe(
+          "Exclude SpatiaLite system tables, views, indexes, and triggers (default: true)",
+        )
+    ),
   })
   .default({ compact: true });
 
@@ -151,12 +170,15 @@ export const ConstraintAnalysisSchema = z
       )
       .optional()
       .describe("Specific checks to run (default: all)"),
-    excludeSystemTables: z
-      .boolean()
-      .optional()
-      .describe(
-        "Exclude SpatiaLite system tables from constraint analysis (default: true)",
-      ),
+    excludeSystemTables: z.preprocess(
+      coerceBoolean,
+      z
+        .boolean()
+        .optional()
+        .describe(
+          "Exclude SpatiaLite system tables from constraint analysis (default: true)",
+        )
+    ),
   })
   .default({});
 
@@ -243,12 +265,15 @@ export const SchemaDiffSchema = z
       .array(z.enum(["tables", "views", "indexes", "triggers"]))
       .optional()
       .describe("Sections to compare (default: all)"),
-    excludeSystemTables: z
-      .boolean()
-      .optional()
-      .describe(
-        "Exclude SpatiaLite system tables when capturing live schema (default: true)",
-      ),
+    excludeSystemTables: z.preprocess(
+      coerceBoolean,
+      z
+        .boolean()
+        .optional()
+        .describe(
+          "Exclude SpatiaLite system tables when capturing live schema (default: true)",
+        )
+    ),
   });
 
 export type SchemaDiffInput = z.infer<typeof SchemaDiffSchema>;
