@@ -116,7 +116,7 @@ export const MigrationRecordSchema = z.object({
   version: z
     .string()
     .max(100, "Version must be 100 characters or less")
-    .describe("Version identifier (e.g., '1.0.0', '2024-01-15-add-users')"),
+    .describe("Version identifier (e.g., '1.0.0', '2024-01-15-add-users'). MUST contain only alphanumeric characters, dots, dashes, or underscores."),
   description: z
     .string()
     .max(1024, "Description must be 1024 characters or less")
@@ -125,11 +125,11 @@ export const MigrationRecordSchema = z.object({
   migrationSql: z
     .string()
     .optional()
-    .describe("The DDL/SQL statements applied"),
+    .describe("The DDL/SQL statements applied. Note: Either sql or migrationSql MUST be provided."),
   sql: z
     .string()
     .optional()
-    .describe("The DDL/SQL statements applied (alias for migrationSql)"),
+    .describe("The DDL/SQL statements applied (alias for migrationSql). Note: Either sql or migrationSql MUST be provided."),
   rollbackSql: z.string().optional().describe("SQL to reverse this migration"),
   sourceSystem: z
     .string()
@@ -144,7 +144,7 @@ export const MigrationRecordSchema = z.object({
   appliedAt: z
     .string()
     .optional()
-    .describe("ISO 8601 timestamp of when it was applied (defaults to now)"),
+    .describe("ISO 8601 timestamp of when it was applied (defaults to now). MUST be a valid timestamp string."),
 }).strict();
 
 export const MigrationRecordValidationSchema =
@@ -189,12 +189,12 @@ export const MigrationRollbackSchema = z.object({
         message: "Expected number, received string",
       })
       .optional()
-      .describe("Migration ID to roll back"),
+      .describe("Migration ID to roll back. Note: Either id or version MUST be provided."),
   ),
   version: z
     .string()
     .optional()
-    .describe("Migration version to roll back (alternative to id)"),
+    .describe("Migration version to roll back (alternative to id). MUST contain only alphanumeric characters, dots, dashes, or underscores. Note: Either id or version MUST be provided."),
   dryRun: z
     .boolean()
     .optional()
