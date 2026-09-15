@@ -45,6 +45,15 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         const input = FuzzyMatchSchema.parse(params);
 
+        if (input.search.trim().length === 0) {
+          return {
+            success: true,
+            matchCount: 0,
+            tokenized: input.tokenize,
+            matches: [],
+          };
+        }
+
         // Validate and quote identifiers, then verify column exists
         const table = sanitizeIdentifier(input.table);
         const column = sanitizeIdentifier(input.column);
