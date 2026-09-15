@@ -46,7 +46,7 @@ export const DropIndexOutputSchema = z
   .extend(ErrorFieldsMixin.shape);
 
 export const CreateIndexSchema = z.preprocess(
-  (val) => resolveAliases(val, { tableName: "table", name: "indexName" }),
+  (val) => resolveAliases(val, { tableName: "table", name: "indexName", where: "condition" }),
   z.object({
     indexName: z.string().min(1).describe("Name of the index"),
     name: z.string().optional().describe("Alias for indexName"),
@@ -56,6 +56,7 @@ export const CreateIndexSchema = z.preprocess(
     unique: z.boolean().optional().default(false).describe("Create unique index"),
     ifNotExists: z.boolean().optional().default(true),
     condition: z.string().optional().describe("Optional WHERE condition for partial indexes"),
+    where: z.string().optional().describe("Alias for condition"),
   })
 );
 

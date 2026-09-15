@@ -154,7 +154,7 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
       let input;
       try {
         input = CreateIndexSchema.parse(
-          resolveAliases(params, { tableName: "table", name: "indexName" }),
+          resolveAliases(params, { tableName: "table", name: "indexName", where: "condition" }),
         );
       } catch (error: unknown) {
         return { ...formatHandlerError(error), sql: "" };

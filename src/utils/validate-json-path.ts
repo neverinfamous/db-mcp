@@ -170,8 +170,15 @@ export function validateAggregateFunction(fn: string): void {
  * @throws {ValidationError} If the expression contains forbidden SQL keywords or injection patterns
  */
 export function validateSafeExpression(expr: string, param = "expression"): void {
+  // Strip string literals and quoted identifiers to avoid false positives
+  const strippedExpr = expr
+    .replace(/'(?:[^']|'')*'/g, '') // string literals
+    .replace(/"(?:[^"]|"")*"/g, '') // double quoted identifiers
+    .replace(/\[[^\]]*\]/g, '')     // bracket identifiers
+    .replace(/`[^`]*`/g, '');       // backtick identifiers
+
   // Disallow forbidden SQL keywords
-  if (/\b(select|insert|update|delete|drop|alter|create|union|join|where|from|limit|offset|into|table)\b/i.test(expr)) {
+  if (/\b(select|insert|update|delete|drop|alter|create|union|join|where|from|limit|offset|into|table)\b/i.test(strippedExpr)) {
     throw new ValidationError(
       `Invalid ${param}: contains forbidden SQL keywords`,
       "INVALID_EXPRESSION",
@@ -180,7 +187,7 @@ export function validateSafeExpression(expr: string, param = "expression"): void
   }
   
   // Check for semi-colons, comments
-  if (/[;]|(--)|(\/\*)/.test(expr)) {
+  if (/[;]|(--)|(\/\*)/.test(strippedExpr)) {
     throw new ValidationError(
       `Invalid ${param}: contains forbidden characters (;, --, /*)`,
       "INVALID_EXPRESSION"
