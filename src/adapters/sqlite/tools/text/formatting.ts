@@ -19,7 +19,7 @@ import type {
 import { readOnly } from "../../../../utils/annotations.js";
 import { sanitizeIdentifier } from "../../../../utils/index.js";
 import {
-  formatHandlerError,
+  formatHandlerError, isDbMcpError,
   ValidationError,
 } from "../../../../utils/errors/index.js";
 import {
@@ -62,7 +62,23 @@ export function createTextConcatTool(adapter: SqliteAdapter): ToolDefinition {
         }
         sql += ` LIMIT ${input.limit}`;
 
-        const result = await adapter.executeReadQuery(sql, queryParams);
+        let result;
+        try {
+          result = await adapter.executeReadQuery(sql, queryParams);
+        } catch (error: unknown) {
+          let isRowidError = false;
+          if (error instanceof Error && error.message.includes("no such column: rowid")) {
+            isRowidError = true;
+          } else if (isDbMcpError(error) && error.code === "COLUMN_NOT_FOUND" && error.details !== undefined && error.details !== null && "resourceName" in error.details && error.details["resourceName"] === "rowid") {
+            isRowidError = true;
+          }
+          if (isRowidError) {
+            const fallbackSql = sql.replace("rowid as __rowid, ", "");
+            result = await adapter.executeReadQuery(fallbackSql, queryParams);
+          } else {
+            throw error;
+          }
+        }
         const rows = result.rows ?? [];
         const outputRows = rows.map((r, i) => {
           const parts = [];
@@ -184,7 +200,23 @@ export function createTextTrimTool(adapter: SqliteAdapter): ToolDefinition {
         }
         sql += ` LIMIT ${input.limit}`;
 
-        const result = await adapter.executeReadQuery(sql, queryParams);
+        let result;
+        try {
+          result = await adapter.executeReadQuery(sql, queryParams);
+        } catch (error: unknown) {
+          let isRowidError = false;
+          if (error instanceof Error && error.message.includes("no such column: rowid")) {
+            isRowidError = true;
+          } else if (isDbMcpError(error) && error.code === "COLUMN_NOT_FOUND" && error.details !== undefined && error.details !== null && "resourceName" in error.details && error.details["resourceName"] === "rowid") {
+            isRowidError = true;
+          }
+          if (isRowidError) {
+            const fallbackSql = sql.replace("rowid as __rowid, ", "");
+            result = await adapter.executeReadQuery(fallbackSql, queryParams);
+          } else {
+            throw error;
+          }
+        }
 
         const rows = result.rows ?? [];
         const n = rows.length;
@@ -273,7 +305,23 @@ export function createTextCaseTool(adapter: SqliteAdapter): ToolDefinition {
         }
         sql += ` LIMIT ${input.limit}`;
 
-        const result = await adapter.executeReadQuery(sql, queryParams);
+        let result;
+        try {
+          result = await adapter.executeReadQuery(sql, queryParams);
+        } catch (error: unknown) {
+          let isRowidError = false;
+          if (error instanceof Error && error.message.includes("no such column: rowid")) {
+            isRowidError = true;
+          } else if (isDbMcpError(error) && error.code === "COLUMN_NOT_FOUND" && error.details !== undefined && error.details !== null && "resourceName" in error.details && error.details["resourceName"] === "rowid") {
+            isRowidError = true;
+          }
+          if (isRowidError) {
+            const fallbackSql = sql.replace("rowid as __rowid, ", "");
+            result = await adapter.executeReadQuery(fallbackSql, queryParams);
+          } else {
+            throw error;
+          }
+        }
 
         const rows = result.rows ?? [];
         const n = rows.length;

@@ -13,7 +13,7 @@ import type {
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import { sanitizeIdentifier } from "../../../../utils/index.js";
-import { formatHandlerError, TimeoutError } from "../../../../utils/errors/index.js";
+import { formatHandlerError, isDbMcpError, TimeoutError } from "../../../../utils/errors/index.js";
 import vm from "node:vm";
 import {
   RegexMatchOutputSchema,
@@ -133,7 +133,23 @@ export function createRegexExtractTool(adapter: SqliteAdapter): ToolDefinition {
         }
         sql += ` LIMIT 10000`;
 
-        const result = await adapter.executeReadQuery(sql, queryParams);
+        let result;
+        try {
+          result = await adapter.executeReadQuery(sql, queryParams);
+        } catch (error: unknown) {
+          let isRowidError = false;
+          if (error instanceof Error && error.message.includes("no such column: rowid")) {
+            isRowidError = true;
+          } else if (isDbMcpError(error) && error.code === "COLUMN_NOT_FOUND" && error.details !== undefined && error.details !== null && "resourceName" in error.details && error.details["resourceName"] === "rowid") {
+            isRowidError = true;
+          }
+          if (isRowidError) {
+            const fallbackSql = sql.replace("rowid as __rowid, ", "");
+            result = await adapter.executeReadQuery(fallbackSql, queryParams);
+          } else {
+            throw error;
+          }
+        }
 
         // Apply regex safely in JavaScript
         const rawRows = result.rows ?? [];
@@ -214,7 +230,23 @@ export function createRegexMatchTool(adapter: SqliteAdapter): ToolDefinition {
         }
         sql += ` LIMIT 10000`;
 
-        const result = await adapter.executeReadQuery(sql, queryParams);
+        let result;
+        try {
+          result = await adapter.executeReadQuery(sql, queryParams);
+        } catch (error: unknown) {
+          let isRowidError = false;
+          if (error instanceof Error && error.message.includes("no such column: rowid")) {
+            isRowidError = true;
+          } else if (isDbMcpError(error) && error.code === "COLUMN_NOT_FOUND" && error.details !== undefined && error.details !== null && "resourceName" in error.details && error.details["resourceName"] === "rowid") {
+            isRowidError = true;
+          }
+          if (isRowidError) {
+            const fallbackSql = sql.replace("rowid as __rowid, ", "");
+            result = await adapter.executeReadQuery(fallbackSql, queryParams);
+          } else {
+            throw error;
+          }
+        }
 
         // Apply regex safely in JavaScript
         const rawRows = result.rows ?? [];
@@ -294,7 +326,23 @@ export function createTextSplitTool(adapter: SqliteAdapter): ToolDefinition {
         }
         sql += ` LIMIT ${input.limit}`;
 
-        const result = await adapter.executeReadQuery(sql, queryParams);
+        let result;
+        try {
+          result = await adapter.executeReadQuery(sql, queryParams);
+        } catch (error: unknown) {
+          let isRowidError = false;
+          if (error instanceof Error && error.message.includes("no such column: rowid")) {
+            isRowidError = true;
+          } else if (isDbMcpError(error) && error.code === "COLUMN_NOT_FOUND" && error.details !== undefined && error.details !== null && "resourceName" in error.details && error.details["resourceName"] === "rowid") {
+            isRowidError = true;
+          }
+          if (isRowidError) {
+            const fallbackSql = sql.replace("rowid as __rowid, ", "");
+            result = await adapter.executeReadQuery(fallbackSql, queryParams);
+          } else {
+            throw error;
+          }
+        }
 
         // Split in JavaScript - return per-row results for traceability
         const rawRows = result.rows ?? [];
