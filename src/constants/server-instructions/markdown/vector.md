@@ -17,7 +17,7 @@ sqlite_vector_get({ table: "docs", idColumn: "id", vectorColumn: "vector", id: 1
 sqlite_vector_delete({ table: "docs", idColumn: "id", ids: [1, 2, 3] });
 
 // Vector metadata
-sqlite_vector_count({ table: "docs" }); // or with dimensions filter: { table: "docs", dimensions: 384 }
+sqlite_vector_count({ table: "docs" }); // or with dimensions filter: { table: "docs", dimensions: 384, vectorColumn: "vector" }
 sqlite_vector_dimensions({ table: "docs", vectorColumn: "vector" });
 sqlite_vector_stats({ table: "docs", vectorColumn: "vector" }); // returns sampleSize, magnitudeStats (min/max/avg)
 
