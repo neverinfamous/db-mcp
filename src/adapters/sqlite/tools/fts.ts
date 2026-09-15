@@ -100,6 +100,11 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
               `Table '${targetTableName}' already exists and is not an FTS5 virtual table`,
             );
           }
+          // Clean up existing FTS table and its sync triggers before recreating
+          await adapter.executeQuery(`DROP TRIGGER IF EXISTS "${targetTableName}_ai"`);
+          await adapter.executeQuery(`DROP TRIGGER IF EXISTS "${targetTableName}_ad"`);
+          await adapter.executeQuery(`DROP TRIGGER IF EXISTS "${targetTableName}_au"`);
+          await adapter.executeQuery(`DROP TABLE "${targetTableName}"`);
         }
 
         const columnList = input.columns.map((c) => `"${c}"`).join(", ");
