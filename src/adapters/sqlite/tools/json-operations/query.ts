@@ -386,8 +386,7 @@ export function createJsonGroupObjectTool(
           const groupByCol = input.allowExpressions
             ? (validateSafeExpression(input.groupByColumn, "groupByColumn"), input.groupByColumn)
             : sanitizeIdentifier(input.groupByColumn);
-          const sanitizedAlias = sanitizeIdentifier(input.groupByColumn);
-          const groupAlias = input.allowExpressions ? '"group_val"' : (sanitizedAlias === '"object_result"' ? '"group_val"' : sanitizedAlias);
+          const groupAlias = input.allowExpressions ? '"group_val"' : (sanitizeIdentifier(input.groupByColumn) === '"object_result"' ? '"group_val"' : sanitizeIdentifier(input.groupByColumn));
           sql = `SELECT ${groupByCol} AS ${groupAlias}, json_group_object(${keyColumn}, ${valueColumn}) as object_result FROM (${innerSql}) GROUP BY ${groupAlias}`;
         }
 
