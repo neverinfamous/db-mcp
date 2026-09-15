@@ -144,7 +144,7 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
               msg.toLowerCase().includes("rowid")
             ) {
               baseSql = baseSql.replace(/^SELECT\s+rowid,/i, "SELECT NULL as rowid,");
-              baseSql = baseSql.replace(/\s+ORDER BY rowid ASC/i, "");
+              baseSql = baseSql.replace(/\s+ORDER BY rowid ASC/i, " ORDER BY 1 ASC");
               const fallbackSql = baseSql + ` LIMIT ${batchSize} OFFSET ${offset}`;
               result = await adapter.executeReadQuery(fallbackSql, queryParams);
             } else {
