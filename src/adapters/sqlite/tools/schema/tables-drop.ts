@@ -103,10 +103,16 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
 
               if (typeof triggerName !== "string") continue;
 
-              // Verify the trigger was created for this FTS table by checking if it inserts into it
+              const quoted = quoteIdentifier(input.table);
+              const backticked = `\`${input.table.replace(/`/g, '``')}\``;
+              const bracketed = `[${input.table.replace(/]/g, ']]')}]`;
+              
               if (
-                sql.includes(`INTO "${input.table}"`) ||
-                sql.includes(`INTO ${input.table}`)
+                sql.includes(`INTO ${quoted}`) ||
+                sql.includes(`INTO ${backticked}`) ||
+                sql.includes(`INTO ${bracketed}`) ||
+                sql.includes(`INTO ${input.table}`) ||
+                sql.includes(`INTO "${input.table}"`)
               ) {
                 await adapter.executeQuery(
                   `DROP TRIGGER IF EXISTS ${quoteIdentifier(triggerName)}`,

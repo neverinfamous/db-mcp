@@ -313,9 +313,13 @@ export function extractGeneratedExpression(
 ): string | undefined {
   if (!ddl || !colName) return undefined;
 
-  const escapedName = colName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const doubleQuoted = colName.replace(/"/g, '""').replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const backticked = colName.replace(/`/g, '``').replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const bracketed = colName.replace(/]/g, ']]').replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const escapedRaw = colName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
   const colPattern = new RegExp(
-    `(?:^|[,(])\\s*(?:"${escapedName}"|\`${escapedName}\`|\\["?${escapedName}"?\\]|\\b${escapedName}\\b)(?:\\s+[a-zA-Z_][a-zA-Z0-9_]*(?:\\s*\\([^)]*\\))?)*\\s+(?:GENERATED\\s+ALWAYS\\s+)?AS\\s*\\(`,
+    `(?:^|[,(])\\s*(?:"${doubleQuoted}"|\`${backticked}\`|\\[${bracketed}\\]|\\b${escapedRaw}\\b)(?:\\s+[a-zA-Z_][a-zA-Z0-9_]*(?:\\s*\\([^)]*\\))?)*\\s+(?:GENERATED\\s+ALWAYS\\s+)?AS\\s*\\(`,
     "i",
   );
 
