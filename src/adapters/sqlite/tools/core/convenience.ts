@@ -18,6 +18,7 @@ import { readOnly, destructive } from "../../../../utils/annotations.js";
 import {
   formatHandlerError,
 } from "../../../../utils/errors/index.js";
+import { ValidationError } from "../../../../utils/errors/classes.js";
 import { resolveAliases } from "../../types.js";
 
 import {
@@ -90,7 +91,14 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
           input.column && input.column !== "*"
             ? sanitizeIdentifier(input.column)
             : "*";
-        const distinctStr = input.distinct && column !== "*" ? "DISTINCT " : "";
+            
+        if (input.distinct && column === "*") {
+          throw new ValidationError(
+            "A specific column must be provided when using distinct = true. COUNT(DISTINCT *) is not supported."
+          );
+        }
+            
+        const distinctStr = input.distinct ? "DISTINCT " : "";
         let sql = `SELECT COUNT(${distinctStr}${column}) as count FROM ${safeTable}`;
         const clauses: string[] = [];
         if (input.whereClause && input.whereClause.trim().length > 0) {
