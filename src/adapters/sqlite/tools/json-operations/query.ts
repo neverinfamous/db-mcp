@@ -236,7 +236,8 @@ export function createJsonGroupArrayTool(
           const groupByCol = input.allowExpressions
             ? (validateSafeExpression(input.groupByColumn, "groupByColumn"), input.groupByColumn)
             : sanitizeIdentifier(input.groupByColumn);
-          const groupAlias = input.allowExpressions ? '"group_val"' : sanitizeIdentifier(input.groupByColumn);
+          const sanitizedAlias = sanitizeIdentifier(input.groupByColumn);
+          const groupAlias = input.allowExpressions ? '"group_val"' : (sanitizedAlias === '"array_result"' ? '"group_val"' : sanitizedAlias);
           sql = `SELECT ${groupByCol} AS ${groupAlias}, json_group_array(${valCol}) as array_result FROM (${innerSql}) GROUP BY ${groupAlias}`;
         }
 
@@ -385,7 +386,8 @@ export function createJsonGroupObjectTool(
           const groupByCol = input.allowExpressions
             ? (validateSafeExpression(input.groupByColumn, "groupByColumn"), input.groupByColumn)
             : sanitizeIdentifier(input.groupByColumn);
-          const groupAlias = input.allowExpressions ? '"group_val"' : sanitizeIdentifier(input.groupByColumn);
+          const sanitizedAlias = sanitizeIdentifier(input.groupByColumn);
+          const groupAlias = input.allowExpressions ? '"group_val"' : (sanitizedAlias === '"object_result"' ? '"group_val"' : sanitizedAlias);
           sql = `SELECT ${groupByCol} AS ${groupAlias}, json_group_object(${keyColumn}, ${valueColumn}) as object_result FROM (${innerSql}) GROUP BY ${groupAlias}`;
         }
 
