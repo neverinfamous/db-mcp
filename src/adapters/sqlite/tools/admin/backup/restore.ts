@@ -241,21 +241,24 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
         await sendProgress(progress, 3, 5, "Cleaning up virtual tables...");
 
         try {
-          const virtualTablesResult = await adapter.executeReadQuery(
-            `SELECT name FROM sqlite_master
+          const allMainTables = await adapter.executeReadQuery(
+            `SELECT name, sql FROM sqlite_master
              WHERE type='table'
-             AND sql LIKE 'CREATE VIRTUAL TABLE%'
-             AND name NOT LIKE 'sqlite_%'`,
+             AND name NOT LIKE 'sqlite_%'`
           );
 
-          for (const row of virtualTablesResult.rows ?? []) {
-            const tableName = row["name"] as string;
-            const quotedName = quoteIdentifier(tableName);
-            await adapter
-              .rawQuery(`DROP TABLE IF EXISTS main.${quotedName}`, undefined)
-              .catch(() => {
-                // Ignore errors
-              });
+          for (const row of allMainTables.rows ?? []) {
+            const sql = row["sql"] as string;
+            const cleanSql = sql ? sql.replace(/\/\*[\s\S]*?\*\//g, "").replace(/--.*$/gm, "").trim() : "";
+            if (/^CREATE\s+VIRTUAL\s+TABLE/i.test(cleanSql)) {
+              const tableName = row["name"] as string;
+              const quotedName = quoteIdentifier(tableName);
+              await adapter
+                .rawQuery(`DROP TABLE IF EXISTS main.${quotedName}`, undefined)
+                .catch(() => {
+                  // Ignore errors
+                });
+            }
           }
         } catch {
           // Ignore
@@ -271,28 +274,38 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
           await adapter.rawQuery("BEGIN TRANSACTION", undefined);
           transactionActive = true;
 
-          const tablesResult = await adapter.executeReadQuery(
+          const allBackupTables = await adapter.executeReadQuery(
             `SELECT name, sql FROM ${alias}.sqlite_master
              WHERE type='table'
              AND name NOT LIKE 'sqlite_%'
-             AND sql NOT LIKE 'CREATE VIRTUAL TABLE%'
-             AND name NOT LIKE '%_data'
-             AND name NOT LIKE '%_idx'
-             AND name NOT LIKE '%_content'
-             AND name NOT LIKE '%_docsize'
-             AND name NOT LIKE '%_config'
-             AND name NOT LIKE '%_node'
-             AND name NOT LIKE '%_rowid'
-             AND name NOT LIKE '%_parent'
              ORDER BY name`,
           );
 
-          const backupVirtualTables = await adapter.executeReadQuery(
-            `SELECT name, sql FROM ${alias}.sqlite_master
-             WHERE type='table'
-             AND sql LIKE 'CREATE VIRTUAL TABLE%'
-             AND name NOT LIKE 'sqlite_%'`,
-          );
+          const backupVirtualTables = { rows: [] as Record<string, unknown>[] };
+          const tablesResult = { rows: [] as Record<string, unknown>[] };
+
+          for (const row of allBackupTables.rows ?? []) {
+            const name = row["name"] as string;
+            const sql = row["sql"] as string;
+            const cleanSql = sql ? sql.replace(/\/\*[\s\S]*?\*\//g, "").replace(/--.*$/gm, "").trim() : "";
+            
+            if (/^CREATE\s+VIRTUAL\s+TABLE/i.test(cleanSql)) {
+              backupVirtualTables.rows.push(row);
+            } else {
+              if (
+                !name.endsWith("_data") &&
+                !name.endsWith("_idx") &&
+                !name.endsWith("_content") &&
+                !name.endsWith("_docsize") &&
+                !name.endsWith("_config") &&
+                !name.endsWith("_node") &&
+                !name.endsWith("_rowid") &&
+                !name.endsWith("_parent")
+              ) {
+                tablesResult.rows.push(row);
+              }
+            }
+          }
 
           if (adapter.isNativeBackend()) {
             for (const row of backupVirtualTables.rows ?? []) {
