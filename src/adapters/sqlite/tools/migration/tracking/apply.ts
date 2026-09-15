@@ -120,6 +120,38 @@ export function createMigrationApplyTool(
           await adapter.executeScript(`SAVEPOINT "mcp_migration_${hash}";`);
           try {
             await adapter.executeScript(actualSql);
+            
+            if (existingId !== undefined) {
+              await adapter.executeQuery(
+                `UPDATE "${MIGRATIONS_TABLE}" SET description = COALESCE(?, description), migration_sql = ?, rollback_sql = ?, migration_hash = ?, source_system = ?, applied_by = ?, status = 'applied', applied_at = COALESCE(?, CURRENT_TIMESTAMP), rolled_back_at = NULL WHERE id = ?`,
+                [
+                  input.description ?? null,
+                  actualSql,
+                  input.rollbackSql ?? null,
+                  hash,
+                  input.sourceSystem ?? "agent",
+                  input.appliedBy ?? null,
+                  formattedAppliedAt ?? null,
+                  existingId,
+                ],
+              );
+            } else {
+              await adapter.executeQuery(
+                `INSERT INTO "${MIGRATIONS_TABLE}" (version, description, migration_sql, rollback_sql, migration_hash, source_system, applied_by, status${formattedAppliedAt ? ", applied_at" : ""})
+                 VALUES (?, ?, ?, ?, ?, ?, ?, 'applied'${formattedAppliedAt ? ", datetime(?)" : ""})`,
+                [
+                  input.version,
+                  input.description ?? null,
+                  actualSql,
+                  input.rollbackSql ?? null,
+                  hash,
+                  input.sourceSystem ?? "agent",
+                  input.appliedBy ?? null,
+                  ...(formattedAppliedAt ? [formattedAppliedAt] : []),
+                ],
+              );
+            }
+            
             await adapter.executeScript(`RELEASE SAVEPOINT "mcp_migration_${hash}";`);
           } catch (err) {
             await adapter.executeScript(`ROLLBACK TO SAVEPOINT "mcp_migration_${hash}";`);
@@ -128,7 +160,7 @@ export function createMigrationApplyTool(
           }
           
           await sendProgress(progress, 2, 2, `Migration applied successfully`);
-        } catch (execError) {
+        } catch (execError: unknown) {
           if (existingId !== undefined) {
             await adapter.executeQuery(
               `UPDATE "${MIGRATIONS_TABLE}" SET description = COALESCE(?, description), migration_sql = ?, rollback_sql = ?, migration_hash = ?, source_system = ?, applied_by = ?, status = 'failed', applied_at = COALESCE(?, CURRENT_TIMESTAMP), rolled_back_at = NULL WHERE id = ?`,
@@ -144,95 +176,62 @@ export function createMigrationApplyTool(
               ],
             );
           } else {
-          try {
-            await adapter.executeQuery(
-              `INSERT INTO "${MIGRATIONS_TABLE}" (version, description, migration_sql, rollback_sql, migration_hash, source_system, applied_by, status${formattedAppliedAt ? ", applied_at" : ""})
-               VALUES (?, ?, ?, ?, ?, ?, ?, 'failed'${formattedAppliedAt ? ", datetime(?)" : ""})`,
-              [
-                input.version,
-                input.description ?? null,
-                actualSql,
-                input.rollbackSql ?? null,
-                hash,
-                input.sourceSystem ?? "agent",
-                input.appliedBy ?? null,
-                ...(formattedAppliedAt ? [formattedAppliedAt] : []),
-              ],
-            );
-          } catch (err: unknown) {
-             const insertError = err as Error;
-             const errMsg = typeof insertError?.message === 'string' ? insertError.message : "";
-             // Ignore unique constraint errors on failure path, it failed anyway
-             if (!errMsg.includes("UNIQUE constraint failed")) {
-                throw err;
-             }
+            try {
+              await adapter.executeQuery(
+                `INSERT INTO "${MIGRATIONS_TABLE}" (version, description, migration_sql, rollback_sql, migration_hash, source_system, applied_by, status${formattedAppliedAt ? ", applied_at" : ""})
+                 VALUES (?, ?, ?, ?, ?, ?, ?, 'failed'${formattedAppliedAt ? ", datetime(?)" : ""})`,
+                [
+                  input.version,
+                  input.description ?? null,
+                  actualSql,
+                  input.rollbackSql ?? null,
+                  hash,
+                  input.sourceSystem ?? "agent",
+                  input.appliedBy ?? null,
+                  ...(formattedAppliedAt ? [formattedAppliedAt] : []),
+                ],
+              );
+            } catch (err: unknown) {
+               const insertError = err as Error;
+               const errMsg = typeof insertError?.message === 'string' ? insertError.message : "";
+               // Ignore unique constraint errors on failure path, it failed anyway
+               if (!errMsg.includes("UNIQUE constraint failed")) {
+                  throw err;
+               }
+            }
           }
+          
+          const err = execError as Error;
+          const errMsg = typeof err?.message === 'string' ? err.message : "";
+          if (errMsg.includes("UNIQUE constraint failed")) {
+            if (errMsg.includes("migration_hash")) {
+              return {
+                success: false,
+                error: `Duplicate migration: SQL matches existing migration.`,
+                code: "DUPLICATE_MIGRATION",
+                category: "domain",
+                recoverable: false,
+              };
+            }
+            if (errMsg.includes("version")) {
+              return {
+                success: false,
+                error: `Duplicate version: '${input.version}' already exists. Use a unique version identifier.`,
+                code: "DUPLICATE_VERSION",
+                category: "domain",
+                recoverable: false,
+              };
+            }
           }
+          
           const structured = formatHandlerError(execError);
           return {
             success: false,
             error: `Migration execution failed: ${structured.error}`,
             code: "MIGRATION_EXECUTION_FAILED",
-          category: "domain",
-          recoverable: false,
+            category: "domain",
+            recoverable: false,
           };
-        }
-
-        if (existingId !== undefined) {
-          await adapter.executeQuery(
-            `UPDATE "${MIGRATIONS_TABLE}" SET description = COALESCE(?, description), migration_sql = ?, rollback_sql = ?, migration_hash = ?, source_system = ?, applied_by = ?, status = 'applied', applied_at = COALESCE(?, CURRENT_TIMESTAMP), rolled_back_at = NULL WHERE id = ?`,
-            [
-              input.description ?? null,
-              actualSql,
-              input.rollbackSql ?? null,
-              hash,
-              input.sourceSystem ?? "agent",
-              input.appliedBy ?? null,
-              formattedAppliedAt ?? null,
-              existingId,
-            ],
-          );
-        } else {
-          try {
-            await adapter.executeQuery(
-              `INSERT INTO "${MIGRATIONS_TABLE}" (version, description, migration_sql, rollback_sql, migration_hash, source_system, applied_by, status${formattedAppliedAt ? ", applied_at" : ""})
-               VALUES (?, ?, ?, ?, ?, ?, ?, 'applied'${formattedAppliedAt ? ", datetime(?)" : ""})`,
-              [
-                input.version,
-                input.description ?? null,
-                actualSql,
-                input.rollbackSql ?? null,
-                hash,
-                input.sourceSystem ?? "agent",
-                input.appliedBy ?? null,
-                ...(formattedAppliedAt ? [formattedAppliedAt] : []),
-              ],
-            );
-          } catch (err: unknown) {
-            const insertError = err as Error;
-            const errMsg = typeof insertError?.message === 'string' ? insertError.message : "";
-            if (errMsg.includes("UNIQUE constraint failed")) {
-              if (errMsg.includes("migration_hash")) {
-                return {
-                  success: false,
-                  error: `Duplicate migration: SQL matches existing migration.`,
-                  code: "DUPLICATE_MIGRATION",
-                  category: "domain",
-                  recoverable: false,
-                };
-              }
-              if (errMsg.includes("version")) {
-                return {
-                  success: false,
-                  error: `Duplicate version: '${input.version}' already exists. Use a unique version identifier.`,
-                  code: "DUPLICATE_VERSION",
-                  category: "domain",
-                  recoverable: false,
-                };
-              }
-            }
-            throw err;
-          }
         }
 
         const result = await adapter.executeReadQuery(
