@@ -46,7 +46,7 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       try {
         const input = QueryPlanSchema.parse(params);
-        const sql = (input.sql || input.query || "").trim();
+        let sql = (input.sql || input.query || "").trim();
 
         if (!sql) {
           return {
@@ -56,6 +56,12 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
             code: "VALIDATION_ERROR",
             category: "validation",
           };
+        }
+
+        // Strip EXPLAIN [QUERY PLAN] prefix if user accidentally included it
+        const explainMatch = /^EXPLAIN\s+(?:QUERY\s+PLAN\s+)?/i.exec(sql);
+        if (explainMatch) {
+          sql = sql.substring(explainMatch[0].length).trim();
         }
 
         // Strip comments for validation

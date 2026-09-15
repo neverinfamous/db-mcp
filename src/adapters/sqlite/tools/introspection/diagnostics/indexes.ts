@@ -352,13 +352,19 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
           input.queriesToAnalyze.length > 0
         ) {
           for (const query of input.queriesToAnalyze) {
+            let safeQuery = query.trim();
+            const explainMatch = /^EXPLAIN\s+(?:QUERY\s+PLAN\s+)?/i.exec(safeQuery);
+            if (explainMatch) {
+              safeQuery = safeQuery.substring(explainMatch[0].length).trim();
+            }
+
             // Don't run EXPLAIN QUERY PLAN on DDL. SQLite EXPLAIN is safe for DML (SELECT/WITH/UPDATE/DELETE/INSERT/REPLACE/VALUES)
             // Safe query check:
-            const stripped = query.replace(/--.*$|\/\*[\s\S]*?\*\//gm, "").trim();
+            const stripped = safeQuery.replace(/--.*$|\/\*[\s\S]*?\*\//gm, "").trim();
             if (/^(?:SELECT|WITH|UPDATE|DELETE|INSERT|REPLACE|VALUES)\b/i.test(stripped)) {
               try {
                 const planResult = await adapter.executeReadQuery(
-                  `EXPLAIN QUERY PLAN ${query}`,
+                  `EXPLAIN QUERY PLAN ${safeQuery}`,
                 );
                 const planRows = planResult.rows ?? [];
   
@@ -404,6 +410,12 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
                   suggestion: `Failed to analyze query: ${errorMessage}`,
                 });
               }
+            } else {
+              findings.push({
+                type: "invalid_query",
+                severity: "error",
+                suggestion: `Query skipped: only SELECT, WITH, UPDATE, DELETE, INSERT, REPLACE, and VALUES queries can be analyzed.`,
+              });
             }
           }
         }
