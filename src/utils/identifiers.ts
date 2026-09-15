@@ -246,6 +246,15 @@ export function validateColumnType(type: string): string {
  * sanitizeIdentifier('User"Data') // Throws: InvalidIdentifierError
  */
 export function sanitizeIdentifier(name: string): string {
+  // If it's a schema.table notation, validate and sanitize parts separately
+  const parts = name.split(".");
+  if (parts.length > 1) {
+    return parts.map(part => {
+      validateIdentifier(part);
+      return `"${part.replace(/"/g, '""')}"`;
+    }).join(".");
+  }
+
   validateIdentifier(name);
 
   // Escape any embedded double quotes (though validateIdentifier should prevent this)
@@ -382,6 +391,12 @@ export function quoteIdentifier(name: string): string {
       name,
       "Identifier contains invalid characters (null bytes).",
     );
+  }
+
+  // Handle schema.table notation by quoting parts independently
+  const parts = name.split(".");
+  if (parts.length > 1) {
+    return parts.map(part => `"${part.replace(/"/g, '""')}"`).join(".");
   }
 
   // Escape any embedded double quotes by doubling them

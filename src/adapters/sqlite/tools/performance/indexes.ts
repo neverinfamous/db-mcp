@@ -26,8 +26,13 @@ export function createIndexHitRateTool(adapter: SqliteAdapter): ToolDefinition {
         const queryParams: unknown[] = [];
         if (targetTable !== undefined) {
           await validateTableExists(adapter, targetTable);
+          
+          // sqlite_stat1 stores table names without schema prefix
+          const parts = targetTable.split(".");
+          const actualTable = parts.length === 2 && parts[0] && parts[1] ? parts[1] : targetTable;
+          
           extraWhere = ` WHERE tbl = ?`;
-          queryParams.push(targetTable);
+          queryParams.push(actualTable);
         }
         
         let hitRates: Record<string, unknown>[] = [];
