@@ -1,24 +1,29 @@
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
+import { resolveAliases } from "../../types.js";
 
 // =============================================================================
 // List Triggers Schema
 // =============================================================================
 
-export const ListTriggersSchema = z.object({
-  table: z
-    .string()
-    .min(1)
-    .optional()
-    .describe("Filter triggers by associated table name"),
-  excludeSystemTriggers: z
-    .boolean()
-    .optional()
-    .default(true)
-    .describe(
-      "Exclude SpatiaLite system triggers (e.g., ggi_, tmd_)",
-    ),
-});
+export const ListTriggersSchema = z.preprocess(
+  (val) => resolveAliases(val, { tableName: "table" }),
+  z.object({
+    table: z
+      .string()
+      .min(1)
+      .optional()
+      .describe("Filter triggers by associated table name"),
+    tableName: z.string().optional().describe("Alias for table"),
+    excludeSystemTriggers: z
+      .boolean()
+      .optional()
+      .default(true)
+      .describe(
+        "Exclude SpatiaLite system triggers (e.g., ggi_, tmd_)",
+      ),
+  })
+);
 
 const TriggerEntrySchema = z.object({
   name: z.string(),
@@ -42,58 +47,63 @@ export const ListTriggersOutputSchema = z
 // CREATE / DROP TRIGGER Schemas
 // =============================================================================
 
-export const CreateTriggerSchema = z.object({
-  name: z.string().min(1).describe("Trigger name"),
-  table: z.string().min(1).describe("Table the trigger is attached to"),
-  timing: z
-    .preprocess(
-      (val) => (typeof val === "string" ? val.toUpperCase() : val),
-      z.enum(["BEFORE", "AFTER", "INSTEAD OF"])
-    )
-    .optional()
-    .default("BEFORE")
-    .describe("When the trigger fires relative to the event (default: BEFORE)"),
-  event: z
-    .preprocess(
-      (val) => (typeof val === "string" ? val.toUpperCase() : val),
-      z.enum(["INSERT", "UPDATE", "DELETE"])
-    )
-    .describe("DML event that activates the trigger"),
-  body: z
-    .string()
-    .min(1)
-    .describe(
-      "SQL statements to execute (e.g. \"INSERT INTO log(msg) VALUES ('row changed')\")",
-    ),
-  columns: z
-    .array(z.string())
-    .optional()
-    .describe(
-      "Specific columns for UPDATE triggers (e.g. ['name', 'email'] → UPDATE OF name, email)",
-    ),
-  whenClause: z
-    .string()
-    .min(1)
-    .optional()
-    .describe('Optional WHEN condition (e.g. "NEW.status != OLD.status")'),
-  forEachRow: z
-    .boolean()
-    .optional()
-    .default(true)
-    .describe(
-      "FOR EACH ROW (default: true). SQLite only supports row-level triggers.",
-    ),
-  ifNotExists: z
-    .boolean()
-    .optional()
-    .default(true)
-    .describe("Add IF NOT EXISTS clause"),
-  temporary: z
-    .boolean()
-    .optional()
-    .default(false)
-    .describe("Create a temporary trigger (TEMP)"),
-});
+export const CreateTriggerSchema = z.preprocess(
+  (val) => resolveAliases(val, { triggerName: "name", tableName: "table" }),
+  z.object({
+    name: z.string().min(1).describe("Trigger name"),
+    triggerName: z.string().optional().describe("Alias for name"),
+    table: z.string().min(1).describe("Table the trigger is attached to"),
+    tableName: z.string().optional().describe("Alias for table"),
+    timing: z
+      .preprocess(
+        (val) => (typeof val === "string" ? val.toUpperCase() : val),
+        z.enum(["BEFORE", "AFTER", "INSTEAD OF"])
+      )
+      .optional()
+      .default("BEFORE")
+      .describe("When the trigger fires relative to the event (default: BEFORE)"),
+    event: z
+      .preprocess(
+        (val) => (typeof val === "string" ? val.toUpperCase() : val),
+        z.enum(["INSERT", "UPDATE", "DELETE"])
+      )
+      .describe("DML event that activates the trigger"),
+    body: z
+      .string()
+      .min(1)
+      .describe(
+        "SQL statements to execute (e.g. \"INSERT INTO log(msg) VALUES ('row changed')\")",
+      ),
+    columns: z
+      .array(z.string())
+      .optional()
+      .describe(
+        "Specific columns for UPDATE triggers (e.g. ['name', 'email'] → UPDATE OF name, email)",
+      ),
+    whenClause: z
+      .string()
+      .min(1)
+      .optional()
+      .describe('Optional WHEN condition (e.g. "NEW.status != OLD.status")'),
+    forEachRow: z
+      .boolean()
+      .optional()
+      .default(true)
+      .describe(
+        "FOR EACH ROW (default: true). SQLite only supports row-level triggers.",
+      ),
+    ifNotExists: z
+      .boolean()
+      .optional()
+      .default(true)
+      .describe("Add IF NOT EXISTS clause"),
+    temporary: z
+      .boolean()
+      .optional()
+      .default(false)
+      .describe("Create a temporary trigger (TEMP)"),
+  })
+);
 
 export const CreateTriggerOutputSchema = z
   .object({
@@ -103,14 +113,18 @@ export const CreateTriggerOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-export const DropTriggerSchema = z.object({
-  name: z.string().min(1).describe("Trigger name to drop"),
-  ifExists: z
-    .boolean()
-    .optional()
-    .default(false)
-    .describe("Add IF EXISTS clause"),
-});
+export const DropTriggerSchema = z.preprocess(
+  (val) => resolveAliases(val, { triggerName: "name" }),
+  z.object({
+    name: z.string().min(1).describe("Trigger name to drop"),
+    triggerName: z.string().optional().describe("Alias for name"),
+    ifExists: z
+      .boolean()
+      .optional()
+      .default(false)
+      .describe("Add IF EXISTS clause"),
+  })
+);
 
 export const DropTriggerOutputSchema = z
   .object({
