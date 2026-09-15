@@ -127,13 +127,20 @@ export function parseVector(value: unknown): number[] {
   } else if (value instanceof Float32Array || value instanceof Float64Array) {
     result = Array.from(value);
   } else if (value !== null && typeof value === "object" && ((typeof Buffer !== "undefined" && Buffer.isBuffer(value)) || value instanceof Uint8Array)) {
+    let str = "";
     try {
-      const str = new TextDecoder().decode(value);
+      str = new TextDecoder().decode(value);
       const parsed: unknown = JSON.parse(str);
       if (Array.isArray(parsed)) {
         result = parsed.map(strictNum);
       }
     } catch {
+      if (str) {
+        const isPrintableAscii = /^[\x20-\x7E]*$/.test(str);
+        if (isPrintableAscii && !str.includes("\uFFFD")) {
+          throw new DbMcpError("Invalid vector format", "VECTOR_INVALID", ErrorCategory.VALIDATION);
+        }
+      }
       try {
         const buffer = value instanceof Uint8Array ? value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength) : (value as unknown as ArrayBufferLike);
         const floatArray = new Float32Array(buffer);

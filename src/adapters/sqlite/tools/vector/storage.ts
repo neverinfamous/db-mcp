@@ -135,7 +135,7 @@ export async function validateDimensions(
   // Fallback: check existing row data (only if column exists)
   if (expectedDims === undefined && hasDimsColumn) {
     const dimCheck = await adapter.executeReadQuery(
-      `SELECT dimensions FROM ${quotedTable} LIMIT 1`,
+      `SELECT dimensions FROM ${quotedTable} WHERE dimensions IS NOT NULL LIMIT 1`,
     );
     const rowDimsVal = dimCheck.rows?.[0]?.["dimensions"];
     if (rowDimsVal !== undefined && rowDimsVal !== null) {
