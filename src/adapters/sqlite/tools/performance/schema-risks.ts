@@ -110,7 +110,7 @@ export function createDetectSchemaRisksTool(
         try {
           const sqlResult = await adapter.executeReadQuery(`SELECT name, sql FROM sqlite_master WHERE type='table'`);
           for (const row of sqlResult.rows ?? []) {
-            if ((row["sql"] as string)?.toUpperCase().includes("VIRTUAL TABLE")) {
+            if (/^\s*CREATE\s+VIRTUAL\s+TABLE/i.test((row["sql"] as string) || "")) {
               virtualTableNames.add(row["name"] as string);
             }
           }
@@ -350,6 +350,8 @@ export function createDetectSchemaRisksTool(
 
         const totalAnalyzed = tables.length;
 
+        const highRiskCount = tables.filter((t) => t.riskScore >= 60).length;
+
         // Sort by risk score descending, then limit
         if (!input.includeZeroRisk) {
           tables = tables.filter((t) => t.riskScore > 0);
@@ -357,8 +359,6 @@ export function createDetectSchemaRisksTool(
 
         tables.sort((a, b) => b.riskScore - a.riskScore);
         tables = tables.slice(0, limit);
-
-        const highRiskCount = tables.filter((t) => t.riskScore >= 60).length;
 
         const summary =
           highRiskCount === 0

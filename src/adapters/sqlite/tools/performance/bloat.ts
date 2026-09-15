@@ -94,6 +94,8 @@ export function createDetectBloatRiskTool(adapter: SqliteAdapter): ToolDefinitio
 
         const totalAnalyzed = tables.length;
 
+        const highRiskCount = tables.filter((t) => t.riskScore >= 60).length;
+
         if (!input.includeZeroRisk) {
           tables = tables.filter((t) => t.riskScore > 0);
         }
@@ -101,7 +103,6 @@ export function createDetectBloatRiskTool(adapter: SqliteAdapter): ToolDefinitio
         tables.sort((a, b) => b.riskScore - a.riskScore);
         tables = tables.slice(0, limit);
 
-        const highRiskCount = tables.filter((t) => t.riskScore >= 60).length;
         const summary =
           highRiskCount === 0
             ? `No high-risk bloat detected across ${String(totalAnalyzed)} tables (db fragmentation: ${String(dbFragPct)}%)`
@@ -243,7 +244,7 @@ async function batchSafeRowCounts(
   try {
     const sqlResult = await adapter.executeReadQuery(`SELECT name, sql FROM sqlite_master WHERE type='table'`);
     for (const row of sqlResult.rows ?? []) {
-      if ((row["sql"] as string)?.toUpperCase().includes("VIRTUAL TABLE")) {
+      if (/^\s*CREATE\s+VIRTUAL\s+TABLE/i.test((row["sql"] as string) || "")) {
         virtualTableNames.add(row["name"] as string);
       }
     }
