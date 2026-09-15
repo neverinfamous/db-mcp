@@ -58,30 +58,30 @@ Sandboxed JavaScript execution that exposes all tool groups through the `sqlite.
 
 | MCP Tool Name | Code Mode Name | Description |
 | :--- | :--- | :--- |
-| `sqlite_json_valid` | `sqlite.json.jsonValid` | Check if a string is valid JSON. |
-| `sqlite_json_extract` | `sqlite.json.jsonExtract` | Extract a value from a JSON column at the specified path using json_extract(). |
-| `sqlite_json_set` | `sqlite.json.jsonSet` | Set a value at a JSON path using json_set(). Creates path if it does not exist. |
-| `sqlite_json_remove` | `sqlite.json.jsonRemove` | Remove a value at a JSON path using json_remove(). |
-| `sqlite_json_type` | `sqlite.json.jsonType` | Get the JSON type (null, true, false, integer, real, text, array, object) at a path. |
-| `sqlite_json_array_length` | `sqlite.json.jsonArrayLength` | Get the length of a JSON array at the specified path. |
-| `sqlite_json_array_append` | `sqlite.json.jsonArrayAppend` | Append a value to a JSON array using json_insert(). |
-| `sqlite_json_keys` | `sqlite.json.jsonKeys` | Get the distinct keys of JSON objects at the specified path (returns unique keys across all matching rows). |
-| `sqlite_json_each` | `sqlite.json.jsonEach` | Expand a JSON array or object into rows using json_each(). |
-| `sqlite_json_group_array` | `sqlite.json.jsonGroupArray` | Aggregate column values into a JSON array using json_group_array(). |
-| `sqlite_json_group_object` | `sqlite.json.jsonGroupObject` | Aggregate key-value pairs into a JSON object using json_group_object(). |
-| `sqlite_json_pretty` | `sqlite.json.jsonPretty` | Format JSON string with indentation for readability. |
+| `sqlite_json_valid` | `sqlite.json.valid` | Check if a string is valid JSON. |
+| `sqlite_json_extract` | `sqlite.json.extract` | Extract a value from a JSON column at the specified path using json_extract(). |
+| `sqlite_json_set` | `sqlite.json.set` | Set a value at a JSON path using json_set(). Creates path if it does not exist. |
+| `sqlite_json_remove` | `sqlite.json.remove` | Remove a value at a JSON path using json_remove(). |
+| `sqlite_json_type` | `sqlite.json.type` | Get the JSON type (null, true, false, integer, real, text, array, object) at a path. |
+| `sqlite_json_array_length` | `sqlite.json.arrayLength` | Get the length of a JSON array at the specified path. |
+| `sqlite_json_array_append` | `sqlite.json.arrayAppend` | Append a value to a JSON array using json_insert(). |
+| `sqlite_json_keys` | `sqlite.json.keys` | Get the distinct keys of JSON objects at the specified path (returns unique keys across all matching rows). |
+| `sqlite_json_each` | `sqlite.json.each` | Expand a JSON array or object into rows using json_each(). |
+| `sqlite_json_group_array` | `sqlite.json.groupArray` | Aggregate column values into a JSON array using json_group_array(). |
+| `sqlite_json_group_object` | `sqlite.json.groupObject` | Aggregate key-value pairs into a JSON object using json_group_object(). |
+| `sqlite_json_pretty` | `sqlite.json.pretty` | Format JSON string with indentation for readability. |
 | `sqlite_jsonb_convert` | `sqlite.json.jsonbConvert` | Convert a text JSON column to JSONB binary format for faster processing. Requires SQLite 3.45+. |
-| `sqlite_json_storage_info` | `sqlite.json.jsonStorageInfo` | Analyze storage format of a JSON column (text vs JSONB) and report statistics. |
-| `sqlite_json_normalize_column` | `sqlite.json.jsonNormalizeColumn` | Normalize JSON data in a column (sort keys, compact format) for consistent storage and comparison. |
-| `sqlite_json_security_scan` | `sqlite.json.jsonSecurityScan` | Scan a JSON column for security issues (sensitive keys, SQL injection, XSS patterns). Use larger sampleSize for thorough scans. |
-| `sqlite_json_diff` | `sqlite.json.jsonDiff` | Compare two JSON paths within the same row to find differences. Returns each row's values at both paths and whether they are identical. Useful for before/after comparisons in JSON columns. |
-| `sqlite_json_insert` | `sqlite.json.jsonInsert` | Insert a new row with JSON data into a JSON column. Note: This creates a new table row, rather than modifying an existing JSON object. |
-| `sqlite_json_update` | `sqlite.json.jsonUpdate` | Update a value at a specific JSON path using json_replace(). Only updates if the key already exists. |
-| `sqlite_json_select` | `sqlite.json.jsonSelect` | Select rows and optionally extract specific JSON paths. |
-| `sqlite_json_query` | `sqlite.json.jsonQuery` | Query JSON data with path-based filters and projections. |
-| `sqlite_json_validate_path` | `sqlite.json.jsonValidatePath` | Validate a JSON path syntax without executing a query. |
-| `sqlite_json_merge` | `sqlite.json.jsonMerge` | Merge JSON object into existing JSON column using json_patch(). |
-| `sqlite_json_analyze_schema` | `sqlite.json.jsonAnalyzeSchema` | Analyze JSON data in a column to infer its schema (types, nullability, counts). |
+| `sqlite_json_storage_info` | `sqlite.json.storageInfo` | Analyze storage format of a JSON column (text vs JSONB) and report statistics. |
+| `sqlite_json_normalize_column` | `sqlite.json.normalizeColumn` | Normalize JSON data in a column (sort keys, compact format) for consistent storage and comparison. |
+| `sqlite_json_security_scan` | `sqlite.json.securityScan` | Scan a JSON column for security issues (sensitive keys, SQL injection, XSS patterns). Use larger sampleSize for thorough scans. |
+| `sqlite_json_diff` | `sqlite.json.diff` | Compare two JSON paths within the same row to find differences. Returns each row's values at both paths and whether they are identical. Useful for before/after comparisons in JSON columns. |
+| `sqlite_json_insert` | `sqlite.json.insert` | Insert a new row with JSON data into a JSON column. Note: This creates a new table row, rather than modifying an existing JSON object. |
+| `sqlite_json_update` | `sqlite.json.update` | Update a value at a specific JSON path using json_replace(). Only updates if the key already exists. |
+| `sqlite_json_select` | `sqlite.json.select` | Select rows and optionally extract specific JSON paths. |
+| `sqlite_json_query` | `sqlite.json.query` | Query JSON data with path-based filters and projections. |
+| `sqlite_json_validate_path` | `sqlite.json.validatePath` | Validate a JSON path syntax without executing a query. |
+| `sqlite_json_merge` | `sqlite.json.merge` | Merge JSON object into existing JSON column using json_patch(). |
+| `sqlite_json_analyze_schema` | `sqlite.json.analyzeSchema` | Analyze JSON data in a column to infer its schema (types, nullability, counts). |
 | `sqlite_create_json_collection` | `sqlite.json.createJsonCollection` | Create an optimized JSON document collection table with ID, data column, optional timestamps, and JSON path indexes. |
 
 ---
@@ -92,19 +92,19 @@ Sandboxed JavaScript execution that exposes all tool groups through the `sqlite.
 | :--- | :--- | :--- |
 | `sqlite_regex_extract` | `sqlite.text.regexExtract` | Extract text matching a regex pattern. Processed in JavaScript after fetching data. |
 | `sqlite_regex_match` | `sqlite.text.regexMatch` | Find rows where column matches a regex pattern. Processed in JavaScript. |
-| `sqlite_text_split` | `sqlite.text.textSplit` | Split a text column by delimiter into array results. |
-| `sqlite_text_concat` | `sqlite.text.textConcat` | Concatenate multiple columns with optional separator. |
-| `sqlite_text_replace` | `sqlite.text.textReplace` | Replace text in a column using SQLite replace() function. |
-| `sqlite_text_trim` | `sqlite.text.textTrim` | Trim whitespace from text column values. |
-| `sqlite_text_case` | `sqlite.text.textCase` | Convert text to uppercase or lowercase. |
-| `sqlite_text_substring` | `sqlite.text.textSubstring` | Extract a substring from text column using substr(). |
+| `sqlite_text_split` | `sqlite.text.split` | Split a text column by delimiter into array results. |
+| `sqlite_text_concat` | `sqlite.text.concat` | Concatenate multiple columns with optional separator. |
+| `sqlite_text_replace` | `sqlite.text.replace` | Replace text in a column using SQLite replace() function. |
+| `sqlite_text_trim` | `sqlite.text.trim` | Trim whitespace from text column values. |
+| `sqlite_text_case` | `sqlite.text.case` | Convert text to uppercase or lowercase. |
+| `sqlite_text_substring` | `sqlite.text.substring` | Extract a substring from text column using substr(). |
 | `sqlite_fuzzy_match` | `sqlite.text.fuzzyMatch` | Find fuzzy matches using Levenshtein distance. By default, splits values into tokens and matches against each word (use tokenize:false to match entire value). Use maxDistance 1-3 for similar-length strings. |
 | `sqlite_phonetic_match` | `sqlite.text.phoneticMatch` | Find phonetically similar values using Soundex (SQLite native) or Metaphone algorithm. |
-| `sqlite_text_normalize` | `sqlite.text.textNormalize` | Normalize text using Unicode normalization (NFC, NFD, NFKC, NFKD) or strip accents. |
-| `sqlite_text_validate` | `sqlite.text.textValidate` | Validate text values against patterns: email, phone, URL, UUID, IPv4, or custom regex. |
+| `sqlite_text_normalize` | `sqlite.text.normalize` | Normalize text using Unicode normalization (NFC, NFD, NFKC, NFKD) or strip accents. |
+| `sqlite_text_validate` | `sqlite.text.validate` | Validate text values against patterns: email, phone, URL, UUID, IPv4, or custom regex. |
 | `sqlite_advanced_search` | `sqlite.text.advancedSearch` | Advanced search combining exact, fuzzy (Levenshtein), and phonetic (Soundex) matching |
 | `sqlite_hybrid_search` | `sqlite.text.hybridSearch` | Hybrid search combining full-text search and vector similarity using Reciprocal Rank Fusion (RRF). |
-| `sqlite_text_sentiment` | `sqlite.text.textSentiment` | Perform basic sentiment analysis on text column using keyword matching. |
+| `sqlite_text_sentiment` | `sqlite.text.sentiment` | Perform basic sentiment analysis on text column using keyword matching. |
 | `sqlite_fts_create` | `sqlite.text.ftsCreate` | Create an FTS5 full-text search virtual table. |
 | `sqlite_fts_search` | `sqlite.text.ftsSearch` | Search an FTS5 table using full-text query syntax. |
 | `sqlite_fts_rebuild` | `sqlite.text.ftsRebuild` | Rebuild an FTS5 index to optimize search performance. |
@@ -117,20 +117,20 @@ Sandboxed JavaScript execution that exposes all tool groups through the `sqlite.
 
 | MCP Tool Name | Code Mode Name | Description |
 | :--- | :--- | :--- |
-| `sqlite_stats_basic` | `sqlite.stats.statsBasic` | Get basic statistics (count, sum, avg, min, max) for a numeric column. |
-| `sqlite_stats_count` | `sqlite.stats.statsCount` | Count rows, optionally distinct values in a column. |
-| `sqlite_stats_group_by` | `sqlite.stats.statsGroupBy` | Aggregate statistics grouped by a column. |
-| `sqlite_stats_histogram` | `sqlite.stats.statsHistogram` | Create a histogram with specified number of buckets. |
-| `sqlite_stats_percentile` | `sqlite.stats.statsPercentile` | Calculate percentiles (median, quartiles, etc.) for a column. |
-| `sqlite_stats_correlation` | `sqlite.stats.statsCorrelation` | Calculate Pearson correlation coefficient between two numeric columns. |
-| `sqlite_stats_top_n` | `sqlite.stats.statsTopN` | Get top N values from a column. |
-| `sqlite_stats_distinct` | `sqlite.stats.statsDistinct` | Get distinct values from a column. |
-| `sqlite_stats_summary` | `sqlite.stats.statsSummary` | Get summary statistics for multiple columns at once. |
-| `sqlite_stats_frequency` | `sqlite.stats.statsFrequency` | Get frequency distribution of values in a column. |
-| `sqlite_stats_outliers` | `sqlite.stats.statsOutliers` | Detect outliers using IQR (Interquartile Range) or Z-score method. |
-| `sqlite_stats_regression` | `sqlite.stats.statsRegression` | Perform linear or polynomial regression analysis between two columns. |
-| `sqlite_stats_hypothesis` | `sqlite.stats.statsHypothesis` | Perform statistical hypothesis tests: one-sample t-test, two-sample t-test, or chi-square test. |
-| `sqlite_stats_sample` | `sqlite.stats.statsSample` | Get a random sample of rows for exploratory analysis. Uses ORDER BY RANDOM() which is O(N) — may be slow on very large tables (>1M rows). |
+| `sqlite_stats_basic` | `sqlite.stats.basic` | Get basic statistics (count, sum, avg, min, max) for a numeric column. |
+| `sqlite_stats_count` | `sqlite.stats.count` | Count rows, optionally distinct values in a column. |
+| `sqlite_stats_group_by` | `sqlite.stats.groupBy` | Aggregate statistics grouped by a column. |
+| `sqlite_stats_histogram` | `sqlite.stats.histogram` | Create a histogram with specified number of buckets. |
+| `sqlite_stats_percentile` | `sqlite.stats.percentile` | Calculate percentiles (median, quartiles, etc.) for a column. |
+| `sqlite_stats_correlation` | `sqlite.stats.correlation` | Calculate Pearson correlation coefficient between two numeric columns. |
+| `sqlite_stats_top_n` | `sqlite.stats.topN` | Get top N values from a column. |
+| `sqlite_stats_distinct` | `sqlite.stats.distinct` | Get distinct values from a column. |
+| `sqlite_stats_summary` | `sqlite.stats.summary` | Get summary statistics for multiple columns at once. |
+| `sqlite_stats_frequency` | `sqlite.stats.frequency` | Get frequency distribution of values in a column. |
+| `sqlite_stats_outliers` | `sqlite.stats.outliers` | Detect outliers using IQR (Interquartile Range) or Z-score method. |
+| `sqlite_stats_regression` | `sqlite.stats.regression` | Perform linear or polynomial regression analysis between two columns. |
+| `sqlite_stats_hypothesis` | `sqlite.stats.hypothesis` | Perform statistical hypothesis tests: one-sample t-test, two-sample t-test, or chi-square test. |
+| `sqlite_stats_sample` | `sqlite.stats.sample` | Get a random sample of rows for exploratory analysis. Uses ORDER BY RANDOM() which is O(N) — may be slow on very large tables (>1M rows). |
 | `sqlite_window_row_number` | `sqlite.stats.windowRowNumber` | Assign sequential row numbers based on ordering. Useful for pagination and ranking. |
 | `sqlite_window_rank` | `sqlite.stats.windowRank` | Calculate rank of rows. RANK leaves gaps after ties, DENSE_RANK does not, PERCENT_RANK gives 0-1 range. |
 | `sqlite_window_lag_lead` | `sqlite.stats.windowLagLead` | Access previous (LAG) or next (LEAD) row values. Useful for comparing consecutive rows. |
@@ -144,17 +144,17 @@ Sandboxed JavaScript execution that exposes all tool groups through the `sqlite.
 
 | MCP Tool Name | Code Mode Name | Description |
 | :--- | :--- | :--- |
-| `sqlite_vector_create_table` | `sqlite.vector.vectorCreateTable` | Create a table optimized for vector storage with JSON vector column. |
-| `sqlite_vector_store` | `sqlite.vector.vectorStore` | Store or update a vector in the database. |
-| `sqlite_vector_batch_store` | `sqlite.vector.vectorBatchStore` | Store multiple vectors in a batch operation. |
-| `sqlite_vector_search` | `sqlite.vector.vectorSearch` | Find similar vectors using cosine, euclidean, or dot product similarity. |
-| `sqlite_vector_get` | `sqlite.vector.vectorGet` | Retrieve a vector by its ID. |
-| `sqlite_vector_delete` | `sqlite.vector.vectorDelete` | Delete vectors by their IDs. |
-| `sqlite_vector_count` | `sqlite.vector.vectorCount` | Count vectors in a table. |
-| `sqlite_vector_stats` | `sqlite.vector.vectorStats` | Get statistics about vectors in a table. |
-| `sqlite_vector_dimensions` | `sqlite.vector.vectorDimensions` | Get the dimensions of vectors in a table. |
-| `sqlite_vector_normalize` | `sqlite.vector.vectorNormalize` | Normalize a vector to unit length. |
-| `sqlite_vector_distance` | `sqlite.vector.vectorDistance` | Calculate distance or similarity between two vectors. |
+| `sqlite_vector_create_table` | `sqlite.vector.createTable` | Create a table optimized for vector storage with JSON vector column. |
+| `sqlite_vector_store` | `sqlite.vector.store` | Store or update a vector in the database. |
+| `sqlite_vector_batch_store` | `sqlite.vector.batchStore` | Store multiple vectors in a batch operation. |
+| `sqlite_vector_search` | `sqlite.vector.search` | Find similar vectors using cosine, euclidean, or dot product similarity. |
+| `sqlite_vector_get` | `sqlite.vector.get` | Retrieve a vector by its ID. |
+| `sqlite_vector_delete` | `sqlite.vector.delete` | Delete vectors by their IDs. |
+| `sqlite_vector_count` | `sqlite.vector.count` | Count vectors in a table. |
+| `sqlite_vector_stats` | `sqlite.vector.stats` | Get statistics about vectors in a table. |
+| `sqlite_vector_dimensions` | `sqlite.vector.dimensions` | Get the dimensions of vectors in a table. |
+| `sqlite_vector_normalize` | `sqlite.vector.normalize` | Normalize a vector to unit length. |
+| `sqlite_vector_distance` | `sqlite.vector.distance` | Calculate distance or similarity between two vectors. |
 
 ---
 
@@ -169,7 +169,7 @@ Sandboxed JavaScript execution that exposes all tool groups through the `sqlite.
 | `sqlite_drop_virtual_table` | `sqlite.admin.dropVirtualTable` | Drop a virtual table. |
 | `sqlite_create_csv_table` | `sqlite.admin.createCsvTable` | Create a virtual table from a CSV file. Requires the csv extension. |
 | `sqlite_analyze_csv_schema` | `sqlite.admin.analyzeCsvSchema` | Analyze a CSV file structure and infer column types. Uses a temporary virtual table. |
-| `sqlite_create_rtree_table` | `sqlite.admin.createRtreeTable` | Create an R-Tree virtual table for spatial indexing. Supports 2-5 dimensions. |
+| `sqlite_create_rtree_table` | `sqlite.admin.createRtreeTable` | Create an R-Tree virtual table for spatial indexing. Supports 1-5 dimensions. |
 | `sqlite_create_series_table` | `sqlite.admin.createSeriesTable` | Create a table populated with a series of numbers. Unlike generate_series, this creates a persistent table. |
 | `sqlite_backup` | `sqlite.admin.backup` | Create a backup of the database to a file. |
 | `sqlite_analyze` | `sqlite.admin.analyze` | Analyze table statistics to improve query performance. |
@@ -210,14 +210,14 @@ Sandboxed JavaScript execution that exposes all tool groups through the `sqlite.
 
 | MCP Tool Name | Code Mode Name | Description |
 | :--- | :--- | :--- |
-| `sqlite_geo_distance` | `sqlite.geo.geoDistance` | Calculate the distance between two geographic points using Haversine formula. |
-| `sqlite_geo_nearby` | `sqlite.geo.geoNearby` | Find points within a radius of a center point. |
-| `sqlite_geo_bounding_box` | `sqlite.geo.geoBoundingBox` | Find points within a rectangular bounding box. |
-| `sqlite_geo_cluster` | `sqlite.geo.geoCluster` | Cluster geographic points into grid cells. |
+| `sqlite_geo_distance` | `sqlite.geo.distance` | Calculate the distance between two geographic points using Haversine formula. |
+| `sqlite_geo_nearby` | `sqlite.geo.nearby` | Find points within a radius of a center point. |
+| `sqlite_geo_bounding_box` | `sqlite.geo.boundingBox` | Find points within a rectangular bounding box. |
+| `sqlite_geo_cluster` | `sqlite.geo.cluster` | Cluster geographic points into grid cells. |
 | `sqlite_spatialite_load` | `sqlite.geo.spatialiteLoad` | Load SpatiaLite extension for geospatial capabilities. Required before using other spatial tools. |
 | `sqlite_spatialite_create_table` | `sqlite.geo.spatialiteCreateTable` | Create a spatial table with geometry column using SpatiaLite. |
 | `sqlite_spatialite_query` | `sqlite.geo.spatialiteQuery` | Execute spatial SQL queries using SpatiaLite functions (ST_Distance, ST_Within, etc.). |
-| `sqlite_spatialite_analyze` | `sqlite.geo.spatialiteAnalyze` | Perform spatial analysis: nearest neighbor, point in polygon, distance matrix. For point_in_polygon, sourceTable should contain POINTs and targetTable should contain POLYGONs. |
+| `sqlite_spatialite_analyze` | `sqlite.geo.spatialiteAnalyze` | Perform spatial analysis: nearest neighbor, point in polygon, distance matrix, spatial_extent. For point_in_polygon, sourceTable should contain POINTs and targetTable should contain POLYGONs. |
 | `sqlite_spatialite_index` | `sqlite.geo.spatialiteIndex` | Create, drop, or check spatial R-Tree index on geometry column. |
 | `sqlite_spatialite_transform` | `sqlite.geo.spatialiteTransform` | Perform geometry operations: buffer, intersection, union, centroid, simplify. |
 | `sqlite_spatialite_import` | `sqlite.geo.spatialiteImport` | Import geometry data from WKT or GeoJSON into a spatial table. |
@@ -245,12 +245,12 @@ Sandboxed JavaScript execution that exposes all tool groups through the `sqlite.
 
 | MCP Tool Name | Code Mode Name | Description |
 | :--- | :--- | :--- |
-| `sqlite_migration_init` | `sqlite.migration.migrationInit` | Initialize the migration tracking system by creating the _mcp_migrations table. Safe to call multiple times — idempotent. |
-| `sqlite_migration_record` | `sqlite.migration.migrationRecord` | Record a migration that was applied externally (not executed by this tool). Uses SHA-256 hashing for dedup — duplicate SQL blocks are rejected. |
-| `sqlite_migration_apply` | `sqlite.migration.migrationApply` | Execute migration SQL and record it atomically. If the SQL fails, no record is created. Uses SHA-256 hashing for dedup. |
-| `sqlite_migration_rollback` | `sqlite.migration.migrationRollback` | Roll back a migration by ID or version. Requires that rollback SQL was recorded with the migration. Supports dry-run mode to preview the rollback SQL without executing. |
-| `sqlite_migration_history` | `sqlite.migration.migrationHistory` | Query migration history with optional filters by status and source system. Supports pagination. |
-| `sqlite_migration_status` | `sqlite.migration.migrationStatus` | Get a summary of migration tracking state — latest version, counts by status, and unique source systems. |
+| `sqlite_migration_init` | `sqlite.migration.init` | Initialize the migration tracking system by creating the _mcp_migrations table. Safe to call multiple times — idempotent. |
+| `sqlite_migration_record` | `sqlite.migration.record` | Record a migration that was applied externally (not executed by this tool). Uses SHA-256 hashing for dedup — duplicate SQL blocks are rejected. |
+| `sqlite_migration_apply` | `sqlite.migration.apply` | Execute migration SQL and record it atomically. If the SQL fails, no record is created. Uses SHA-256 hashing for dedup. |
+| `sqlite_migration_rollback` | `sqlite.migration.rollback` | Roll back a migration by ID or version. Requires that rollback SQL was recorded with the migration. Supports dry-run mode to preview the rollback SQL without executing. |
+| `sqlite_migration_history` | `sqlite.migration.history` | Query migration history with optional filters by status and source system. Supports pagination. |
+| `sqlite_migration_status` | `sqlite.migration.status` | Get a summary of migration tracking state — latest version, counts by status, and unique source systems. |
 
 ---
 

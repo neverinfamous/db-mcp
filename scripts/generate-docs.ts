@@ -72,7 +72,19 @@ async function generateDocs() {
     
     for (const t of actualGroupTools) {
       // Basic camel case generation for code mode name
-      const withoutPrefix = t.name.replace("sqlite_", "");
+      let withoutPrefix = t.name.replace("sqlite_", "");
+      
+      // Replicate the group prefix stripping logic from codemode/api.ts
+      const KEEP_PREFIX_GROUPS = new Set(["audit"]);
+      const GROUP_PREFIX_MAP: Record<string, string> = {};
+      
+      if (!KEEP_PREFIX_GROUPS.has(group)) {
+        const groupPrefix = GROUP_PREFIX_MAP[group] ?? group + "_";
+        if (withoutPrefix.startsWith(groupPrefix) && groupPrefix !== "") {
+          withoutPrefix = withoutPrefix.substring(groupPrefix.length);
+        }
+      }
+      
       const camelCase = withoutPrefix.replace(/_([a-z])/g, (g) => g[1].toUpperCase());
       const cmName = `${BT}sqlite.${group}.${camelCase}${BT}`;
       
@@ -128,13 +140,15 @@ async function generateDocs() {
   }
 
   // Update README.md
-  const readmePath = resolve(testServerDir, "README.md");
-  let existingReadme = readFileSync(readmePath, "utf-8");
-  if (existingReadme.includes("Expected tool count:")) {
-    const regex = /Expected tool count: [^\n]*/;
-    existingReadme = existingReadme.replace(regex, `Expected tool count: ${nativeCount} Native MCP total. See [Tool Count Taxonomy](tool-reference.md#tool-count-taxonomy) for scope definitions.`);
-    writeFileSync(readmePath, existingReadme);
-  }
+  const readmePath = resolve(projectRoot, "README.md");
+  try {
+    let existingReadme = readFileSync(readmePath, "utf-8");
+    if (existingReadme.includes("Expected tool count:")) {
+      const regex = /Expected tool count: [^\n]*/;
+      existingReadme = existingReadme.replace(regex, `Expected tool count: ${nativeCount} Native MCP total. See [Tool Count Taxonomy](tool-reference.md#tool-count-taxonomy) for scope definitions.`);
+      writeFileSync(readmePath, existingReadme);
+    }
+  } catch (e) {}
 
   console.log(`✅ Generated docs for ${nativeCount} tools.`);
   
