@@ -97,6 +97,7 @@ sqlite.stats.windowLagLead({
   column: "revenue",
   partitionBy: "region",
   direction: "lag",
+  defaultValue: "'Unknown'" // String defaults must be explicitly single-quoted in the JSON payload
 }); // access previous/next row values
 sqlite.stats.windowRunningTotal({
   table: "transactions",
