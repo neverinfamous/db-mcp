@@ -23,7 +23,16 @@ export const GenerateSeriesOutputSchema = z
 
 export const GenerateSeriesSchema = z.object({
   start: z.preprocess(coerceNumber, z.number().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER).describe("Start value")),
-  stop: z.preprocess(coerceNumber, z.number().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER).describe("Stop value")),
+  stop: z.preprocess(
+    coerceNumber,
+    z
+      .number()
+      .min(Number.MIN_SAFE_INTEGER)
+      .max(Number.MAX_SAFE_INTEGER)
+      .optional()
+      .default(4294967295)
+      .describe("Stop value (default: 4294967295)")
+  ),
   step: z.preprocess(
     coerceNumber,
     z
