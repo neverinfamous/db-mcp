@@ -202,8 +202,7 @@ describe("restore - successful flow", () => {
       if (sql.includes("integrity_check")) {
         return Promise.resolve({ rows: [{ integrity_check: "ok" }] });
       }
-      if (sql.includes("sql LIKE 'CREATE VIRTUAL TABLE%'")) {
-        console.log("MATCHED VIRTUAL");
+      if (sql.includes("backup_source") && sql.includes("sqlite_master")) {
         return Promise.resolve({
           rows: [
             {

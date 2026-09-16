@@ -396,9 +396,9 @@ describe("Security: Identifier Validation", () => {
       expect(sanitizeTableName("users")).toBe('"users"');
     });
 
-    it("should throw for dotted names (not supported in this implementation)", () => {
-      // The utility requires pre-split identifiers
-      expect(() => sanitizeTableName("main.users")).toThrow();
+    it("should support and sanitize dotted names", () => {
+      // The utility automatically splits and sanitizes schema.table
+      expect(sanitizeTableName("main.users")).toBe('"main"."users"');
     });
     it("should throw for invalid table names", () => {
       expect(() => sanitizeTableName("users; DROP TABLE--")).toThrow();
@@ -410,9 +410,9 @@ describe("Security: Identifier Validation", () => {
       expect(sanitizeColumnRef("id")).toBe('"id"');
     });
 
-    it("should throw for dotted names (not supported in this implementation)", () => {
-      // The utility requires pre-split identifiers
-      expect(() => sanitizeColumnRef("users.id")).toThrow();
+    it("should support and sanitize dotted names", () => {
+      // The utility automatically splits and sanitizes table.column
+      expect(sanitizeColumnRef("users.id")).toBe('"users"."id"');
     });
   });
 

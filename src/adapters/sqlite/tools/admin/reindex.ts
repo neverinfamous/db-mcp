@@ -12,7 +12,7 @@ import type {
 } from "../../../../types/index.js";
 import { admin } from "../../../../utils/annotations.js";
 import { formatHandlerError, ValidationError } from "../../../../utils/errors/index.js";
-import { quoteIdentifier } from "../../../../utils/index.js";
+import { sanitizeIdentifier } from "../../../../utils/index.js";
 import { ReindexSchema, ReindexOutputSchema } from "../../schemas/admin.js";
 
 export function createReindexTool(adapter: SqliteAdapter): ToolDefinition {
@@ -42,7 +42,7 @@ export function createReindexTool(adapter: SqliteAdapter): ToolDefinition {
                 { suggestion: "Specify a table or index name, optionally prefixed with a schema name (e.g. 'main.my_table')" }
               );
             }
-            const quotedTarget = parts.map(quoteIdentifier).join(".");
+            const quotedTarget = sanitizeIdentifier(input.target);
             sql = `REINDEX ${quotedTarget}`;
           } catch (e: unknown) {
             if (e instanceof ValidationError) throw e;
