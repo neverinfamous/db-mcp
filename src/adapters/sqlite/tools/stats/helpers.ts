@@ -92,6 +92,11 @@ export async function validateNumericColumn(
  * Format a cell value for output, avoiding massive buffer or JSON bloat.
  */
 export function formatCellValue(val: unknown): unknown {
+  if (typeof val === 'number') {
+    if (Number.isNaN(val)) return "NaN";
+    if (!Number.isFinite(val)) return val > 0 ? "Infinity" : "-Infinity";
+    return val;
+  }
   if (val instanceof Uint8Array || (typeof Buffer !== 'undefined' && Buffer.isBuffer(val))) {
     return `<Binary Data: ${(val as Uint8Array).byteLength ?? (val as { length: number }).length} bytes>`;
   }
