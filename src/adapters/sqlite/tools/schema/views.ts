@@ -126,8 +126,12 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
           };
         }
 
+        const parts = input.viewName.split(".");
+        const actualViewName = parts.length === 2 && parts[1] ? parts[1] : input.viewName;
+        const schemaPrefix = parts.length === 2 && parts[0] ? parts[0] : null;
+
         // Check for SpatiaLite system views
-        if (isSpatialiteSystemView(input.viewName)) {
+        if (isSpatialiteSystemView(actualViewName)) {
           return {
             ...formatHandlerError(
               new ValidationError(
@@ -162,10 +166,15 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
         // SQLite doesn't support CREATE OR REPLACE VIEW
         // Use DROP IF EXISTS + CREATE VIEW pattern instead
         if (input.replace) {
-          const res = await adapter.executeReadQuery(
-            `SELECT 'temp' as db, sql FROM sqlite_temp_master WHERE type='view' AND name=? COLLATE NOCASE UNION ALL SELECT 'main' as db, sql FROM sqlite_master WHERE type='view' AND name=? COLLATE NOCASE`,
-            [input.viewName, input.viewName]
-          );
+          let checkQuery = `SELECT 'temp' as db, sql FROM sqlite_temp_master WHERE type='view' AND name=? COLLATE NOCASE UNION ALL SELECT 'main' as db, sql FROM sqlite_master WHERE type='view' AND name=? COLLATE NOCASE`;
+          let queryParams = [actualViewName, actualViewName];
+
+          if (schemaPrefix) {
+            checkQuery = `SELECT '${schemaPrefix}' as db, sql FROM ${quoteIdentifier(schemaPrefix)}.sqlite_master WHERE type='view' AND name=? COLLATE NOCASE`;
+            queryParams = [actualViewName];
+          }
+
+          const res = await adapter.executeReadQuery(checkQuery, queryParams);
           if (res.rows && res.rows.length > 0 && typeof res.rows[0]?.["sql"] === "string") {
             const dbName = res.rows[0]["db"];
             let sqlToRestore = res.rows[0]["sql"];
@@ -176,10 +185,15 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
             originalSql = sqlToRestore;
 
             // Backup triggers since DROP VIEW will cascade delete them
-            const triggerRes = await adapter.executeReadQuery(
-              `SELECT sql FROM sqlite_master WHERE type='trigger' AND tbl_name=? COLLATE NOCASE UNION ALL SELECT sql FROM sqlite_temp_master WHERE type='trigger' AND tbl_name=? COLLATE NOCASE`,
-              [input.viewName, input.viewName]
-            );
+            let triggerQuery = `SELECT sql FROM sqlite_master WHERE type='trigger' AND tbl_name=? COLLATE NOCASE UNION ALL SELECT sql FROM sqlite_temp_master WHERE type='trigger' AND tbl_name=? COLLATE NOCASE`;
+            let triggerParams = [actualViewName, actualViewName];
+
+            if (schemaPrefix) {
+              triggerQuery = `SELECT sql FROM ${quoteIdentifier(schemaPrefix)}.sqlite_master WHERE type='trigger' AND tbl_name=? COLLATE NOCASE`;
+              triggerParams = [actualViewName];
+            }
+
+            const triggerRes = await adapter.executeReadQuery(triggerQuery, triggerParams);
             if (triggerRes.rows) {
               originalTriggers = triggerRes.rows
                 .map((r) => r["sql"])
@@ -346,10 +360,14 @@ export function createDropViewTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
+        const parts = input.viewName.split(".");
+        const actualViewName = parts.length === 2 && parts[1] ? parts[1] : input.viewName;
+        const schemaPrefix = parts.length === 2 && parts[0] ? parts[0] : null;
+
         // Check for SpatiaLite system views or SQLite internal views
         if (
-          isSpatialiteSystemView(input.viewName) ||
-          input.viewName.toLowerCase().startsWith("sqlite_")
+          isSpatialiteSystemView(actualViewName) ||
+          actualViewName.toLowerCase().startsWith("sqlite_")
         ) {
           return formatHandlerError(
             new ValidationError(
@@ -360,10 +378,15 @@ export function createDropViewTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Check if the view exists before dropping (including temporary views)
-        const existsResult = await adapter.executeReadQuery(
-          `SELECT name FROM sqlite_master WHERE type='view' AND name=? COLLATE NOCASE UNION ALL SELECT name FROM sqlite_temp_master WHERE type='view' AND name=? COLLATE NOCASE`,
-          [input.viewName, input.viewName],
-        );
+        let checkQuery = `SELECT name FROM sqlite_master WHERE type='view' AND name=? COLLATE NOCASE UNION ALL SELECT name FROM sqlite_temp_master WHERE type='view' AND name=? COLLATE NOCASE`;
+        let queryParams = [actualViewName, actualViewName];
+
+        if (schemaPrefix) {
+          checkQuery = `SELECT name FROM ${quoteIdentifier(schemaPrefix)}.sqlite_master WHERE type='view' AND name=? COLLATE NOCASE`;
+          queryParams = [actualViewName];
+        }
+
+        const existsResult = await adapter.executeReadQuery(checkQuery, queryParams);
         const viewExists = (existsResult.rows?.length ?? 0) > 0;
 
         if (!viewExists) {
