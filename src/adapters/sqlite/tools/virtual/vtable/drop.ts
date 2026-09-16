@@ -26,16 +26,34 @@ export function createDropVirtualTableTool(
 
         quoteIdentifier(input.tableName);
 
+        let schemaName = "";
+        let schemaPart = "";
+        let actualTableName = input.tableName;
+        const parts = input.tableName.split(".");
+        if (parts.length === 2 && parts[0] && parts[1]) {
+          schemaPart = parts[0];
+          schemaName = schemaPart + ".";
+          actualTableName = parts[1];
+        } else if (parts.length > 2) {
+          throw new ValidationError(
+            `Invalid table identifier: ${input.tableName}`,
+            "VALIDATION_ERROR",
+            { suggestion: "Table name must be in the format 'table' or 'schema.table'" }
+          );
+        }
+
+        const safeSchemaPrefix = schemaPart ? quoteIdentifier(schemaPart) + "." : "";
+
         const existsResult = await adapter.executeReadQuery(
-          `SELECT name, sql FROM sqlite_master WHERE type='table' AND name COLLATE NOCASE = ?`,
-          [input.tableName],
+          `SELECT name, sql FROM ${safeSchemaPrefix}sqlite_master WHERE type='table' AND name COLLATE NOCASE = ?`,
+          [actualTableName],
         );
         const tableExists =
           existsResult.rows !== undefined && existsResult.rows.length > 0;
         const matchedRow = existsResult.rows?.[0];
         const actualName =
           typeof matchedRow?.["name"] === "string"
-            ? matchedRow["name"]
+            ? schemaName + matchedRow["name"]
             : input.tableName;
         const sqlValue = matchedRow?.["sql"];
         const isVirtualTable =
