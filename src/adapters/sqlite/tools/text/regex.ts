@@ -135,28 +135,13 @@ export function createRegexExtractTool(adapter: SqliteAdapter): ToolDefinition {
         }
         sql += ` LIMIT 10000`;
 
-        let result;
-        try {
-          result = await adapter.executeReadQuery(sql, queryParams);
-        } catch (error: unknown) {
-          let isRowidError = false;
-          if (error instanceof Error && error.message.includes("no such column: rowid")) {
-            isRowidError = true;
-          } else if (isDbMcpError(error) && error.code === "COLUMN_NOT_FOUND" && error.details !== undefined && error.details !== null && "resourceName" in error.details && error.details["resourceName"] === "rowid") {
-            isRowidError = true;
-          }
-          if (isRowidError) {
-            const fallbackSql = sql.replace("rowid as __rowid, ", "");
-            result = await adapter.executeReadQuery(fallbackSql, queryParams);
-          } else {
-            throw error;
-          }
-        }
+        const result = await adapter.executeReadQuery(sql, queryParams);
 
         // Apply regex safely in JavaScript
         const rawRows = result.rows ?? [];
         const values = rawRows.map(row => {
-            const rawValue = row[input.column];
+            const colKey = Object.keys(row).find(k => k.toLowerCase() === input.column.toLowerCase()) || input.column;
+            const rawValue = row[colKey];
             let value: string | null;
             if (rawValue === null || rawValue === undefined) {
               value = null;
@@ -232,28 +217,13 @@ export function createRegexMatchTool(adapter: SqliteAdapter): ToolDefinition {
         }
         sql += ` LIMIT 10000`;
 
-        let result;
-        try {
-          result = await adapter.executeReadQuery(sql, queryParams);
-        } catch (error: unknown) {
-          let isRowidError = false;
-          if (error instanceof Error && error.message.includes("no such column: rowid")) {
-            isRowidError = true;
-          } else if (isDbMcpError(error) && error.code === "COLUMN_NOT_FOUND" && error.details !== undefined && error.details !== null && "resourceName" in error.details && error.details["resourceName"] === "rowid") {
-            isRowidError = true;
-          }
-          if (isRowidError) {
-            const fallbackSql = sql.replace("rowid as __rowid, ", "");
-            result = await adapter.executeReadQuery(fallbackSql, queryParams);
-          } else {
-            throw error;
-          }
-        }
+        const result = await adapter.executeReadQuery(sql, queryParams);
 
         // Apply regex safely in JavaScript
         const rawRows = result.rows ?? [];
         const values = rawRows.map(row => {
-            const rawValue = row[input.column];
+            const colKey = Object.keys(row).find(k => k.toLowerCase() === input.column.toLowerCase()) || input.column;
+            const rawValue = row[colKey];
             let value: string | null;
             if (rawValue === null || rawValue === undefined) {
               value = null;
@@ -363,7 +333,8 @@ export function createTextSplitTool(adapter: SqliteAdapter): ToolDefinition {
                   : typeof rawRowid === "string"
                     ? parseInt(rawRowid, 10) || 0
                     : i;
-            const rawValue = row[input.column];
+            const colKey = Object.keys(row).find(k => k.toLowerCase() === input.column.toLowerCase()) || input.column;
+            const rawValue = row[colKey];
             let original: string;
             let parts: string[];
             if (rawValue === null || rawValue === undefined) {
