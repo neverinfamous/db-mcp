@@ -330,17 +330,17 @@ export function createCreateTriggerTool(
           parts.push("FOR EACH ROW");
         }
 
-        if (input.whenClause) {
-          parts.push(`WHEN ${input.whenClause}`);
+        if (input.whenClause && input.whenClause.trim() !== "") {
+          parts.push(`WHEN ${input.whenClause.trim()}`);
         }
 
         parts.push("BEGIN");
-        // Ensure body ends with semicolon
+        // Ensure body ends with semicolon safely (avoiding comment-outs)
         const body = input.body.trim();
-        parts.push(body.endsWith(";") ? body : `${body};`);
+        parts.push(body.endsWith(";") ? body : `${body}\n;`);
         parts.push("END");
 
-        const sql = parts.join(" ");
+        const sql = parts.join("\n");
         await adapter.executeQuery(sql);
 
         return {
@@ -425,7 +425,8 @@ export function createDropTriggerTool(adapter: SqliteAdapter): ToolDefinition {
 
       try {
         const quotedName = quoteIdentifier(input.name);
-        await adapter.executeQuery(`DROP TRIGGER ${quotedName}`);
+        const ifExistsClause = input.ifExists ? "IF EXISTS " : "";
+        await adapter.executeQuery(`DROP TRIGGER ${ifExistsClause}${quotedName}`);
 
         return {
           success: true,
