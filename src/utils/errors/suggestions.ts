@@ -148,6 +148,13 @@ const ERROR_SUGGESTIONS: {
     code: "TABLE_ALREADY_EXISTS",
   },
   {
+    pattern: /view .* already exists/i,
+    suggestion:
+      "View already exists. Use replace: true or drop the existing view first.",
+    category: ErrorCategory.RESOURCE,
+    code: "VIEW_ALREADY_EXISTS",
+  },
+  {
     pattern: /vtable constructor failed/i,
     suggestion:
       "Virtual table construction failed. For CSV tables, this typically means the CSV file is completely empty or severely malformed.",
