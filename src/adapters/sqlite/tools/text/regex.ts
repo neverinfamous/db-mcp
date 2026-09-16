@@ -30,10 +30,12 @@ export function executeRegexSafely(
   values: (string | null)[],
   operation: "match" | "extract",
   groupIndex = 0,
-  matchLimit = 100
+  matchLimit = 100,
+  flags = ""
 ): (boolean | string | null | undefined)[] {
   const context = vm.createContext({
     pattern,
+    flags,
     values,
     groupIndex,
     matchLimit,
@@ -42,7 +44,7 @@ export function executeRegexSafely(
 
   const code = operation === "match" 
     ? `
-      const regex = new RegExp(pattern);
+      const regex = new RegExp(pattern, flags);
       let count = 0;
       for (let i = 0; i < values.length; i++) {
         if (values[i] === null) {
@@ -58,7 +60,7 @@ export function executeRegexSafely(
       }
     `
     : `
-      const regex = new RegExp(pattern);
+      const regex = new RegExp(pattern, flags);
       let count = 0;
       for (let i = 0; i < values.length; i++) {
         if (values[i] === null) {

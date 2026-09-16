@@ -205,6 +205,7 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Get validation pattern
         let patternStr: string;
+        let flagsStr = "";
         if (input.pattern === "custom") {
           if (!input.customPattern) {
             throw new ValidationError(
@@ -229,6 +230,7 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
             throw new ValidationError(`Unknown pattern: ${input.pattern}`);
           }
           patternStr = foundPattern.source;
+          flagsStr = foundPattern.flags;
         }
 
         let sql = `SELECT rowid as id, ${column} as value FROM ${table}`;
@@ -285,7 +287,7 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
           return value === null ? null : (value.length > 100000 ? value.substring(0, 100000) : value);
         });
 
-        const matchResults = executeRegexSafely(patternStr, values, "match", 0, values.length) as boolean[];
+        const matchResults = executeRegexSafely(patternStr, values, "match", 0, values.length, flagsStr) as boolean[];
 
         const invalidRows: { value: string | null; rowid?: number }[] = [];
         let validCount = 0;
