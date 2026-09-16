@@ -29,7 +29,7 @@ export const RegexReplaceOutputSchema = z
 export const RegexExtractSchema = z.object({
   table: z.string().describe("Table name"),
   column: z.string().describe("Column to extract from"),
-  pattern: z.string().max(200).describe("Regular expression pattern").refine(
+  pattern: z.string().max(200).describe("Regular expression pattern (JS syntax, NO inline flags like (?i))").refine(
     (val) => {
       try {
         new RegExp(val);
@@ -61,7 +61,7 @@ export const RegexExtractSchema = z.object({
 export const RegexMatchSchema = z.object({
   table: z.string().describe("Table name"),
   column: z.string().describe("Column to match"),
-  pattern: z.string().max(200).describe("Regular expression pattern").refine(
+  pattern: z.string().max(200).describe("Regular expression pattern (JS syntax, NO inline flags like (?i))").refine(
     (val) => {
       try {
         new RegExp(val);
