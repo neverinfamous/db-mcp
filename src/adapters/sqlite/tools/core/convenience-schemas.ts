@@ -23,15 +23,40 @@ import { resolveAliases } from "../../types.js";
  */
 export async function validateConvenienceTableExists(
   adapter: SqliteAdapter,
-  table: string,
+  tableName: string,
 ): Promise<ErrorResponse | null> {
-  const tableSql = `SELECT 1 FROM pragma_table_list WHERE name = ? AND type IN ('table', 'view', 'virtual') LIMIT 1`;
-  const result = await adapter.executeReadQuery(tableSql, [table]);
+  let schema: string | null = null;
+  let table = tableName;
+  const parts = tableName.split(".");
+  if (parts.length === 2 && parts[0] && parts[1]) {
+    schema = parts[0];
+    table = parts[1];
+  } else if (parts.length > 2) {
+    return {
+      success: false,
+      error: `Invalid table identifier: '${tableName}'`,
+      code: "TABLE_NOT_FOUND",
+      category: ErrorCategory.RESOURCE,
+      suggestion: "Use 'table' or 'schema.table' format.",
+      details: undefined,
+      recoverable: false,
+    };
+  }
+
+  let tableSql = `SELECT 1 FROM pragma_table_list(?) WHERE type IN ('table', 'view', 'virtual', 'shadow')`;
+  const params: unknown[] = [table];
+  if (schema) {
+    tableSql += " AND LOWER(schema) = LOWER(?)";
+    params.push(schema);
+  }
+  tableSql += " LIMIT 1";
+
+  const result = await adapter.executeReadQuery(tableSql, params);
 
   if (!result.rows || result.rows.length === 0) {
     return {
       success: false,
-      error: `Table or view '${table}' not found. Use sqlite_list_tables to see available tables.`,
+      error: `Table or view '${tableName}' not found. Use sqlite_list_tables to see available tables.`,
       code: "TABLE_NOT_FOUND",
       category: ErrorCategory.RESOURCE,
       suggestion:
