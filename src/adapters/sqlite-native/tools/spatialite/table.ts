@@ -140,7 +140,7 @@ export function createSpatialTableTool(
         // Build column definitions
         const columns = ["id INTEGER PRIMARY KEY AUTOINCREMENT"];
         for (const col of input.additionalColumns) {
-          if (col.name === input.geometryColumn) {
+          if (col.name.toLowerCase() === input.geometryColumn.toLowerCase()) {
             return {
               success: false,
               error: `Additional column name '${col.name}' conflicts with geometry column name.`,

@@ -150,7 +150,7 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
 
         if (input.additionalData) {
           for (const [key, value] of Object.entries(input.additionalData)) {
-            if (key === input.geometryColumn) {
+            if (key.toLowerCase() === input.geometryColumn.toLowerCase()) {
               return {
                 success: false,
                 error: `Additional data cannot contain the geometry column '${key}'.`,
