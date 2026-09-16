@@ -157,11 +157,16 @@ export class SchemaManager {
       const type = row["type"] as "table" | "view";
       const sql = (row["sql"] as string) ?? "";
       
-      if (name.endsWith("_fts") || name.includes("_fts_")) continue;
+      // FTS shadow tables end with _data, _idx, _content, _docsize, _config
+      const isShadowTable = /_(data|idx|content|docsize|config)$/.test(name);
       
       const isVirtual = sql.toUpperCase().includes("VIRTUAL TABLE");
       
+      // Hide FTS tables and their shadow tables
+      if (name.endsWith("_fts") || name.includes("_fts_") || (isVirtual && sql.toLowerCase().includes("using fts5")) || isShadowTable) continue;
+
       const strict = /\\bSTRICT\\b/i.test(sql);
+
       tableMap.set(name, { name, type, strict, columns: [] });
 
       if (isVirtual) {
@@ -414,6 +419,11 @@ export class SchemaManager {
            AND sql IS NOT NULL
            AND tbl_name NOT GLOB '*_fts'
            AND tbl_name NOT GLOB '*_fts_*'
+           AND tbl_name NOT GLOB '*_data'
+           AND tbl_name NOT GLOB '*_idx'
+           AND tbl_name NOT GLOB '*_content'
+           AND tbl_name NOT GLOB '*_docsize'
+           AND tbl_name NOT GLOB '*_config'
        )
        SELECT 
          m.name as indexName, 
