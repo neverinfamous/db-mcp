@@ -16,7 +16,6 @@ import {
 import { RegressionSchema } from "../../../schemas/stats.js";
 import { StatsRegressionOutputSchema } from "../../../schemas/stats.js";
 import {
-  matrixTranspose,
   matrixMultiply,
   matrixInverse,
 } from "../math-helpers.js";
@@ -67,16 +66,35 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
           : "";
         const degree = input.degree ?? 1;
 
+        const sumCols = [];
+        sumCols.push("COUNT(*) as n");
+        sumCols.push(`SUM(${safeYColumn}) as sum_y`);
+        sumCols.push(`SUM(CAST(${safeYColumn} AS REAL) * CAST(${safeYColumn} AS REAL)) as sum_y2`);
+        
+        for (let p = 1; p <= degree * 2; p++) {
+          const xPower = Array(p).fill(`CAST(${safeXColumn} AS REAL)`).join(" * ");
+          sumCols.push(`SUM(${xPower}) as sum_x${p}`);
+        }
+        
+        for (let p = 1; p <= degree; p++) {
+          const xPower = Array(p).fill(`CAST(${safeXColumn} AS REAL)`).join(" * ");
+          sumCols.push(`SUM(${xPower} * CAST(${safeYColumn} AS REAL)) as sum_x${p}y`);
+        }
+
         const sql = `
-          SELECT ${safeXColumn} as x, ${safeYColumn} as y
+          SELECT ${sumCols.join(", ")}
           FROM ${safeTable}
           WHERE ${safeXColumn} IS NOT NULL AND typeof(${safeXColumn}) IN ('integer', 'real') AND CAST(${safeXColumn} AS TEXT) NOT IN ('Inf', '-Inf', 'NaN')
             AND ${safeYColumn} IS NOT NULL AND typeof(${safeYColumn}) IN ('integer', 'real') AND CAST(${safeYColumn} AS TEXT) NOT IN ('Inf', '-Inf', 'NaN')${andClause}
         `;
 
         const result = await adapter.executeReadQuery(sql, whereParams);
-        const rows = result.rows ?? [];
-        const n = rows.length;
+        const row = result.rows?.[0];
+        if (!row) {
+          throw new DbMcpError("Failed to compute regression aggregates", "INTERNAL_ERROR", ErrorCategory.INTERNAL);
+        }
+
+        const n = Number(row["n"] ?? 0);
 
         if (n < degree + 1) {
           throw new DbMcpError(
@@ -86,45 +104,41 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
-        const X: number[][] = [];
-        const y: number[][] = [];
-        let sumY = 0;
+        const sum_y = Number(row["sum_y"] ?? 0);
+        const sum_y2 = Number(row["sum_y2"] ?? 0);
+        
+        const sumX = (p: number): number => p === 0 ? n : Number(row[`sum_x${p}`] ?? 0);
+        const sumXY = (p: number): number => p === 0 ? sum_y : Number(row[`sum_x${p}y`] ?? 0);
 
-        for (let i = 0; i < n; i++) {
-          const row = rows[i];
-          if (!row) continue;
-          const px = Number(row["x"]);
-          const py = Number(row["y"]);
-          X.push(Array.from({ length: degree + 1 }, (_, j) => Math.pow(px, j)));
-          y.push([py]);
-          sumY += py;
+        const XtX: number[][] = [];
+        const XtY: number[][] = [];
+
+        for (let i = 0; i <= degree; i++) {
+          const rowX: number[] = [];
+          for (let j = 0; j <= degree; j++) {
+            rowX.push(sumX(i + j));
+          }
+          XtX.push(rowX);
+          XtY.push([sumXY(i)]);
         }
 
-        const Xt = matrixTranspose(X);
-        const XtX = matrixMultiply(Xt, X);
         const XtXInv = matrixInverse(XtX);
-        const XtY = matrixMultiply(Xt, y);
         const beta = matrixMultiply(XtXInv, XtY).map(
           (r: number[]) => r[0] ?? 0,
         );
 
-        const meanY = sumY / n;
-        let ssRes = 0;
-        let ssTot = 0;
-
-        for (let i = 0; i < n; i++) {
-          const row = rows[i];
-          if (!row) continue;
-          const px = Number(row["x"]);
-          const py = Number(row["y"]);
-          let predicted = 0;
-          for (let j = 0; j <= degree; j++) {
-            predicted += (beta[j] ?? 0) * Math.pow(px, j);
-          }
-          ssRes += Math.pow(py - predicted, 2);
-          ssTot += Math.pow(py - meanY, 2);
+        const meanY = sum_y / n;
+        const ssTot = sum_y2 - 2 * meanY * sum_y + n * meanY * meanY;
+        
+        let betaXtY = 0;
+        for (let i = 0; i <= degree; i++) {
+          betaXtY += (beta[i] ?? 0) * sumXY(i);
         }
-        const rSquared = ssTot === 0 ? 1 : 1 - ssRes / ssTot;
+        
+        // ssRes can occasionally be slightly negative due to floating point rounding errors
+        const ssRes = Math.max(0, sum_y2 - betaXtY);
+        
+        const rSquared = ssTot <= 1e-10 ? 1 : 1 - ssRes / ssTot;
 
         const coefficients: {
           intercept: number;

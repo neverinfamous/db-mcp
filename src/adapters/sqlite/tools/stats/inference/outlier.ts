@@ -187,15 +187,13 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
           // IQR method
           const multiplier = input.threshold ?? 1.5;
 
-          const allResult = await adapter.executeReadQuery(
-            `SELECT ${safeColumn} as value FROM ${safeTable}
-             WHERE ${safeColumn} IS NOT NULL${conditions}
-             ORDER BY ${safeColumn}`,
+          const countResult = await adapter.executeReadQuery(
+            `SELECT COUNT(*) as c FROM ${safeTable}
+             WHERE ${safeColumn} IS NOT NULL${conditions}`,
             [...whereParams]
           );
-
-          const values = (allResult.rows ?? []).map((r) => Number(r["value"]));
-          const n = values.length;
+          
+          const n = Number(countResult.rows?.[0]?.["c"] ?? 0);
 
           if (n === 0) {
             throw new DbMcpError(
@@ -207,8 +205,25 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
 
           const q1Idx = Math.floor(n * 0.25);
           const q3Idx = Math.floor(n * 0.75);
-          const q1 = values[q1Idx] ?? 0;
-          const q3 = values[q3Idx] ?? 0;
+
+          const q1Result = await adapter.executeReadQuery(
+            `SELECT ${safeColumn} as value FROM ${safeTable}
+             WHERE ${safeColumn} IS NOT NULL${conditions}
+             ORDER BY ${safeColumn}
+             LIMIT 1 OFFSET ?`,
+            [...whereParams, q1Idx]
+          );
+          
+          const q3Result = await adapter.executeReadQuery(
+            `SELECT ${safeColumn} as value FROM ${safeTable}
+             WHERE ${safeColumn} IS NOT NULL${conditions}
+             ORDER BY ${safeColumn}
+             LIMIT 1 OFFSET ?`,
+            [...whereParams, q3Idx]
+          );
+          
+          const q1 = Number(q1Result.rows?.[0]?.["value"] ?? 0);
+          const q3 = Number(q3Result.rows?.[0]?.["value"] ?? 0);
           const iqr = q3 - q1;
 
           const lowerBound = q1 - multiplier * iqr;
