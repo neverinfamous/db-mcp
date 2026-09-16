@@ -143,11 +143,11 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
       const resourceType = row["type"] as string;
       quotedTable = quoteIdentifier(actualTableName);
 
-      if (resourceType === "view" && input.operation !== "rename_table") {
+      if (resourceType === "view") {
         return {
           ...formatHandlerError(
             new ValidationError(
-              `Operation '${input.operation}' is not supported on views. Only rename_table is supported.`,
+              `ALTER TABLE operations are not supported on views in SQLite. Drop and recreate the view instead.`,
               "SQLITE_LIMITATION",
             ),
           ),

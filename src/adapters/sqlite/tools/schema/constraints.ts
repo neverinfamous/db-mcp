@@ -260,9 +260,10 @@ export function createListConstraintsTool(
         const uniqueIndexes: { name: string; columns: string[] }[] = [];
 
         try {
+          const safeTableString = `'${input.table.replace(/'/g, "''")}'`;
           const batchedIndexQuery = `
             SELECT l.name as indexName, i.name as colName
-            FROM pragma_index_list(${table}) l
+            FROM pragma_index_list(${safeTableString}) l
             JOIN pragma_index_info(l.name) i
             WHERE l."unique" = 1
             ORDER BY l.name, i.seqno
@@ -279,6 +280,8 @@ export function createListConstraintsTool(
             }
             if (typeof row["colName"] === "string") {
               currentIndex.columns.push(row["colName"]);
+            } else {
+              currentIndex.columns.push("<expression>");
             }
           }
           if (currentIndex !== null) uniqueIndexes.push(currentIndex);
@@ -299,7 +302,7 @@ export function createListConstraintsTool(
             );
             const columns = (infoResult.rows ?? [])
               .sort((a, b) => (a["seqno"] as number) - (b["seqno"] as number))
-              .map((row) => row["name"] as string);
+              .map((row) => (typeof row["name"] === "string" ? row["name"] : "<expression>"));
 
             uniqueIndexes.push({ name: indexName, columns });
           }
