@@ -164,7 +164,11 @@ export const SpatialAnalysisSchema = z.object({
     .string()
     .optional()
     .default("geom")
-    .describe("Geometry column name"),
+    .describe("Geometry column name for source table"),
+  targetGeometryColumn: z
+    .string()
+    .optional()
+    .describe("Geometry column name for target table (defaults to geometryColumn)"),
   limit: z.preprocess(
     coerceNumber,
     z.number().int().nonnegative().optional().default(100).describe("Limit results"),
