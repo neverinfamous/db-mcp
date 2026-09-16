@@ -476,6 +476,26 @@ export function createMigrationRisksTool(
               "DDL in SQLite is automatically transactional. Explicit transactions are supported but not required for single statements.",
             );
           }
+
+          // PRAGMA writable_schema
+          if (/^PRAGMA\s+writable_schema\s*=\s*(?:1|ON|TRUE)/i.test(cleanedPart)) {
+            addRisk(
+              "critical",
+              "corruption",
+              "Enabling PRAGMA writable_schema allows direct modification of sqlite_master, which can permanently corrupt the database.",
+              "Do not use writable_schema unless recovering a corrupted database.",
+            );
+          }
+
+          // sqlite_master direct modification
+          if (/^(?:UPDATE|DELETE|INSERT)\s+(?:INTO\s+)?sqlite_master\b/i.test(cleanedPart)) {
+            addRisk(
+              "critical",
+              "corruption",
+              "Directly modifying sqlite_master can permanently corrupt the database schema.",
+              "Use standard DDL statements (CREATE, ALTER, DROP) instead.",
+            );
+          }
         } // close parts loop
         } // close statements loop
 
