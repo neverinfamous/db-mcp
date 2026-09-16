@@ -1,3 +1,4 @@
+import { isJsonbSupported } from "../../json-utils.js";
 import { buildWhereClause } from "../../../../utils/where-clause.js";
 import { parseJsonValue } from "../../json-utils.js";
 /**
@@ -65,21 +66,22 @@ export function createJsonKeysTool(adapter: SqliteAdapter): ToolDefinition {
         const path = input.path ?? "$";
         validateJsonPath(path);
 
+        const isValidExpr = isJsonbSupported() ? `json_error_position(${column}) = 0` : `json_valid(${column}) = 1`;
         // Use subquery to avoid ambiguous column when table has a 'key' or 'id' column
         // json_each returns: key, value, type, atom, id, parent, fullkey, path
         let sql: string;
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
           if (whereSql !== "") {
-            sql = `SELECT DISTINCT json_each.key FROM (SELECT * FROM ${table} WHERE (${whereSql}) AND json_error_position(${column}) = 0) AS t CROSS JOIN json_each(t.${column}, ?) WHERE typeof(json_each.key) = 'text'`;
+            sql = `SELECT DISTINCT json_each.key FROM (SELECT * FROM ${table} WHERE (${whereSql}) AND ${isValidExpr}) AS t CROSS JOIN json_each(t.${column}, ?) WHERE typeof(json_each.key) = 'text'`;
             queryParams.push(...whereParams, path);
           } else {
-            sql = `SELECT DISTINCT json_each.key FROM (SELECT * FROM ${table} WHERE json_error_position(${column}) = 0) AS t CROSS JOIN json_each(t.${column}, ?) WHERE typeof(json_each.key) = 'text'`;
+            sql = `SELECT DISTINCT json_each.key FROM (SELECT * FROM ${table} WHERE ${isValidExpr}) AS t CROSS JOIN json_each(t.${column}, ?) WHERE typeof(json_each.key) = 'text'`;
             queryParams.push(path);
           }
         } else {
           // Without WHERE, simpler query avoids 'key' column ambiguity
-          sql = `SELECT DISTINCT json_each.key FROM (SELECT * FROM ${table} WHERE json_error_position(${column}) = 0) AS t CROSS JOIN json_each(t.${column}, ?) WHERE typeof(json_each.key) = 'text'`;
+          sql = `SELECT DISTINCT json_each.key FROM (SELECT * FROM ${table} WHERE ${isValidExpr}) AS t CROSS JOIN json_each(t.${column}, ?) WHERE typeof(json_each.key) = 'text'`;
           queryParams.push(path);
         }
 
@@ -129,6 +131,7 @@ export function createJsonEachTool(adapter: SqliteAdapter): ToolDefinition {
         const path = input.path ?? "$";
         validateJsonPath(path);
 
+        const isValidExpr = isJsonbSupported() ? `json_error_position(${column}) = 0` : `json_valid(${column}) = 1`;
         // Use table alias and CROSS JOIN to avoid ambiguity with json_each() output columns
         // json_each() returns: key, value, type, atom, id, parent, fullkey, path
         // If the source table has any of these columns (e.g., 'id'), they must be qualified
@@ -138,14 +141,14 @@ export function createJsonEachTool(adapter: SqliteAdapter): ToolDefinition {
           if (whereSql !== "") {
             // Apply the WHERE clause in a subquery on the base table to completely avoid
             // column ambiguity when joining against json_each
-            sql = `SELECT t.rowid as row_id, je.key, je.value, je.type FROM (SELECT rowid, * FROM ${table} WHERE (${whereSql}) AND json_error_position(${column}) = 0) AS t CROSS JOIN json_each(t.${column}, ?) AS je`;
+            sql = `SELECT t.rowid as row_id, je.key, je.value, je.type FROM (SELECT rowid, * FROM ${table} WHERE (${whereSql}) AND ${isValidExpr}) AS t CROSS JOIN json_each(t.${column}, ?) AS je`;
             queryParams.push(...whereParams, path);
           } else {
-            sql = `SELECT t.rowid as row_id, je.key, je.value, je.type FROM (SELECT rowid, * FROM ${table} WHERE json_error_position(${column}) = 0) AS t CROSS JOIN json_each(t.${column}, ?) AS je`;
+            sql = `SELECT t.rowid as row_id, je.key, je.value, je.type FROM (SELECT rowid, * FROM ${table} WHERE ${isValidExpr}) AS t CROSS JOIN json_each(t.${column}, ?) AS je`;
             queryParams.push(path);
           }
         } else {
-          sql = `SELECT t.rowid as row_id, je.key, je.value, je.type FROM (SELECT rowid, * FROM ${table} WHERE json_error_position(${column}) = 0) AS t CROSS JOIN json_each(t.${column}, ?) AS je`;
+          sql = `SELECT t.rowid as row_id, je.key, je.value, je.type FROM (SELECT rowid, * FROM ${table} WHERE ${isValidExpr}) AS t CROSS JOIN json_each(t.${column}, ?) AS je`;
           queryParams.push(path);
         }
         sql += ` LIMIT ${input.limit}`;

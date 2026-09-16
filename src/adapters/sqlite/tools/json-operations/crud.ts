@@ -110,7 +110,8 @@ export function createJsonExtractTool(adapter: SqliteAdapter): ToolDefinition {
         const column = sanitizeIdentifier(input.column);
         await validateColumnExists(adapter, input.table, input.column);
 
-        let sql = `SELECT CASE WHEN json_error_position(${column}) = 0 THEN json_extract(${column}, ?) ELSE NULL END as value, CASE WHEN ${column} IS NULL THEN NULL WHEN json_error_position(${column}) = 0 THEN json_type(${column}, ?) ELSE 'invalid' END as type FROM ${table}`;
+        const isValidExpr = isJsonbSupported() ? `json_error_position(${column}) = 0` : `json_valid(${column}) = 1`;
+        let sql = `SELECT CASE WHEN ${isValidExpr} THEN json_extract(${column}, ?) ELSE NULL END as value, CASE WHEN ${column} IS NULL THEN NULL WHEN ${isValidExpr} THEN json_type(${column}, ?) ELSE 'invalid' END as type FROM ${table}`;
         queryParams.push(input.path, input.path);
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
@@ -197,8 +198,9 @@ export function createJsonSetTool(adapter: SqliteAdapter): ToolDefinition {
         // validateWhereClause() removed
         const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
         
+        const isValidExpr = isJsonbSupported() ? `json_error_position(${column}) = 0` : `json_valid(${column}) = 1`;
         let sql: string;
-        const baseCondition = `(json_error_position(${column}) = 0 OR ${column} IS NULL)`;
+        const baseCondition = `(${isValidExpr} OR ${column} IS NULL)`;
         if (isJsonbSupported()) {
           sql = `UPDATE ${table} SET ${column} = CASE WHEN typeof(${column}) = 'blob' THEN jsonb_set(ifnull(${column}, '{}'), ?, json(?)) ELSE json_set(ifnull(${column}, '{}'), ?, json(?)) END WHERE ${baseCondition}${whereSql ? " AND (" + whereSql + ")" : ""}`;
           queryParams.push(input.path, valueJson, input.path, valueJson, ...whereParams);
@@ -258,8 +260,9 @@ export function createJsonRemoveTool(adapter: SqliteAdapter): ToolDefinition {
         // validateWhereClause() removed
         const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
         
+        const isValidExpr = isJsonbSupported() ? `json_error_position(${column}) = 0` : `json_valid(${column}) = 1`;
         let sql: string;
-        const baseCondition = `(json_error_position(${column}) = 0 OR ${column} IS NULL)`;
+        const baseCondition = `(${isValidExpr} OR ${column} IS NULL)`;
         if (isJsonbSupported()) {
           sql = `UPDATE ${table} SET ${column} = CASE WHEN typeof(${column}) = 'blob' THEN jsonb_remove(${column}, ?) ELSE json_remove(${column}, ?) END WHERE ${baseCondition}${whereSql ? " AND (" + whereSql + ")" : ""}`;
           queryParams.push(input.path, input.path, ...whereParams);
@@ -319,7 +322,8 @@ export function createJsonTypeTool(adapter: SqliteAdapter): ToolDefinition {
         const path = input.path ?? "$";
         validateJsonPath(path);
 
-        let sql = `SELECT CASE WHEN ${column} IS NULL THEN NULL WHEN json_error_position(${column}) = 0 THEN json_type(${column}, ?) ELSE 'invalid' END as type FROM ${table}`;
+        const isValidExpr = isJsonbSupported() ? `json_error_position(${column}) = 0` : `json_valid(${column}) = 1`;
+        let sql = `SELECT CASE WHEN ${column} IS NULL THEN NULL WHEN ${isValidExpr} THEN json_type(${column}, ?) ELSE 'invalid' END as type FROM ${table}`;
         queryParams.push(path);
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
@@ -378,7 +382,8 @@ export function createJsonArrayLengthTool(
         const path = input.path ?? "$";
         validateJsonPath(path);
 
-        let sql = `SELECT CASE WHEN json_error_position(${column}) = 0 THEN CASE WHEN json_type(${column}, ?) = 'array' THEN json_array_length(${column}, ?) ELSE NULL END ELSE NULL END as length FROM ${table}`;
+        const isValidExpr = isJsonbSupported() ? `json_error_position(${column}) = 0` : `json_valid(${column}) = 1`;
+        let sql = `SELECT CASE WHEN ${isValidExpr} THEN CASE WHEN json_type(${column}, ?) = 'array' THEN json_array_length(${column}, ?) ELSE NULL END ELSE NULL END as length FROM ${table}`;
         queryParams.push(path, path);
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
@@ -450,7 +455,8 @@ export function createJsonArrayAppendTool(
         // validateWhereClause() removed
         const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
 
-        const checkSql = `SELECT count(*) as count FROM ${table} WHERE (json_error_position(${column}) = 0 OR ${column} IS NULL) AND (json_type(${column}, ?) NOT IN ('array') AND json_type(${column}, ?) IS NOT NULL)${whereSql ? " AND (" + whereSql + ")" : ""}`;
+        const isValidExpr = isJsonbSupported() ? `json_error_position(${column}) = 0` : `json_valid(${column}) = 1`;
+        const checkSql = `SELECT count(*) as count FROM ${table} WHERE (${isValidExpr} OR ${column} IS NULL) AND (json_type(${column}, ?) NOT IN ('array') AND json_type(${column}, ?) IS NOT NULL)${whereSql ? " AND (" + whereSql + ")" : ""}`;
         const checkParams = [path, path, ...whereParams];
         const checkResult = await adapter.executeReadQuery(checkSql, checkParams);
         const row = checkResult.rows?.[0];
@@ -464,7 +470,7 @@ export function createJsonArrayAppendTool(
         }
 
         let sql: string;
-        const baseCondition = `(json_error_position(${column}) = 0 OR ${column} IS NULL) AND (json_type(${column}, ?) IN ('array') OR json_type(${column}, ?) IS NULL)`;
+        const baseCondition = `(${isValidExpr} OR ${column} IS NULL) AND (json_type(${column}, ?) IN ('array') OR json_type(${column}, ?) IS NULL)`;
         if (isJsonbSupported()) {
           sql = `UPDATE ${table} SET ${column} = CASE WHEN typeof(${column}) = 'blob' THEN jsonb_set(ifnull(${column}, '{}'), ?, json_insert(ifnull(json_extract(${column}, ?), '[]'), '$[#]', json(?))) ELSE json_set(ifnull(${column}, '{}'), ?, json_insert(ifnull(json_extract(${column}, ?), '[]'), '$[#]', json(?))) END WHERE ${baseCondition}${whereSql ? " AND (" + whereSql + ")" : ""}`;
           queryParams.push(path, path, valueJson, path, path, valueJson, path, path, ...whereParams);

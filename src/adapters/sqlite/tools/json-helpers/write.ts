@@ -151,8 +151,8 @@ export function createJsonUpdateTool(adapter: SqliteAdapter): ToolDefinition {
         const valueJson = serializeJson(input.value);
         // validateWhereClause() removed
         const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
-        
-        const baseCondition = `(json_error_position(${safeColumn}) = 0 OR ${safeColumn} IS NULL)`;
+        const isValidExpr = isJsonbSupported() ? `json_error_position(${safeColumn}) = 0` : `json_valid(${safeColumn}) = 1`;
+        const baseCondition = `(${isValidExpr} OR ${safeColumn} IS NULL)`;
         let sql: string;
         
         if (isJsonbSupported()) {
@@ -229,7 +229,8 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
         // Use json_patch for deep merge (RFC 7396) or json_set for shallow merge
         const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
         
-        const baseCondition = `(json_error_position(${safeColumn}) = 0 OR ${safeColumn} IS NULL)`;
+        const isValidExpr = isJsonbSupported() ? `json_error_position(${safeColumn}) = 0` : `json_valid(${safeColumn}) = 1`;
+        const baseCondition = `(${isValidExpr} OR ${safeColumn} IS NULL)`;
         let sql: string;
         
         // Deep merge -> use json_patch
