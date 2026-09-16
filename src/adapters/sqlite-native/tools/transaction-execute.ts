@@ -140,12 +140,35 @@ export function createExecuteInTransactionTool(adapter: NativeSqliteAdapter): To
         }
 
         if (results.length > 50) {
-          const omitted = results.length - 50;
-          results.splice(50);
-          results.push({
-            statement: "TRUNCATED",
-            error: `Results array truncated. Omitted ${omitted} results to conserve payload size.`,
-          });
+          const originalLength = results.length;
+          const errors = results.filter(r => r.error);
+          
+          if (errors.length > 0) {
+            results.length = 0;
+            if (errors.length >= 50) {
+              results.push(...errors.slice(0, 50));
+              results.push({
+                statement: "TRUNCATED",
+                error: `Results array truncated. Omitted ${originalLength - 50} results. Showing only errors.`,
+              });
+            } else {
+              const successesToKeep = 49 - errors.length;
+              const successes = results.filter(r => !r.error);
+              results.push(...successes.slice(0, successesToKeep));
+              results.push({
+                statement: "TRUNCATED",
+                error: `Results array truncated. Omitted ${originalLength - errors.length - successesToKeep} successful results.`,
+              });
+              results.push(...errors);
+            }
+          } else {
+            const omitted = originalLength - 50;
+            results.splice(50);
+            results.push({
+              statement: "TRUNCATED",
+              error: `Results array truncated. Omitted ${omitted} results to conserve payload size.`,
+            });
+          }
         }
 
         return {
@@ -193,12 +216,35 @@ export function createExecuteInTransactionTool(adapter: NativeSqliteAdapter): To
 
         const totalExecuted = results.length;
         if (results.length > 50) {
-          const omitted = results.length - 50;
-          results.splice(50);
-          results.push({
-            statement: "TRUNCATED",
-            error: `Results array truncated. Omitted ${omitted} results to conserve payload size.`,
-          });
+          const originalLength = results.length;
+          const errors = results.filter(r => r.error);
+          
+          if (errors.length > 0) {
+            results.length = 0;
+            if (errors.length >= 50) {
+              results.push(...errors.slice(0, 50));
+              results.push({
+                statement: "TRUNCATED",
+                error: `Results array truncated. Omitted ${originalLength - 50} results. Showing only errors.`,
+              });
+            } else {
+              const successesToKeep = 49 - errors.length;
+              const successes = results.filter(r => !r.error);
+              results.push(...successes.slice(0, successesToKeep));
+              results.push({
+                statement: "TRUNCATED",
+                error: `Results array truncated. Omitted ${originalLength - errors.length - successesToKeep} successful results.`,
+              });
+              results.push(...errors);
+            }
+          } else {
+            const omitted = originalLength - 50;
+            results.splice(50);
+            results.push({
+              statement: "TRUNCATED",
+              error: `Results array truncated. Omitted ${omitted} results to conserve payload size.`,
+            });
+          }
         }
 
         return {
