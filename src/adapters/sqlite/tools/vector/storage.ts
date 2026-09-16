@@ -11,6 +11,12 @@ import type {
   ToolDefinition,
   RequestContext,
 } from "../../../../types/index.js";
+
+function getUnqualifiedTableName(tableName: string): string {
+  const parts = tableName.split(".");
+  return parts[parts.length - 1] ?? tableName;
+}
+
 import {
   write,
   idempotent,
@@ -112,10 +118,12 @@ export async function validateDimensions(
   let expectedDims: number | undefined;
   let hasDimsColumn = false;
 
+  const unqualifiedName = getUnqualifiedTableName(tableName);
+
   // Try DDL-based check first (works even on empty tables)
   const ddlResult = await adapter.executeReadQuery(
     `SELECT sql FROM sqlite_master WHERE type='table' AND name COLLATE NOCASE = ? UNION ALL SELECT sql FROM sqlite_temp_master WHERE type='table' AND name COLLATE NOCASE = ?`,
-    [tableName, tableName],
+    [unqualifiedName, unqualifiedName],
   );
   const ddlSql = ddlResult.rows?.[0]?.["sql"] as string | undefined;
   if (ddlSql) {
@@ -307,11 +315,12 @@ export function createVectorBatchStoreTool(
         // Validate table exists before early-returning for empty items
         const table = sanitizeIdentifier(input.table);
         if (input.items.length === 0) {
+          const unqualifiedName = getUnqualifiedTableName(input.table);
           // Verify the table exists even with no items to avoid silent success on nonexistent tables
           const checkSql = `SELECT name FROM sqlite_master WHERE type='table' AND name COLLATE NOCASE = ? UNION ALL SELECT name FROM sqlite_temp_master WHERE type='table' AND name COLLATE NOCASE = ?`;
           const checkResult = await adapter.executeReadQuery(checkSql, [
-            input.table,
-            input.table,
+            unqualifiedName,
+            unqualifiedName,
           ]);
           if (!checkResult.rows || checkResult.rows.length === 0) {
             throw new ResourceNotFoundError(
@@ -459,11 +468,12 @@ export function createVectorDeleteTool(adapter: SqliteAdapter): ToolDefinition {
         const input = VectorDeleteSchema.parse(params);
 
         if (input.ids.length === 0) {
+          const unqualifiedName = getUnqualifiedTableName(input.table);
           // Verify the table exists even with no items to avoid silent success on nonexistent tables
           const checkSql = `SELECT name FROM sqlite_master WHERE type='table' AND name COLLATE NOCASE = ? UNION ALL SELECT name FROM sqlite_temp_master WHERE type='table' AND name COLLATE NOCASE = ?`;
           const checkResult = await adapter.executeReadQuery(checkSql, [
-            input.table,
-            input.table,
+            unqualifiedName,
+            unqualifiedName,
           ]);
           if (!checkResult.rows || checkResult.rows.length === 0) {
             throw new ResourceNotFoundError(
