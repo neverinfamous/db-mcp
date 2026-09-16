@@ -37,16 +37,16 @@ export async function validateTableExists(
     );
   }
 
-  let query = "SELECT 1 FROM pragma_table_list(?) WHERE type IN ('table', 'view', 'virtual', 'shadow')";
+  let pragmaQuery = "SELECT 1 FROM pragma_table_list(?) WHERE type IN ('table', 'view', 'virtual', 'shadow')";
   const params: unknown[] = [table];
 
   if (schema) {
-    query += " AND LOWER(schema) = LOWER(?)";
+    pragmaQuery += " AND LOWER(schema) = LOWER(?)";
     params.push(schema);
   }
-  query += " LIMIT 1";
+  pragmaQuery += " LIMIT 1";
 
-  const tableCheck = await adapter.executeReadQuery(query, params);
+  const tableCheck = await adapter.executeReadQuery(pragmaQuery, params);
 
   if (!tableCheck.rows || tableCheck.rows.length === 0) {
     throw new ResourceNotFoundError(
@@ -74,11 +74,23 @@ export async function validateColumnExists(
   // First check if the table exists
   await validateTableExists(adapter, tableName);
 
-  // Then check if the column exists
-  const result = await adapter.executeReadQuery(
-    "SELECT name FROM pragma_table_info(?) WHERE LOWER(name) = LOWER(?) LIMIT 1",
-    [tableName, columnName],
-  );
+  let schema: string | null = null;
+  let table = tableName;
+  const parts = tableName.split(".");
+  if (parts.length === 2 && parts[0] && parts[1]) {
+    schema = parts[0];
+    table = parts[1];
+  }
+
+  let pragmaQuery = "SELECT name FROM pragma_table_info(?) WHERE LOWER(name) = LOWER(?) LIMIT 1";
+  const params: unknown[] = [table, columnName];
+  if (schema) {
+    pragmaQuery = "SELECT name FROM pragma_table_info(?, ?) WHERE LOWER(name) = LOWER(?) LIMIT 1";
+    params.length = 0;
+    params.push(table, schema, columnName);
+  }
+
+  const result = await adapter.executeReadQuery(pragmaQuery, params);
   if (!result.rows || result.rows.length === 0) {
     throw new ResourceNotFoundError(
       `Column '${columnName}' not found in table '${tableName}'`,
@@ -106,11 +118,23 @@ export async function validateColumnsExist(
   // Validate table existence once
   await validateTableExists(adapter, tableName);
 
-  // Fetch all column names in a single PRAGMA query
-  const pragmaResult = await adapter.executeReadQuery(
-    "SELECT name FROM pragma_table_info(?)",
-    [tableName],
-  );
+  let schema: string | null = null;
+  let table = tableName;
+  const parts = tableName.split(".");
+  if (parts.length === 2 && parts[0] && parts[1]) {
+    schema = parts[0];
+    table = parts[1];
+  }
+
+  let pragmaQuery = "SELECT name FROM pragma_table_info(?)";
+  const params: unknown[] = [table];
+  if (schema) {
+    pragmaQuery = "SELECT name FROM pragma_table_info(?, ?)";
+    params.length = 0;
+    params.push(table, schema);
+  }
+
+  const pragmaResult = await adapter.executeReadQuery(pragmaQuery, params);
   const existingColumns = new Set<string>();
   for (const row of pragmaResult.rows ?? []) {
     if (typeof row["name"] === "string") {

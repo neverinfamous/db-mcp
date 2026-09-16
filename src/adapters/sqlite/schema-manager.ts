@@ -325,11 +325,16 @@ export class SchemaManager {
     const cached = this.getCached(cacheKey) as TableInfo | undefined;
     if (cached) return cached;
 
-    // Use quoteIdentifier to safely construct queries for any valid SQLite table name
+    // Use quoteIdentifier to safely construct queries
+    let pragmaQuery = `PRAGMA table_xinfo(${quoteIdentifier(tableName)})`;
+    const parts = tableName.split(".");
+    if (parts.length === 2 && parts[0] && parts[1]) {
+      pragmaQuery = `PRAGMA ${quoteIdentifier(parts[0])}.table_xinfo(${quoteIdentifier(parts[1])})`;
+    } else if (parts.length > 2) {
+      throw new Error(`Invalid table identifier: ${tableName}`);
+    }
+    const result = await this.executor.executeReadQuery(pragmaQuery);
     const safeTable = quoteIdentifier(tableName);
-    const result = await this.executor.executeReadQuery(
-      `PRAGMA table_xinfo(${safeTable})`,
-    );
 
     if (!result.rows || result.rows.length === 0) {
       const tablesResult = await this.executor.executeReadQuery("SELECT name FROM sqlite_master WHERE type IN ('table', 'view')");

@@ -1,6 +1,7 @@
 import type { SqliteAdapter } from "../sqlite-adapter.js";
 import type { SchemaInfo, TableInfo, IndexInfo } from "../../../types/index.js";
 import { DbMcpError, ErrorCategory } from "../../../utils/errors/index.js";
+import { quoteIdentifier } from "../../../utils/identifiers.js";
 import type { ColumnInfo } from "../../../types/index.js";
 import {
   SQLITE_PRAGMA_NULLABLE,
@@ -72,16 +73,24 @@ export async function fallBackDescribeTable(
   adapter: SqliteAdapter,
   tableName: string,
 ): Promise<TableInfo> {
-  if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(tableName)) {
+  if (!/^[a-zA-Z_][a-zA-Z0-9_\.]*$/.test(tableName)) {
     throw new DbMcpError(
       "Invalid table name",
       "SQLITE_INVALID_TABLE",
       ErrorCategory.VALIDATION,
     );
   }
-  const result = await adapter.executeReadQuery(
-    `PRAGMA table_info("${tableName}")`,
-  );
+
+  const safeTable = quoteIdentifier(tableName);
+  let pragmaQuery = `PRAGMA table_info(${safeTable})`;
+  const parts = tableName.split(".");
+  if (parts.length === 2 && parts[0] && parts[1]) {
+    pragmaQuery = `PRAGMA ${quoteIdentifier(parts[0])}.table_info(${quoteIdentifier(parts[1])})`;
+  } else if (parts.length > 2) {
+    throw new DbMcpError(`Invalid table identifier: ${tableName}`, "INVALID_TABLE", ErrorCategory.VALIDATION);
+  }
+
+  const result = await adapter.executeReadQuery(pragmaQuery);
   const rows = result.rows ?? [];
   if (rows.length === 0) {
     throw new DbMcpError(
@@ -109,23 +118,26 @@ export async function fallBackDescribeTable(
     }
   }
   const countResult = await adapter.executeReadQuery(
-    `SELECT COUNT(*) as count FROM "${tableName}"`,
+    `SELECT COUNT(*) as count FROM ${safeTable}`,
   );
   const rowCount = (countResult.rows?.[0]?.["count"] as number) ?? 0;
 
   let strict = false;
   try {
-    const listResult = await adapter.executeReadQuery(
-      `PRAGMA table_list("${tableName}")`,
-    );
+    let listQuery = `PRAGMA table_list(${safeTable})`;
+    if (parts.length === 2 && parts[0] && parts[1]) {
+        listQuery = `PRAGMA ${quoteIdentifier(parts[0])}.table_list(${quoteIdentifier(parts[1])})`;
+    }
+    const listResult = await adapter.executeReadQuery(listQuery);
     if (listResult.rows && listResult.rows.length > 0) {
       strict = listResult.rows[0]?.["strict"] === 1;
     }
   } catch {
     try {
+      const actualTable = parts.length === 2 && parts[1] ? parts[1] : tableName;
       const ddlResult = await adapter.executeReadQuery(
         "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
-        [tableName],
+        [actualTable],
       );
       const ddl = (ddlResult.rows?.[0]?.["sql"] as string) ?? "";
       if (/\)\s*STRICT/i.test(ddl)) {
