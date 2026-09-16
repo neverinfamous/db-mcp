@@ -100,6 +100,13 @@ const ERROR_SUGGESTIONS: {
     code: "OBJECT_NOT_FOUND",
   },
   {
+    pattern: /no such function/i,
+    suggestion:
+      "The specified function does not exist. Ensure you are using built-in SQLite functions or that the required extension is loaded.",
+    category: ErrorCategory.VALIDATION,
+    code: "FUNCTION_NOT_FOUND",
+  },
+  {
     pattern: /no such column[:\s]*(['"]?)([a-zA-Z0-9_.]+)\1/i,
     suggestion:
       "Column not found. Use sqlite_describe_table to see available columns.",
