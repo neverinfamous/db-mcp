@@ -226,7 +226,7 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
         `;
 
         if (input.table !== undefined) {
-          sql += ` AND "tbl_name" = ?`;
+          sql += ` AND "tbl_name" = ? COLLATE NOCASE`;
           queryParams.push(input.table);
         }
         sql += " ORDER BY tbl_name, name";

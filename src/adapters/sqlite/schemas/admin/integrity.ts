@@ -51,7 +51,7 @@ export const IndexStatsSchema = z.object({
     .optional()
     .default(true)
     .describe(
-      "Exclude SpatiaLite system indexes (default: true). Set to false to include all indexes.",
+      "Exclude system indexes including SpatiaLite and SQLite autoindexes (default: true). Set to false to include all indexes.",
     ),
 }).strict();
 

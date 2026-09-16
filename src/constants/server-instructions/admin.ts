@@ -71,7 +71,7 @@ sqlite_wal({ action: "checkpoint", checkpointMode: "TRUNCATE" }); // checkpoint 
 
 ## Index & Stats
 
-- \`sqlite_index_stats({ table: "orders" })\` — stats for explicit indexes
+- \`sqlite_index_stats({ table: "orders" })\` — stats for explicit indexes (excludes SQLite autoindexes by default, use \`excludeSystemIndexes: false\` to include)
 
 ## Views
 
