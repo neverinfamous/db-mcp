@@ -5,6 +5,15 @@ import { resolveAliases } from "../../types.js";
 /**
  * Index entry for get_indexes
  */
+
+const coerceBoolean = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    if (val.toLowerCase() === "true") return true;
+    if (val.toLowerCase() === "false") return false;
+  }
+  return val;
+};
+
 const IndexEntrySchema = z.object({
   name: z.string(),
   table: z.string(),
@@ -52,9 +61,9 @@ export const CreateIndexSchema = z.preprocess(
     name: z.string().optional().describe("Alias for indexName"),
     table: z.string().min(1).describe("Table to create index on"),
     tableName: z.string().optional().describe("Alias for table"),
-    columns: z.array(z.string()).min(1).describe("Columns to index"),
-    unique: z.boolean().optional().default(false).describe("Create unique index"),
-    ifNotExists: z.boolean().optional().default(true),
+    columns: z.array(z.string()).describe("Columns to index"),
+    unique: z.preprocess(coerceBoolean, z.boolean().optional().default(false)).describe("Create unique index"),
+    ifNotExists: z.preprocess(coerceBoolean, z.boolean().optional().default(true)),
     condition: z.string().optional().describe("Optional WHERE condition for partial indexes"),
     where: z.string().optional().describe("Alias for condition"),
   })
@@ -63,10 +72,7 @@ export const CreateIndexSchema = z.preprocess(
 export const GetIndexesSchema = z.object({
   table: z.string().min(1).optional().describe("Filter indexes by table name"),
   tableName: z.string().optional().describe("Alias for table"),
-  excludeSystemIndexes: z
-    .boolean()
-    .optional()
-    .default(true)
+  excludeSystemIndexes: z.preprocess(coerceBoolean, z.boolean().optional().default(true))
     .describe(
       "Exclude SpatiaLite system indexes (idx_spatial_ref_sys, idx_srid_geocols, etc.)",
     ),
@@ -77,10 +83,7 @@ export const DropIndexSchema = z.preprocess(
   z.object({
     indexName: z.string().min(1).describe("Name of the index to drop"),
     name: z.string().optional().describe("Alias for indexName"),
-    ifExists: z
-      .boolean()
-      .optional()
-      .default(false)
+    ifExists: z.preprocess(coerceBoolean, z.boolean().optional().default(false))
       .describe("Add IF EXISTS clause"),
   })
 );
