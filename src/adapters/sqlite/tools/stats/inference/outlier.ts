@@ -75,14 +75,11 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
           const total = Number(statsResult.rows?.[0]?.["total"] ?? 0);
 
           if (total === 0) {
-            return {
-              success: true,
-              method: "zscore",
-              stats: { mean: 0, stdDev: 0, lowerBound: 0, upperBound: 0 },
-              outlierCount: 0,
-              totalRows: 0,
-              outliers: [],
-            };
+            throw new DbMcpError(
+              `Insufficient data in table '${input.table}' for outlier detection (need at least 1 point, got 0)`,
+              "STATS_INSUFFICIENT_SAMPLE",
+              ErrorCategory.VALIDATION,
+            );
           }
 
           const mean = Number(rawMean ?? 0);
@@ -201,14 +198,11 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
           const n = values.length;
 
           if (n === 0) {
-            return {
-              success: true,
-              method: "iqr",
-              stats: { q1: 0, q3: 0, iqr: 0, lowerBound: 0, upperBound: 0 },
-              outlierCount: 0,
-              totalRows: 0,
-              outliers: [],
-            };
+            throw new DbMcpError(
+              `Insufficient data in table '${input.table}' for outlier detection (need at least 1 point, got 0)`,
+              "STATS_INSUFFICIENT_SAMPLE",
+              ErrorCategory.VALIDATION,
+            );
           }
 
           const q1Idx = Math.floor(n * 0.25);

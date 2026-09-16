@@ -143,6 +143,8 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
         if (
           !Number.isFinite(coefficients.intercept) ||
           (coefficients.linear !== undefined && !Number.isFinite(coefficients.linear)) ||
+          (coefficients.quadratic !== undefined && !Number.isFinite(coefficients.quadratic)) ||
+          (coefficients.cubic !== undefined && !Number.isFinite(coefficients.cubic)) ||
           !Number.isFinite(rSquared)
         ) {
           throw new DbMcpError(
