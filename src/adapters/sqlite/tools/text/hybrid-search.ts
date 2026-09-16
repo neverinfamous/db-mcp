@@ -103,12 +103,13 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
         let vecResult;
         try {
           vecResult = await adapter.executeReadQuery(vecSql, []);
-        } catch (err: any) {
-          if (err.code === "COLUMN_NOT_FOUND" && err.details?.resourceName === "rowid") {
-            const tableInfo = await adapter.schemaManager.getTableInfo(input.table);
-            const pkCol = tableInfo?.columns?.find(c => c.primaryKey);
-            if (pkCol) {
-              const pkName = sanitizeIdentifier(pkCol.name);
+        } catch (err: unknown) {
+          const isColError = typeof err === "object" && err !== null && "code" in err && (err as Record<string, unknown>).code === "COLUMN_NOT_FOUND" && ((err as Record<string, unknown>).details as Record<string, unknown>)?.resourceName === "rowid";
+          if (isColError) {
+            const tableInfo = await adapter.executeReadQuery(`PRAGMA table_info(${table})`);
+            const pkCol = tableInfo.rows?.find(r => Number(r["pk"]) > 0);
+            if (pkCol && pkCol["name"]) {
+              const pkName = sanitizeIdentifier(String(pkCol["name"]));
               vecSql = `SELECT ${pkName} as id, CASE WHEN json_valid(${vectorColumn}, 9) THEN json(${vectorColumn}) ELSE ${vectorColumn} END as vec FROM ${table} WHERE ${vectorColumn} IS NOT NULL LIMIT 10000`;
               vecResult = await adapter.executeReadQuery(vecSql, []);
             } else {

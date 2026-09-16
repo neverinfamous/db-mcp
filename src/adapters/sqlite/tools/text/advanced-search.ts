@@ -70,12 +70,13 @@ export function createAdvancedSearchTool(
         let result;
         try {
           result = await adapter.executeReadQuery(query, queryParams);
-        } catch (err: any) {
-          if (err.code === "COLUMN_NOT_FOUND" && err.details?.resourceName === "rowid") {
-            const tableInfo = await adapter.schemaManager.getTableInfo(input.table);
-            const pkCol = tableInfo?.columns?.find(c => c.primaryKey);
-            if (pkCol) {
-              const pkName = sanitizeIdentifier(pkCol.name);
+        } catch (err: unknown) {
+          const isColError = typeof err === "object" && err !== null && "code" in err && (err as Record<string, unknown>).code === "COLUMN_NOT_FOUND" && ((err as Record<string, unknown>).details as Record<string, unknown>)?.resourceName === "rowid";
+          if (isColError) {
+            const tableInfo = await adapter.executeReadQuery(`PRAGMA table_info(${table})`);
+            const pkCol = tableInfo.rows?.find(r => Number(r["pk"]) > 0);
+            if (pkCol && pkCol["name"]) {
+              const pkName = sanitizeIdentifier(String(pkCol["name"]));
               query = `SELECT ${pkName} as id, ${column} AS value FROM ${table} WHERE ${column} IS NOT NULL${conditions} LIMIT 10000`;
               result = await adapter.executeReadQuery(query, queryParams);
             } else {
