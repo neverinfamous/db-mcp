@@ -204,6 +204,13 @@ const ERROR_SUGGESTIONS: {
     code: "DATABASE_OPEN_FAILED",
   },
   {
+    pattern: /PRIMARY KEY missing on table/i,
+    suggestion:
+      "A PRIMARY KEY is required for tables created WITHOUT ROWID.",
+    category: ErrorCategory.VALIDATION,
+    code: "MISSING_PRIMARY_KEY",
+  },
+  {
     pattern: /too many attached databases/i,
     suggestion:
       "SQLite allows a maximum of 10 attached databases by default. Detach an existing database before attaching a new one.",
