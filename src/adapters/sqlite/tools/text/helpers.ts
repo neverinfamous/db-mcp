@@ -80,11 +80,11 @@ export function sanitizeFtsQuery(query: string): string {
   // 6. Wrap words containing special chars in double quotes if not already quoted.
   // This prevents FTS5 syntax errors (e.g. from dangling single quotes).
   // Also wrap reserved operators (AND/OR/NOT) if used as search terms (e.g. title:AND or AND*)
-  clean = clean.replace(/(^|\s|:)(?!")([^\s":]+?)(?!")(\*?)(?=\s|$)/g, (match, prefix, word, ast) => {
+  clean = clean.replace(/(^|\s|:)(?!")([^\s":]+?)(?!")(\*?)(?=\s|$)/g, (match: string, prefix: string, word: string, ast: string) => {
     const isOperator = /^(AND|OR|NOT)$/i.test(word);
     
     // If it's a bare operator (not a column filter, no asterisk), leave it as an operator
-    if (isOperator && prefix !== ":" && !ast) {
+    if (isOperator && prefix !== ":" && ast === "") {
       return match;
     }
     
