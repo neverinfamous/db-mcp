@@ -408,40 +408,67 @@ export function createVectorBatchStoreTool(
 
         const coreCols = new Set([input.idColumn.toLowerCase(), input.vectorColumn.toLowerCase(), "dimensions"]);
         
-        for (const [groupKey, items] of groups.entries()) {
-          const metadataKeysArr = JSON.parse(groupKey) as string[];
-          for (const key of metadataKeysArr) {
-            if (coreCols.has(key.toLowerCase())) {
-              throw new ValidationError(`Metadata key '${key}' conflicts with core column`, "INVALID_METADATA");
-            }
+        const isTxnSupported = adapter.getCapabilities().transactions;
+        let inTxn = false;
+        if (isTxnSupported) {
+          try {
+            await adapter.executeWriteQuery("BEGIN IMMEDIATE;");
+            inTxn = true;
+          } catch {
+            // Already in a transaction, or BEGIN not supported
           }
-          
-          let metadataCols = "";
-          let metadataUpdates = "";
-          
-          const escapePath = (k: string): string => '"' + k.replace(/"/g, '\\"') + '"';
-          
-          if (metadataKeysArr.length > 0) {
-            metadataCols = ", " + metadataKeysArr.map(k => sanitizeIdentifier(k)).join(", ");
-            metadataUpdates = ", " + metadataKeysArr.map(k => `${sanitizeIdentifier(k)} = excluded.${sanitizeIdentifier(k)}`).join(", ");
+        }
+        
+        let stored = 0;
+        try {
+          for (const [groupKey, items] of groups.entries()) {
+            const metadataKeysArr = JSON.parse(groupKey) as string[];
+            for (const key of metadataKeysArr) {
+              if (coreCols.has(key.toLowerCase())) {
+                throw new ValidationError(`Metadata key '${key}' conflicts with core column`, "INVALID_METADATA");
+              }
+            }
+            
+            let metadataCols = "";
+            let metadataUpdates = "";
+            
+            const escapePath = (k: string): string => '"' + k.replace(/"/g, '\\"') + '"';
+            
+            if (metadataKeysArr.length > 0) {
+              metadataCols = ", " + metadataKeysArr.map(k => sanitizeIdentifier(k)).join(", ");
+              metadataUpdates = ", " + metadataKeysArr.map(k => `${sanitizeIdentifier(k)} = excluded.${sanitizeIdentifier(k)}`).join(", ");
+            }
+
+            // Use json_each to execute the batch in a single atomic statement per group
+            let selectCols = `json_extract(value, '$.id'), json_extract(value, '$.vector')`;
+            if (hasDimsColumn) {
+               selectCols += `, json_array_length(json_extract(value, '$.vector'))`;
+            }
+            
+            for (const key of metadataKeysArr) {
+               selectCols += `, json_extract(value, '$.metadata.${escapePath(key)}')`;
+            }
+            
+            const sql = hasDimsColumn
+              ? `INSERT INTO ${table} (${idColumn}, ${vectorColumn}, dimensions${metadataCols}) SELECT ${selectCols} FROM json_each(?) WHERE true ON CONFLICT(${idColumn}) DO UPDATE SET ${vectorColumn} = excluded.${vectorColumn}${metadataUpdates}`
+              : `INSERT INTO ${table} (${idColumn}, ${vectorColumn}${metadataCols}) SELECT ${selectCols} FROM json_each(?) WHERE true ON CONFLICT(${idColumn}) DO UPDATE SET ${vectorColumn} = excluded.${vectorColumn}${metadataUpdates}`;
+              
+            await adapter.executeWriteQuery(sql, [JSON.stringify(items)]);
+            stored += items.length;
           }
 
-          // Use json_each to execute the batch in a single atomic statement per group
-          let selectCols = `json_extract(value, '$.id'), json_extract(value, '$.vector')`;
-          if (hasDimsColumn) {
-             selectCols += `, json_array_length(json_extract(value, '$.vector'))`;
+          if (inTxn) {
+            await adapter.executeWriteQuery("COMMIT;");
           }
-          
-          for (const key of metadataKeysArr) {
-             selectCols += `, json_extract(value, '$.metadata.${escapePath(key)}')`;
+        } catch (error: unknown) {
+          if (inTxn) {
+            try {
+              await adapter.executeWriteQuery("ROLLBACK;");
+            } catch {
+              // Ignore rollback errors
+            }
           }
-          
-          const sql = hasDimsColumn
-            ? `INSERT INTO ${table} (${idColumn}, ${vectorColumn}, dimensions${metadataCols}) SELECT ${selectCols} FROM json_each(?) WHERE true ON CONFLICT(${idColumn}) DO UPDATE SET ${vectorColumn} = excluded.${vectorColumn}${metadataUpdates}`
-            : `INSERT INTO ${table} (${idColumn}, ${vectorColumn}${metadataCols}) SELECT ${selectCols} FROM json_each(?) WHERE true ON CONFLICT(${idColumn}) DO UPDATE SET ${vectorColumn} = excluded.${vectorColumn}${metadataUpdates}`;
-            
-          await adapter.executeWriteQuery(sql, [JSON.stringify(items)]);
-          stored += items.length;
+          throw error;
         }
 
         return {
