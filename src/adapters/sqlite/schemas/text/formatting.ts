@@ -94,7 +94,7 @@ export const TextSplitSchema = z.object({
     .string()
     .optional()
     .describe("Deprecated: Use conditions instead"),
-  limit: z.preprocess(coerceNumber, z.number().int().min(1).max(10000).optional().default(100)),
+  limit: z.preprocess(coerceNumber, z.number().int().min(1).max(10000).optional().default(100)).describe("Maximum number of rows to return"),
 });
 
 export const TextConcatSchema = z.object({
@@ -113,7 +113,7 @@ export const TextConcatSchema = z.object({
     .string()
     .optional()
     .describe("Deprecated: Use conditions instead"),
-  limit: z.preprocess(coerceNumber, z.number().int().min(1).max(10000).optional().default(100)),
+  limit: z.preprocess(coerceNumber, z.number().int().min(1).max(10000).optional().default(100)).describe("Maximum number of rows to return"),
 });
 
 export const TextReplaceSchema = z.object({
@@ -155,7 +155,7 @@ export const TextTrimSchema = z.object({
     .string()
     .optional()
     .describe("Deprecated: Use conditions instead"),
-  limit: z.preprocess(coerceNumber, z.number().int().min(1).max(10000).optional().default(100)),
+  limit: z.preprocess(coerceNumber, z.number().int().min(1).max(10000).optional().default(100)).describe("Maximum number of rows to return"),
 });
 
 export const TextCaseSchema = z.object({
@@ -170,7 +170,7 @@ export const TextCaseSchema = z.object({
     .string()
     .optional()
     .describe("Deprecated: Use conditions instead"),
-  limit: z.preprocess(coerceNumber, z.number().int().min(1).max(10000).optional().default(100)),
+  limit: z.preprocess(coerceNumber, z.number().int().min(1).max(10000).optional().default(100)).describe("Maximum number of rows to return"),
 });
 
 export const TextSubstringSchema = z.object({
@@ -192,7 +192,7 @@ export const TextSubstringSchema = z.object({
     .string()
     .optional()
     .describe("Deprecated: Use conditions instead"),
-  limit: z.preprocess(coerceNumber, z.number().int().min(1).max(10000).optional().default(100)),
+  limit: z.preprocess(coerceNumber, z.number().int().min(1).max(10000).optional().default(100)).describe("Maximum number of rows to return"),
 });
 
 export const TextNormalizeSchema = z.object({
@@ -211,7 +211,7 @@ export const TextNormalizeSchema = z.object({
     .string()
     .optional()
     .describe("Deprecated: Use conditions instead"),
-  limit: z.preprocess(coerceNumber, z.number().int().min(1).max(10000).optional().default(100)),
+  limit: z.preprocess(coerceNumber, z.number().int().min(1).max(10000).optional().default(100)).describe("Maximum number of rows to return"),
 });
 
 export type TextSplitInput = z.infer<typeof TextSplitSchema>;

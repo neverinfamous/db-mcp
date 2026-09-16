@@ -48,10 +48,14 @@ export function createTextSubstringTool(
         const column = sanitizeIdentifier(input.column);
         await validateColumnExists(adapter, input.table, input.column);
 
-        const substrExpr =
-          input.length !== undefined
-            ? `substr(${column}, ${input.start}, ${input.length})`
-            : `substr(${column}, ${input.start})`;
+        let substrExpr = "";
+        if (input.length !== undefined) {
+          substrExpr = `substr(${column}, ?, ?)`;
+          queryParams.push(input.start, input.length);
+        } else {
+          substrExpr = `substr(${column}, ?)`;
+          queryParams.push(input.start);
+        }
 
         let sql = `SELECT rowid as __rowid, ${substrExpr} as substring FROM ${table}`;
         if (input.conditions || input.whereClause) {
