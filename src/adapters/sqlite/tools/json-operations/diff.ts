@@ -26,24 +26,43 @@ import { JsonDiffSchema, JsonDiffOutputSchema } from "../../schemas/json.js";
 const MAX_LIMIT = 100;
 
 function isDeepEqual(a: unknown, b: unknown): boolean {
-  if (a === b) return true;
-  if (typeof a !== "object" || a === null || typeof b !== "object" || b === null) return false;
-  if (Array.isArray(a)) {
-    if (!Array.isArray(b) || a.length !== b.length) return false;
-    for (let i = 0; i < a.length; i++) {
-      if (!isDeepEqual(a[i], b[i])) return false;
-    }
-    return true;
-  }
-  if (Array.isArray(b)) return false;
-  const keysA = Object.keys(a);
-  const keysB = Object.keys(b);
-  if (keysA.length !== keysB.length) return false;
-  for (const key of keysA) {
-    if (!Object.prototype.hasOwnProperty.call(b, key) || !isDeepEqual((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key])) {
+  const stack = [{ a, b }];
+  
+  while (stack.length > 0) {
+    const popped = stack.pop();
+    if (!popped) continue;
+    const { a: currA, b: currB } = popped;
+    
+    if (currA === currB) continue;
+    
+    if (typeof currA !== "object" || currA === null || typeof currB !== "object" || currB === null) {
       return false;
     }
+    
+    if (Array.isArray(currA)) {
+      if (!Array.isArray(currB) || currA.length !== currB.length) return false;
+      for (let i = 0; i < currA.length; i++) {
+        stack.push({ a: currA[i], b: currB[i] });
+      }
+      continue;
+    }
+    
+    if (Array.isArray(currB)) return false;
+    
+    const keysA = Object.keys(currA);
+    const keysB = Object.keys(currB);
+    
+    if (keysA.length !== keysB.length) return false;
+    
+    for (const key of keysA) {
+      if (!Object.prototype.hasOwnProperty.call(currB, key)) return false;
+      stack.push({ 
+        a: (currA as Record<string, unknown>)[key], 
+        b: (currB as Record<string, unknown>)[key] 
+      });
+    }
   }
+  
   return true;
 }
 
@@ -144,7 +163,7 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
               msg.toLowerCase().includes("rowid")
             ) {
               baseSql = baseSql.replace(/^SELECT\s+rowid,/i, "SELECT NULL as rowid,");
-              baseSql = baseSql.replace(/\s+ORDER BY rowid ASC/i, " ORDER BY 1 ASC");
+              baseSql = baseSql.replace(/\s+ORDER BY rowid ASC/i, "");
               const fallbackSql = baseSql + ` LIMIT ${batchSize} OFFSET ${offset}`;
               result = await adapter.executeReadQuery(fallbackSql, queryParams);
             } else {
