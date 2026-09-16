@@ -166,7 +166,7 @@ export const RegressionSchema = z.object({
 export const HypothesisSchema = z.object({
   table: z.string().trim().min(1).describe("Table name"),
   testType: z
-    .string()
+    .enum(["ttest_one", "ttest_two", "chi_square"])
     .describe("Test type: 'ttest_one', 'ttest_two', or 'chi_square'"),
   column: z.string().trim().min(1).describe("Primary column for analysis"),
   column2: z

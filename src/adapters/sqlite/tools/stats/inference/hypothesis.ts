@@ -3,7 +3,6 @@ import {
 
   validateColumnsExist,
   validateNumericColumn,
-  VALID_TEST_TYPES,
 } from "../helpers.js";
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
 import type {
@@ -16,7 +15,6 @@ import {
   formatHandlerError,
   DbMcpError,
   ErrorCategory,
-  ValidationError,
 } from "../../../../../utils/errors/index.js";
 import { HypothesisSchema } from "../../../schemas/stats.js";
 import { StatsHypothesisOutputSchema } from "../../../schemas/stats.js";
@@ -39,17 +37,6 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         const input = HypothesisSchema.parse(params);
 
-        // Handler-side enum validation (schema uses z.string() to prevent raw MCP -32602)
-        if (
-          !input.testType ||
-          !VALID_TEST_TYPES.includes(
-            input.testType as (typeof VALID_TEST_TYPES)[number],
-          )
-        ) {
-          throw new ValidationError(
-            `Invalid testType '${input.testType ?? ""}'. Must be one of: ${VALID_TEST_TYPES.join(", ")}`,
-          );
-        }
 
         const colsToValidate = [input.column];
         if (input.testType === "ttest_two" && input.column2) {
