@@ -61,17 +61,15 @@ export function sanitizeFtsQuery(query: string): string {
     clean = clean.replace(/"/g, "");
   }
 
-  // 3. Remove stray or invalid operators (AND, OR, NOT)
+  // 3. Strip dangling colons (e.g. `title:`) to prevent FTS syntax errors
+  clean = clean.replace(/:\s*(?=\s|$)/g, "");
+
+  // 4. Remove stray or invalid operators (AND, OR, NOT)
   // Remove if they appear at the start or end
   clean = clean.replace(/^(?:\s*(?:AND|OR|NOT))+(?=\s|$)/i, "");
   clean = clean.replace(/(?:^|\s)(?:AND|OR|NOT)(?:\s+(?:AND|OR|NOT))*$/i, "");
   // Replace 2 or more consecutive operators with a single AND
   clean = clean.replace(/(?:\s+(?:AND|OR|NOT)){2,}\s+/gi, " AND ");
-
-  // 4. Wrap words containing special chars (hyphen, dot, @) in double quotes if not already quoted.
-  // This prevents FTS5 syntax errors like "Column 'text' not found" for "Full-text".
-  // Allows optional * at the end for prefix searches.
-  clean = clean.replace(/(^|\s|:)(?!")([a-zA-Z0-9_]+(?:[-@.'][a-zA-Z0-9_]+)+)(?!")(\*?)(?=\s|$)/g, '$1"$2"$3');
 
   // 5. Remove invalid asterisks (FTS5 only supports * at the end of a token for prefix search)
   // Remove * at the beginning of a string or after a space
@@ -79,10 +77,24 @@ export function sanitizeFtsQuery(query: string): string {
   // Remove * that is not at the end of a word token
   clean = clean.replace(/\*(?=[^\s])/g, "");
 
-  // 6. Escape single quotes for SQLite string literals
-  // Notice: The tool handlers often already do `replace(/'/g, "''")`.
-  // We don't do it here to avoid double escaping if we apply this to the raw query string.
-  // Instead, the handlers will do it after sanitization.
+  // 6. Wrap words containing special chars in double quotes if not already quoted.
+  // This prevents FTS5 syntax errors (e.g. from dangling single quotes).
+  // Also wrap reserved operators (AND/OR/NOT) if used as search terms (e.g. title:AND or AND*)
+  clean = clean.replace(/(^|\s|:)(?!")([^\s":]+?)(?!")(\*?)(?=\s|$)/g, (match, prefix, word, ast) => {
+    const isOperator = /^(AND|OR|NOT)$/i.test(word);
+    
+    // If it's a bare operator (not a column filter, no asterisk), leave it as an operator
+    if (isOperator && prefix !== ":" && !ast) {
+      return match;
+    }
+    
+    // Wrap if it contains non-alphanumerics OR if it's an operator used as a search term
+    if (/[^a-zA-Z0-9_]/.test(word) || isOperator) {
+      return `${prefix}"${word}"${ast}`;
+    }
+    
+    return match;
+  });
 
   return clean.trim();
 }
