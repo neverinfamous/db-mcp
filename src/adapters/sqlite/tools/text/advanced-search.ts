@@ -71,7 +71,7 @@ export function createAdvancedSearchTool(
         try {
           result = await adapter.executeReadQuery(query, queryParams);
         } catch (err: unknown) {
-          const isColError = typeof err === "object" && err !== null && "code" in err && (err as Record<string, unknown>).code === "COLUMN_NOT_FOUND" && ((err as Record<string, unknown>).details as Record<string, unknown>)?.resourceName === "rowid";
+          const isColError = typeof err === "object" && err !== null && "code" in err && (err as Record<string, unknown>)["code"] === "COLUMN_NOT_FOUND" && ((err as Record<string, unknown>)["details"] as Record<string, unknown>)?.["resourceName"] === "rowid";
           if (isColError) {
             const tableInfo = await adapter.executeReadQuery(`PRAGMA table_info(${table})`);
             const pkCol = tableInfo.rows?.find(r => Number(r["pk"]) > 0);
