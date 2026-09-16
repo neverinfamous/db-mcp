@@ -83,6 +83,10 @@ export function serializeJson(data: unknown): string {
       }
 
       if (value !== null && typeof value === "object") {
+        // Handle raw ArrayBuffer
+        if (value instanceof ArrayBuffer || Object.prototype.toString.call(value) === '[object ArrayBuffer]') {
+          return Array.from(new Uint8Array(value as ArrayBuffer));
+        }
         // Handle TypedArrays (Float32Array, Uint8Array, etc.)
         if (ArrayBuffer.isView(value)) {
           return Array.from(value as unknown as ArrayLike<unknown>);
