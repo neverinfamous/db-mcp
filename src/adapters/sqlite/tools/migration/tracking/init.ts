@@ -56,8 +56,9 @@ export function createMigrationInitTool(
         const countResult = await adapter.executeReadQuery(
           `SELECT COUNT(*) as cnt FROM "${MIGRATIONS_TABLE}"`,
         );
-        const count =
-          (countResult.rows?.[0]?.["cnt"] as number | undefined) ?? 0;
+        const count = countResult.rows?.[0]?.["cnt"] != null 
+          ? Number(countResult.rows[0]["cnt"]) 
+          : 0;
 
         return {
           success: true,

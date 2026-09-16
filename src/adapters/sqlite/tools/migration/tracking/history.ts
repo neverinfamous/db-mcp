@@ -47,11 +47,11 @@ export function createMigrationHistoryTool(
         let query = `SELECT id, version, description, applied_at, applied_by, migration_hash, source_system, status, rolled_back_at FROM "${MIGRATIONS_TABLE}"`;
         const conditions: string[] = [];
 
-        if (input.status) {
+        if (input.status !== undefined) {
           conditions.push("status = ?");
           queryParams.push(input.status);
         }
-        if (input.sourceSystem) {
+        if (input.sourceSystem !== undefined) {
           conditions.push("source_system = ?");
           queryParams.push(input.sourceSystem);
         }
