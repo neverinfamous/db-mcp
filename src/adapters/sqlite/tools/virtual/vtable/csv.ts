@@ -127,9 +127,15 @@ export function createCsvTableTool(adapter: SqliteAdapter): ToolDefinition {
         const sql = `CREATE VIRTUAL TABLE ${safeTableName} USING csv(${options.join(", ")})`;
         await adapter.executeWriteQuery(sql);
 
-        const colResult = await adapter.executeWriteQuery(
-          `PRAGMA table_info(${safeTableName})`,
-        );
+        let pragmaSql = `PRAGMA table_info(${safeTableName})`;
+        const parts = input.tableName.split(".");
+        if (parts.length > 1 && parts[0] !== undefined) {
+          const schema = parts[0].replace(/"/g, '""');
+          const table = parts.slice(1).join(".").replace(/"/g, '""');
+          pragmaSql = `PRAGMA "${schema}".table_info("${table}")`;
+        }
+        
+        const colResult = await adapter.executeWriteQuery(pragmaSql);
         const columns = (colResult.rows ?? []).map((row) =>
           typeof row["name"] === "string" ? row["name"] : "",
         );
