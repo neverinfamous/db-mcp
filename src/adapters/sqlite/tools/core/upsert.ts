@@ -167,6 +167,20 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
             explicitUpdateCols ??
             columns.filter((c) => !input.conflictColumns.includes(c));
 
+          if (explicitUpdateCols !== undefined) {
+            const missingCols = explicitUpdateCols.filter((c) => !columns.includes(c));
+            if (missingCols.length > 0) {
+              return {
+                ...formatHandlerError(
+                  new ValidationError(
+                    `updateColumns contains columns not present in data: ${missingCols.join(", ")}`
+                  )
+                ),
+                rowsAffected: 0,
+              };
+            }
+          }
+
           if (colsToUpdate.length > 0) {
             const updateSets = colsToUpdate
               .map(
