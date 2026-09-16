@@ -341,16 +341,12 @@ export function createJsonCollectionTool(
         const dataCol = input.dataColumn ?? "data";
         const sqls: string[] = [];
 
-        // Check if table already exists
-        const checkSql =
-          "SELECT count(*) as count FROM sqlite_master WHERE type='table' AND LOWER(name)=LOWER(?)";
-        const checkResult = await adapter.executeReadQuery(checkSql, [
-          input.tableName,
-        ]);
-        const tableCount = checkResult.rows?.[0]
-          ? Number(checkResult.rows[0]["count"])
-          : 0;
-        if (tableCount > 0) {
+        // Check if table already exists using PRAGMA table_info which respects schema prefixes
+        const checkSql = `PRAGMA table_info(${safeTableName})`;
+        const checkResult = await adapter.executeReadQuery(checkSql, []);
+        const tableExists = checkResult.rows && checkResult.rows.length > 0;
+        
+        if (tableExists) {
           throw new QueryError(
             `Table '${input.tableName}' already exists`,
             "TABLE_EXISTS",
