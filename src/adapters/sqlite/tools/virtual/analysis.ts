@@ -1,4 +1,4 @@
-import { VacuumOutputSchema, VacuumSchema } from "../../schemas/admin.js";
+import { VacuumOutputSchema, VacuumSchema, type VacuumInput } from "../../schemas/admin.js";
 /**
  * Database Analysis Tools
  *
@@ -22,7 +22,7 @@ import {
   isSpatialiteSystemTable,
   isSpatialiteSystemIndex,
 } from "../core/index.js";
-import { DbStatSchema } from "../../schemas/virtual.js";
+import { DbStatSchema, type DbStatInput } from "../../schemas/virtual.js";
 
 export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
   return {
@@ -34,7 +34,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
     requiredScopes: ["read"],
     annotations: readOnly("Database Stats"),
     handler: async (params: unknown, _context: RequestContext) => {
-      let input;
+      let input: DbStatInput;
 
       try {
         input = DbStatSchema.parse(params);
@@ -42,6 +42,18 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
+
+      // Parse schema.table if provided
+      let dbName = "main";
+      let tableName = input.table;
+      if (typeof input.table === "string") {
+        const parts = input.table.split(".");
+        if (parts.length === 2 && typeof parts[0] === "string" && typeof parts[1] === "string") {
+          dbName = parts[0];
+          tableName = parts[1];
+        }
+      }
+      const dbNameEscaped = typeof dbName === "string" ? dbName.replace(/'/g, "''") : "main";
 
       try {
         let allowedTablesSql = "";
@@ -72,10 +84,10 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
               SUM(unused) as total_unused,
               SUM(ncell) as total_cells,
               MAX(mx_payload) as max_payload
-            FROM dbstat`;
+            FROM dbstat('${dbNameEscaped}')`;
 
-          if (input.table) {
-            sql += ` WHERE name = '${input.table.replace(/'/g, "''")}'`;
+          if (tableName !== undefined) {
+            sql += ` WHERE name = '${tableName.replace(/'/g, "''")}'`;
           } else if (input.excludeSystemTables) {
             sql += allowedTablesSql;
           }
@@ -102,9 +114,10 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
             }
           }
 
-          if (input.table && tables.length === 0) {
+          if (tableName !== undefined && tables.length === 0) {
+            const schemaPrefix = dbName === "main" ? "" : `${quoteIdentifier(dbName)}.`;
             const tableCheck = await adapter.executeReadQuery(
-              `SELECT name FROM sqlite_master WHERE type IN ('table', 'index') AND name='${input.table.replace(/'/g, "''")}'`
+              `SELECT name FROM ${schemaPrefix}sqlite_master WHERE type IN ('table', 'index') AND name='${tableName.replace(/'/g, "''")}'`
             );
             if (!tableCheck.rows || tableCheck.rows.length === 0) {
               throw new ResourceNotFoundError(
@@ -113,7 +126,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
                 {
                   suggestion: "Run sqlite_list_tables to see available tables",
                   resourceType: "table",
-                  resourceName: input.table,
+                  resourceName: input.table ?? "unknown",
                 }
               );
             }
@@ -129,10 +142,10 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Default mode: raw page-level stats
         let sql = `SELECT name, path, pageno, pagetype, ncell, payload, unused, mx_payload
-                    FROM dbstat`;
+                    FROM dbstat('${dbNameEscaped}')`;
 
-        if (input.table) {
-          sql += ` WHERE name = '${input.table.replace(/'/g, "''")}'`;
+        if (tableName !== undefined) {
+          sql += ` WHERE name = '${tableName.replace(/'/g, "''")}'`;
         } else if (input.excludeSystemTables) {
           sql += allowedTablesSql;
         }
@@ -142,9 +155,10 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
         const result = await adapter.executeReadQuery(sql);
         const stats = result.rows ?? [];
 
-        if (input.table && stats.length === 0) {
+        if (tableName !== undefined && stats.length === 0) {
+          const schemaPrefix = dbName === "main" ? "" : `${quoteIdentifier(dbName)}.`;
           const tableCheck = await adapter.executeReadQuery(
-            `SELECT name FROM sqlite_master WHERE type IN ('table', 'index') AND name='${input.table.replace(/'/g, "''")}'`
+            `SELECT name FROM ${schemaPrefix}sqlite_master WHERE type IN ('table', 'index') AND name='${tableName.replace(/'/g, "''")}'`
           );
           if (!tableCheck.rows || tableCheck.rows.length === 0) {
             throw new ResourceNotFoundError(
@@ -153,7 +167,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
               {
                 suggestion: "Run sqlite_list_tables to see available tables",
                 resourceType: "table",
-                resourceName: input.table,
+                resourceName: input.table ?? "unknown",
               }
             );
           }
@@ -178,12 +192,13 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
             : Number(totalPageCount);
 
         // If a specific table is requested, provide table-specific estimate
-        if (input.table) {
-          const escapedTable = input.table.replace(/'/g, "''");
+        if (typeof tableName === "string") {
+          const escapedTable = tableName.replace(/'/g, "''");
+          const schemaPrefix = typeof dbName === "string" && dbName !== "main" ? `${quoteIdentifier(dbName)}.` : "";
 
           // Check if table exists
           const tableCheck = await adapter.executeReadQuery(
-            `SELECT name, type FROM sqlite_master WHERE type IN ('table', 'index') AND name='${escapedTable}'`,
+            `SELECT name, type FROM ${schemaPrefix}sqlite_master WHERE type IN ('table', 'index') AND name='${escapedTable}'`,
           );
           if (!tableCheck.rows || tableCheck.rows.length === 0) {
             throw new ResourceNotFoundError(
@@ -192,7 +207,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
               {
                 suggestion: "Run sqlite_list_tables to see available tables",
                 resourceType: "table",
-                resourceName: input.table,
+                resourceName: input.table ?? "unknown",
               }
             );
           }
@@ -202,7 +217,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
           if (objType === "table") {
             // Get row count for the specific table
             const countResult = await adapter.executeReadQuery(
-              `SELECT COUNT(*) as count FROM ${quoteIdentifier(input.table)}`,
+              `SELECT COUNT(*) as count FROM ${schemaPrefix}${quoteIdentifier(tableName)}`,
             );
             rowCount = Number(countResult.rows?.[0]?.["count"] ?? 0);
           }
@@ -251,7 +266,7 @@ export function createVacuumTool(adapter: SqliteAdapter): ToolDefinition {
     requiredScopes: ["admin"],
     annotations: admin("Vacuum Database"),
     handler: async (params: unknown, context: RequestContext) => {
-      let input;
+      let input: VacuumInput;
       try {
         input = VacuumSchema.parse(params);
       } catch (error: unknown) {

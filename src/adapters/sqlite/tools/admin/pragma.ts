@@ -321,12 +321,19 @@ export function createPragmaTableInfoTool(
         const input = PragmaTableInfoSchema.parse(_params);
         //       const queryParams: unknown[] = [];
 
-        // Validate and quote table name
-        const table = quoteIdentifier(input.table);
+        // Validate and handle schema-qualified table name
+        const parts = input.table.split(".");
+        let query: string;
+        if (parts.length === 2 && parts[0] && parts[1]) {
+          const schema = quoteIdentifier(parts[0]);
+          const table = quoteIdentifier(parts[1]);
+          query = `PRAGMA ${schema}.table_info(${table})`;
+        } else {
+          const table = quoteIdentifier(input.table);
+          query = `PRAGMA table_info(${table})`;
+        }
 
-        const result = await adapter.executeReadQuery(
-          `PRAGMA table_info(${table})`,
-        );
+        const result = await adapter.executeReadQuery(query);
 
         const rows = result.rows ?? [];
         const n = rows.length;
