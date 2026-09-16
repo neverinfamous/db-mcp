@@ -267,9 +267,9 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
   statsCorrelation: ["table", "column1", "column2", "whereClause"],
   statsRegression: ["table", "xColumn", "yColumn", "whereClause"],
   statsTopN: ["table", "column", "n", "orderDirection", "selectColumns"],
-  statsDistinct: ["table", "column", "whereClause"],
+  statsDistinct: ["table", "column", "limit", "whereClause"],
   statsSummary: ["table", "columns", "whereClause"],
-  statsFrequency: ["table", "column", "whereClause"],
+  statsFrequency: ["table", "column", "limit", "whereClause"],
   statsOutliers: ["table", "column", "whereClause"],
   statsHypothesis: [
     "table",
