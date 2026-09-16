@@ -25,7 +25,7 @@ export async function validateConvenienceTableExists(
   adapter: SqliteAdapter,
   table: string,
 ): Promise<ErrorResponse | null> {
-  const tableSql = `SELECT 1 FROM pragma_table_list(?) WHERE type IN ('table', 'view', 'virtual') LIMIT 1`;
+  const tableSql = `SELECT 1 FROM pragma_table_list WHERE type IN ('table', 'view', 'virtual') AND LOWER(name) = LOWER(?) LIMIT 1`;
   const result = await adapter.executeReadQuery(tableSql, [table]);
 
   if (!result.rows || result.rows.length === 0) {

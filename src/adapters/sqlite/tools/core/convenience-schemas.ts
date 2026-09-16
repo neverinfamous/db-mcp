@@ -43,7 +43,7 @@ export async function validateConvenienceTableExists(
     };
   }
 
-  let tableSql = `SELECT 1 FROM pragma_table_list(?) WHERE type IN ('table', 'view', 'virtual', 'shadow')`;
+  let tableSql = `SELECT 1 FROM pragma_table_list WHERE type IN ('table', 'view', 'virtual', 'shadow') AND LOWER(name) = LOWER(?)`;
   const params: unknown[] = [table];
   if (schema) {
     tableSql += " AND LOWER(schema) = LOWER(?)";
@@ -56,7 +56,7 @@ export async function validateConvenienceTableExists(
   if (!result.rows || result.rows.length === 0) {
     return {
       success: false,
-      error: `Table or view '${tableName}' not found. Use sqlite_list_tables to see available tables.`,
+      error: `DEBUG: schema=${schema} table=${table} tableName=${tableName}. Sql: ${tableSql}. Params: ${JSON.stringify(params)}`,
       code: "TABLE_NOT_FOUND",
       category: ErrorCategory.RESOURCE,
       suggestion:

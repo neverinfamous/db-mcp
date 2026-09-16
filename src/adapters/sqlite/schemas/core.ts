@@ -169,9 +169,9 @@ export const UpsertSchema = z.object({
     .describe("Columns to return, or true for all columns"),
   expectedVersion: z.preprocess(
     coerceNumber,
-    z.number().int().positive().optional().describe(
-      "Expected _version value for optimistic concurrency control. Requires conflictColumns and a versioned table.",
-    ),
+    z.number().int().positive().optional(),
+  ).describe(
+    "Expected _version value for optimistic concurrency control. Requires conflictColumns and a versioned table.",
   ),
 });
 
@@ -378,9 +378,9 @@ export const ConditionalUpdateSchema = z.object({
     .describe("WHERE conditions to locate the row (e.g. id = 1)"),
   expectedVersion: z.preprocess(
     coerceNumber,
-    z.number().int().positive().describe(
-      "The _version value expected to be currently in the database"
-    )
+    z.number().int().positive()
+  ).describe(
+    "The _version value expected to be currently in the database"
   ),
 });
 
