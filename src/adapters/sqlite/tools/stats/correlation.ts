@@ -116,9 +116,16 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
         const numerator = n * sumXY - sumX * sumY;
         const varianceX = Math.max(0, n * sumX2 - sumX * sumX);
         const varianceY = Math.max(0, n * sumY2 - sumY * sumY);
-        const denominator = Math.sqrt(varianceX * varianceY);
+        // Apply Math.sqrt independently to prevent varX * varY from overflowing Number.MAX_VALUE
+        const denominator = Math.sqrt(varianceX) * Math.sqrt(varianceY);
 
-        const correlation = denominator === 0 ? null : numerator / denominator;
+        let correlation = denominator === 0 ? null : numerator / denominator;
+        
+        if (correlation !== null && !Number.isNaN(correlation)) {
+          // Clamp to [-1, 1] to correct for floating-point inaccuracies
+          correlation = Math.max(-1, Math.min(1, correlation));
+        }
+
         const roundedCorrelation = correlation === null || Number.isNaN(correlation)
           ? null
           : Math.round(correlation * 10000) / 10000;
