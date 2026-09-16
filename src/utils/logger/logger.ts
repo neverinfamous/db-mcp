@@ -232,11 +232,8 @@ export class Logger {
 
     // Add context if present (excluding module, code, error which are handled separately)
     if (context) {
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
       const { module, code, error, stack, ...restContext } = context;
-      void module;
-      void code;
-      void error;
-      void stack; // Intentionally unused - handled separately
       if (Object.keys(restContext).length > 0) {
         const sanitizedContext = sanitizeContext(restContext);
         parts.push(JSON.stringify(sanitizedContext));

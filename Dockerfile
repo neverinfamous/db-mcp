@@ -49,8 +49,11 @@ RUN apk add --no-cache ca-certificates && \
 
 
 
-# Copy built artifacts and production dependencies
-# Remove package managers CLI after building — they are not needed at runtime and reduce attack surface (L-4)
+# Security Notes:
+# - npm and pnpm are removed at runtime to reduce attack surface (L-4)
+# - protobufjs/cli is removed to mitigate transitive CVEs (taffydb, tmp, brace-expansion)
+# - Node runtime packages are patched via pnpm overrides (qs, js-yaml, hono, fast-uri, vitest/mocker)
+# - Alpine base packages (openssl, curl) are upgraded to edge for latest CVE fixes
 RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/pnpm /usr/local/bin/pnpx && \
     rm -rf /root/.npm /app/.pnpm-store
 COPY --from=builder /app/dist ./dist
