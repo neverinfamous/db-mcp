@@ -45,6 +45,7 @@ export const NUMERIC_TYPES = new Set([
  */
 export function isNumericType(typeStr: string): boolean {
   const lower = typeStr.toLowerCase();
+  if (lower === "" || lower === "any") return true;
   return [...NUMERIC_TYPES].some((nt) => lower === nt || lower.startsWith(nt));
 }
 
