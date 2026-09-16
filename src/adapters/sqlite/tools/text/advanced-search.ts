@@ -63,8 +63,10 @@ export function createAdvancedSearchTool(
         let conditions = "";
         if (input.conditions || input.whereClause) {
           const whereResult = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
-          conditions = ` AND ${whereResult.sql}`;
-          queryParams.push(...whereResult.params);
+          if (whereResult.sql !== "") {
+            conditions = ` AND ${whereResult.sql}`;
+            queryParams.push(...whereResult.params);
+          }
         }
         let query = `SELECT rowid as id, ${column} AS value FROM ${table} WHERE ${column} IS NOT NULL${conditions} LIMIT 10000`;
         let result;
