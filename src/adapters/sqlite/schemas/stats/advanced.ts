@@ -110,7 +110,7 @@ export const OutlierSchema = z.object({
   column: z.string().trim().min(1).describe("Numeric column to analyze"),
   method: z.preprocess(
     coerceEnumValues(["iqr", "zscore"]),
-    z.enum(["iqr", "zscore"]).optional().default("iqr"),
+    z.enum(["iqr", "zscore"]).optional().default("iqr").describe("Outlier detection method: 'iqr' or 'zscore'"),
   ),
   threshold: z.preprocess(
     coerceNumber,
@@ -130,7 +130,7 @@ export const OutlierSchema = z.object({
     .string()
     .optional()
     .describe("Deprecated: Use conditions instead"),
-  limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(100)),
+  limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(100).describe("Maximum number of records to scan for outliers")),
   maxOutliers: z.preprocess(
     coerceNumber,
     z

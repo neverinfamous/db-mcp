@@ -113,7 +113,7 @@ export const StatsCountSchema = z.object({
   tableName: z.string().optional().describe("Alias for table name"),
   column: z.string().optional().describe("Column to count (default: *)"),
   columnName: z.string().optional().describe("Alias for column name"),
-  distinct: z.boolean().optional().default(false),
+  distinct: z.boolean().optional().default(false).describe("Whether to count only distinct values"),
   conditions: z
     .array(WhereConditionSchema)
     .optional()
@@ -146,9 +146,9 @@ export const GroupByStatsSchema = z.object({
     .describe("Deprecated: Use conditions instead"),
   orderBy: z.preprocess(
     coerceEnumValues(["value", "group"]),
-    z.enum(["value", "group"]).optional().default("group"),
+    z.enum(["value", "group"]).optional().default("group").describe("Sort by 'group' name or statistical 'value'"),
   ),
-  limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(100)),
+  limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(100).describe("Maximum number of groups to return")),
 });
 
 export const TopNSchema = z.object({
@@ -160,7 +160,7 @@ export const TopNSchema = z.object({
   ),
   orderDirection: z.preprocess(
     coerceEnumValues(["asc", "desc"]),
-    z.enum(["asc", "desc"]).optional().default("desc"),
+    z.enum(["asc", "desc"]).optional().default("desc").describe("Order direction: 'asc' or 'desc'"),
   ),
   direction: z.preprocess(
     coerceEnumValues(["asc", "desc"]),
@@ -183,7 +183,7 @@ export const TopNSchema = z.object({
 export const DistinctValuesSchema = z.object({
   table: z.string().describe("Table name"),
   column: z.string().describe("Column to get distinct values"),
-  limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(100)),
+  limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(100).describe("Maximum number of distinct values to return")),
   conditions: z
     .array(WhereConditionSchema)
     .optional()
