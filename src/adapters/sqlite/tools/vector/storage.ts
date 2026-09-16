@@ -419,7 +419,6 @@ export function createVectorBatchStoreTool(
           }
         }
         
-        let stored = 0;
         try {
           for (const [groupKey, items] of groups.entries()) {
             const metadataKeysArr = JSON.parse(groupKey) as string[];
