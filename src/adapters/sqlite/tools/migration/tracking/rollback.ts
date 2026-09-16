@@ -99,17 +99,12 @@ export function createMigrationRollbackTool(
             };
           }
 
-          await adapter.executeQuery(
-            `UPDATE "${MIGRATIONS_TABLE}" SET status = 'rolled_back', rolled_back_at = datetime('now') WHERE id = ?`,
+          const updateResult = await adapter.executeQuery(
+            `UPDATE "${MIGRATIONS_TABLE}" SET status = 'rolled_back', rolled_back_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? RETURNING id, version, description, applied_at, applied_by, migration_hash, source_system, status, rolled_back_at`,
             [migration["id"]],
           );
 
-          const updated = await adapter.executeReadQuery(
-            `SELECT id, version, description, applied_at, applied_by, migration_hash, source_system, status, rolled_back_at
-             FROM "${MIGRATIONS_TABLE}" WHERE id = ?`,
-            [migration["id"]],
-          );
-          const record = updated.rows?.[0];
+          const record = updateResult.rows?.[0];
 
           return {
             success: true,
@@ -161,15 +156,17 @@ export function createMigrationRollbackTool(
 
         validateMigrationSql(rollbackSql);
         const hash = migration["migration_hash"] as string || Date.now().toString();
+        let record;
         try {
           await adapter.executeScript(`SAVEPOINT "mcp_rollback_${hash}";`);
           try {
             await adapter.executeScript(rollbackSql);
             
-            await adapter.executeQuery(
-              `UPDATE "${MIGRATIONS_TABLE}" SET status = 'rolled_back', rolled_back_at = datetime('now') WHERE id = ?`,
+            const updateResult = await adapter.executeQuery(
+              `UPDATE "${MIGRATIONS_TABLE}" SET status = 'rolled_back', rolled_back_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? RETURNING id, version, description, applied_at, applied_by, migration_hash, source_system, status, rolled_back_at`,
               [migration["id"]],
             );
+            record = updateResult.rows?.[0];
             
             await adapter.executeScript(`RELEASE SAVEPOINT "mcp_rollback_${hash}";`);
           } catch (err) {
@@ -187,13 +184,6 @@ export function createMigrationRollbackTool(
             recoverable: false,
           };
         }
-
-        const updated = await adapter.executeReadQuery(
-          `SELECT id, version, description, applied_at, applied_by, migration_hash, source_system, status, rolled_back_at
-           FROM "${MIGRATIONS_TABLE}" WHERE id = ?`,
-          [migration["id"]],
-        );
-        const record = updated.rows?.[0];
 
         return {
           success: true,

@@ -123,7 +123,7 @@ export function createMigrationApplyTool(
             
             if (existingId !== undefined) {
               await adapter.executeQuery(
-                `UPDATE "${MIGRATIONS_TABLE}" SET description = COALESCE(?, description), migration_sql = ?, rollback_sql = ?, migration_hash = ?, source_system = ?, applied_by = ?, status = 'applied', applied_at = COALESCE(?, CURRENT_TIMESTAMP), rolled_back_at = NULL WHERE id = ?`,
+                `UPDATE "${MIGRATIONS_TABLE}" SET description = COALESCE(?, description), migration_sql = ?, rollback_sql = ?, migration_hash = ?, source_system = ?, applied_by = ?, status = 'applied', applied_at = COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), rolled_back_at = NULL WHERE id = ?`,
                 [
                   input.description ?? null,
                   actualSql,
@@ -138,7 +138,7 @@ export function createMigrationApplyTool(
             } else {
               await adapter.executeQuery(
                 `INSERT INTO "${MIGRATIONS_TABLE}" (version, description, migration_sql, rollback_sql, migration_hash, source_system, applied_by, status${formattedAppliedAt ? ", applied_at" : ""})
-                 VALUES (?, ?, ?, ?, ?, ?, ?, 'applied'${formattedAppliedAt ? ", datetime(?)" : ""})`,
+                 VALUES (?, ?, ?, ?, ?, ?, ?, 'applied'${formattedAppliedAt ? ", ?" : ""})`,
                 [
                   input.version,
                   input.description ?? null,
@@ -163,7 +163,7 @@ export function createMigrationApplyTool(
         } catch (execError: unknown) {
           if (existingId !== undefined) {
             await adapter.executeQuery(
-              `UPDATE "${MIGRATIONS_TABLE}" SET description = COALESCE(?, description), migration_sql = ?, rollback_sql = ?, migration_hash = ?, source_system = ?, applied_by = ?, status = 'failed', applied_at = COALESCE(?, CURRENT_TIMESTAMP), rolled_back_at = NULL WHERE id = ?`,
+              `UPDATE "${MIGRATIONS_TABLE}" SET description = COALESCE(?, description), migration_sql = ?, rollback_sql = ?, migration_hash = ?, source_system = ?, applied_by = ?, status = 'failed', applied_at = COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), rolled_back_at = NULL WHERE id = ?`,
               [
                 input.description ?? null,
                 actualSql,
@@ -179,7 +179,7 @@ export function createMigrationApplyTool(
             try {
               await adapter.executeQuery(
                 `INSERT INTO "${MIGRATIONS_TABLE}" (version, description, migration_sql, rollback_sql, migration_hash, source_system, applied_by, status${formattedAppliedAt ? ", applied_at" : ""})
-                 VALUES (?, ?, ?, ?, ?, ?, ?, 'failed'${formattedAppliedAt ? ", datetime(?)" : ""})`,
+                 VALUES (?, ?, ?, ?, ?, ?, ?, 'failed'${formattedAppliedAt ? ", ?" : ""})`,
                 [
                   input.version,
                   input.description ?? null,

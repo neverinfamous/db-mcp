@@ -39,10 +39,10 @@ export function createMigrationInitTool(
               migration_hash TEXT NOT NULL UNIQUE,
               source_system TEXT DEFAULT 'manual',
               applied_by TEXT,
-              applied_at TEXT NOT NULL DEFAULT (datetime('now')),
+              applied_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
               status TEXT NOT NULL DEFAULT 'applied',
               rolled_back_at TEXT
-            )`,
+            ) STRICT`,
           );
 
           return {

@@ -84,10 +84,12 @@ export function createMigrationRecordTool(
         }
 
         const formattedAppliedAt = input.appliedAt ? new Date(input.appliedAt).toISOString() : undefined;
+        let record;
         try {
-          await adapter.executeQuery(
+          const insertResult = await adapter.executeQuery(
             `INSERT INTO "${MIGRATIONS_TABLE}" (version, description, migration_sql, rollback_sql, migration_hash, source_system, applied_by, status${formattedAppliedAt ? ", applied_at" : ""})
-             VALUES (?, ?, ?, ?, ?, ?, ?, 'recorded'${formattedAppliedAt ? ", datetime(?)" : ""})`,
+             VALUES (?, ?, ?, ?, ?, ?, ?, 'recorded'${formattedAppliedAt ? ", ?" : ""})
+             RETURNING id, version, description, applied_at, applied_by, migration_hash, source_system, status, rolled_back_at`,
             [
               input.version,
               input.description ?? null,
@@ -99,6 +101,7 @@ export function createMigrationRecordTool(
               ...(formattedAppliedAt ? [formattedAppliedAt] : []),
             ],
           );
+          record = insertResult.rows?.[0];
         } catch (err: unknown) {
           const insertError = err as Error;
           const errMsg = typeof insertError?.message === 'string' ? insertError.message : "";
@@ -124,13 +127,6 @@ export function createMigrationRecordTool(
           }
           throw err;
         }
-
-        const result = await adapter.executeReadQuery(
-          `SELECT id, version, description, applied_at, applied_by, migration_hash, source_system, status, rolled_back_at
-           FROM "${MIGRATIONS_TABLE}" WHERE version = ?`,
-          [input.version],
-        );
-        const record = result.rows?.[0];
 
         return {
           success: true,
