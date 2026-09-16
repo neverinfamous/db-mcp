@@ -331,7 +331,7 @@ export class SchemaManager {
     if (parts.length === 2 && parts[0] && parts[1]) {
       pragmaQuery = `PRAGMA ${quoteIdentifier(parts[0])}.table_xinfo(${quoteIdentifier(parts[1])})`;
     } else if (parts.length > 2) {
-      throw new Error(`Invalid table identifier: ${tableName}`);
+      throw new DbMcpError(`Invalid table identifier: ${tableName}`, "VALIDATION_ERROR", ErrorCategory.VALIDATION);
     }
     const result = await this.executor.executeReadQuery(pragmaQuery);
     const safeTable = quoteIdentifier(tableName);

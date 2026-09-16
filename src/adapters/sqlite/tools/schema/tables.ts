@@ -106,11 +106,21 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
       // Check if table already exists (when using IF NOT EXISTS)
       let tableExisted = false;
       if (input.ifNotExists) {
-        const existsResult = await adapter.executeReadQuery(
-          `SELECT 1 FROM sqlite_master WHERE type='table' AND name=? COLLATE NOCASE`,
-          [input.table],
-        );
-        tableExisted = (existsResult.rows?.length ?? 0) > 0;
+        const parts = input.table.split(".");
+        let checkQuery = `SELECT 1 FROM sqlite_master WHERE type='table' AND name=? COLLATE NOCASE`;
+        let tableNameToCheck = input.table;
+        
+        if (parts.length === 2 && parts[0] && parts[1]) {
+          checkQuery = `SELECT 1 FROM ${quoteIdentifier(parts[0])}.sqlite_master WHERE type='table' AND name=? COLLATE NOCASE`;
+          tableNameToCheck = parts[1];
+        }
+        
+        try {
+          const existsResult = await adapter.executeReadQuery(checkQuery, [tableNameToCheck]);
+          tableExisted = (existsResult.rows?.length ?? 0) > 0;
+        } catch {
+          // If querying sqlite_master fails (e.g. unknown schema), assume it doesn't exist
+        }
       }
 
       // Build column definitions
