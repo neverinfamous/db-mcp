@@ -75,8 +75,8 @@ export function createAdvancedSearchTool(
           if (isColError) {
             const tableInfo = await adapter.executeReadQuery(`PRAGMA table_info(${table})`);
             const pkCol = tableInfo.rows?.find(r => Number(r["pk"]) > 0);
-            if (pkCol && pkCol["name"]) {
-              const pkName = sanitizeIdentifier(String(pkCol["name"]));
+            if (pkCol?.["name"] !== undefined && typeof pkCol["name"] === "string") {
+              const pkName = sanitizeIdentifier(pkCol["name"]);
               query = `SELECT ${pkName} as id, ${column} AS value FROM ${table} WHERE ${column} IS NOT NULL${conditions} LIMIT 10000`;
               result = await adapter.executeReadQuery(query, queryParams);
             } else {
