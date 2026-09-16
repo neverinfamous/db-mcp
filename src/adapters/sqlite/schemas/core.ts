@@ -84,9 +84,9 @@ export const DateMathOutputSchema = z
 export const ReadQuerySchema = z.object({
   query: z.string().default("").describe("SELECT query to execute"), sql: z.string().optional().describe("Alias for query"),
   params: z
-    .array(z.unknown())
+    .union([z.array(z.unknown()), z.record(z.string(), z.unknown())])
     .optional()
-    .describe("Query parameters for prepared statements"),
+    .describe("Query parameters for prepared statements (array or object)"),
   cursor: z.string().optional().describe("Opaque cursor for pagination"),
   stream: z
     .boolean()
@@ -116,9 +116,9 @@ export const ReadQuerySchema = z.object({
 export const WriteQuerySchema = z.object({
   query: z.string().default("").describe("INSERT/UPDATE/DELETE query to execute"), sql: z.string().optional().describe("Alias for query"),
   params: z
-    .array(z.unknown())
+    .union([z.array(z.unknown()), z.record(z.string(), z.unknown())])
     .optional()
-    .describe("Query parameters for prepared statements"),
+    .describe("Query parameters for prepared statements (array or object)"),
   expectedVersion: z.preprocess(
     coerceNumber,
     z.number().int().positive().optional().describe(

@@ -24,7 +24,7 @@ export function createReadQueryTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       let input: {
         query: string;
-        params?: unknown[] | undefined;
+        params?: unknown[] | Record<string, unknown> | undefined;
         cursor?: string | undefined;
         stream?: boolean | undefined;
         chunkSize?: number | undefined;
