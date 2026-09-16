@@ -304,6 +304,11 @@ async function analyzeColumns(
           list.push(r);
         }
       }
+      
+      // Sort each list by z_score DESC since UNION ALL loses inner ORDER BY
+      for (const list of batchedRowsGrouped.values()) {
+        list.sort((a, b) => toNum(b["z_score"]) - toNum(a["z_score"]));
+      }
     }
 
     for (const c of colsToFetch) {
