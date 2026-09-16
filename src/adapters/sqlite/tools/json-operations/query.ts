@@ -239,8 +239,13 @@ export function createJsonGroupArrayTool(
           const groupByCol = input.allowExpressions
             ? (validateSafeExpression(input.groupByColumn, "groupByColumn"), input.groupByColumn)
             : sanitizeIdentifier(input.groupByColumn);
-          const sanitizedAlias = sanitizeIdentifier(input.groupByColumn);
-          const groupAlias = input.allowExpressions ? '"group_val"' : (sanitizedAlias === '"array_result"' ? '"group_val"' : sanitizedAlias);
+          let groupAlias: string;
+          if (input.allowExpressions) {
+            groupAlias = '"group_val"';
+          } else {
+            const sanitizedAlias = sanitizeIdentifier(input.groupByColumn);
+            groupAlias = sanitizedAlias === '"array_result"' ? '"group_val"' : sanitizedAlias;
+          }
           sql = `SELECT ${groupByCol} AS ${groupAlias}, json_group_array(${valCol}) as array_result FROM (${innerSql}) GROUP BY ${groupAlias}`;
         }
 
@@ -389,7 +394,13 @@ export function createJsonGroupObjectTool(
           const groupByCol = input.allowExpressions
             ? (validateSafeExpression(input.groupByColumn, "groupByColumn"), input.groupByColumn)
             : sanitizeIdentifier(input.groupByColumn);
-          const groupAlias = input.allowExpressions ? '"group_val"' : (sanitizeIdentifier(input.groupByColumn) === '"object_result"' ? '"group_val"' : sanitizeIdentifier(input.groupByColumn));
+          let groupAlias: string;
+          if (input.allowExpressions) {
+            groupAlias = '"group_val"';
+          } else {
+            const sanitizedAlias = sanitizeIdentifier(input.groupByColumn);
+            groupAlias = sanitizedAlias === '"object_result"' ? '"group_val"' : sanitizedAlias;
+          }
           sql = `SELECT ${groupByCol} AS ${groupAlias}, json_group_object(${keyColumn}, ${valueColumn}) as object_result FROM (${innerSql}) GROUP BY ${groupAlias}`;
         }
 
