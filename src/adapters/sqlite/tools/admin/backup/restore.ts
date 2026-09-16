@@ -193,7 +193,10 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
         if (!fs.existsSync(resolvedPath)) {
           return {
             ...formatHandlerError(
-              new ValidationError(`Source file not found: ${input.sourcePath}`),
+              new ValidationError(
+                `Source file not found: ${input.sourcePath}`,
+                "FILE_NOT_FOUND"
+              ),
             ),
             sourcePath: input.sourcePath,
           };
