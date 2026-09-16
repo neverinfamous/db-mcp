@@ -123,7 +123,7 @@ export function createMigrationApplyTool(
             
             if (existingId !== undefined) {
               await adapter.executeQuery(
-                `UPDATE "${MIGRATIONS_TABLE}" SET description = COALESCE(?, description), migration_sql = ?, rollback_sql = ?, migration_hash = ?, source_system = ?, applied_by = ?, status = 'applied', applied_at = COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), rolled_back_at = NULL WHERE id = ?`,
+                `UPDATE "${MIGRATIONS_TABLE}" SET description = COALESCE(?, description), migration_sql = ?, rollback_sql = COALESCE(?, rollback_sql), migration_hash = ?, source_system = ?, applied_by = ?, status = 'applied', applied_at = COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), rolled_back_at = NULL WHERE id = ?`,
                 [
                   input.description ?? null,
                   actualSql,
@@ -163,7 +163,7 @@ export function createMigrationApplyTool(
         } catch (execError: unknown) {
           if (existingId !== undefined) {
             await adapter.executeQuery(
-              `UPDATE "${MIGRATIONS_TABLE}" SET description = COALESCE(?, description), migration_sql = ?, rollback_sql = ?, migration_hash = ?, source_system = ?, applied_by = ?, status = 'failed', applied_at = COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), rolled_back_at = NULL WHERE id = ?`,
+              `UPDATE "${MIGRATIONS_TABLE}" SET description = COALESCE(?, description), migration_sql = ?, rollback_sql = COALESCE(?, rollback_sql), migration_hash = ?, source_system = ?, applied_by = ?, status = 'failed', applied_at = COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), rolled_back_at = NULL WHERE id = ?`,
               [
                 input.description ?? null,
                 actualSql,
