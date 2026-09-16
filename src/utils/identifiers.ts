@@ -28,7 +28,7 @@ const MAX_IDENTIFIER_LENGTH = 255;
  * Allows letters, digits, underscores, spaces, parentheses, and commas
  * Prevents arbitrary SQL injection in DDL operations
  */
-const COLUMN_TYPE_PATTERN = /^[a-zA-Z0-9_ (),[\]]*$/;
+const COLUMN_TYPE_PATTERN = /^[a-zA-Z0-9_ ]*(?:\(\s*\d+(?:\s*,\s*\d+)*\s*\))?$/;
 
 
 /**
