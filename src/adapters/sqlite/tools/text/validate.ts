@@ -275,7 +275,7 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
           } else if (typeof rawValue === "object") {
             try {
               value = JSON.stringify(rawValue, (_: string, v: unknown): unknown =>
-                typeof v === "bigint" ? v.toString() : v
+                typeof v === "bigint" ? v.toString() : v, 2
               );
             } catch {
               value = "[unserializable]";

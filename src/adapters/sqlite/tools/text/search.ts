@@ -85,7 +85,7 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
               }
             } else if (typeof rawValue === "object") {
               try {
-                value = JSON.stringify(rawValue, (_: string, v: unknown) => typeof v === 'bigint' ? v.toString() : v);
+                value = JSON.stringify(rawValue, (_: string, v: unknown) => typeof v === 'bigint' ? v.toString() : v, 2);
               } catch {
                 value = "";
               }
@@ -231,7 +231,7 @@ export function createPhoneticMatchTool(
                 }
               } else if (typeof rawValue === "object") {
                 try {
-                  value = JSON.stringify(rawValue, (_: string, v: unknown) => typeof v === 'bigint' ? v.toString() : v);
+                  value = JSON.stringify(rawValue, (_: string, v: unknown) => typeof v === 'bigint' ? v.toString() : v, 2);
                 } catch {
                   value = "";
                 }
@@ -291,7 +291,7 @@ export function createPhoneticMatchTool(
                 }
               } else if (typeof rawValue === "object") {
                 try {
-                  value = JSON.stringify(rawValue, (_: string, v: unknown) => typeof v === 'bigint' ? v.toString() : v);
+                  value = JSON.stringify(rawValue, (_: string, v: unknown) => typeof v === 'bigint' ? v.toString() : v, 2);
                 } catch {
                   value = "";
                 }

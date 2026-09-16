@@ -130,7 +130,7 @@ export function createAdvancedSearchTool(
               }
             } else if (typeof rawValue === "object") {
               try {
-                text = JSON.stringify(rawValue, (_: string, v: unknown) => typeof v === 'bigint' ? v.toString() : v);
+                text = JSON.stringify(rawValue, (_: string, v: unknown) => typeof v === 'bigint' ? v.toString() : v, 2);
               } catch {
                 text = "";
               }

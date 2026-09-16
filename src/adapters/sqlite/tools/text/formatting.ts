@@ -93,7 +93,7 @@ export function createTextConcatTool(adapter: SqliteAdapter): ToolDefinition {
                 strVal = new TextDecoder().decode(slice);
               } else if (typeof val === "object") {
                 try {
-                  strVal = JSON.stringify(val, (_: string, v: unknown) => typeof v === 'bigint' ? v.toString() : v);
+                  strVal = JSON.stringify(val, (_: string, v: unknown) => typeof v === 'bigint' ? v.toString() : v, 2);
                 } catch {
                   strVal = "[unserializable]";
                 }

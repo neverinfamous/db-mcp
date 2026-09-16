@@ -152,7 +152,7 @@ export function createRegexExtractTool(adapter: SqliteAdapter): ToolDefinition {
               value = new TextDecoder().decode(slice).substring(0, 10000);
             } else if (typeof rawValue === "object") {
               try {
-                value = JSON.stringify(rawValue, (_: string, v: unknown) => typeof v === 'bigint' ? v.toString() : v).substring(0, 10000);
+                value = JSON.stringify(rawValue, (_: string, v: unknown) => typeof v === 'bigint' ? v.toString() : v, 2).substring(0, 10000);
               } catch {
                 value = "[unserializable]";
               }
@@ -234,7 +234,7 @@ export function createRegexMatchTool(adapter: SqliteAdapter): ToolDefinition {
               value = new TextDecoder().decode(slice).substring(0, 10000);
             } else if (typeof rawValue === "object") {
               try {
-                value = JSON.stringify(rawValue, (_: string, v: unknown) => typeof v === 'bigint' ? v.toString() : v).substring(0, 10000);
+                value = JSON.stringify(rawValue, (_: string, v: unknown) => typeof v === 'bigint' ? v.toString() : v, 2).substring(0, 10000);
               } catch {
                 value = "[unserializable]";
               }
@@ -347,7 +347,7 @@ export function createTextSplitTool(adapter: SqliteAdapter): ToolDefinition {
                 original = new TextDecoder().decode(slice);
               } else if (typeof rawValue === "object") {
                 try {
-                  original = JSON.stringify(rawValue, (_: string, v: unknown) => typeof v === 'bigint' ? v.toString() : v);
+                  original = JSON.stringify(rawValue, (_: string, v: unknown) => typeof v === 'bigint' ? v.toString() : v, 2);
                 } catch {
                   original = "[unserializable]";
                 }
