@@ -1,7 +1,7 @@
 import type { SqliteAdapter } from "../sqlite-adapter.js";
 import type { SchemaInfo, TableInfo, IndexInfo } from "../../../types/index.js";
 import { DbMcpError, ErrorCategory } from "../../../utils/errors/index.js";
-import { quoteIdentifier } from "../../../utils/identifiers.js";
+import { quoteIdentifier } from "../../../utils/index.js";
 import type { ColumnInfo } from "../../../types/index.js";
 import {
   SQLITE_PRAGMA_NULLABLE,
@@ -73,7 +73,7 @@ export async function fallBackDescribeTable(
   adapter: SqliteAdapter,
   tableName: string,
 ): Promise<TableInfo> {
-  if (!/^[a-zA-Z_][a-zA-Z0-9_\.]*$/.test(tableName)) {
+  if (!/^[a-zA-Z_][a-zA-Z0-9_.]*$/.test(tableName)) {
     throw new DbMcpError(
       "Invalid table name",
       "SQLITE_INVALID_TABLE",
