@@ -177,7 +177,7 @@ export const VacuumIntoSchema = z.object({
 }).strict();
 
 export const ListVirtualTablesSchema = z.object({
-  pattern: z.string().optional().describe("Optional LIKE pattern to filter"),
+  pattern: z.string().max(1000, "Pattern is too long").optional().describe("Optional LIKE pattern to filter"),
 }).strict();
 
 export const VirtualTableInfoSchema = z.object({
