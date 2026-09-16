@@ -203,8 +203,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
             }
 
             // SQLite restrictions: new columns cannot have PRIMARY KEY or UNIQUE
-            const typeUpper = input.type.toUpperCase();
-            if (typeUpper.includes("PRIMARY KEY")) {
+            if (/\bPRIMARY\s+KEY\b/i.test(input.type)) {
               return {
                 ...formatHandlerError(
                   new ValidationError(
@@ -215,7 +214,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
                 sql: "",
               };
             }
-            if (typeUpper.includes("UNIQUE")) {
+            if (/\bUNIQUE\b/i.test(input.type)) {
               return {
                 ...formatHandlerError(
                   new ValidationError(
