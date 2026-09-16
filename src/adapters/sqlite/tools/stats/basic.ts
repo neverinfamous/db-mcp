@@ -238,6 +238,13 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
         await validateColumnsExist(adapter, tableName, colsToValidate);
 
         if (statType !== "count") {
+          if (valueCol === "*") {
+            throw new ValidationError(
+              `Statistic '${statType}' requires a specific valueColumn to be specified (cannot use *)`,
+              "INVALID_INPUT",
+              { suggestion: "Provide a specific numeric column name when using statistics other than 'count'" }
+            );
+          }
           await validateNumericColumn(adapter, tableName, valueCol);
         }
 
