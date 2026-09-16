@@ -163,48 +163,51 @@ export function createSpatialTableTool(
           columns.push(`${sanitizeIdentifier(col.name)} ${col.type}`);
         }
 
-        // Create base table
-        await adapter.executeWriteQuery(
-          `CREATE TABLE ${sanitizeIdentifier(input.tableName)} (${columns.join(", ")})`,
-        );
+        // Ensure atomicity
+        adapter.beginTransaction();
+        try {
+          // Create base table
+          await adapter.executeWriteQuery(
+            `CREATE TABLE ${sanitizeIdentifier(input.tableName)} (${columns.join(", ")})`,
+          );
 
-        // Add geometry column using SpatiaLite
-        // NOTE: AddGeometryColumn is a SELECT function, must use executeReadQuery
-        const addResult = await adapter.executeReadQuery(
-          `SELECT AddGeometryColumn('${input.tableName}', '${input.geometryColumn}', ${input.srid}, '${geometryType}', '${dimension}') as res`,
-        );
-        
-        const successVal = addResult.rows?.[0]?.["res"];
-        if (successVal === 0) {
-          // Attempt cleanup
-          try {
-            await adapter.executeWriteQuery(
-              `DROP TABLE ${sanitizeIdentifier(input.tableName)}`,
-            );
-          } catch {
-            // Ignore cleanup errors
+          // Add geometry column using SpatiaLite
+          // NOTE: AddGeometryColumn is a SELECT function, must use executeReadQuery
+          const addResult = await adapter.executeReadQuery(
+            `SELECT AddGeometryColumn('${input.tableName}', '${input.geometryColumn}', ${input.srid}, '${geometryType}', '${dimension}') as res`,
+          );
+          
+          const successVal = addResult.rows?.[0]?.["res"];
+          if (successVal === 0) {
+            adapter.rollbackTransaction();
+            return {
+              success: false,
+              error: `Failed to create geometry column '${input.geometryColumn}'. Table creation rolled back.`,
+              code: "SPATIALITE_CREATE_FAILED",
+              category: "internal" as const,
+              recoverable: false,
+            };
           }
-          return {
-            success: false,
-            error: `Failed to create geometry column '${input.geometryColumn}'. Table creation rolled back.`,
-            code: "SPATIALITE_CREATE_FAILED",
-            category: "internal" as const,
-            recoverable: false,
-          };
-        }
 
-        // Verify the geometry column was created
-        const verifyResult = await adapter.executeReadQuery(
-          `SELECT name FROM pragma_table_info('${input.tableName}') WHERE name = '${input.geometryColumn}'`,
-        );
-        if (!verifyResult.rows || verifyResult.rows.length === 0) {
-          return {
-            success: false,
-            error: `Failed to verify geometry column '${input.geometryColumn}'.`,
-            code: "SPATIALITE_CREATE_FAILED",
-            category: "internal" as const,
-            recoverable: false,
-          };
+          // Verify the geometry column was created
+          const verifyResult = await adapter.executeReadQuery(
+            `SELECT name FROM pragma_table_info('${input.tableName}') WHERE name = '${input.geometryColumn}'`,
+          );
+          if (!verifyResult.rows || verifyResult.rows.length === 0) {
+            adapter.rollbackTransaction();
+            return {
+              success: false,
+              error: `Failed to verify geometry column '${input.geometryColumn}'.`,
+              code: "SPATIALITE_CREATE_FAILED",
+              category: "internal" as const,
+              recoverable: false,
+            };
+          }
+          
+          adapter.commitTransaction();
+        } catch (e) {
+          adapter.rollbackTransaction();
+          throw e;
         }
 
         return {

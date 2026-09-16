@@ -129,8 +129,8 @@ export const CreateSpatialTableSchema = z.object({
   additionalColumns: z
     .array(
       z.object({
-        name: z.string(),
-        type: z.enum(VALID_COLUMN_TYPES).optional().default("TEXT"),
+        name: z.string().describe("Column name"),
+        type: z.enum(VALID_COLUMN_TYPES).optional().default("TEXT").describe("Column data type"),
       }),
     )
     .optional()
