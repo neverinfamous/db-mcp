@@ -363,7 +363,12 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
                 const val = row[k];
                 if (val === null || val === undefined) {
                   valStr += "NULL";
-                } else if (typeof val === "number" || typeof val === "bigint") {
+                } else if (typeof val === "number") {
+                  if (Number.isNaN(val)) valStr += "NULL";
+                  else if (val === Infinity) valStr += "1e999";
+                  else if (val === -Infinity) valStr += "-1e999";
+                  else valStr += val.toString();
+                } else if (typeof val === "bigint") {
                   valStr += val.toString();
                 } else if (typeof val === "boolean") {
                   valStr += val ? "1" : "0";
