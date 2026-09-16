@@ -80,6 +80,11 @@ export function createVectorCreateTableTool(
             let safeType = "";
             try {
               safeType = validateColumnType(col.type);
+              const upperType = safeType.toUpperCase();
+              const strictTypes = ["INT", "INTEGER", "REAL", "TEXT", "BLOB", "ANY"];
+              if (!strictTypes.includes(upperType)) {
+                safeType = "ANY";
+              }
             } catch (error: unknown) {
               throw new ValidationError(
                 `Invalid type '${col.type}' for column '${col.name}': ${error instanceof Error ? error.message : String(error)}`,
@@ -89,7 +94,7 @@ export function createVectorCreateTableTool(
           }
         }
 
-        const sql = `CREATE TABLE IF NOT EXISTS ${tableName} (${columns.join(", ")})`;
+        const sql = `CREATE TABLE IF NOT EXISTS ${tableName} (${columns.join(", ")}) STRICT`;
 
         await adapter.executeQuery(sql);
 
