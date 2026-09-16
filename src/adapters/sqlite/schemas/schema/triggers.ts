@@ -2,6 +2,14 @@ import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import { resolveAliases } from "../../types.js";
 
+const coerceBoolean = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    if (val.toLowerCase() === "true") return true;
+    if (val.toLowerCase() === "false") return false;
+  }
+  return val;
+};
+
 // =============================================================================
 // List Triggers Schema
 // =============================================================================
@@ -15,13 +23,10 @@ export const ListTriggersSchema = z.preprocess(
       .optional()
       .describe("Filter triggers by associated table name"),
     tableName: z.string().optional().describe("Alias for table"),
-    excludeSystemTriggers: z
-      .boolean()
-      .optional()
-      .default(true)
-      .describe(
-        "Exclude SpatiaLite system triggers (e.g., ggi_, tmd_)",
-      ),
+    excludeSystemTriggers: z.preprocess(
+      coerceBoolean,
+      z.boolean().optional().default(true)
+    ).describe("Exclude SpatiaLite system triggers (e.g., ggi_, tmd_)"),
   })
 );
 
@@ -85,23 +90,18 @@ export const CreateTriggerSchema = z.preprocess(
       .min(1)
       .optional()
       .describe('Optional WHEN condition (e.g. "NEW.status != OLD.status")'),
-    forEachRow: z
-      .boolean()
-      .optional()
-      .default(true)
-      .describe(
-        "FOR EACH ROW (default: true). SQLite only supports row-level triggers.",
-      ),
-    ifNotExists: z
-      .boolean()
-      .optional()
-      .default(true)
-      .describe("Add IF NOT EXISTS clause"),
-    temporary: z
-      .boolean()
-      .optional()
-      .default(false)
-      .describe("Create a temporary trigger (TEMP)"),
+    forEachRow: z.preprocess(
+      coerceBoolean,
+      z.boolean().optional().default(true)
+    ).describe("FOR EACH ROW (default: true). SQLite only supports row-level triggers."),
+    ifNotExists: z.preprocess(
+      coerceBoolean,
+      z.boolean().optional().default(true)
+    ).describe("Add IF NOT EXISTS clause"),
+    temporary: z.preprocess(
+      coerceBoolean,
+      z.boolean().optional().default(false)
+    ).describe("Create a temporary trigger (TEMP)"),
   })
 );
 
@@ -118,11 +118,10 @@ export const DropTriggerSchema = z.preprocess(
   z.object({
     name: z.string().min(1).describe("Trigger name to drop"),
     triggerName: z.string().optional().describe("Alias for name"),
-    ifExists: z
-      .boolean()
-      .optional()
-      .default(false)
-      .describe("Add IF EXISTS clause"),
+    ifExists: z.preprocess(
+      coerceBoolean,
+      z.boolean().optional().default(false)
+    ).describe("Add IF EXISTS clause"),
   })
 );
 
