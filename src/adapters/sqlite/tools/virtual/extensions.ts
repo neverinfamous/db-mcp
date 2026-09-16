@@ -122,7 +122,7 @@ export function createSeriesTableTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Create table
         await adapter.executeWriteQuery(
-          `CREATE TABLE ${tableName} (${columnName} INTEGER PRIMARY KEY)`,
+          `CREATE TABLE ${tableName} (${columnName} INTEGER PRIMARY KEY) STRICT`,
         );
 
         // Insert values using a recursive CTE for optimal performance
