@@ -66,8 +66,25 @@ export function createAdvancedSearchTool(
           conditions = ` AND ${whereResult.sql}`;
           queryParams.push(...whereResult.params);
         }
-        const query = `SELECT rowid as id, ${column} AS value FROM ${table} WHERE ${column} IS NOT NULL${conditions} LIMIT 10000`;
-        const result = await adapter.executeReadQuery(query, queryParams);
+        let query = `SELECT rowid as id, ${column} AS value FROM ${table} WHERE ${column} IS NOT NULL${conditions} LIMIT 10000`;
+        let result;
+        try {
+          result = await adapter.executeReadQuery(query, queryParams);
+        } catch (err: any) {
+          if (err.code === "COLUMN_NOT_FOUND" && err.details?.resourceName === "rowid") {
+            const tableInfo = await adapter.schemaManager.getTableInfo(input.table);
+            const pkCol = tableInfo?.columns?.find(c => c.primaryKey);
+            if (pkCol) {
+              const pkName = sanitizeIdentifier(pkCol.name);
+              query = `SELECT ${pkName} as id, ${column} AS value FROM ${table} WHERE ${column} IS NOT NULL${conditions} LIMIT 10000`;
+              result = await adapter.executeReadQuery(query, queryParams);
+            } else {
+              throw err;
+            }
+          } else {
+            throw err;
+          }
+        }
 
         if (!result.rows || result.rows.length === 0) {
           return {
@@ -87,7 +104,7 @@ export function createAdvancedSearchTool(
           .filter((s) => s !== "0000");
 
         interface Match {
-          rowid: number;
+          rowid: number | string;
           text: string;
           matchTypes: string[];
           bestScore: number;
@@ -186,9 +203,9 @@ export function createAdvancedSearchTool(
 
           if (matches.length > 0) {
             const best = matches.reduce((a, b) => (a.score > b.score ? a : b));
-            // Safely coerce rowid to number, defaulting to 0 if undefined/null
+            // Safely coerce rowid to number, defaulting to 0 if undefined/null, but keep strings for text PKs
             const rawRowid = row["id"];
-            const rowid = Number(rawRowid) || 0;
+            const rowid = typeof rawRowid === "number" ? rawRowid : typeof rawRowid === "string" ? rawRowid : Number(rawRowid) || 0;
             allMatches.push({
               rowid,
               text: text.length > 100 ? text.slice(0, 100) + "..." : text,

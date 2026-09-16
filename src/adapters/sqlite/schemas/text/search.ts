@@ -62,7 +62,7 @@ export const AdvancedSearchOutputSchema = z
     matches: z
       .array(
         z.object({
-          rowid: z.number(),
+          rowid: z.union([z.number(), z.string()]),
           text: z.string(),
           matchTypes: z.array(z.string()),
           bestScore: z.number(),
@@ -83,7 +83,7 @@ export const HybridSearchOutputSchema = z
       .array(
         z
           .object({
-            rowid: z.number().optional(),
+            rowid: z.union([z.number(), z.string()]).optional(),
             rrfScore: z.number().optional(),
             ftsRank: z.number().nullable().optional(),
             vectorSimilarity: z.number().nullable().optional(),

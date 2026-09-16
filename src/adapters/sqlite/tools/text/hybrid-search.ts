@@ -73,7 +73,7 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
-        let textResults: { id: number; rank: number }[] = [];
+        let textResults: { id: number | string; rank: number }[] = [];
         try {
           const sanitizedQuery = sanitizeFtsQuery(input.query);
           if (sanitizedQuery) {
@@ -87,8 +87,9 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
             for (let i = 0; i < n; i++) {
               const r = rows[i];
               if (r) {
+                const rawId = r["id"] ?? r["rowid"];
                 textResults.push({
-                  id: Number(r["id"] ?? r["rowid"]),
+                  id: typeof rawId === "number" ? rawId : typeof rawId === "string" ? rawId : Number(rawId),
                   rank: i + 1,
                 });
               }
@@ -98,11 +99,28 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
           // FTS5 might not be available or table is not FTS, we will gracefully fallback to just vector search
         }
 
-        const vecSql = `SELECT rowid as id, CASE WHEN json_valid(${vectorColumn}, 9) THEN json(${vectorColumn}) ELSE ${vectorColumn} END as vec FROM ${table} WHERE ${vectorColumn} IS NOT NULL LIMIT 10000`;
-        const vecResult = await adapter.executeReadQuery(vecSql, []);
+        let vecSql = `SELECT rowid as id, CASE WHEN json_valid(${vectorColumn}, 9) THEN json(${vectorColumn}) ELSE ${vectorColumn} END as vec FROM ${table} WHERE ${vectorColumn} IS NOT NULL LIMIT 10000`;
+        let vecResult;
+        try {
+          vecResult = await adapter.executeReadQuery(vecSql, []);
+        } catch (err: any) {
+          if (err.code === "COLUMN_NOT_FOUND" && err.details?.resourceName === "rowid") {
+            const tableInfo = await adapter.schemaManager.getTableInfo(input.table);
+            const pkCol = tableInfo?.columns?.find(c => c.primaryKey);
+            if (pkCol) {
+              const pkName = sanitizeIdentifier(pkCol.name);
+              vecSql = `SELECT ${pkName} as id, CASE WHEN json_valid(${vectorColumn}, 9) THEN json(${vectorColumn}) ELSE ${vectorColumn} END as vec FROM ${table} WHERE ${vectorColumn} IS NOT NULL LIMIT 10000`;
+              vecResult = await adapter.executeReadQuery(vecSql, []);
+            } else {
+              throw err;
+            }
+          } else {
+            throw err;
+          }
+        }
         const queryVector = input.queryVector;
 
-        const vecScored: { id: number; score: number }[] = [];
+        const vecScored: { id: number | string; score: number }[] = [];
         let skipped = 0;
         for (const row of vecResult.rows ?? []) {
           try {
@@ -120,7 +138,9 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
                 score = cosineSimilarity(queryVector, storedVector);
                 break;
             }
-            vecScored.push({ id: Number(row["id"] ?? row["rowid"]), score });
+            const rawId = row["id"] ?? row["rowid"];
+            const id = typeof rawId === "number" ? rawId : typeof rawId === "string" ? rawId : Number(rawId);
+            vecScored.push({ id, score });
           } catch {
             skipped++;
             // skip bad vectors and mismatched dimensions
@@ -135,9 +155,9 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
         }));
 
         const combined = new Map<
-          number,
+          number | string,
           {
-            id: number;
+            id: number | string;
             rrfScore: number;
             ftsRank: number | null;
             vectorSimilarity: number | null;
