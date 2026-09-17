@@ -161,6 +161,11 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
           };
         }
 
+        // Cap columns to 100 to prevent SQLite "too many columns in result set" (4 output cols per input)
+        if (columns.length > 100) {
+          columns = columns.slice(0, 100);
+        }
+
         const summaries: {
           column: string;
           count?: number;

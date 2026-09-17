@@ -176,6 +176,7 @@ export const TopNSchema = z.object({
     .describe("Deprecated: Use conditions instead"),
   selectColumns: z
     .array(z.string())
+    .max(100)
     .optional()
     .describe("Columns to include in result (default: all columns)"),
 });
@@ -198,6 +199,7 @@ export const SummaryStatsSchema = z.object({
   table: z.string().describe("Table name"),
   columns: z
     .array(z.string())
+    .max(100)
     .optional()
     .describe("Columns to summarize (default: all numeric)"),
   conditions: z
