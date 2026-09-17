@@ -166,12 +166,28 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
         // SQLite doesn't support CREATE OR REPLACE VIEW
         // Use DROP IF EXISTS + CREATE VIEW pattern instead
         if (input.replace) {
-          let checkQuery = `SELECT 'temp' as db, sql FROM sqlite_temp_master WHERE type='view' AND name=? COLLATE NOCASE UNION ALL SELECT 'main' as db, sql FROM sqlite_master WHERE type='view' AND name=? COLLATE NOCASE`;
-          let queryParams = [actualViewName, actualViewName];
+          let checkQuery = "";
+          let queryParams: unknown[] = [];
 
           if (schemaPrefix) {
             checkQuery = `SELECT '${schemaPrefix}' as db, sql FROM ${quoteIdentifier(schemaPrefix)}.sqlite_master WHERE type='view' AND name=? COLLATE NOCASE`;
             queryParams = [actualViewName];
+          } else {
+            const dbListRes = await adapter.executeReadQuery("PRAGMA database_list");
+            const dbNames = dbListRes.rows?.map(r => String(r["name"])) ?? ["main", "temp"];
+            
+            const unionParts = [];
+            for (const dbName of dbNames) {
+              if (dbName === "temp") {
+                unionParts.push(`SELECT 'temp' as db, sql FROM sqlite_temp_master WHERE type='view' AND name=? COLLATE NOCASE`);
+              } else if (dbName === "main") {
+                unionParts.push(`SELECT 'main' as db, sql FROM sqlite_master WHERE type='view' AND name=? COLLATE NOCASE`);
+              } else {
+                unionParts.push(`SELECT '${dbName}' as db, sql FROM ${quoteIdentifier(dbName)}.sqlite_master WHERE type='view' AND name=? COLLATE NOCASE`);
+              }
+              queryParams.push(actualViewName);
+            }
+            checkQuery = unionParts.join(" UNION ALL ");
           }
 
           const res = await adapter.executeReadQuery(checkQuery, queryParams);
@@ -185,12 +201,28 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
             originalSql = sqlToRestore;
 
             // Backup triggers since DROP VIEW will cascade delete them
-            let triggerQuery = `SELECT sql FROM sqlite_master WHERE type='trigger' AND tbl_name=? COLLATE NOCASE UNION ALL SELECT sql FROM sqlite_temp_master WHERE type='trigger' AND tbl_name=? COLLATE NOCASE`;
-            let triggerParams = [actualViewName, actualViewName];
+            let triggerQuery = "";
+            let triggerParams: unknown[] = [];
 
             if (schemaPrefix) {
               triggerQuery = `SELECT sql FROM ${quoteIdentifier(schemaPrefix)}.sqlite_master WHERE type='trigger' AND tbl_name=? COLLATE NOCASE`;
               triggerParams = [actualViewName];
+            } else {
+              const dbListRes = await adapter.executeReadQuery("PRAGMA database_list");
+              const dbNames = dbListRes.rows?.map(r => String(r["name"])) ?? ["main", "temp"];
+              
+              const unionParts = [];
+              for (const dbName of dbNames) {
+                if (dbName === "temp") {
+                  unionParts.push(`SELECT sql FROM sqlite_temp_master WHERE type='trigger' AND tbl_name=? COLLATE NOCASE`);
+                } else if (dbName === "main") {
+                  unionParts.push(`SELECT sql FROM sqlite_master WHERE type='trigger' AND tbl_name=? COLLATE NOCASE`);
+                } else {
+                  unionParts.push(`SELECT sql FROM ${quoteIdentifier(dbName)}.sqlite_master WHERE type='trigger' AND tbl_name=? COLLATE NOCASE`);
+                }
+                triggerParams.push(actualViewName);
+              }
+              triggerQuery = unionParts.join(" UNION ALL ");
             }
 
             const triggerRes = await adapter.executeReadQuery(triggerQuery, triggerParams);
@@ -276,11 +308,22 @@ export function createListViewsTool(adapter: SqliteAdapter): ToolDefinition {
         );
         const queryParams: unknown[] = [];
 
-        let sql = `SELECT name, sql FROM (
-          SELECT name, sql FROM sqlite_master WHERE type = 'view'
-          UNION ALL
-          SELECT name, sql FROM sqlite_temp_master WHERE type = 'view'
-        )`;
+        const dbListRes = await adapter.executeReadQuery("PRAGMA database_list");
+        const dbNames = dbListRes.rows?.map(r => String(r["name"])) ?? ["main", "temp"];
+
+        const unionParts = [];
+        for (const dbName of dbNames) {
+          if (dbName === "temp") {
+            unionParts.push(`SELECT name, sql FROM sqlite_temp_master WHERE type = 'view'`);
+          } else if (dbName === "main") {
+            unionParts.push(`SELECT name, sql FROM sqlite_master WHERE type = 'view'`);
+          } else {
+            unionParts.push(`SELECT name, sql FROM ${quoteIdentifier(dbName)}.sqlite_master WHERE type = 'view'`);
+          }
+        }
+
+        let sql = `SELECT name, sql FROM (\n  ${unionParts.join("\n  UNION ALL\n  ")}\n)`;
+        
         if (input.pattern) {
           sql += ` WHERE name LIKE ?`;
           queryParams.push(input.pattern);
@@ -378,12 +421,28 @@ export function createDropViewTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Check if the view exists before dropping (including temporary views)
-        let checkQuery = `SELECT name FROM sqlite_master WHERE type='view' AND name=? COLLATE NOCASE UNION ALL SELECT name FROM sqlite_temp_master WHERE type='view' AND name=? COLLATE NOCASE`;
-        let queryParams = [actualViewName, actualViewName];
+        let checkQuery = "";
+        let queryParams: unknown[] = [];
 
         if (schemaPrefix) {
           checkQuery = `SELECT name FROM ${quoteIdentifier(schemaPrefix)}.sqlite_master WHERE type='view' AND name=? COLLATE NOCASE`;
           queryParams = [actualViewName];
+        } else {
+          const dbListRes = await adapter.executeReadQuery("PRAGMA database_list");
+          const dbNames = dbListRes.rows?.map(r => String(r["name"])) ?? ["main", "temp"];
+          
+          const unionParts = [];
+          for (const dbName of dbNames) {
+            if (dbName === "temp") {
+              unionParts.push(`SELECT name FROM sqlite_temp_master WHERE type='view' AND name=? COLLATE NOCASE`);
+            } else if (dbName === "main") {
+              unionParts.push(`SELECT name FROM sqlite_master WHERE type='view' AND name=? COLLATE NOCASE`);
+            } else {
+              unionParts.push(`SELECT name FROM ${quoteIdentifier(dbName)}.sqlite_master WHERE type='view' AND name=? COLLATE NOCASE`);
+            }
+            queryParams.push(actualViewName);
+          }
+          checkQuery = unionParts.join(" UNION ALL ");
         }
 
         const existsResult = await adapter.executeReadQuery(checkQuery, queryParams);
