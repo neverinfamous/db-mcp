@@ -91,32 +91,31 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
 
-        let sql =
-          "SELECT name, tbl_name, sql FROM sqlite_master WHERE type = 'trigger'";
-
-        if (actualTableName) {
-          sql += " AND tbl_name = ? COLLATE NOCASE";
-          queryParams.push(actualTableName);
-        }
-
-        let tempSql =
-          "SELECT name, tbl_name, sql FROM sqlite_temp_master WHERE type = 'trigger'";
-        if (actualTableName) {
-          tempSql += " AND tbl_name = ? COLLATE NOCASE";
-          queryParams.push(actualTableName);
-        }
-
+        let sql = "SELECT name, tbl_name, sql FROM sqlite_master WHERE type = 'trigger'";
+        let tempSql = "SELECT name, tbl_name, sql FROM sqlite_temp_master WHERE type = 'trigger'";
+        
         if (schemaPrefix) {
            if (schemaPrefix.toLowerCase() === "temp") {
-              sql = tempSql + " ORDER BY tbl_name, name";
+              sql = tempSql;
+              if (actualTableName) {
+                sql += " AND tbl_name = ? COLLATE NOCASE";
+                queryParams.push(actualTableName);
+              }
+              sql += " ORDER BY tbl_name, name";
            } else {
               sql = `SELECT name, tbl_name, sql FROM ${quoteIdentifier(schemaPrefix)}.sqlite_master WHERE type = 'trigger'`;
               if (actualTableName) {
                 sql += " AND tbl_name = ? COLLATE NOCASE";
+                queryParams.push(actualTableName);
               }
               sql += " ORDER BY tbl_name, name";
            }
         } else {
+           if (actualTableName) {
+             sql += " AND tbl_name = ? COLLATE NOCASE";
+             tempSql += " AND tbl_name = ? COLLATE NOCASE";
+             queryParams.push(actualTableName, actualTableName);
+           }
            sql = `${sql} UNION ALL ${tempSql} ORDER BY tbl_name, name`;
         }
 
