@@ -126,7 +126,10 @@ export const ConstraintAnalysisOutputSchema = z
 export const SchemaSnapshotSchema = z
   .object({
     sections: z
-      .array(z.enum(["tables", "views", "indexes", "triggers"]))
+      .preprocess(
+        (val) => (typeof val === "string" ? [val] : val),
+        z.array(z.enum(["tables", "views", "indexes", "triggers"]))
+      )
       .optional()
       .describe("Specific sections to include (default: all)"),
     compact: z.preprocess(
@@ -160,13 +163,16 @@ export const ConstraintAnalysisSchema = z
       .optional()
       .describe("Analyze constraints for a specific table only"),
     checks: z
-      .array(
-        z.enum([
-          "missing_pk",
-          "missing_not_null",
-          "unindexed_fk",
-          "missing_fk",
-        ]),
+      .preprocess(
+        (val) => (typeof val === "string" ? [val] : val),
+        z.array(
+          z.enum([
+            "missing_pk",
+            "missing_not_null",
+            "unindexed_fk",
+            "missing_fk",
+          ]),
+        )
       )
       .optional()
       .describe("Specific checks to run (default: all)"),
@@ -262,7 +268,10 @@ export const SchemaDiffSchema = z
         "Target schema to compare against baseline — 'current' to snapshot live DB, or an inline snapshot object",
       ),
     sections: z
-      .array(z.enum(["tables", "views", "indexes", "triggers"]))
+      .preprocess(
+        (val) => (typeof val === "string" ? [val] : val),
+        z.array(z.enum(["tables", "views", "indexes", "triggers"]))
+      )
       .optional()
       .describe("Sections to compare (default: all)"),
     excludeSystemTables: z.preprocess(
