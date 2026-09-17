@@ -1,6 +1,19 @@
 import { z } from "zod";
 import { ErrorResponseFields } from "../../../../utils/errors/error-response-fields.js";
 
+const coerceBoolean = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    const lower = val.toLowerCase().trim();
+    if (lower === "true" || lower === "1") return true;
+    if (lower === "false" || lower === "0") return false;
+  }
+  if (typeof val === "number") {
+    if (val === 1) return true;
+    if (val === 0) return false;
+  }
+  return val;
+};
+
 const coerceNumber = (val: unknown): unknown => {
   if (typeof val === "string") {
     if (val.trim() === "") return undefined;
@@ -46,13 +59,15 @@ export const IndexStatsSchema = z.object({
     .min(1, "Table name cannot be empty")
     .optional()
     .describe("Filter indexes by table name (default: all tables)"),
-  excludeSystemIndexes: z
-    .boolean()
-    .optional()
-    .default(true)
-    .describe(
-      "Exclude system indexes including SpatiaLite and SQLite autoindexes (default: true). Set to false to include all indexes.",
-    ),
+  excludeSystemIndexes: z.preprocess(
+    coerceBoolean,
+    z
+      .boolean()
+      .optional()
+      .default(true)
+  ).describe(
+    "Exclude system indexes including SpatiaLite and SQLite autoindexes (default: true). Set to false to include all indexes.",
+  ),
 }).strict();
 
 export const IntegrityCheckOutputSchema = z
