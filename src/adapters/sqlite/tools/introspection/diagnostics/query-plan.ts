@@ -55,6 +55,7 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
               "Validation error: Parameter 'sql' (or 'query') is required and must be a non-empty string",
             code: "VALIDATION_ERROR",
             category: "validation",
+            recoverable: false,
           };
         }
 
