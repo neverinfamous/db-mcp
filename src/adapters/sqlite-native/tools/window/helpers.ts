@@ -48,7 +48,7 @@ export async function validateWindowTableExists(
 
   // validateIdentifier confirms name is [a-zA-Z_][a-zA-Z0-9_]* — safe for string literal
   const result = await adapter.executeReadQuery(
-    `SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name='${table}'`,
+    `SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = '${table}'`,
   );
   if (!result.rows || result.rows.length === 0) {
     throw new ResourceNotFoundError(
@@ -77,7 +77,7 @@ export async function validateColumnInTable(
 
   // validateIdentifier confirms names are [a-zA-Z_][a-zA-Z0-9_]* — safe for string literal
   const tableInfo = await adapter.executeReadQuery(
-    `SELECT name FROM pragma_table_info('${table}') WHERE name='${column}'`,
+    `SELECT name FROM pragma_table_info('${table}') WHERE name COLLATE NOCASE = '${column}'`,
   );
   if (!tableInfo.rows || tableInfo.rows.length === 0) {
     throw new ResourceNotFoundError(
