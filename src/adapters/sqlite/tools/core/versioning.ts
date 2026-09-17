@@ -481,14 +481,14 @@ export function createConditionalUpdateTool(
           );
         }
 
-        const pkColumns = (pragmaCheck.rows ?? [])
-          .filter((col: Record<string, unknown>) => Number(col["pk"]) > 0)
-          .sort((a: Record<string, unknown>, b: Record<string, unknown>) => Number(a["pk"]) - Number(b["pk"]))
-          .map((col: Record<string, unknown>) => String(col["name"]));
 
-        const returningCols = pkColumns.length > 0 ? pkColumns.map(quoteIdentifier).join(", ") : "rowid";
-        
-        const updateSql = `UPDATE ${safeTable} SET ${setClauses} WHERE (${whereSql}) AND _version = ? RETURNING ${returningCols}`;
+
+        // We use RETURNING * to get the row state immediately.
+        // Note: SQLite's RETURNING clause returns the row BEFORE the AFTER UPDATE trigger fires.
+        // Therefore, the returned row will still have _version = expectedVersion.
+        // We manually increment it in JS to reflect the post-trigger state safely,
+        // avoiding a non-atomic SELECT that could read a newer version in concurrent environments.
+        const updateSql = `UPDATE ${safeTable} SET ${setClauses} WHERE (${whereSql}) AND _version = ? RETURNING *`;
         const result = await adapter.executeWriteQuery(updateSql, queryParams);
 
         if (result.rowsAffected === 0) {
@@ -537,36 +537,22 @@ export function createConditionalUpdateTool(
           );
         }
 
-        // Fetch the updated rows to get the version after triggers fire
-        let updatedRows: Record<string, unknown>[] = [];
-        let currentVersion: number | undefined;
-
-        if (result.rows && result.rows.length > 0) {
-          const fetchConditions = [];
-          const fetchParams = [];
-          
-          for (const row of result.rows) {
-            if (pkColumns.length > 0) {
-              const rowConditions = pkColumns.map(pk => `${quoteIdentifier(pk)} = ?`);
-              fetchConditions.push(`(${rowConditions.join(" AND ")})`);
-              fetchParams.push(...pkColumns.map(pk => row[pk]));
-            } else {
-              fetchConditions.push(`rowid = ?`);
-              fetchParams.push(row["rowid"]);
-            }
+        // Apply the AFTER trigger logic manually to the returned rows
+        const updatedRows = (result.rows ?? []).map(row => {
+          const newRow = { ...row };
+          const versionKey = Object.keys(newRow).find(k => k.toLowerCase() === "_version");
+          if (versionKey && typeof newRow[versionKey] === 'number') {
+            newRow[versionKey] = newRow[versionKey] + 1;
           }
-          
-          const fetchSql = `SELECT * FROM ${safeTable} WHERE ${fetchConditions.join(" OR ")}`;
-          const fetchResult = await adapter.executeReadQuery(fetchSql, fetchParams);
-          
-          if (fetchResult.rows && fetchResult.rows.length > 0) {
-            updatedRows = fetchResult.rows;
-            const updatedRow = updatedRows[0];
-            const updatedVersionKey = updatedRow ? Object.keys(updatedRow).find(k => k.toLowerCase() === "_version") : undefined;
-            const currentVersionRaw = updatedVersionKey && updatedRow ? updatedRow[updatedVersionKey] : undefined;
-            if (currentVersionRaw !== undefined && currentVersionRaw !== null) {
-              currentVersion = Number(currentVersionRaw);
-            }
+          return newRow;
+        });
+        
+        let currentVersion: number | undefined;
+        if (updatedRows.length > 0) {
+          const firstRow = updatedRows[0];
+          const versionKey = firstRow ? Object.keys(firstRow).find(k => k.toLowerCase() === "_version") : undefined;
+          if (versionKey && firstRow) {
+            currentVersion = Number(firstRow[versionKey]);
           }
         }
 
