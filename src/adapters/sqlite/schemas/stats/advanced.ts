@@ -130,7 +130,7 @@ export const OutlierSchema = z.object({
     .string()
     .optional()
     .describe("Deprecated: Use conditions instead"),
-  limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(100).describe("Maximum number of records to scan for outliers")),
+  limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(100).describe("Maximum number of outlier records to retrieve from the database")),
   maxOutliers: z.preprocess(
     coerceNumber,
     z
