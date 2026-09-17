@@ -81,6 +81,7 @@ sqlite_create_view({
   selectQuery: "SELECT * FROM orders WHERE status = 'active'",
 });
 sqlite_create_view({ viewName: "v", selectQuery: "...", replace: true }); // CREATE OR REPLACE
+sqlite_create_view({ viewName: "v", selectQuery: "...", ifNotExists: true }); // CREATE IF NOT EXISTS
 sqlite_list_views(); // list all views
 sqlite_drop_view({ viewName: "active_orders" });
 \`\`\`

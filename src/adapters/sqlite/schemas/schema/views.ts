@@ -37,6 +37,7 @@ export const CreateViewSchema = z.object({
   viewName: z.string().describe("Name of the view"),
   selectQuery: z.string().describe("SELECT query for view definition"),
   replace: z.preprocess(coerceBoolean, z.boolean().optional().default(false)),
+  ifNotExists: z.preprocess(coerceBoolean, z.boolean().optional().default(false)),
 });
 
 export const ListViewsSchema = z.object({
