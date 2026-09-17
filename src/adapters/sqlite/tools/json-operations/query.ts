@@ -223,7 +223,7 @@ export function createJsonGroupArrayTool(
           ? (validateSafeExpression(input.valueColumn, "valueColumn"), input.valueColumn)
           : sanitizeIdentifier(input.valueColumn);
 
-        let innerSql = `SELECT * FROM ${table}`;
+        let innerSql = `SELECT rowid, * FROM ${table}`;
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
           if (whereSql !== "") {
@@ -378,7 +378,7 @@ export function createJsonGroupObjectTool(
           ? (validateSafeExpression(input.valueColumn, "valueColumn"), input.valueColumn)
           : sanitizeIdentifier(input.valueColumn);
 
-        let innerSql = `SELECT * FROM ${table}`;
+        let innerSql = `SELECT rowid, * FROM ${table}`;
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
           if (whereSql !== "") {
