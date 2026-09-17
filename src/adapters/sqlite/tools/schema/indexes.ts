@@ -62,18 +62,40 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
         };
       }
 
-      let sql = `
-        SELECT name, tbl_name, sql FROM (
-          SELECT name, tbl_name, sql FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL
-          UNION ALL
-          SELECT name, tbl_name, sql FROM sqlite_temp_master WHERE type = 'index' AND sql IS NOT NULL
-        ) WHERE 1=1
-      `;
+      let schemaPrefix: string | null = null;
+      let actualTableName: string | undefined = input.table;
 
       if (input.table !== undefined) {
-        // Validate table name
+        const parts = input.table.split(".");
+        if (parts.length === 2 && parts[0] && parts[1]) {
+          schemaPrefix = parts[0];
+          actualTableName = parts[1];
+        }
+      }
+
+      let sql = "";
+      
+      if (schemaPrefix) {
+        if (schemaPrefix.toLowerCase() === "temp") {
+          sql = `SELECT name, tbl_name, sql FROM sqlite_temp_master WHERE type = 'index' AND sql IS NOT NULL`;
+        } else {
+          sql = `SELECT name, tbl_name, sql FROM ${quoteIdentifier(schemaPrefix)}.sqlite_master WHERE type = 'index' AND sql IS NOT NULL`;
+        }
+      } else {
+        sql = `
+          SELECT name, tbl_name, sql FROM (
+            SELECT name, tbl_name, sql FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL
+            UNION ALL
+            SELECT name, tbl_name, sql FROM sqlite_temp_master WHERE type = 'index' AND sql IS NOT NULL
+          ) WHERE 1=1
+        `;
+      }
+
+      if (input.table !== undefined) {
+        // Validate table name (validate the original input to ensure it's a safe identifier pattern)
         try {
-          quoteIdentifier(input.table);
+          if (schemaPrefix) quoteIdentifier(schemaPrefix);
+          quoteIdentifier(actualTableName!);
         } catch {
           const truncatedTable = input.table.length > 50 ? input.table.substring(0, 50) + "..." : input.table;
           return {
@@ -103,7 +125,7 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
 
       const result = await adapter.executeReadQuery(
         sql,
-        input.table !== undefined ? [input.table] : undefined,
+        input.table !== undefined ? [actualTableName!] : undefined,
       );
 
       const rows = result.rows ?? [];
@@ -200,6 +222,31 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
         return { ...formatHandlerError(error), sql: "" };
       }
 
+      // Handle schema prefix correctly for CREATE INDEX
+      // SQLite syntax: CREATE INDEX schema.idx_name ON table_name
+      // NOT: CREATE INDEX idx_name ON schema.table_name
+      let schemaPrefix: string | null = null;
+      let actualTableName = input.table;
+      let actualIndexName = input.indexName;
+
+      // Extract schema from table if provided
+      const tableParts = input.table.split(".");
+      if (tableParts.length === 2 && tableParts[0] && tableParts[1]) {
+        schemaPrefix = tableParts[0];
+        actualTableName = tableParts[1];
+      }
+
+      // Extract schema from indexName if provided (overrides table schema if both provided)
+      const indexParts = input.indexName.split(".");
+      if (indexParts.length === 2 && indexParts[0] && indexParts[1]) {
+        schemaPrefix = indexParts[0];
+        actualIndexName = indexParts[1];
+      }
+
+      const fullIndexName = schemaPrefix 
+        ? `${quoteIdentifier(schemaPrefix)}.${quoteIdentifier(actualIndexName)}`
+        : quoteIdentifier(actualIndexName);
+
       const unique = input.unique ? "UNIQUE " : "";
       const ifNotExists = input.ifNotExists ? "IF NOT EXISTS " : "";
       const columns = input.columns.map(col => {
@@ -218,14 +265,18 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
       // Check if index already exists (when using IF NOT EXISTS)
       let indexExisted = false;
       if (input.ifNotExists) {
-        const existsResult = await adapter.executeReadQuery(
-          `SELECT 1 FROM sqlite_master WHERE type='index' AND name=? COLLATE NOCASE UNION ALL SELECT 1 FROM sqlite_temp_master WHERE type='index' AND name=? COLLATE NOCASE`,
-          [input.indexName, input.indexName],
-        );
+        let existsQuery = `SELECT 1 FROM sqlite_master WHERE type='index' AND name=? COLLATE NOCASE UNION ALL SELECT 1 FROM sqlite_temp_master WHERE type='index' AND name=? COLLATE NOCASE`;
+        let existsParams = [actualIndexName, actualIndexName];
+        if (schemaPrefix) {
+          existsQuery = `SELECT 1 FROM ${quoteIdentifier(schemaPrefix)}.sqlite_master WHERE type='index' AND name=? COLLATE NOCASE`;
+          existsParams = [actualIndexName];
+        }
+
+        const existsResult = await adapter.executeReadQuery(existsQuery, existsParams);
         indexExisted = (existsResult.rows?.length ?? 0) > 0;
       }
 
-      const sql = `CREATE ${unique}INDEX ${ifNotExists}${quoteIdentifier(input.indexName)} ON ${quoteIdentifier(input.table)} (${columns})${condition}`;
+      const sql = `CREATE ${unique}INDEX ${ifNotExists}${fullIndexName} ON ${quoteIdentifier(actualTableName)} (${columns})${condition}`;
 
       try {
         await adapter.executeQuery(sql);
