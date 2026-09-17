@@ -121,14 +121,13 @@ export function createEnableVersioningTool(
           );
         }
 
-        // Create the trigger
         const triggerSql = `
 CREATE TRIGGER IF NOT EXISTS ${triggerName}
 AFTER UPDATE ON ${safeTable}
 FOR EACH ROW
 WHEN NEW._version = OLD._version
 BEGIN
-  UPDATE ${safeTable} SET _version = OLD._version + 1 WHERE ${whereClause};
+  UPDATE ${quoteIdentifier(table)} SET _version = OLD._version + 1 WHERE ${whereClause};
 END;`;
         await adapter.executeWriteQuery(triggerSql.trim());
 
