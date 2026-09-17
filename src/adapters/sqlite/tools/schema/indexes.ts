@@ -95,7 +95,7 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
         // Validate table name (validate the original input to ensure it's a safe identifier pattern)
         try {
           if (schemaPrefix) quoteIdentifier(schemaPrefix);
-          quoteIdentifier(actualTableName as string);
+          if (actualTableName) quoteIdentifier(actualTableName);
         } catch {
           const truncatedTable = input.table.length > 50 ? input.table.substring(0, 50) + "..." : input.table;
           return {
@@ -125,7 +125,7 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
 
       const result = await adapter.executeReadQuery(
         sql,
-        input.table !== undefined ? [actualTableName as string] : undefined,
+        input.table !== undefined && actualTableName !== undefined ? [actualTableName] : undefined,
       );
 
       const rows = result.rows ?? [];

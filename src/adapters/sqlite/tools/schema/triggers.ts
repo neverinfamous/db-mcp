@@ -18,7 +18,7 @@ import {
   ValidationError,
   ResourceNotFoundError,
 } from "../../../../utils/errors/index.js";
-import { validateColumnsExist } from "../column-validation.js";
+import { validateColumnsExist, validateTableExists } from "../column-validation.js";
 import {
   ListTriggersSchema,
   ListTriggersOutputSchema,
@@ -57,56 +57,68 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
           resolveAliases(params, { tableName: "table" }),
         );
 
+        let schemaPrefix: string | null = null;
+        let actualTableName: string | undefined = input.table;
+        
         if (input.table !== undefined) {
           if (typeof input.table !== "string" || input.table.trim() === "") {
             return formatHandlerError(
               new ValidationError(`Invalid table name '${input.table}': must be a non-empty string`),
             );
           }
+          
+          const parts = input.table.split(".");
+          if (parts.length === 2 && parts[0] && parts[1]) {
+            schemaPrefix = parts[0];
+            actualTableName = parts[1];
+          }
+          
           try {
             quoteIdentifier(input.table);
+            if (schemaPrefix) quoteIdentifier(schemaPrefix);
+            if (actualTableName) quoteIdentifier(actualTableName);
           } catch {
             const truncatedTable = input.table.length > 50 ? input.table.substring(0, 50) + "..." : input.table;
             return formatHandlerError(
               new ValidationError(`Invalid table name '${truncatedTable}': must be a valid identifier`),
             );
           }
-          const tableCheck = await adapter.executeReadQuery(
-            `SELECT 1 FROM sqlite_master WHERE name=? COLLATE NOCASE AND type IN ('table', 'view') UNION ALL SELECT 1 FROM sqlite_temp_master WHERE name=? COLLATE NOCASE AND type IN ('table', 'view')`,
-            [input.table, input.table],
-          );
-          if ((tableCheck.rows?.length ?? 0) === 0) {
-            return formatHandlerError(
-              new ResourceNotFoundError(
-                `Table '${input.table}' does not exist`,
-                "TABLE_NOT_FOUND",
-                {
-                  suggestion:
-                    "Table not found. Run sqlite_list_tables to see available tables.",
-                  resourceType: "table",
-                  resourceName: input.table,
-                },
-              ),
-            );
+          
+          try {
+            await validateTableExists(adapter, input.table);
+          } catch (error: unknown) {
+             return formatHandlerError(error);
           }
         }
 
         let sql =
           "SELECT name, tbl_name, sql FROM sqlite_master WHERE type = 'trigger'";
 
-        if (input.table) {
+        if (actualTableName) {
           sql += " AND tbl_name = ? COLLATE NOCASE";
-          queryParams.push(input.table);
+          queryParams.push(actualTableName);
         }
 
         let tempSql =
           "SELECT name, tbl_name, sql FROM sqlite_temp_master WHERE type = 'trigger'";
-        if (input.table) {
+        if (actualTableName) {
           tempSql += " AND tbl_name = ? COLLATE NOCASE";
-          queryParams.push(input.table);
+          queryParams.push(actualTableName);
         }
 
-        sql = `${sql} UNION ALL ${tempSql} ORDER BY tbl_name, name`;
+        if (schemaPrefix) {
+           if (schemaPrefix.toLowerCase() === "temp") {
+              sql = tempSql + " ORDER BY tbl_name, name";
+           } else {
+              sql = `SELECT name, tbl_name, sql FROM ${quoteIdentifier(schemaPrefix)}.sqlite_master WHERE type = 'trigger'`;
+              if (actualTableName) {
+                sql += " AND tbl_name = ? COLLATE NOCASE";
+              }
+              sql += " ORDER BY tbl_name, name";
+           }
+        } else {
+           sql = `${sql} UNION ALL ${tempSql} ORDER BY tbl_name, name`;
+        }
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 
@@ -220,31 +232,31 @@ export function createCreateTriggerTool(
         };
       }
 
-      // Verify table exists
-      const tableCheck = await adapter.executeReadQuery(
-        `SELECT type FROM sqlite_temp_master WHERE name=? COLLATE NOCASE AND type IN ('table', 'view') UNION ALL SELECT type FROM sqlite_master WHERE name=? COLLATE NOCASE AND type IN ('table', 'view')`,
-        [input.table, input.table],
-      );
-      if ((tableCheck.rows?.length ?? 0) === 0) {
-        return {
-          ...formatHandlerError(
-            new ResourceNotFoundError(
-              `Table '${input.table}' does not exist`,
-              "TABLE_NOT_FOUND",
-              {
-                suggestion:
-                  "Table not found. Run sqlite_list_tables to see available tables.",
-                resourceType: "table",
-                resourceName: input.table,
-              },
-            ),
-          ),
-          sql: "",
-        };
+      let actualTableName = input.table;
+      let schemaPrefix: string | null = null;
+      const parts = input.table.split(".");
+      if (parts.length === 2 && parts[0] && parts[1]) {
+        schemaPrefix = parts[0];
+        actualTableName = parts[1];
       }
 
-      // INSTEAD OF triggers only work on views
-      const targetType = tableCheck.rows?.[0]?.["type"] as string;
+      // Verify table exists
+      try {
+        await validateTableExists(adapter, input.table);
+      } catch (error: unknown) {
+        return { ...formatHandlerError(error), sql: "" };
+      }
+
+      let pragmaQuery = "SELECT type FROM pragma_table_list(?) WHERE type IN ('table', 'view', 'virtual', 'shadow')";
+      const pragmaParams: string[] = [actualTableName];
+      if (schemaPrefix) {
+        pragmaQuery += " AND LOWER(schema) = LOWER(?)";
+        pragmaParams.push(schemaPrefix);
+      }
+      pragmaQuery += " LIMIT 1";
+      
+      const typeCheck = await adapter.executeReadQuery(pragmaQuery, pragmaParams);
+      const targetType = typeCheck.rows?.[0]?.["type"] as string;
       if (input.timing === "INSTEAD OF" && targetType !== "view") {
         return {
           ...formatHandlerError(
