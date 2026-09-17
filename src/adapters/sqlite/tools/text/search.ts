@@ -70,7 +70,8 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
         }[] = [];
 
         for (const row of result.rows ?? []) {
-          const rawValue = row[input.column];
+          const colKey = Object.keys(row).find((k) => k.toLowerCase() === input.column.toLowerCase()) || input.column;
+          const rawValue = row[colKey];
           let value = "";
           if (typeof rawValue === "string") {
             value = rawValue;
@@ -216,7 +217,8 @@ export function createPhoneticMatchTool(
           }[] = [];
 
           for (const row of result.rows ?? []) {
-            const rawValue = row[input.column];
+            const colKey = Object.keys(row).find((k) => k.toLowerCase() === input.column.toLowerCase()) || input.column;
+            const rawValue = row[colKey];
             let value = "";
             if (typeof rawValue === "string") {
               value = rawValue;
@@ -276,7 +278,8 @@ export function createPhoneticMatchTool(
           }[] = [];
 
           for (const row of result.rows ?? []) {
-            const rawValue = row[input.column];
+            const colKey = Object.keys(row).find((k) => k.toLowerCase() === input.column.toLowerCase()) || input.column;
+            const rawValue = row[colKey];
             let value = "";
             if (typeof rawValue === "string") {
               value = rawValue;
