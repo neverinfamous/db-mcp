@@ -104,6 +104,14 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
         resolvedPath = pathCheck.resolvedPath;
       }
 
+      const configuredPath = nodePath.resolve(adapter.getConfiguredPath());
+      if (resolvedPath === configuredPath) {
+        return {
+          ...formatHandlerError(new ValidationError("Cannot dump to the currently active database file.")),
+          path: input.outputPath,
+        };
+      }
+
       const progress = buildProgressContext(context);
       const start = Date.now();
 
