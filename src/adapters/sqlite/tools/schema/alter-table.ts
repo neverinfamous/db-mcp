@@ -116,8 +116,8 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
 
       // Verify table exists (or view for rename_table)
       const tableCheck = await adapter.executeReadQuery(
-        `SELECT name, type FROM sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ? UNION ALL SELECT name, type FROM sqlite_temp_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
-        [input.table, input.table],
+        `SELECT name, type FROM sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
+        [input.table],
       );
       if ((tableCheck.rows?.length ?? 0) === 0) {
         return {
@@ -314,7 +314,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
 
             // Check target name doesn't already exist
             const newNameStr = input.newName;
-            if (colNames.some(c => c.toLowerCase() === newNameStr.toLowerCase())) {
+            if (colNames.some(c => c.toLowerCase() === newNameStr.toLowerCase() && c.toLowerCase() !== sourceCol.toLowerCase())) {
               return {
                 ...formatHandlerError(
                   new ConflictError(
@@ -417,10 +417,11 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
             const newTableNameStr = input.newName;
             // Check new name doesn't exist
             const newTableCheck = await adapter.executeReadQuery(
-              `SELECT 1 FROM sqlite_master WHERE name COLLATE NOCASE = ? UNION ALL SELECT 1 FROM sqlite_temp_master WHERE name COLLATE NOCASE = ?`,
-              [newTableNameStr, newTableNameStr],
+              `SELECT name FROM sqlite_master WHERE name COLLATE NOCASE = ?`,
+              [newTableNameStr],
             );
-            if ((newTableCheck.rows?.length ?? 0) > 0) {
+            const foundNames = newTableCheck.rows?.map(r => r["name"] as string) ?? [];
+            if (foundNames.some(n => n.toLowerCase() === newTableNameStr.toLowerCase() && n.toLowerCase() !== actualTableName.toLowerCase())) {
               return {
                 ...formatHandlerError(
                   new ConflictError(

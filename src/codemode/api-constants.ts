@@ -197,6 +197,8 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
   createTable: ["table", "columns"],
   createIndex: ["table", "columns", "indexName"],
   listTriggers: "table",
+  createTrigger: ["name", "table", "event", "body"],
+  dropTrigger: "name",
   listConstraints: "table",
   dateAdd: ["table", "column", "amount", "unit", "whereClause"],
   dateDiff: ["table", "column1", "column2", "unit", "whereClause"],

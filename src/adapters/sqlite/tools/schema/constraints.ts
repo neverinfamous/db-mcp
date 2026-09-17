@@ -310,8 +310,8 @@ export function createListConstraintsTool(
 
         // 4. Parse CHECK constraints from DDL
         const ddlResult = await adapter.executeReadQuery(
-          "SELECT sql FROM sqlite_master WHERE type = 'table' AND name COLLATE NOCASE = ? UNION ALL SELECT sql FROM sqlite_temp_master WHERE type = 'table' AND name COLLATE NOCASE = ?",
-          [input.table, input.table],
+          "SELECT sql FROM sqlite_master WHERE type = 'table' AND name COLLATE NOCASE = ?",
+          [input.table],
         );
         const ddl = (ddlResult.rows?.[0]?.["sql"] as string) ?? "";
         const checkConstraints = parseCheckConstraints(ddl);
