@@ -56,6 +56,10 @@ export const RegexExtractSchema = z.object({
     coerceNumber,
     z.number().int().min(1).max(1000).optional().default(100),
   ),
+  offset: z.preprocess(
+    coerceNumber,
+    z.number().int().min(0).optional().describe("Offset for pagination"),
+  ),
 });
 
 export const RegexMatchSchema = z.object({
@@ -83,6 +87,10 @@ export const RegexMatchSchema = z.object({
   limit: z.preprocess(
     coerceNumber,
     z.number().int().min(1).max(1000).optional().default(100),
+  ),
+  offset: z.preprocess(
+    coerceNumber,
+    z.number().int().min(0).optional().describe("Offset for pagination"),
   ),
 });
 

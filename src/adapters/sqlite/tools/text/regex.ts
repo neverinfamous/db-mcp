@@ -134,6 +134,9 @@ export function createRegexExtractTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
         sql += ` LIMIT 10000`;
+        if (input.offset !== undefined) {
+          sql += ` OFFSET ${input.offset}`;
+        }
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 
@@ -216,6 +219,9 @@ export function createRegexMatchTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
         sql += ` LIMIT 10000`;
+        if (input.offset !== undefined) {
+          sql += ` OFFSET ${input.offset}`;
+        }
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 
