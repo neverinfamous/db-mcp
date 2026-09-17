@@ -203,7 +203,7 @@ export async function resolveSelectColumns(
   // PRAGMA arguments need string values, not double-quoted identifiers
   // validateIdentifier already confirmed table is safe
   const tableInfo = await adapter.executeReadQuery(
-    `PRAGMA table_info(?)`,
+    `SELECT * FROM pragma_table_info(?)`,
     [table]
   );
 
@@ -416,7 +416,7 @@ export async function validateNumericColumn(
   columnName: string,
 ): Promise<void> {
   const tableInfo = await adapter.executeReadQuery(
-    `PRAGMA table_info(?)`,
+    `SELECT * FROM pragma_table_info(?)`,
     [tableName]
   );
   const columnMap = new Map(

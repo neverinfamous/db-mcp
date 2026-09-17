@@ -299,7 +299,6 @@ describe("createCsvTableTool", () => {
         filePath: "/absolute/path.csv",
         header: false,
         delimiter: "\t",
-        columns: ["a", "b"],
       },
       ctx,
     )) as any;
