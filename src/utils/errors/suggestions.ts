@@ -259,6 +259,20 @@ const ERROR_SUGGESTIONS: {
   },
   // Query errors
   {
+    pattern: /misuse of aggregate/i,
+    suggestion:
+      "Cannot nest aggregate functions or use them in this context. For JSON aggregation tools, remember they wrap values in json_group_array/object. Use json_group_object with aggregateFunction parameter for standard aggregates.",
+    category: ErrorCategory.QUERY,
+    code: "QUERY_ERROR",
+  },
+  {
+    pattern: /aggregate functions are not allowed in the GROUP BY clause/i,
+    suggestion:
+      "Cannot use aggregate functions in the GROUP BY clause.",
+    category: ErrorCategory.QUERY,
+    code: "QUERY_ERROR",
+  },
+  {
     pattern: /database is locked|database table is locked/i,
     suggestion:
       "The database or table is locked by an active transaction, unfinalized statement, or temporary table. Close active transactions or wait before retrying.",
