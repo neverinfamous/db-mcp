@@ -83,7 +83,8 @@ export function createTextConcatTool(adapter: SqliteAdapter): ToolDefinition {
         const outputRows = rows.map((r, i) => {
           const parts = [];
           for (const col of input.columns) {
-            const val = r[col];
+            const colKey = Object.keys(r).find(k => k.toLowerCase() === col.toLowerCase()) || col;
+            const val = r[colKey];
             if (val !== null && val !== undefined) {
               let strVal: string;
               if (typeof val === "string") {
