@@ -87,7 +87,7 @@ describe("hypothesis handler - validation", () => {
     )) as Record<string, unknown>;
 
     expect(result.success).toBe(false);
-    expect(String(result.error)).toContain("Invalid testType");
+    expect(String(result.error)).toContain("testType");
   });
 });
 

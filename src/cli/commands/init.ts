@@ -174,7 +174,7 @@ export function registerInitCommand(program: Command): void {
           } else {
             process.stdout.write(JSON.stringify(config, null, 2) + "\n");
           }
-          return;
+          process.exit(ExitCode.SUCCESS);
         }
 
         const filename = "db-mcp.config.json";
@@ -212,6 +212,7 @@ export function registerInitCommand(program: Command): void {
         } else if (!isQuiet) {
           console.error(pc.green(`Successfully wrote configuration to ${filename}`));
         }
+        process.exit(ExitCode.SUCCESS);
       } catch (err: unknown) {
         if (s) s.stop();
         handleCliError(err, isJson);

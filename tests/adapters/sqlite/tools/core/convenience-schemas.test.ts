@@ -17,7 +17,7 @@ describe("convenience-schemas", () => {
       const result = await validateConvenienceTableExists(mockAdapter, "existing_table");
       expect(result).toBeNull();
       expect(mockAdapter.executeReadQuery).toHaveBeenCalledWith(
-        expect.stringContaining("pragma_table_list(?)"),
+        expect.stringContaining("WHERE type IN ('table', 'view', 'virtual', 'shadow')"),
         ["existing_table"]
       );
     });

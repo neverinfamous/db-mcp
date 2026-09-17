@@ -158,7 +158,7 @@ export class SchemaManager {
       const sql = (row["sql"] as string) ?? "";
       
       // FTS shadow tables end with _data, _idx, _content, _docsize, _config
-      const isShadowTable = /_(data|idx|content|docsize|config)$/.test(name);
+      const isShadowTable = /_fts_(data|idx|content|docsize|config)$/.test(name);
       
       const isVirtual = sql.toUpperCase().includes("VIRTUAL TABLE");
       
@@ -419,11 +419,6 @@ export class SchemaManager {
            AND sql IS NOT NULL
            AND tbl_name NOT GLOB '*_fts'
            AND tbl_name NOT GLOB '*_fts_*'
-           AND tbl_name NOT GLOB '*_data'
-           AND tbl_name NOT GLOB '*_idx'
-           AND tbl_name NOT GLOB '*_content'
-           AND tbl_name NOT GLOB '*_docsize'
-           AND tbl_name NOT GLOB '*_config'
        )
        SELECT 
          m.name as indexName, 

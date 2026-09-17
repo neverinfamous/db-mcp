@@ -38,6 +38,7 @@ export function registerAuthCommand(program: Command): void {
           process.stdout.write(token + "\n");
           p.outro("Token generated.");
         }
+        process.exit(ExitCode.SUCCESS);
       } catch (err: unknown) {
         // auth global options parsing might fail
         const { isJson } = getEnvironmentState(command);

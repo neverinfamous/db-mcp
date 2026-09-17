@@ -24,6 +24,7 @@ function createMockAdapter() {
     executeReadQuery: vi.fn(),
     executeWriteQuery: vi.fn(),
     executeQuery: vi.fn(),
+    getCapabilities: vi.fn().mockReturnValue({ transactions: true }),
   } as any;
 }
 
