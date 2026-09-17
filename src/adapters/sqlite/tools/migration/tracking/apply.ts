@@ -16,6 +16,7 @@ import {
   isMigrationTableInitialized,
   toMigrationRecord,
   validateMigrationSql,
+  migrationMutex,
 } from "../helpers.js";
 import {
   sendProgress,
@@ -35,6 +36,7 @@ export function createMigrationApplyTool(
     requiredScopes: ["admin"],
     annotations: write("Migration Apply"),
     handler: async (params: unknown, _context: RequestContext) => {
+      const releaseLock = await migrationMutex.acquire();
       try {
         const input = MigrationApplyValidationSchema.parse(params);
 
@@ -247,6 +249,8 @@ export function createMigrationApplyTool(
         };
       } catch (error: unknown) {
         return formatHandlerError(error);
+      } finally {
+        releaseLock();
       }
     },
   };

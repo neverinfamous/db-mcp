@@ -15,6 +15,7 @@ import {
   isMigrationTableInitialized,
   toMigrationRecord,
   validateMigrationSql,
+  migrationMutex,
 } from "../helpers.js";
 
 export function createMigrationRollbackTool(
@@ -30,6 +31,7 @@ export function createMigrationRollbackTool(
     requiredScopes: ["admin"],
     annotations: write("Migration Rollback"),
     handler: async (params: unknown, _context: RequestContext) => {
+      const releaseLock = await migrationMutex.acquire();
       try {
         const input = MigrationRollbackValidationSchema.parse(params);
 
@@ -193,6 +195,8 @@ export function createMigrationRollbackTool(
         };
       } catch (error: unknown) {
         return formatHandlerError(error);
+      } finally {
+        releaseLock();
       }
     },
   };

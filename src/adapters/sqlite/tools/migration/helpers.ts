@@ -108,3 +108,34 @@ export function validateMigrationSql(sql: string): void {
     );
   }
 }
+
+/**
+ * Mutex for serializing migration apply/rollback operations to prevent
+ * race conditions with duplicate versions and overlapping savepoints.
+ */
+export class Mutex {
+  private queue: (() => void)[] = [];
+  private locked = false;
+
+  async acquire(): Promise<() => void> {
+    return new Promise((resolve) => {
+      const release = (): void => {
+        const next = this.queue.shift();
+        if (next) {
+          next();
+        } else {
+          this.locked = false;
+        }
+      };
+
+      if (!this.locked) {
+        this.locked = true;
+        resolve(release);
+      } else {
+        this.queue.push(() => resolve(release));
+      }
+    });
+  }
+}
+
+export const migrationMutex = new Mutex();
