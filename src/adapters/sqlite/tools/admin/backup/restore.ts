@@ -401,6 +401,25 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
           await adapter.executeScript(tablesScript);
         }
 
+        // Restore system tables manually if they exist (they were filtered out by name NOT LIKE 'sqlite_%')
+        const systemTablesResult = await adapter.executeReadQuery(
+          `SELECT name FROM ${alias}.sqlite_master 
+           WHERE type='table' 
+           AND name IN ('sqlite_sequence', 'sqlite_stat1', 'sqlite_stat4')`
+        );
+        for (const row of systemTablesResult.rows ?? []) {
+          const sysTable = row["name"] as string;
+          try {
+            // Delete existing data to avoid conflicts, then insert from backup
+            await adapter.executeScript(`
+              DELETE FROM main.${sysTable};
+              INSERT INTO main.${sysTable} SELECT * FROM ${alias}.${sysTable};
+            `);
+          } catch {
+            // Ignore errors (e.g. table doesn't exist in main yet, or lacks columns)
+          }
+        }
+
         // Restore user-created indexes
         const indexesResult = await adapter.executeReadQuery(
           `SELECT name, sql FROM ${alias}.sqlite_master
