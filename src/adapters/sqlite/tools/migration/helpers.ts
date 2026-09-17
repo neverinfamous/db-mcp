@@ -83,7 +83,7 @@ export function validateMigrationSql(sql: string): void {
   const cleanSql = sql.replace(
     /('(?:[^']|'')*'|"(?:[^"]|"")*"|`[^`]*`|\[[^\]]*\])|(\/\*[\s\S]*?\*\/|--.*$)/gm,
     (match, literal, comment) => {
-      if (comment !== undefined) return "";
+      if (comment !== undefined) return " ";
       if (literal !== undefined) return "";
       return match;
     }
