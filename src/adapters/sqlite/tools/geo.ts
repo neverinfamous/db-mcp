@@ -254,9 +254,21 @@ function createGeoNearbyTool(adapter: SqliteAdapter): ToolDefinition {
         const rows = result.rows ?? [];
         const nearby: Record<string, unknown>[] = [];
         
+        // Find actual keys returned by DB (case-insensitive)
+        let actualLatKey: string | undefined;
+        let actualLonKey: string | undefined;
+        if (rows.length > 0) {
+          const lowerLat = input.latColumn.toLowerCase();
+          const lowerLon = input.lonColumn.toLowerCase();
+          for (const k in rows[0]) {
+            if (k.toLowerCase() === lowerLat) actualLatKey = k;
+            if (k.toLowerCase() === lowerLon) actualLonKey = k;
+          }
+        }
+        
         for (const row of rows) {
-          const rawLat = row[input.latColumn];
-          const rawLon = row[input.lonColumn];
+          const rawLat = actualLatKey ? row[actualLatKey] : undefined;
+          const rawLon = actualLonKey ? row[actualLonKey] : undefined;
           
           if (rawLat == null || rawLon == null) continue;
           
@@ -286,14 +298,14 @@ function createGeoNearbyTool(adapter: SqliteAdapter): ToolDefinition {
         // and user didn't explicitly request them
         let results = limitedNearby;
         if (input.returnColumns && input.returnColumns.length > 0) {
-          const requested = new Set(input.returnColumns);
-          const stripLat = !requested.has(input.latColumn);
-          const stripLon = !requested.has(input.lonColumn);
+          const requestedLower = new Set(input.returnColumns.map(c => c.toLowerCase()));
+          const stripLat = !requestedLower.has(input.latColumn.toLowerCase());
+          const stripLon = !requestedLower.has(input.lonColumn.toLowerCase());
           if (stripLat || stripLon) results = results.map(row => {
             const stripped: Record<string, unknown> = {};
             for (const k in row) {
-              if (stripLat && k === input.latColumn) continue;
-              if (stripLon && k === input.lonColumn) continue;
+              if (stripLat && actualLatKey && k === actualLatKey) continue;
+              if (stripLon && actualLonKey && k === actualLonKey) continue;
               stripped[k] = row[k];
             }
             return stripped;
