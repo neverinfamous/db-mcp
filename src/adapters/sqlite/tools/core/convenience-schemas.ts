@@ -56,7 +56,7 @@ export async function validateConvenienceTableExists(
   if (!result.rows || result.rows.length === 0) {
     return {
       success: false,
-      error: `DEBUG: schema=${schema} table=${table} tableName=${tableName}. Sql: ${tableSql}. Params: ${JSON.stringify(params)}`,
+      error: `Table '${tableName}' does not exist`,
       code: "TABLE_NOT_FOUND",
       category: ErrorCategory.RESOURCE,
       suggestion:
