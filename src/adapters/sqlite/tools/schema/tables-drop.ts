@@ -45,8 +45,11 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
         );
       }
 
+      const parts = input.table.split(".");
+      const baseTableName = parts.length === 2 && parts[0] && parts[1] ? parts[1] : input.table;
+
       // Protect SQLite internal and SpatiaLite system tables
-      if (isSpatialiteSystemTable(input.table) || input.table.toLowerCase().startsWith("sqlite_")) {
+      if (isSpatialiteSystemTable(baseTableName) || baseTableName.toLowerCase().startsWith("sqlite_")) {
         return formatHandlerError(
           new ValidationError(
             `Cannot drop system table '${input.table}'`,
@@ -56,7 +59,6 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       // Check if table exists before dropping
-      const parts = input.table.split(".");
       let checkQuery = `SELECT 1 FROM sqlite_master WHERE type='table' AND name=? COLLATE NOCASE`;
       let tableNameToCheck = input.table;
       

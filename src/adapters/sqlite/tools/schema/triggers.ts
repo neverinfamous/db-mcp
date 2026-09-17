@@ -386,7 +386,11 @@ export function createDropTriggerTool(adapter: SqliteAdapter): ToolDefinition {
         );
       }
 
-      if (isSpatialiteSystemTrigger(input.name)) {
+      const parts = input.name.split(".");
+      const actualTriggerName = parts.length === 2 && parts[0] && parts[1] ? parts[1] : input.name;
+      const schemaPrefix = parts.length === 2 && parts[0] ? parts[0] : null;
+
+      if (isSpatialiteSystemTrigger(actualTriggerName)) {
         return formatHandlerError(
           new ValidationError(
             `Cannot drop system trigger '${input.name}'`,
@@ -396,10 +400,15 @@ export function createDropTriggerTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       // Check if trigger exists
-      const triggerCheck = await adapter.executeReadQuery(
-        `SELECT 1 FROM sqlite_master WHERE type='trigger' AND name=? COLLATE NOCASE UNION ALL SELECT 1 FROM sqlite_temp_master WHERE type='trigger' AND name=? COLLATE NOCASE`,
-        [input.name, input.name],
-      );
+      let checkQuery = `SELECT 1 FROM sqlite_master WHERE type='trigger' AND name=? COLLATE NOCASE UNION ALL SELECT 1 FROM sqlite_temp_master WHERE type='trigger' AND name=? COLLATE NOCASE`;
+      let queryParams = [actualTriggerName, actualTriggerName];
+
+      if (schemaPrefix) {
+        checkQuery = `SELECT 1 FROM ${quoteIdentifier(schemaPrefix)}.sqlite_master WHERE type='trigger' AND name=? COLLATE NOCASE`;
+        queryParams = [actualTriggerName];
+      }
+
+      const triggerCheck = await adapter.executeReadQuery(checkQuery, queryParams);
       const triggerExists = (triggerCheck.rows?.length ?? 0) > 0;
 
       if (!triggerExists) {

@@ -293,7 +293,11 @@ export function createDropIndexTool(adapter: SqliteAdapter): ToolDefinition {
         );
       }
 
-      if (isSpatialiteSystemIndex(input.indexName)) {
+      const parts = input.indexName.split(".");
+      const actualIndexName = parts.length === 2 && parts[0] && parts[1] ? parts[1] : input.indexName;
+      const schemaPrefix = parts.length === 2 && parts[0] ? parts[0] : null;
+
+      if (isSpatialiteSystemIndex(actualIndexName)) {
         return formatHandlerError(
           new ValidationError(
             `Cannot drop system index '${input.indexName}'`,
@@ -303,10 +307,15 @@ export function createDropIndexTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       // Check if index exists before dropping
-      const checkResult = await adapter.executeReadQuery(
-        `SELECT 1 FROM sqlite_master WHERE type='index' AND name=? COLLATE NOCASE UNION ALL SELECT 1 FROM sqlite_temp_master WHERE type='index' AND name=? COLLATE NOCASE`,
-        [input.indexName, input.indexName],
-      );
+      let checkQuery = `SELECT 1 FROM sqlite_master WHERE type='index' AND name=? COLLATE NOCASE UNION ALL SELECT 1 FROM sqlite_temp_master WHERE type='index' AND name=? COLLATE NOCASE`;
+      let queryParams = [actualIndexName, actualIndexName];
+
+      if (schemaPrefix) {
+        checkQuery = `SELECT 1 FROM ${quoteIdentifier(schemaPrefix)}.sqlite_master WHERE type='index' AND name=? COLLATE NOCASE`;
+        queryParams = [actualIndexName];
+      }
+
+      const checkResult = await adapter.executeReadQuery(checkQuery, queryParams);
       const indexExists = (checkResult.rows?.length ?? 0) > 0;
 
       if (!indexExists) {
