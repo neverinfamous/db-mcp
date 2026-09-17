@@ -289,7 +289,7 @@ const ERROR_SUGGESTIONS: {
   {
     pattern: /FOREIGN KEY constraint failed/i,
     suggestion:
-      "The referenced row does not exist. Ensure the parent record exists before inserting.",
+      "Foreign key constraint failed. For INSERT/UPDATE, ensure the parent record exists. For DELETE, ensure no child records reference this row.",
     category: ErrorCategory.QUERY,
     code: "CONSTRAINT_VIOLATION",
   },

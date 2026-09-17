@@ -227,9 +227,16 @@ export function createTruncateTool(adapter: SqliteAdapter): ToolDefinition {
 
         if (input.restartIdentity) {
           try {
+            let schemaPrefix = "";
+            let tableName = input.table;
+            const parts = input.table.split(".");
+            if (parts.length > 1) {
+              schemaPrefix = sanitizeIdentifier(parts[0]) + ".";
+              tableName = parts.slice(1).join(".");
+            }
             await adapter.executeWriteQuery(
-              `DELETE FROM sqlite_sequence WHERE name = ? COLLATE NOCASE`,
-              [input.table],
+              `DELETE FROM ${schemaPrefix}sqlite_sequence WHERE name = ? COLLATE NOCASE`,
+              [tableName],
             );
           } catch {
             // Ignore error if sqlite_sequence doesn't exist
