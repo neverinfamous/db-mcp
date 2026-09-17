@@ -387,11 +387,16 @@ export function createJsonCollectionTool(
         // Create indexes (all paths already validated above)
         let indexCount = 0;
         if (input.indexes) {
+          const seenIndexes = new Set<string>();
           for (const idx of input.indexes) {
+            const indexName =
+              idx.name ??
+              `idx_${input.tableName}_${idx.path.replace(/[^a-zA-Z0-9_]/g, "_")}`;
+              
+            if (seenIndexes.has(indexName)) continue;
+            seenIndexes.add(indexName);
+            
             try {
-              const indexName =
-                idx.name ??
-                `idx_${input.tableName}_${idx.path.replace(/[^a-zA-Z0-9_]/g, "_")}`;
               const safeIndexName = quoteIdentifier(indexName);
               const safePath = idx.path.replace(/'/g, "''");
               const indexSql = `CREATE INDEX IF NOT EXISTS ${safeIndexName} ON ${safeTableName}(json_extract(${quoteIdentifier(dataCol)}, '${safePath}'))`;
