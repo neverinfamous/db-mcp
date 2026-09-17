@@ -239,8 +239,8 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
             await adapter.executeQuery(`DROP VIEW IF EXISTS ${viewName}`);
           }
         }
-        
-        const sql = `CREATE VIEW ${input.ifNotExists && !input.replace ? "IF NOT EXISTS " : ""}${viewName} AS ${input.selectQuery}`;
+        const tempKeyword = input.temporary ? "TEMP " : "";
+        const sql = `CREATE ${tempKeyword}VIEW ${input.ifNotExists && !input.replace ? "IF NOT EXISTS " : ""}${viewName} AS ${input.selectQuery}`;
 
         try {
           await adapter.executeQuery(sql);
