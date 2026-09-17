@@ -14,6 +14,7 @@ import { sanitizeIdentifier } from "../../../../utils/index.js";
 import {
   formatHandlerError,
   ExtensionNotAvailableError,
+  ValidationError,
 } from "../../../../utils/errors/index.js";
 import { isModuleAvailable } from "./analysis.js";
 import {
@@ -109,15 +110,11 @@ export function createSeriesTableTool(adapter: SqliteAdapter): ToolDefinition {
           Math.floor((input.stop - input.start) / input.step) + 1
         );
         if (estimatedLength > MAX_SERIES_LENGTH) {
-          return {
-            success: false,
-            error: `Series length ${estimatedLength} exceeds maximum allowed of ${MAX_SERIES_LENGTH}`,
-            code: "VALIDATION_ERROR",
-            category: "validation",
-            recoverable: false,
-            message: "",
-            rowCount: 0,
-          };
+          throw new ValidationError(
+            `Series length ${estimatedLength} exceeds maximum allowed of ${MAX_SERIES_LENGTH}`,
+            "VALIDATION_ERROR",
+            { suggestion: `Reduce the range between start and stop, or increase the step size to keep the series under ${MAX_SERIES_LENGTH} rows.` }
+          );
         }
 
         // Create table
