@@ -182,12 +182,16 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
           }
 
           if (colsToUpdate.length > 0) {
-            const updateSets = colsToUpdate
+            let updateSets = colsToUpdate
               .map(
                 (c: string) =>
                   `${sanitizeIdentifier(c)} = EXCLUDED.${sanitizeIdentifier(c)}`,
               )
               .join(", ");
+
+            if (input.expectedVersion !== undefined) {
+              updateSets += `, _version = _version + 1`;
+            }
 
             let updateClause = ` ON CONFLICT (${conflictCols}) DO UPDATE SET ${updateSets}`;
             if (input.expectedVersion !== undefined) {
