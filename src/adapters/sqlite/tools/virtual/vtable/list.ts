@@ -5,6 +5,8 @@ import type {
 } from "../../../../../types/index.js";
 import { readOnly } from "../../../../../utils/annotations.js";
 import { formatHandlerError } from "../../../../../utils/errors/index.js";
+import { VirtualTableInfo } from "../../../../types/database.js";
+import { stripSqlComments } from "../../../../sqlite-helpers.js";
 import { ListVirtualTablesSchema } from "../../../schemas/virtual.js";
 import { ListVirtualTablesOutputSchema } from "../../../schemas/virtual.js";
 
@@ -42,7 +44,7 @@ export function createListVirtualTablesTool(
             const sqlStr = typeof row["sql"] === "string" ? row["sql"] : "";
             
             // Clean up comments from the entire string to simplify parsing
-            const cleanedSql = sqlStr.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/--.*$/gm, ' ').trim();
+            const cleanedSql = stripSqlComments(sqlStr).trim();
             
             // Ensure it is actually a virtual table, allowing for spaces/newlines
             if (!/^CREATE\s+VIRTUAL\s+TABLE/i.test(cleanedSql)) {

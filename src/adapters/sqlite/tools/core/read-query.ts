@@ -6,6 +6,7 @@ import { formatHandlerError, ValidationError } from "../../../../utils/errors/in
 import { resolveAliases } from "../../types.js";
 import { buildProgressContext } from "../../../../utils/progress-utils.js";
 import { streamResultRows } from "../../../../utils/stream-utils.js";
+import { stripSqlComments } from "../../../sqlite-helpers.js";
 import sqliteParser from "sqlite-parser";
 
 /**
@@ -55,10 +56,7 @@ export function createReadQueryTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       // Strip comments before analyzing statement type
-      const sqlWithoutComments = trimmedQuery
-        .replace(/--.*$/gm, "")
-        .replace(/\/\*[\s\S]*?\*\//g, "")
-        .trim();
+      const sqlWithoutComments = stripSqlComments(trimmedQuery).trim();
 
       if (sqlWithoutComments.length === 0) {
         return {
@@ -296,16 +294,10 @@ export function createReadQueryTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       try {
-        // Normalize: strip trailing comments, whitespace, and semicolons
-        let finalQuery = input.query.trim();
-        while (true) {
-          const prev = finalQuery;
-          finalQuery = finalQuery
-            .replace(/--.*$/g, "")
-            .replace(/\/\*[\s\S]*?\*\/$/g, "")
-            .replace(/[\s;]+$/g, "")
-            .trim();
-          if (finalQuery === prev) break;
+        // Normalize: strip comments safely, then strip trailing whitespace and semicolons
+        let finalQuery = stripSqlComments(input.query).trim();
+        while (finalQuery.endsWith(";") || finalQuery.endsWith(" ") || finalQuery.endsWith("\n") || finalQuery.endsWith("\r") || finalQuery.endsWith("\t")) {
+            finalQuery = finalQuery.replace(/[\s;]+$/, "");
         }
 
         let offset = 0;

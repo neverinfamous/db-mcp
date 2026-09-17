@@ -4,6 +4,7 @@ import type { ToolDefinition, RequestContext } from "../../../../types/index.js"
 import { write } from "../../../../utils/annotations.js";
 import { formatHandlerError, ValidationError, ConflictError } from "../../../../utils/errors/index.js";
 import { resolveAliases } from "../../types.js";
+import { stripSqlComments } from "../../../sqlite-helpers.js";
 import sqliteParser from "sqlite-parser";
 
 /**
@@ -72,10 +73,7 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
         }
       } catch {
         // Fallback to string-walking heuristic if parser fails (e.g., partial queries or unsupported syntax)
-        const cleanQuery = input.query
-          .replace(/--.*$/gm, "")
-          .replace(/\/\*[\s\S]*?\*\//g, "")
-          .trim();
+        const cleanQuery = stripSqlComments(input.query).trim();
         const cleanUpper = cleanQuery.toUpperCase();
         leadingKeyword = /^([A-Z]+)/.exec(cleanUpper)?.[1] ?? "";
         if (leadingKeyword === "WITH") {
@@ -150,10 +148,7 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
         };
       }
 
-      const safeQuery = input.query
-        .replace(/--.*$/gm, "")
-        .replace(/\/\*[\s\S]*?\*\//g, "")
-        .trim();
+      const safeQuery = stripSqlComments(input.query).trim();
 
       if (input.expectedVersion === undefined) {
         // Strict Enforcement: Check if any modified table is versioned

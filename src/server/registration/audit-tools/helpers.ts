@@ -1,4 +1,5 @@
 import { ValidationError } from "../../../utils/errors/classes.js";
+import { stripSqlComments } from "../../../adapters/sqlite-helpers.js";
 
 /**
  * Force redaction of SQL string literals to prevent secret exposure
@@ -13,7 +14,7 @@ export function redactSqlLiterals(text: string): string {
  * during restore operations from tampered backups.
  */
 export function validateDdl(sql: string): void {
-  const cleanSql = sql.replace(/\/\*[\s\S]*?\*\//g, "").replace(/--.*$/gm, "");
+  const cleanSql = stripSqlComments(sql);
   const upperSql = cleanSql.toUpperCase();
   // Reject potentially destructive or unauthorized statements
   if (

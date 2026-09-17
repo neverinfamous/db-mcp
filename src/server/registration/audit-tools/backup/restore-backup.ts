@@ -7,6 +7,7 @@ import { getAuthContext } from "../../../../auth/auth-context.js";
 import { InsufficientScopeError } from "../../../../auth/errors.js";
 import { z } from "zod";
 import { AuditRestoreBackupOutputSchema } from "../../../../adapters/sqlite/schemas/admin.js";
+import { stripSqlComments } from "../../../../adapters/sqlite-helpers.js";
 import { redactSqlLiterals, validateDdl } from "../helpers.js";
 import { toSDK } from "../../../../utils/annotations.js";
 
@@ -164,10 +165,7 @@ export function registerRestoreBackupTool(_server: McpServer, _backupManager: Ba
               .split(";")
               .map((s: string) => s.trim())
               .filter((s: string) => {
-                const cleanSql = s
-                  .replace(/\/\*[\s\S]*?\*\//g, "")
-                  .replace(/--.*$/gm, "")
-                  .trim();
+                const cleanSql = stripSqlComments(s).trim();
                 return cleanSql.length > 0;
               });
 
