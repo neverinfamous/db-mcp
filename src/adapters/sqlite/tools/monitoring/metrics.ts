@@ -70,7 +70,11 @@ export function createWalSizeTool(adapter: SqliteAdapter): ToolDefinition {
         if (dbPath === null) {
           const configuredPath = adapter.getConfiguredPath();
           if (configuredPath !== ":memory:") {
-            dbPath = configuredPath.split("?")[0] || "";
+            if (configuredPath.startsWith("file:")) {
+              dbPath = configuredPath.split("?")[0] || "";
+            } else {
+              dbPath = configuredPath;
+            }
           }
         }
 
@@ -201,7 +205,11 @@ export function createDatabaseStatsTool(adapter: SqliteAdapter): ToolDefinition 
         if (dbPath === null) {
           const configuredPath = adapter.getConfiguredPath();
           if (configuredPath !== ":memory:") {
-            dbPath = configuredPath.split("?")[0] || "";
+            if (configuredPath.startsWith("file:")) {
+              dbPath = configuredPath.split("?")[0] || "";
+            } else {
+              dbPath = configuredPath;
+            }
           }
         }
 

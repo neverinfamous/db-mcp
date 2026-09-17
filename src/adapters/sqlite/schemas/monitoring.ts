@@ -29,7 +29,14 @@ export const PragmaCompileOptionsSchema = z.object({
 export const ActiveLocksOutputSchema = z
   .object({
     success: z.boolean(),
-    locks: z.array(z.unknown()).optional(),
+    locks: z
+      .array(
+        z.object({
+          database: z.string(),
+          status: z.string(),
+        }).strict()
+      )
+      .optional(),
     message: z.string().optional(),
   })
   .extend(ErrorResponseFields.shape);
