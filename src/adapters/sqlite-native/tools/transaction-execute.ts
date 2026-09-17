@@ -144,6 +144,7 @@ export function createExecuteInTransactionTool(adapter: NativeSqliteAdapter): To
           const errors = results.filter(r => r.error);
           
           if (errors.length > 0) {
+            const successes = results.filter(r => !r.error);
             results.length = 0;
             if (errors.length >= 50) {
               results.push(...errors.slice(0, 50));
@@ -153,7 +154,6 @@ export function createExecuteInTransactionTool(adapter: NativeSqliteAdapter): To
               });
             } else {
               const successesToKeep = 49 - errors.length;
-              const successes = results.filter(r => !r.error);
               results.push(...successes.slice(0, successesToKeep));
               results.push({
                 statement: "TRUNCATED",
@@ -220,6 +220,7 @@ export function createExecuteInTransactionTool(adapter: NativeSqliteAdapter): To
           const errors = results.filter(r => r.error);
           
           if (errors.length > 0) {
+            const successes = results.filter(r => !r.error);
             results.length = 0;
             if (errors.length >= 50) {
               results.push(...errors.slice(0, 50));
@@ -229,7 +230,6 @@ export function createExecuteInTransactionTool(adapter: NativeSqliteAdapter): To
               });
             } else {
               const successesToKeep = 49 - errors.length;
-              const successes = results.filter(r => !r.error);
               results.push(...successes.slice(0, successesToKeep));
               results.push({
                 statement: "TRUNCATED",
