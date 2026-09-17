@@ -56,12 +56,19 @@ export function createVectorCountTool(adapter: SqliteAdapter): ToolDefinition {
           const dims = await validateDimensions(adapter, input.table, table, input.vectorColumn);
           if (dims.hasDimsColumn) {
             sql += ` WHERE dimensions = ${input.dimensions}`;
+            if (input.vectorColumn) {
+              const vectorColumn = sanitizeIdentifier(input.vectorColumn);
+              sql += ` AND ${vectorColumn} IS NOT NULL`;
+            }
           } else if (input.vectorColumn) {
             const vectorColumn = sanitizeIdentifier(input.vectorColumn);
             sql += ` WHERE CASE WHEN json_valid(${vectorColumn}, 9) THEN json_array_length(${vectorColumn}) = ${input.dimensions} WHEN typeof(${vectorColumn}) = 'blob' THEN (length(${vectorColumn}) / 4) = ${input.dimensions} ELSE 0 END`;
           } else {
             throw new ValidationError(`Cannot filter by dimensions: table '${input.table}' does not have a 'dimensions' column and 'vectorColumn' was not provided`);
           }
+        } else if (input.vectorColumn) {
+          const vectorColumn = sanitizeIdentifier(input.vectorColumn);
+          sql += ` WHERE ${vectorColumn} IS NOT NULL`;
         }
         const result = await adapter.executeReadQuery(sql, queryParams);
 
@@ -98,7 +105,7 @@ export function createVectorStatsTool(adapter: SqliteAdapter): ToolDefinition {
         const vectorColumn = sanitizeIdentifier(input.vectorColumn);
 
         // Get sample of vectors
-        const sql = `SELECT CASE WHEN json_valid(${vectorColumn}, 9) THEN json(${vectorColumn}) ELSE ${vectorColumn} END as _vec FROM ${table} LIMIT ${input.sampleSize}`;
+        const sql = `SELECT CASE WHEN json_valid(${vectorColumn}, 9) THEN json(${vectorColumn}) ELSE ${vectorColumn} END as _vec FROM ${table} WHERE ${vectorColumn} IS NOT NULL LIMIT ${input.sampleSize}`;
         const result = await adapter.executeReadQuery(sql, queryParams);
 
         let validCount = 0;
