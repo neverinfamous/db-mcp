@@ -287,26 +287,39 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
           const backupVirtualTables = { rows: [] as Record<string, unknown>[] };
           const tablesResult = { rows: [] as Record<string, unknown>[] };
 
+          const virtualTableNames = new Set<string>();
           for (const row of allBackupTables.rows ?? []) {
-            const name = row["name"] as string;
             const sql = row["sql"] as string;
             const cleanSql = sql ? sql.replace(/\/\*[\s\S]*?\*\//g, "").replace(/--.*$/gm, "").trim() : "";
-            
             if (/^CREATE\s+VIRTUAL\s+TABLE/i.test(cleanSql)) {
+              virtualTableNames.add(row["name"] as string);
+            }
+          }
+
+          const isShadowTable = (name: string): boolean => {
+            for (const vt of virtualTableNames) {
+              if (
+                name === `${vt}_data` ||
+                name === `${vt}_idx` ||
+                name === `${vt}_content` ||
+                name === `${vt}_docsize` ||
+                name === `${vt}_config` ||
+                name === `${vt}_node` ||
+                name === `${vt}_rowid` ||
+                name === `${vt}_parent`
+              ) {
+                return true;
+              }
+            }
+            return false;
+          };
+
+          for (const row of allBackupTables.rows ?? []) {
+            const name = row["name"] as string;
+            if (virtualTableNames.has(name)) {
               backupVirtualTables.rows.push(row);
             } else {
-              if (
-                !name.endsWith("_data") &&
-                !name.endsWith("_idx") &&
-                !name.endsWith("_content") &&
-                !name.endsWith("_docsize") &&
-                !name.endsWith("_config") &&
-                !name.endsWith("_node") &&
-                !name.endsWith("_rowid") &&
-                !name.endsWith("_parent")
-              ) {
-                tablesResult.rows.push(row);
-              }
+              tablesResult.rows.push(row);
             }
           }
 
@@ -324,18 +337,18 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
                     /* ignore */
                   });
 
-              await adapter.rawQuery(createSql, undefined);
-            } catch (error: unknown) {
-              const moduleMatch = /USING\s+(\w+)/i.exec(createSql);
-              const moduleName = moduleMatch?.[1] ?? "unknown";
-              const errMsg =
-                error instanceof Error ? error.message : String(error);
-              skippedTables.push(
-                `${tableName} (${moduleName}: ${errMsg.substring(0, 50)})`,
-              );
+                await adapter.rawQuery(createSql, undefined);
+              } catch (error: unknown) {
+                const moduleMatch = /USING\s+(\w+)/i.exec(createSql);
+                const moduleName = moduleMatch?.[1] ?? "unknown";
+                const errMsg =
+                  error instanceof Error ? error.message : String(error);
+                skippedTables.push(
+                  `${tableName} (${moduleName}: ${errMsg.substring(0, 50)})`,
+                );
+              }
             }
-          }
-        } else {
+          } else {
           for (const row of backupVirtualTables.rows ?? []) {
             const tableName = row["name"] as string;
             const createSql = row["sql"] as string;
@@ -364,8 +377,14 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
             continue;
           }
 
-          tablesScript += `DROP TABLE IF EXISTS main.${quotedName};\n`;
-          tablesScript += `${createSql};\n`;
+          if (!isShadowTable(tableName)) {
+            tablesScript += `DROP TABLE IF EXISTS main.${quotedName};\n`;
+            tablesScript += `${createSql};\n`;
+          } else {
+            // For shadow tables, the virtual table creation already created them.
+            // We just need to clear existing data before inserting the backup data.
+            tablesScript += `DELETE FROM main.${quotedName};\n`;
+          }
           
           const xinfoResult = await adapter.executeReadQuery(`PRAGMA ${alias}.table_xinfo(${quoteIdentifier(tableName)})`);
           const validColumns = (xinfoResult.rows ?? [])
