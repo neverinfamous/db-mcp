@@ -22,7 +22,7 @@ export function extractColumnNameFromPath(path: string): string {
   // Find the last meaningful segment
   // Match either .key, ."key", or [index]
   const segments: string[] = [];
-  const regex = /\.([a-zA-Z_][a-zA-Z0-9_]*)|(\[(\d+|\*)\])|\."([^"]+)"/g;
+  const regex = /\.([\p{L}\p{N}_][\p{L}\p{N}_ -]*)|(\[(\d+|\*)\])|\."([^"]+)"/gu;
   let match;
   while ((match = regex.exec(remaining)) !== null) {
     if (match[1]) {
