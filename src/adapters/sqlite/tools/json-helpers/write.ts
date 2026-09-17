@@ -389,11 +389,28 @@ export function createJsonCollectionTool(
         if (input.indexes) {
           const seenIndexes = new Set<string>();
           for (const idx of input.indexes) {
-            const indexName =
+            let indexName =
               idx.name ??
               `idx_${input.tableName}_${idx.path.replace(/[^a-zA-Z0-9_]/g, "_")}`;
               
-            if (seenIndexes.has(indexName)) continue;
+            if (seenIndexes.has(indexName)) {
+              if (idx.name) {
+                // Rollback table creation on index failure
+                await adapter.executeWriteQuery(`DROP TABLE IF EXISTS ${safeTableName}`);
+                throw new QueryError(
+                  `Duplicate explicit index name provided: '${idx.name}'`,
+                  "INDEX_CREATION_FAILED",
+                  { suggestion: "Ensure all explicit index names are unique." }
+                );
+              } else {
+                let counter = 1;
+                const baseName = indexName;
+                while (seenIndexes.has(indexName)) {
+                  indexName = `${baseName}_${counter}`;
+                  counter++;
+                }
+              }
+            }
             seenIndexes.add(indexName);
             
             try {
