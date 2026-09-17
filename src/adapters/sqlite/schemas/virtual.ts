@@ -203,10 +203,6 @@ export const CreateCsvTableSchema = z.object({
     .optional()
     .default(",")
     .describe("Column delimiter"),
-  columns: z
-    .array(z.string())
-    .optional()
-    .describe("Manual column names if no header"),
 }).strict();
 
 export const AnalyzeCsvSchemaSchema = z.object({
