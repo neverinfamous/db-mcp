@@ -24,17 +24,12 @@ const IDENTIFIER_PATTERN = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
 const MAX_IDENTIFIER_LENGTH = 255;
 
 /**
- * Regex pattern for safe SQLite column types
- * Allows letters, digits, underscores, spaces, parentheses, and commas
- * Prevents arbitrary SQL injection in DDL operations
+ * Regex pattern for valid SQLite column types
+ * Allows letters, digits, spaces, underscores, parentheses, brackets, and commas
  */
-const COLUMN_TYPE_PATTERN = /^[a-zA-Z0-9_ ]*(?:\(\s*\d+(?:\s*,\s*\d+)*\s*\))?$/;
+const COLUMN_TYPE_PATTERN = /^[a-zA-Z0-9_\s()[\]{},]+$/;
 
-
-/**
- * Reserved SQLite keywords that require quoting
- * This is a subset of the most commonly problematic keywords
- */
+// A list of SQLite reserved keywords that MUST be quoted if used as identifiers
 const RESERVED_KEYWORDS = new Set([
   "abort",
   "action",
@@ -42,6 +37,7 @@ const RESERVED_KEYWORDS = new Set([
   "after",
   "all",
   "alter",
+  "always",
   "analyze",
   "and",
   "as",
@@ -246,7 +242,21 @@ export function validateColumnType(type: string): string {
  * sanitizeIdentifier('User"Data') // Throws: InvalidIdentifierError
  */
 export function sanitizeIdentifier(name: string): string {
-  return quoteIdentifier(name);
+  // If it's a schema.table notation, validate and sanitize parts separately
+  const parts = name.split(".");
+  if (parts.length > 1) {
+    return parts.map(part => {
+      validateIdentifier(part);
+      return `"${part.replace(/"/g, '""')}"`;
+    }).join(".");
+  }
+
+  validateIdentifier(name);
+
+  // Escape any embedded double quotes (though validateIdentifier should prevent this)
+  const escaped = name.replace(/"/g, '""');
+
+  return `"${escaped}"`;
 }
 
 /**
