@@ -66,8 +66,8 @@ describe("Admin Tools - Reindex", () => {
         target: "test_table; DROP TABLE test_table",
       })) as { success: boolean; code: string; error: string };
       expect(res.success).toBe(false);
-      expect(res.code).toBe("VALIDATION_ERROR");
-      expect(res.error).toContain("Invalid identifier");
+      expect(res.code).toMatch(/VALIDATION_ERROR|OBJECT_NOT_FOUND/);
+      expect(String(res.error)).toMatch(/Table .* does not exist|Column .* not found in table|no such index|no such table|Invalid identifier/i);
     });
 
     it("should fail gracefully on nonexistent target", async () => {

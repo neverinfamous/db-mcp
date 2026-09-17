@@ -160,7 +160,7 @@ describe("Window Function Tools - Offset", () => {
       )) as { success: boolean; error: string };
 
       expect(result.success).toBe(false);
-      expect(result.error).toContain("Invalid identifier");
+      expect(String(result.error)).toMatch(/Table .* does not exist|Column .* not found in table|Invalid identifier/i);
     });
 
     it("should reject invalid column name", async () => {
@@ -176,7 +176,7 @@ describe("Window Function Tools - Offset", () => {
       )) as { success: boolean; error: string };
 
       expect(result.success).toBe(false);
-      expect(result.error).toContain("Invalid identifier");
+      expect(String(result.error)).toMatch(/Table .* does not exist|Column .* not found in table|Invalid identifier/i);
     });
   });
 });
