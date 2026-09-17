@@ -5,7 +5,7 @@ import type {
 } from "../../../../../types/index.js";
 import { readOnly } from "../../../../../utils/annotations.js";
 import { formatHandlerError } from "../../../../../utils/errors/index.js";
-import { VirtualTableInfo } from "../../../../types/database.js";
+
 import { stripSqlComments } from "../../../../sqlite-helpers.js";
 import { ListVirtualTablesSchema } from "../../../schemas/virtual.js";
 import { ListVirtualTablesOutputSchema } from "../../../schemas/virtual.js";

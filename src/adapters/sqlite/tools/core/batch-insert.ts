@@ -91,10 +91,15 @@ export function createBatchInsertTool(adapter: SqliteAdapter): ToolDefinition {
         return { success: true, rowsAffected: 0 };
       }
 
-      // Collect all unique columns across all rows to ensure consistent structure
       const columnSet = new Set<string>();
       for (const row of input.rows) {
         for (const k in row) {
+          if (k.toLowerCase() === "_version") {
+            return {
+              ...formatHandlerError(new ValidationError("Cannot manually insert _version column. It is managed automatically by OCC triggers.")),
+              rowsAffected: 0,
+            };
+          }
           columnSet.add(k);
         }
       }
