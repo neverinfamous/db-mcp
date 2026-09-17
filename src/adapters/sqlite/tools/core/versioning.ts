@@ -60,27 +60,22 @@ export function createEnableVersioningTool(
       const pragmaListQuery = schema ? `SELECT type FROM pragma_table_list(?) WHERE LOWER(schema) = LOWER(?) LIMIT 1` : `SELECT type FROM pragma_table_list(?) LIMIT 1`;
       const pragmaListParams = schema ? [table, schema] : [table];
       const tableCheck = await adapter.executeReadQuery(pragmaListQuery, pragmaListParams);
-      if (tableCheck.rows && tableCheck.rows.length > 0 && tableCheck.rows[0]?.["type"] === "view") {
-        return {
-          ...formatHandlerError(
-            new ValidationError(`Cannot enable versioning on a view ('${input.table}'). Versioning is only supported on tables.`),
-          ),
-          sql: "",
-        };
+      if (tableCheck.rows && tableCheck.rows.length > 0) {
+        const tableType = tableCheck.rows[0]?.["type"];
+        if (tableType === "view" || tableType === "virtual" || tableType === "shadow") {
+          return {
+            ...formatHandlerError(
+              new ValidationError(`Cannot enable versioning on a ${tableType} ('${input.table}'). Versioning is only supported on standard tables.`),
+            ),
+            sql: "",
+          };
+        }
       }
 
       try {
         const safeTable = quoteIdentifier(input.table);
         const triggerName = quoteIdentifier(`_mcp_version_${input.table.replace('.', '_')}`);
         
-        let schema: string | null = null;
-        let table = input.table;
-        const parts = input.table.split(".");
-        if (parts.length === 2 && parts[0] && parts[1]) {
-          schema = parts[0];
-          table = parts[1];
-        }
-
         // Check if _version already exists
         const pragmaQuery = schema 
           ? `SELECT * FROM pragma_table_info(?, ?)` 
@@ -200,14 +195,17 @@ export function createDisableVersioningTool(
       const pragmaListParams = schema ? [table, schema] : [table];
       const tableCheck = await adapter.executeReadQuery(pragmaListQuery, pragmaListParams);
         
-        if (tableCheck.rows && tableCheck.rows.length > 0 && tableCheck.rows[0]?.["type"] === "view") {
+      if (tableCheck.rows && tableCheck.rows.length > 0) {
+        const tableType = tableCheck.rows[0]?.["type"];
+        if (tableType === "view" || tableType === "virtual" || tableType === "shadow") {
           return {
             ...formatHandlerError(
-              new ValidationError(`Cannot disable versioning on a view ('${input.table}'). Versioning is only supported on tables.`),
+              new ValidationError(`Cannot disable versioning on a ${tableType} ('${input.table}'). Versioning is only supported on standard tables.`),
             ),
             sql: "",
           };
         }
+      }
 
         const pragmaQuery = schema ? `SELECT * FROM pragma_table_info(?, ?)` : `SELECT * FROM pragma_table_info(?)`;
         const pragmaParams = schema ? [table, schema] : [table];
@@ -274,10 +272,13 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
       const pragmaListQuery = schema ? `SELECT type FROM pragma_table_list(?) WHERE LOWER(schema) = LOWER(?) LIMIT 1` : `SELECT type FROM pragma_table_list(?) LIMIT 1`;
       const pragmaListParams = schema ? [table, schema] : [table];
       const tableCheck = await adapter.executeReadQuery(pragmaListQuery, pragmaListParams);
-      if (tableCheck.rows && tableCheck.rows.length > 0 && tableCheck.rows[0]?.["type"] === "view") {
-        return formatHandlerError(
-          new ValidationError(`Cannot check version on a view ('${input.table}'). Versioning is only supported on tables.`),
-        );
+      if (tableCheck.rows && tableCheck.rows.length > 0) {
+        const tableType = tableCheck.rows[0]?.["type"];
+        if (tableType === "view" || tableType === "virtual" || tableType === "shadow") {
+          return formatHandlerError(
+            new ValidationError(`Cannot check version on a ${tableType} ('${input.table}'). Versioning is only supported on standard tables.`),
+          );
+        }
       }
 
       try {
@@ -420,10 +421,13 @@ export function createConditionalUpdateTool(
       const pragmaListQuery = schema ? `SELECT type FROM pragma_table_list(?) WHERE LOWER(schema) = LOWER(?) LIMIT 1` : `SELECT type FROM pragma_table_list(?) LIMIT 1`;
       const pragmaListParams = schema ? [table, schema] : [table];
       const tableCheck = await adapter.executeReadQuery(pragmaListQuery, pragmaListParams);
-      if (tableCheck.rows && tableCheck.rows.length > 0 && tableCheck.rows[0]?.["type"] === "view") {
-        return formatHandlerError(
-          new ValidationError(`Cannot conditionally update a view ('${input.table}'). Versioning is only supported on tables.`),
-        );
+      if (tableCheck.rows && tableCheck.rows.length > 0) {
+        const tableType = tableCheck.rows[0]?.["type"];
+        if (tableType === "view" || tableType === "virtual" || tableType === "shadow") {
+          return formatHandlerError(
+            new ValidationError(`Cannot conditionally update a ${tableType} ('${input.table}'). Versioning is only supported on standard tables.`),
+          );
+        }
       }
 
       const hasVersionKey = Object.keys(input.data).some(k => k.toLowerCase() === "_version");

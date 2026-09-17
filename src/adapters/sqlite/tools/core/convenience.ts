@@ -230,7 +230,7 @@ export function createTruncateTool(adapter: SqliteAdapter): ToolDefinition {
             let schemaPrefix = "";
             let tableName = input.table;
             const parts = input.table.split(".");
-            if (parts.length > 1) {
+            if (parts.length > 1 && parts[0]) {
               schemaPrefix = sanitizeIdentifier(parts[0]) + ".";
               tableName = parts.slice(1).join(".");
             }
