@@ -449,3 +449,4 @@ CREATE TABLE stress_cycle_b (
 
 CREATE INDEX idx_orders_expr ON test_orders(status, CAST(quantity AS INTEGER));
 CREATE UNIQUE INDEX idx_users_email_partial3 ON test_users(email) WHERE email IS NOT NULL;
+CREATE VIRTUAL TABLE IF NOT EXISTS "weird "" fts name" USING fts5(body);

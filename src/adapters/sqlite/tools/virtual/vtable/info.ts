@@ -83,9 +83,10 @@ export function createVirtualTableInfoTool(
         }
 
         try {
-          const safeActualName = quoteIdentifier(actualName);
+          const baseTableName = typeof matchedRow?.["name"] === "string" ? matchedRow["name"] : actualTableName;
+          const safeBaseName = quoteIdentifier(baseTableName);
           const colResult = await adapter.executeReadQuery(
-            `PRAGMA table_info(${safeActualName})`,
+            `PRAGMA ${safeSchemaPrefix}table_info(${safeBaseName})`,
           );
 
           const columns = (colResult.rows ?? []).map((row) => ({

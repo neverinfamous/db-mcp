@@ -84,15 +84,20 @@ export function createDropVirtualTableTool(
 
           // Clean up potential FTS5 sync triggers if they exist
           try {
-            const triggerNames = [
-              `${actualName}_ai`,
-              `${actualName}_ad`,
-              `${actualName}_au`,
+            const baseTableName =
+              typeof matchedRow?.["name"] === "string"
+                ? matchedRow["name"]
+                : actualTableName;
+
+            const triggerNamesToSearch = [
+              `${baseTableName}_ai`,
+              `${baseTableName}_ad`,
+              `${baseTableName}_au`,
             ];
 
             const triggersResult = await adapter.executeReadQuery(
-              `SELECT name FROM sqlite_master WHERE type='trigger' AND (name COLLATE NOCASE = ? OR name COLLATE NOCASE = ? OR name COLLATE NOCASE = ?)`,
-              [...triggerNames],
+              `SELECT name FROM ${safeSchemaPrefix}sqlite_master WHERE type='trigger' AND (name COLLATE NOCASE = ? OR name COLLATE NOCASE = ? OR name COLLATE NOCASE = ?)`,
+              [...triggerNamesToSearch],
             );
 
             if (triggersResult.rows && triggersResult.rows.length > 0) {
@@ -100,7 +105,8 @@ export function createDropVirtualTableTool(
                 const triggerName = row["name"];
                 if (typeof triggerName === "string" && triggerName.length <= 255) {
                   try {
-                    const safeTriggerName = quoteIdentifier(triggerName);
+                    const fullTriggerName = schemaName + triggerName;
+                    const safeTriggerName = quoteIdentifier(fullTriggerName);
                     await adapter.executeWriteQuery(
                       `DROP TRIGGER IF EXISTS ${safeTriggerName}`,
                     );
