@@ -39,9 +39,9 @@ export function createTextReplaceTool(adapter: SqliteAdapter): ToolDefinition {
         const pReplaceWith = isObj ? (Reflect.get(params, "replaceWith") as unknown) : undefined;
         const queryParams: unknown[] = [];
 
-        const tableStr = input.table ?? (typeof pTableName === "string" ? pTableName : undefined) ?? "";
-        const columnStr = input.column ?? (typeof pColumnName === "string" ? pColumnName : undefined) ?? "";
-        const searchStr = input.search ?? (typeof pSearchPattern === "string" ? pSearchPattern : undefined) ?? "";
+        const tableStr = input.table || (typeof pTableName === "string" ? pTableName : undefined) || "";
+        const columnStr = input.column || (typeof pColumnName === "string" ? pColumnName : undefined) || "";
+        const searchStr = input.search || (typeof pSearchPattern === "string" ? pSearchPattern : undefined) || "";
         const replaceStr =
           input.replacement ?? (typeof pReplaceWith === "string" ? pReplaceWith : undefined) ?? "";
 

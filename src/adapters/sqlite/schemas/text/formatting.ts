@@ -117,11 +117,11 @@ export const TextConcatSchema = z.object({
 });
 
 export const TextReplaceSchema = z.object({
-  table: z.string().describe("Table name"),
-  column: z.string().describe("Column to update"),
+  table: z.string().default("").describe("Table name"),
+  column: z.string().default("").describe("Column to update"),
   tableName: z.string().optional().describe("Legacy alias for table"),
   columnName: z.string().optional().describe("Legacy alias for column"),
-  search: z.string().describe("Text to search for"),
+  search: z.string().default("").describe("Text to search for"),
   replacement: z.string().optional().describe("Replacement text"),
   searchPattern: z.string().optional().describe("Legacy alias for search"),
   replaceWith: z.string().optional().describe("Legacy alias for replacement"),
