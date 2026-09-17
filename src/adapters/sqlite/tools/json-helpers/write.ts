@@ -236,10 +236,10 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
         // Deep merge -> use json_patch
         if (input.deep) {
           if (isJsonbSupported()) {
-            sql = `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN typeof(${safeColumn}) = 'blob' THEN jsonb_patch(${safeColumn}, json(?)) ELSE json_patch(${safeColumn}, json(?)) END`;
+            sql = `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN typeof(${safeColumn}) = 'blob' THEN jsonb_patch(COALESCE(${safeColumn}, jsonb('{}')), json(?)) ELSE json_patch(COALESCE(${safeColumn}, '{}'), json(?)) END`;
             queryParams.push(mergeJson, mergeJson);
           } else {
-            sql = `UPDATE ${safeTable} SET ${safeColumn} = json_patch(${safeColumn}, json(?))`;
+            sql = `UPDATE ${safeTable} SET ${safeColumn} = json_patch(COALESCE(${safeColumn}, '{}'), json(?))`;
             queryParams.push(mergeJson);
           }
         } else {
@@ -256,8 +256,8 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
           const isJsonb = isJsonbSupported();
           
           // Chunk json_set calls to avoid SQLite 127 argument limit
-          let setExpr = safeColumn;
-          let setExprBlob = safeColumn;
+          let setExpr = `COALESCE(${safeColumn}, '{}')`;
+          let setExprBlob = `COALESCE(${safeColumn}, jsonb('{}'))`;
           const chunkParams: unknown[] = [];
           for (let i = 0; i < keys.length; i += 60) {
             const chunk = keys.slice(i, i + 60);
