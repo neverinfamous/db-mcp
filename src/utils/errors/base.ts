@@ -56,8 +56,12 @@ export class DbMcpError extends Error {
     const match = findSuggestion(message);
     this.suggestion = options?.suggestion ?? match?.suggestion;
 
-    // Prefer the suggestion's specific code over generic category codes
+    // Prefer the suggestion's specific code and category over generic ones
     this.code = match?.code && REFINABLE_CODES.has(code) ? match.code : code;
+    if (match?.category && REFINABLE_CODES.has(code)) {
+      // Allow suggestion to refine the category (e.g., QUERY_ERROR -> VALIDATION)
+      Object.assign(this, { category: match.category });
+    }
 
     // Capture stack trace
     Error.captureStackTrace?.(this, this.constructor);

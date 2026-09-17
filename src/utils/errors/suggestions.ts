@@ -33,6 +33,13 @@ const ERROR_SUGGESTIONS: {
     code: "DATATYPE_MISMATCH",
   },
   {
+    pattern: /violates Geometry constraint/i,
+    suggestion:
+      "Geometry constraint violation. Ensure the inserted geometry matches the column's defined geometry type and SRID.",
+    category: ErrorCategory.VALIDATION,
+    code: "GEOMETRY_CONSTRAINT_ERROR",
+  },
+  {
     pattern: /invalid table name/i,
     suggestion:
       "Table names must start with a letter or underscore, followed by letters, numbers, or underscores only.",
