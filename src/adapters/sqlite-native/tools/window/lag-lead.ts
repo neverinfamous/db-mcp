@@ -4,7 +4,7 @@ import type {
 } from "../../../../types/index.js";
 import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
 import { buildWhereClause } from "../../../../utils/where-clause.js";
-import { sanitizeIdentifier } from "../../../../utils/index.js";
+import { quoteIdentifier } from "../../../../utils/index.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import { resolveAliases } from "../../../sqlite/types.js";
@@ -74,8 +74,8 @@ export function createLagLeadTool(
 
         let sql = `
                 SELECT ${columns},
-                    ${func}(${sanitizeIdentifier(input.column)}, ${input.offset}${defaultVal}) OVER (${partition} ORDER BY ${orderByExpr}) as ${normalizedDirection}_value
-                FROM ${sanitizeIdentifier(input.table)}
+                    ${func}(${quoteIdentifier(input.column)}, ${input.offset}${defaultVal}) OVER (${partition} ORDER BY ${orderByExpr}) as ${normalizedDirection}_value
+                FROM ${quoteIdentifier(input.table)}
             `;
 
         if (input.conditions) {

@@ -1,7 +1,6 @@
 import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
 import {
-  validateIdentifier,
-  sanitizeIdentifier,
+  quoteIdentifier,
 } from "../../../../utils/index.js";
 import {
   ResourceNotFoundError,
@@ -43,12 +42,12 @@ export async function validateWindowTableExists(
   adapter: NativeSqliteAdapter,
   table: string,
 ): Promise<void> {
-  // Use canonical identifier validation (CWE-89 remediation)
-  validateIdentifier(table);
+  // Use quoteIdentifier to validate length and basic safety
+  quoteIdentifier(table);
 
-  // validateIdentifier confirms name is [a-zA-Z_][a-zA-Z0-9_]* — safe for string literal
   const result = await adapter.executeReadQuery(
-    `SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = '${table}'`,
+    `SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
+    [table]
   );
   if (!result.rows || result.rows.length === 0) {
     throw new ResourceNotFoundError(
@@ -72,12 +71,12 @@ export async function validateColumnInTable(
   table: string,
   column: string,
 ): Promise<void> {
-  // Use canonical identifier validation (CWE-89 remediation)
-  validateIdentifier(column);
+  // Use quoteIdentifier to validate length and basic safety
+  quoteIdentifier(column);
 
-  // validateIdentifier confirms names are [a-zA-Z_][a-zA-Z0-9_]* — safe for string literal
   const tableInfo = await adapter.executeReadQuery(
-    `SELECT name FROM pragma_table_info('${table}') WHERE name COLLATE NOCASE = '${column}'`,
+    `SELECT name FROM pragma_table_info(?) WHERE name COLLATE NOCASE = ?`,
+    [table, column]
   );
   if (!tableInfo.rows || tableInfo.rows.length === 0) {
     throw new ResourceNotFoundError(
@@ -137,7 +136,7 @@ export async function validateOrderByColumns(
     // Allow dotted references (table.column) by validating each segment
     if (colName.includes(".")) {
       for (const segment of colName.split(".")) {
-        validateIdentifier(segment);
+        quoteIdentifier(segment);
       }
       continue;
     }
@@ -177,7 +176,7 @@ export async function validatePartitionByColumns(
     if (colName.includes(".")) {
       const segments = colName.split(".");
       for (const segment of segments) {
-        validateIdentifier(segment);
+        quoteIdentifier(segment);
       }
       continue;
     }
@@ -197,14 +196,15 @@ export async function resolveSelectColumns(
   if (selectColumns && selectColumns.length > 0) {
     // Use canonical sanitization instead of manual quoting (CWE-89 remediation)
     return {
-      columnList: selectColumns.map((c) => sanitizeIdentifier(c)).join(", "),
+      columnList: selectColumns.map((c) => quoteIdentifier(c)).join(", "),
     };
   }
 
   // PRAGMA arguments need string values, not double-quoted identifiers
   // validateIdentifier already confirmed table is safe
   const tableInfo = await adapter.executeReadQuery(
-    `PRAGMA table_info('${table}')`,
+    `PRAGMA table_info(?)`,
+    [table]
   );
 
   const TEXT_TYPES = new Set([
@@ -275,7 +275,7 @@ export async function resolveSelectColumns(
 
   if (excluded.length > 0 && included.length > 0) {
     return {
-      columnList: included.map((c) => sanitizeIdentifier(c)).join(", "),
+      columnList: included.map((c) => quoteIdentifier(c)).join(", "),
       hint: `Excluded ${excluded.length} long-content column(s) (${excluded.join(", ")}) to reduce payload. Use selectColumns to override.`,
     };
   }
@@ -299,12 +299,12 @@ export function sanitizePartitionBy(partitionBy: string): string {
     if (colName.includes(".")) {
       const segments = colName.split(".");
       for (const segment of segments) {
-        validateIdentifier(segment);
+        quoteIdentifier(segment);
       }
-      sanitized.push(segments.map(s => sanitizeIdentifier(s)).join("."));
+      sanitized.push(segments.map(s => quoteIdentifier(s)).join("."));
     } else {
-      validateIdentifier(colName);
-      sanitized.push(sanitizeIdentifier(colName));
+      quoteIdentifier(colName);
+      sanitized.push(quoteIdentifier(colName));
     }
   }
   return sanitized.join(", ");
@@ -327,12 +327,12 @@ export function sanitizeOrderByExpr(orderBy: string): string {
     if (colName.includes(".")) {
       const segments = colName.split(".");
       for (const segment of segments) {
-        validateIdentifier(segment);
+        quoteIdentifier(segment);
       }
-      sanitizedColName = segments.map(s => sanitizeIdentifier(s)).join(".");
+      sanitizedColName = segments.map(s => quoteIdentifier(s)).join(".");
     } else {
-      validateIdentifier(colName);
-      sanitizedColName = sanitizeIdentifier(colName);
+      quoteIdentifier(colName);
+      sanitizedColName = quoteIdentifier(colName);
     }
 
     const keywords = [];
@@ -416,7 +416,8 @@ export async function validateNumericColumn(
   columnName: string,
 ): Promise<void> {
   const tableInfo = await adapter.executeReadQuery(
-    `PRAGMA table_info('${tableName}')`
+    `PRAGMA table_info(?)`,
+    [tableName]
   );
   const columnMap = new Map(
     (tableInfo.rows ?? []).map((c) => [

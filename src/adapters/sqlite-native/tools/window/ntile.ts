@@ -4,7 +4,7 @@ import type {
 } from "../../../../types/index.js";
 import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
 import { buildWhereClause } from "../../../../utils/where-clause.js";
-import { sanitizeIdentifier } from "../../../../utils/index.js";
+import { quoteIdentifier } from "../../../../utils/index.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
 
@@ -58,7 +58,7 @@ export function createNtileTool(adapter: NativeSqliteAdapter): ToolDefinition {
         let sql = `
                 SELECT ${columns},
                     NTILE(${input.buckets}) OVER (${partition} ORDER BY ${orderByExpr}) as ntile
-                FROM ${sanitizeIdentifier(input.table)}
+                FROM ${quoteIdentifier(input.table)}
             `;
 
         if (input.conditions) {
