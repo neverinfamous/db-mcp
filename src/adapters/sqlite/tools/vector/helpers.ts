@@ -14,20 +14,40 @@ export function cosineSimilarity(a: number[], b: number[]): number {
       ErrorCategory.VALIDATION,
     );
   }
-  const normA = vectorMagnitude(a);
-  const normB = vectorMagnitude(b);
-  if (
-    normA === 0 ||
-    normB === 0 ||
-    !Number.isFinite(normA) ||
-    !Number.isFinite(normB)
-  ) {
-    return 0;
+
+  let maxA = 0;
+  let maxB = 0;
+  for (let i = 0; i < a.length; i++) {
+    const absA = Math.abs(a[i] ?? 0);
+    if (absA > maxA) maxA = absA;
+    
+    const absB = Math.abs(b[i] ?? 0);
+    if (absB > maxB) maxB = absB;
   }
+
+  if (maxA === 0 || maxB === 0) return 0;
+
+  let sumA = 0;
+  let sumB = 0;
+  for (let i = 0; i < a.length; i++) {
+    const scaledA = (a[i] ?? 0) / maxA;
+    const scaledB = (b[i] ?? 0) / maxB;
+    sumA += scaledA * scaledA;
+    sumB += scaledB * scaledB;
+  }
+
+  const sqrtA = Math.sqrt(sumA);
+  const sqrtB = Math.sqrt(sumB);
+
+  if (sqrtA === 0 || sqrtB === 0 || Number.isNaN(sqrtA) || Number.isNaN(sqrtB)) return 0;
+
   let dotProd = 0;
   for (let i = 0; i < a.length; i++) {
-    dotProd += ((a[i] ?? 0) / normA) * ((b[i] ?? 0) / normB);
+    const normA_i = ((a[i] ?? 0) / maxA) / sqrtA;
+    const normB_i = ((b[i] ?? 0) / maxB) / sqrtB;
+    dotProd += normA_i * normB_i;
   }
+
   return Math.max(-1, Math.min(1, dotProd));
 }
 
