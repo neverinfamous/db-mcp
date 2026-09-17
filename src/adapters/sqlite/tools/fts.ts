@@ -8,7 +8,10 @@
 import type { SqliteAdapter } from "../sqlite-adapter.js";
 import type { ToolDefinition, RequestContext } from "../../../types/index.js";
 import { idempotent } from "../../../utils/annotations.js";
-import { sanitizeIdentifier } from "../../../utils/index.js";
+import { 
+  sanitizeTableName, 
+  sanitizeColumnRef 
+} from "../../../utils/index.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -79,17 +82,20 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
-        // Validate identifiers (FTS5 uses raw column names, not quoted)
-        sanitizeIdentifier(targetTableName);
-        sanitizeIdentifier(input.sourceTable);
-        sanitizeIdentifier(effectiveContentTable);
-        for (const col of input.columns) {
-          sanitizeIdentifier(col);
-        }
+        // validate identifiers
+        sanitizeTableName(input.sourceTable);
+        if (input.contentTable) sanitizeTableName(input.contentTable);
+
+        // Sanitize identifiers to properly support schema.table notation and prevent injection
+        const safeTargetTable = sanitizeTableName(targetTableName);
+        
+        const safeColumns = input.columns.map(c => sanitizeColumnRef(c));
+
+        const targetTableBaseName = targetTableName.split('.').pop() || targetTableName;
 
         const existingTableQuery = await adapter.executeReadQuery(
           "SELECT sql FROM sqlite_master WHERE name = ?",
-          [targetTableName],
+          [targetTableBaseName],
         );
         if (existingTableQuery.rows && existingTableQuery.rows.length > 0) {
           const firstRow = existingTableQuery.rows[0];
@@ -101,20 +107,22 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
             );
           }
           // Clean up existing FTS table and its sync triggers before recreating
-          await adapter.executeQuery(`DROP TRIGGER IF EXISTS "${targetTableName}_ai"`);
-          await adapter.executeQuery(`DROP TRIGGER IF EXISTS "${targetTableName}_ad"`);
-          await adapter.executeQuery(`DROP TRIGGER IF EXISTS "${targetTableName}_au"`);
-          await adapter.executeQuery(`DROP TABLE "${targetTableName}"`);
+          await adapter.executeQuery(`DROP TRIGGER IF EXISTS ${sanitizeTableName(targetTableName + "_ai")}`);
+          await adapter.executeQuery(`DROP TRIGGER IF EXISTS ${sanitizeTableName(targetTableName + "_ad")}`);
+          await adapter.executeQuery(`DROP TRIGGER IF EXISTS ${sanitizeTableName(targetTableName + "_au")}`);
+          await adapter.executeQuery(`DROP TABLE ${safeTargetTable}`);
         }
 
-        const columnList = input.columns.map((c) => `"${c}"`).join(", ");
+        const columnList = safeColumns.join(", ");
         let options = `tokenize="${input.tokenizer}"`;
+        // FTS5 content option must be unquoted if it doesn't need quoting, but FTS5 handles standard identifiers. We'll use the raw name, but we must ensure it's safe.
+        // Wait, for content table we can just use the provided identifier, but FTS5 expects it as `content="tableName"`.
         options += `, content="${effectiveContentTable}"`;
 
         // Pre-validate that the content table and columns exist before mutating
         await validateColumnsExist(adapter, effectiveContentTable, input.columns);
 
-        const sql = `CREATE VIRTUAL TABLE IF NOT EXISTS "${targetTableName}" USING fts5(${columnList}, ${options})`;
+        const sql = `CREATE VIRTUAL TABLE IF NOT EXISTS ${safeTargetTable} USING fts5(${columnList}, ${options})`;
         await adapter.executeQuery(sql);
 
         // Create sync triggers for external content FTS tables
@@ -130,7 +138,7 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Populate the FTS index with existing data
         await adapter.executeQuery(
-          `INSERT INTO "${targetTableName}"("${targetTableName}") VALUES('rebuild')`,
+          `INSERT INTO ${safeTargetTable}(${sanitizeColumnRef(targetTableBaseName)}) VALUES('rebuild')`,
         );
 
         const message = triggersCreated.length
@@ -168,15 +176,21 @@ async function createSyncTriggers(
   columns: string[],
 ): Promise<string[]> {
   const triggersCreated: string[] = [];
-  const colList = columns.map((c) => `"${c}"`).join(", ");
-  const newColList = columns.map((c) => `NEW."${c}"`).join(", ");
-  const oldColList = columns.map((c) => `OLD."${c}"`).join(", ");
+  
+  const safeFtsTable = sanitizeTableName(ftsTable);
+  const safeContentTable = sanitizeTableName(contentTable);
+  const ftsTableBaseName = ftsTable.split('.').pop() || ftsTable;
+  const safeFtsTableCol = sanitizeColumnRef(ftsTableBaseName);
+  
+  const colList = columns.map((c) => sanitizeColumnRef(c)).join(", ");
+  const newColList = columns.map((c) => `NEW.${sanitizeColumnRef(c)}`).join(", ");
+  const oldColList = columns.map((c) => `OLD.${sanitizeColumnRef(c)}`).join(", ");
 
   // INSERT trigger - add new row to FTS index
   const insertTriggerName = `${ftsTable}_ai`;
   const insertTrigger = `
-    CREATE TRIGGER IF NOT EXISTS "${insertTriggerName}" AFTER INSERT ON "${contentTable}" BEGIN
-      INSERT INTO "${ftsTable}"(rowid, ${colList}) VALUES (NEW.rowid, ${newColList});
+    CREATE TRIGGER IF NOT EXISTS ${sanitizeTableName(insertTriggerName)} AFTER INSERT ON ${safeContentTable} BEGIN
+      INSERT INTO ${safeFtsTable}(rowid, ${colList}) VALUES (NEW.rowid, ${newColList});
     END;
   `;
   await adapter.rawQuery(insertTrigger, undefined);
@@ -185,8 +199,8 @@ async function createSyncTriggers(
   // DELETE trigger - remove row from FTS index
   const deleteTriggerName = `${ftsTable}_ad`;
   const deleteTrigger = `
-    CREATE TRIGGER IF NOT EXISTS "${deleteTriggerName}" AFTER DELETE ON "${contentTable}" BEGIN
-      INSERT INTO "${ftsTable}"("${ftsTable}", rowid, ${colList}) VALUES('delete', OLD.rowid, ${oldColList});
+    CREATE TRIGGER IF NOT EXISTS ${sanitizeTableName(deleteTriggerName)} AFTER DELETE ON ${safeContentTable} BEGIN
+      INSERT INTO ${safeFtsTable}(${safeFtsTableCol}, rowid, ${colList}) VALUES('delete', OLD.rowid, ${oldColList});
     END;
   `;
   await adapter.rawQuery(deleteTrigger, undefined);
@@ -195,9 +209,9 @@ async function createSyncTriggers(
   // UPDATE trigger - delete old entry and insert new one
   const updateTriggerName = `${ftsTable}_au`;
   const updateTrigger = `
-    CREATE TRIGGER IF NOT EXISTS "${updateTriggerName}" AFTER UPDATE ON "${contentTable}" BEGIN
-      INSERT INTO "${ftsTable}"("${ftsTable}", rowid, ${colList}) VALUES('delete', OLD.rowid, ${oldColList});
-      INSERT INTO "${ftsTable}"(rowid, ${colList}) VALUES (NEW.rowid, ${newColList});
+    CREATE TRIGGER IF NOT EXISTS ${sanitizeTableName(updateTriggerName)} AFTER UPDATE ON ${safeContentTable} BEGIN
+      INSERT INTO ${safeFtsTable}(${safeFtsTableCol}, rowid, ${colList}) VALUES('delete', OLD.rowid, ${oldColList});
+      INSERT INTO ${safeFtsTable}(rowid, ${colList}) VALUES (NEW.rowid, ${newColList});
     END;
   `;
   await adapter.rawQuery(updateTrigger, undefined);
