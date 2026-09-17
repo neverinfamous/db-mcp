@@ -26,7 +26,7 @@ import {
 
 function splitSqlStatements(sql: string): string[] {
   const statements: string[] = [];
-  let current = "";
+  let stmtStart = 0;
   let inSingleQuote = false;
   let inDoubleQuote = false;
   let inBacktick = false;
@@ -40,94 +40,79 @@ function splitSqlStatements(sql: string): string[] {
     const nextCh = sql[i + 1] ?? "";
 
     if (inLineComment) {
-      current += ch;
       if (ch === "\n") {
         inLineComment = false;
       }
     } else if (inBlockComment) {
-      current += ch;
       if (ch === "*" && nextCh === "/") {
-        current += nextCh;
         i++;
         inBlockComment = false;
       }
     } else if (inSingleQuote) {
-      current += ch;
       if (ch === "'") {
         if (nextCh === "'") {
-          current += nextCh;
           i++;
         } else {
           inSingleQuote = false;
         }
       }
     } else if (inDoubleQuote) {
-      current += ch;
       if (ch === '"') {
         if (nextCh === '"') {
-          current += nextCh;
           i++;
         } else {
           inDoubleQuote = false;
         }
       }
     } else if (inBacktick) {
-      current += ch;
       if (ch === "`") {
         inBacktick = false;
       }
     } else if (inBracket) {
-      current += ch;
       if (ch === "]") {
         inBracket = false;
       }
     } else {
       if (ch === "-" && nextCh === "-") {
         inLineComment = true;
-        current += ch + nextCh;
         i++;
       } else if (ch === "/" && nextCh === "*") {
         inBlockComment = true;
-        current += ch + nextCh;
         i++;
       } else if (ch === "'") {
         inSingleQuote = true;
-        current += ch;
       } else if (ch === '"') {
         inDoubleQuote = true;
-        current += ch;
       } else if (ch === "`") {
         inBacktick = true;
-        current += ch;
       } else if (ch === "[") {
         inBracket = true;
-        current += ch;
       } else if (ch === ";") {
         if (triggerDepth > 0) {
-          current += ch;
-          if (/\bEND;$/i.test(current)) {
+          const currentStmt = sql.substring(stmtStart, i + 1);
+          if (/\bEND;$/i.test(currentStmt)) {
             triggerDepth--;
           }
           if (triggerDepth === 0) {
-            const trimmed = current.trim();
+            const trimmed = currentStmt.trim();
             if (trimmed.length > 0) {
               statements.push(trimmed);
             }
-            current = "";
+            stmtStart = i + 1;
           }
         } else {
-          const trimmed = current.trim();
+          const trimmed = sql.substring(stmtStart, i).trim();
           if (trimmed.length > 0) {
             statements.push(trimmed);
           }
-          current = "";
+          stmtStart = i + 1;
         }
       } else {
-        current += ch;
         if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r") {
-          const last6 = current.slice(-7).toUpperCase();
+          const last6 = sql.substring(Math.max(stmtStart, i - 6), i + 1).toUpperCase();
           if (/\bBEGIN\s$/.test(last6) || /\bCASE\s$/.test(last6)) {
-            if (/CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TRIGGER/i.test(current)) {
+            const currentStmt = sql.substring(stmtStart, i + 1);
+            if (/^\s*(?:--[^\n]*\n|\/\*[\s\S]*?\*\/\s*)*CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TRIGGER/i.test(currentStmt)) {
               triggerDepth++;
             }
           } else if (/\bEND\s$/.test(last6) && triggerDepth > 0) {
@@ -138,9 +123,11 @@ function splitSqlStatements(sql: string): string[] {
     }
   }
 
-  const trimmed = current.trim();
-  if (trimmed.length > 0) {
-    statements.push(trimmed);
+  if (stmtStart < sql.length) {
+    const trimmed = sql.substring(stmtStart).trim();
+    if (trimmed.length > 0) {
+      statements.push(trimmed);
+    }
   }
 
   return statements;
