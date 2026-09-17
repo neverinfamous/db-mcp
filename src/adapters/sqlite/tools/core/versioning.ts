@@ -325,6 +325,13 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const row = result.rows[0];
+        if (!row) {
+          return formatHandlerError(
+            new ResourceNotFoundError(
+              `Row not found in table '${input.table}' matching the provided conditions`,
+            ),
+          );
+        }
         const versionKey = Object.keys(row).find(k => k.toLowerCase() === "_version");
         
         if (versionKey && typeof row[versionKey] === "number") {
