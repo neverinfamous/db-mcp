@@ -284,6 +284,22 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         const safeTable = quoteIdentifier(input.table);
         
+        // 1. Verify _version column exists first
+        const pragmaQuery = schema ? `SELECT * FROM pragma_table_info(?, ?)` : `SELECT * FROM pragma_table_info(?)`;
+        const pragmaParams = schema ? [table, schema] : [table];
+        const pragmaCheck = await adapter.executeReadQuery(pragmaQuery, pragmaParams);
+        const hasVersionCol = (pragmaCheck.rows ?? []).some(
+          (col: Record<string, unknown>) => String(col["name"]).toLowerCase() === "_version",
+        );
+        
+        if (!hasVersionCol) {
+          return formatHandlerError(
+            new ValidationError(
+              `Table '${input.table}' does not appear to have versioning enabled (missing _version column).`,
+            ),
+          );
+        }
+
         let whereSql = "";
         let queryParams: unknown[] = [];
         
@@ -309,30 +325,15 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const row = result.rows[0];
-        if (row) {
-          const versionKey = Object.keys(row).find(k => k.toLowerCase() === "_version");
-          if (versionKey) {
-            if (typeof row[versionKey] === "number") {
-              return { success: true, version: row[versionKey], row };
-            } else {
-              return formatHandlerError(
-                new ValidationError(
-                  `Table '${input.table}' has a corrupted _version column (expected number, got ${typeof row[versionKey]}).`,
-                )
-              );
-            }
-          } else {
-            return formatHandlerError(
-              new ValidationError(
-                `Table '${input.table}' does not appear to have versioning enabled (missing _version column). Debug: row keys = ${JSON.stringify(Object.keys(row))}, row = ${JSON.stringify(row)}`,
-              ),
-            );
-          }
+        const versionKey = Object.keys(row).find(k => k.toLowerCase() === "_version");
+        
+        if (versionKey && typeof row[versionKey] === "number") {
+          return { success: true, version: row[versionKey], row };
         } else {
           return formatHandlerError(
             new ValidationError(
-              `Table '${input.table}' does not appear to have versioning enabled (missing _version column).`,
-            ),
+              `Table '${input.table}' has a corrupted _version column (expected number).`,
+            )
           );
         }
       } catch (error: unknown) {
