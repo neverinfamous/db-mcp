@@ -43,6 +43,8 @@ import {
 
 import { serializeJson } from "../json-helpers/helpers.js";
 
+import { Buffer } from "node:buffer";
+
 /**
  * Validate JSON string
  */
@@ -131,7 +133,11 @@ export function createJsonExtractTool(adapter: SqliteAdapter): ToolDefinition {
           rowCount: result.rows?.length ?? 0,
           values: result.rows?.map((r) => {
             const type = r["type"];
-            const val = r["value"];
+            let val = r["value"];
+            
+            if (Buffer.isBuffer(val) || val instanceof Uint8Array) {
+              val = Buffer.isBuffer(val) ? val.toString('utf8') : Buffer.from(val).toString('utf8');
+            }
             
             if (type === null) return null;
             if (type === "null") return null;
