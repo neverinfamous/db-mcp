@@ -263,12 +263,14 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
           const limit = 5000;
           let hasMore = true;
 
+          const rowidAlias = `__sys_rowid_${Math.floor(Math.random() * 100000000)}`;
+
           while (hasMore) {
             let query: string;
             const params: unknown[] = [];
             
             if (useRowid) {
-              query = `SELECT rowid as __sys_rowid, * FROM ${quotedTable}`;
+              query = `SELECT rowid as ${rowidAlias}, * FROM ${quotedTable}`;
               if (lastRowid !== null) {
                 query += ` WHERE rowid > ?`;
                 params.push(lastRowid);
@@ -312,8 +314,8 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
             if (tableRows.length > 0) {
               const lastRow = tableRows[tableRows.length - 1];
               if (lastRow) {
-                if (useRowid && typeof lastRow["__sys_rowid"] !== "undefined") {
-                  lastRowid = lastRow["__sys_rowid"] as number | bigint;
+                if (useRowid && typeof lastRow[rowidAlias] !== "undefined") {
+                  lastRowid = lastRow[rowidAlias] as number | bigint;
                 } else if (!useRowid && pkCols.length > 0) {
                   lastPkVals = pkCols.map((c) => lastRow[c]);
                 }
@@ -321,7 +323,7 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
             }
 
             for (const row of tableRows) {
-              cachedKeys ??= Object.keys(row).filter((k) => k !== "__sys_rowid");
+              cachedKeys ??= Object.keys(row).filter((k) => k !== rowidAlias);
               
               const keys = cachedKeys;
               if (keys.length === 0) continue;
