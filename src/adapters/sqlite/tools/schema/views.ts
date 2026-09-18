@@ -314,21 +314,21 @@ export function createListViewsTool(adapter: SqliteAdapter): ToolDefinition {
         const unionParts = [];
         for (const dbName of dbNames) {
           if (dbName === "temp") {
-            unionParts.push(`SELECT name, sql FROM sqlite_temp_master WHERE type = 'view'`);
+            unionParts.push(`SELECT 'temp' as schema_name, name, sql FROM sqlite_temp_master WHERE type = 'view'`);
           } else if (dbName === "main") {
-            unionParts.push(`SELECT name, sql FROM sqlite_master WHERE type = 'view'`);
+            unionParts.push(`SELECT 'main' as schema_name, name, sql FROM sqlite_master WHERE type = 'view'`);
           } else {
-            unionParts.push(`SELECT name, sql FROM ${quoteIdentifier(dbName)}.sqlite_master WHERE type = 'view'`);
+            unionParts.push(`SELECT '${dbName}' as schema_name, name, sql FROM ${quoteIdentifier(dbName)}.sqlite_master WHERE type = 'view'`);
           }
         }
 
-        let sql = `SELECT name, sql FROM (\n  ${unionParts.join("\n  UNION ALL\n  ")}\n)`;
+        let sql = `SELECT schema_name, name, sql FROM (\n  ${unionParts.join("\n  UNION ALL\n  ")}\n)`;
         
         if (input.pattern) {
           sql += ` WHERE name LIKE ?`;
           queryParams.push(input.pattern);
         }
-        sql += ` ORDER BY name`;
+        sql += ` ORDER BY schema_name, name`;
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 
@@ -338,8 +338,10 @@ export function createListViewsTool(adapter: SqliteAdapter): ToolDefinition {
         for (let i = 0; i < n; i++) {
           const row = rows[i];
           if (row) {
+            const schemaName = typeof row["schema_name"] === "string" ? row["schema_name"] : "main";
+            const rawName = typeof row["name"] === "string" ? row["name"] : "";
             views.push({
-              name: typeof row["name"] === "string" ? row["name"] : "",
+              name: schemaName === "main" ? rawName : `${schemaName}.${rawName}`,
               sql: typeof row["sql"] === "string" ? row["sql"] : null,
             });
           }
