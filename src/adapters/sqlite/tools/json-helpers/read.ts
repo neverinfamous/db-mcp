@@ -1,6 +1,6 @@
 import { buildWhereClause } from "../../../../utils/where-clause.js";
 import { getUniqueColumnNames, serializeJson } from "./helpers.js";
-import { parseJsonValue } from "../../json-utils.js";
+import { parseJsonValue, isJsonbSupported } from "../../json-utils.js";
 import {
   JsonSelectOutputSchema,
   JsonSelectSchema,
@@ -436,7 +436,7 @@ export function createAnalyzeJsonSchemaTool(
               rootType = "mixed";
             }
 
-            const MAX_DEPTH = 100;
+            const MAX_DEPTH = 10;
             const analyzeObject = (
               obj: Record<string, unknown>,
               targetProps: Record<string, PropertyType>,
@@ -444,9 +444,16 @@ export function createAnalyzeJsonSchemaTool(
             ): void => {
               objectCounts.set(targetProps, (objectCounts.get(targetProps) ?? 0) + 1);
               if (depth > MAX_DEPTH) return;
+              let propCount = Object.keys(targetProps).length;
               for (const key in obj) {
                 if (key === "__proto__" || key === "constructor" || key === "prototype") continue;
                 if (!Object.prototype.hasOwnProperty.call(obj, key)) continue;
+                
+                if (!(key in targetProps)) {
+                  if (propCount >= 100) continue;
+                  propCount++;
+                }
+
                 const value = obj[key];
                 targetProps[key] ??= {
                   type: "unknown",
