@@ -53,55 +53,101 @@ export function createMigrationRecordTool(
         const hash = hashMigration(actualSql);
 
         const dupCheck = await adapter.executeReadQuery(
-          `SELECT id, version FROM "${MIGRATIONS_TABLE}" WHERE migration_hash = ?`,
+          `SELECT id, version, status FROM "${MIGRATIONS_TABLE}" WHERE migration_hash = ?`,
           [hash],
         );
         if ((dupCheck.rows?.length ?? 0) > 0) {
           const existing = dupCheck.rows?.[0];
-          return {
-            success: false,
-            error: `Duplicate migration: SQL matches existing migration #${String(existing?.["id"])} (version: ${String(existing?.["version"])})`,
-            code: "DUPLICATE_MIGRATION",
-            category: "domain",
-            recoverable: false,
-          };
+          
+          if (existing?.["version"] !== input.version) {
+            return {
+              success: false,
+              error: `Duplicate migration: SQL matches existing migration #${String(existing?.["id"])} (version: ${existing?.["version"] as string}). Use the existing version identifier.`,
+              code: "DUPLICATE_MIGRATION",
+              category: "domain",
+              recoverable: false,
+            };
+          }
+          
+          if (existing?.["status"] === "applied" || existing?.["status"] === "recorded") {
+            return {
+              success: false,
+              error: `Duplicate migration: SQL matches existing ${existing?.["status"]} migration #${String(existing?.["id"])} (version: ${existing?.["version"]})`,
+              code: "DUPLICATE_MIGRATION",
+              category: "domain",
+              recoverable: false,
+            };
+          }
         }
 
-        // Block duplicate version names to prevent rollback ambiguity
+        // Block duplicate version names, unless it's 'failed' or 'rolled_back'
         const versionCheck = await adapter.executeReadQuery(
           `SELECT id, status FROM "${MIGRATIONS_TABLE}" WHERE version = ?`,
           [input.version],
         );
+        
+        let existingId: number | undefined = undefined;
         if ((versionCheck.rows?.length ?? 0) > 0) {
           const existing = versionCheck.rows?.[0];
-          return {
-            success: false,
-            error: `Duplicate version: '${input.version}' already exists (id=${String(existing?.["id"])}, status=${String(existing?.["status"])}). Use a unique version identifier.`,
-            code: "DUPLICATE_VERSION",
-            category: "domain",
-            recoverable: false,
-          };
+          if (existing?.["status"] === "applied" || existing?.["status"] === "recorded") {
+            return {
+              success: false,
+              error: `Duplicate version: '${input.version}' already exists (id=${String(existing?.["id"])}, status=${existing?.["status"]}). Use a unique version identifier.`,
+              code: "DUPLICATE_VERSION",
+              category: "domain",
+              recoverable: false,
+            };
+          }
+          existingId = existing?.["id"] as number;
         }
 
         const formattedAppliedAt = input.appliedAt ? new Date(input.appliedAt).toISOString() : undefined;
         let record;
         try {
-          const insertResult = await adapter.executeQuery(
-            `INSERT INTO "${MIGRATIONS_TABLE}" (version, description, migration_sql, rollback_sql, migration_hash, source_system, applied_by, status${formattedAppliedAt ? ", applied_at" : ""})
-             VALUES (?, ?, ?, ?, ?, ?, ?, 'recorded'${formattedAppliedAt ? ", ?" : ""})
-             RETURNING id, version, description, applied_at, applied_by, migration_hash, source_system, status, rolled_back_at`,
-            [
-              input.version,
-              input.description ?? null,
-              actualSql,
-              input.rollbackSql ?? null,
-              hash,
-              input.sourceSystem ?? "manual",
-              input.appliedBy ?? null,
-              ...(formattedAppliedAt ? [formattedAppliedAt] : []),
-            ],
-          );
-          record = insertResult.rows?.[0];
+          if (existingId !== undefined) {
+            const updateResult = await adapter.executeQuery(
+              `UPDATE "${MIGRATIONS_TABLE}" 
+               SET description = COALESCE(?, description), 
+                   migration_sql = ?, 
+                   rollback_sql = COALESCE(?, rollback_sql), 
+                   migration_hash = ?, 
+                   source_system = ?, 
+                   applied_by = ?, 
+                   status = 'recorded',
+                   applied_at = COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                   rolled_back_at = NULL
+               WHERE id = ?
+               RETURNING id, version, description, applied_at, applied_by, migration_hash, source_system, status, rolled_back_at`,
+              [
+                input.description ?? null,
+                actualSql,
+                input.rollbackSql ?? null,
+                hash,
+                input.sourceSystem ?? "manual",
+                input.appliedBy ?? null,
+                formattedAppliedAt ?? null,
+                existingId,
+              ],
+            );
+            record = updateResult.rows?.[0];
+          } else {
+            const insertResult = await adapter.executeQuery(
+              `INSERT INTO "${MIGRATIONS_TABLE}" (version, description, migration_sql, rollback_sql, migration_hash, source_system, applied_by, status${formattedAppliedAt ? ", applied_at" : ""})
+               VALUES (?, ?, ?, ?, ?, ?, ?, 'recorded'${formattedAppliedAt ? ", ?" : ""})
+               RETURNING id, version, description, applied_at, applied_by, migration_hash, source_system, status, rolled_back_at`,
+              [
+                input.version,
+                input.description ?? null,
+                actualSql,
+                input.rollbackSql ?? null,
+                hash,
+                input.sourceSystem ?? "manual",
+                input.appliedBy ?? null,
+                ...(formattedAppliedAt ? [formattedAppliedAt] : []),
+              ],
+            );
+            record = insertResult.rows?.[0];
+          }
         } catch (err: unknown) {
           const insertError = err as Error;
           const errMsg = typeof insertError?.message === 'string' ? insertError.message : "";
