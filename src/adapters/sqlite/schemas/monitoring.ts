@@ -16,6 +16,7 @@ export const DatabaseStatsSchema = z.object({}).strict();
 export const PragmaCompileOptionsSchema = z.object({
   filter: z
     .string()
+    .max(100)
     .optional()
     .describe(
       "Optional filter pattern (case-insensitive substring match) to limit returned options",
