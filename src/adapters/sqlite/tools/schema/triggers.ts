@@ -208,7 +208,22 @@ export function createCreateTriggerTool(
         };
       }
 
-      if (isSpatialiteSystemTrigger(input.name)) {
+      // Validate trigger name parts
+      const nameParts = input.name.split(".");
+      if (nameParts.length > 2) {
+        return {
+          ...formatHandlerError(
+            new ValidationError(
+              `Invalid trigger name '${input.name}': must use 'trigger' or 'schema.trigger' format`,
+            ),
+          ),
+          sql: "",
+        };
+      }
+      
+      const actualTriggerName = nameParts.length === 2 && nameParts[0] && nameParts[1] ? nameParts[1] : input.name;
+
+      if (isSpatialiteSystemTrigger(actualTriggerName)) {
         return {
           ...formatHandlerError(
             new ValidationError(
@@ -231,19 +246,6 @@ export function createCreateTriggerTool(
           ...formatHandlerError(
             new ValidationError(
               `Invalid table name '${truncatedTable}': ${msg}`,
-            ),
-          ),
-          sql: "",
-        };
-      }
-
-      // Validate trigger name parts
-      const nameParts = input.name.split(".");
-      if (nameParts.length > 2) {
-        return {
-          ...formatHandlerError(
-            new ValidationError(
-              `Invalid trigger name '${input.name}': must use 'trigger' or 'schema.trigger' format`,
             ),
           ),
           sql: "",
