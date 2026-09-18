@@ -394,8 +394,8 @@ export function levenshtein(
   }
 
   // Guard against massive strings to prevent OOM / CPU exhaustion
-  // Using O(N) memory allows us to safely handle larger strings up to 8192 chars
-  if (aLower.length > 8192 || bLower.length > 8192) {
+  // Cap at 255 characters (similar to phonetic matching) for reasonable performance
+  if (aLower.length > 255 || bLower.length > 255) {
     return Math.max(aLower.length, bLower.length);
   }
 
