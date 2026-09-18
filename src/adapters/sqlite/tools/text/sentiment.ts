@@ -118,7 +118,7 @@ export function createTextSentimentTool(
             };
           }
 
-          const textStr = original.toLowerCase();
+          const textStr = original.length > 10000 ? original.substring(0, 10000).toLowerCase() : original.toLowerCase();
           const words = textStr.split(/\s+/);
           const matchedPositive: string[] = [];
           const matchedNegative: string[] = [];

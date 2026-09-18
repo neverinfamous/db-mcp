@@ -116,8 +116,9 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
         const columnList = safeColumns.join(", ");
         let options = `tokenize="${input.tokenizer}"`;
         // FTS5 content option must be unquoted if it doesn't need quoting, but FTS5 handles standard identifiers. We'll use the raw name, but we must ensure it's safe.
-        // Wait, for content table we can just use the provided identifier, but FTS5 expects it as `content="tableName"`.
-        options += `, content="${effectiveContentTable}"`;
+        // FTS5 external content tables must be in the same schema as the FTS table, and the content= argument takes just the table name without schema prefix.
+        const contentTableBaseName = effectiveContentTable.split('.').pop() || effectiveContentTable;
+        options += `, content="${contentTableBaseName}"`;
 
         // Pre-validate that the content table and columns exist before mutating
         await validateColumnsExist(adapter, effectiveContentTable, input.columns);
