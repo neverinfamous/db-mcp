@@ -105,8 +105,8 @@ export function createTextSubstringTool(
               const slice = substring.length > 300000 ? substring.subarray(0, 300000) : substring;
               substring = new TextDecoder().decode(slice);
             }
-            if (typeof substring === "string" && substring.length > 100000) {
-              substring = substring.substring(0, 100000);
+            if (typeof substring === "string" && substring.length > 10000) {
+              substring = substring.substring(0, 10000);
             }
             results.push({ rowid, substring });
           }

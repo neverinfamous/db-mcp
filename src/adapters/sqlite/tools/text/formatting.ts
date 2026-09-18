@@ -108,7 +108,7 @@ export function createTextConcatTool(adapter: SqliteAdapter): ToolDefinition {
             }
           }
           const joined = parts.join(input.separator);
-          const finalVal = joined.length > 100000 ? joined.substring(0, 100000) : joined;
+          const finalVal = joined.length > 10000 ? joined.substring(0, 10000) : joined;
           
           const rawRowid = r["__rowid"];
           const rowid =
@@ -239,8 +239,8 @@ export function createTextTrimTool(adapter: SqliteAdapter): ToolDefinition {
               const slice = trimmed.length > 300000 ? trimmed.subarray(0, 300000) : trimmed;
               trimmed = new TextDecoder().decode(slice);
             }
-            if (typeof trimmed === "string" && trimmed.length > 100000) {
-              trimmed = trimmed.substring(0, 100000);
+            if (typeof trimmed === "string" && trimmed.length > 10000) {
+              trimmed = trimmed.substring(0, 10000);
             }
             results.push({ rowid, trimmed });
           }
@@ -344,8 +344,8 @@ export function createTextCaseTool(adapter: SqliteAdapter): ToolDefinition {
               const slice = transformed.length > 300000 ? transformed.subarray(0, 300000) : transformed;
               transformed = new TextDecoder().decode(slice);
             }
-            if (typeof transformed === "string" && transformed.length > 100000) {
-              transformed = transformed.substring(0, 100000);
+            if (typeof transformed === "string" && transformed.length > 10000) {
+              transformed = transformed.substring(0, 10000);
             }
             results.push({ rowid, transformed });
           }

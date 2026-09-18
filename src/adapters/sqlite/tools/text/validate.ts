@@ -130,8 +130,8 @@ export function createTextNormalizeTool(
             } else {
               original = "" + (rawOriginal as string | number | boolean);
             }
-            if (original.length > 100000) {
-              original = original.substring(0, 100000);
+            if (original.length > 10000) {
+              original = original.substring(0, 10000);
             }
             let normalized: string;
 
@@ -284,7 +284,7 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
             value = "" + (rawValue as string | number | boolean);
           }
           // Truncate massively long strings to prevent CPU exhaustion
-          return value === null ? null : (value.length > 100000 ? value.substring(0, 100000) : value);
+          return value === null ? null : (value.length > 10000 ? value.substring(0, 10000) : value);
         });
 
         const matchResults = executeRegexSafely(patternStr, values, "match", 0, values.length, flagsStr) as boolean[];

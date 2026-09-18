@@ -366,6 +366,9 @@ export function createTextSplitTool(adapter: SqliteAdapter): ToolDefinition {
               parts = input.delimiter === "" 
                 ? Array.from(original) 
                 : original.split(input.delimiter);
+              if (parts.length > 1000) {
+                parts = parts.slice(0, 1000);
+              }
             }
             rows.push({
               rowid,
