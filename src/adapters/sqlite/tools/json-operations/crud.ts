@@ -28,6 +28,7 @@ import { isJsonbSupported } from "../../json-utils.js";
 import {
   formatHandlerError,
   ValidationError,
+  ConflictError,
 } from "../../../../utils/errors/index.js";
 import {
   JsonValidOutputSchema,
@@ -201,9 +202,31 @@ export function createJsonSetTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const valueJson = serializeJson(input.value);
-        // validateWhereClause() removed
-        const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
+        let { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
         
+        if (input.expectedVersion === undefined) {
+          try {
+            const sqlCheck = `SELECT m.name as tableName FROM sqlite_master m JOIN pragma_table_info(m.name) p WHERE m.name = ? AND lower(p.name) = '_version' LIMIT 1`;
+            const versionCheck = await adapter.executeReadQuery(sqlCheck, [input.table]);
+            if (versionCheck.rows && versionCheck.rows.length > 0 && versionCheck.rows[0]) {
+              const tableName = versionCheck.rows[0]["tableName"] as string;
+              return formatHandlerError(
+                new ConflictError(
+                  `expectedVersion is required when updating versioned table '${tableName}'`,
+                  "CONFLICT_ERROR",
+                  {
+                    conflictType: "missing_expected_version",
+                    suggestion: "Use sqlite_check_version to get the current version, then include expectedVersion in your request.",
+                  }
+                )
+              );
+            }
+          } catch {}
+        } else {
+          whereSql = whereSql ? `(${whereSql}) AND _version = ?` : `_version = ?`;
+          whereParams.push(input.expectedVersion);
+        }
+
         const isValidExpr = isJsonbSupported() ? `json_error_position(${column}) = 0` : `json_valid(${column}) = 1`;
         let sql: string;
         const baseCondition = `(${isValidExpr} OR ${column} IS NULL)`;
@@ -216,6 +239,19 @@ export function createJsonSetTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const result = await adapter.executeWriteQuery(sql, queryParams);
+
+        if (result.rowsAffected === 0 && input.expectedVersion !== undefined) {
+          return formatHandlerError(
+            new ConflictError(
+              `Version conflict or row not found. expectedVersion ${input.expectedVersion} was provided but 0 rows were affected.`,
+              "CONFLICT_ERROR",
+              {
+                conflictType: "version_mismatch_or_not_found",
+                suggestion: "Verify the row exists and the version matches.",
+              }
+            )
+          );
+        }
 
         return {
           success: true,
@@ -264,8 +300,31 @@ export function createJsonRemoveTool(adapter: SqliteAdapter): ToolDefinition {
         validateJsonPath(input.path);
 
         // validateWhereClause() removed
-        const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
+        let { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
         
+        if (input.expectedVersion === undefined) {
+          try {
+            const sqlCheck = `SELECT m.name as tableName FROM sqlite_master m JOIN pragma_table_info(m.name) p WHERE m.name = ? AND lower(p.name) = '_version' LIMIT 1`;
+            const versionCheck = await adapter.executeReadQuery(sqlCheck, [input.table]);
+            if (versionCheck.rows && versionCheck.rows.length > 0 && versionCheck.rows[0]) {
+              const tableName = versionCheck.rows[0]["tableName"] as string;
+              return formatHandlerError(
+                new ConflictError(
+                  `expectedVersion is required when updating versioned table '${tableName}'`,
+                  "CONFLICT_ERROR",
+                  {
+                    conflictType: "missing_expected_version",
+                    suggestion: "Use sqlite_check_version to get the current version, then include expectedVersion in your request.",
+                  }
+                )
+              );
+            }
+          } catch {}
+        } else {
+          whereSql = whereSql ? `(${whereSql}) AND _version = ?` : `_version = ?`;
+          whereParams.push(input.expectedVersion);
+        }
+
         const isValidExpr = isJsonbSupported() ? `json_error_position(${column}) = 0` : `json_valid(${column}) = 1`;
         let sql: string;
         const baseCondition = `(${isValidExpr} OR ${column} IS NULL)`;
@@ -278,6 +337,19 @@ export function createJsonRemoveTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const result = await adapter.executeWriteQuery(sql, queryParams);
+
+        if (result.rowsAffected === 0 && input.expectedVersion !== undefined) {
+          return formatHandlerError(
+            new ConflictError(
+              `Version conflict or row not found. expectedVersion ${input.expectedVersion} was provided but 0 rows were affected.`,
+              "CONFLICT_ERROR",
+              {
+                conflictType: "version_mismatch_or_not_found",
+                suggestion: "Verify the row exists and the version matches.",
+              }
+            )
+          );
+        }
 
         return {
           success: true,

@@ -89,6 +89,17 @@ export const JsonSetSchema = z.object({
     .string()
     .optional()
     .describe("Deprecated: Use conditions instead"),
+  expectedVersion: z.preprocess(
+    (val: unknown): unknown => {
+      if (typeof val === "string") {
+        if (val.trim() === "") return undefined;
+        const num = Number(val);
+        return isNaN(num) ? val : num;
+      }
+      return val;
+    },
+    z.number().optional().describe("Expected version for optimistic concurrency control"),
+  ),
 });
 
 export const JsonRemoveSchema = z.object({
@@ -103,6 +114,17 @@ export const JsonRemoveSchema = z.object({
     .string()
     .optional()
     .describe("Deprecated: Use conditions instead"),
+  expectedVersion: z.preprocess(
+    (val: unknown): unknown => {
+      if (typeof val === "string") {
+        if (val.trim() === "") return undefined;
+        const num = Number(val);
+        return isNaN(num) ? val : num;
+      }
+      return val;
+    },
+    z.number().optional().describe("Expected version for optimistic concurrency control"),
+  ),
 });
 
 export type JsonExtractInput = z.infer<typeof JsonExtractSchema>;
