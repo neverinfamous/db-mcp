@@ -177,7 +177,6 @@ async function createSyncTriggers(
 ): Promise<string[]> {
   const triggersCreated: string[] = [];
   
-  const safeFtsTable = sanitizeTableName(ftsTable);
   const safeContentTable = sanitizeTableName(contentTable);
   const ftsTableBaseName = ftsTable.split('.').pop() || ftsTable;
   const safeFtsTableTriggerBody = sanitizeTableName(ftsTableBaseName);
