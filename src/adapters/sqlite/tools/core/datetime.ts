@@ -62,7 +62,10 @@ export function createDateAddTool(adapter: SqliteAdapter): ToolDefinition {
           await validateColumnExists(adapter, table, column);
         }
         if (selectColumns && selectColumns.length > 0) {
-          await validateColumnsExist(adapter, table, selectColumns);
+          const colsToValidate = selectColumns.filter((c: string) => c !== "*");
+          if (colsToValidate.length > 0) {
+            await validateColumnsExist(adapter, table, colsToValidate);
+          }
         }
       } catch (error: unknown) {
         return formatHandlerError(error);
@@ -78,7 +81,7 @@ export function createDateAddTool(adapter: SqliteAdapter): ToolDefinition {
       const selectCols =
         selectColumns && selectColumns.length > 0
           ? selectColumns
-              .map((c: string) => quoteIdentifier(c))
+              .map((c: string) => c === "*" ? "*" : quoteIdentifier(c))
               .join(", ") + ", "
           : "*, ";
       let query = `SELECT ${selectCols}${formattedColumn} as __db_mcp_original_date, datetime(${formattedColumn}, '${modifier}') as date_add_result FROM ${quotedTable}`;
@@ -163,7 +166,7 @@ export function createDateDiffTool(adapter: SqliteAdapter): ToolDefinition {
         if (!isLiteral(column1)) colsToValidate.push(column1);
         if (!isLiteral(column2)) colsToValidate.push(column2);
         if (selectColumns && selectColumns.length > 0) {
-          colsToValidate.push(...selectColumns);
+          colsToValidate.push(...selectColumns.filter((c: string) => c !== "*"));
         }
         
         if (colsToValidate.length > 0) {
@@ -201,7 +204,7 @@ export function createDateDiffTool(adapter: SqliteAdapter): ToolDefinition {
       const selectCols =
         selectColumns && selectColumns.length > 0
           ? selectColumns
-              .map((c: string) => quoteIdentifier(c))
+              .map((c: string) => c === "*" ? "*" : quoteIdentifier(c))
               .join(", ") + ", "
           : "*, ";
       let query = `SELECT ${selectCols}${quotedCol1} as __db_mcp_original_col1, ${quotedCol2} as __db_mcp_original_col2, ${diffExpr} as date_diff_result FROM ${quotedTable}`;

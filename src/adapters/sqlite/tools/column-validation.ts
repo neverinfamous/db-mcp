@@ -85,7 +85,7 @@ export async function validateColumnExists(
   let colNameToCheck = columnName;
   const colParts = columnName.split(".");
   if (colParts.length > 1) {
-    colNameToCheck = colParts[colParts.length - 1];
+    colNameToCheck = colParts[colParts.length - 1] ?? "";
     if (!colNameToCheck) {
       throw new ResourceNotFoundError(
         `Invalid column identifier: '${columnName}'`,
@@ -163,7 +163,7 @@ export async function validateColumnsExist(
     let colNameToCheck = col;
     const colParts = col.split(".");
     if (colParts.length > 1) {
-      colNameToCheck = colParts[colParts.length - 1];
+      colNameToCheck = colParts[colParts.length - 1] ?? "";
       if (!colNameToCheck) {
         throw new ResourceNotFoundError(
           `Invalid column identifier: '${col}'`,
