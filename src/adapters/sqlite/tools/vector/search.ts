@@ -81,8 +81,6 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
         // Build select clause
         // Determine if vector column should be included in final results
         // Exclude by default to prevent massive payload bloat, unless explicitly requested
-        const includeVectorInResults =
-          input.returnColumns?.includes(input.vectorColumn) ?? false;
 
         let selectCols = "*";
         if (input.returnColumns && input.returnColumns.length > 0) {
@@ -179,18 +177,12 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
             return filtered;
           }
           // No returnColumns specified: include all except vector column (for cleaner output)
-          if (!includeVectorInResults) {
-            const cleanRow = { ...rowData };
-            delete cleanRow["__db_mcp_vector_data__"];
-            const vectorKey = Object.keys(cleanRow).find(k => k.toLowerCase() === input.vectorColumn.toLowerCase());
-            // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
-            if (vectorKey) delete cleanRow[vectorKey];
-            return cleanRow;
-          } else {
-            const cleanRow = { ...rowData };
-            delete cleanRow["__db_mcp_vector_data__"];
-            return cleanRow;
-          }
+          const cleanRow = { ...rowData };
+          delete cleanRow["__db_mcp_vector_data__"];
+          const vectorKey = Object.keys(cleanRow).find(k => k.toLowerCase() === input.vectorColumn.toLowerCase());
+          // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
+          if (vectorKey) delete cleanRow[vectorKey];
+          return cleanRow;
         });
 
         const response: Record<string, unknown> = {
