@@ -122,7 +122,7 @@ AFTER UPDATE ON ${safeTable}
 FOR EACH ROW
 WHEN NEW._version = OLD._version
 BEGIN
-  UPDATE ${quoteIdentifier(table)} SET _version = OLD._version + 1 WHERE ${whereClause};
+  UPDATE ${safeTable} SET _version = OLD._version + 1 WHERE ${whereClause};
 END;`;
         await adapter.executeWriteQuery(triggerSql.trim());
 
@@ -214,15 +214,17 @@ export function createDisableVersioningTool(
           (col: Record<string, unknown>) => String(col["name"]).toLowerCase() === "_version",
         );
 
-        await adapter.executeWriteQuery(`DROP TRIGGER IF EXISTS ${triggerName};`);
+        const safeTriggerName = schema ? `${quoteIdentifier(schema)}.${triggerName}` : triggerName;
+
+        await adapter.executeWriteQuery(`DROP TRIGGER IF EXISTS ${safeTriggerName};`);
 
         if (hasVersionColumn) {
           await adapter.executeWriteQuery(`ALTER TABLE ${safeTable} DROP COLUMN _version;`);
         }
 
         const sql = hasVersionColumn ? 
-          `DROP TRIGGER IF EXISTS ${triggerName};\nALTER TABLE ${safeTable} DROP COLUMN _version;` :
-          `DROP TRIGGER IF EXISTS ${triggerName};`;
+          `DROP TRIGGER IF EXISTS ${safeTriggerName};\nALTER TABLE ${safeTable} DROP COLUMN _version;` :
+          `DROP TRIGGER IF EXISTS ${safeTriggerName};`;
 
         return {
           success: true,
