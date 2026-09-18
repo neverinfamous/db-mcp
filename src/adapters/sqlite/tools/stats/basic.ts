@@ -143,7 +143,7 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
 
         const table = quoteIdentifier(input.table);
 
-        if (input.distinct && (!input.column || input.column === "*")) {
+        if (input.distinct && (input.column === undefined || input.column === null || input.column === "*")) {
           throw new ValidationError(
             "Distinct count requires a specific column name to be specified (cannot use *)",
             "INVALID_INPUT",
@@ -152,7 +152,7 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         let countExpr: string;
-        if (input.column && input.column !== "*") {
+        if (input.column !== undefined && input.column !== null && input.column !== "*") {
           const column = quoteIdentifier(input.column);
           countExpr = input.distinct
             ? `COUNT(DISTINCT ${column})`
@@ -212,11 +212,11 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
         const rawStat = input.stat ?? input.statistic ?? "count";
         const statType = rawStat.toLowerCase();
         
-        const valueCol = (!rawValueCol && statType === "count") ? "*" : rawValueCol;
+        const valueCol = ((rawValueCol === undefined || rawValueCol === null) && statType === "count") ? "*" : rawValueCol;
         
-        if (!tableName) throw new ValidationError("table (or tableName) is required");
-        if (!valueCol) throw new ValidationError("valueColumn (or column) is required");
-        if (!groupByCol) throw new ValidationError("groupByColumn (or groupBy) is required");
+        if (tableName === undefined || tableName === null) throw new ValidationError("table (or tableName) is required");
+        if (valueCol === undefined || valueCol === null) throw new ValidationError("valueColumn (or column) is required");
+        if (groupByCol === undefined || groupByCol === null) throw new ValidationError("groupByColumn (or groupBy) is required");
 
         const queryParams: unknown[] = [];
 
