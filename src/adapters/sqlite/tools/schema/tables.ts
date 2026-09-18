@@ -464,10 +464,12 @@ export function createDescribeTableTool(
         // Enrich with generated column info from PRAGMA table_xinfo
         // table_xinfo returns 'hidden' field: 0=normal, 2=virtual generated, 3=stored generated
         try {
-          const quotedTable = quoteIdentifier(input.table);
-          const xinfoResult = await adapter.executeReadQuery(
-            `PRAGMA table_xinfo(${quotedTable})`,
-          );
+          const parts = input.table.split(".");
+          let pragmaQuery = `PRAGMA table_xinfo(${quoteIdentifier(input.table)})`;
+          if (parts.length === 2 && parts[0] && parts[1]) {
+            pragmaQuery = `PRAGMA ${parts[0]}.table_xinfo(${quoteIdentifier(parts[1])})`;
+          }
+          const xinfoResult = await adapter.executeReadQuery(pragmaQuery);
 
           if (xinfoResult.rows && xinfoResult.rows.length > 0) {
             const xinfoMap = new Map<string, number>();
@@ -482,10 +484,16 @@ export function createDescribeTableTool(
 
             if (hasGenerated) {
               // Parse DDL to extract generated column expressions
-              const ddlResult = await adapter.executeReadQuery(
-                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
-                [input.table],
-              );
+              const parts = input.table.split(".");
+              const schemaName = parts.length === 2 && parts[0] && parts[1] ? parts[0] : null;
+              const baseName = parts.length === 2 && parts[0] && parts[1] ? parts[1] : input.table;
+              const safeLiteral = `'${baseName.replace(/'/g, "''")}'`;
+              
+              let ddlQuery = `SELECT sql FROM sqlite_master WHERE type IN ('table', 'view') AND name = ${safeLiteral}`;
+              if (schemaName) {
+                ddlQuery = `SELECT sql FROM ${quoteIdentifier(schemaName)}.sqlite_master WHERE type IN ('table', 'view') AND name = ${safeLiteral}`;
+              }
+              const ddlResult = await adapter.executeReadQuery(ddlQuery);
               const ddl = (ddlResult.rows?.[0]?.["sql"] as string) ?? "";
 
               // Add columns from xinfoResult that are missing in enrichedColumns (e.g. generated columns hidden by table_info)
