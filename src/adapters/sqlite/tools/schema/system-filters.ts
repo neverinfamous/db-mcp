@@ -32,11 +32,29 @@ const SPATIALITE_SYSTEM_INDEX_PREFIXES = [
 ];
 
 /**
+ * Helper to extract base identifier by stripping schema prefix and quotes
+ */
+function extractBaseIdentifier(name: string): string {
+  const parts = name.split(".");
+  let baseName = parts[parts.length - 1] || name;
+  if (
+    (baseName.startsWith('"') && baseName.endsWith('"')) ||
+    (baseName.startsWith('[') && baseName.endsWith(']')) ||
+    (baseName.startsWith('`') && baseName.endsWith('`')) ||
+    (baseName.startsWith("'") && baseName.endsWith("'"))
+  ) {
+    baseName = baseName.slice(1, -1);
+  }
+  return baseName.toLowerCase();
+}
+
+/**
  * Check if an index name is a SpatiaLite system index
  */
 export function isSpatialiteSystemIndex(name: string): boolean {
+  const baseName = extractBaseIdentifier(name);
   return SPATIALITE_SYSTEM_INDEX_PREFIXES.some(
-    (prefix) => name === prefix || name.startsWith(prefix),
+    (prefix) => baseName === prefix.toLowerCase() || baseName.startsWith(prefix.toLowerCase()),
   );
 }
 
@@ -44,8 +62,9 @@ export function isSpatialiteSystemIndex(name: string): boolean {
  * Check if a table name is a SpatiaLite system table
  */
 export function isSpatialiteSystemTable(name: string): boolean {
+  const baseName = extractBaseIdentifier(name);
   return SPATIALITE_SYSTEM_PREFIXES.some(
-    (prefix) => name === prefix || name.startsWith(`${prefix}_`),
+    (prefix) => baseName === prefix.toLowerCase() || baseName.startsWith(`${prefix.toLowerCase()}_`),
   );
 }
 
@@ -65,7 +84,7 @@ const SPATIALITE_SYSTEM_VIEWS = [
  * Check if a view name is a SpatiaLite system view
  */
 export function isSpatialiteSystemView(name: string): boolean {
-  return SPATIALITE_SYSTEM_VIEWS.includes(name.toLowerCase());
+  return SPATIALITE_SYSTEM_VIEWS.includes(extractBaseIdentifier(name));
 }
 
 /**
@@ -86,7 +105,8 @@ const SPATIALITE_SYSTEM_TRIGGER_PREFIXES = [
  * Check if a trigger name is a SpatiaLite system trigger
  */
 export function isSpatialiteSystemTrigger(name: string): boolean {
+  const baseName = extractBaseIdentifier(name);
   return SPATIALITE_SYSTEM_TRIGGER_PREFIXES.some((prefix) =>
-    name.toLowerCase().startsWith(prefix)
+    baseName.startsWith(prefix)
   );
 }
