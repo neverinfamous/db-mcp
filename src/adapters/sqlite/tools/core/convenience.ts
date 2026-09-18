@@ -29,7 +29,7 @@ import {
 import { validateConvenienceTableExists } from "./convenience-schemas.js";
 import { validateColumnExists } from "../column-validation.js";
 
-import { sanitizeIdentifier } from "../../../../utils/identifiers.js";
+import { quoteIdentifier } from "../../../../utils/identifiers.js";
 
 import {
   WriteQueryOutputSchema,
@@ -86,10 +86,10 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       try {
-        const safeTable = sanitizeIdentifier(input.table);
+        const safeTable = quoteIdentifier(input.table);
         const column =
           input.column && input.column !== "*"
-            ? sanitizeIdentifier(input.column)
+            ? quoteIdentifier(input.column)
             : "*";
             
         if (input.distinct && column === "*") {
@@ -161,7 +161,7 @@ export function createExistsTool(adapter: SqliteAdapter): ToolDefinition {
       if (validationError) return validationError;
 
       try {
-        const safeTable = sanitizeIdentifier(input.table);
+        const safeTable = quoteIdentifier(input.table);
         let sql = `SELECT 1 FROM ${safeTable}`;
         const clauses: string[] = [];
         if (input.whereClause && input.whereClause.trim().length > 0) {
@@ -220,7 +220,7 @@ export function createTruncateTool(adapter: SqliteAdapter): ToolDefinition {
       if (validationError) return { ...validationError, rowsAffected: 0 };
 
       try {
-        const safeTable = sanitizeIdentifier(input.table);
+        const safeTable = quoteIdentifier(input.table);
         // SQLite does not have TRUNCATE TABLE. We use DELETE FROM.
         const sql = `DELETE FROM ${safeTable}`;
         const result = await adapter.executeWriteQuery(sql, queryParams);
@@ -231,7 +231,7 @@ export function createTruncateTool(adapter: SqliteAdapter): ToolDefinition {
             let tableName = input.table;
             const parts = input.table.split(".");
             if (parts.length > 1 && parts[0]) {
-              schemaPrefix = sanitizeIdentifier(parts[0]) + ".";
+              schemaPrefix = quoteIdentifier(parts[0]) + ".";
               tableName = parts.slice(1).join(".");
             }
             await adapter.executeWriteQuery(
