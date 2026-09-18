@@ -125,7 +125,7 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
         );
 
         let columns: string[];
-        if (input.columns && input.columns.length > 0) {
+        if (input.columns !== undefined) {
           for (const col of input.columns) {
             quoteIdentifier(col);
             if (!columnTypeMap.has(col.toLowerCase())) {
@@ -214,29 +214,19 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
               const min = row[`min_${i}`];
               const max = row[`max_${i}`];
 
-              // Insert at correct position to maintain order (though simple push works too)
-              // Since non-numeric are already pushed, order will be slightly grouped, which is fine.
+              const toNumberOrNull = (val: unknown): number | null => {
+                if (val === null || val === undefined) return null;
+                if (typeof val === "number") return Number.isFinite(val) ? val : null;
+                const num = Number(val);
+                return Number.isFinite(num) ? num : null;
+              };
+
               summaries.push({
                 column: col,
                 count,
-                avg:
-                  typeof avg === "number"
-                    ? avg
-                    : avg === null
-                      ? null
-                      : (Number.isNaN(Number(avg)) ? null : Number(avg)),
-                min:
-                  typeof min === "number"
-                    ? min
-                    : min === null
-                      ? null
-                      : (Number.isNaN(Number(min)) ? null : Number(min)),
-                max:
-                  typeof max === "number"
-                    ? max
-                    : max === null
-                      ? null
-                      : (Number.isNaN(Number(max)) ? null : Number(max)),
+                avg: toNumberOrNull(avg),
+                min: toNumberOrNull(min),
+                max: toNumberOrNull(max),
               });
             }
         }
