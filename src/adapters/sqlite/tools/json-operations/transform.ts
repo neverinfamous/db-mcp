@@ -132,8 +132,8 @@ export function createJsonbConvertTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
-        // First, check for invalid JSON to provide a better hint (11 = 1 (RFC) + 2 (JSON5) + 8 (JSONB))
-        let countSql = `SELECT count(*) as total, sum(CASE WHEN json_valid(${column}, 11) = 0 THEN 1 ELSE 0 END) as invalidCount FROM ${table}`;
+        // First, check for invalid JSON to provide a better hint (15 = 1 (RFC) + 2 (JSON5) + 4 (RFC JSONB) + 8 (JSON5 JSONB))
+        let countSql = `SELECT count(*) as total, sum(CASE WHEN json_valid(${column}, 15) = 0 THEN 1 ELSE 0 END) as invalidCount FROM ${table}`;
         const countParams: unknown[] = [];
         let baseWhere = "";
         
@@ -212,7 +212,7 @@ export function createJsonStorageInfoTool(
         // Sample rows to detect format
         const col = sanitizeIdentifier(input.column);
         await validateColumnExists(adapter, input.table, input.column);
-        const isValidExpr = isJsonbSupported() ? `json_valid(${col}, 11)` : `json_valid(${col})`;
+        const isValidExpr = isJsonbSupported() ? `json_valid(${col}, 15)` : `json_valid(${col})`;
         const sql = `SELECT ${col} as val, ${isValidExpr} as is_valid FROM ${table} LIMIT ${input.sampleSize}`;
         const result = await adapter.executeReadQuery(sql, queryParams);
 
@@ -345,7 +345,7 @@ export function createJsonNormalizeColumnTool(
         // representation via json(). This allows us to:
         // 1. Detect if original storage is JSONB (binary blob)
         // 2. Get text JSON for normalization processing
-        const isValidExpr = isJsonbSupported() ? `json_valid(${column}, 11)` : `json_valid(${column})`;
+        const isValidExpr = isJsonbSupported() ? `json_valid(${column}, 15)` : `json_valid(${column})`;
         
         // Fetch table info to check for primary keys
         const tableInfo = await adapter.executeReadQuery(`PRAGMA table_info(${table})`);
