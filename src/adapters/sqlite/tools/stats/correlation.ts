@@ -74,52 +74,65 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
         const col1 = quoteIdentifier(input.column1);
         const col2 = quoteIdentifier(input.column2);
 
-        let sql = `SELECT 
-          COUNT(*) as n,
-          SUM(CAST(${col1} AS REAL)) as sumX,
-          SUM(CAST(${col2} AS REAL)) as sumY,
-          SUM(CAST(${col1} AS REAL) * CAST(${col2} AS REAL)) as sumXY,
-          SUM(CAST(${col1} AS REAL) * CAST(${col1} AS REAL)) as sumX2,
-          SUM(CAST(${col2} AS REAL) * CAST(${col2} AS REAL)) as sumY2
-          FROM ${table}
-          WHERE ${col1} IS NOT NULL AND typeof(${col1}) IN ('integer', 'real') AND ${col1} > -9e999 AND ${col1} < 9e999 
+        let baseWhere = `WHERE ${col1} IS NOT NULL AND typeof(${col1}) IN ('integer', 'real') AND ${col1} > -9e999 AND ${col1} < 9e999 
             AND ${col2} IS NOT NULL AND typeof(${col2}) IN ('integer', 'real') AND ${col2} > -9e999 AND ${col2} < 9e999`;
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
           if (whereSql !== "") {
-            sql += ` AND (${whereSql})`;
+            baseWhere += ` AND (${whereSql})`;
             queryParams.push(...whereParams);
           }
         }
 
-        const result = await adapter.executeReadQuery(sql, queryParams);
-        const row = result.rows?.[0];
+        const avgSql = `SELECT 
+          COUNT(*) as n,
+          AVG(CAST(${col1} AS REAL)) as avgX,
+          AVG(CAST(${col2} AS REAL)) as avgY
+          FROM ${table}
+          ${baseWhere}`;
 
-        if (!row || Number(row["n"]) < 2) {
+        const avgResult = await adapter.executeReadQuery(avgSql, queryParams);
+        const avgRow = avgResult.rows?.[0];
+
+        if (!avgRow || Number(avgRow["n"]) < 2) {
           return {
             success: true,
             column1: input.column1,
             column2: input.column2,
-            n: row ? Number(row["n"]) : 0,
+            n: avgRow ? Number(avgRow["n"]) : 0,
             correlation: null,
             message: "Need at least 2 data points",
           };
         }
 
-        const n = Number(row["n"]);
-        const sumX = Number(row["sumX"]);
-        const sumY = Number(row["sumY"]);
-        const sumXY = Number(row["sumXY"]);
-        const sumX2 = Number(row["sumX2"]);
-        const sumY2 = Number(row["sumY2"]);
+        const n = Number(avgRow["n"]);
+        
+        // SQLite uses IEEE 754 double precision. Protect against NaN/Infinity in formatted SQL
+        let avgX = Number(avgRow["avgX"]);
+        let avgY = Number(avgRow["avgY"]);
+        if (!Number.isFinite(avgX)) avgX = 0;
+        if (!Number.isFinite(avgY)) avgY = 0;
 
-        const numerator = n * sumXY - sumX * sumY;
-        const varianceX = Math.max(0, n * sumX2 - sumX * sumX);
-        const varianceY = Math.max(0, n * sumY2 - sumY * sumY);
+        // Second pass: Calculate covariance and variance using the mean (two-pass algorithm)
+        // This completely eliminates catastrophic cancellation for large values with small variances
+        const varSql = `SELECT 
+          SUM((CAST(${col1} AS REAL) - (${avgX})) * (CAST(${col2} AS REAL) - (${avgY}))) as covXY,
+          SUM((CAST(${col1} AS REAL) - (${avgX})) * (CAST(${col1} AS REAL) - (${avgX}))) as varX,
+          SUM((CAST(${col2} AS REAL) - (${avgY})) * (CAST(${col2} AS REAL) - (${avgY}))) as varY
+          FROM ${table}
+          ${baseWhere}`;
+          
+        const varResult = await adapter.executeReadQuery(varSql, queryParams);
+        const varRow = varResult.rows?.[0];
+        
+        const covXY = Number(varRow?.["covXY"] ?? 0);
+        const varX = Math.max(0, Number(varRow?.["varX"] ?? 0));
+        const varY = Math.max(0, Number(varRow?.["varY"] ?? 0));
+
         // Apply Math.sqrt independently to prevent varX * varY from overflowing Number.MAX_VALUE
-        const denominator = Math.sqrt(varianceX) * Math.sqrt(varianceY);
+        const denominator = Math.sqrt(varX) * Math.sqrt(varY);
 
-        let correlation = denominator === 0 ? null : numerator / denominator;
+        let correlation = denominator === 0 ? null : covXY / denominator;
         
         if (correlation !== null && !Number.isNaN(correlation)) {
           // Clamp to [-1, 1] to correct for floating-point inaccuracies
