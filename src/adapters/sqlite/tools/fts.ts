@@ -180,6 +180,7 @@ async function createSyncTriggers(
   const safeFtsTable = sanitizeTableName(ftsTable);
   const safeContentTable = sanitizeTableName(contentTable);
   const ftsTableBaseName = ftsTable.split('.').pop() || ftsTable;
+  const safeFtsTableTriggerBody = sanitizeTableName(ftsTableBaseName);
   const safeFtsTableCol = sanitizeColumnRef(ftsTableBaseName);
   
   const colList = columns.map((c) => sanitizeColumnRef(c)).join(", ");
@@ -190,7 +191,7 @@ async function createSyncTriggers(
   const insertTriggerName = `${ftsTable}_ai`;
   const insertTrigger = `
     CREATE TRIGGER IF NOT EXISTS ${sanitizeTableName(insertTriggerName)} AFTER INSERT ON ${safeContentTable} BEGIN
-      INSERT INTO ${safeFtsTable}(rowid, ${colList}) VALUES (NEW.rowid, ${newColList});
+      INSERT INTO ${safeFtsTableTriggerBody}(rowid, ${colList}) VALUES (NEW.rowid, ${newColList});
     END;
   `;
   await adapter.rawQuery(insertTrigger, undefined);
@@ -200,7 +201,7 @@ async function createSyncTriggers(
   const deleteTriggerName = `${ftsTable}_ad`;
   const deleteTrigger = `
     CREATE TRIGGER IF NOT EXISTS ${sanitizeTableName(deleteTriggerName)} AFTER DELETE ON ${safeContentTable} BEGIN
-      INSERT INTO ${safeFtsTable}(${safeFtsTableCol}, rowid, ${colList}) VALUES('delete', OLD.rowid, ${oldColList});
+      INSERT INTO ${safeFtsTableTriggerBody}(${safeFtsTableCol}, rowid, ${colList}) VALUES('delete', OLD.rowid, ${oldColList});
     END;
   `;
   await adapter.rawQuery(deleteTrigger, undefined);
@@ -210,8 +211,8 @@ async function createSyncTriggers(
   const updateTriggerName = `${ftsTable}_au`;
   const updateTrigger = `
     CREATE TRIGGER IF NOT EXISTS ${sanitizeTableName(updateTriggerName)} AFTER UPDATE ON ${safeContentTable} BEGIN
-      INSERT INTO ${safeFtsTable}(${safeFtsTableCol}, rowid, ${colList}) VALUES('delete', OLD.rowid, ${oldColList});
-      INSERT INTO ${safeFtsTable}(rowid, ${colList}) VALUES (NEW.rowid, ${newColList});
+      INSERT INTO ${safeFtsTableTriggerBody}(${safeFtsTableCol}, rowid, ${colList}) VALUES('delete', OLD.rowid, ${oldColList});
+      INSERT INTO ${safeFtsTableTriggerBody}(rowid, ${colList}) VALUES (NEW.rowid, ${newColList});
     END;
   `;
   await adapter.rawQuery(updateTrigger, undefined);

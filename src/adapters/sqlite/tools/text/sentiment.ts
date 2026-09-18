@@ -187,8 +187,25 @@ export function createTextSentimentTool(
         const column = sanitizeIdentifier(parsed.column);
         await validateColumnExists(adapter, parsed.table, parsed.column);
 
+        const tableBaseName = parsed.table.split('.').pop() || parsed.table;
+        const isViewOrWithoutRowidQuery = await adapter.executeReadQuery(
+          `SELECT type, sql FROM sqlite_master WHERE name = ?`,
+          [tableBaseName]
+        );
+        let hasRowid = true;
+        if (isViewOrWithoutRowidQuery.rows && isViewOrWithoutRowidQuery.rows.length > 0) {
+           const firstRow = isViewOrWithoutRowidQuery.rows[0];
+           const type = firstRow ? firstRow["type"] : "";
+           const sqlDef = firstRow && typeof firstRow["sql"] === "string" ? firstRow["sql"].toLowerCase() : "";
+           if (type === "view" || sqlDef.includes("without rowid")) {
+             hasRowid = false;
+           }
+        }
+
         const queryParams: unknown[] = [];
-        let sql = `SELECT rowid as id, ${column} as value FROM ${table}`;
+        let sql = hasRowid 
+          ? `SELECT rowid as id, ${column} as value FROM ${table}`
+          : `SELECT ${column} as value FROM ${table}`;
         if (parsed.conditions !== undefined || parsed.whereClause !== undefined) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(
             parsed.conditions,
