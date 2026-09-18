@@ -400,3 +400,38 @@ export function quoteIdentifier(name: string): string {
 
   return `"${escaped}"`;
 }
+
+/**
+ * Quote a single identifier for safe use in SQL without splitting on dots.
+ * 
+ * Unlike quoteIdentifier(), this function NEVER splits on dots.
+ * It is required for identifiers retrieved directly from sqlite_master 
+ * that might contain literal dots.
+ *
+ * @param name - The identifier to quote
+ * @returns The double-quoted identifier safe for SQL interpolation
+ */
+export function quoteSingleIdentifier(name: string): string {
+  if (!name || typeof name !== "string") {
+    throw new InvalidIdentifierError(
+      name,
+      "Identifier must be a non-empty string",
+    );
+  }
+
+  if (name.length > MAX_IDENTIFIER_LENGTH) {
+    throw new InvalidIdentifierError(
+      name,
+      `Identifier exceeds maximum length of ${String(MAX_IDENTIFIER_LENGTH)} characters`,
+    );
+  }
+
+  if (name.includes("\x00")) {
+    throw new InvalidIdentifierError(
+      name,
+      "Identifier contains invalid characters (null bytes).",
+    );
+  }
+
+  return `"${name.replace(/"/g, '""')}"`;
+}

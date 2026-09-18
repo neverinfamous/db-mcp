@@ -17,7 +17,8 @@ import type {
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
-import { quoteIdentifier } from "../../../../utils/index.js";
+import { quoteSingleIdentifier } from "../../../../utils/index.js";
+
 import {
   PerformanceDetectSchemaRisksOutputSchema,
   DetectSchemaRisksSchema,
@@ -141,7 +142,7 @@ export function createDetectSchemaRisksTool(
           const batch = safeTables.slice(i, i + BATCH_SIZE);
           const queryParts = batch.map(
             (t) =>
-              `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as cnt FROM ${quoteIdentifier(t)}`,
+              `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as cnt FROM ${quoteSingleIdentifier(t)}`,
           );
           const query = queryParts.join(" UNION ALL ");
           try {
@@ -153,7 +154,7 @@ export function createDetectSchemaRisksTool(
             for (const t of batch) {
               try {
                 const res = await adapter.executeReadQuery(
-                  `SELECT COUNT(*) as cnt FROM ${quoteIdentifier(t)}`,
+                  `SELECT COUNT(*) as cnt FROM ${quoteSingleIdentifier(t)}`,
                 );
                 rowCounts.set(t, toNum(res.rows?.[0]?.["cnt"]));
               } catch {

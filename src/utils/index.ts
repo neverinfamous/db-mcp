@@ -27,6 +27,7 @@ export {
   createColumnList,
   sanitizeIndexName,
   quoteIdentifier,
+  quoteSingleIdentifier,
   needsQuoting,
   validateColumnType,
 } from "./identifiers.js";

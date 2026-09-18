@@ -5,7 +5,8 @@ import type {
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
-import { quoteIdentifier } from "../../../../utils/index.js";
+import { quoteSingleIdentifier } from "../../../../utils/index.js";
+
 import {
   PerformanceDetectBloatOutputSchema,
   DetectBloatSchema,
@@ -267,7 +268,7 @@ async function batchSafeRowCounts(
     const batch = safeTables.slice(i, i + BATCH_SIZE);
     const queryParts = batch.map(
       (t) =>
-        `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as cnt FROM ${quoteIdentifier(t)}`,
+        `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as cnt FROM ${quoteSingleIdentifier(t)}`,
     );
     const query = queryParts.join(" UNION ALL ");
     try {
@@ -295,7 +296,7 @@ async function safeRowCount(
 ): Promise<number> {
   try {
     const r = await adapter.executeReadQuery(
-      `SELECT COUNT(*) as cnt FROM ${quoteIdentifier(table)}`,
+      `SELECT COUNT(*) as cnt FROM ${quoteSingleIdentifier(table)}`,
     );
     return toNum(r.rows?.[0]?.["cnt"]);
   } catch {
