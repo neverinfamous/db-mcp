@@ -152,6 +152,7 @@ export const SchemaSnapshotSchema = z
         )
     ),
   })
+  .strict()
   .default({ compact: true });
 
 export type SchemaSnapshotInput = z.infer<typeof SchemaSnapshotSchema>;
@@ -186,6 +187,7 @@ export const ConstraintAnalysisSchema = z
         )
     ),
   })
+  .strict()
   .default({});
 
 export type ConstraintAnalysisInput = z.infer<typeof ConstraintAnalysisSchema>;
@@ -283,7 +285,8 @@ export const SchemaDiffSchema = z
           "Exclude SpatiaLite system tables when capturing live schema (default: true)",
         )
     ),
-  });
+  })
+  .strict();
 
 export type SchemaDiffInput = z.infer<typeof SchemaDiffSchema>;
 

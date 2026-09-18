@@ -180,6 +180,7 @@ export const StorageAnalysisSchema = z
       .preprocess(coerceNumber, z.number().min(1).max(500).optional())
       .describe("Maximum number of tables to include (default: 50)"),
   })
+  .strict()
   .default({});
 
 export type StorageAnalysisInput = z.infer<typeof StorageAnalysisSchema>;
@@ -187,7 +188,7 @@ export type StorageAnalysisInput = z.infer<typeof StorageAnalysisSchema>;
 export const QueryPlanSchema = z.object({
   sql: z.string().default("").describe("SQL query to analyze (SELECT/WITH/UPDATE/DELETE/INSERT/REPLACE/VALUES)"), query: z.string().optional().describe("Legacy alias for sql"),
   parameters: z.array(z.unknown()).optional().describe("Optional parameters to bind to the query"),
-});
+}).strict();
 
 export type QueryPlanInput = z.infer<typeof QueryPlanSchema>;
 
@@ -230,6 +231,7 @@ export const IndexAuditSchema = z
         "Queries to analyze using EXPLAIN QUERY PLAN (used if recommendComposite is true, max 50)",
       ),
   })
+  .strict()
   .default({ recommendComposite: false });
 
 export type IndexAuditInput = z.infer<typeof IndexAuditSchema>;
@@ -256,6 +258,7 @@ export const MigrationRisksSchema = z
         "Single DDL statement or script to analyze (alias for statements)",
       ),
   })
+  .strict()
   .superRefine((data, ctx) => {
     const hasStatements =
       data.statements !== undefined && data.statements.length > 0;
