@@ -45,7 +45,6 @@ export const WalSizeOutputSchema = z
   .object({
     success: z.boolean(),
     walSizeBytes: z.number().optional(),
-    checkpointedPages: z.number().optional(),
     message: z.string().optional(),
   })
   .extend(ErrorResponseFields.shape);

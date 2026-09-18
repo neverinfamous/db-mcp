@@ -33,7 +33,7 @@ function resolveDbPath(path: string): string {
 export function createWalSizeTool(adapter: SqliteAdapter): ToolDefinition {
   return {
     name: "sqlite_wal_size",
-    description: "Check the size of the Write-Ahead Log (WAL) file and checkpoint status.",
+    description: "Check the size of the Write-Ahead Log (WAL) file.",
     group: "monitoring",
     inputSchema: WalSizeSchema,
     outputSchema: WalSizeOutputSchema,
@@ -43,7 +43,6 @@ export function createWalSizeTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         WalSizeSchema.parse(_params);
         let walSizeBytes = 0;
-        const checkpointedPages = 0;
 
         try {
           // Note: We used to run PRAGMA wal_checkpoint(PASSIVE) here to get checkpointed pages,
@@ -92,7 +91,6 @@ export function createWalSizeTool(adapter: SqliteAdapter): ToolDefinition {
         return {
           success: true,
           walSizeBytes,
-          checkpointedPages,
         };
       } catch (error: unknown) {
         return formatHandlerError(error);
