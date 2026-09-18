@@ -19,6 +19,7 @@ import {
 } from "../../../../utils/errors/index.js";
 import { quoteIdentifier } from "../../../../utils/index.js";
 import { validateColumnExists } from "../column-validation.js";
+import { isJsonbSupported } from "../../json-utils.js";
 
 import { JsonDiffSchema, JsonDiffOutputSchema } from "../../schemas/json.js";
 
@@ -106,6 +107,8 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
+        const isValidExpr = isJsonbSupported() ? `json_error_position(${column}) = 0` : `json_valid(${column}) = 1`;
+        
         // Build query comparing two JSON paths within each row
         // Filter out malformed JSON to prevent the query from throwing MALFORMED_JSON errors
         let baseSql = `SELECT rowid,
@@ -114,7 +117,7 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
           json_extract(${column}, ?) as path2_value,
           json_type(${column}, ?) as path2_type
         FROM ${table}
-        WHERE (json_error_position(${column}) = 0 OR ${column} IS NULL)`;
+        WHERE (${isValidExpr} OR ${column} IS NULL)`;
 
         const queryParams: unknown[] = [
           input.path1,
