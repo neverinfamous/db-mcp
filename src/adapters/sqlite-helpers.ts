@@ -85,7 +85,9 @@ export function isDDL(sql: string): boolean {
   return (
     normalized.startsWith("CREATE") ||
     normalized.startsWith("ALTER") ||
-    normalized.startsWith("DROP")
+    normalized.startsWith("DROP") ||
+    normalized.startsWith("ATTACH") ||
+    normalized.startsWith("DETACH")
   );
 }
 

@@ -425,7 +425,15 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
     ) {
       return await nativeExecuteRead(this.ensureDb(), sql, params, log);
     }
-    return await nativeExecuteWrite(this.ensureDb(), sql, params, log);
+    const result = await nativeExecuteWrite(this.ensureDb(), sql, params, log);
+    
+    // Auto-invalidate schema cache on DDL operations executed via rawQuery
+    if (isDDL(sql)) {
+      this.clearSchemaCache();
+      this.emit("schemaChanged");
+    }
+    
+    return result;
   }
 
   /**
