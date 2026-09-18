@@ -202,8 +202,9 @@ export function createJsonSetTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const valueJson = serializeJson(input.value);
-        let { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
-        
+        const { sql: whereSqlBuilder, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
+        let whereSql = whereSqlBuilder;
+
         if (input.expectedVersion === undefined) {
           try {
             const sqlCheck = `SELECT m.name as tableName FROM sqlite_master m JOIN pragma_table_info(m.name) p WHERE m.name = ? AND lower(p.name) = '_version' LIMIT 1`;
@@ -221,7 +222,9 @@ export function createJsonSetTool(adapter: SqliteAdapter): ToolDefinition {
                 )
               );
             }
-          } catch {}
+          } catch {
+            // ignore
+          }
         } else {
           whereSql = whereSql ? `(${whereSql}) AND _version = ?` : `_version = ?`;
           whereParams.push(input.expectedVersion);
@@ -300,7 +303,8 @@ export function createJsonRemoveTool(adapter: SqliteAdapter): ToolDefinition {
         validateJsonPath(input.path);
 
         // validateWhereClause() removed
-        let { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
+        const { sql: whereSqlBuilder, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
+        let whereSql = whereSqlBuilder;
         
         if (input.expectedVersion === undefined) {
           try {
@@ -319,7 +323,9 @@ export function createJsonRemoveTool(adapter: SqliteAdapter): ToolDefinition {
                 )
               );
             }
-          } catch {}
+          } catch {
+            // ignore
+          }
         } else {
           whereSql = whereSql ? `(${whereSql}) AND _version = ?` : `_version = ?`;
           whereParams.push(input.expectedVersion);
