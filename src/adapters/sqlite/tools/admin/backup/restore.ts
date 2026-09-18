@@ -322,7 +322,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
             const name = row["name"] as string;
             if (virtualTableNames.has(name)) {
               backupVirtualTables.rows.push(row);
-            } else {
+            } else if (!isShadowTable(name)) {
               tablesResult.rows.push(row);
             }
           }
@@ -342,6 +342,21 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
                   });
 
                 await adapter.rawQuery(createSql, undefined);
+                
+                // Copy data directly into the virtual table
+                const xinfoResult = await adapter.executeReadQuery(`PRAGMA ${alias}.table_xinfo(${quoteIdentifier(tableName)})`);
+                const validColumns = (xinfoResult.rows ?? [])
+                  .filter((col) => col["hidden"] === 0)
+                  .map((col) => quoteIdentifier(col["name"] as string));
+
+                if (validColumns.length > 0) {
+                  // Explicitly include rowid if possible to maintain stable rowids
+                  const cols = validColumns.join(", ");
+                  await adapter.rawQuery(`INSERT INTO main.${quotedName} (rowid, ${cols}) SELECT rowid, ${cols} FROM ${alias}.${quotedName}`);
+                } else {
+                  // Fallback if table_xinfo fails or returns no columns
+                  await adapter.rawQuery(`INSERT INTO main.${quotedName} SELECT * FROM ${alias}.${quotedName}`);
+                }
               } catch (error: unknown) {
                 const moduleMatch = /USING\s+(\w+)/i.exec(createSql);
                 const moduleName = moduleMatch?.[1] ?? "unknown";
@@ -353,57 +368,51 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
               }
             }
           } else {
-          for (const row of backupVirtualTables.rows ?? []) {
+            for (const row of backupVirtualTables.rows ?? []) {
+              const tableName = row["name"] as string;
+              const createSql = row["sql"] as string;
+              const moduleMatch = /USING\s+(\w+)/i.exec(createSql);
+              const moduleName = moduleMatch?.[1] ?? "unknown";
+              skippedTables.push(
+                `${tableName} (${moduleName} module unavailable in WASM)`,
+              );
+            }
+          }
+
+          let tablesScript = "";
+          for (const row of tablesResult.rows ?? []) {
             const tableName = row["name"] as string;
             const createSql = row["sql"] as string;
-            const moduleMatch = /USING\s+(\w+)/i.exec(createSql);
-            const moduleName = moduleMatch?.[1] ?? "unknown";
-            skippedTables.push(
-              `${tableName} (${moduleName} module unavailable in WASM)`,
-            );
-          }
-        }
+            const quotedName = quoteIdentifier(tableName);
 
-        let tablesScript = "";
-        for (const row of tablesResult.rows ?? []) {
-          const tableName = row["name"] as string;
-          const createSql = row["sql"] as string;
-          const quotedName = quoteIdentifier(tableName);
+            if (!createSql) continue;
 
-          if (!createSql) continue;
+            try {
+              validateDdl(createSql, "table", tableName);
+            } catch (error: unknown) {
+              skippedTables.push(
+                `${tableName} (DDL Validation: ${error instanceof Error ? error.message : String(error)})`,
+              );
+              continue;
+            }
 
-          try {
-            validateDdl(createSql, "table", tableName);
-          } catch (error: unknown) {
-            skippedTables.push(
-              `${tableName} (DDL Validation: ${error instanceof Error ? error.message : String(error)})`,
-            );
-            continue;
-          }
-
-          if (!isShadowTable(tableName)) {
             tablesScript += `DROP TABLE IF EXISTS main.${quotedName};\n`;
             tablesScript += `${createSql};\n`;
-          } else {
-            // For shadow tables, the virtual table creation already created them.
-            // We just need to clear existing data before inserting the backup data.
-            tablesScript += `DELETE FROM main.${quotedName};\n`;
-          }
-          
-          const xinfoResult = await adapter.executeReadQuery(`PRAGMA ${alias}.table_xinfo(${quoteIdentifier(tableName)})`);
-          const validColumns = (xinfoResult.rows ?? [])
-            .filter((col) => col["hidden"] === 0)
-            .map((col) => quoteIdentifier(col["name"] as string));
+            
+            const xinfoResult = await adapter.executeReadQuery(`PRAGMA ${alias}.table_xinfo(${quoteIdentifier(tableName)})`);
+            const validColumns = (xinfoResult.rows ?? [])
+              .filter((col) => col["hidden"] === 0)
+              .map((col) => quoteIdentifier(col["name"] as string));
 
-          if (validColumns.length > 0) {
-            const cols = validColumns.join(", ");
-            tablesScript += `INSERT INTO main.${quotedName} (${cols}) SELECT ${cols} FROM ${alias}.${quotedName};\n`;
+            if (validColumns.length > 0) {
+              const cols = validColumns.join(", ");
+              tablesScript += `INSERT INTO main.${quotedName} (${cols}) SELECT ${cols} FROM ${alias}.${quotedName};\n`;
+            }
           }
-        }
 
-        if (tablesScript.trim() !== "") {
-          await adapter.executeScript(tablesScript);
-        }
+          if (tablesScript.trim() !== "") {
+            await adapter.executeScript(tablesScript);
+          }
 
         // Restore system tables manually if they exist (they were filtered out by name NOT LIKE 'sqlite_%')
         const systemTablesResult = await adapter.executeReadQuery(
