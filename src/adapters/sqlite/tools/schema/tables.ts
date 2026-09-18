@@ -536,6 +536,7 @@ export function createDescribeTableTool(
           success: boolean;
           table: string;
           strict?: boolean;
+          withoutRowid?: boolean;
           rowCount?: number;
           columns: EnrichedColumn[];
         } = {
@@ -545,6 +546,9 @@ export function createDescribeTableTool(
         };
         if (tableInfo.strict !== undefined) {
           output.strict = tableInfo.strict;
+        }
+        if (tableInfo.withoutRowid !== undefined) {
+          output.withoutRowid = tableInfo.withoutRowid;
         }
         if (tableInfo.rowCount !== undefined) {
           output.rowCount = tableInfo.rowCount;

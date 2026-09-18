@@ -373,12 +373,14 @@ export class SchemaManager {
     }
 
     let strict = false;
+    let withoutRowid = false;
     try {
       const listResult = await this.executor.executeReadQuery(
         `PRAGMA table_list(${safeTable})`,
       );
       if (listResult.rows && listResult.rows.length > 0) {
         strict = listResult.rows[0]?.["strict"] === 1;
+        withoutRowid = listResult.rows[0]?.["wr"] === 1;
       }
     } catch {
       try {
@@ -390,6 +392,9 @@ export class SchemaManager {
         if (/\)\s*STRICT/i.test(ddl)) {
           strict = true;
         }
+        if (/\)\s*WITHOUT\s+ROWID/i.test(ddl)) {
+          withoutRowid = true;
+        }
       } catch {
         // ignore
       }
@@ -399,6 +404,7 @@ export class SchemaManager {
       name: tableName,
       type: "table",
       strict,
+      withoutRowid,
       columns,
     };
 

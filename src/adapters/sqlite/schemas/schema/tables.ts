@@ -55,6 +55,7 @@ export const DescribeTableOutputSchema = z
     success: z.boolean(),
     table: z.string().optional(),
     strict: z.boolean().optional(),
+    withoutRowid: z.boolean().optional(),
     rowCount: z.number().optional(),
     columns: z.array(ColumnInfoSchema).optional(),
   })

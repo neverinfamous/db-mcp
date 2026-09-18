@@ -80,6 +80,7 @@ export interface TableInfo {
   schema?: string;
   type: "table" | "view" | "materialized_view";
   strict?: boolean;
+  withoutRowid?: boolean;
   rowCount?: number;
   columns?: ColumnInfo[];
 }
