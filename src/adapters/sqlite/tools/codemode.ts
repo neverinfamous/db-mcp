@@ -248,6 +248,12 @@ function createExecuteCodeTool(adapter: SqliteAdapter): ToolDefinition {
           error: result.error
             ? (security.sanitizeResult(result.error) as string)
             : undefined,
+          ...(result.success ? {} : {
+            code: "CODEMODE_EXECUTION_ERROR",
+            category: "execution",
+            recoverable: false,
+            suggestion: "Check your code for syntax errors, infinite loops, or invalid operations.",
+          }),
           consoleOutput: result.logs
             ? (security.sanitizeResult(result.logs) as string[])
             : undefined,
