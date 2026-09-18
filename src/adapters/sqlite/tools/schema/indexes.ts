@@ -144,13 +144,30 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
       for (let i = 0; i < n; i++) {
         const row = rows[i];
         if (row) {
+          const sql = row["sql"] as string | null | undefined;
+          
+          let partial = false;
+          let unique = false;
+          
+          if (sql) {
+            unique = /^\s*CREATE\s+UNIQUE\s+INDEX\b/i.test(sql);
+            
+            // Strip string literals to avoid false positives matching ") WHERE " inside strings
+            const strippedSql = sql
+              .replace(/'(?:[^']|'')*'/g, '')
+              .replace(/"(?:[^"]|"")*"/g, '')
+              .replace(/\[[^\]]*\]/g, '')
+              .replace(/`[^`]*`/g, '');
+              
+            partial = /\)\s*WHERE\b/i.test(strippedSql);
+          }
+
           indexes.push({
             name: row["name"] as string,
             table: row["tbl_name"] as string,
-            unique:
-              /^\s*CREATE\s+UNIQUE\s+INDEX\b/i.test((row["sql"] as string) ?? ""),
-            partial: /\)\s*WHERE\b/i.test((row["sql"] as string) ?? ""),
-            sql: row["sql"] as string,
+            unique,
+            partial,
+            sql: sql ?? "",
           });
         }
       }
