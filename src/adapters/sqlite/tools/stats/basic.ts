@@ -254,7 +254,7 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
 
         const statFunc = statType.toUpperCase();
         const orderCol =
-          input.orderBy === "value" ? "stat_value" : groupByColumn;
+          input.orderBy === "value" ? "stat_value" : `${table}.${groupByColumn}`;
 
         let sql = `SELECT ${groupByColumn}, `;
         if (statType !== "count") {

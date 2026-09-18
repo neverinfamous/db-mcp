@@ -113,7 +113,7 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
 
         const bucketSize = range / input.buckets;
 
-        if (bucketSize === 0) {
+        if (bucketSize === 0 || minVal + bucketSize === minVal) {
           // Uniform data: all values are the same — single bucket with actual count
           return {
             success: true,
@@ -130,7 +130,7 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
           const bucketMax = minVal + (i + 1) * bucketSize;
           let caseSql: string;
           if (i === input.buckets - 1) {
-            caseSql = `SUM(CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} >= ${bucketMin} THEN 1 ELSE 0 END) as bucket_${i}`;
+            caseSql = `SUM(CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} >= ${bucketMin} AND ${column} < 9e999 THEN 1 ELSE 0 END) as bucket_${i}`;
           } else {
             caseSql = `SUM(CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} >= ${bucketMin} AND ${column} < ${bucketMax} THEN 1 ELSE 0 END) as bucket_${i}`;
           }
