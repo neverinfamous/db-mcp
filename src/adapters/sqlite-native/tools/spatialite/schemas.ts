@@ -141,10 +141,9 @@ export const CreateSpatialTableSchema = z.object({
 export const SpatialQuerySchema = z.object({
   query: z.string().describe("Spatial SQL query using SpatiaLite functions"),
   params: z
-    .array(z.unknown())
+    .union([z.array(z.unknown()), z.record(z.string(), z.unknown())])
     .optional()
-    .default([])
-    .describe("Query parameters"),
+    .describe("Query parameters (array or object)"),
 });
 
 export const SpatialAnalysisSchema = z.object({
