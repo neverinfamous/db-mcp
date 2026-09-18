@@ -414,7 +414,8 @@ export function createAnalyzeJsonSchemaTool(
                   if (isoDateTimeRegex.test(parsed[0] as string)) currentItemType = "datetime";
                   else if (isoDateRegex.test(parsed[0] as string)) currentItemType = "date";
                 }
-                for (let j = 1; j < parsed.length; j++) {
+                let len = Math.min(parsed.length, 100);
+                for (let j = 1; j < len; j++) {
                   if (parsed[j] !== null) {
                     let nextItemType: string = typeof parsed[j];
                     if (nextItemType === "string") {
@@ -485,7 +486,8 @@ export function createAnalyzeJsonSchemaTool(
                       if (isoDateTimeRegex.test(value[0] as string)) currentItemType = "datetime";
                       else if (isoDateRegex.test(value[0] as string)) currentItemType = "date";
                     }
-                    for (let j = 1; j < value.length; j++) {
+                    let len = Math.min(value.length, 100);
+                    for (let j = 1; j < len; j++) {
                       if (value[j] !== null) {
                         let nextItemType: string = typeof value[j];
                         if (nextItemType === "string") {
@@ -538,7 +540,9 @@ export function createAnalyzeJsonSchemaTool(
                   targetProps[key].properties ??= {};
                   analyzeObject(value as Record<string, unknown>, targetProps[key].properties, depth + 1);
                 } else if (Array.isArray(value)) {
-                  for (const item of value) {
+                  let len = Math.min(value.length, 100);
+                  for (let idx = 0; idx < len; idx++) {
+                    const item = value[idx];
                     if (typeof item === "object" && item !== null && !Array.isArray(item)) {
                       targetProps[key].properties ??= {};
                       analyzeObject(item as Record<string, unknown>, targetProps[key].properties, depth + 1);
@@ -555,7 +559,9 @@ export function createAnalyzeJsonSchemaTool(
             ) {
               analyzeObject(parsed as Record<string, unknown>, properties, 1);
             } else if (Array.isArray(parsed)) {
-              for (const item of parsed) {
+              let len = Math.min(parsed.length, 100);
+              for (let idx = 0; idx < len; idx++) {
+                const item = parsed[idx];
                 if (typeof item === "object" && item !== null && !Array.isArray(item)) {
                   analyzeObject(item as Record<string, unknown>, properties, 1);
                 }
