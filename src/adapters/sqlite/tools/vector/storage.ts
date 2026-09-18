@@ -22,7 +22,7 @@ import {
   idempotent,
   destructive,
 } from "../../../../utils/annotations.js";
-import { sanitizeIdentifier, validateColumnType } from "../../../../utils/index.js";
+import { sanitizeIdentifier, quoteSingleIdentifier, validateColumnType } from "../../../../utils/index.js";
 import { formatHandlerError, ValidationError, ResourceNotFoundError } from "../../../../utils/errors/index.js";
 import {
   VectorStoreOutputSchema,
@@ -76,7 +76,7 @@ export function createVectorCreateTableTool(
                 `Column name '${col.name}' is reserved in vector tables`
               );
             }
-            const colName = sanitizeIdentifier(col.name);
+            const colName = quoteSingleIdentifier(col.name);
             let safeType = "";
             try {
               safeType = validateColumnType(col.type);
@@ -216,8 +216,8 @@ export function createVectorStoreTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Validate and quote identifiers
         const table = sanitizeIdentifier(input.table);
-        const idColumn = sanitizeIdentifier(input.idColumn);
-        const vectorColumn = sanitizeIdentifier(input.vectorColumn);
+        const idColumn = quoteSingleIdentifier(input.idColumn);
+        const vectorColumn = quoteSingleIdentifier(input.vectorColumn);
 
         // Validate dimensions against table schema
         let hasDimsColumn = false;
@@ -262,9 +262,9 @@ export function createVectorStoreTool(adapter: SqliteAdapter): ToolDefinition {
             }
           }
 
-          metadataCols = ", " + keys.map(k => sanitizeIdentifier(k)).join(", ");
+          metadataCols = ", " + keys.map(k => quoteSingleIdentifier(k)).join(", ");
           metadataVals = ", " + keys.map(() => "?").join(", ");
-          metadataUpdates = ", " + keys.map(k => `${sanitizeIdentifier(k)} = excluded.${sanitizeIdentifier(k)}`).join(", ");
+          metadataUpdates = ", " + keys.map(k => `${quoteSingleIdentifier(k)} = excluded.${quoteSingleIdentifier(k)}`).join(", ");
           for (const key of keys) {
             let val = input.metadata[key];
             if (val instanceof Date) {
@@ -344,8 +344,8 @@ export function createVectorBatchStoreTool(
           };
         }
 
-        const idColumn = sanitizeIdentifier(input.idColumn);
-        const vectorColumn = sanitizeIdentifier(input.vectorColumn);
+        const idColumn = quoteSingleIdentifier(input.idColumn);
+        const vectorColumn = quoteSingleIdentifier(input.vectorColumn);
 
         // Validate dimensions against table schema
         let hasDimsColumn = false;
@@ -437,8 +437,8 @@ export function createVectorBatchStoreTool(
             const escapePath = (k: string): string => '"' + k.replace(/"/g, '\\"') + '"';
             
             if (metadataKeysArr.length > 0) {
-              metadataCols = ", " + metadataKeysArr.map(k => sanitizeIdentifier(k)).join(", ");
-              metadataUpdates = ", " + metadataKeysArr.map(k => `${sanitizeIdentifier(k)} = excluded.${sanitizeIdentifier(k)}`).join(", ");
+              metadataCols = ", " + metadataKeysArr.map(k => quoteSingleIdentifier(k)).join(", ");
+              metadataUpdates = ", " + metadataKeysArr.map(k => `${quoteSingleIdentifier(k)} = excluded.${quoteSingleIdentifier(k)}`).join(", ");
             }
 
             // Use json_each to execute the batch in a single atomic statement per group
@@ -524,7 +524,7 @@ export function createVectorDeleteTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Validate and quote identifiers
         const table = sanitizeIdentifier(input.table);
-        const idColumn = sanitizeIdentifier(input.idColumn);
+        const idColumn = quoteSingleIdentifier(input.idColumn);
 
         // Parameterized to prevent SQL injection, using json_each to bypass variables limit
         const sql = `DELETE FROM ${table} WHERE ${idColumn} IN (SELECT value FROM json_each(?))`;

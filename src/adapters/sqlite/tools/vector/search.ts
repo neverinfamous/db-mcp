@@ -18,7 +18,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { sanitizeIdentifier } from "../../../../utils/index.js";
+import { sanitizeIdentifier, quoteSingleIdentifier } from "../../../../utils/index.js";
 import { formatHandlerError, ValidationError, ResourceNotFoundError } from "../../../../utils/errors/index.js";
 import {
   VectorSearchOutputSchema,
@@ -52,7 +52,7 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Validate and quote identifiers
         const table = sanitizeIdentifier(input.table);
-        const vectorColumn = sanitizeIdentifier(input.vectorColumn);
+        const vectorColumn = quoteSingleIdentifier(input.vectorColumn);
 
         // Validate dimensions against table schema
         let expectedDims: number | undefined;
@@ -85,7 +85,7 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
         let selectCols = "*";
         if (input.returnColumns && input.returnColumns.length > 0) {
           const quotedCols = input.returnColumns.map((c) =>
-            sanitizeIdentifier(c),
+            quoteSingleIdentifier(c),
           );
           selectCols = quotedCols.join(", ");
         }
@@ -225,8 +225,8 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Validate and quote identifiers
         const table = sanitizeIdentifier(input.table);
-        const idColumn = sanitizeIdentifier(input.idColumn);
-        const vectorColumn = sanitizeIdentifier(input.vectorColumn);
+        const idColumn = quoteSingleIdentifier(input.idColumn);
+        const vectorColumn = quoteSingleIdentifier(input.vectorColumn);
 
         const sql = `SELECT *, CASE WHEN json_valid(${vectorColumn}, 9) THEN json(${vectorColumn}) ELSE ${vectorColumn} END as __db_mcp_vector_data__ FROM ${table} WHERE ${idColumn} = ? LIMIT 1`;
 

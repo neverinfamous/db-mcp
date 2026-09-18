@@ -13,7 +13,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { sanitizeIdentifier } from "../../../../utils/index.js";
+import { sanitizeIdentifier, quoteSingleIdentifier } from "../../../../utils/index.js";
 import { formatHandlerError, ValidationError } from "../../../../utils/errors/index.js";
 import {
   VectorCountOutputSchema,
@@ -57,17 +57,17 @@ export function createVectorCountTool(adapter: SqliteAdapter): ToolDefinition {
           if (dims.hasDimsColumn) {
             sql += ` WHERE dimensions = ${input.dimensions}`;
             if (input.vectorColumn) {
-              const vectorColumn = sanitizeIdentifier(input.vectorColumn);
+              const vectorColumn = quoteSingleIdentifier(input.vectorColumn);
               sql += ` AND ${vectorColumn} IS NOT NULL`;
             }
           } else if (input.vectorColumn) {
-            const vectorColumn = sanitizeIdentifier(input.vectorColumn);
+            const vectorColumn = quoteSingleIdentifier(input.vectorColumn);
             sql += ` WHERE CASE WHEN json_valid(${vectorColumn}, 9) THEN json_array_length(${vectorColumn}) = ${input.dimensions} WHEN typeof(${vectorColumn}) = 'blob' THEN (length(${vectorColumn}) / 4) = ${input.dimensions} ELSE 0 END`;
           } else {
             throw new ValidationError(`Cannot filter by dimensions: table '${input.table}' does not have a 'dimensions' column and 'vectorColumn' was not provided`);
           }
         } else if (input.vectorColumn) {
-          const vectorColumn = sanitizeIdentifier(input.vectorColumn);
+          const vectorColumn = quoteSingleIdentifier(input.vectorColumn);
           sql += ` WHERE ${vectorColumn} IS NOT NULL`;
         }
         const result = await adapter.executeReadQuery(sql, queryParams);
@@ -102,7 +102,7 @@ export function createVectorStatsTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Validate and quote identifiers
         const table = sanitizeIdentifier(input.table);
-        const vectorColumn = sanitizeIdentifier(input.vectorColumn);
+        const vectorColumn = quoteSingleIdentifier(input.vectorColumn);
 
         // Get sample of vectors
         const sql = `SELECT CASE WHEN json_valid(${vectorColumn}, 9) THEN json(${vectorColumn}) ELSE ${vectorColumn} END as _vec FROM ${table} WHERE ${vectorColumn} IS NOT NULL LIMIT ${input.sampleSize}`;
@@ -200,7 +200,7 @@ export function createVectorDimensionsTool(
 
         // Validate table and column exist before returning inferred dimensions
         const quotedTable = sanitizeIdentifier(input.table);
-        const quotedCol = sanitizeIdentifier(input.vectorColumn);
+        const quotedCol = quoteSingleIdentifier(input.vectorColumn);
         await adapter.executeReadQuery(`SELECT ${quotedCol} FROM ${quotedTable} LIMIT 0`);
 
 
