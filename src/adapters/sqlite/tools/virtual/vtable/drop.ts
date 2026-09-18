@@ -51,10 +51,6 @@ export function createDropVirtualTableTool(
         const tableExists =
           existsResult.rows !== undefined && existsResult.rows.length > 0;
         const matchedRow = existsResult.rows?.[0];
-        const actualName =
-          typeof matchedRow?.["name"] === "string"
-            ? schemaName + matchedRow["name"]
-            : input.tableName;
         const sqlValue = matchedRow?.["sql"];
         const isVirtualTable =
           tableExists &&
@@ -78,7 +74,10 @@ export function createDropVirtualTableTool(
         }
 
         if (tableExists) {
-          const safeActualName = quoteIdentifier(actualName);
+          const resolvedTableName = typeof matchedRow?.["name"] === "string" ? matchedRow["name"] : actualTableName;
+          const safeActualName = schemaPart
+            ? `${quoteIdentifier(schemaPart)}.${quoteIdentifier(resolvedTableName)}`
+            : quoteIdentifier(resolvedTableName);
           const sql = `DROP TABLE ${safeActualName}`;
           await adapter.executeWriteQuery(sql);
 
