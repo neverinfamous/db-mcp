@@ -414,7 +414,7 @@ export function createAnalyzeJsonSchemaTool(
                   if (isoDateTimeRegex.test(parsed[0] as string)) currentItemType = "datetime";
                   else if (isoDateRegex.test(parsed[0] as string)) currentItemType = "date";
                 }
-                let len = Math.min(parsed.length, 100);
+                const len = Math.min(parsed.length, 100);
                 for (let j = 1; j < len; j++) {
                   if (parsed[j] !== null) {
                     let nextItemType: string = typeof parsed[j];
@@ -486,7 +486,7 @@ export function createAnalyzeJsonSchemaTool(
                       if (isoDateTimeRegex.test(value[0] as string)) currentItemType = "datetime";
                       else if (isoDateRegex.test(value[0] as string)) currentItemType = "date";
                     }
-                    let len = Math.min(value.length, 100);
+                    const len = Math.min(value.length, 100);
                     for (let j = 1; j < len; j++) {
                       if (value[j] !== null) {
                         let nextItemType: string = typeof value[j];
@@ -540,9 +540,10 @@ export function createAnalyzeJsonSchemaTool(
                   targetProps[key].properties ??= {};
                   analyzeObject(value as Record<string, unknown>, targetProps[key].properties, depth + 1);
                 } else if (Array.isArray(value)) {
-                  let len = Math.min(value.length, 100);
+                  const arrValue = value as unknown[];
+                  const len = Math.min(arrValue.length, 100);
                   for (let idx = 0; idx < len; idx++) {
-                    const item = value[idx];
+                    const item = arrValue[idx];
                     if (typeof item === "object" && item !== null && !Array.isArray(item)) {
                       targetProps[key].properties ??= {};
                       analyzeObject(item as Record<string, unknown>, targetProps[key].properties, depth + 1);
@@ -559,9 +560,10 @@ export function createAnalyzeJsonSchemaTool(
             ) {
               analyzeObject(parsed as Record<string, unknown>, properties, 1);
             } else if (Array.isArray(parsed)) {
-              let len = Math.min(parsed.length, 100);
+              const arrParsed = parsed as unknown[];
+              const len = Math.min(arrParsed.length, 100);
               for (let idx = 0; idx < len; idx++) {
-                const item = parsed[idx];
+                const item = arrParsed[idx];
                 if (typeof item === "object" && item !== null && !Array.isArray(item)) {
                   analyzeObject(item as Record<string, unknown>, properties, 1);
                 }
