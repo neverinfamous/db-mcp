@@ -162,10 +162,21 @@ export function createBackupTool(adapter: SqliteAdapter): ToolDefinition {
         await sendProgress(progress, 2, 2, "Backup complete");
         const duration = Date.now() - start;
 
+        // Try to get file size
+        let sizeBytes: number | undefined;
+        try {
+          const { stat } = await import("node:fs/promises");
+          const stats = await stat(resolvedPath);
+          sizeBytes = stats.size;
+        } catch {
+          // File size retrieval is best-effort
+        }
+
         return {
           success: true,
           message: `Database backed up to '${input.targetPath}'`,
           path: input.targetPath,
+          sizeBytes,
           durationMs: duration,
         };
       } catch (error: unknown) {
