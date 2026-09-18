@@ -318,29 +318,49 @@ export function createJsonGroupObjectTool(
               ? (input.allowExpressions ? (validateSafeExpression(input.keyColumn, "keyColumn"), input.keyColumn) : sanitizeIdentifier(input.keyColumn))
               : "rowid";
 
-          // Build subquery that computes the aggregate grouped by key
-          let subquery = `SELECT ${keyCol} as agg_key, ${input.aggregateFunction} as agg_value FROM ${table}`;
-          if (input.conditions || input.whereClause) {
-            const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
-            if (whereSql !== "") {
-              subquery += ` WHERE ${whereSql}`;
-              queryParams.push(...whereParams);
-            }
-          }
-          subquery += ` GROUP BY ${keyCol}`;
-          subquery += ` LIMIT ${input.limit}`;
-
-          // Outer query wraps the aggregates into a JSON object
-          const outerSelect = `json_group_object(agg_key, agg_value) as object_result`;
-          const outerGroupBy = "";
+          let subquery = "";
+          let outerSelect = "";
+          let outerGroupBy = "";
 
           if (input.groupByColumn) {
-            // For nested grouping, we need a more complex approach with window functions or correlated subqueries
-            // For now, outer grouping with aggregates is not supported - return error with guidance
-            throw new ValidationError(
-              "groupByColumn is not supported when using aggregateFunction. Use a separate query for each group.",
-              "VALIDATION_ERROR",
-            );
+            const groupByCol = input.allowExpressions
+              ? (validateSafeExpression(input.groupByColumn, "groupByColumn"), input.groupByColumn)
+              : sanitizeIdentifier(input.groupByColumn);
+            
+            let groupAlias: string;
+            if (input.allowExpressions) {
+              groupAlias = '"group_val"';
+            } else {
+              const sanitizedAlias = sanitizeIdentifier(input.groupByColumn);
+              groupAlias = sanitizedAlias === '"object_result"' ? '"group_val"' : sanitizedAlias;
+            }
+
+            subquery = `SELECT ${groupByCol} as group_key, ${keyCol} as agg_key, ${input.aggregateFunction} as agg_value FROM ${table}`;
+            if (input.conditions || input.whereClause) {
+              const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
+              if (whereSql !== "") {
+                subquery += ` WHERE ${whereSql}`;
+                queryParams.push(...whereParams);
+              }
+            }
+            subquery += ` GROUP BY ${groupByCol}, ${keyCol}`;
+            subquery += ` LIMIT ${input.limit}`;
+
+            outerSelect = `group_key AS ${groupAlias}, json_group_object(agg_key, agg_value) as object_result`;
+            outerGroupBy = ` GROUP BY group_key`;
+          } else {
+            subquery = `SELECT ${keyCol} as agg_key, ${input.aggregateFunction} as agg_value FROM ${table}`;
+            if (input.conditions || input.whereClause) {
+              const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
+              if (whereSql !== "") {
+                subquery += ` WHERE ${whereSql}`;
+                queryParams.push(...whereParams);
+              }
+            }
+            subquery += ` GROUP BY ${keyCol}`;
+            subquery += ` LIMIT ${input.limit}`;
+
+            outerSelect = `json_group_object(agg_key, agg_value) as object_result`;
           }
 
           const sql = `SELECT ${outerSelect} FROM (${subquery})${outerGroupBy}`;
