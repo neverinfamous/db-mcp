@@ -82,24 +82,41 @@ export async function validateColumnExists(
     table = parts[1];
   }
 
+  let colNameToCheck = columnName;
+  const colParts = columnName.split(".");
+  if (colParts.length > 1) {
+    colNameToCheck = colParts[colParts.length - 1];
+    if (!colNameToCheck) {
+      throw new ResourceNotFoundError(
+        `Invalid column identifier: '${columnName}'`,
+        "COLUMN_NOT_FOUND",
+        {
+          suggestion: "Use 'column' or 'table.column' format.",
+          resourceType: "column",
+          resourceName: columnName,
+        },
+      );
+    }
+  }
+
   let pragmaQuery = "SELECT name FROM pragma_table_info(?) WHERE LOWER(name) = LOWER(?) LIMIT 1";
-  const params: unknown[] = [table, columnName];
+  const params: unknown[] = [table, colNameToCheck];
   if (schema) {
     pragmaQuery = "SELECT name FROM pragma_table_info(?, ?) WHERE LOWER(name) = LOWER(?) LIMIT 1";
     params.length = 0;
-    params.push(table, schema, columnName);
+    params.push(table, schema, colNameToCheck);
   }
 
   const result = await adapter.executeReadQuery(pragmaQuery, params);
   if (!result.rows || result.rows.length === 0) {
     throw new ResourceNotFoundError(
-      `Column '${columnName}' not found in table '${tableName}'`,
+      `Column '${colNameToCheck}' not found in table '${tableName}'`,
       "COLUMN_NOT_FOUND",
       {
         suggestion:
           "Column not found. Use sqlite_describe_table to see available columns.",
         resourceType: "column",
-        resourceName: columnName,
+        resourceName: colNameToCheck,
       },
     );
   }
@@ -143,15 +160,32 @@ export async function validateColumnsExist(
   }
 
   for (const col of columnNames) {
-    if (!existingColumns.has(col.toLowerCase())) {
+    let colNameToCheck = col;
+    const colParts = col.split(".");
+    if (colParts.length > 1) {
+      colNameToCheck = colParts[colParts.length - 1];
+      if (!colNameToCheck) {
+        throw new ResourceNotFoundError(
+          `Invalid column identifier: '${col}'`,
+          "COLUMN_NOT_FOUND",
+          {
+            suggestion: "Use 'column' or 'table.column' format.",
+            resourceType: "column",
+            resourceName: col,
+          },
+        );
+      }
+    }
+
+    if (!existingColumns.has(colNameToCheck.toLowerCase())) {
       throw new ResourceNotFoundError(
-        `Column '${col}' not found in table '${tableName}'`,
+        `Column '${colNameToCheck}' not found in table '${tableName}'`,
         "COLUMN_NOT_FOUND",
         {
           suggestion:
             "Column not found. Use sqlite_describe_table to see available columns.",
           resourceType: "column",
-          resourceName: col,
+          resourceName: colNameToCheck,
         },
       );
     }
