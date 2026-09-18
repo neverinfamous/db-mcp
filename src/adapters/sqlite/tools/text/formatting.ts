@@ -154,7 +154,7 @@ export function createTextTrimTool(adapter: SqliteAdapter): ToolDefinition {
         const input = TextTrimSchema.parse(params);
         const queryParams: unknown[] = [];
 
-        const normalizedMode = input.mode ? input.mode.toLowerCase() : "both";
+        const normalizedMode = input.mode ? input.mode.trim().toLowerCase() : "both";
 
         // Handler-side enum validation (schema uses z.string() to prevent raw MCP -32602)
         if (
@@ -275,7 +275,7 @@ export function createTextCaseTool(adapter: SqliteAdapter): ToolDefinition {
         const input = TextCaseSchema.parse(params);
         const queryParams: unknown[] = [];
 
-        const normalizedMode = input.mode ? input.mode.toLowerCase() : "";
+        const normalizedMode = input.mode ? input.mode.trim().toLowerCase() : "";
 
         // Handler-side enum validation (schema uses z.string() to prevent raw MCP -32602)
         if (
