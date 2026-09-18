@@ -4,6 +4,15 @@ import { ErrorFieldsMixin } from "../error-mixin.js";
 // ALTER TABLE Schema
 // =============================================================================
 
+const coerceBoolean = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    const lower = val.trim().toLowerCase();
+    if (lower === "true" || lower === "1") return true;
+    if (lower === "false" || lower === "0") return false;
+  }
+  return val;
+};
+
 export const AlterTableSchema = z.object({
   table: z.string().describe("Table name to alter"),
   operation: z
@@ -25,11 +34,14 @@ export const AlterTableSchema = z.object({
     .string()
     .optional()
     .describe("Column type (required for add_column, e.g. 'TEXT', 'INTEGER')"),
-  nullable: z
-    .boolean()
-    .optional()
-    .default(true)
-    .describe("Allow NULL values for the new column (add_column only)"),
+  nullable: z.preprocess(
+    coerceBoolean,
+    z
+      .boolean()
+      .optional()
+      .default(true)
+      .describe("Allow NULL values for the new column (add_column only)"),
+  ),
   defaultValue: z
     .unknown()
     .optional()
