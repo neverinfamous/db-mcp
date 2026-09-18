@@ -162,6 +162,13 @@ const ERROR_SUGGESTIONS: {
     code: "TABLE_ALREADY_EXISTS",
   },
   {
+    pattern: /already another table or index with this name/i,
+    suggestion:
+      "A table or index with this name already exists. SQLite table names are case-insensitive.",
+    category: ErrorCategory.RESOURCE,
+    code: "TABLE_ALREADY_EXISTS",
+  },
+  {
     pattern: /view .* already exists/i,
     suggestion:
       "View already exists. Use replace: true or drop the existing view first.",
