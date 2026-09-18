@@ -11,7 +11,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly, write, destructive } from "../../../../utils/annotations.js";
-import { quoteIdentifier } from "../../../../utils/index.js";
+import { quoteIdentifier, quoteSingleIdentifier } from "../../../../utils/index.js";
 import { isSpatialiteSystemTable, isSpatialiteSystemTrigger } from "./system-filters.js";
 import {
   formatHandlerError,
@@ -357,9 +357,11 @@ export function createCreateTriggerTool(
 
         // Event with optional column list
         if (input.columns && input.columns.length > 0) {
-          const quotedCols = input.columns.map(
-            (c) => quoteIdentifier(c),
-          );
+          const quotedCols = input.columns.map((c) => {
+            const parts = c.split(".");
+            const colName = parts.length > 1 ? parts[parts.length - 1] ?? c : c;
+            return quoteSingleIdentifier(colName);
+          });
           parts.push(`${input.event} OF ${quotedCols.join(", ")}`);
         } else {
           parts.push(input.event);
