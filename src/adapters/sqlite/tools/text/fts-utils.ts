@@ -67,14 +67,16 @@ export async function verifyFts5Table(adapter: SqliteAdapter, tableName: string)
   const result = await adapter.executeReadQuery(sql, [tableName]);
   const row = result.rows ? result.rows[0] : undefined;
   if (!row) {
-    const { ValidationError } = await import("../../../../utils/errors/index.js");
-    throw new ValidationError(`Table '${tableName}' does not exist`, "TABLE_NOT_FOUND", {
-      suggestion: "Run sqlite_list_tables to see available tables."
+    const { ResourceNotFoundError } = await import("../../../../utils/errors/index.js");
+    throw new ResourceNotFoundError(`Table '${tableName}' does not exist`, "TABLE_NOT_FOUND", {
+      suggestion: "Run sqlite_list_tables to see available tables.",
+      resourceType: "table",
+      resourceName: tableName
     });
   }
   const rawSql = row["sql"];
   const tableSql = (typeof rawSql === "string" ? rawSql : "").toLowerCase();
-  if (!/using\s+fts5/.test(tableSql)) {
+  if (!/create\s+virtual\s+table\s+(?:[\s\S]+?\s+)?using\s+fts5\b/.test(tableSql)) {
     const { ValidationError } = await import("../../../../utils/errors/index.js");
     throw new ValidationError(`Table '${tableName}' is not an FTS5 virtual table`, "VALIDATION_ERROR", {
       suggestion: "This tool can only be used with FTS5 virtual tables."
