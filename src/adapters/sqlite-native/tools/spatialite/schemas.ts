@@ -28,7 +28,7 @@ const coerceBoolean = (val: unknown): unknown =>
       ? true
       : val === "false"
         ? false
-        : undefined
+        : val
     : val;
 
 

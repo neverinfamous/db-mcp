@@ -139,16 +139,22 @@ export function createSpatialTableTool(
 
         // Build column definitions
         const columns = ["id INTEGER PRIMARY KEY AUTOINCREMENT"];
+        const seenColumns = new Set<string>();
+        seenColumns.add("id");
+        seenColumns.add(input.geometryColumn.toLowerCase());
+        
         for (const col of input.additionalColumns) {
-          if (col.name.toLowerCase() === input.geometryColumn.toLowerCase()) {
+          const lowerName = col.name.toLowerCase();
+          if (seenColumns.has(lowerName)) {
             return {
               success: false,
-              error: `Additional column name '${col.name}' conflicts with geometry column name.`,
+              error: `Additional column name '${col.name}' is a duplicate or conflicts with reserved names.`,
               code: "VALIDATION_ERROR",
               category: "validation" as const,
               recoverable: false,
             };
           }
+          seenColumns.add(lowerName);
           try {
             validateIdentifier(col.name);
           } catch (e) {
