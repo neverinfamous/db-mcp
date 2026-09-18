@@ -68,7 +68,9 @@ export const LagLeadSchema = z.object({
   defaultValue: z.preprocess(
     (val) => {
       if (val === null) return "NULL";
-      if (val !== undefined) return typeof val === "object" ? JSON.stringify(val) : String(val as string | number | boolean);
+      if (typeof val === "string") return val;
+      if (typeof val === "number" || typeof val === "boolean") return String(val);
+      if (val !== undefined) return JSON.stringify(val);
       return val;
     },
     z.string().optional()
