@@ -68,14 +68,26 @@ export function createValidateJsonTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       try {
-        const sql = `SELECT json_valid(?) as valid`;
-        const result = await adapter.executeReadQuery(sql, [input.json]);
+        const useJsonb = isJsonbSupported();
+        const sql = useJsonb
+          ? `SELECT json_valid(?) as valid, json_error_position(?) as pos`
+          : `SELECT json_valid(?) as valid`;
+        const queryParams = useJsonb ? [input.json, input.json] : [input.json];
+        const result = await adapter.executeReadQuery(sql, queryParams);
         const isValid = result.rows?.[0]?.["valid"] === 1;
+        
+        let message = isValid ? "Valid JSON" : "Invalid JSON";
+        if (!isValid && useJsonb) {
+          const pos = result.rows?.[0]?.["pos"];
+          if (typeof pos === "number" && pos > 0) {
+            message = `Invalid JSON at character ${pos}`;
+          }
+        }
         
         return {
           success: true,
           valid: isValid,
-          message: isValid ? "Valid JSON" : "Invalid JSON",
+          message,
         };
       } catch (error: unknown) {
         return formatHandlerError(error);
