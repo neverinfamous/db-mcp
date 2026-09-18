@@ -178,7 +178,14 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
           rowCount: stats.length,
           stats,
         };
-      } catch {
+      } catch (err: unknown) {
+        if (err instanceof ResourceNotFoundError) {
+          throw err;
+        }
+        if (err instanceof Error && err.message.includes('sqlite_master')) {
+          throw err;
+        }
+        
         // dbstat may not be available
         // Fallback to basic stats with optional table-specific estimates
         const pageCountResult =
