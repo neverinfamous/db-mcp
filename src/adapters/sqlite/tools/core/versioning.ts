@@ -75,6 +75,7 @@ export function createEnableVersioningTool(
       try {
         const safeTable = quoteIdentifier(input.table);
         const triggerName = quoteIdentifier(`_mcp_version_${input.table.replace('.', '_')}`);
+        const safeTriggerName = schema ? `${quoteIdentifier(schema)}.${triggerName}` : triggerName;
         
         // Check if _version already exists
         const pragmaQuery = schema 
@@ -117,7 +118,7 @@ export function createEnableVersioningTool(
         }
 
         const triggerSql = `
-CREATE TRIGGER IF NOT EXISTS ${triggerName}
+CREATE TRIGGER IF NOT EXISTS ${safeTriggerName}
 AFTER UPDATE ON ${safeTable}
 FOR EACH ROW
 WHEN NEW._version = OLD._version
