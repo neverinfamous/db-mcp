@@ -49,7 +49,7 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
         if (input.selectColumns && input.selectColumns.length > 0) {
           // Explicit column selection — use as-is
           columnList = input.selectColumns
-            .map((col) => quoteIdentifier(col))
+            .map((col) => (col === "*" ? "*" : quoteIdentifier(col)))
             .join(", ");
         } else {
           // Auto-limit: exclude TEXT/BLOB columns likely to hold long content

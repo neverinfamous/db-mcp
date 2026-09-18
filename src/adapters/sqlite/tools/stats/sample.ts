@@ -44,7 +44,7 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
         let hint: string | undefined;
         if (input.selectColumns && input.selectColumns.length > 0) {
           columnList = input.selectColumns
-            .map((c) => quoteIdentifier(c))
+            .map((c) => (c === "*" ? "*" : quoteIdentifier(c)))
             .join(", ");
         } else {
           // Auto-limit: exclude TEXT/BLOB columns likely to hold long content
