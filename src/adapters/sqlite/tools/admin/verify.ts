@@ -214,20 +214,28 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
         const queryParams: unknown[] = [];
         const input = IndexStatsSchema.parse(params);
 
+        let schema = "main";
+        let tableNameStr: string | undefined = input.table;
+
         if (input.table !== undefined) {
           await validateTableExists(adapter, input.table);
+          const parts = input.table.split(".");
+          if (parts.length === 2 && parts[0] && parts[1]) {
+            schema = parts[0];
+            tableNameStr = parts[1];
+          }
         }
 
         // Query for indexes
         let sql = `
           SELECT name, tbl_name as "table", sql
-          FROM sqlite_master
+          FROM ${quoteIdentifier(schema)}.sqlite_master
           WHERE type = 'index'
         `;
 
-        if (input.table !== undefined) {
+        if (tableNameStr !== undefined) {
           sql += ` AND "tbl_name" = ? COLLATE NOCASE`;
-          queryParams.push(input.table);
+          queryParams.push(tableNameStr);
         }
         sql += " ORDER BY tbl_name, name";
 
@@ -259,7 +267,7 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
           const batch = validIndexes.slice(i, i + BATCH_SIZE);
           const queryParts = batch.map((row) => {
             const idxName = (row["name"] as string).replace(/'/g, "''");
-            return `SELECT '${idxName}' as idxName, seqno, name as colName FROM pragma_index_info('${idxName}')`;
+            return `SELECT '${idxName}' as idxName, seqno, name as colName FROM ${quoteIdentifier(schema)}.pragma_index_info('${idxName}')`;
           });
           
           if (queryParts.length === 0) continue;
@@ -286,7 +294,7 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
               const idxName = row["name"] as string;
               try {
                 const infoRes = await adapter.executeReadQuery(
-                  `PRAGMA index_info(${quoteIdentifier(idxName)})`
+                  `PRAGMA ${quoteIdentifier(schema)}.index_info(${quoteIdentifier(idxName)})`
                 );
                 const cols = (infoRes.rows ?? []).map((col) => {
                   const cName = col["name"];
@@ -309,7 +317,7 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
           const batch = tableNames.slice(i, i + BATCH_SIZE);
           const queryParts = batch.map((tableName) => {
             const tName = tableName.replace(/'/g, "''");
-            return `SELECT name, "unique", partial FROM pragma_index_list('${tName}')`;
+            return `SELECT name, "unique", partial FROM ${quoteIdentifier(schema)}.pragma_index_list('${tName}')`;
           });
           
           if (queryParts.length === 0) continue;
@@ -326,7 +334,7 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
             // Fallback to sequential if UNION ALL table-valued functions fail
             for (const tableName of batch) {
               try {
-                const res = await adapter.executeReadQuery(`PRAGMA index_list(${quoteIdentifier(tableName)})`);
+                const res = await adapter.executeReadQuery(`PRAGMA ${quoteIdentifier(schema)}.index_list(${quoteIdentifier(tableName)})`);
                 for (const lRow of res.rows ?? []) {
                   indexMetadata.set(lRow["name"] as string, {
                     unique: Boolean(lRow["unique"]),
