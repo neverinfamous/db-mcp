@@ -398,6 +398,22 @@ export function createMigrationRisksTool(
                   `DROP TABLE will permanently delete '${tableName}' and all its data.${dependentInfo}`,
                   `Back up data first with sqlite_backup or export the table.${dependentInfo ? " Handle or drop dependent tables first." : ""}`,
                 );
+              } else if (tableName !== undefined && tableName !== null) {
+                const hasIfExists = /\bIF\s+EXISTS\b/i.test(cleanedPart);
+                if (hasIfExists) {
+                  addRisk(
+                    "low",
+                    "destructive",
+                    `Table '${tableName}' does not currently exist. IF EXISTS prevents an error.`,
+                  );
+                } else {
+                  addRisk(
+                    "medium",
+                    "syntax",
+                    `Table '${tableName}' does not currently exist. This will cause an error unless IF EXISTS is used.`,
+                    "Add IF EXISTS or verify the table name.",
+                  );
+                }
               } else {
                 addRisk(
                   "high",
