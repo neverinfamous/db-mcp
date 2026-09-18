@@ -44,7 +44,7 @@ export function createMigrationHistoryTool(
         const limit = input.limit ?? 50;
         const offset = input.offset ?? 0;
 
-        let query = `SELECT id, version, description, applied_at, applied_by, migration_hash, source_system, status, rolled_back_at FROM "${MIGRATIONS_TABLE}"`;
+        let baseWhere = "";
         const conditions: string[] = [];
 
         if (input.status !== undefined) {
@@ -57,13 +57,10 @@ export function createMigrationHistoryTool(
         }
 
         if (conditions.length > 0) {
-          query += ` WHERE ${conditions.join(" AND ")}`;
+          baseWhere = ` WHERE ${conditions.join(" AND ")}`;
         }
 
-        const countQuery = query.replace(
-          /SELECT .* FROM/,
-          "SELECT COUNT(*) as cnt FROM",
-        );
+        const countQuery = `SELECT COUNT(*) as cnt FROM "${MIGRATIONS_TABLE}"${baseWhere}`;
         const countResult = await adapter.executeReadQuery(
           countQuery,
           queryParams,
@@ -72,19 +69,17 @@ export function createMigrationHistoryTool(
           ? Number(countResult.rows[0]["cnt"]) 
           : 0;
 
-        query += ` ORDER BY id DESC LIMIT ? OFFSET ?`;
+        const query = `SELECT id, version, description, applied_at, applied_by, migration_hash, source_system, status, rolled_back_at FROM "${MIGRATIONS_TABLE}"${baseWhere} ORDER BY id DESC LIMIT ? OFFSET ?`;
         queryParams.push(limit, offset);
         const result = await adapter.executeReadQuery(query, queryParams);
 
         const rows = result.rows ?? [];
         const n = rows.length;
-        const records: ReturnType<typeof toMigrationRecord>[] = [];
         const outputRecords: unknown[] = [];
         for (let i = 0; i < n; i++) {
           const row = rows[i];
           if (row) {
             const rec = toMigrationRecord(row);
-            records.push(rec);
             if (input.compact) {
               // eslint-disable-next-line @typescript-eslint/no-unused-vars
               const { migrationHash: _h, sourceSystem: _s, ...rest } = rec;
