@@ -358,7 +358,7 @@ export function createJsonNormalizeColumnTool(
         const idColumns = useRowId ? ["_rowid_"] : pkColumns.map(c => sanitizeIdentifier(c));
         const selectCols = idColumns.map((c, i) => `${c} AS _id_${i}_`).join(", ");
 
-        let selectSql = `SELECT ${selectCols}, ${column} as raw_data, CASE WHEN ${isValidExpr} = 1 THEN json(${column}) ELSE NULL END as json_data, CASE WHEN ${isValidExpr} = 1 THEN 1 ELSE 0 END as is_valid FROM ${table}`;
+        let selectSql = `SELECT ${selectCols}, ${column} as raw_data, CASE WHEN ${isValidExpr} != 0 THEN json(${column}) ELSE NULL END as json_data, CASE WHEN ${isValidExpr} != 0 THEN 1 ELSE 0 END as is_valid FROM ${table}`;
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
           if (whereSql !== "") {
