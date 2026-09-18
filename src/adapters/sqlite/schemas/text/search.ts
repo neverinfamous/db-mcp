@@ -12,6 +12,7 @@ const coerceNumber = (val: unknown): unknown => {
 };
 
 const FuzzyMatchResultSchema = z.object({
+  rowid: z.union([z.number(), z.string()]).optional(),
   value: z.string(),
   matchedToken: z.string().optional(),
   tokenDistance: z.number().optional(),
@@ -19,6 +20,7 @@ const FuzzyMatchResultSchema = z.object({
 });
 
 const PhoneticMatchResultSchema = z.object({
+  rowid: z.union([z.number(), z.string()]).optional(),
   value: z.string(),
   phoneticCode: z.string(),
   row: z.record(z.string(), z.unknown()).optional(),

@@ -59,10 +59,29 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
         const column = sanitizeIdentifier(input.column);
         await validateColumnExists(adapter, input.table, input.column);
 
-        const sql = `SELECT ${column} FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
-        const result = await adapter.executeReadQuery(sql, queryParams);
+        let query = `SELECT rowid as id, ${column} FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
+        let result;
+        try {
+          result = await adapter.executeReadQuery(query, queryParams);
+        } catch (err: unknown) {
+          const isColError = typeof err === "object" && err !== null && "code" in err && (err as Record<string, unknown>)["code"] === "COLUMN_NOT_FOUND" && ((err as Record<string, unknown>)["details"] as Record<string, unknown>)?.["resourceName"] === "rowid";
+          if (isColError) {
+            const tableInfo = await adapter.executeReadQuery(`PRAGMA table_info(${table})`);
+            const pkCol = tableInfo.rows?.find(r => Number(r["pk"]) > 0);
+            if (pkCol?.["name"] !== undefined && typeof pkCol["name"] === "string") {
+              const pkName = sanitizeIdentifier(pkCol["name"]);
+              query = `SELECT ${pkName} as id, ${column} FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
+              result = await adapter.executeReadQuery(query, queryParams);
+            } else {
+              throw err;
+            }
+          } else {
+            throw err;
+          }
+        }
 
         const matches: {
+          rowid?: number | string;
           value: string;
           matchedToken?: string;
           tokenDistance?: number;
@@ -72,6 +91,10 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
         for (const row of result.rows ?? []) {
           const colKey = Object.keys(row).find((k) => k.toLowerCase() === input.column.toLowerCase()) || input.column;
           const rawValue = row[colKey];
+          
+          const rawRowid = row["id"];
+          const rowid = typeof rawRowid === "number" ? rawRowid : typeof rawRowid === "string" ? rawRowid : undefined;
+
           let value = "";
           if (typeof rawValue === "string") {
             value = rawValue;
@@ -110,6 +133,7 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
 
             if (bestDistance <= input.maxDistance) {
               matches.push({
+                rowid,
                 value: value.length > 255 ? value.substring(0, 252) + "..." : value,
                 matchedToken: bestToken,
                 tokenDistance: bestDistance,
@@ -121,6 +145,7 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
             const distance = levenshtein(input.search, value, input.maxDistance);
             if (distance <= input.maxDistance) {
               matches.push({ 
+                rowid,
                 value: value.length > 255 ? value.substring(0, 252) + "..." : value, 
                 distance 
               });
@@ -206,11 +231,30 @@ export function createPhoneticMatchTool(
         // SQLite's native soundex() computes on the full string, which doesn't
         // support per-word matching.
         const selectCols = input.includeRowData ? "*" : column;
-        const sql = `SELECT ${selectCols} FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
-        if (input.algorithm === "soundex") {
-          const result = await adapter.executeReadQuery(sql, queryParams);
+        let query = `SELECT rowid as _rowid, ${selectCols} FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
+        let result;
+        try {
+          result = await adapter.executeReadQuery(query, queryParams);
+        } catch (err: unknown) {
+          const isColError = typeof err === "object" && err !== null && "code" in err && (err as Record<string, unknown>)["code"] === "COLUMN_NOT_FOUND" && ((err as Record<string, unknown>)["details"] as Record<string, unknown>)?.["resourceName"] === "rowid";
+          if (isColError) {
+            const tableInfo = await adapter.executeReadQuery(`PRAGMA table_info(${table})`);
+            const pkCol = tableInfo.rows?.find(r => Number(r["pk"]) > 0);
+            if (pkCol?.["name"] !== undefined && typeof pkCol["name"] === "string") {
+              const pkName = sanitizeIdentifier(pkCol["name"]);
+              query = `SELECT ${pkName} as _rowid, ${selectCols} FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
+              result = await adapter.executeReadQuery(query, queryParams);
+            } else {
+              throw err;
+            }
+          } else {
+            throw err;
+          }
+        }
 
+        if (input.algorithm === "soundex") {
           const matches: {
+            rowid?: number | string;
             value: string;
             phoneticCode: string;
             row?: Record<string, unknown>;
@@ -219,6 +263,13 @@ export function createPhoneticMatchTool(
           for (const row of result.rows ?? []) {
             const colKey = Object.keys(row).find((k) => k.toLowerCase() === input.column.toLowerCase()) || input.column;
             const rawValue = row[colKey];
+            
+            const rawRowid = row["_rowid"];
+            const rowid = typeof rawRowid === "number" ? rawRowid : typeof rawRowid === "string" ? rawRowid : undefined;
+            // clean up row so we don't leak _rowid if includeRowData is true
+            const cleanRow = { ...row };
+            delete cleanRow["_rowid"];
+
             let value = "";
             if (typeof rawValue === "string") {
               value = rawValue;
@@ -245,15 +296,17 @@ export function createPhoneticMatchTool(
               const code = soundex(word);
               if (code === searchCode) {
                 const match: {
+                  rowid?: number | string;
                   value: string;
                   phoneticCode: string;
                   row?: Record<string, unknown>;
                 } = { 
+                  rowid,
                   value: value.length > 255 ? value.substring(0, 252) + "..." : value, 
                   phoneticCode: code 
                 };
                 if (input.includeRowData) {
-                  match.row = row;
+                  match.row = cleanRow;
                 }
                 matches.push(match);
                 break; // Only match once per row
@@ -269,9 +322,8 @@ export function createPhoneticMatchTool(
           };
         } else {
           // Metaphone in JS — split by words like soundex path
-          const result = await adapter.executeReadQuery(sql, queryParams);
-
           const matches: {
+            rowid?: number | string;
             value: string;
             phoneticCode: string;
             row?: Record<string, unknown>;
@@ -280,6 +332,13 @@ export function createPhoneticMatchTool(
           for (const row of result.rows ?? []) {
             const colKey = Object.keys(row).find((k) => k.toLowerCase() === input.column.toLowerCase()) || input.column;
             const rawValue = row[colKey];
+            
+            const rawRowid = row["_rowid"];
+            const rowid = typeof rawRowid === "number" ? rawRowid : typeof rawRowid === "string" ? rawRowid : undefined;
+            // clean up row so we don't leak _rowid if includeRowData is true
+            const cleanRow = { ...row };
+            delete cleanRow["_rowid"];
+
             let value = "";
             if (typeof rawValue === "string") {
               value = rawValue;
@@ -306,15 +365,17 @@ export function createPhoneticMatchTool(
               const code = metaphone(word);
               if (code === searchCode) {
                 const match: {
+                  rowid?: number | string;
                   value: string;
                   phoneticCode: string;
                   row?: Record<string, unknown>;
                 } = { 
+                  rowid,
                   value: value.length > 255 ? value.substring(0, 252) + "..." : value, 
                   phoneticCode: code 
                 };
                 if (input.includeRowData) {
-                  match.row = row;
+                  match.row = cleanRow;
                 }
                 matches.push(match);
                 break; // Only match once per row
