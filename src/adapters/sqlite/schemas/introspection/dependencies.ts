@@ -132,7 +132,10 @@ export type DependencyGraphInput = z.infer<typeof DependencyGraphSchema>;
 export const TopologicalSortSchema = z
   .object({
     direction: z
-      .enum(["create", "drop"])
+      .preprocess(
+        (val) => (typeof val === "string" ? val.toLowerCase() : val),
+        z.enum(["create", "drop"])
+      )
       .optional()
       .describe(
         "Sort direction: 'create' = dependencies first, 'drop' = dependents first (default: create)",
