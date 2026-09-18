@@ -151,7 +151,7 @@ export function createMigrationRecordTool(
         } catch (err: unknown) {
           const insertError = err as Error;
           const errMsg = typeof insertError?.message === 'string' ? insertError.message : "";
-          if (errMsg.includes("UNIQUE constraint failed")) {
+          if (errMsg.includes("UNIQUE constraint failed") && errMsg.includes(MIGRATIONS_TABLE)) {
             if (errMsg.includes("migration_hash")) {
               return {
                 success: false,

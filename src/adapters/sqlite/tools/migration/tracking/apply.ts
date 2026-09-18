@@ -205,7 +205,7 @@ export function createMigrationApplyTool(
           
           const err = execError as Error;
           const errMsg = typeof err?.message === 'string' ? err.message : "";
-          if (errMsg.includes("UNIQUE constraint failed")) {
+          if (errMsg.includes("UNIQUE constraint failed") && errMsg.includes(MIGRATIONS_TABLE)) {
             if (errMsg.includes("migration_hash")) {
               return {
                 success: false,
