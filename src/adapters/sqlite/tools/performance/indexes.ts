@@ -31,7 +31,7 @@ export function createIndexHitRateTool(adapter: SqliteAdapter): ToolDefinition {
           const parts = targetTable.split(".");
           const actualTable = parts.length === 2 && parts[0] && parts[1] ? parts[1] : targetTable;
           
-          extraWhere = ` WHERE tbl = ?`;
+          extraWhere = ` WHERE tbl COLLATE NOCASE = ?`;
           queryParams.push(actualTable);
         }
         
