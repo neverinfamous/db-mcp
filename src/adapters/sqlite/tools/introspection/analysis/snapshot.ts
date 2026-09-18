@@ -158,7 +158,6 @@ export async function captureSchemaSnapshot(
       const BATCH_SIZE = 50;
       for (let i = 0; i < safeTables.length; i += BATCH_SIZE) {
         const batch = safeTables.slice(i, i + BATCH_SIZE);
-        for (const t of batch) columnsByTable.set(t, []);
         const placeholders = batch.map(() => "?").join(",");
         const query = `
           SELECT m.name as tableName, p.* 
@@ -168,6 +167,7 @@ export async function captureSchemaSnapshot(
         `;
         const batchResult = await adapter.executeReadQuery(query, batch);
         const rows = batchResult.rows ?? [];
+        for (const t of batch) columnsByTable.set(t, []);
         for (const row of rows) {
           const tName = row["tableName"] as string;
           const existing = columnsByTable.get(tName) ?? [];
