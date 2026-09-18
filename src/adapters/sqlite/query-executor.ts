@@ -75,7 +75,7 @@ export function translateSqliteError(
     code: ERROR_CODES.DB.QUERY_FAILED.full,
   });
 
-  throw new QueryError(improvedMessage, match?.code ?? "DB_QUERY_FAILED", {
+  throw new QueryError(improvedMessage, "DB_QUERY_FAILED", {
     sql: truncatedSql,
     cause: error instanceof Error ? error : undefined,
     suggestion: match?.suggestion,
