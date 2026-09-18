@@ -190,6 +190,17 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
 
+        // Include system tables that contain user/schema state data
+        const systemTablesResult = await adapter.executeReadQuery(
+          `SELECT name FROM sqlite_master WHERE type = 'table' AND (name = 'sqlite_sequence' OR name LIKE 'sqlite_stat%') ORDER BY name`
+        );
+        for (const r of systemTablesResult.rows ?? []) {
+          tables.push({
+            name: r["name"] as string,
+            isWithoutRowid: false,
+          });
+        }
+
         const withoutRowidTables: string[] = [];
         for (const t of tables) {
           if (t.isWithoutRowid) withoutRowidTables.push(t.name);
@@ -257,6 +268,27 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
           const table = tableObj.name;
           const quotedTable = quoteIdentifier(table);
           
+          if (table === "sqlite_sequence" || table.startsWith("sqlite_stat")) {
+            const canWrite = stream.write(`DELETE FROM ${quotedTable};\n`);
+            if (!canWrite) {
+              await new Promise<void>((resolve, reject): void => {
+                if (streamError) {
+                  reject(streamError);
+                  return;
+                }
+                const cleanup = (): void => {
+                  stream.removeListener("drain", onDrain);
+                  stream.removeListener("error", onError);
+                };
+                const onDrain = (): void => { cleanup(); resolve(); };
+                const onError = (e: Error): void => { cleanup(); reject(e); };
+                
+                stream.once("drain", onDrain);
+                stream.once("error", onError);
+              });
+            }
+          }
+
           const useRowid = !tableObj.isWithoutRowid;
           let pkCols: string[] = [];
           
