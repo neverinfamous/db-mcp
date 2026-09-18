@@ -132,23 +132,39 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
             }
 
             if (bestDistance <= input.maxDistance) {
-              matches.push({
-                rowid,
+              const matchObj: {
+                rowid?: number | string;
+                value: string;
+                matchedToken?: string;
+                tokenDistance?: number;
+                distance: number;
+              } = {
                 value: value.length > 255 ? value.substring(0, 252) + "..." : value,
                 matchedToken: bestToken,
                 tokenDistance: bestDistance,
                 distance: bestDistance,
-              });
+              };
+              if (rowid !== undefined) {
+                matchObj.rowid = rowid;
+              }
+              matches.push(matchObj);
             }
           } else {
             // Legacy behavior: match against entire column value
             const distance = levenshtein(input.search, value, input.maxDistance);
             if (distance <= input.maxDistance) {
-              matches.push({ 
-                rowid,
+              const matchObj: {
+                rowid?: number | string;
+                value: string;
+                distance: number;
+              } = { 
                 value: value.length > 255 ? value.substring(0, 252) + "..." : value, 
                 distance 
-              });
+              };
+              if (rowid !== undefined) {
+                matchObj.rowid = rowid;
+              }
+              matches.push(matchObj);
             }
           }
         }
@@ -301,10 +317,12 @@ export function createPhoneticMatchTool(
                   phoneticCode: string;
                   row?: Record<string, unknown>;
                 } = { 
-                  rowid,
                   value: value.length > 255 ? value.substring(0, 252) + "..." : value, 
                   phoneticCode: code 
                 };
+                if (rowid !== undefined) {
+                  match.rowid = rowid;
+                }
                 if (input.includeRowData) {
                   match.row = cleanRow;
                 }
@@ -370,10 +388,12 @@ export function createPhoneticMatchTool(
                   phoneticCode: string;
                   row?: Record<string, unknown>;
                 } = { 
-                  rowid,
                   value: value.length > 255 ? value.substring(0, 252) + "..." : value, 
                   phoneticCode: code 
                 };
+                if (rowid !== undefined) {
+                  match.rowid = rowid;
+                }
                 if (input.includeRowData) {
                   match.row = cleanRow;
                 }
