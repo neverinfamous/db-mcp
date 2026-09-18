@@ -60,6 +60,7 @@ export function createJsonSelectTool(adapter: SqliteAdapter): ToolDefinition {
         const safeTable = sanitizeIdentifier(input.table);
         const safeColumn = sanitizeIdentifier(input.column);
 
+        const isValidExpr = isJsonbSupported() ? `json_error_position(${safeColumn}) = 0` : `json_valid(${safeColumn}) = 1`;
         let selectClause: string;
         if (input.paths && input.paths.length > 0) {
           // Extract specific paths with meaningful column names
@@ -67,13 +68,13 @@ export function createJsonSelectTool(adapter: SqliteAdapter): ToolDefinition {
           const extracts = input.paths.map((path, i) => {
             validateJsonPath(path);
             queryParams.push(path, path);
-            return `CASE WHEN json_valid(${safeColumn}, 9) = 1 THEN json_extract(${safeColumn}, ?) ELSE NULL END as "${columnNames[i]}", CASE WHEN json_valid(${safeColumn}, 9) = 1 THEN json_type(${safeColumn}, ?) ELSE NULL END as "__type_${i}"`;
+            return `CASE WHEN ${isValidExpr} THEN json_extract(${safeColumn}, ?) ELSE NULL END as "${columnNames[i]}", CASE WHEN ${isValidExpr} THEN json_type(${safeColumn}, ?) ELSE NULL END as "__type_${i}"`;
           });
           selectClause = extracts.join(", ");
         } else {
           // Wrap with json() to ensure JSONB binary data is returned as readable text
           // This handles both text JSON (no-op) and JSONB (converts to text)
-          selectClause = `CASE WHEN json_valid(${safeColumn}, 9) = 1 THEN json(${safeColumn}) ELSE NULL END as ${safeColumn}`;
+          selectClause = `CASE WHEN ${isValidExpr} THEN json(${safeColumn}) ELSE NULL END as ${safeColumn}`;
         }
 
         let sql = `SELECT ${selectClause} FROM ${safeTable}`;
@@ -156,6 +157,8 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
         const safeTable = sanitizeIdentifier(input.table);
         const safeColumn = sanitizeIdentifier(input.column);
 
+        const isValidExpr = isJsonbSupported() ? `json_error_position(${safeColumn}) = 0` : `json_valid(${safeColumn}) = 1`;
+        
         // Build select clause with meaningful column names
         let selectClause: string;
         if (input.selectPaths && input.selectPaths.length > 0) {
@@ -163,12 +166,12 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
           const extracts = input.selectPaths.map((path, i) => {
             validateJsonPath(path);
             queryParams.push(path, path);
-            return `CASE WHEN json_valid(${safeColumn}, 9) = 1 THEN json_extract(${safeColumn}, ?) ELSE NULL END as "${columnNames[i]}", CASE WHEN json_valid(${safeColumn}, 9) = 1 THEN json_type(${safeColumn}, ?) ELSE NULL END as "__type_${i}"`;
+            return `CASE WHEN ${isValidExpr} THEN json_extract(${safeColumn}, ?) ELSE NULL END as "${columnNames[i]}", CASE WHEN ${isValidExpr} THEN json_type(${safeColumn}, ?) ELSE NULL END as "__type_${i}"`;
           });
           selectClause = extracts.join(", ");
         } else {
           // Wrap with json() to ensure JSONB binary data is returned as text
-          selectClause = `CASE WHEN json_valid(${safeColumn}, 9) = 1 THEN json(${safeColumn}) ELSE NULL END as ${safeColumn}`;
+          selectClause = `CASE WHEN ${isValidExpr} THEN json(${safeColumn}) ELSE NULL END as ${safeColumn}`;
         }
 
         // Build where clause from filters
@@ -183,7 +186,7 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
             if (value === undefined) continue;
             validateJsonPath(path);
             if (value === null) {
-              conditions.push(`json_valid(${safeColumn}, 9) = 1 AND json_type(${safeColumn}, ?) = 'null'`);
+              conditions.push(`${isValidExpr} AND json_type(${safeColumn}, ?) = 'null'`);
               queryParams.push(path);
             } else if (value instanceof Date) {
               if (isNaN(value.getTime())) {
@@ -191,7 +194,7 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
                   suggestion: "Ensure all Date objects are valid."
                 });
               }
-              conditions.push(`json_valid(${safeColumn}, 9) = 1 AND json_extract(${safeColumn}, ?) = ?`);
+              conditions.push(`${isValidExpr} AND json_extract(${safeColumn}, ?) = ?`);
               queryParams.push(path, value.toISOString());
             } else if (Buffer.isBuffer(value) || value instanceof Uint8Array) {
               const bufferVal = Buffer.isBuffer(value) ? value : Buffer.from(value);
@@ -199,25 +202,25 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
                 // Try to parse it as JSON first, in case it's a buffer containing JSON
                 const jsonStr = bufferVal.toString('utf8');
                 JSON.parse(jsonStr); // Validate it's proper JSON
-                conditions.push(`json_valid(${safeColumn}, 9) = 1 AND json_extract(${safeColumn}, ?) = json(?)`);
+                conditions.push(`${isValidExpr} AND json_extract(${safeColumn}, ?) = json(?)`);
                 queryParams.push(path, jsonStr);
               } catch {
                 // If it's malformed or not JSON, treat it as a string
-                conditions.push(`json_valid(${safeColumn}, 9) = 1 AND json_extract(${safeColumn}, ?) = ?`);
+                conditions.push(`${isValidExpr} AND json_extract(${safeColumn}, ?) = ?`);
                 queryParams.push(path, bufferVal.toString('utf8'));
               }
             } else if (typeof value === "string") {
-              conditions.push(`json_valid(${safeColumn}, 9) = 1 AND json_type(${safeColumn}, ?) = 'text' AND json_extract(${safeColumn}, ?) = ?`);
+              conditions.push(`${isValidExpr} AND json_type(${safeColumn}, ?) = 'text' AND json_extract(${safeColumn}, ?) = ?`);
               queryParams.push(path, path, value);
             } else if (typeof value === "boolean") {
-              conditions.push(`json_valid(${safeColumn}, 9) = 1 AND json_type(${safeColumn}, ?) = ?`);
+              conditions.push(`${isValidExpr} AND json_type(${safeColumn}, ?) = ?`);
               queryParams.push(path, value ? "true" : "false");
             } else if (typeof value === "number") {
-              conditions.push(`json_valid(${safeColumn}, 9) = 1 AND json_type(${safeColumn}, ?) IN ('integer', 'real') AND json_extract(${safeColumn}, ?) = ?`);
+              conditions.push(`${isValidExpr} AND json_type(${safeColumn}, ?) IN ('integer', 'real') AND json_extract(${safeColumn}, ?) = ?`);
               queryParams.push(path, path, value);
             } else {
               const jsonStr = serializeJson(value);
-              conditions.push(`json_valid(${safeColumn}, 9) = 1 AND json_extract(${safeColumn}, ?) = json(?)`);
+              conditions.push(`${isValidExpr} AND json_extract(${safeColumn}, ?) = json(?)`);
               queryParams.push(path, jsonStr);
             }
           }
@@ -346,8 +349,10 @@ export function createAnalyzeJsonSchemaTool(
         const safeTable = sanitizeIdentifier(input.table);
         const safeColumn = sanitizeIdentifier(input.column);
 
-        // Sample rows - use json_valid(..., 8) to safely handle both text JSON and JSONB blobs without aborting on malformed blobs
-        const sql = `SELECT CASE WHEN json_valid(${safeColumn}, 9) = 1 THEN json(${safeColumn}) ELSE NULL END as json_data, json_valid(${safeColumn}, 9) as is_valid FROM ${safeTable} LIMIT ${input.sampleSize}`;
+        const isValidExpr = isJsonbSupported() ? `json_error_position(${safeColumn}) = 0` : `json_valid(${safeColumn}) = 1`;
+
+        // Sample rows - safely handle both text JSON and JSONB blobs without aborting on malformed blobs
+        const sql = `SELECT CASE WHEN ${isValidExpr} THEN json(${safeColumn}) ELSE NULL END as json_data, ${isValidExpr} as is_valid FROM ${safeTable} LIMIT ${input.sampleSize}`;
         const result = await adapter.executeReadQuery(sql, queryParams);
 
         // Infer schema
