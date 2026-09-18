@@ -270,6 +270,10 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
         await sendProgress(progress, 4, 5, "Restoring tables from backup...");
 
         await adapter.rawQuery("PRAGMA foreign_keys = OFF", undefined);
+        await adapter.rawQuery("PRAGMA defensive = OFF", undefined).catch(() => {
+          /* ignore */
+        });
+        await adapter.rawQuery("PRAGMA writable_schema = ON", undefined);
 
         const skippedTables: string[] = [];
         let transactionActive = false;
@@ -521,6 +525,16 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
       } catch (error: unknown) {
         return { ...formatHandlerError(error), sourcePath: input.sourcePath };
       } finally {
+        await adapter
+          .rawQuery("PRAGMA writable_schema = OFF", undefined)
+          .catch(() => {
+            /* ignore */
+          });
+        await adapter
+          .rawQuery("PRAGMA defensive = ON", undefined)
+          .catch(() => {
+            /* ignore */
+          });
         await adapter
           .rawQuery("PRAGMA foreign_keys = ON", undefined)
           .catch(() => {
