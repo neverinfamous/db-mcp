@@ -75,17 +75,34 @@ export function tryLoadSpatialite(adapter: NativeSqliteAdapter): {
   }
 
   for (const candidatePath of paths) {
+    let loaded = false;
     try {
       db.loadExtension(candidatePath);
-      // Initialize spatial metadata
-      db.exec("SELECT InitSpatialMetaData(1)");
+      loaded = true;
+    } catch {
+      // Try next path
+      continue;
+    }
+
+    if (loaded) {
+      try {
+        // Initialize spatial metadata
+        db.exec("SELECT InitSpatialMetaData(1)");
+      } catch (err) {
+        if (win32Dll !== null && dllCookie !== null) {
+          win32Dll.removeDllDirectory(dllCookie);
+        }
+        return {
+          success: false,
+          error: `Extension loaded, but failed to initialize metadata: ${err instanceof Error ? err.message : String(err)}`
+        };
+      }
+
       loadedDatabases.add(db);
       if (win32Dll !== null && dllCookie !== null) {
         win32Dll.removeDllDirectory(dllCookie);
       }
       return { success: true, path: candidatePath };
-    } catch {
-      // Try next path
     }
   }
 
