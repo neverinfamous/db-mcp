@@ -26,7 +26,7 @@ import { createExecuteInTransactionTool } from "./transaction-execute.js";
 const BeginTransactionSchema = z.object({
   mode: z
     .preprocess(
-      (val) => (typeof val === "string" ? val.toLowerCase() : val),
+      (val) => (typeof val === "string" ? val.trim().toLowerCase() : val),
       z.enum(["deferred", "immediate", "exclusive"])
     )
     .optional()
