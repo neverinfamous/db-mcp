@@ -78,6 +78,18 @@ export function createMigrationRollbackTool(
           };
         }
 
+        if (input.id !== undefined && input.version !== undefined) {
+          if (migration["version"] !== input.version) {
+            return {
+              success: false,
+              error: `Migration mismatch: record with id=${input.id} has version '${migration["version"] as string}', but requested version was '${input.version}'`,
+              code: "MIGRATION_MISMATCH",
+              category: "domain",
+              recoverable: false,
+            };
+          }
+        }
+
         const currentStatus = migration["status"] as string;
         if (currentStatus === "rolled_back") {
           return {
