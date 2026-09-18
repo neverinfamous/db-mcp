@@ -50,7 +50,7 @@ export function createListVirtualTablesTool(
           }
 
           for (const row of rows) {
-            if (row) {
+            if (row !== null && row !== undefined) {
               const sqlStr = typeof row["sql"] === "string" ? row["sql"] : "";
               
               // Clean up comments from the entire string to simplify parsing
