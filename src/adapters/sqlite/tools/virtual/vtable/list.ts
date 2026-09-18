@@ -23,45 +23,57 @@ export function createListVirtualTablesTool(
     annotations: readOnly("List Virtual Tables"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const queryParams: unknown[] = [];
         const input = ListVirtualTablesSchema.parse(params);
 
-        let sql = `SELECT name, sql FROM sqlite_master WHERE type = 'table' AND sql LIKE '%VIRTUAL%'`;
+        // Retrieve all databases (main, temp, attached)
+        const dbsRes = await adapter.executeReadQuery("PRAGMA database_list");
+        const databases = dbsRes.rows?.map(r => r["name"] as string) ?? ["main"];
 
-        if (input.pattern !== undefined) {
-          sql += ` AND name LIKE ?`;
-          queryParams.push(input.pattern);
-        }
+        const virtualTables: { schema: string; name: string; module: string; sql: string }[] = [];
 
-        const result = await adapter.executeReadQuery(sql, queryParams);
+        for (const dbName of databases) {
+          let sql = `SELECT name, sql FROM "${dbName}".sqlite_master WHERE type = 'table' AND sql LIKE '%VIRTUAL%'`;
+          const queryParams: unknown[] = [];
 
-        const rows = result.rows ?? [];
-        const n = rows.length;
-        const virtualTables: { name: string; module: string; sql: string }[] = [];
-        for (let i = 0; i < n; i++) {
-          const row = rows[i];
-          if (row) {
-            const sqlStr = typeof row["sql"] === "string" ? row["sql"] : "";
-            
-            // Clean up comments from the entire string to simplify parsing
-            const cleanedSql = stripSqlComments(sqlStr).trim();
-            
-            // Ensure it is actually a virtual table, allowing for spaces/newlines
-            if (!/^CREATE\s+VIRTUAL\s+TABLE/i.test(cleanedSql)) {
-              continue;
+          if (input.pattern !== undefined) {
+            sql += ` AND name LIKE ?`;
+            queryParams.push(input.pattern);
+          }
+
+          let rows: Record<string, unknown>[] = [];
+          try {
+            const result = await adapter.executeReadQuery(sql, queryParams);
+            rows = result.rows ?? [];
+          } catch {
+            // Ignore errors for unreadable attached databases
+            continue;
+          }
+
+          for (const row of rows) {
+            if (row) {
+              const sqlStr = typeof row["sql"] === "string" ? row["sql"] : "";
+              
+              // Clean up comments from the entire string to simplify parsing
+              const cleanedSql = stripSqlComments(sqlStr).trim();
+              
+              // Ensure it is actually a virtual table, allowing for spaces/newlines
+              if (!/^CREATE\s+VIRTUAL\s+TABLE/i.test(cleanedSql)) {
+                continue;
+              }
+              
+              const match = /USING\s+("[^"]+"|'[^']+'|`[^`]+`|\[[^\]]+\]|[^\s(;]+)/i.exec(cleanedSql);
+              let moduleName = "unknown";
+              if (match?.[1]) {
+                moduleName = match[1].replace(/^["'`[]|["'`\]]$/g, "");
+              }
+              
+              virtualTables.push({
+                schema: dbName,
+                name: typeof row["name"] === "string" ? row["name"] : "",
+                module: moduleName,
+                sql: sqlStr,
+              });
             }
-            
-            const match = /USING\s+("[^"]+"|'[^']+'|`[^`]+`|\[[^\]]+\]|[^\s(;]+)/i.exec(cleanedSql);
-            let moduleName = "unknown";
-            if (match?.[1]) {
-              moduleName = match[1].replace(/^["'`[]|["'`\]]$/g, "");
-            }
-            
-            virtualTables.push({
-              name: typeof row["name"] === "string" ? row["name"] : "",
-              module: moduleName,
-              sql: sqlStr,
-            });
           }
         }
 

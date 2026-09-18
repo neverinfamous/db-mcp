@@ -284,7 +284,8 @@ export function createVacuumTool(adapter: SqliteAdapter): ToolDefinition {
       // Phase 1: Starting vacuum
       await sendProgress(progress, 1, 2, "Starting vacuum operation...");
 
-      const sql = "VACUUM";
+      const targetSchema = input.schema ? `"${input.schema}"` : "";
+      const sql = input.schema ? `VACUUM "${input.schema}"` : "VACUUM";
 
       try {
         const start = Date.now();
@@ -294,8 +295,10 @@ export function createVacuumTool(adapter: SqliteAdapter): ToolDefinition {
         let saved: number | undefined;
         
         try {
-          const pageCountRes1 = await adapter.executeReadQuery("PRAGMA page_count");
-          const pageSizeRes = await adapter.executeReadQuery("PRAGMA page_size");
+          const pageCountQuery = targetSchema ? `PRAGMA ${targetSchema}.page_count` : "PRAGMA page_count";
+          const pageSizeQuery = targetSchema ? `PRAGMA ${targetSchema}.page_size` : "PRAGMA page_size";
+          const pageCountRes1 = await adapter.executeReadQuery(pageCountQuery);
+          const pageSizeRes = await adapter.executeReadQuery(pageSizeQuery);
           const pc1 = Number(pageCountRes1.rows?.[0]?.["page_count"]);
           const ps = Number(pageSizeRes.rows?.[0]?.["page_size"]);
           if (!isNaN(pc1) && !isNaN(ps)) {
@@ -308,15 +311,18 @@ export function createVacuumTool(adapter: SqliteAdapter): ToolDefinition {
         await adapter.executeQuery(sql);
         
         if (input.analyze) {
-          await adapter.executeQuery("ANALYZE");
+          const analyzeSql = input.schema ? `ANALYZE "${input.schema}"` : "ANALYZE";
+          await adapter.executeQuery(analyzeSql);
         }
         
         const duration = Date.now() - start;
 
         try {
           if (before !== undefined) {
-            const pageCountRes2 = await adapter.executeReadQuery("PRAGMA page_count");
-            const pageSizeRes2 = await adapter.executeReadQuery("PRAGMA page_size");
+            const pageCountQuery2 = targetSchema ? `PRAGMA ${targetSchema}.page_count` : "PRAGMA page_count";
+            const pageSizeQuery2 = targetSchema ? `PRAGMA ${targetSchema}.page_size` : "PRAGMA page_size";
+            const pageCountRes2 = await adapter.executeReadQuery(pageCountQuery2);
+            const pageSizeRes2 = await adapter.executeReadQuery(pageSizeQuery2);
             const pc2 = Number(pageCountRes2.rows?.[0]?.["page_count"]);
             const ps2 = Number(pageSizeRes2.rows?.[0]?.["page_size"]);
             if (!isNaN(pc2) && !isNaN(ps2)) {

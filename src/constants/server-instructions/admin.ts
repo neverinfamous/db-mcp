@@ -14,7 +14,8 @@ export const ADMIN_HELP = `# db-mcp Help — Database Administration (31N/30W to
 \`\`\`javascript
 sqlite_integrity_check({ maxErrors: 10 }); // check for corruption
 sqlite_optimize({ analyze: true, reindex: true }); // optimize performance
-sqlite_vacuum(); // reclaim space
+sqlite_vacuum(); // reclaim space in main DB
+sqlite_vacuum({ schema: "archive" }); // reclaim space in attached DB
 sqlite_analyze({ table: "orders" }); // update statistics for query planner
 sqlite_dbstat(); // storage stats (⚠️ summarize native-only; WASM returns counts only)
 sqlite_reindex(); // rebuild all indexes

@@ -35,6 +35,7 @@ export const ListVirtualTablesOutputSchema = z
     virtualTables: z
       .array(
         z.object({
+          schema: z.string().optional().describe("Database schema (e.g., 'main', 'temp', or attached database name)"),
           name: z.string(),
           module: z.string(),
           sql: z.string(),
