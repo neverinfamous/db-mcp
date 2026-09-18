@@ -70,6 +70,16 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
         if (parts.length === 2 && parts[0] && parts[1]) {
           schemaPrefix = parts[0];
           actualTableName = parts[1];
+        } else if (parts.length > 2) {
+          return {
+            ...formatHandlerError(
+              new ValidationError(
+                `Invalid table name '${input.table}': must use 'table' or 'schema.table' format`,
+              ),
+            ),
+            count: 0,
+            indexes: [],
+          };
         }
       }
 
@@ -234,6 +244,15 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
       if (tableParts.length === 2 && tableParts[0] && tableParts[1]) {
         schemaPrefix = tableParts[0];
         actualTableName = tableParts[1];
+      } else if (tableParts.length > 2) {
+        return {
+          ...formatHandlerError(
+            new ValidationError(
+              `Invalid table name '${input.table}': must use 'table' or 'schema.table' format`,
+            ),
+          ),
+          sql: "",
+        };
       }
 
       // Extract schema from indexName if provided (overrides table schema if both provided)
@@ -241,6 +260,15 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
       if (indexParts.length === 2 && indexParts[0] && indexParts[1]) {
         schemaPrefix = indexParts[0];
         actualIndexName = indexParts[1];
+      } else if (indexParts.length > 2) {
+        return {
+          ...formatHandlerError(
+            new ValidationError(
+              `Invalid index name '${input.indexName}': must use 'index' or 'schema.index' format`,
+            ),
+          ),
+          sql: "",
+        };
       }
 
       const fullIndexName = schemaPrefix 
@@ -345,6 +373,13 @@ export function createDropIndexTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       const parts = input.indexName.split(".");
+      if (parts.length > 2) {
+        return formatHandlerError(
+          new ValidationError(
+            `Invalid index name '${input.indexName}': must use 'index' or 'schema.index' format`,
+          ),
+        );
+      }
       const actualIndexName = parts.length === 2 && parts[0] && parts[1] ? parts[1] : input.indexName;
       const schemaPrefix = parts.length === 2 && parts[0] ? parts[0] : null;
 

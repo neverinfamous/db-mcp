@@ -71,6 +71,12 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
           if (parts.length === 2 && parts[0] && parts[1]) {
             schemaPrefix = parts[0];
             actualTableName = parts[1];
+          } else if (parts.length > 2) {
+            return formatHandlerError(
+              new ValidationError(
+                `Invalid table name '${input.table}': must use 'table' or 'schema.table' format`,
+              ),
+            );
           }
           
           try {
@@ -231,12 +237,34 @@ export function createCreateTriggerTool(
         };
       }
 
+      // Validate trigger name parts
+      const nameParts = input.name.split(".");
+      if (nameParts.length > 2) {
+        return {
+          ...formatHandlerError(
+            new ValidationError(
+              `Invalid trigger name '${input.name}': must use 'trigger' or 'schema.trigger' format`,
+            ),
+          ),
+          sql: "",
+        };
+      }
+
       let actualTableName = input.table;
       let schemaPrefix: string | null = null;
       const parts = input.table.split(".");
       if (parts.length === 2 && parts[0] && parts[1]) {
         schemaPrefix = parts[0];
         actualTableName = parts[1];
+      } else if (parts.length > 2) {
+        return {
+          ...formatHandlerError(
+            new ValidationError(
+              `Invalid table name '${input.table}': must use 'table' or 'schema.table' format`,
+            ),
+          ),
+          sql: "",
+        };
       }
 
       // Verify table exists
@@ -398,6 +426,13 @@ export function createDropTriggerTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       const parts = input.name.split(".");
+      if (parts.length > 2) {
+        return formatHandlerError(
+          new ValidationError(
+            `Invalid trigger name '${input.name}': must use 'trigger' or 'schema.trigger' format`,
+          ),
+        );
+      }
       const actualTriggerName = parts.length === 2 && parts[0] && parts[1] ? parts[1] : input.name;
       const schemaPrefix = parts.length === 2 && parts[0] ? parts[0] : null;
 
