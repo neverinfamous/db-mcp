@@ -17,6 +17,7 @@ import {
   ConstraintAnalysisSchema,
 } from "../../../schemas/introspection.js";
 import { isSpatialiteSystemTable } from "../../schema/tables.js";
+import { quoteIdentifier } from "../../../../../utils/identifiers.js";
 
 // =============================================================================
 // Enum Coercers (prevent raw MCP -32602 from z.enum validation)
@@ -218,7 +219,7 @@ export function createConstraintAnalysisTool(
                     severity: "warning",
                     table: tableName,
                     description: `Foreign key column '${fromCol}' in '${tableName}' → '${String(fk["table"])}' is not indexed`,
-                    suggestion: `CREATE INDEX idx_${tableName}_${fromCol} ON "${tableName}"("${fromCol}")`,
+                    suggestion: `CREATE INDEX ${quoteIdentifier(`idx_${tableName}_${fromCol}`)} ON ${quoteIdentifier(tableName)}(${quoteIdentifier(fromCol)})`,
                   });
                 }
               }
@@ -248,7 +249,7 @@ export function createConstraintAnalysisTool(
                   severity: "info",
                   table: tableName,
                   description: `Column '${colName}' in '${tableName}' appears to be a reference but has no FOREIGN KEY constraint`,
-                  suggestion: `Consider adding: REFERENCES "${inferredTable}"(id) if applicable`,
+                  suggestion: `Consider adding: REFERENCES ${quoteIdentifier(inferredTable)}(id) if applicable`,
                 });
               }
             }
