@@ -115,7 +115,7 @@ export const FtsSearchSchema = z.preprocess(
     table: z.string().describe("FTS table name"),
     tableName: z.string().optional().describe("Alias for table"),
     ftsTable: z.string().optional().describe("Alias for table"),
-    query: z.string().min(1, "Query cannot be empty").describe("Full-text search query"),
+    query: z.string().min(1, "Query cannot be empty").max(1000, "Query is too long").describe("Full-text search query"),
     columns: z
       .array(z.string())
       .optional()
@@ -165,7 +165,7 @@ export const FtsMatchInfoSchema = z.preprocess(
     table: z.string().describe("FTS table name"),
     tableName: z.string().optional().describe("Alias for table"),
     ftsTable: z.string().optional().describe("Alias for table"),
-    query: z.string().min(1, "Query cannot be empty").describe("Full-text search query"),
+    query: z.string().min(1, "Query cannot be empty").max(1000, "Query is too long").describe("Full-text search query"),
     format: z.enum(["bm25", "rank"]).optional().default("bm25"),
     includeRowData: z
       .boolean()

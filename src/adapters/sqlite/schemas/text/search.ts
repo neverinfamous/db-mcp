@@ -116,7 +116,7 @@ export const TextSentimentOutputSchema = z
 export const FuzzyMatchSchema = z.object({
   table: z.string().describe("Table name"),
   column: z.string().describe("Column to search"),
-  search: z.string().describe("Search string"),
+  search: z.string().max(1000, "Search string is too long").describe("Search string"),
   maxDistance: z.preprocess(
     coerceNumber,
     z.number().int().min(0).max(100).optional().default(3).describe("Maximum Levenshtein distance"),
@@ -134,7 +134,7 @@ export const FuzzyMatchSchema = z.object({
 export const PhoneticMatchSchema = z.object({
   table: z.string().describe("Table name"),
   column: z.string().describe("Column to search"),
-  search: z.string().describe("Search string"),
+  search: z.string().max(1000, "Search string is too long").describe("Search string"),
   algorithm: z
     .string()
     .optional()
@@ -151,7 +151,7 @@ export const PhoneticMatchSchema = z.object({
 export const AdvancedSearchSchema = z.object({
   table: z.string().describe("Table name"),
   column: z.string().describe("Column to search"),
-  searchTerm: z.string().describe("Search term"),
+  searchTerm: z.string().max(1000, "Search term is too long").describe("Search term"),
   techniques: z
     .array(z.string())
     .optional()
@@ -187,7 +187,7 @@ export const AdvancedSearchSchema = z.object({
 
 export const HybridSearchSchema = z.object({
   table: z.string().describe("Table name"),
-  query: z.string().min(1, "Query cannot be empty").describe("Text search query (FTS5)"),
+  query: z.string().min(1, "Query cannot be empty").max(1000, "Query is too long").describe("Text search query (FTS5)"),
   vectorColumn: z.string().describe("Vector column to search"),
   queryVector: z.array(z.number()).min(1).describe("Vector embedding of the query"),
   limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(100)),
@@ -206,7 +206,7 @@ export const HybridSearchSchema = z.object({
 export const TextSentimentSchema = z.object({
   table: z.string().optional().describe("Table name"),
   column: z.string().optional().describe("Column to analyze"),
-  text: z.string().optional().describe("Text to analyze"),
+  text: z.string().max(10000, "Text is too long for sentiment analysis").optional().describe("Text to analyze"),
   returnWords: z
     .boolean()
     .optional()
@@ -243,7 +243,7 @@ export const FtsHeadlineSchema = z.preprocess(
     table: z.string().describe("FTS5 table name"),
     tableName: z.string().optional().describe("Alias for table"),
     ftsTable: z.string().optional().describe("Alias for table"),
-    query: z.string().min(1, "Query cannot be empty").describe("Full-text search query"),
+    query: z.string().min(1, "Query cannot be empty").max(1000, "Query is too long").describe("Full-text search query"),
     column: z
       .string()
       .optional()

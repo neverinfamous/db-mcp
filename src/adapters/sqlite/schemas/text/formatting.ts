@@ -121,9 +121,9 @@ export const TextReplaceSchema = z.object({
   column: z.string().default("").describe("Column to update"),
   tableName: z.string().optional().describe("Legacy alias for table"),
   columnName: z.string().optional().describe("Legacy alias for column"),
-  search: z.string().default("").describe("Text to search for"),
+  search: z.string().max(1000).default("").describe("Text to search for"),
   replacement: z.string().optional().describe("Replacement text"),
-  searchPattern: z.string().optional().describe("Legacy alias for search"),
+  searchPattern: z.string().max(1000).optional().describe("Legacy alias for search"),
   replaceWith: z.string().optional().describe("Legacy alias for replacement"),
   conditions: z
     .array(WhereConditionSchema)
