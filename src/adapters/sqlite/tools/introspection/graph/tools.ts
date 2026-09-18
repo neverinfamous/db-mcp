@@ -79,7 +79,7 @@ export function createDependencyGraphTool(
           let added = true;
           while (added) {
             added = false;
-            for (const e of edges) {
+            for (const e of finalEdges) {
               if (connected.has(e.from) && !connected.has(e.to)) {
                 connected.add(e.to);
                 added = true;
@@ -90,7 +90,7 @@ export function createDependencyGraphTool(
             }
           }
           finalNodes = nodes.filter((n) => connected.has(n.table));
-          finalEdges = edges.filter(
+          finalEdges = finalEdges.filter(
             (e) => connected.has(e.from) && connected.has(e.to),
           );
 
