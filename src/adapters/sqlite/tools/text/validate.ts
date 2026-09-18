@@ -145,12 +145,11 @@ export function createTextNormalizeTool(
             const matches = original === normalized;
             
             const displayOriginal = original.length > 100 ? original.slice(0, 100) + "..." : original;
-            const displayNormalized = normalized.length > 100 ? normalized.slice(0, 100) + "..." : normalized;
 
             rows.push({
               rowid,
               ...(matches ? {} : { original: displayOriginal }),
-              normalized: displayNormalized,
+              normalized: normalized,
               matches,
             });
           }
