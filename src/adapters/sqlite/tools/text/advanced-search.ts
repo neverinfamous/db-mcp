@@ -229,7 +229,9 @@ export function createAdvancedSearchTool(
             facets[technique] = 0;
           }
           for (const match of allMatches) {
-            facets[match.bestType] = (facets[match.bestType] ?? 0) + 1;
+            for (const t of match.matchTypes) {
+              facets[t] = (facets[t] ?? 0) + 1;
+            }
           }
         }
 
