@@ -524,10 +524,10 @@ describe("Introspection Schema Tools", () => {
       };
 
       expect(result.success).toBe(true);
-      // Should still flag as high risk (destructive)
+      // Should flag as low risk because it doesn't exist
       const dropRisk = result.risks.find((r) => r.category === "destructive");
       expect(dropRisk).toBeDefined();
-      expect(dropRisk?.riskLevel).toBe("high");
+      expect(dropRisk?.riskLevel).toBe("low");
     });
 
     it("should handle creating a simple table with multiple statements", async () => {

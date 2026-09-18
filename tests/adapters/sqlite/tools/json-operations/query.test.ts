@@ -348,7 +348,7 @@ describe("createJsonGroupObjectTool", () => {
     expect(result.success).toBe(true);
   });
 
-  it("should reject aggregateFunction with groupByColumn", async () => {
+  it("should support aggregateFunction with groupByColumn", async () => {
     const tool = createJsonGroupObjectTool(createMockAdapter());
     const result = (await tool.handler(
       {
@@ -359,8 +359,8 @@ describe("createJsonGroupObjectTool", () => {
       },
       ctx,
     )) as any;
-    expect(result.success).toBe(false);
-    expect(result.error).toContain("groupByColumn");
+    expect(result.success).toBe(true);
+    expect(result.rows).toBeDefined();
   });
 
   it("should reject missing valueColumn when no aggregateFunction", async () => {

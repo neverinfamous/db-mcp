@@ -24,8 +24,13 @@ setJsonbSupported(true);
 function createMockAdapter() {
   return {
     executeReadQuery: vi.fn().mockImplementation((sql: string) => {
+      // Version check logic
+      if (sql.includes("_version")) {
+        return Promise.resolve({ rows: [] });
+      }
       if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
-        return Promise.resolve({ rows: [{ 1: 1 }] });
+        // Return a dummy column to pass validateColumnExists
+        return Promise.resolve({ rows: [{ name: "data" }, { name: "c" }] });
       }
       return Promise.resolve({ rows: [] });
     }),
@@ -48,7 +53,7 @@ describe("createValidateJsonTool", () => {
     adapter.executeReadQuery.mockResolvedValueOnce({ rows: [{ valid: 1 }] });
     const tool = createValidateJsonTool(adapter);
     const result = (await tool.handler({ json: '{"a":1}' }, ctx)) as any;
-    expect(result.success).toBe(true);
+    if(!result.success) console.error(result.error); expect(result.success).toBe(true);
     expect(result.valid).toBe(true);
   });
 
@@ -57,7 +62,7 @@ describe("createValidateJsonTool", () => {
     adapter.executeReadQuery.mockResolvedValueOnce({ rows: [{ valid: 0 }] });
     const tool = createValidateJsonTool(adapter);
     const result = (await tool.handler({ json: "not json" }, ctx)) as any;
-    expect(result.success).toBe(true);
+    if(!result.success) console.error(result.error); expect(result.success).toBe(true);
     expect(result.valid).toBe(false);
     expect(result.message).toBeDefined();
   });
@@ -85,7 +90,7 @@ describe("createJsonExtractTool", () => {
       { table: "users", column: "data", path: "$.name" },
       ctx,
     )) as any;
-    expect(result.success).toBe(true);
+    if(!result.success) console.error(result.error); expect(result.success).toBe(true);
     expect(result.rowCount).toBe(2);
     expect(result.values).toEqual(["Alice", "Bob"]);
   });
@@ -118,7 +123,7 @@ describe("createJsonExtractTool", () => {
       },
       ctx,
     )) as any;
-    expect(result.success).toBe(true);
+    if(!result.success) console.error(result.error); expect(result.success).toBe(true);
     expect(adapter.executeReadQuery).toHaveBeenCalledWith(
       expect.stringContaining('"id" = ?'),
       expect.anything(),
@@ -158,7 +163,7 @@ describe("createJsonSetTool", () => {
       },
       ctx,
     )) as any;
-    expect(result.success).toBe(true);
+    if(!result.success) console.error(result.error); expect(result.success).toBe(true);
     expect(result.rowsAffected).toBe(1);
   });
 
@@ -176,7 +181,7 @@ describe("createJsonSetTool", () => {
       },
       ctx,
     )) as any;
-    expect(result.success).toBe(true);
+    if(!result.success) console.error(result.error); expect(result.success).toBe(true);
     expect(result.rowsAffected).toBe(0);
     expect(result.warning).toContain("No rows matched");
   });
@@ -250,7 +255,7 @@ describe("createJsonRemoveTool", () => {
       },
       ctx,
     )) as any;
-    expect(result.success).toBe(true);
+    if(!result.success) console.error(result.error); expect(result.success).toBe(true);
     expect(result.rowsAffected).toBe(1);
   });
 
@@ -267,7 +272,7 @@ describe("createJsonRemoveTool", () => {
       },
       ctx,
     )) as any;
-    expect(result.success).toBe(true);
+    if(!result.success) console.error(result.error); expect(result.success).toBe(true);
     expect(result.warning).toContain("No rows matched");
   });
 
@@ -308,7 +313,7 @@ describe("createJsonTypeTool", () => {
       { table: "users", column: "data" },
       ctx,
     )) as any;
-    expect(result.success).toBe(true);
+    if(!result.success) console.error(result.error); expect(result.success).toBe(true);
     expect(result.types).toEqual(["object", "array"]);
   });
 
@@ -338,7 +343,7 @@ describe("createJsonTypeTool", () => {
       },
       ctx,
     )) as any;
-    expect(result.success).toBe(true);
+    if(!result.success) console.error(result.error); expect(result.success).toBe(true);
     expect(adapter.executeReadQuery).toHaveBeenCalledWith(
       expect.stringContaining('"id" = ?'),
       expect.anything(),
@@ -368,7 +373,7 @@ describe("createJsonArrayLengthTool", () => {
       { table: "users", column: "tags" },
       ctx,
     )) as any;
-    expect(result.success).toBe(true);
+    if(!result.success) console.error(result.error); expect(result.success).toBe(true);
     expect(result.lengths).toEqual([3, 5]);
   });
 
@@ -398,7 +403,7 @@ describe("createJsonArrayLengthTool", () => {
       },
       ctx,
     )) as any;
-    expect(result.success).toBe(true);
+    if(!result.success) console.error(result.error); expect(result.success).toBe(true);
   });
 });
 
@@ -423,7 +428,7 @@ describe("createJsonArrayAppendTool", () => {
       },
       ctx,
     )) as any;
-    expect(result.success).toBe(true);
+    if(!result.success) console.error(result.error); expect(result.success).toBe(true);
     expect(result.rowsAffected).toBe(1);
   });
 
@@ -441,7 +446,7 @@ describe("createJsonArrayAppendTool", () => {
       },
       ctx,
     )) as any;
-    expect(result.success).toBe(true);
+    if(!result.success) console.error(result.error); expect(result.success).toBe(true);
   });
 
   it("should reject invalid path", async () => {
