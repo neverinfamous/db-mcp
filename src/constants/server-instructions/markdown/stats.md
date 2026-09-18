@@ -36,7 +36,7 @@ sqlite.stats.statsHypothesis({
 });
 ```
 
-⚠️ `sqlite_stats_top_n` — always use `selectColumns` to avoid returning all columns (large payloads with text fields):
+⚠️ `sqlite_stats_top_n` — always use `selectColumns` to avoid returning all columns (large payloads with text fields). Note that `BLOB`, `CLOB`, and long-content text columns (like `body`, `description`) are automatically excluded from the default `*` selection to prevent context window bloat. If all columns in a table are filtered out, it will return an error demanding explicit `selectColumns`:
 
 ```javascript
 sqlite.stats.statsTopN({

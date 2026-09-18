@@ -102,7 +102,7 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
                 nameLower === p ||
                 nameLower.endsWith(`_${p}`) ||
                 nameLower.startsWith(`${p}_`),
-            );
+            ) || typeLower === "blob" || typeLower === "clob";
 
             if (isText && !isRankCol && isLongContent) {
               excluded.push(c.name);
@@ -118,7 +118,13 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
             );
           }
 
-          if (excluded.length > 0 && included.length > 0) {
+          if (excluded.length > 0) {
+            if (included.length === 0) {
+              throw new ValidationError(
+                `All columns in table '${input.table}' were filtered out as long-content text/blob. You must explicitly provide 'selectColumns' to retrieve data.`,
+                "INVALID_INPUT"
+              );
+            }
             columnList = included
               .map((col) => quoteIdentifier(col))
               .join(", ");
