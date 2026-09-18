@@ -26,14 +26,13 @@ import { ValidationError } from "./errors/index.js";
  * - `$.key.subkey`         — nested object access
  * - `$[0]`                 — array index access
  * - `$[#]`                 — array append (used by json_insert)
- * - `$[*]`                 — wildcard array access
  * - `$.key[0].subkey[#]`   — mixed access patterns
  *
  * Member names: letters, digits, underscores, hyphens, spaces
  * (covers common JSON property naming conventions).
  */
 const VALID_JSON_PATH_PATTERN =
-  /^\$(\.[\p{L}\p{N}_][\p{L}\p{N}_ -]*|\."(?:[^"\\]|\\.)*"|\[\d+\]|\[#\]|\[#-\d+\]|\[\*\])*$/u;
+  /^\$(\.[\p{L}\p{N}_][\p{L}\p{N}_ -]*|\."(?:[^"\\]|\\.)*"|\[\d+\]|\[#\]|\[#-\d+\])*$/u;
 
 /**
  * Maximum JSON path length to prevent ReDoS on the regex.
