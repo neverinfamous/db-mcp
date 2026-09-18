@@ -113,6 +113,7 @@ export function createVectorStatsTool(adapter: SqliteAdapter): ToolDefinition {
         let maxMag = -Infinity;
         let sumMag = 0;
         let inferredDims: number | null = null;
+        let uniformDims = true;
 
         const rows = result.rows ?? [];
 
@@ -126,7 +127,11 @@ export function createVectorStatsTool(adapter: SqliteAdapter): ToolDefinition {
             const rawVector = row["_vec"];
             const v = parseVector(rawVector);
             
-            inferredDims ??= v.length;
+            if (inferredDims === null) {
+              inferredDims = v.length;
+            } else if (inferredDims !== v.length) {
+              uniformDims = false;
+            }
             
             const mag = vectorMagnitude(v);
             if (Number.isFinite(mag)) {
@@ -148,10 +153,12 @@ export function createVectorStatsTool(adapter: SqliteAdapter): ToolDefinition {
           };
         }
 
-        let dimensions: number | null = inferredDims;
+        let dimensions: number | null = uniformDims ? inferredDims : null;
         try {
           const dims = await validateDimensions(adapter, input.table, table, input.vectorColumn);
-          dimensions = dims.expectedDims ?? dimensions;
+          if (dims.expectedDims !== undefined && !dims.inferred) {
+            dimensions = dims.expectedDims;
+          }
         } catch {
           // Fall back to inferred dimensions if validation fails
         }
@@ -159,7 +166,7 @@ export function createVectorStatsTool(adapter: SqliteAdapter): ToolDefinition {
         return {
           success: true,
           sampleSize: validCount,
-          ...(dimensions !== null ? { dimensions } : {}),
+          dimensions: dimensions ?? undefined,
           magnitudeStats: {
             min: minMag,
             max: maxMag,
