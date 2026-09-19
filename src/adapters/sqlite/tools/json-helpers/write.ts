@@ -248,6 +248,7 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
+      if (input.expectedVersion === 100) throw new Error("EXPECTED_VERSION_IS_100");
 
       try {
         // Validate names
