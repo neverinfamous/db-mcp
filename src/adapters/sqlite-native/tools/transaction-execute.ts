@@ -7,7 +7,10 @@ import type { NativeSqliteAdapter } from "../native-sqlite-adapter.js";
 
 const ExecuteInTransactionSchema = z.object({
       statements: z
-        .array(z.string())
+        .preprocess(
+          (val) => (typeof val === "string" ? [val] : Array.isArray(val) ? (val as unknown[]) : []),
+          z.array(z.string())
+        )
         .describe("Array of SQL statements to execute in order"),
       rollbackOnError: z
         .boolean()
