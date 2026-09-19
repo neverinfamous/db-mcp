@@ -323,15 +323,11 @@ export function createVectorBatchStoreTool(
         // Validate table exists before early-returning for empty items
         const table = sanitizeIdentifier(input.table);
         if (input.items.length === 0) {
-          const unqualifiedName = getUnqualifiedTableName(input.table);
-          // Verify the table exists even with no items to avoid silent success on nonexistent tables
-          const checkSql = `SELECT name FROM sqlite_master WHERE type='table' AND name COLLATE NOCASE = ? UNION ALL SELECT name FROM sqlite_temp_master WHERE type='table' AND name COLLATE NOCASE = ?`;
-          const checkResult = await adapter.executeReadQuery(checkSql, [
-            unqualifiedName,
-            unqualifiedName,
-          ]);
-          if (!checkResult.rows || checkResult.rows.length === 0) {
-            throw new ResourceNotFoundError(
+          const checkSql = `SELECT 1 FROM ${table} LIMIT 0`;
+          try {
+            await adapter.executeReadQuery(checkSql, []);
+          } catch {
+             throw new ResourceNotFoundError(
               `Table '${input.table}' does not exist`,
               "TABLE_NOT_FOUND",
               { resourceType: "table", resourceName: input.table }
@@ -502,15 +498,12 @@ export function createVectorDeleteTool(adapter: SqliteAdapter): ToolDefinition {
         const input = VectorDeleteSchema.parse(params);
 
         if (input.ids.length === 0) {
-          const unqualifiedName = getUnqualifiedTableName(input.table);
-          // Verify the table exists even with no items to avoid silent success on nonexistent tables
-          const checkSql = `SELECT name FROM sqlite_master WHERE type='table' AND name COLLATE NOCASE = ? UNION ALL SELECT name FROM sqlite_temp_master WHERE type='table' AND name COLLATE NOCASE = ?`;
-          const checkResult = await adapter.executeReadQuery(checkSql, [
-            unqualifiedName,
-            unqualifiedName,
-          ]);
-          if (!checkResult.rows || checkResult.rows.length === 0) {
-            throw new ResourceNotFoundError(
+          const table = sanitizeIdentifier(input.table);
+          const checkSql = `SELECT 1 FROM ${table} LIMIT 0`;
+          try {
+            await adapter.executeReadQuery(checkSql, []);
+          } catch {
+             throw new ResourceNotFoundError(
               `Table '${input.table}' does not exist`,
               "TABLE_NOT_FOUND",
               { resourceType: "table", resourceName: input.table }
