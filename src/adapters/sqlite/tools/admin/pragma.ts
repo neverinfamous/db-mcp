@@ -159,14 +159,17 @@ export function createPragmaSettingsTool(
       try {
         const input = PragmaSettingsSchema.parse(_params);
 
-        // Validate pragma name (alphanumeric + underscore only)
-        if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(input.pragma)) {
+        // Validate pragma name (schema.pragma or just pragma)
+        if (!/^(?:[a-zA-Z_][a-zA-Z0-9_]*\.)?[a-zA-Z_][a-zA-Z0-9_]*$/.test(input.pragma)) {
           throw new ValidationError(
             "Invalid PRAGMA name",
             "VALIDATION_ERROR",
-            { suggestion: "PRAGMA names must be alphanumeric and underscores only" }
+            { suggestion: "PRAGMA names must be alphanumeric and underscores only, optionally prefixed with a schema" }
           );
         }
+
+        const pragmaParts = input.pragma.split('.');
+        const basePragmaName = (pragmaParts.length === 2 ? pragmaParts[1] : pragmaParts[0])!.toLowerCase();
 
         const ALLOWED_WRITE_PRAGMAS = new Set([
           "journal_mode",
@@ -181,7 +184,7 @@ export function createPragmaSettingsTool(
 
         if (
           input.value !== undefined &&
-          !ALLOWED_WRITE_PRAGMAS.has(input.pragma.toLowerCase())
+          !ALLOWED_WRITE_PRAGMAS.has(basePragmaName)
         ) {
           throw new ValidationError(
             `Mutating PRAGMA '${input.pragma}' is not permitted for security reasons`,
@@ -191,7 +194,7 @@ export function createPragmaSettingsTool(
         }
 
         const isSensitive = ["key", "cipher_key", "hexkey", "rekey"].includes(
-          input.pragma.toLowerCase(),
+          basePragmaName,
         );
 
         const getPragmaValue = (
@@ -232,7 +235,7 @@ export function createPragmaSettingsTool(
           const oldResult = await adapter.executeReadQuery(
             `PRAGMA ${input.pragma}`,
           );
-          const oldValue = getPragmaValue(oldResult.rows, input.pragma);
+          const oldValue = getPragmaValue(oldResult.rows, basePragmaName);
 
           // Set new value
           const safeValue =
@@ -252,7 +255,7 @@ export function createPragmaSettingsTool(
           const newResult = await adapter.executeReadQuery(
             `PRAGMA ${input.pragma}`,
           );
-          const newValue = getPragmaValue(newResult.rows, input.pragma);
+          const newValue = getPragmaValue(newResult.rows, basePragmaName);
 
           return {
             success: true,
@@ -266,7 +269,7 @@ export function createPragmaSettingsTool(
           const result = await adapter.executeReadQuery(
             `PRAGMA ${input.pragma}`,
           );
-          const value = getPragmaValue(result.rows, input.pragma);
+          const value = getPragmaValue(result.rows, basePragmaName);
 
           // SQLite returns 0 rows for unknown or write-only PRAGMAs
           if (value === undefined && (!result.rows || result.rows.length === 0)) {
