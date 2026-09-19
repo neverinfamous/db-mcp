@@ -117,7 +117,16 @@ export const JsonValidatePathSchema = z.object({
 });
 
 export const ValidateJsonSchema = z.object({
-  json: z.string().describe("JSON string to validate"),
+  json: z.preprocess((val: unknown) => {
+    if (typeof val === 'string') return val;
+    if (val instanceof Uint8Array || (typeof Buffer !== 'undefined' && Buffer.isBuffer(val))) {
+      return typeof Buffer !== 'undefined' && Buffer.isBuffer(val) ? val.toString('utf8') : new TextDecoder().decode(val);
+    }
+    if (val && typeof val === 'object' && 'type' in val && val.type === 'Buffer' && 'data' in val && Array.isArray(val.data)) {
+      return Buffer.from(val.data).toString('utf8');
+    }
+    return JSON.stringify(val);
+  }, z.string()).describe("JSON string, object, or buffer to validate"),
 });
 
 export const AnalyzeJsonSchemaSchema = z.object({
