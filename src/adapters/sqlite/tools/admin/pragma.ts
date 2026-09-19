@@ -169,7 +169,8 @@ export function createPragmaSettingsTool(
         }
 
         const pragmaParts = input.pragma.split('.');
-        const basePragmaName = (pragmaParts.length === 2 ? pragmaParts[1] : pragmaParts[0])!.toLowerCase();
+        const rawPragma = pragmaParts.length === 2 ? pragmaParts[1] : pragmaParts[0];
+        const basePragmaName = (rawPragma ?? "").toLowerCase();
 
         const ALLOWED_WRITE_PRAGMAS = new Set([
           "journal_mode",
