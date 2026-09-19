@@ -120,7 +120,9 @@ export function createBackupTool(adapter: SqliteAdapter): ToolDefinition {
           try {
             const modeResult = await adapter.executeReadQuery("PRAGMA journal_mode");
             journalMode = (modeResult.rows?.[0]?.["journal_mode"] as string)?.toLowerCase() ?? "delete";
-          } catch {}
+          } catch {
+            // ignore
+          }
 
           if (journalMode === "wal") {
             try {

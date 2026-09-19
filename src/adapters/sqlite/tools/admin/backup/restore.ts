@@ -271,18 +271,18 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
         await adapter.rawQuery("PRAGMA writable_schema = ON", undefined);
 
         const skippedTables: string[] = [];
+        let allBackupTables: { rows?: Record<string, unknown>[] } = { rows: [] };
         let transactionActive = false;
         try {
           await adapter.rawQuery("BEGIN TRANSACTION", undefined);
           transactionActive = true;
 
-          const allBackupTables = await adapter.executeReadQuery(
+          allBackupTables = (await adapter.executeReadQuery(
             `SELECT name, sql FROM ${alias}.sqlite_master
              WHERE type='table'
              AND name NOT LIKE 'sqlite_%'
              ORDER BY name`,
-          );
-          console.log("ALL BACKUP TABLES:", allBackupTables.rows?.length, allBackupTables.rows);
+          ));
 
           const backupVirtualTables = { rows: [] as Record<string, unknown>[] };
           const tablesResult = { rows: [] as Record<string, unknown>[] };
@@ -407,7 +407,6 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
           }
 
           if (tablesScript.trim() !== "") {
-            console.log("EXECUTING RESTORE SCRIPT:", tablesScript);
             await adapter.executeScript(tablesScript);
           }
 
@@ -518,8 +517,8 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
           success: true,
           message:
             skippedTables.length > 0
-              ? `Database restored from '${input.sourcePath}' with ${skippedTables.length} item(s) skipped. Tables: ${(allBackupTables.rows || []).map(r => r.name).join(', ')}`
-              : `Database restored from '${input.sourcePath}'. Tables: ${(allBackupTables.rows || []).map(r => r.name).join(', ')}`,
+              ? `Database restored from '${input.sourcePath}' with ${skippedTables.length} item(s) skipped. Tables: ${((allBackupTables?.rows ?? [])).map(r => String(r["name"])).join(", ")}`
+              : `Database restored from '${input.sourcePath}'. Tables: ${((allBackupTables?.rows ?? [])).map(r => String(r["name"])).join(", ")}`,
           sourcePath: input.sourcePath,
           durationMs: duration,
           skippedTables: skippedTables.length > 0 ? skippedTables : undefined,
@@ -527,7 +526,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
             skippedTables.length > 0
               ? "Some items could not be restored due to missing modules (e.g., FTS5, R-Tree in WASM mode) or security validation rules."
               : undefined,
-          debugTables: allBackupTables.rows
+          debugTables: allBackupTables?.rows
         };
       } catch (error: unknown) {
         return { ...formatHandlerError(error), sourcePath: input.sourcePath };
