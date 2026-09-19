@@ -10,7 +10,7 @@ import {
   ConflictError,
   ResourceNotFoundError,
 } from "../../../../utils/errors/index.js";
-import { quoteIdentifier } from "../../../../utils/identifiers.js";
+import { quoteIdentifier, quoteSingleIdentifier } from "../../../../utils/identifiers.js";
 import { buildWhereClause } from "../../../../utils/where-clause.js";
 import { preprocessTableParams, validateConvenienceTableExists } from "./convenience-schemas.js";
 import {
@@ -74,6 +74,7 @@ export function createEnableVersioningTool(
 
       try {
         const safeTable = quoteIdentifier(input.table);
+        const safeUnqualifiedTable = quoteSingleIdentifier(table);
         const triggerName = quoteIdentifier(`_mcp_version_${input.table.replace('.', '_')}`);
         const safeTriggerName = schema ? `${quoteIdentifier(schema)}.${triggerName}` : triggerName;
         
@@ -123,7 +124,7 @@ AFTER UPDATE ON ${safeTable}
 FOR EACH ROW
 WHEN NEW._version = OLD._version
 BEGIN
-  UPDATE ${safeTable} SET _version = OLD._version + 1 WHERE ${whereClause};
+  UPDATE ${safeUnqualifiedTable} SET _version = OLD._version + 1 WHERE ${whereClause};
 END;`;
         await adapter.executeWriteQuery(triggerSql.trim());
 
