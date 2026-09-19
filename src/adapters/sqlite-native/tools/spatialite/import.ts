@@ -26,8 +26,9 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
 
         ensureSpatialite(adapter);
 
+        const formatLower = input.format.toLowerCase();
         // Handler-level enum validation (schema uses z.string() to avoid SDK raw MCP errors)
-        if (!VALID_FORMATS.some((format) => format === input.format)) {
+        if (!VALID_FORMATS.some((format) => format === formatLower)) {
           return {
             success: false,
             error: `Invalid format: '${input.format.substring(0, 50)}'. Must be one of: ${VALID_FORMATS.join(", ")}`,
@@ -36,6 +37,7 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
             recoverable: false,
           };
         }
+        input.format = formatLower;
 
         // Use canonical identifier validation (CWE-89 remediation)
         try {
