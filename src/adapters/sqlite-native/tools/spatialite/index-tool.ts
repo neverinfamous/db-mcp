@@ -129,7 +129,8 @@ export function createSpatialIndexTool(
             }
             // NOTE: CreateSpatialIndex is a SELECT function, must use executeReadQuery
             const createRes = await adapter.executeReadQuery(
-              `SELECT CreateSpatialIndex('${input.tableName}', '${input.geometryColumn}') as res`,
+              `SELECT CreateSpatialIndex(?, ?) as res`,
+              [input.tableName, input.geometryColumn]
             );
             if (createRes.rows?.[0]?.["res"] === 0) {
               throw new InternalError(
@@ -155,7 +156,8 @@ export function createSpatialIndexTool(
             }
             // NOTE: DisableSpatialIndex is a SELECT function, must use executeReadQuery
             const dropRes = await adapter.executeReadQuery(
-              `SELECT DisableSpatialIndex('${input.tableName}', '${input.geometryColumn}') as res`,
+              `SELECT DisableSpatialIndex(?, ?) as res`,
+              [input.tableName, input.geometryColumn]
             );
             if (dropRes.rows?.[0]?.["res"] === 0) {
               throw new InternalError(
@@ -181,7 +183,8 @@ export function createSpatialIndexTool(
               };
             }
             const checkResult = await adapter.executeReadQuery(
-              `SELECT CheckSpatialIndex('${input.tableName}', '${input.geometryColumn}')`,
+              `SELECT CheckSpatialIndex(?, ?)`,
+              [input.tableName, input.geometryColumn]
             );
             const checkValue = checkResult.rows?.[0];
             const rawResult =
