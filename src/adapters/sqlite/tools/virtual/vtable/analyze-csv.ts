@@ -144,7 +144,7 @@ export function createAnalyzeCsvSchemaTool(
             `SELECT * FROM "${tempName}" LIMIT ${input.sampleRows}`,
           );
         } catch (error: unknown) {
-          if (error instanceof Error && (error.message.includes("SQL logic error") || error.message.includes("CSV error"))) {
+          if (error instanceof Error && (error.message.includes("SQL logic error") || error.message.includes("CSV error") || error.message.includes("invalid UTF8"))) {
             throw new QueryError("Failed to parse CSV file: the file may be malformed or use an inconsistent number of columns.", "CSV_PARSE_FAILED", { cause: error });
           }
           throw error;
@@ -187,7 +187,7 @@ export function createAnalyzeCsvSchemaTool(
             `SELECT COUNT(*) as cnt FROM "${tempName}"`,
           );
         } catch (error: unknown) {
-          if (error instanceof Error && (error.message.includes("SQL logic error") || error.message.includes("CSV error"))) {
+          if (error instanceof Error && (error.message.includes("SQL logic error") || error.message.includes("CSV error") || error.message.includes("invalid UTF8"))) {
             throw new QueryError("Failed to parse CSV file: the file may be malformed or use an inconsistent number of columns.", "CSV_PARSE_FAILED", { cause: error });
           }
           throw error;

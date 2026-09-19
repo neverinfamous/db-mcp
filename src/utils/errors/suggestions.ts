@@ -183,6 +183,13 @@ const ERROR_SUGGESTIONS: {
     code: "VTABLE_CREATION_FAILED",
   },
   {
+    pattern: /invalid UTF8 in headers of CSV|CSV error/i,
+    suggestion:
+      "Failed to parse CSV file: the file may be malformed, contain invalid UTF8 characters, or use an inconsistent number of columns.",
+    category: ErrorCategory.VALIDATION,
+    code: "CSV_PARSE_FAILED",
+  },
+  {
     pattern: /index .* already exists/i,
     suggestion:
       "Index already exists. Use CREATE INDEX IF NOT EXISTS or drop the existing index first.",
