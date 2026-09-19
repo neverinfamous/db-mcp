@@ -68,7 +68,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
             r["sql"].toUpperCase().includes("FTS")
           ).map(r => r["name"] as string) ?? [];
 
-          let allowedTables = allNames.filter(name => {
+          const allowedTables = allNames.filter(name => {
             if (isSpatialiteSystemTable(name) || isSpatialiteSystemIndex(name) || name.startsWith("sqlite_")) {
               return false;
             }
