@@ -239,9 +239,9 @@ export function createMigrationRisksTool(
             const upper = cleanedPart.toUpperCase();
 
             // Track table creations in this batch to prevent false alarms on DROP
-            if (/^CREATE\s+TABLE/i.test(cleanedPart)) {
+            if (/^CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TABLE/i.test(cleanedPart)) {
               const createTableRegex =
-                /CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:(?:\w+|"[^"]+"|'[^']+'|`[^`]+`|\[[^\]]+\])\.)?(?:"([^"]+)"|'([^']+)'|`([^`]+)`|\[([^\]]+)\]|(\w+))/i;
+                /CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:(?:\w+|"[^"]+"|'[^']+'|`[^`]+`|\[[^\]]+\])\.)?(?:"([^"]+)"|'([^']+)'|`([^`]+)`|\[([^\]]+)\]|(\w+))/i;
               const match = createTableRegex.exec(cleanedPart);
               const tableName = match?.[1] ?? match?.[2] ?? match?.[3] ?? match?.[4] ?? match?.[5];
               if (tableName) {
