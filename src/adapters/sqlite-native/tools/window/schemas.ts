@@ -30,9 +30,9 @@ export const RankSchema = z.object({
     .optional()
     .describe("Columns to include in result"),
   rankType: z.preprocess(
-    coerceEnumValues(["rank", "dense_rank", "percent_rank"]),
+    coerceEnumValues(["rank", "dense_rank", "percent_rank", "cume_dist"]),
     z
-      .enum(["rank", "dense_rank", "percent_rank"])
+      .enum(["rank", "dense_rank", "percent_rank", "cume_dist"])
       .optional()
       .default("rank")
       .describe("Rank function type"),

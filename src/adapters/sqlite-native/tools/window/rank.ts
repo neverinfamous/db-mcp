@@ -28,7 +28,7 @@ export function createRankTool(adapter: NativeSqliteAdapter): ToolDefinition {
   return {
     name: "sqlite_window_rank",
     description:
-      "Calculate rank of rows. RANK leaves gaps after ties, DENSE_RANK does not, PERCENT_RANK gives 0-1 range.",
+      "Calculate rank of rows. RANK leaves gaps after ties, DENSE_RANK does not, PERCENT_RANK gives 0-1 range, CUME_DIST gives cumulative distribution.",
     group: "stats",
     inputSchema: RankSchema,
     outputSchema: WindowRankOutputSchema,

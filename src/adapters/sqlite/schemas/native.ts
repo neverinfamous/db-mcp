@@ -137,6 +137,7 @@ const RankResultSchema = z
     rank: z.number().optional(),
     dense_rank: z.number().optional(),
     percent_rank: z.number().optional(),
+    cume_dist: z.number().optional(),
   })
   .loose();
 
