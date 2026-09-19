@@ -119,15 +119,20 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
 
           if (input.tokenize) {
             // Token-based matching: split into words and find best match
-            const tokens = value.split(/\s+/).filter((t) => t.length > 0);
+            const searchTokens = input.search.split(/\s+/).filter((t) => t.length > 0);
+            const valueTokens = value.split(/\s+/).filter((t) => t.length > 0);
+            
+            // First check full string distance in case it's a direct match
+            let bestDistance = levenshtein(input.search, value, input.maxDistance);
             let bestToken = "";
-            let bestDistance = Infinity;
 
-            for (const token of tokens) {
-              const dist = levenshtein(input.search, token, input.maxDistance);
-              if (dist < bestDistance) {
-                bestDistance = dist;
-                bestToken = token;
+            for (const sToken of searchTokens) {
+              for (const vToken of valueTokens) {
+                const dist = levenshtein(sToken, vToken, input.maxDistance);
+                if (dist < bestDistance) {
+                  bestDistance = dist;
+                  bestToken = vToken;
+                }
               }
             }
 
@@ -140,10 +145,12 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
                 distance: number;
               } = {
                 value: value.length > 255 ? value.substring(0, 252) + "..." : value,
-                matchedToken: bestToken,
                 tokenDistance: bestDistance,
                 distance: bestDistance,
               };
+              if (bestToken) {
+                matchObj.matchedToken = bestToken;
+              }
               if (rowid !== undefined) {
                 matchObj.rowid = rowid;
               }
@@ -223,24 +230,23 @@ export function createPhoneticMatchTool(
         const column = sanitizeIdentifier(input.column);
         await validateColumnExists(adapter, input.table, input.column);
 
-        const searchCode =
-          input.algorithm === "metaphone"
-            ? metaphone(input.search)
-            : soundex(input.search); // Compute locally to ensure it's always available
+        const searchWords = input.search.split(/\s+/).filter(w => w.length > 0);
+        const searchCodes = Array.from(new Set(searchWords.map(w => 
+          input.algorithm === "metaphone" ? metaphone(w) : soundex(w)
+        ))).filter(code => code !== "0000" && code !== "");
 
         // If the search string contains no letters, it produces a null phonetic code.
         // Return 0 matches instead of falsely matching all numbers/symbols in the database.
-        if (
-          (input.algorithm === "soundex" && searchCode === "0000") ||
-          (input.algorithm === "metaphone" && searchCode === "")
-        ) {
+        if (searchCodes.length === 0) {
           return {
             success: true,
-            searchCode,
+            searchCode: input.algorithm === "soundex" ? "0000" : "",
             matchCount: 0,
             matches: [],
           };
         }
+        
+        const primarySearchCode = searchCodes[0] ?? (input.algorithm === "soundex" ? "0000" : "");
 
         // Use JS-based word splitting for both native and WASM to match
         // against individual words (consistent with advanced_search behavior).
@@ -310,7 +316,7 @@ export function createPhoneticMatchTool(
 
             for (const word of words) {
               const code = soundex(word);
-              if (code === searchCode) {
+              if (searchCodes.includes(code)) {
                 const match: {
                   rowid?: number | string;
                   value: string;
@@ -334,7 +340,7 @@ export function createPhoneticMatchTool(
 
           return {
             success: true,
-            searchCode,
+            searchCode: primarySearchCode,
             matchCount: matches.length,
             matches: matches.slice(0, input.limit),
           };
@@ -381,7 +387,7 @@ export function createPhoneticMatchTool(
 
             for (const word of words) {
               const code = metaphone(word);
-              if (code === searchCode) {
+              if (searchCodes.includes(code)) {
                 const match: {
                   rowid?: number | string;
                   value: string;
@@ -405,7 +411,7 @@ export function createPhoneticMatchTool(
 
           return {
             success: true,
-            searchCode,
+            searchCode: primarySearchCode,
             matchCount: matches.length,
             matches: matches.slice(0, input.limit),
           };
