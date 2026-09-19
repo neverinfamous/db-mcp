@@ -58,14 +58,38 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         let allowedTablesSql = "";
         if (!input.table && input.excludeSystemTables) {
-          const masterResult = await adapter.executeReadQuery("SELECT name FROM sqlite_master WHERE type IN ('table', 'index')");
-          let allowedTables = masterResult.rows?.map(r => r["name"] as string) ?? [];
-          allowedTables = allowedTables.filter(name =>
-            !isSpatialiteSystemTable(name) &&
-            !isSpatialiteSystemIndex(name) &&
-            !name.includes("_fts_") &&
-            !name.startsWith("sqlite_")
-          );
+          const masterResult = await adapter.executeReadQuery("SELECT name, sql FROM sqlite_master WHERE type IN ('table', 'index')");
+          const allNames = masterResult.rows?.map(r => r["name"] as string) ?? [];
+          
+          // Detect FTS virtual tables to properly exclude their shadow tables
+          const ftsVirtualTables = masterResult.rows?.filter(r => 
+            typeof r["sql"] === "string" && 
+            r["sql"].toUpperCase().includes("VIRTUAL TABLE") && 
+            r["sql"].toUpperCase().includes("FTS")
+          ).map(r => r["name"] as string) ?? [];
+
+          let allowedTables = allNames.filter(name => {
+            if (isSpatialiteSystemTable(name) || isSpatialiteSystemIndex(name) || name.startsWith("sqlite_")) {
+              return false;
+            }
+
+            for (const vtable of ftsVirtualTables) {
+              if (
+                name === `${vtable}_content` ||
+                name === `${vtable}_segments` ||
+                name === `${vtable}_segdir` ||
+                name === `${vtable}_docsize` ||
+                name === `${vtable}_stat` ||
+                name === `${vtable}_data` ||
+                name === `${vtable}_idx` ||
+                name === `${vtable}_config` ||
+                name === `${vtable}_vocab`
+              ) {
+                return false;
+              }
+            }
+            return true;
+          });
           
           if (allowedTables.length > 0) {
             const inClause = allowedTables.map(t => `'${t.replace(/'/g, "''")}'`).join(", ");
