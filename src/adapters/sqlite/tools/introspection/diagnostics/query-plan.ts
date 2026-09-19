@@ -226,7 +226,13 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
-        if (plan.some((p) => p.scanType === "subquery")) {
+        const hasRealSubquery = plan.some((p) => {
+          if (p.scanType !== "subquery") return false;
+          const d = p.detail.toUpperCase();
+          return !d.includes("LEFT-MOST SUBQUERY") && !d.includes("RIGHT SUBQUERY") && !d.includes("UNION");
+        });
+
+        if (hasRealSubquery) {
           suggestions.push(
             "Query contains subqueries. Consider rewriting as JOINs for better performance.",
           );
