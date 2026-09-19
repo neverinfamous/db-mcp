@@ -29,7 +29,7 @@ import {
 import { validateConvenienceTableExists } from "./convenience-schemas.js";
 import { validateColumnExists } from "../column-validation.js";
 
-import { quoteIdentifier } from "../../../../utils/identifiers.js";
+import { quoteIdentifier, parseTableReference } from "../../../../utils/identifiers.js";
 
 import {
   WriteQueryOutputSchema,
@@ -227,13 +227,10 @@ export function createTruncateTool(adapter: SqliteAdapter): ToolDefinition {
 
         if (input.restartIdentity) {
           try {
-            let schemaPrefix = "";
-            let tableName = input.table;
-            const parts = input.table.split(".");
-            if (parts.length > 1 && parts[0]) {
-              schemaPrefix = quoteIdentifier(parts[0]) + ".";
-              tableName = parts.slice(1).join(".");
-            }
+            const parsed = parseTableReference(input.table);
+            const schemaPrefix = parsed.schema ? `${quoteIdentifier(parsed.schema)}.` : "";
+            const tableName = parsed.table;
+
             await adapter.executeWriteQuery(
               `DELETE FROM ${schemaPrefix}sqlite_sequence WHERE name = ? COLLATE NOCASE`,
               [tableName],

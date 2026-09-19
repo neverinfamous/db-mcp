@@ -11,6 +11,7 @@ import {
   type ErrorResponse,
 } from "../../../../utils/errors/index.js";
 import { resolveAliases } from "../../types.js";
+import { parseTableReference } from "../../../../utils/identifiers.js";
 
 // =============================================================================
 // Table Existence Validation (P154 Pattern)
@@ -26,21 +27,10 @@ export async function validateConvenienceTableExists(
   tableName: string,
 ): Promise<ErrorResponse | null> {
   let schema: string | null = null;
-  let table = tableName;
-  const parts = tableName.split(".");
-  if (parts.length === 2 && parts[0] && parts[1]) {
-    schema = parts[0];
-    table = parts[1];
-  } else if (parts.length > 2) {
-    return {
-      success: false,
-      error: `Invalid table identifier: '${tableName}'`,
-      code: "TABLE_NOT_FOUND",
-      category: ErrorCategory.RESOURCE,
-      suggestion: "Use 'table' or 'schema.table' format.",
-      details: undefined,
-      recoverable: false,
-    };
+  const parsed = parseTableReference(tableName);
+  const table = parsed.table;
+  if (parsed.schema) {
+    schema = parsed.schema;
   }
 
   let tableSql = `SELECT 1 FROM pragma_table_list WHERE type IN ('table', 'view', 'virtual', 'shadow') AND LOWER(name) = LOWER(?)`;
