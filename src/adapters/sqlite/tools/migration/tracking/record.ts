@@ -45,7 +45,7 @@ export function createMigrationRecordTool(
           };
         }
 
-        const actualSql = input.migrationSql ?? input.sql ?? "";
+        const actualSql = input.migrationSql || input.sql || "";
         validateMigrationSql(actualSql);
         if (input.rollbackSql) {
           validateMigrationSql(input.rollbackSql);
@@ -121,7 +121,7 @@ export function createMigrationRecordTool(
               [
                 input.description ?? null,
                 actualSql,
-                input.rollbackSql ?? null,
+                input.rollbackSql || null,
                 hash,
                 input.sourceSystem ?? "manual",
                 input.appliedBy ?? null,
@@ -139,7 +139,7 @@ export function createMigrationRecordTool(
                 input.version,
                 input.description ?? null,
                 actualSql,
-                input.rollbackSql ?? null,
+                input.rollbackSql || null,
                 hash,
                 input.sourceSystem ?? "manual",
                 input.appliedBy ?? null,

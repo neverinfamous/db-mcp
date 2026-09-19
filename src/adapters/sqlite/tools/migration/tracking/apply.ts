@@ -51,7 +51,7 @@ export function createMigrationApplyTool(
           };
         }
 
-        const actualSql = input.migrationSql ?? input.sql ?? "";
+        const actualSql = input.migrationSql || input.sql || "";
         validateMigrationSql(actualSql);
         if (input.rollbackSql) {
           validateMigrationSql(input.rollbackSql);
@@ -129,7 +129,7 @@ export function createMigrationApplyTool(
                 [
                   input.description ?? null,
                   actualSql,
-                  input.rollbackSql ?? null,
+                  input.rollbackSql || null,
                   hash,
                   input.sourceSystem ?? "agent",
                   input.appliedBy ?? null,
@@ -145,7 +145,7 @@ export function createMigrationApplyTool(
                   input.version,
                   input.description ?? null,
                   actualSql,
-                  input.rollbackSql ?? null,
+                  input.rollbackSql || null,
                   hash,
                   input.sourceSystem ?? "agent",
                   input.appliedBy ?? null,
@@ -169,7 +169,7 @@ export function createMigrationApplyTool(
               [
                 input.description ?? null,
                 actualSql,
-                input.rollbackSql ?? null,
+                input.rollbackSql || null,
                 hash,
                 input.sourceSystem ?? "agent",
                 input.appliedBy ?? null,
@@ -186,7 +186,7 @@ export function createMigrationApplyTool(
                   input.version,
                   input.description ?? null,
                   actualSql,
-                  input.rollbackSql ?? null,
+                  input.rollbackSql || null,
                   hash,
                   input.sourceSystem ?? "agent",
                   input.appliedBy ?? null,
