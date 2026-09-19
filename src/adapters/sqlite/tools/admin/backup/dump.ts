@@ -108,6 +108,17 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
         };
       }
 
+      if (fs.existsSync(resolvedPath)) {
+        return {
+          ...formatHandlerError(
+            new ValidationError("Output file already exists", "FILE_ALREADY_EXISTS", {
+              suggestion: "The specified output file already exists. Specify a different file path or remove the existing file."
+            })
+          ),
+          path: input.outputPath,
+        };
+      }
+
       const progress = buildProgressContext(context);
       const start = Date.now();
 
