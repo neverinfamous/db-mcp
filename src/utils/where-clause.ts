@@ -305,6 +305,7 @@ export interface WhereCondition {
   column: string;
   operator: string;
   value?: unknown;
+  isExpression?: boolean;
 }
 
 export function buildWhereClause(
@@ -359,7 +360,13 @@ export function buildWhereClause(
       if (!allowedOperators.has(cond.operator.toUpperCase())) {
         throw new ValidationError(`Invalid operator: ${cond.operator}`);
       }
-      const col = quoteIdentifier(cond.column);
+      let col: string;
+      if (cond.isExpression) {
+        col = sanitizeWhereClause(cond.column);
+      } else {
+        col = quoteIdentifier(cond.column);
+      }
+
       if (cond.operator.toUpperCase() === "IN") {
         const arrValue = Array.isArray(cond.value) ? cond.value : [cond.value];
         const placeholders = arrValue.map(() => "?").join(", ");

@@ -64,7 +64,7 @@ export const JsonUpdateSchema = z.object({
   whereClause: z
     .string()
     .optional()
-    .describe("Deprecated: Use conditions instead"),
+    .describe("Optional SQL WHERE clause for complex conditions (e.g. using json_extract)"),
   expectedVersion: z.preprocess(
     (val: unknown): unknown => {
       if (typeof val === "string") {
@@ -89,7 +89,7 @@ export const JsonSelectSchema = z.object({
   whereClause: z
     .string()
     .optional()
-    .describe("Deprecated: Use conditions instead"),
+    .describe("Optional SQL WHERE clause for complex conditions (e.g. using json_extract)"),
   limit: z.preprocess(
     coerceNumber,
     z.number().min(1).max(10000).optional().default(100),
@@ -126,7 +126,7 @@ export const JsonQuerySchema = z.object({
   whereClause: z
     .string()
     .optional()
-    .describe("Deprecated: Use conditions instead"),
+    .describe("Optional SQL WHERE clause for complex conditions (e.g. using json_extract)"),
   limit: z.preprocess(
     coerceNumber,
     z.number().min(1).max(10000).optional().default(100),
