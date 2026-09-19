@@ -132,7 +132,16 @@ export function normalizeSqliteParams(
         p = JSON.stringify(p);
       }
     }
-    result[key] = p;
+    
+    // Normalize parameter names for cross-adapter compatibility.
+    // better-sqlite3 expects keys without prefixes (e.g. "name"),
+    // while sql.js expects keys with exact prefixes (e.g. "$name").
+    // We populate all variants to ensure compatibility across backends.
+    const baseName = key.replace(/^[$:@]/, "");
+    result[baseName] = p;
+    result[`$${baseName}`] = p;
+    result[`:${baseName}`] = p;
+    result[`@${baseName}`] = p;
   }
   return result;
 }
