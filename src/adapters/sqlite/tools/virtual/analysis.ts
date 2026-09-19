@@ -287,8 +287,9 @@ export function createVacuumTool(adapter: SqliteAdapter): ToolDefinition {
       // Phase 1: Starting vacuum
       await sendProgress(progress, 1, 2, "Starting vacuum operation...");
 
-      const targetSchema = input.schema ? `"${input.schema}"` : "";
-      const sql = input.schema ? `VACUUM "${input.schema}"` : "VACUUM";
+      const escapedSchema = input.schema ? input.schema.replace(/"/g, '""') : "";
+      const targetSchema = escapedSchema ? `"${escapedSchema}"` : "";
+      const sql = escapedSchema ? `VACUUM "${escapedSchema}"` : "VACUUM";
 
       try {
         const start = Date.now();
@@ -314,7 +315,7 @@ export function createVacuumTool(adapter: SqliteAdapter): ToolDefinition {
         await adapter.executeQuery(sql);
         
         if (input.analyze) {
-          const analyzeSql = input.schema ? `ANALYZE "${input.schema}"` : "ANALYZE";
+          const analyzeSql = escapedSchema ? `ANALYZE "${escapedSchema}"` : "ANALYZE";
           await adapter.executeQuery(analyzeSql);
         }
         
