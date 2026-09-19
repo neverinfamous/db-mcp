@@ -56,8 +56,20 @@ export function createJsonPrettyTool(): ToolDefinition {
       }
 
       try {
-        const parsed: unknown = JSON.parse(input.json);
-        const pretty = JSON.stringify(parsed, null, 2);
+        const parsed: unknown = JSON.parse(
+          input.json,
+          (_key: string, value: unknown, context?: { source?: string }) => {
+            if (context?.source && /^-?\d+$/.test(context.source)) {
+              const num = Number(context.source);
+              if (!Number.isSafeInteger(num)) {
+                return `__BIGINT__${context.source}__`;
+              }
+            }
+            return value;
+          }
+        );
+        let pretty = JSON.stringify(parsed, null, 2);
+        pretty = pretty.replace(/"__BIGINT__(-?\d+)__"/g, "$1");
         return Promise.resolve({
           success: true,
           formatted: pretty,
