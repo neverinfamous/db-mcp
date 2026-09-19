@@ -88,8 +88,8 @@ export function sanitizeFtsQuery(query: string): string {
       return match;
     }
     
-    // Wrap if it contains non-alphanumerics OR if it's an operator used as a search term
-    if (/[^a-zA-Z0-9_]/.test(word) || isOperator) {
+    // Wrap if it contains non-alphanumerics (excluding FTS syntax chars like (),) OR if it's an operator used as a search term
+    if (/[^a-zA-Z0-9_(),]/.test(word) || isOperator) {
       return `${prefix}"${word}"${ast}`;
     }
     
