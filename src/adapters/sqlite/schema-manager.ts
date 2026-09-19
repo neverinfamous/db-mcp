@@ -152,18 +152,37 @@ export class SchemaManager {
     const safeTables: string[] = [];
     const virtualTables: string[] = [];
 
+    // First pass: identify FTS5 virtual tables to accurately find their shadow tables
+    const ftsTables = new Set<string>();
+    for (const row of rawTablesResult.rows ?? []) {
+      const name = row["name"] as string;
+      const sql = (row["sql"] as string) ?? "";
+      if (sql.toUpperCase().includes("VIRTUAL TABLE") && sql.toLowerCase().includes("using fts5")) {
+        ftsTables.add(name);
+      }
+    }
+
     for (const row of rawTablesResult.rows ?? []) {
       const name = row["name"] as string;
       const type = row["type"] as "table" | "view";
       const sql = (row["sql"] as string) ?? "";
       
-      // FTS shadow tables end with _data, _idx, _content, _docsize, _config
-      const isShadowTable = /_fts_(data|idx|content|docsize|config)$/.test(name);
-      
       const isVirtual = sql.toUpperCase().includes("VIRTUAL TABLE");
       
+      // Determine if this is a shadow table for an FTS5 table
+      let isShadowTable = false;
+      for (const suffix of ["_data", "_idx", "_content", "_docsize", "_config"]) {
+        if (name.endsWith(suffix)) {
+          const baseName = name.slice(0, -suffix.length);
+          if (ftsTables.has(baseName)) {
+            isShadowTable = true;
+            break;
+          }
+        }
+      }
+      
       // Hide FTS tables and their shadow tables
-      if (name.endsWith("_fts") || name.includes("_fts_") || (isVirtual && sql.toLowerCase().includes("using fts5")) || isShadowTable) continue;
+      if (ftsTables.has(name) || isShadowTable) continue;
 
       const strict = /\\bSTRICT\\b/i.test(sql);
 
