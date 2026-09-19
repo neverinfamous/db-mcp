@@ -467,7 +467,7 @@ export function createDescribeTableTool(
           const parts = input.table.split(".");
           let pragmaQuery = `PRAGMA table_xinfo(${quoteIdentifier(input.table)})`;
           if (parts.length === 2 && parts[0] && parts[1]) {
-            pragmaQuery = `PRAGMA ${parts[0]}.table_xinfo(${quoteIdentifier(parts[1])})`;
+            pragmaQuery = `PRAGMA ${quoteIdentifier(parts[0])}.table_xinfo(${quoteIdentifier(parts[1])})`;
           }
           const xinfoResult = await adapter.executeReadQuery(pragmaQuery);
 
