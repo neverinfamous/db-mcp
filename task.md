@@ -1,2 +1,0 @@
-- [ ] Test sqlite.transactions.savepoint
-- [ ] Test sqlite.transactions.release
