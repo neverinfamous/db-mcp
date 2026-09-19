@@ -151,7 +151,7 @@ export const JsonNormalizeColumnSchema = z.object({
     .optional()
     .describe("Deprecated: Use conditions instead"),
   outputFormat: z
-    .string()
+    .enum(["preserve", "text", "jsonb"])
     .optional()
     .default("preserve")
     .describe(

@@ -315,20 +315,6 @@ export function createJsonNormalizeColumnTool(
       }
 
       try {
-        // Validate outputFormat enum (handler-side to avoid Zod enum leak)
-        const VALID_OUTPUT_FORMATS = ["text", "jsonb", "preserve"] as const;
-        if (
-          input.outputFormat &&
-          !VALID_OUTPUT_FORMATS.includes(
-            input.outputFormat as (typeof VALID_OUTPUT_FORMATS)[number],
-          )
-        ) {
-          throw new ValidationError(
-            `Invalid outputFormat '${input.outputFormat}'. Must be one of: ${VALID_OUTPUT_FORMATS.join(", ")}`,
-            "VALIDATION_ERROR",
-          );
-        }
-
         if (input.outputFormat === "jsonb" && !isJsonbSupported()) {
           throw new ValidationError(
             "JSONB format requires SQLite 3.45.0 or newer",
