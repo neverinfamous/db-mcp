@@ -149,7 +149,7 @@ export function createBatchInsertTool(adapter: SqliteAdapter): ToolDefinition {
               Array.isArray(input.returning) &&
               input.returning.length > 0
             ) {
-              const safeReturning = input.returning.map(sanitizeIdentifier);
+              const safeReturning = input.returning.map(c => c === "*" ? "*" : sanitizeIdentifier(c));
               sql += ` RETURNING ${safeReturning.join(", ")}`;
             }
           }
