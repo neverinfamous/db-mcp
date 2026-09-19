@@ -4,7 +4,7 @@ import type {
   RequestContext,
 } from "../../../../../types/index.js";
 import { destructive } from "../../../../../utils/annotations.js";
-import { quoteIdentifier } from "../../../../../utils/index.js";
+import { quoteIdentifier, quoteSingleIdentifier } from "../../../../../utils/index.js";
 import { formatHandlerError, ValidationError, ResourceNotFoundError } from "../../../../../utils/errors/index.js";
 import { DropVirtualTableSchema } from "../../../schemas/virtual.js";
 import { DropVirtualTableOutputSchema } from "../../../schemas/virtual.js";
@@ -26,13 +26,11 @@ export function createDropVirtualTableTool(
 
         quoteIdentifier(input.tableName);
 
-        let schemaName = "";
         let schemaPart = "";
         let actualTableName = input.tableName;
         const parts = input.tableName.split(".");
         if (parts.length === 2 && parts[0] && parts[1]) {
           schemaPart = parts[0];
-          schemaName = schemaPart + ".";
           actualTableName = parts[1];
         } else if (parts.length > 2) {
           throw new ValidationError(
@@ -76,8 +74,8 @@ export function createDropVirtualTableTool(
         if (tableExists) {
           const resolvedTableName = typeof matchedRow?.["name"] === "string" ? matchedRow["name"] : actualTableName;
           const safeActualName = schemaPart
-            ? `${quoteIdentifier(schemaPart)}.${quoteIdentifier(resolvedTableName)}`
-            : quoteIdentifier(resolvedTableName);
+            ? `${quoteIdentifier(schemaPart)}.${quoteSingleIdentifier(resolvedTableName)}`
+            : quoteSingleIdentifier(resolvedTableName);
           const sql = `DROP TABLE ${safeActualName}`;
           await adapter.executeWriteQuery(sql);
 
@@ -104,8 +102,9 @@ export function createDropVirtualTableTool(
                 const triggerName = row["name"];
                 if (typeof triggerName === "string" && triggerName.length <= 255) {
                   try {
-                    const fullTriggerName = schemaName + triggerName;
-                    const safeTriggerName = quoteIdentifier(fullTriggerName);
+                    const safeTriggerName = schemaPart
+                      ? `${quoteIdentifier(schemaPart)}.${quoteSingleIdentifier(triggerName)}`
+                      : quoteSingleIdentifier(triggerName);
                     await adapter.executeWriteQuery(
                       `DROP TRIGGER IF EXISTS ${safeTriggerName}`,
                     );

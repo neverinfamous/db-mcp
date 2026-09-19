@@ -4,7 +4,7 @@ import type {
   RequestContext,
 } from "../../../../../types/index.js";
 import { readOnly } from "../../../../../utils/annotations.js";
-import { quoteIdentifier } from "../../../../../utils/index.js";
+import { quoteIdentifier, quoteSingleIdentifier } from "../../../../../utils/index.js";
 import { formatHandlerError, ResourceNotFoundError, ValidationError } from "../../../../../utils/errors/index.js";
 import { VirtualTableInfoSchema } from "../../../schemas/virtual.js";
 import { VirtualTableInfoOutputSchema } from "../../../schemas/virtual.js";
@@ -84,7 +84,7 @@ export function createVirtualTableInfoTool(
 
         try {
           const baseTableName = typeof matchedRow?.["name"] === "string" ? matchedRow["name"] : actualTableName;
-          const safeBaseName = quoteIdentifier(baseTableName);
+          const safeBaseName = quoteSingleIdentifier(baseTableName);
           const colResult = await adapter.executeReadQuery(
             `PRAGMA ${safeSchemaPrefix}table_info(${safeBaseName})`,
           );
