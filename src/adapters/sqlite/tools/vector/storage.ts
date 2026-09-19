@@ -430,7 +430,7 @@ export function createVectorBatchStoreTool(
             let metadataCols = "";
             let metadataUpdates = "";
             
-            const escapePath = (k: string): string => '"' + k.replace(/"/g, '\\"') + '"';
+            const escapePath = (k: string): string => JSON.stringify(k).replace(/'/g, "''");
             
             if (metadataKeysArr.length > 0) {
               metadataCols = ", " + metadataKeysArr.map(k => quoteSingleIdentifier(k)).join(", ");
