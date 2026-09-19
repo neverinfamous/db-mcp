@@ -4,7 +4,7 @@ import type {
   RequestContext,
 } from "../../../../../types/index.js";
 import { readOnly } from "../../../../../utils/annotations.js";
-import { quoteIdentifier, quoteSingleIdentifier } from "../../../../../utils/index.js";
+import { quoteIdentifier, quoteSingleIdentifier, parseTableReference } from "../../../../../utils/index.js";
 import { formatHandlerError, ResourceNotFoundError, ValidationError } from "../../../../../utils/errors/index.js";
 import { VirtualTableInfoSchema } from "../../../schemas/virtual.js";
 import { VirtualTableInfoOutputSchema } from "../../../schemas/virtual.js";
@@ -26,22 +26,15 @@ export function createVirtualTableInfoTool(
 
         quoteIdentifier(input.tableName);
 
-        let schemaName = "";
         let schemaPart = "";
         let actualTableName = input.tableName;
-        const parts = input.tableName.split(".");
-        if (parts.length === 2 && parts[0] && parts[1]) {
-          schemaPart = parts[0];
-          schemaName = schemaPart + ".";
-          actualTableName = parts[1];
-        } else if (parts.length > 2) {
-          throw new ValidationError(
-            `Invalid table identifier: ${input.tableName}`,
-            "VALIDATION_ERROR",
-            { suggestion: "Table name must be in the format 'table' or 'schema.table'" }
-          );
+        const parsed = parseTableReference(input.tableName);
+        if (parsed.schema) {
+          schemaPart = parsed.schema;
+          actualTableName = parsed.table;
         }
 
+        const schemaName = schemaPart ? schemaPart + "." : "";
         const safeSchemaPrefix = schemaPart ? quoteIdentifier(schemaPart) + "." : "";
 
         const sqlResult = await adapter.executeReadQuery(

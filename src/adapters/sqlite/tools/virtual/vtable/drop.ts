@@ -4,7 +4,7 @@ import type {
   RequestContext,
 } from "../../../../../types/index.js";
 import { destructive } from "../../../../../utils/annotations.js";
-import { quoteIdentifier, quoteSingleIdentifier } from "../../../../../utils/index.js";
+import { quoteIdentifier, quoteSingleIdentifier, parseTableReference } from "../../../../../utils/index.js";
 import { formatHandlerError, ValidationError, ResourceNotFoundError } from "../../../../../utils/errors/index.js";
 import { DropVirtualTableSchema } from "../../../schemas/virtual.js";
 import { DropVirtualTableOutputSchema } from "../../../schemas/virtual.js";
@@ -28,16 +28,10 @@ export function createDropVirtualTableTool(
 
         let schemaPart = "";
         let actualTableName = input.tableName;
-        const parts = input.tableName.split(".");
-        if (parts.length === 2 && parts[0] && parts[1]) {
-          schemaPart = parts[0];
-          actualTableName = parts[1];
-        } else if (parts.length > 2) {
-          throw new ValidationError(
-            `Invalid table identifier: ${input.tableName}`,
-            "VALIDATION_ERROR",
-            { suggestion: "Table name must be in the format 'table' or 'schema.table'" }
-          );
+        const parsed = parseTableReference(input.tableName);
+        if (parsed.schema) {
+          schemaPart = parsed.schema;
+          actualTableName = parsed.table;
         }
 
         const safeSchemaPrefix = schemaPart ? quoteIdentifier(schemaPart) + "." : "";

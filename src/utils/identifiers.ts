@@ -242,13 +242,12 @@ export function validateColumnType(type: string): string {
  * sanitizeIdentifier('User"Data') // Throws: InvalidIdentifierError
  */
 export function sanitizeIdentifier(name: string): string {
-  // If it's a schema.table notation, validate and sanitize parts separately
-  const parts = name.split(".");
-  if (parts.length > 1) {
-    return parts.map(part => {
-      validateIdentifier(part);
-      return `"${part.replace(/"/g, '""')}"`;
-    }).join(".");
+  // Handle schema.table notation by quoting parts independently
+  const parsed = parseTableReference(name);
+  if (parsed.schema) {
+    validateIdentifier(parsed.schema);
+    validateIdentifier(parsed.table);
+    return `"${parsed.schema.replace(/"/g, '""')}"."${parsed.table.replace(/"/g, '""')}"`;
   }
 
   validateIdentifier(name);
@@ -390,9 +389,9 @@ export function quoteIdentifier(name: string): string {
   }
 
   // Handle schema.table notation by quoting parts independently
-  const parts = name.split(".");
-  if (parts.length > 1) {
-    return parts.map(part => `"${part.replace(/"/g, '""')}"`).join(".");
+  const parsed = parseTableReference(name);
+  if (parsed.schema) {
+    return `"${parsed.schema.replace(/"/g, '""')}"."${parsed.table.replace(/"/g, '""')}"`;
   }
 
   // Escape any embedded double quotes by doubling them
@@ -434,4 +433,45 @@ export function quoteSingleIdentifier(name: string): string {
   }
 
   return `"${name.replace(/"/g, '""')}"`;
+}
+
+/**
+ * Parses a table reference string into schema and table components,
+ * respecting SQL quoting rules to correctly handle dots within quotes.
+ * 
+ * @param ref - The table reference string to parse
+ * @returns An object containing the optional schema and the table name
+ */
+export function parseTableReference(ref: string): { schema?: string; table: string } {
+  if (!ref.includes('.')) {
+    return { table: ref };
+  }
+
+  let inQuote: string | null = null;
+  for (let i = 0; i < ref.length; i++) {
+    const char = ref[i];
+    
+    if (inQuote) {
+      if (char === inQuote) {
+        if (i + 1 < ref.length && ref[i + 1] === inQuote) {
+          i++; // skip escaped quote
+        } else {
+          inQuote = null;
+        }
+      } else if (inQuote === "[" && char === "]") {
+        inQuote = null;
+      }
+    } else {
+      if (char === '"' || char === "'" || char === "`" || char === "[") {
+        inQuote = char;
+      } else if (char === '.') {
+        return {
+          schema: ref.substring(0, i),
+          table: ref.substring(i + 1),
+        };
+      }
+    }
+  }
+
+  return { table: ref };
 }
