@@ -32,7 +32,7 @@ export function createListVirtualTablesTool(
         const virtualTables: { schema: string; name: string; module: string; sql: string }[] = [];
 
         for (const dbName of databases) {
-          let sql = `SELECT name, sql FROM "${dbName}".sqlite_master WHERE type = 'table' AND sql LIKE '%VIRTUAL%'`;
+          let sql = `SELECT name, sql FROM "${dbName.replace(/"/g, '""')}".sqlite_master WHERE type = 'table' AND sql LIKE '%VIRTUAL%'`;
           const queryParams: unknown[] = [];
 
           if (input.pattern !== undefined) {
