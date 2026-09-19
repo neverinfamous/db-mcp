@@ -57,18 +57,18 @@ export function createVectorCountTool(adapter: SqliteAdapter): ToolDefinition {
           if (dims.hasDimsColumn) {
             sql += ` WHERE dimensions = ${input.dimensions}`;
             if (input.vectorColumn) {
-              const vectorColumn = quoteSingleIdentifier(input.vectorColumn);
-              sql += ` AND ${vectorColumn} IS NOT NULL`;
+              const vc = quoteSingleIdentifier(input.vectorColumn);
+              sql += ` AND CASE WHEN json_valid(${vc}, 9) THEN json_array_length(${vc}) > 0 AND NOT EXISTS (SELECT 1 FROM json_each(${vc}) WHERE type NOT IN ('integer', 'real')) WHEN typeof(${vc}) = 'blob' THEN length(${vc}) % 4 = 0 AND length(${vc}) > 0 ELSE 0 END`;
             }
           } else if (input.vectorColumn) {
-            const vectorColumn = quoteSingleIdentifier(input.vectorColumn);
-            sql += ` WHERE CASE WHEN json_valid(${vectorColumn}, 9) THEN json_array_length(${vectorColumn}) = ${input.dimensions} WHEN typeof(${vectorColumn}) = 'blob' THEN (length(${vectorColumn}) / 4) = ${input.dimensions} ELSE 0 END`;
+            const vc = quoteSingleIdentifier(input.vectorColumn);
+            sql += ` WHERE CASE WHEN json_valid(${vc}, 9) THEN json_array_length(${vc}) = ${input.dimensions} AND NOT EXISTS (SELECT 1 FROM json_each(${vc}) WHERE type NOT IN ('integer', 'real')) WHEN typeof(${vc}) = 'blob' THEN (length(${vc}) / 4) = ${input.dimensions} ELSE 0 END`;
           } else {
             throw new ValidationError(`Cannot filter by dimensions: table '${input.table}' does not have a 'dimensions' column and 'vectorColumn' was not provided`);
           }
         } else if (input.vectorColumn) {
-          const vectorColumn = quoteSingleIdentifier(input.vectorColumn);
-          sql += ` WHERE ${vectorColumn} IS NOT NULL`;
+          const vc = quoteSingleIdentifier(input.vectorColumn);
+          sql += ` WHERE CASE WHEN json_valid(${vc}, 9) THEN json_array_length(${vc}) > 0 AND NOT EXISTS (SELECT 1 FROM json_each(${vc}) WHERE type NOT IN ('integer', 'real')) WHEN typeof(${vc}) = 'blob' THEN length(${vc}) % 4 = 0 AND length(${vc}) > 0 ELSE 0 END`;
         }
         const result = await adapter.executeReadQuery(sql, queryParams);
 
@@ -103,9 +103,10 @@ export function createVectorStatsTool(adapter: SqliteAdapter): ToolDefinition {
         // Validate and quote identifiers
         const table = sanitizeIdentifier(input.table);
         const vectorColumn = quoteSingleIdentifier(input.vectorColumn);
+        const condition = `CASE WHEN json_valid(${vectorColumn}, 9) THEN json_array_length(${vectorColumn}) > 0 AND NOT EXISTS (SELECT 1 FROM json_each(${vectorColumn}) WHERE type NOT IN ('integer', 'real')) WHEN typeof(${vectorColumn}) = 'blob' THEN length(${vectorColumn}) % 4 = 0 AND length(${vectorColumn}) > 0 ELSE 0 END`;
 
         // Get sample of vectors
-        const sql = `SELECT CASE WHEN json_valid(${vectorColumn}, 9) THEN json(${vectorColumn}) ELSE ${vectorColumn} END as _vec FROM ${table} WHERE ${vectorColumn} IS NOT NULL LIMIT ${input.sampleSize}`;
+        const sql = `SELECT CASE WHEN json_valid(${vectorColumn}, 9) THEN json(${vectorColumn}) ELSE ${vectorColumn} END as _vec FROM ${table} WHERE ${condition} LIMIT ${input.sampleSize}`;
         const result = await adapter.executeReadQuery(sql, queryParams);
 
         let validCount = 0;
