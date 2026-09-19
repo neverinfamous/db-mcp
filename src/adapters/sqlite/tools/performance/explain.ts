@@ -101,17 +101,19 @@ export function createQueryCostTool(adapter: SqliteAdapter): ToolDefinition {
         for (const row of result.rows ?? []) {
           const detailValue = row["detail"];
           const detail = (typeof detailValue === "string" ? detailValue : "").toLowerCase();
-          if (detail.includes("scan ")) {
+          if (detail.startsWith("scan ")) {
             if (detail.includes("constant row")) {
               cost += 1;
+            } else if (detail.includes("virtual table index")) {
+              cost += 20; // Virtual table index scans (e.g. FTS) are relatively fast
             } else {
               cost += 1000;
             }
-          } else if (detail.includes("search ")) {
-            if (detail.includes("using index")) {
-              cost += 10;
-            } else if (detail.includes("using covering index")) {
+          } else if (detail.startsWith("search ")) {
+            if (detail.includes("using covering index")) {
               cost += 5;
+            } else if (detail.includes("using index")) {
+              cost += 10;
             } else if (detail.includes("using integer primary key")) {
               cost += 1;
             } else {
