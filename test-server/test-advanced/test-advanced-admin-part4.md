@@ -90,8 +90,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite.admin.indexStats
-- [ ] Ensure full coverage for sqlite.admin.pragmaDatabaseList
+- [x] Ensure full coverage for sqlite.admin.indexStats
+- [x] Ensure full coverage for sqlite.admin.pragmaDatabaseList
 
 
 ---
