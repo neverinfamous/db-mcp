@@ -576,6 +576,14 @@ export function createAnalyzeJsonSchemaTool(
 
         const sampleSize = result.rows?.length ?? 0;
 
+        if (sampleSize > 0 && errorCount === sampleSize) {
+          throw new ValidationError(
+            `Column '${input.column}' does not contain any valid JSON in the sampled rows`,
+            "MALFORMED_JSON",
+            { suggestion: "Verify that the column contains valid JSON data." }
+          );
+        }
+
         // Mark missing properties as nullable (recursively)
         const markNullable = (props: Record<string, PropertyType>, parentCount: number): void => {
           for (const prop of Object.values(props)) {
