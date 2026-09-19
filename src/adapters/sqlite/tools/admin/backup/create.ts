@@ -115,25 +115,14 @@ export function createBackupTool(adapter: SqliteAdapter): ToolDefinition {
         // Use better-sqlite3's native online backup if available
         if ("getDatabase" in adapter && typeof adapter.getDatabase === "function") {
           const db = adapter.getDatabase();
-          if (typeof db === "object" && db !== null && "backup" in db && typeof db.backup === "function") {
-            const backupFn = (db.backup as (path: string) => Promise<void>).bind(db);
-            try {
-              await backupFn(resolvedPath);
-            } catch (backupErr: unknown) {
-              if (backupErr instanceof Error && backupErr.message.includes("incompatible source and target databases")) {
-                try {
-                  const fs = await import("node:fs/promises");
-                  await fs.unlink(resolvedPath);
-                } catch (e: unknown) {
-                  if (e instanceof Error && (e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
-                }
-                const sql = `VACUUM INTO '${escapedPath}'`;
-                await adapter.rawQuery(sql);
-              } else {
-                throw backupErr;
-              }
-            }
-          } else {
+          
+          let journalMode = "delete";
+          try {
+            const modeResult = await adapter.executeReadQuery("PRAGMA journal_mode");
+            journalMode = (modeResult.rows?.[0]?.["journal_mode"] as string)?.toLowerCase() ?? "delete";
+          } catch {}
+
+          if (journalMode === "wal") {
             try {
               const fs = await import("node:fs/promises");
               await fs.unlink(resolvedPath);
@@ -142,6 +131,35 @@ export function createBackupTool(adapter: SqliteAdapter): ToolDefinition {
             }
             const sql = `VACUUM INTO '${escapedPath}'`;
             await adapter.rawQuery(sql);
+          } else {
+            if (typeof db === "object" && db !== null && "backup" in db && typeof db.backup === "function") {
+              const backupFn = (db.backup as (path: string) => Promise<void>).bind(db);
+              try {
+                await backupFn(resolvedPath);
+              } catch (backupErr: unknown) {
+                if (backupErr instanceof Error && backupErr.message.includes("incompatible source and target databases")) {
+                  try {
+                    const fs = await import("node:fs/promises");
+                    await fs.unlink(resolvedPath);
+                  } catch (e: unknown) {
+                    if (e instanceof Error && (e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+                  }
+                  const sql = `VACUUM INTO '${escapedPath}'`;
+                  await adapter.rawQuery(sql);
+                } else {
+                  throw backupErr;
+                }
+              }
+            } else {
+              try {
+                const fs = await import("node:fs/promises");
+                await fs.unlink(resolvedPath);
+              } catch (e: unknown) {
+                if (e instanceof Error && (e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+              }
+              const sql = `VACUUM INTO '${escapedPath}'`;
+              await adapter.rawQuery(sql);
+            }
           }
         } else {
           try {
