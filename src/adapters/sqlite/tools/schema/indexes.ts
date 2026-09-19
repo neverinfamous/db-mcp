@@ -152,12 +152,14 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
           if (sql) {
             unique = /^\s*CREATE\s+UNIQUE\s+INDEX\b/i.test(sql);
             
-            // Strip string literals to avoid false positives matching ") WHERE " inside strings
+            // Strip string literals and comments to avoid false positives matching ") WHERE " inside strings
             const strippedSql = sql
               .replace(/'(?:[^']|'')*'/g, '')
               .replace(/"(?:[^"]|"")*"/g, '')
               .replace(/\[[^\]]*\]/g, '')
-              .replace(/`[^`]*`/g, '');
+              .replace(/`[^`]*`/g, '')
+              .replace(/\/\*[\s\S]*?\*\//g, '')
+              .replace(/--[^\n]*$/gm, '');
               
             partial = /\)\s*WHERE\b/i.test(strippedSql);
           }
