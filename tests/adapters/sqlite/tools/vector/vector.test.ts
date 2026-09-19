@@ -477,7 +477,7 @@ describe("createVectorBatchStoreTool", () => {
 
   it("should reject empty items with missing table", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({ rows: [] });
+    adapter.executeReadQuery.mockRejectedValue(new Error("no such table"));
     const tool = createVectorBatchStoreTool(adapter);
     const result = (await tool.handler(
       {

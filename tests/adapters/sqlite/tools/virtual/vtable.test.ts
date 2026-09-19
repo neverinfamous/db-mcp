@@ -52,17 +52,22 @@ describe("createListVirtualTablesTool", () => {
 
   it("should list virtual tables", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({
-      rows: [
-        {
-          name: "csv_data",
-          sql: "CREATE VIRTUAL TABLE csv_data USING csv(filename='data.csv')",
-        },
-        {
-          name: "fts_index",
-          sql: "CREATE VIRTUAL TABLE fts_index USING fts5(content)",
-        },
-      ],
+    adapter.executeReadQuery.mockImplementation(async (sql: string) => {
+      if (sql === "PRAGMA database_list") {
+        return { rows: [{ name: "main" }] };
+      }
+      return {
+        rows: [
+          {
+            name: "csv_data",
+            sql: "CREATE VIRTUAL TABLE csv_data USING csv(filename='data.csv')",
+          },
+          {
+            name: "fts_index",
+            sql: "CREATE VIRTUAL TABLE fts_index USING fts5(content)",
+          },
+        ],
+      };
     });
     const tool = createListVirtualTablesTool(adapter);
     const result = (await tool.handler({}, ctx)) as any;
@@ -74,13 +79,18 @@ describe("createListVirtualTablesTool", () => {
 
   it("should filter by pattern", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({
-      rows: [
-        {
-          name: "fts_index",
-          sql: "CREATE VIRTUAL TABLE fts_index USING fts5(content)",
-        },
-      ],
+    adapter.executeReadQuery.mockImplementation(async (sql: string) => {
+      if (sql === "PRAGMA database_list") {
+        return { rows: [{ name: "main" }] };
+      }
+      return {
+        rows: [
+          {
+            name: "fts_index",
+            sql: "CREATE VIRTUAL TABLE fts_index USING fts5(content)",
+          },
+        ],
+      };
     });
     const tool = createListVirtualTablesTool(adapter);
     const result = (await tool.handler({ pattern: "fts_%" }, ctx)) as any;

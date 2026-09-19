@@ -180,7 +180,10 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
         };
       } catch (err: unknown) {
         if (err instanceof ResourceNotFoundError) {
-          throw err;
+          // If the missing resource is dbstat itself, fall through to fallback
+          if (err.details?.['resourceName'] !== "dbstat") {
+            throw err;
+          }
         }
         if (err instanceof Error && err.message.includes('sqlite_master')) {
           throw err;
