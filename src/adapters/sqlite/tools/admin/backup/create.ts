@@ -54,12 +54,7 @@ export function createBackupTool(adapter: SqliteAdapter): ToolDefinition {
         };
       }
 
-      if (!input.targetPath?.trim()) {
-        return {
-          ...formatHandlerError(new ValidationError("targetPath is required")),
-          path: "",
-        };
-      }
+
 
       let resolvedPath: string;
       const allowedIoRoots = adapter.getAllowedIoRoots();
@@ -220,11 +215,7 @@ export function createVacuumIntoTool(adapter: SqliteAdapter): ToolDefinition {
         };
       }
 
-      if (!input.outputPath?.trim()) {
-        return {
-          ...formatHandlerError(new ValidationError("outputPath is required")),
-        };
-      }
+
 
       let resolvedPath: string;
       const allowedIoRoots = adapter.getAllowedIoRoots();

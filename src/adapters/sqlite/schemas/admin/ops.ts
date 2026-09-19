@@ -41,6 +41,7 @@ export const VacuumSchema = z.object({
 export const VacuumIntoCopySchema = z.object({
   outputPath: z
     .string()
+    .trim()
     .min(1, "Output path cannot be empty")
     .describe(
       "Path for the output database file. Creates a compacted copy of the database.",

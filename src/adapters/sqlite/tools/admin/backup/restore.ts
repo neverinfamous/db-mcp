@@ -113,12 +113,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
         };
       }
 
-      if (!input.sourcePath?.trim()) {
-        return {
-          ...formatHandlerError(new ValidationError("sourcePath is required")),
-          sourcePath: "",
-        };
-      }
+
 
       let escapedPath: string;
       const allowedIoRoots = adapter.getAllowedIoRoots();

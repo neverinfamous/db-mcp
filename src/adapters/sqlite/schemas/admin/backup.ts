@@ -1,11 +1,11 @@
 import { z } from "zod";
 import { ErrorResponseFields } from "../../../../utils/errors/error-response-fields.js";
 export const BackupSchema = z.object({
-  targetPath: z.string().min(1, "Target path cannot be empty").describe("Path for backup file"),
+  targetPath: z.string().trim().min(1, "Target path cannot be empty").describe("Path for backup file"),
 }).strict();
 
 export const RestoreSchema = z.object({
-  sourcePath: z.string().min(1, "Source path cannot be empty").describe("Path to backup file to restore from"),
+  sourcePath: z.string().trim().min(1, "Source path cannot be empty").describe("Path to backup file to restore from"),
   allowTriggers: z
     .boolean()
     .optional()
@@ -16,11 +16,11 @@ export const RestoreSchema = z.object({
 }).strict();
 
 export const VerifyBackupSchema = z.object({
-  backupPath: z.string().min(1, "Backup path cannot be empty").describe("Path to backup file to verify"),
+  backupPath: z.string().trim().min(1, "Backup path cannot be empty").describe("Path to backup file to verify"),
 }).strict();
 
 export const AttachDatabaseSchema = z.object({
-  filepath: z.string().describe("Path to the database file to attach (use '' for unnamed temporary database, or ':memory:' for in-memory)"),
+  filepath: z.string().trim().describe("Path to the database file to attach (use '' for unnamed temporary database, or ':memory:' for in-memory)"),
   alias: z
     .string()
     .regex(
@@ -43,6 +43,7 @@ export const DetachDatabaseSchema = z.object({
 export const SqlDumpSchema = z.object({
   outputPath: z
     .string()
+    .trim()
     .min(1, "Output path cannot be empty")
     .describe(
       "Absolute path where the SQL text dump file will be written (e.g. '/path/to/dump.sql')",

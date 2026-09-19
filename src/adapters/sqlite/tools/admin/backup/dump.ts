@@ -61,11 +61,7 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
         };
       }
 
-      if (!input.outputPath?.trim()) {
-        return {
-          ...formatHandlerError(new ValidationError("outputPath is required")),
-        };
-      }
+
 
       let resolvedPath: string;
       const allowedIoRoots = adapter.getAllowedIoRoots();

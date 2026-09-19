@@ -62,14 +62,7 @@ export function createVerifyBackupTool(adapter: SqliteAdapter): ToolDefinition {
           };
         }
 
-        if (!input.backupPath?.trim()) {
-          return {
-            ...formatHandlerError(
-              new ValidationError("backupPath is required"),
-            ),
-            backupPath: "",
-          };
-        }
+
 
         let escapedPath: string;
         const allowedIoRoots = adapter.getAllowedIoRoots();
