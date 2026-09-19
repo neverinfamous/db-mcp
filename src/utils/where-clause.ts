@@ -305,7 +305,7 @@ export interface WhereCondition {
   column: string;
   operator: string;
   value?: unknown;
-  isExpression?: boolean;
+  isExpression?: boolean | undefined;
 }
 
 export function buildWhereClause(
