@@ -417,13 +417,13 @@ function createGeoClusterTool(adapter: SqliteAdapter): ToolDefinition {
           // validateWhereClause() removed
         }
 
-        // Use ROUND to create grid cells
+        // Use ROUND to create grid cells. Cast to REAL to prevent integer division bugs.
         const sql = `SELECT
-                  ROUND(${latColumn} / ?) * ? as grid_lat,
-                  ROUND(${lonColumn} / ?) * ? as grid_lon,
+                  ROUND(CAST(${latColumn} AS REAL) / ?) * ? as grid_lat,
+                  ROUND(CAST(${lonColumn} AS REAL) / ?) * ? as grid_lon,
                   COUNT(*) as point_count,
-                  AVG(${latColumn}) as center_lat,
-                  AVG(${lonColumn}) as center_lon
+                  AVG(CAST(${latColumn} AS REAL)) as center_lat,
+                  AVG(CAST(${lonColumn} AS REAL)) as center_lon
               FROM ${table}
               ${(() => {
                 const { sql: wSql, params: wParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
