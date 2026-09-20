@@ -346,12 +346,14 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Check 4: Index Recommendations based on queries (Composite/Partial)
-        if (
-          input.recommendComposite &&
+        const shouldAnalyzeQueries =
+          (input.recommendComposite ||
+            (input.queriesToAnalyze && input.queriesToAnalyze.length > 0)) &&
           input.queriesToAnalyze &&
-          input.queriesToAnalyze.length > 0
-        ) {
-          for (const item of input.queriesToAnalyze) {
+          input.queriesToAnalyze.length > 0;
+
+        if (shouldAnalyzeQueries) {
+          for (const item of input.queriesToAnalyze ?? []) {
             const query = typeof item === "string" ? item : item.sql;
             const params = typeof item === "string" ? undefined : item.parameters;
 
@@ -375,9 +377,9 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
                 const localSyntheticTables = new Set(["CONSTANT", "CONSTANT ROW", "SUBQUERY", "LIST", "MATERIALIZED"]);
                 for (const row of planRows) {
                   const detail = typeof row["detail"] === "string" ? row["detail"] : "";
-                  const coMatch = /^CO-ROUTINE\s+(.*)$/i.exec(detail);
-                  if (coMatch?.[1]) {
-                    localSyntheticTables.add(coMatch[1].toUpperCase());
+                  const synthMatch = /^(?:CO-ROUTINE|MATERIALIZE)\s+(.*)$/i.exec(detail);
+                  if (synthMatch?.[1]) {
+                    localSyntheticTables.add(synthMatch[1].toUpperCase());
                   }
                 }
   

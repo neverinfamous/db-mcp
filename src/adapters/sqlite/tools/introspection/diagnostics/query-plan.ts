@@ -117,9 +117,9 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
               : typeof rawDetail === "number" || typeof rawDetail === "boolean"
                 ? String(rawDetail)
                 : "";
-          const coMatch = /^CO-ROUTINE\s+(.*)$/i.exec(detail);
-          if (coMatch?.[1]) {
-            localSyntheticTables.add(coMatch[1].toUpperCase());
+          const synthMatch = /^(?:CO-ROUTINE|MATERIALIZE)\s+(.*)$/i.exec(detail);
+          if (synthMatch?.[1]) {
+            localSyntheticTables.add(synthMatch[1].toUpperCase());
           }
         }
 
