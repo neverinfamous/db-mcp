@@ -246,6 +246,13 @@ const ERROR_SUGGESTIONS: {
     category: ErrorCategory.VALIDATION,
     code: "INVALID_DATABASE_FILE",
   },
+  {
+    pattern: /cannot reference objects in database/i,
+    suggestion:
+      "Triggers in any schema other than TEMP can only modify tables in the same schema. Triggers in the TEMP schema may modify tables in other schemas.",
+    category: ErrorCategory.VALIDATION,
+    code: "SCHEMA_MISMATCH",
+  },
 
   // JSON-specific errors — often caused by wrong column name
   {
