@@ -14,6 +14,7 @@ export const TEXT_HELP = `# db-mcp Help — Text Processing & FTS5 (20N/15W: 15 
 \`\`\`javascript
 // Create FTS5 table with triggers for auto-sync on future changes
 // (Dropping this FTS table via sqlite_drop_table will automatically clean up these sync triggers)
+// ⚠️ Source tables must have a rowid (views and WITHOUT ROWID tables cannot use auto-sync triggers)
 sqlite_fts_create({
   tableName: "articles_fts",
   sourceTable: "articles",

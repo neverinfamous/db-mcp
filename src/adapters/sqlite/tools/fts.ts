@@ -129,6 +129,21 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
         // Create sync triggers for external content FTS tables
         let triggersCreated: string[] = [];
         if (input.createTriggers) {
+          const contentTableQuery = await adapter.executeReadQuery(
+            "SELECT type, sql FROM sqlite_master WHERE name = ?",
+            [contentTableBaseName],
+          );
+          if (contentTableQuery.rows && contentTableQuery.rows.length > 0) {
+            const firstRow = contentTableQuery.rows[0];
+            const type = firstRow ? firstRow["type"] : "";
+            const sqlDef = firstRow && typeof firstRow["sql"] === "string" ? firstRow["sql"].toLowerCase() : "";
+            if (type === "view" || sqlDef.includes("without rowid")) {
+              throw new ValidationError(
+                `Source table '${effectiveContentTable}' must have a rowid. Views and WITHOUT ROWID tables are not supported for FTS5 sync triggers.`,
+              );
+            }
+          }
+
           triggersCreated = await createSyncTriggers(
             adapter,
             targetTableName,
