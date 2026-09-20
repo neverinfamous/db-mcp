@@ -9,6 +9,7 @@ import {
   sanitizeIdentifier,
   validateSameDirPath,
   assertSafeIoPath,
+  parseTableReference,
 } from "../../../../../utils/index.js";
 import {
   formatHandlerError,
@@ -122,12 +123,10 @@ export function createCsvTableTool(adapter: SqliteAdapter): ToolDefinition {
         const sql = `CREATE VIRTUAL TABLE ${safeTableName} USING csv(${options.join(", ")})`;
         await adapter.executeWriteQuery(sql);
 
-        let pragmaSql = `PRAGMA table_info(${safeTableName})`;
-        const parts = input.tableName.split(".");
-        if (parts.length > 1 && parts[0] !== undefined) {
-          const schema = parts[0].replace(/"/g, '""');
-          const table = parts.slice(1).join(".").replace(/"/g, '""');
-          pragmaSql = `PRAGMA "${schema}".table_info("${table}")`;
+        const parsed = parseTableReference(input.tableName);
+        let pragmaSql = `PRAGMA table_info("${parsed.table.replace(/"/g, '""')}")`;
+        if (parsed.schema) {
+          pragmaSql = `PRAGMA "${parsed.schema.replace(/"/g, '""')}".table_info("${parsed.table.replace(/"/g, '""')}")`;
         }
         
         const colResult = await adapter.executeWriteQuery(pragmaSql);

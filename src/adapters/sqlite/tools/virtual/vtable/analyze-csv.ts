@@ -129,7 +129,7 @@ export function createAnalyzeCsvSchemaTool(
         );
 
         const colResult = await adapter.executeWriteQuery(
-          `PRAGMA table_info("${tempName}")`,
+          `PRAGMA temp.table_info("${tempName}")`,
         );
         const columnNames = (colResult.rows ?? []).map((row) => {
           const name = row["name"];
@@ -141,7 +141,7 @@ export function createAnalyzeCsvSchemaTool(
         let sampleResult;
         try {
           sampleResult = await adapter.executeWriteQuery(
-            `SELECT * FROM "${tempName}" LIMIT ${input.sampleRows}`,
+            `SELECT * FROM temp."${tempName}" LIMIT ${input.sampleRows}`,
           );
         } catch (error: unknown) {
           if (error instanceof Error && (error.message.includes("SQL logic error") || error.message.includes("CSV error") || error.message.includes("invalid UTF8"))) {
@@ -184,7 +184,7 @@ export function createAnalyzeCsvSchemaTool(
         let countResult;
         try {
           countResult = await adapter.executeWriteQuery(
-            `SELECT COUNT(*) as cnt FROM "${tempName}"`,
+            `SELECT COUNT(*) as cnt FROM temp."${tempName}"`,
           );
         } catch (error: unknown) {
           if (error instanceof Error && (error.message.includes("SQL logic error") || error.message.includes("CSV error") || error.message.includes("invalid UTF8"))) {
