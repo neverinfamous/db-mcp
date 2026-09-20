@@ -394,19 +394,24 @@ export class SchemaManager {
     let strict = false;
     let withoutRowid = false;
     try {
-      const listResult = await this.executor.executeReadQuery(
-        `PRAGMA table_list(${safeTable})`,
-      );
+      let listQuery = `PRAGMA table_list(${safeTable})`;
+      if (parts.length === 2 && parts[0] && parts[1]) {
+        listQuery = `PRAGMA ${quoteIdentifier(parts[0])}.table_list(${quoteIdentifier(parts[1])})`;
+      }
+      const listResult = await this.executor.executeReadQuery(listQuery);
       if (listResult.rows && listResult.rows.length > 0) {
         strict = listResult.rows[0]?.["strict"] === 1;
         withoutRowid = listResult.rows[0]?.["wr"] === 1;
       }
     } catch {
       try {
-        const ddlResult = await this.executor.executeReadQuery(
-          "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
-          [tableName],
-        );
+        let masterQuery = "SELECT sql FROM sqlite_master WHERE type IN ('table', 'view') AND name = ?";
+        let masterArgs = [tableName];
+        if (parts.length === 2 && parts[0] && parts[1]) {
+           masterQuery = `SELECT sql FROM ${quoteIdentifier(parts[0])}.sqlite_master WHERE type IN ('table', 'view') AND name = ?`;
+           masterArgs = [parts[1]];
+        }
+        const ddlResult = await this.executor.executeReadQuery(masterQuery, masterArgs);
         const ddl = (ddlResult.rows?.[0]?.["sql"] as string) ?? "";
         if (/\)\s*STRICT/i.test(ddl)) {
           strict = true;
