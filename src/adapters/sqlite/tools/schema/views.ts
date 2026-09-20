@@ -207,7 +207,7 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
             checkQuery = unionParts.join(" UNION ALL ");
           }
 
-          const res = await adapter.executeQuery(checkQuery, queryParams);
+          const res = await adapter.executeReadQuery(checkQuery, queryParams);
           if (res.rows && res.rows.length > 0 && typeof res.rows[0]?.["sql"] === "string") {
             const dbName = res.rows[0]["db"];
             let sqlToRestore = res.rows[0]["sql"];
@@ -225,7 +225,7 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
               triggerQuery = `SELECT sql FROM ${quoteIdentifier(schemaPrefix)}.sqlite_master WHERE type='trigger' AND tbl_name=? COLLATE NOCASE`;
               triggerParams = [actualViewName];
             } else {
-              const dbListRes = await adapter.executeQuery("PRAGMA database_list");
+              const dbListRes = await adapter.executeReadQuery("PRAGMA database_list");
               const dbNames = dbListRes.rows?.map(r => String(r["name"])) ?? ["main", "temp"];
               
               const unionParts = [];
@@ -242,7 +242,7 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
               triggerQuery = unionParts.join(" UNION ALL ");
             }
 
-            const triggerRes = await adapter.executeQuery(triggerQuery, triggerParams);
+            const triggerRes = await adapter.executeReadQuery(triggerQuery, triggerParams);
             if (triggerRes.rows) {
               originalTriggers = triggerRes.rows
                 .map((r) => r["sql"])
@@ -464,7 +464,7 @@ export function createDropViewTool(adapter: SqliteAdapter): ToolDefinition {
           checkQuery = `SELECT name FROM ${quoteIdentifier(schemaPrefix)}.sqlite_master WHERE type='view' AND name=? COLLATE NOCASE`;
           queryParams = [actualViewName];
         } else {
-          const dbListRes = await adapter.executeQuery("PRAGMA database_list");
+          const dbListRes = await adapter.executeReadQuery("PRAGMA database_list");
           const dbNames = dbListRes.rows?.map(r => String(r["name"])) ?? ["main", "temp"];
           
           const unionParts = [];
@@ -481,7 +481,7 @@ export function createDropViewTool(adapter: SqliteAdapter): ToolDefinition {
           checkQuery = unionParts.join(" UNION ALL ");
         }
 
-        const existsResult = await adapter.executeQuery(checkQuery, queryParams);
+        const existsResult = await adapter.executeReadQuery(checkQuery, queryParams);
         const viewExists = (existsResult.rows?.length ?? 0) > 0;
 
         if (!viewExists) {
