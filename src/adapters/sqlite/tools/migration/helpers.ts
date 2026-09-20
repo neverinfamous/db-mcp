@@ -109,6 +109,12 @@ export function validateMigrationSql(sql: string): void {
       `Migration validation failed: unauthorized command or function call`,
     );
   }
+
+  if (upperSql.includes(MIGRATIONS_TABLE.toUpperCase())) {
+    throw new ValidationError(
+      `Migration validation failed: migration SQL cannot reference the tracking table '${MIGRATIONS_TABLE}'`,
+    );
+  }
 }
 
 /**
