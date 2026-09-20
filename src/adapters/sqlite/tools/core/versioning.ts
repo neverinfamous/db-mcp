@@ -10,7 +10,7 @@ import {
   ConflictError,
   ResourceNotFoundError,
 } from "../../../../utils/errors/index.js";
-import { quoteIdentifier, quoteSingleIdentifier } from "../../../../utils/identifiers.js";
+import { quoteIdentifier, quoteSingleIdentifier, parseTableReference } from "../../../../utils/identifiers.js";
 import { buildWhereClause } from "../../../../utils/where-clause.js";
 import { preprocessTableParams, validateConvenienceTableExists } from "./convenience-schemas.js";
 import {
@@ -50,13 +50,10 @@ export function createEnableVersioningTool(
       const validationError = await validateConvenienceTableExists(adapter, input.table);
       if (validationError) return { ...validationError, sql: "" };
       
-      let schema: string | null = null;
-      let table = input.table;
-      const parts = input.table.split(".");
-      if (parts.length === 2 && parts[0] && parts[1]) {
-        schema = parts[0];
-        table = parts[1];
-      }
+      const parsed = parseTableReference(input.table);
+      const schema: string | null = parsed.schema || null;
+      const table = parsed.table;
+      
       const pragmaListQuery = schema ? `SELECT type FROM pragma_table_list(?) WHERE LOWER(schema) = LOWER(?) LIMIT 1` : `SELECT type FROM pragma_table_list(?) LIMIT 1`;
       const pragmaListParams = schema ? [table, schema] : [table];
       const tableCheck = await adapter.executeReadQuery(pragmaListQuery, pragmaListParams);
@@ -186,14 +183,10 @@ export function createDisableVersioningTool(
         const safeTable = quoteIdentifier(input.table);
         const triggerName = quoteIdentifier(`_mcp_version_${input.table.replace('.', '_')}`);
 
-        let schema: string | null = null;
-      let table = input.table;
-      const parts = input.table.split(".");
-      if (parts.length === 2 && parts[0] && parts[1]) {
-        schema = parts[0];
-        table = parts[1];
-      }
-      const pragmaListQuery = schema ? `SELECT type FROM pragma_table_list(?) WHERE LOWER(schema) = LOWER(?) LIMIT 1` : `SELECT type FROM pragma_table_list(?) LIMIT 1`;
+          const parsed = parseTableReference(input.table);
+        const schema: string | null = parsed.schema || null;
+        const table = parsed.table;
+        const pragmaListQuery = schema ? `SELECT type FROM pragma_table_list(?) WHERE LOWER(schema) = LOWER(?) LIMIT 1` : `SELECT type FROM pragma_table_list(?) LIMIT 1`;
       const pragmaListParams = schema ? [table, schema] : [table];
       const tableCheck = await adapter.executeReadQuery(pragmaListQuery, pragmaListParams);
         
@@ -266,14 +259,10 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
       const validationError = await validateConvenienceTableExists(adapter, input.table);
       if (validationError) return validationError;
 
-      let schema: string | null = null;
-      let table = input.table;
-      const parts = input.table.split(".");
-      if (parts.length === 2 && parts[0] && parts[1]) {
-        schema = parts[0];
-        table = parts[1];
-      }
-      const pragmaListQuery = schema ? `SELECT type FROM pragma_table_list(?) WHERE LOWER(schema) = LOWER(?) LIMIT 1` : `SELECT type FROM pragma_table_list(?) LIMIT 1`;
+        const parsed = parseTableReference(input.table);
+        const schema: string | null = parsed.schema || null;
+        const table = parsed.table;
+        const pragmaListQuery = schema ? `SELECT type FROM pragma_table_list(?) WHERE LOWER(schema) = LOWER(?) LIMIT 1` : `SELECT type FROM pragma_table_list(?) LIMIT 1`;
       const pragmaListParams = schema ? [table, schema] : [table];
       const tableCheck = await adapter.executeReadQuery(pragmaListQuery, pragmaListParams);
       if (tableCheck.rows && tableCheck.rows.length > 0) {
@@ -423,14 +412,10 @@ export function createConditionalUpdateTool(
       const validationError = await validateConvenienceTableExists(adapter, input.table);
       if (validationError) return validationError;
 
-      let schema: string | null = null;
-      let table = input.table;
-      const parts = input.table.split(".");
-      if (parts.length === 2 && parts[0] && parts[1]) {
-        schema = parts[0];
-        table = parts[1];
-      }
-      const pragmaListQuery = schema ? `SELECT type FROM pragma_table_list(?) WHERE LOWER(schema) = LOWER(?) LIMIT 1` : `SELECT type FROM pragma_table_list(?) LIMIT 1`;
+        const parsed = parseTableReference(input.table);
+        const schema: string | null = parsed.schema || null;
+        const table = parsed.table;
+        const pragmaListQuery = schema ? `SELECT type FROM pragma_table_list(?) WHERE LOWER(schema) = LOWER(?) LIMIT 1` : `SELECT type FROM pragma_table_list(?) LIMIT 1`;
       const pragmaListParams = schema ? [table, schema] : [table];
       const tableCheck = await adapter.executeReadQuery(pragmaListQuery, pragmaListParams);
       if (tableCheck.rows && tableCheck.rows.length > 0) {
