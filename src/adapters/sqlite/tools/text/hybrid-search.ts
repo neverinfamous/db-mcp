@@ -36,9 +36,10 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       try {
         const input = HybridSearchSchema.parse(params);
+        const { quoteIdentifier } = await import("../../../../utils/index.js");
 
-        const table = sanitizeIdentifier(input.table);
-        const vectorColumn = sanitizeIdentifier(input.vectorColumn);
+        const table = quoteIdentifier(input.table);
+        const vectorColumn = quoteIdentifier(input.vectorColumn);
         await validateColumnExists(adapter, input.table, input.vectorColumn);
 
         if (input.queryVector.length === 0) {
@@ -78,7 +79,7 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
           const sanitizedQuery = sanitizeFtsQuery(input.query);
           if (sanitizedQuery) {
             const queryEscaped = sanitizedQuery.replace(/'/g, "''");
-            const ftsTableName = input.ftsTable ? sanitizeIdentifier(input.ftsTable) : table;
+            const ftsTableName = input.ftsTable ? quoteIdentifier(input.ftsTable) : table;
             const ftsSql = `SELECT rowid as id, rank as score FROM ${ftsTableName} WHERE ${ftsTableName} MATCH '${queryEscaped}' ORDER BY rank LIMIT 1000`;
             const result = await adapter.executeReadQuery(ftsSql, []);
             const rows = result.rows ?? [];

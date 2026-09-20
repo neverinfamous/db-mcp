@@ -1,7 +1,7 @@
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type { ToolDefinition, RequestContext } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { sanitizeIdentifier } from "../../../../utils/index.js";
+import { quoteIdentifier } from "../../../../utils/index.js";
 import { formatHandlerError, ResourceNotFoundError } from "../../../../utils/errors/index.js";
 import { validateTableExists, validateColumnsExist } from "../column-validation.js";
 import {
@@ -34,6 +34,7 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       try {
         const input = FtsSearchSchema.parse(params);
+        console.log("FtsSearch called with:", input);
         const queryParams: unknown[] = [];
 
         // Upfront FTS5 availability check
@@ -42,14 +43,14 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Validate FTS table name and existence
-        const safeTable = sanitizeIdentifier(input.table);
+        const safeTable = quoteIdentifier(input.table);
         await validateTableExists(adapter, input.table);
         await verifyFts5Table(adapter, input.table);
 
         // Validate columns if specified
         if (input.columns && input.columns.length > 0) {
           for (const col of input.columns) {
-            sanitizeIdentifier(col);
+            quoteIdentifier(col);
           }
           await validateColumnsExist(adapter, input.table, input.columns);
         }
@@ -130,7 +131,7 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
         // If specific columns, use column filters
         if (input.columns && input.columns.length > 0) {
           const sanitizedColumns = input.columns.map((c) =>
-            sanitizeIdentifier(c),
+            quoteIdentifier(c),
           );
           await validateColumnsExist(adapter, input.table, input.columns);
 
@@ -235,7 +236,7 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Validate FTS table name
-        const safeTable = sanitizeIdentifier(input.table);
+        const safeTable = quoteIdentifier(input.table);
         await validateTableExists(adapter, input.table);
         await verifyFts5Table(adapter, input.table);
 
@@ -312,7 +313,7 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Validate FTS table name and existence
-        const safeTable = sanitizeIdentifier(input.table);
+        const safeTable = quoteIdentifier(input.table);
         await validateTableExists(adapter, input.table);
         await verifyFts5Table(adapter, input.table);
 

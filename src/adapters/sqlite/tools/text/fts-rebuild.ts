@@ -1,7 +1,7 @@
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type { ToolDefinition, RequestContext } from "../../../../types/index.js";
 import { admin } from "../../../../utils/annotations.js";
-import { sanitizeIdentifier } from "../../../../utils/index.js";
+import { quoteIdentifier } from "../../../../utils/index.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
 import { validateTableExists } from "../column-validation.js";
 import {
@@ -37,7 +37,7 @@ export function createFtsRebuildTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Validate FTS table name and existence
-        const safeTable = sanitizeIdentifier(input.table);
+        const safeTable = quoteIdentifier(input.table);
         await validateTableExists(adapter, input.table);
         await verifyFts5Table(adapter, input.table);
 
