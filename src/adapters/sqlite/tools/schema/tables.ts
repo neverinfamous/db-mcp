@@ -294,10 +294,23 @@ export function createListTablesTool(adapter: SqliteAdapter): ToolDefinition {
             !isSpatialiteSystemTable(t.name) && !t.name.startsWith("_mcp_"),
         );
       }
+      
+      if (input.search) {
+        const term = input.search.toLowerCase();
+        tables = tables.filter((t) => t.name.toLowerCase().includes(term));
+      }
+      
+      const totalCount = tables.length;
+      
+      if (input.limit !== undefined || input.offset !== undefined) {
+        const offset = input.offset ?? 0;
+        const limit = input.limit ?? 100;
+        tables = tables.slice(offset, offset + limit);
+      }
 
       return {
         success: true,
-        count: tables.length,
+        count: totalCount,
         tables: tables.map((t) => ({
           name: t.name,
           type: t.type,

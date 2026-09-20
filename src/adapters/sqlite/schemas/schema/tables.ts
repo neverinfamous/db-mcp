@@ -102,6 +102,7 @@ export const CreateTableSchema = z.object({
         generatedType: z.enum(["VIRTUAL", "STORED"]).optional().describe("Type of generated column (defaults to VIRTUAL)"),
       }),
     )
+    .max(2000)
     .describe("Column definitions"),
   foreignKeys: z
     .array(
@@ -144,6 +145,9 @@ export const DropTableSchema = z.object({
 
 export const ListTablesSchema = z.object({
   excludeSystemTables: z.preprocess(coerceBoolean, z.boolean().optional().default(true).describe("Exclude SpatiaLite system tables (geometry_columns, spatial_ref_sys, etc.)")),
+  limit: z.number().int().min(1).max(1000).optional().default(100).describe("Maximum number of tables to return"),
+  offset: z.number().int().min(0).optional().default(0).describe("Offset for pagination"),
+  search: z.string().optional().describe("Optional search term to filter table names"),
 });
 
 export type CreateTableInput = z.infer<typeof CreateTableSchema>;
