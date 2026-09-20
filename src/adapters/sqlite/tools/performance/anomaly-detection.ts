@@ -1,4 +1,4 @@
-import { validateColumnExists, validateColumnsExist, isNumericType } from "../stats/helpers.js";
+import { validateColumnExists, validateColumnsExist, isNumericType, validateNumericColumn } from "../stats/helpers.js";
 /**
  * SQLite Anomaly Detection Tools
  *
@@ -85,9 +85,13 @@ export function createDetectQueryAnomaliesTool(
         let columnsToAnalyze: string[];
         if (input.column) {
           await validateColumnExists(adapter, input.table, input.column);
+          await validateNumericColumn(adapter, input.table, input.column);
           columnsToAnalyze = [input.column];
         } else if (input.columns && input.columns.length > 0) {
           await validateColumnsExist(adapter, input.table, input.columns);
+          for (const col of input.columns) {
+            await validateNumericColumn(adapter, input.table, col);
+          }
           columnsToAnalyze = [...new Set(input.columns)];
         } else {
           columnsToAnalyze = [];
