@@ -121,6 +121,7 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
         return {
           success: true,
           count: Number(result.rows?.[0]?.["count"] ?? 0),
+          executionTimeMs: result.executionTimeMs,
         };
       } catch (error: unknown) {
         return formatHandlerError(error);
@@ -186,6 +187,7 @@ export function createExistsTool(adapter: SqliteAdapter): ToolDefinition {
         return {
           success: true,
           exists: (result.rows?.length ?? 0) > 0,
+          executionTimeMs: result.executionTimeMs,
         };
       } catch (error: unknown) {
         return formatHandlerError(error);

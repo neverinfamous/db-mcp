@@ -52,6 +52,7 @@ export const CountOutputSchema = z
   .object({
     success: z.boolean(),
     count: z.number().optional(),
+    executionTimeMs: z.number().optional(),
   })
   .extend(ErrorFieldsMixin.shape);
 
@@ -62,6 +63,7 @@ export const ExistsOutputSchema = z
   .object({
     success: z.boolean(),
     exists: z.boolean().optional(),
+    executionTimeMs: z.number().optional(),
   })
   .extend(ErrorFieldsMixin.shape);
 
