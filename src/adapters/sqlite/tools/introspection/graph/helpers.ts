@@ -87,20 +87,28 @@ export async function buildForeignKeyGraph(
     const sqlResult = await adapter.executeReadQuery(`SELECT name, sql FROM sqlite_master WHERE type='table'`);
     for (const row of sqlResult.rows ?? []) {
       const sql = row["sql"] as string;
-      if (sql && /^\s*CREATE\s+VIRTUAL\s+TABLE/i.test(sql)) {
-        const v = row["name"] as string;
-        virtualTableNames.add(v);
-        shadowTables.add(`${v}_data`);
-        shadowTables.add(`${v}_idx`);
-        shadowTables.add(`${v}_content`);
-        shadowTables.add(`${v}_docsize`);
-        shadowTables.add(`${v}_config`);
-        shadowTables.add(`${v}_segments`);
-        shadowTables.add(`${v}_segdir`);
-        shadowTables.add(`${v}_stat`);
-        shadowTables.add(`${v}_node`);
-        shadowTables.add(`${v}_parent`);
-        shadowTables.add(`${v}_rowid`);
+      if (sql) {
+        const match = /^\s*CREATE\s+VIRTUAL\s+TABLE\s+(?:(?:`[^`]+`)|(?:"[^"]+")|(?:\[[^\]]+\])|(?:[a-zA-Z0-9_]+))\s+USING\s+([a-zA-Z0-9_]+)/i.exec(sql);
+        if (match && match[1]) {
+          const v = row["name"] as string;
+          virtualTableNames.add(v);
+          const moduleName = match[1].toLowerCase();
+
+          if (moduleName.startsWith("fts")) {
+            shadowTables.add(`${v}_data`);
+            shadowTables.add(`${v}_idx`);
+            shadowTables.add(`${v}_content`);
+            shadowTables.add(`${v}_docsize`);
+            shadowTables.add(`${v}_config`);
+            shadowTables.add(`${v}_segments`);
+            shadowTables.add(`${v}_segdir`);
+            shadowTables.add(`${v}_stat`);
+          } else if (moduleName === "rtree") {
+            shadowTables.add(`${v}_node`);
+            shadowTables.add(`${v}_parent`);
+            shadowTables.add(`${v}_rowid`);
+          }
+        }
       }
     }
   } catch {
