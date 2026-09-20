@@ -33,7 +33,7 @@ export function createReindexTool(adapter: SqliteAdapter): ToolDefinition {
         let sql: string;
         if (input.target) {
           try {
-            // Support optional schema prefix (e.g. main.my_table)
+            let quotedTarget: string;
             const parts = input.target.split(".");
             if (parts.length > 2) {
               throw new ValidationError(
@@ -41,8 +41,11 @@ export function createReindexTool(adapter: SqliteAdapter): ToolDefinition {
                 "VALIDATION_ERROR",
                 { suggestion: "Specify a table or index name, optionally prefixed with a schema name (e.g. 'main.my_table')" }
               );
+            } else if (parts.length === 2) {
+              quotedTarget = `${quoteIdentifier(parts[0]!)}.${quoteIdentifier(parts[1]!)}`;
+            } else {
+              quotedTarget = quoteIdentifier(input.target);
             }
-            const quotedTarget = quoteIdentifier(input.target);
             sql = `REINDEX ${quotedTarget}`;
           } catch (e: unknown) {
             if (e instanceof ValidationError) throw e;

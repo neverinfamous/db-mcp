@@ -127,7 +127,7 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
             // Run checkpoint with specified mode
             let checkpointResult;
             try {
-              checkpointResult = await adapter.executeQuery(
+              checkpointResult = await adapter.rawQuery(
                 `PRAGMA wal_checkpoint(${input.checkpointMode})`,
               );
             } catch (err: unknown) {
