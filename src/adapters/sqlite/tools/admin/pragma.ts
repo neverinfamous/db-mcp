@@ -325,21 +325,26 @@ export function createPragmaTableInfoTool(
         const input = PragmaTableInfoSchema.parse(_params);
         //       const queryParams: unknown[] = [];
 
-        // Validate and handle schema-qualified table name
-        const parts = input.table.split(".");
-        let query: string;
-        if (parts.length === 2 && parts[0] && parts[1]) {
-          const schema = quoteIdentifier(parts[0]);
-          const table = quoteIdentifier(parts[1]);
-          query = `PRAGMA ${schema}.table_info(${table})`;
-        } else {
-          const table = quoteIdentifier(input.table);
-          query = `PRAGMA table_info(${table})`;
+        const exactTableQuery = `PRAGMA table_info(${quoteIdentifier(input.table)})`;
+        const result = await adapter.executeReadQuery(exactTableQuery);
+        let rows = result.rows ?? [];
+
+        // If no columns returned, maybe it's a schema-qualified table
+        if (rows.length === 0) {
+          const parts = input.table.split(".");
+          if (parts.length === 2 && parts[0] && parts[1]) {
+            const schema = quoteIdentifier(parts[0]);
+            const table = quoteIdentifier(parts[1]);
+            const schemaQuery = `PRAGMA ${schema}.table_info(${table})`;
+            try {
+              const schemaResult = await adapter.executeReadQuery(schemaQuery);
+              rows = schemaResult.rows ?? [];
+            } catch {
+              // Ignore schema error (e.g. schema not found)
+            }
+          }
         }
 
-        const result = await adapter.executeReadQuery(query);
-
-        const rows = result.rows ?? [];
         const n = rows.length;
         const columns: { cid: number; name: string; type: string; notNull: boolean; defaultValue: unknown; pk: number }[] = [];
         for (let i = 0; i < n; i++) {

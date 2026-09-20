@@ -43,14 +43,21 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
         return formatHandlerError(error);
       }
 
-      // Parse schema.table if provided
       let dbName = "main";
       let tableName = input.table;
+      
       if (typeof input.table === "string") {
-        const parts = input.table.split(".");
-        if (parts.length === 2 && typeof parts[0] === "string" && typeof parts[1] === "string") {
-          dbName = parts[0];
-          tableName = parts[1];
+        const exactCheck = await adapter.executeReadQuery(
+          `SELECT name FROM sqlite_master WHERE type IN ('table', 'index') AND name='${input.table.replace(/'/g, "''")}'`
+        );
+        if (exactCheck.rows && exactCheck.rows.length > 0) {
+          tableName = input.table;
+        } else {
+          const parts = input.table.split(".");
+          if (parts.length === 2 && typeof parts[0] === "string" && typeof parts[1] === "string") {
+            dbName = parts[0];
+            tableName = parts[1];
+          }
         }
       }
       const dbNameEscaped = typeof dbName === "string" ? dbName.replace(/'/g, "''") : "main";
