@@ -277,7 +277,18 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
       // Extract schema from indexName if provided (overrides table schema if both provided)
       const indexParts = input.indexName.split(".");
       if (indexParts.length === 2 && indexParts[0] && indexParts[1]) {
-        schemaPrefix = indexParts[0];
+        const indexSchema = indexParts[0];
+        if (schemaPrefix && schemaPrefix.toLowerCase() !== indexSchema.toLowerCase()) {
+          return {
+            ...formatHandlerError(
+              new ValidationError(
+                `Schema mismatch: table schema '${schemaPrefix}' does not match index schema '${indexSchema}'`,
+              ),
+            ),
+            sql: "",
+          };
+        }
+        schemaPrefix = indexSchema;
         actualIndexName = indexParts[1];
       } else if (indexParts.length > 2) {
         return {
