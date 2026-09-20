@@ -59,6 +59,17 @@ export function createAdvancedSearchTool(
         const column = sanitizeIdentifier(input.column);
         await validateColumnExists(adapter, input.table, input.column);
 
+        if (input.searchTerm.trim().length === 0) {
+          return {
+            success: true,
+            searchTerm: input.searchTerm,
+            techniques: input.techniques,
+            matchCount: 0,
+            matches: [],
+            ...(input.includeFacets ? { facets: {} } : {}),
+          };
+        }
+
         // Fetch candidate rows
         let conditions = "";
         if (input.conditions || input.whereClause) {
