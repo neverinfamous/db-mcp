@@ -84,7 +84,10 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
             "blob",
             "doc",
             "json",
-            "jsonb"
+            "jsonb",
+            "embedding",
+            "vector",
+            "metadata"
           ];
           const cols = tableInfo.columns ?? [];
           const excluded: string[] = [];
