@@ -130,7 +130,7 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
         let schemaPrefix = parsed.schema ?? null;
         let actualViewName = parsed.table;
 
-        const unquote = (name: string) => {
+        const unquote = (name: string): string => {
           if (
             (name.startsWith('"') && name.endsWith('"')) ||
             (name.startsWith('[') && name.endsWith(']')) ||
@@ -426,7 +426,7 @@ export function createDropViewTool(adapter: SqliteAdapter): ToolDefinition {
         let schemaPrefix = parsed.schema ?? null;
         let actualViewName = parsed.table;
 
-        const unquote = (name: string) => {
+        const unquote = (name: string): string => {
           if (
             (name.startsWith('"') && name.endsWith('"')) ||
             (name.startsWith('[') && name.endsWith(']')) ||
