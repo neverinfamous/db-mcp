@@ -80,7 +80,10 @@ export function createJsonInsertTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const valueJson = serializeJson(input.data);
-        const sql = `INSERT INTO ${safeTable} (${safeColumn}) VALUES (json(?))`;
+        const useJsonb = isJsonbSupported();
+        const sql = useJsonb
+          ? `INSERT INTO ${safeTable} (${safeColumn}) VALUES (jsonb(?))`
+          : `INSERT INTO ${safeTable} (${safeColumn}) VALUES (json(?))`;
         queryParams.push(valueJson);
 
         const result = await adapter.executeWriteQuery(sql, queryParams);
@@ -450,7 +453,8 @@ export function createJsonCollectionTool(
         const columns = [
           `${quoteIdentifier(idCol)} TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16))))`,
           // Use json_type() IS NOT NULL instead of json_valid() to support both text JSON and JSONB
-          `${quoteIdentifier(dataCol)} TEXT NOT NULL CHECK(json_type(${quoteIdentifier(dataCol)}) IS NOT NULL)`,
+          // ANY affinity prevents SQLite from casting jsonb (BLOB) back to text JSON
+          `${quoteIdentifier(dataCol)} ANY NOT NULL CHECK(json_type(${quoteIdentifier(dataCol)}) IS NOT NULL)`,
         ];
 
         if (input.timestamps) {
