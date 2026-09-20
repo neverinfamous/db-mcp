@@ -314,7 +314,7 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
               invalidRows.push({ value: displayValue, rowid: Number(rowid) });
             } else if (typeof rowid === "string") {
               const parsed = parseInt(rowid, 10);
-              if (parsed) {
+              if (!Number.isNaN(parsed)) {
                 invalidRows.push({ value: displayValue, rowid: parsed });
               } else {
                 invalidRows.push({ value: displayValue });
