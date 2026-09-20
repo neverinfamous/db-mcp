@@ -16,6 +16,7 @@ import {
   validateSameDirPath,
   assertSafeIoPath,
   quoteIdentifier,
+  parseTableReference,
 } from "../../../../utils/index.js";
 import {
   formatHandlerError,
@@ -212,11 +213,11 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
 
         if (input.table !== undefined) {
           await validateTableExists(adapter, input.table);
-          const parts = input.table.split(".");
-          if (parts.length === 2 && parts[0] && parts[1]) {
-            schema = parts[0];
-            tableNameStr = parts[1];
+          const parsed = parseTableReference(input.table);
+          if (parsed.schema) {
+            schema = parsed.schema;
           }
+          tableNameStr = parsed.table;
         }
 
         // Query for indexes
