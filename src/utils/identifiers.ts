@@ -250,10 +250,10 @@ export function sanitizeIdentifier(name: string): string {
     return `"${parsed.schema.replace(/"/g, '""')}"."${parsed.table.replace(/"/g, '""')}"`;
   }
 
-  validateIdentifier(name);
+  validateIdentifier(parsed.table);
 
   // Escape any embedded double quotes (though validateIdentifier should prevent this)
-  const escaped = name.replace(/"/g, '""');
+  const escaped = parsed.table.replace(/"/g, '""');
 
   return `"${escaped}"`;
 }
@@ -395,7 +395,7 @@ export function quoteIdentifier(name: string): string {
   }
 
   // Escape any embedded double quotes by doubling them
-  const escaped = name.replace(/"/g, '""');
+  const escaped = parsed.table.replace(/"/g, '""');
 
   return `"${escaped}"`;
 }
@@ -436,15 +436,42 @@ export function quoteSingleIdentifier(name: string): string {
 }
 
 /**
+ * Strips outer quotes from an identifier and unescapes inner quotes.
+ * 
+ * @param name - The identifier to unquote
+ * @returns The unquoted identifier
+ */
+export function unquoteIdentifier(name: string): string {
+  if (!name || name.length < 2) return name;
+  const first = name[0];
+  const last = name[name.length - 1];
+
+  if (
+    (first === '"' && last === '"') ||
+    (first === "'" && last === "'") ||
+    (first === '\`' && last === '\`') ||
+    (first === '[' && last === ']')
+  ) {
+    const inner = name.slice(1, -1);
+    if (first === '"') return inner.replace(/""/g, '"');
+    if (first === "'") return inner.replace(/''/g, "'");
+    if (first === '\`') return inner.replace(/``/g, '\`');
+    if (first === '[') return inner; // SQLite typically doesn't escape brackets inside brackets
+  }
+  return name;
+}
+
+/**
  * Parses a table reference string into schema and table components,
  * respecting SQL quoting rules to correctly handle dots within quotes.
+ * Removes outer quotes from the components.
  * 
  * @param ref - The table reference string to parse
  * @returns An object containing the optional schema and the table name
  */
 export function parseTableReference(ref: string): { schema?: string; table: string } {
   if (!ref.includes('.')) {
-    return { table: ref };
+    return { table: unquoteIdentifier(ref) };
   }
 
   let inQuote: string | null = null;
@@ -462,16 +489,16 @@ export function parseTableReference(ref: string): { schema?: string; table: stri
         inQuote = null;
       }
     } else {
-      if (char === '"' || char === "'" || char === "`" || char === "[") {
+      if (char === '"' || char === "'" || char === "\`" || char === "[") {
         inQuote = char;
       } else if (char === '.') {
         return {
-          schema: ref.substring(0, i),
-          table: ref.substring(i + 1),
+          schema: unquoteIdentifier(ref.substring(0, i)),
+          table: unquoteIdentifier(ref.substring(i + 1)),
         };
       }
     }
   }
 
-  return { table: ref };
+  return { table: unquoteIdentifier(ref) };
 }

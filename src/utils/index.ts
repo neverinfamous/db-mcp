@@ -31,6 +31,7 @@ export {
   needsQuoting,
   validateColumnType,
   parseTableReference,
+  unquoteIdentifier,
 } from "./identifiers.js";
 
 export { validateSameDirPath } from "./validate-path.js";
