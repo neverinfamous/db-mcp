@@ -63,8 +63,9 @@ export function buildFts5SearchUnavailableError(): {
  * @throws ValidationError if it is not an FTS5 table
  */
 export async function verifyFts5Table(adapter: SqliteAdapter, tableName: string): Promise<void> {
+  const tableBaseName = tableName.split('.').pop() || tableName;
   const sql = `SELECT sql FROM sqlite_master WHERE type='table' AND LOWER(name)=LOWER(?)`;
-  const result = await adapter.executeReadQuery(sql, [tableName]);
+  const result = await adapter.executeReadQuery(sql, [tableBaseName]);
   const row = result.rows ? result.rows[0] : undefined;
   if (!row) {
     const { ResourceNotFoundError } = await import("../../../../utils/errors/index.js");
