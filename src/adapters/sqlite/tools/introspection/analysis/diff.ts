@@ -128,7 +128,7 @@ function diffTableColumns(
     const targetCol = targetMap.get(name);
     if (!targetCol) continue;
 
-    if (baseCol.type !== targetCol.type) {
+    if (baseCol.type.toLowerCase() !== targetCol.type.toLowerCase()) {
       changes.push({
         type: "column_type_changed",
         column: name,
