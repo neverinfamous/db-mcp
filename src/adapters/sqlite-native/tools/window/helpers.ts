@@ -193,7 +193,7 @@ export async function resolveSelectColumns(
   if (selectColumns && selectColumns.length > 0) {
     // Use canonical sanitization instead of manual quoting (CWE-89 remediation)
     return {
-      columnList: selectColumns.map((c) => quoteIdentifier(c)).join(", "),
+      columnList: selectColumns.map((c) => c === "*" ? "*" : quoteIdentifier(c)).join(", "),
     };
   }
 
