@@ -73,7 +73,8 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
               query = `SELECT ${pkName} as id, ${column} FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
               result = await adapter.executeReadQuery(query, queryParams);
             } else {
-              throw err;
+              query = `SELECT ${column} FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
+              result = await adapter.executeReadQuery(query, queryParams);
             }
           } else {
             throw err;
@@ -267,7 +268,8 @@ export function createPhoneticMatchTool(
               query = `SELECT ${pkName} as _rowid, ${selectCols} FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
               result = await adapter.executeReadQuery(query, queryParams);
             } else {
-              throw err;
+              query = `SELECT ${selectCols} FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
+              result = await adapter.executeReadQuery(query, queryParams);
             }
           } else {
             throw err;
