@@ -161,7 +161,7 @@ export const TextTrimSchema = z.object({
 export const TextCaseSchema = z.object({
   table: z.string().describe("Table name"),
   column: z.string().describe("Column to transform"),
-  mode: z.string().optional().describe("Case transformation: 'upper' or 'lower'"),
+  mode: z.string().describe("Case transformation: 'upper' or 'lower'"),
   conditions: z
     .array(WhereConditionSchema)
     .optional()
@@ -178,7 +178,7 @@ export const TextSubstringSchema = z.object({
   column: z.string().describe("Column to extract from"),
   start: z.preprocess(
     coerceNumber,
-    z.number().optional().describe("Start position (1-indexed)"),
+    z.number().describe("Start position (1-indexed)"),
   ),
   length: z.preprocess(
     coerceNumber,
