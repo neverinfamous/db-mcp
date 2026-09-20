@@ -102,8 +102,8 @@ export function createTextNormalizeTool(
                 : typeof rawRowid === "bigint"
                   ? Number(rawRowid)
                   : typeof rawRowid === "string"
-                    ? parseInt(rawRowid, 10) || 0
-                    : 0;
+                    ? parseInt(rawRowid, 10) || i
+                    : i;
             const rawOriginal = row["value"];
             if (rawOriginal === null || rawOriginal === undefined) {
               rows.push({
