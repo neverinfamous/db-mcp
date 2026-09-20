@@ -34,7 +34,6 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       try {
         const input = FtsSearchSchema.parse(params);
-        console.log("FtsSearch called with:", input);
         const queryParams: unknown[] = [];
 
         // Upfront FTS5 availability check
