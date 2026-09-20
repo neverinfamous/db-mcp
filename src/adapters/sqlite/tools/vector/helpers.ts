@@ -110,7 +110,13 @@ export function normalizeVector(v: number[]): number[] {
     const abs = Math.abs(val ?? 0);
     if (abs > max) max = abs;
   }
-  if (max === 0) return v;
+  if (max === 0) {
+    throw new DbMcpError(
+      "Cannot normalize a zero vector",
+      "ZERO_VECTOR",
+      ErrorCategory.VALIDATION
+    );
+  }
 
   let sum = 0;
   for (const val of v) {
