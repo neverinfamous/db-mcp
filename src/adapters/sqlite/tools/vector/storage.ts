@@ -63,7 +63,7 @@ export function createVectorCreateTableTool(
         const tableName = sanitizeIdentifier(input.tableName);
 
         const columns = [
-          "id INTEGER PRIMARY KEY",
+          `id ${input.idType} PRIMARY KEY`,
           "vector TEXT NOT NULL", // JSON array
           `dimensions INTEGER DEFAULT ${input.dimensions}`,
         ];

@@ -302,6 +302,7 @@ export const VectorCreateTableSchema = z.preprocess(
       coerceNumber,
       z.number().int().min(1).describe("Number of dimensions for vectors"),
     ),
+    idType: z.enum(["INTEGER", "TEXT", "ANY"]).optional().default("INTEGER").describe("Type of the ID column (INTEGER, TEXT, ANY)"),
     additionalColumns: z
       .array(
         z.object({
