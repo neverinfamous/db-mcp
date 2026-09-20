@@ -242,14 +242,17 @@ export function createJsonSetTool(adapter: SqliteAdapter): ToolDefinition {
           whereParams.push(input.expectedVersion);
         }
 
+        const isArrayPath = input.path.startsWith('$[');
+        const defaultJson = isArrayPath ? '[]' : '{}';
+
         const isValidExpr = isJsonbSupported() ? `json_error_position(${column}) = 0` : `json_valid(${column}) = 1`;
         let sql: string;
         const baseCondition = `(${isValidExpr} OR ${column} IS NULL)`;
         if (isJsonbSupported()) {
-          sql = `UPDATE ${table} SET ${column} = CASE WHEN typeof(${column}) = 'blob' THEN jsonb_set(ifnull(${column}, '{}'), ?, json(?)) ELSE json_set(ifnull(${column}, '{}'), ?, json(?)) END WHERE ${baseCondition}${whereSql ? " AND (" + whereSql + ")" : ""}`;
+          sql = `UPDATE ${table} SET ${column} = CASE WHEN typeof(${column}) = 'blob' THEN jsonb_set(ifnull(${column}, '${defaultJson}'), ?, json(?)) ELSE json_set(ifnull(${column}, '${defaultJson}'), ?, json(?)) END WHERE ${baseCondition}${whereSql ? " AND (" + whereSql + ")" : ""}`;
           queryParams.push(input.path, valueJson, input.path, valueJson, ...whereParams);
         } else {
-          sql = `UPDATE ${table} SET ${column} = json_set(ifnull(${column}, '{}'), ?, json(?)) WHERE ${baseCondition}${whereSql ? " AND (" + whereSql + ")" : ""}`;
+          sql = `UPDATE ${table} SET ${column} = json_set(ifnull(${column}, '${defaultJson}'), ?, json(?)) WHERE ${baseCondition}${whereSql ? " AND (" + whereSql + ")" : ""}`;
           queryParams.push(input.path, valueJson, ...whereParams);
         }
 
