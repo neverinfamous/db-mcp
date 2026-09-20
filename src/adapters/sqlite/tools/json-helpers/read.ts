@@ -409,7 +409,7 @@ export function createAnalyzeJsonSchemaTool(
               if (parsed.length > 0) {
                 let currentItemType: string = typeof parsed[0];
                 if (currentItemType === "string") {
-                  const isoDateTimeRegex = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?(Z|[+-]\d{2}:\d{2})$/;
+                  const isoDateTimeRegex = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})?$/;
                   const isoDateRegex = /^\d{4}-\d{2}-\d{2}$/;
                   if (isoDateTimeRegex.test(parsed[0] as string)) currentItemType = "datetime";
                   else if (isoDateRegex.test(parsed[0] as string)) currentItemType = "date";
@@ -419,7 +419,7 @@ export function createAnalyzeJsonSchemaTool(
                   if (parsed[j] !== null) {
                     let nextItemType: string = typeof parsed[j];
                     if (nextItemType === "string") {
-                      const isoDateTimeRegex = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?(Z|[+-]\d{2}:\d{2})$/;
+                      const isoDateTimeRegex = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})?$/;
                       const isoDateRegex = /^\d{4}-\d{2}-\d{2}$/;
                       if (isoDateTimeRegex.test(parsed[j] as string)) nextItemType = "datetime";
                       else if (isoDateRegex.test(parsed[j] as string)) nextItemType = "date";
@@ -481,7 +481,7 @@ export function createAnalyzeJsonSchemaTool(
                   if (value.length > 0) {
                     let currentItemType: string = typeof value[0];
                     if (currentItemType === "string") {
-                      const isoDateTimeRegex = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?(Z|[+-]\d{2}:\d{2})$/;
+                      const isoDateTimeRegex = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})?$/;
                       const isoDateRegex = /^\d{4}-\d{2}-\d{2}$/;
                       if (isoDateTimeRegex.test(value[0] as string)) currentItemType = "datetime";
                       else if (isoDateRegex.test(value[0] as string)) currentItemType = "date";
@@ -491,7 +491,7 @@ export function createAnalyzeJsonSchemaTool(
                       if (value[j] !== null) {
                         let nextItemType: string = typeof value[j];
                         if (nextItemType === "string") {
-                          const isoDateTimeRegex = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?(Z|[+-]\d{2}:\d{2})$/;
+                          const isoDateTimeRegex = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})?$/;
                           const isoDateRegex = /^\d{4}-\d{2}-\d{2}$/;
                           if (isoDateTimeRegex.test(value[j] as string)) nextItemType = "datetime";
                           else if (isoDateRegex.test(value[j] as string)) nextItemType = "date";
