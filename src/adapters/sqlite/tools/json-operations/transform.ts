@@ -271,11 +271,13 @@ export function createJsonStorageInfoTool(
             : "Column uses text JSON. (JSONB requires SQLite 3.45+)";
         } else if (jsonbCount > 0) {
           recommendation = "Column already uses JSONB format.";
+        } else if (invalidCount > 0) {
+          recommendation = "Column contains only malformed JSON or non-JSON data.";
         } else {
           recommendation = "No JSON data found in sample.";
         }
         
-        if (invalidCount > 0) {
+        if (invalidCount > 0 && (textCount > 0 || jsonbCount > 0)) {
           recommendation += ` Warning: found ${invalidCount} rows with malformed JSON.`;
         }
 
