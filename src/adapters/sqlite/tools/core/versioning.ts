@@ -301,8 +301,18 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
           whereSql = clause.sql;
           queryParams = clause.params.map(normalizeValue);
         } else {
-          const safeIdCol = quoteIdentifier(input.idColumn ?? "rowid");
-          whereSql = `${safeIdCol} = ?`;
+          let defaultIdColumn = "rowid";
+          if (!input.idColumn) {
+            const pkColumns = (pragmaCheck.rows ?? [])
+              .filter((col: Record<string, unknown>) => Number(col["pk"]) > 0)
+              .sort((a: Record<string, unknown>, b: Record<string, unknown>) => Number(a["pk"]) - Number(b["pk"]))
+              .map((col: Record<string, unknown>) => String(col["name"]));
+            if (pkColumns.length === 1) {
+              defaultIdColumn = pkColumns[0]!;
+            }
+          }
+          const idCol = quoteIdentifier(input.idColumn || defaultIdColumn);
+          whereSql = `${idCol} = ?`;
           queryParams = [input.rowId];
         }
 
