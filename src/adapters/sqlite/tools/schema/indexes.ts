@@ -245,15 +245,13 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
       // SQLite syntax: CREATE INDEX schema.idx_name ON table_name
       // NOT: CREATE INDEX idx_name ON schema.table_name
       let schemaPrefix: string | null = null;
-      let actualTableName = input.table;
-      let actualIndexName = input.indexName;
 
       // Extract schema from table if provided
       const parsedTable = parseTableReference(input.table);
       if (parsedTable.schema) {
         schemaPrefix = parsedTable.schema;
       }
-      actualTableName = parsedTable.table;
+      const actualTableName = parsedTable.table;
 
       // Extract schema from indexName if provided (overrides table schema if both provided)
       const parsedIndex = parseTableReference(input.indexName);
@@ -271,7 +269,7 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
         }
         schemaPrefix = indexSchema;
       }
-      actualIndexName = parsedIndex.table;
+      const actualIndexName = parsedIndex.table;
 
       const fullIndexName = schemaPrefix 
         ? `${quoteIdentifier(schemaPrefix)}.${quoteIdentifier(actualIndexName)}`

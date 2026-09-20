@@ -239,8 +239,8 @@ export function createCreateTriggerTool(
       }
 
       const parsedTable = parseTableReference(input.table);
-      let actualTableName = parsedTable.table;
-      let schemaPrefix: string | null = parsedTable.schema ?? null;
+      const actualTableName = parsedTable.table;
+      const schemaPrefix: string | null = parsedTable.schema ?? null;
 
       // Verify table exists
       try {
