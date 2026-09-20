@@ -50,7 +50,9 @@ export function toMigrationRecord(row: Record<string, unknown>): {
  * Hash migration SQL for dedup using SHA-256
  */
 export function hashMigration(sql: string): string {
-  return createHash("sha256").update(sql.trim()).digest("hex");
+  // Normalize newlines to LF for cross-platform consistency
+  const normalizedSql = sql.trim().replace(/\r\n/g, '\n');
+  return createHash("sha256").update(normalizedSql).digest("hex");
 }
 
 /**
