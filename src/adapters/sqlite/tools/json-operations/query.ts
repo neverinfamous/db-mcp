@@ -85,6 +85,8 @@ export function createJsonKeysTool(adapter: SqliteAdapter): ToolDefinition {
           queryParams.push(path);
         }
 
+        sql += ` LIMIT ${input.limit}`;
+
         const result = await adapter.executeReadQuery(sql, queryParams);
 
         const keys = result.rows?.map((r) => r["key"]) ?? [];
