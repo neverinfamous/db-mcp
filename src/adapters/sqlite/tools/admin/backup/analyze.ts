@@ -4,10 +4,11 @@ import type {
   RequestContext,
 } from "../../../../../types/index.js";
 import { admin } from "../../../../../utils/annotations.js";
-import { formatHandlerError, ValidationError } from "../../../../../utils/errors/index.js";
+import { formatHandlerError } from "../../../../../utils/errors/index.js";
 import { quoteIdentifier } from "../../../../../utils/index.js";
 import { AnalyzeOutputSchema } from "../../../schemas/admin.js";
 import { AnalyzeSchema } from "../../../schemas/admin.js";
+import { parseTableReference } from "../../../../../utils/identifiers.js";
 
 /**
  * Analyze tables for query optimization
@@ -27,11 +28,10 @@ export function createAnalyzeTool(adapter: SqliteAdapter): ToolDefinition {
 
         let sql: string;
         if (input.table) {
-          const parts = input.table.split(".");
-          if (parts.length > 2) {
-            throw new ValidationError("Invalid table identifier. Use 'table' or 'schema.table'");
-          }
-          const sanitized = parts.map((p) => quoteIdentifier(p)).join(".");
+          const { schema, table } = parseTableReference(input.table);
+          const sanitized = schema
+            ? `${quoteIdentifier(schema)}.${quoteIdentifier(table)}`
+            : quoteIdentifier(table);
           sql = `ANALYZE ${sanitized}`;
         } else {
           sql = "ANALYZE";

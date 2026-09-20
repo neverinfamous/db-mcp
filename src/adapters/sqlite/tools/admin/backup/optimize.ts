@@ -9,9 +9,10 @@ import {
   buildProgressContext,
   sendProgress,
 } from "../../../../../utils/progress-utils.js";
-import { formatHandlerError, ValidationError } from "../../../../../utils/errors/index.js";
+import { formatHandlerError } from "../../../../../utils/errors/index.js";
 import { OptimizeOutputSchema } from "../../../schemas/admin.js";
 import { OptimizeSchema } from "../../../schemas/admin.js";
+import { parseTableReference } from "../../../../../utils/identifiers.js";
 
 /**
  * Optimize database
@@ -46,11 +47,12 @@ export function createOptimizeTool(adapter: SqliteAdapter): ToolDefinition {
 
         let targetSql = "";
         if (input.table) {
-          const parts = input.table.split(".");
-          if (parts.length > 2) {
-            throw new ValidationError("Invalid table identifier. Use 'table' or 'schema.table'");
+          const { schema, table } = parseTableReference(input.table);
+          if (schema) {
+            targetSql = ` ${quoteIdentifier(schema)}.${quoteIdentifier(table)}`;
+          } else {
+            targetSql = ` ${quoteIdentifier(table)}`;
           }
-          targetSql = " " + parts.map((p) => quoteIdentifier(p)).join(".");
         }
 
         if (input.reindex) {

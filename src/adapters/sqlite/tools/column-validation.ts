@@ -9,6 +9,7 @@
 
 import type { SqliteAdapter } from "../sqlite-adapter.js";
 import { ResourceNotFoundError } from "../../../utils/errors/index.js";
+import { parseTableReference } from "../../../utils/identifiers.js";
 
 /**
  * Validate that a table (or view) exists.
@@ -18,24 +19,9 @@ export async function validateTableExists(
   adapter: SqliteAdapter,
   tableName: string,
 ): Promise<void> {
-  let schema: string | null = null;
-  let table = tableName;
-
-  const parts = tableName.split(".");
-  if (parts.length === 2 && parts[0] && parts[1]) {
-    schema = parts[0];
-    table = parts[1];
-  } else if (parts.length > 2) {
-    throw new ResourceNotFoundError(
-      `Invalid table identifier: '${tableName}'`,
-      "TABLE_NOT_FOUND",
-      {
-        suggestion: "Use 'table' or 'schema.table' format.",
-        resourceType: "table",
-        resourceName: tableName,
-      },
-    );
-  }
+  const parsed = parseTableReference(tableName);
+  const schema: string | null = parsed.schema ?? null;
+  const table = parsed.table;
 
   let pragmaQuery = "SELECT 1 FROM pragma_table_list(?) WHERE type IN ('table', 'view', 'virtual', 'shadow')";
   const params: unknown[] = [table];
@@ -74,29 +60,22 @@ export async function validateColumnExists(
   // First check if the table exists
   await validateTableExists(adapter, tableName);
 
-  let schema: string | null = null;
-  let table = tableName;
-  const parts = tableName.split(".");
-  if (parts.length === 2 && parts[0] && parts[1]) {
-    schema = parts[0];
-    table = parts[1];
-  }
+  const parsed = parseTableReference(tableName);
+  const schema: string | null = parsed.schema ?? null;
+  const table = parsed.table;
 
-  let colNameToCheck = columnName;
-  const colParts = columnName.split(".");
-  if (colParts.length > 1) {
-    colNameToCheck = colParts[colParts.length - 1] ?? "";
-    if (!colNameToCheck) {
-      throw new ResourceNotFoundError(
-        `Invalid column identifier: '${columnName}'`,
-        "COLUMN_NOT_FOUND",
-        {
-          suggestion: "Use 'column' or 'table.column' format.",
-          resourceType: "column",
-          resourceName: columnName,
-        },
-      );
-    }
+  const colParsed = parseTableReference(columnName);
+  const colNameToCheck = colParsed.table;
+  if (!colNameToCheck) {
+    throw new ResourceNotFoundError(
+      `Invalid column identifier: '${columnName}'`,
+      "COLUMN_NOT_FOUND",
+      {
+        suggestion: "Use 'column' or 'table.column' format.",
+        resourceType: "column",
+        resourceName: columnName,
+      },
+    );
   }
 
   let pragmaQuery = "SELECT name FROM pragma_table_info(?) WHERE LOWER(name) = LOWER(?) LIMIT 1";
@@ -135,13 +114,9 @@ export async function validateColumnsExist(
   // Validate table existence once
   await validateTableExists(adapter, tableName);
 
-  let schema: string | null = null;
-  let table = tableName;
-  const parts = tableName.split(".");
-  if (parts.length === 2 && parts[0] && parts[1]) {
-    schema = parts[0];
-    table = parts[1];
-  }
+  const parsed = parseTableReference(tableName);
+  const schema: string | null = parsed.schema ?? null;
+  const table = parsed.table;
 
   let pragmaQuery = "SELECT name FROM pragma_table_info(?)";
   const params: unknown[] = [table];
@@ -160,21 +135,18 @@ export async function validateColumnsExist(
   }
 
   for (const col of columnNames) {
-    let colNameToCheck = col;
-    const colParts = col.split(".");
-    if (colParts.length > 1) {
-      colNameToCheck = colParts[colParts.length - 1] ?? "";
-      if (!colNameToCheck) {
-        throw new ResourceNotFoundError(
-          `Invalid column identifier: '${col}'`,
-          "COLUMN_NOT_FOUND",
-          {
-            suggestion: "Use 'column' or 'table.column' format.",
-            resourceType: "column",
-            resourceName: col,
-          },
-        );
-      }
+    const colParsed = parseTableReference(col);
+    const colNameToCheck = colParsed.table;
+    if (!colNameToCheck) {
+      throw new ResourceNotFoundError(
+        `Invalid column identifier: '${col}'`,
+        "COLUMN_NOT_FOUND",
+        {
+          suggestion: "Use 'column' or 'table.column' format.",
+          resourceType: "column",
+          resourceName: col,
+        },
+      );
     }
 
     if (!existingColumns.has(colNameToCheck.toLowerCase())) {

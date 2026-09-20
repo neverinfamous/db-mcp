@@ -8,6 +8,7 @@ import { formatHandlerError } from "../../../../../utils/errors/index.js";
 import { IntegrityCheckOutputSchema } from "../../../schemas/admin.js";
 import { IntegrityCheckSchema } from "../../../schemas/admin.js";
 import { validateTableExists } from "../../column-validation.js";
+import { parseTableReference } from "../../../../../utils/identifiers.js";
 
 /**
  * Check database integrity
@@ -33,13 +34,11 @@ export function createIntegrityCheckTool(
 
         let sql = `PRAGMA integrity_check(${input.maxErrors})`;
         if (input.tableName) {
-          const parts = input.tableName.split(".");
-          if (parts.length === 2 && parts[0] && parts[1]) {
-            const schema = parts[0].replace(/"/g, '""');
-            const table = parts[1].replace(/'/g, "''");
-            sql = `PRAGMA "${schema}".integrity_check('${table}')`;
+          const { schema, table } = parseTableReference(input.tableName);
+          if (schema) {
+            sql = `PRAGMA "${schema.replace(/"/g, '""')}".integrity_check('${table.replace(/'/g, "''")}')`;
           } else {
-            sql = `PRAGMA integrity_check('${input.tableName.replace(/'/g, "''")}')`;
+            sql = `PRAGMA integrity_check('${table.replace(/'/g, "''")}')`;
           }
         }
         
