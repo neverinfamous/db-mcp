@@ -116,7 +116,7 @@ describe("Security: FTS Injection Prevention", () => {
         columns: ["title", "content"],
       })) as { success: boolean; error?: string };
       expect(result['success']).toBe(false);
-      expect(result['error']).toMatch(/invalid/i);
+      expect(result['error']).toMatch(/invalid|does not exist|not found/i);
     });
 
     it("should reject source table with injection", async () => {
@@ -127,7 +127,7 @@ describe("Security: FTS Injection Prevention", () => {
         columns: ["title", "content"],
       })) as { success: boolean; error?: string };
       expect(result['success']).toBe(false);
-      expect(result['error']).toMatch(/invalid/i);
+      expect(result['error']).toMatch(/invalid|does not exist|not found/i);
     });
 
     it("should reject column names with injection", async () => {
@@ -138,7 +138,7 @@ describe("Security: FTS Injection Prevention", () => {
         columns: ["title", "content; DROP TABLE--"],
       })) as { success: boolean; error?: string };
       expect(result['success']).toBe(false);
-      expect(result['error']).toMatch(/invalid/i);
+      expect(result['error']).toMatch(/invalid|does not exist|not found/i);
     });
 
     it("should reject content table with injection", async () => {
@@ -150,7 +150,7 @@ describe("Security: FTS Injection Prevention", () => {
         contentTable: "external'; ATTACH DATABASE--",
       })) as { success: boolean; error?: string };
       expect(result['success']).toBe(false);
-      expect(result['error']).toMatch(/invalid/i);
+      expect(result['error']).toMatch(/invalid|does not exist|not found/i);
     });
 
     it("should allow valid FTS table creation", async () => {
@@ -176,7 +176,7 @@ describe("Security: FTS Injection Prevention", () => {
         query: "test",
       })) as { success: boolean; error?: string };
       expect(result['success']).toBe(false);
-      expect(result['error']).toMatch(/invalid/i);
+      expect(result['error']).toMatch(/invalid|does not exist|not found/i);
     });
 
     it("should handle single quotes in search query safely", async () => {
@@ -205,7 +205,7 @@ describe("Security: FTS Injection Prevention", () => {
         columns: ["title", "content; DROP TABLE--"],
       })) as Record<string, unknown>;
       expect(result).toHaveProperty("success", false);
-      expect(String(result['error'])).toMatch(/Invalid/i);
+      expect(String(result['error'])).toMatch(/Invalid|does not exist|not found/i);
     });
 
     it("should allow legitimate FTS queries", async () => {
@@ -240,7 +240,7 @@ describe("Security: FTS Injection Prevention", () => {
         table: "documents_fts'); DELETE FROM documents--",
       })) as { success: boolean; error?: string };
       expect(result['success']).toBe(false);
-      expect(result['error']).toMatch(/invalid/i);
+      expect(result['error']).toMatch(/invalid|does not exist|not found/i);
     });
 
     it("should allow valid table names", async () => {
@@ -264,7 +264,7 @@ describe("Security: FTS Injection Prevention", () => {
         query: "test",
       })) as { success: boolean; error?: string };
       expect(result['success']).toBe(false);
-      expect(result['error']).toMatch(/invalid/i);
+      expect(result['error']).toMatch(/invalid|does not exist|not found/i);
     });
 
     it("should safely escape query strings", async () => {

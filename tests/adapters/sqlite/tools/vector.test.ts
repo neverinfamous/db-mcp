@@ -414,12 +414,11 @@ describe("Vector Tools", () => {
         vector: [0.0, 0.0, 0.0],
       })) as {
         success: boolean;
-        normalized: number[];
-        originalMagnitude: number;
+        error?: string;
       };
 
-      expect(result.success).toBe(true);
-      expect(result.originalMagnitude).toBe(0);
+      expect(result.success).toBe(false);
+      expect(String(result.error)).toMatch(/zero vector/i);
     });
   });
 });
