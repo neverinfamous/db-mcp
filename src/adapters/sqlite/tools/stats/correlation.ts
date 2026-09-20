@@ -116,13 +116,13 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
         // Second pass: Calculate covariance and variance using the mean (two-pass algorithm)
         // This completely eliminates catastrophic cancellation for large values with small variances
         const varSql = `SELECT 
-          SUM((CAST(${col1} AS REAL) - (${avgX})) * (CAST(${col2} AS REAL) - (${avgY}))) as covXY,
-          SUM((CAST(${col1} AS REAL) - (${avgX})) * (CAST(${col1} AS REAL) - (${avgX}))) as varX,
-          SUM((CAST(${col2} AS REAL) - (${avgY})) * (CAST(${col2} AS REAL) - (${avgY}))) as varY
+          SUM((CAST(${col1} AS REAL) - (?)) * (CAST(${col2} AS REAL) - (?))) as covXY,
+          SUM((CAST(${col1} AS REAL) - (?)) * (CAST(${col1} AS REAL) - (?))) as varX,
+          SUM((CAST(${col2} AS REAL) - (?)) * (CAST(${col2} AS REAL) - (?))) as varY
           FROM ${table}
           ${baseWhere}`;
           
-        const varResult = await adapter.executeReadQuery(varSql, queryParams);
+        const varResult = await adapter.executeReadQuery(varSql, [avgX, avgY, avgX, avgX, avgY, avgY, ...queryParams]);
         const varRow = varResult.rows?.[0];
         
         const covXY = Number(varRow?.["covXY"] ?? 0);
