@@ -41,8 +41,8 @@ export function createReindexTool(adapter: SqliteAdapter): ToolDefinition {
                 "VALIDATION_ERROR",
                 { suggestion: "Specify a table or index name, optionally prefixed with a schema name (e.g. 'main.my_table')" }
               );
-            } else if (parts.length === 2) {
-              quotedTarget = `${quoteIdentifier(parts[0]!)}.${quoteIdentifier(parts[1]!)}`;
+            } else if (parts.length === 2 && parts[0] && parts[1]) {
+              quotedTarget = `${quoteIdentifier(parts[0])}.${quoteIdentifier(parts[1])}`;
             } else {
               quotedTarget = quoteIdentifier(input.target);
             }
