@@ -15,6 +15,7 @@ import {
   validateSameDirPath,
   assertSafeIoPath,
   quoteIdentifier,
+  parseTableReference,
 } from "../../../../utils/index.js";
 import { formatHandlerError, ValidationError, ResourceNotFoundError } from "../../../../utils/errors/index.js";
 
@@ -331,10 +332,10 @@ export function createPragmaTableInfoTool(
 
         // If no columns returned, maybe it's a schema-qualified table
         if (rows.length === 0) {
-          const parts = input.table.split(".");
-          if (parts.length === 2 && parts[0] && parts[1]) {
-            const schema = quoteIdentifier(parts[0]);
-            const table = quoteIdentifier(parts[1]);
+          const parsed = parseTableReference(input.table);
+          if (parsed.schema && parsed.table) {
+            const schema = quoteIdentifier(parsed.schema);
+            const table = quoteIdentifier(parsed.table);
             const schemaQuery = `PRAGMA ${schema}.table_info(${table})`;
             try {
               const schemaResult = await adapter.executeReadQuery(schemaQuery);

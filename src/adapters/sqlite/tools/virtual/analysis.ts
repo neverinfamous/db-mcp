@@ -11,7 +11,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly, admin } from "../../../../utils/annotations.js";
-import { quoteIdentifier } from "../../../../utils/index.js";
+import { quoteIdentifier, parseTableReference, unquoteIdentifier } from "../../../../utils/index.js";
 import { formatHandlerError, ResourceNotFoundError } from "../../../../utils/errors/index.js";
 import { DbstatOutputSchema } from "../../schemas/virtual.js";
 import {
@@ -53,11 +53,11 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
         if (exactCheck.rows && exactCheck.rows.length > 0) {
           tableName = input.table;
         } else {
-          const parts = input.table.split(".");
-          if (parts.length === 2 && typeof parts[0] === "string" && typeof parts[1] === "string") {
-            dbName = parts[0];
-            tableName = parts[1];
+          const parsed = parseTableReference(input.table);
+          if (parsed.schema) {
+            dbName = parsed.schema;
           }
+          tableName = parsed.table;
         }
       }
       const dbNameEscaped = typeof dbName === "string" ? dbName.replace(/'/g, "''") : "main";
