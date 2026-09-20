@@ -351,7 +351,10 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
           input.queriesToAnalyze &&
           input.queriesToAnalyze.length > 0
         ) {
-          for (const query of input.queriesToAnalyze) {
+          for (const item of input.queriesToAnalyze) {
+            const query = typeof item === "string" ? item : item.sql;
+            const params = typeof item === "string" ? undefined : item.parameters;
+
             let safeQuery = query.trim();
             const explainMatch = /^EXPLAIN\s+(?:QUERY\s+PLAN\s+)?/i.exec(safeQuery);
             if (explainMatch) {
@@ -365,6 +368,7 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
               try {
                 const planResult = await adapter.executeReadQuery(
                   `EXPLAIN QUERY PLAN ${safeQuery}`,
+                  params
                 );
                 const planRows = planResult.rows ?? [];
   

@@ -224,11 +224,19 @@ export const IndexAuditSchema = z
         )
     ),
     queriesToAnalyze: z
-      .array(z.string())
+      .array(
+        z.union([
+          z.string(),
+          z.object({
+            sql: z.string(),
+            parameters: z.array(z.unknown()).optional(),
+          }),
+        ])
+      )
       .max(50, "Maximum 50 queries can be analyzed at once")
       .optional()
       .describe(
-        "Queries to analyze using EXPLAIN QUERY PLAN (used if recommendComposite is true, max 50)",
+        "Queries to analyze using EXPLAIN QUERY PLAN (used if recommendComposite is true, max 50). Can be string or {sql, parameters}.",
       ),
   })
   .strict()
