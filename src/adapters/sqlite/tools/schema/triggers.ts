@@ -140,7 +140,7 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
         
         for (const row of result.rows ?? []) {
           const tblName = row["tbl_name"] as string;
-          if (isSpatialiteSystemTable(tblName)) continue;
+          if (input.excludeSystemTriggers && isSpatialiteSystemTable(tblName)) continue;
           
           const triggerName = row["name"] as string;
           if (input.excludeSystemTriggers && isSpatialiteSystemTrigger(triggerName)) {
