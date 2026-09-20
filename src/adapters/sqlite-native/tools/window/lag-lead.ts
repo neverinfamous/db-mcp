@@ -17,7 +17,6 @@ import {
   validatePartitionByColumns,
   resolveSelectColumns,
   sanitizePartitionBy,
-  validateDefaultValue,
   sanitizeOrderByExpr,
 } from "./helpers.js";
 import { formatCellValue } from "../../../sqlite/tools/stats/helpers.js";
@@ -67,8 +66,8 @@ export function createLagLeadTool(
         // Validate defaultValue to prevent SQL injection (CWE-89 remediation)
         let defaultVal = "";
         if (input.defaultValue !== undefined) {
-          validateDefaultValue(input.defaultValue);
-          defaultVal = `, ${input.defaultValue}`;
+          defaultVal = `, ?`;
+          queryParams.push(input.defaultValue);
         }
         const orderByExpr = sanitizeOrderByExpr(input.orderBy);
 
