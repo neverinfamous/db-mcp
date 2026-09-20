@@ -117,27 +117,37 @@ export function createSeriesTableTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
-        // Create table
-        await adapter.executeWriteQuery(
-          `CREATE TABLE ${tableName} (${columnName} INTEGER PRIMARY KEY) STRICT`,
-        );
+        await adapter.executeWriteQuery("SAVEPOINT create_series_table");
 
-        // Insert values using a recursive CTE for optimal performance
-        // This avoids the AST explosion and parsing overhead of massive VALUES clauses
-        const operator = input.step > 0 ? "<=" : ">=";
-        await adapter.executeWriteQuery(
-          `
-          WITH RECURSIVE
-            cnt(x) AS (
-               SELECT ${input.start} WHERE ${input.start} ${operator} ${input.stop}
-               UNION ALL
-               SELECT x + (${input.step}) FROM cnt
-                WHERE x + (${input.step}) ${operator} ${input.stop}
-            )
-          INSERT OR IGNORE INTO ${tableName} (${columnName})
-          SELECT x FROM cnt;
-          `
-        );
+        try {
+          // Create table
+          await adapter.executeWriteQuery(
+            `CREATE TABLE ${tableName} (${columnName} INTEGER PRIMARY KEY) STRICT`,
+          );
+
+          // Insert values using a recursive CTE for optimal performance
+          // This avoids the AST explosion and parsing overhead of massive VALUES clauses
+          const operator = input.step > 0 ? "<=" : ">=";
+          await adapter.executeWriteQuery(
+            `
+            WITH RECURSIVE
+              cnt(x) AS (
+                 SELECT ${input.start} WHERE ${input.start} ${operator} ${input.stop}
+                 UNION ALL
+                 SELECT x + (${input.step}) FROM cnt
+                  WHERE x + (${input.step}) ${operator} ${input.stop}
+              )
+            INSERT OR IGNORE INTO ${tableName} (${columnName})
+            SELECT x FROM cnt;
+            `
+          );
+          
+          await adapter.executeWriteQuery("RELEASE SAVEPOINT create_series_table");
+        } catch (error) {
+          await adapter.executeWriteQuery("ROLLBACK TO SAVEPOINT create_series_table");
+          await adapter.executeWriteQuery("RELEASE SAVEPOINT create_series_table");
+          throw error;
+        }
 
         // Count rows
         const countResult = await adapter.executeReadQuery(
