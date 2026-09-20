@@ -449,13 +449,13 @@ export function unquoteIdentifier(name: string): string {
   if (
     (first === '"' && last === '"') ||
     (first === "'" && last === "'") ||
-    (first === '\`' && last === '\`') ||
+    (first === '`' && last === '`') ||
     (first === '[' && last === ']')
   ) {
     const inner = name.slice(1, -1);
     if (first === '"') return inner.replace(/""/g, '"');
     if (first === "'") return inner.replace(/''/g, "'");
-    if (first === '\`') return inner.replace(/``/g, '\`');
+    if (first === '`') return inner.replace(/``/g, '`');
     if (first === '[') return inner; // SQLite typically doesn't escape brackets inside brackets
   }
   return name;
@@ -489,7 +489,7 @@ export function parseTableReference(ref: string): { schema?: string; table: stri
         inQuote = null;
       }
     } else {
-      if (char === '"' || char === "'" || char === "\`" || char === "[") {
+      if (char === '"' || char === "'" || char === '`' || char === "[") {
         inQuote = char;
       } else if (char === '.') {
         return {
