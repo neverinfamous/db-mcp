@@ -517,8 +517,8 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
           success: true,
           message:
             skippedTables.length > 0
-              ? `Database restored from '${input.sourcePath}' with ${skippedTables.length} item(s) skipped. Tables: ${((allBackupTables?.rows ?? [])).map(r => String(r["name"])).join(", ")}`
-              : `Database restored from '${input.sourcePath}'. Tables: ${((allBackupTables?.rows ?? [])).map(r => String(r["name"])).join(", ")}`,
+              ? `Database restored from '${input.sourcePath}' with ${skippedTables.length} item(s) skipped.`
+              : `Database restored from '${input.sourcePath}'.`,
           sourcePath: input.sourcePath,
           durationMs: duration,
           skippedTables: skippedTables.length > 0 ? skippedTables : undefined,
@@ -526,7 +526,6 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
             skippedTables.length > 0
               ? "Some items could not be restored due to missing modules (e.g., FTS5, R-Tree in WASM mode) or security validation rules."
               : undefined,
-          debugTables: allBackupTables?.rows
         };
       } catch (error: unknown) {
         return { ...formatHandlerError(error), sourcePath: input.sourcePath };
