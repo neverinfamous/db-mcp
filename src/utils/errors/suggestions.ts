@@ -381,6 +381,20 @@ const ERROR_SUGGESTIONS: {
       "Not enough parameter values provided for the prepared statement placeholders (?). Ensure params array matches the number of ? placeholders in the query.",
     category: ErrorCategory.QUERY,
   },
+  {
+    pattern: /too many terms in compound SELECT/i,
+    suggestion:
+      "Query exceeds SQLite's maximum allowed terms in a compound SELECT. Reduce the number of UNION/INTERSECT/EXCEPT clauses.",
+    category: ErrorCategory.QUERY,
+    code: "TOO_MANY_TERMS",
+  },
+  {
+    pattern: /Expression tree is too large/i,
+    suggestion:
+      "Query exceeds SQLite's maximum expression tree depth limit. Simplify the query by reducing nested operations or deeply chained expressions.",
+    category: ErrorCategory.QUERY,
+    code: "EXPRESSION_TREE_TOO_LARGE",
+  },
 
   // Connection errors
   {
