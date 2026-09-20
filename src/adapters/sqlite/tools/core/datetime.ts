@@ -9,7 +9,6 @@ import type {
 import { readOnly } from "../../../../utils/annotations.js";
 import {
   formatHandlerError,
-  ValidationError,
 } from "../../../../utils/errors/index.js";
 import { quoteIdentifier } from "../../../../utils/index.js";
 import { DateAddSchema, DateDiffSchema } from "../../schemas/core.js";
