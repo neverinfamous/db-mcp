@@ -1,3 +1,4 @@
+import { parseTableReference } from "../../../../utils/identifiers.js";
 /**
  * SpatiaLite system table prefixes to exclude when filtering
  */
@@ -35,17 +36,7 @@ const SPATIALITE_SYSTEM_INDEX_PREFIXES = [
  * Helper to extract base identifier by stripping schema prefix and quotes
  */
 function extractBaseIdentifier(name: string): string {
-  const parts = name.split(".");
-  let baseName = parts[parts.length - 1] || name;
-  if (
-    (baseName.startsWith('"') && baseName.endsWith('"')) ||
-    (baseName.startsWith('[') && baseName.endsWith(']')) ||
-    (baseName.startsWith('`') && baseName.endsWith('`')) ||
-    (baseName.startsWith("'") && baseName.endsWith("'"))
-  ) {
-    baseName = baseName.slice(1, -1);
-  }
-  return baseName.toLowerCase();
+  return parseTableReference(name).table.toLowerCase();
 }
 
 /**

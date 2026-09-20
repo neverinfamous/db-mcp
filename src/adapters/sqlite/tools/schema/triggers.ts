@@ -11,7 +11,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly, write, destructive } from "../../../../utils/annotations.js";
-import { quoteIdentifier, quoteSingleIdentifier } from "../../../../utils/index.js";
+import { quoteIdentifier, quoteSingleIdentifier, parseTableReference } from "../../../../utils/index.js";
 import { isSpatialiteSystemTable, isSpatialiteSystemTrigger } from "./system-filters.js";
 import {
   formatHandlerError,
@@ -70,17 +70,11 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
             );
           }
           
-          const parts = input.table.split(".");
-          if (parts.length === 2 && parts[0] && parts[1]) {
-            schemaPrefix = parts[0];
-            actualTableName = parts[1];
-          } else if (parts.length > 2) {
-            return formatHandlerError(
-              new ValidationError(
-                `Invalid table name '${input.table}': must use 'table' or 'schema.table' format`,
-              ),
-            );
+          const parsed = parseTableReference(input.table);
+          if (parsed.schema) {
+            schemaPrefix = parsed.schema;
           }
+          actualTableName = parsed.table;
           
           try {
             quoteIdentifier(input.table);
@@ -212,19 +206,8 @@ export function createCreateTriggerTool(
       }
 
       // Validate trigger name parts
-      const nameParts = input.name.split(".");
-      if (nameParts.length > 2) {
-        return {
-          ...formatHandlerError(
-            new ValidationError(
-              `Invalid trigger name '${input.name}': must use 'trigger' or 'schema.trigger' format`,
-            ),
-          ),
-          sql: "",
-        };
-      }
-      
-      const actualTriggerName = nameParts.length === 2 && nameParts[0] && nameParts[1] ? nameParts[1] : input.name;
+      const parsedName = parseTableReference(input.name);
+      const actualTriggerName = parsedName.table;
 
       if (isSpatialiteSystemTrigger(actualTriggerName)) {
         return {
@@ -255,22 +238,9 @@ export function createCreateTriggerTool(
         };
       }
 
-      let actualTableName = input.table;
-      let schemaPrefix: string | null = null;
-      const parts = input.table.split(".");
-      if (parts.length === 2 && parts[0] && parts[1]) {
-        schemaPrefix = parts[0];
-        actualTableName = parts[1];
-      } else if (parts.length > 2) {
-        return {
-          ...formatHandlerError(
-            new ValidationError(
-              `Invalid table name '${input.table}': must use 'table' or 'schema.table' format`,
-            ),
-          ),
-          sql: "",
-        };
-      }
+      const parsedTable = parseTableReference(input.table);
+      let actualTableName = parsedTable.table;
+      let schemaPrefix: string | null = parsedTable.schema ?? null;
 
       // Verify table exists
       try {
@@ -361,9 +331,8 @@ export function createCreateTriggerTool(
         // Event with optional column list
         if (input.columns && input.columns.length > 0) {
           const quotedCols = input.columns.map((c) => {
-            const parts = c.split(".");
-            const colName = parts.length > 1 ? parts[parts.length - 1] ?? c : c;
-            return quoteSingleIdentifier(colName);
+            const parsedCol = parseTableReference(c);
+            return quoteSingleIdentifier(parsedCol.table);
           });
           parts.push(`${input.event} OF ${quotedCols.join(", ")}`);
         } else {
@@ -432,16 +401,9 @@ export function createDropTriggerTool(adapter: SqliteAdapter): ToolDefinition {
         );
       }
 
-      const parts = input.name.split(".");
-      if (parts.length > 2) {
-        return formatHandlerError(
-          new ValidationError(
-            `Invalid trigger name '${input.name}': must use 'trigger' or 'schema.trigger' format`,
-          ),
-        );
-      }
-      const actualTriggerName = parts.length === 2 && parts[0] && parts[1] ? parts[1] : input.name;
-      const schemaPrefix = parts.length === 2 && parts[0] ? parts[0] : null;
+      const parsed = parseTableReference(input.name);
+      const actualTriggerName = parsed.table;
+      const schemaPrefix = parsed.schema ?? null;
 
       if (isSpatialiteSystemTrigger(actualTriggerName)) {
         return formatHandlerError(

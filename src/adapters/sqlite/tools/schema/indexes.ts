@@ -19,7 +19,7 @@ import {
   idempotent,
   destructive,
 } from "../../../../utils/annotations.js";
-import { quoteIdentifier } from "../../../../utils/index.js";
+import { quoteIdentifier, parseTableReference } from "../../../../utils/index.js";
 import { validateTableExists } from "../column-validation.js";
 import {
   formatHandlerError,
@@ -66,21 +66,11 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
       let actualTableName: string | undefined = input.table;
 
       if (input.table !== undefined) {
-        const parts = input.table.split(".");
-        if (parts.length === 2 && parts[0] && parts[1]) {
-          schemaPrefix = parts[0];
-          actualTableName = parts[1];
-        } else if (parts.length > 2) {
-          return {
-            ...formatHandlerError(
-              new ValidationError(
-                `Invalid table name '${input.table}': must use 'table' or 'schema.table' format`,
-              ),
-            ),
-            count: 0,
-            indexes: [],
-          };
+        const parsed = parseTableReference(input.table);
+        if (parsed.schema) {
+          schemaPrefix = parsed.schema;
         }
+        actualTableName = parsed.table;
       }
 
       let sql: string;
@@ -259,25 +249,16 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
       let actualIndexName = input.indexName;
 
       // Extract schema from table if provided
-      const tableParts = input.table.split(".");
-      if (tableParts.length === 2 && tableParts[0] && tableParts[1]) {
-        schemaPrefix = tableParts[0];
-        actualTableName = tableParts[1];
-      } else if (tableParts.length > 2) {
-        return {
-          ...formatHandlerError(
-            new ValidationError(
-              `Invalid table name '${input.table}': must use 'table' or 'schema.table' format`,
-            ),
-          ),
-          sql: "",
-        };
+      const parsedTable = parseTableReference(input.table);
+      if (parsedTable.schema) {
+        schemaPrefix = parsedTable.schema;
       }
+      actualTableName = parsedTable.table;
 
       // Extract schema from indexName if provided (overrides table schema if both provided)
-      const indexParts = input.indexName.split(".");
-      if (indexParts.length === 2 && indexParts[0] && indexParts[1]) {
-        const indexSchema = indexParts[0];
+      const parsedIndex = parseTableReference(input.indexName);
+      if (parsedIndex.schema) {
+        const indexSchema = parsedIndex.schema;
         if (schemaPrefix && schemaPrefix.toLowerCase() !== indexSchema.toLowerCase()) {
           return {
             ...formatHandlerError(
@@ -289,17 +270,8 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
           };
         }
         schemaPrefix = indexSchema;
-        actualIndexName = indexParts[1];
-      } else if (indexParts.length > 2) {
-        return {
-          ...formatHandlerError(
-            new ValidationError(
-              `Invalid index name '${input.indexName}': must use 'index' or 'schema.index' format`,
-            ),
-          ),
-          sql: "",
-        };
       }
+      actualIndexName = parsedIndex.table;
 
       const fullIndexName = schemaPrefix 
         ? `${quoteIdentifier(schemaPrefix)}.${quoteIdentifier(actualIndexName)}`
@@ -402,16 +374,9 @@ export function createDropIndexTool(adapter: SqliteAdapter): ToolDefinition {
         );
       }
 
-      const parts = input.indexName.split(".");
-      if (parts.length > 2) {
-        return formatHandlerError(
-          new ValidationError(
-            `Invalid index name '${input.indexName}': must use 'index' or 'schema.index' format`,
-          ),
-        );
-      }
-      const actualIndexName = parts.length === 2 && parts[0] && parts[1] ? parts[1] : input.indexName;
-      const schemaPrefix = parts.length === 2 && parts[0] ? parts[0] : null;
+      const parsed = parseTableReference(input.indexName);
+      const actualIndexName = parsed.table;
+      const schemaPrefix = parsed.schema ?? null;
 
       if (isSpatialiteSystemIndex(actualIndexName)) {
         return formatHandlerError(

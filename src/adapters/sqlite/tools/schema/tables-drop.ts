@@ -3,7 +3,7 @@ import { logger } from "../../../../utils/logger/index.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type { ToolDefinition, RequestContext } from "../../../../types/index.js";
 import { destructive } from "../../../../utils/annotations.js";
-import { quoteIdentifier } from "../../../../utils/index.js";
+import { quoteIdentifier, parseTableReference } from "../../../../utils/index.js";
 import { formatHandlerError, ValidationError, ResourceNotFoundError } from "../../../../utils/errors/index.js";
 import { resolveAliases } from "../../types.js";
 import { isSpatialiteSystemTable } from "./system-filters.js";
@@ -45,8 +45,8 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
         );
       }
 
-      const parts = input.table.split(".");
-      const baseTableName = parts.length === 2 && parts[0] && parts[1] ? parts[1] : input.table;
+      const parsed = parseTableReference(input.table);
+      const baseTableName = parsed.table;
 
       // Protect SQLite internal and SpatiaLite system tables
       if (isSpatialiteSystemTable(baseTableName) || baseTableName.toLowerCase().startsWith("sqlite_")) {
@@ -62,9 +62,9 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
       let checkQuery = `SELECT 1 FROM sqlite_master WHERE type='table' AND name=? COLLATE NOCASE`;
       let tableNameToCheck = input.table;
       
-      if (parts.length === 2 && parts[0] && parts[1]) {
-        checkQuery = `SELECT 1 FROM ${quoteIdentifier(parts[0])}.sqlite_master WHERE type='table' AND name=? COLLATE NOCASE`;
-        tableNameToCheck = parts[1];
+      if (parsed.schema) {
+        checkQuery = `SELECT 1 FROM ${quoteIdentifier(parsed.schema)}.sqlite_master WHERE type='table' AND name=? COLLATE NOCASE`;
+        tableNameToCheck = parsed.table;
       }
       
       let tableExists = false;
