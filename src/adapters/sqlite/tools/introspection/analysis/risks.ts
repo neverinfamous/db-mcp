@@ -241,10 +241,13 @@ export function createMigrationRisksTool(
             // Track table creations in this batch to prevent false alarms on DROP
             if (/^CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TABLE/i.test(cleanedPart)) {
               const createTableRegex =
-                /CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:(?:\w+|"[^"]+"|'[^']+'|`[^`]+`|\[[^\]]+\])\.)?(?:"([^"]+)"|'([^']+)'|`([^`]+)`|\[([^\]]+)\]|(\w+))/i;
+                /CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:(?:\w+|"(?:[^"]|"")+"|'(?:[^']|'')+'|`(?:[^`]|``)+`|\[[^\]]+\])\.)?(?:"((?:[^"]|"")+)"|'((?:[^']|'')*)'|`((?:[^`]|``)+)`|\[([^\]]+)\]|(\w+))/i;
               const match = createTableRegex.exec(cleanedPart);
-              const tableName = match?.[1] ?? match?.[2] ?? match?.[3] ?? match?.[4] ?? match?.[5];
+              let tableName = match?.[1] ?? match?.[2] ?? match?.[3] ?? match?.[4] ?? match?.[5];
               if (tableName) {
+                if (match?.[1]) tableName = tableName.replace(/""/g, '"');
+                else if (match?.[2]) tableName = tableName.replace(/''/g, "'");
+                else if (match?.[3]) tableName = tableName.replace(/``/g, "`");
                 createdInBatch.add(tableName.toLowerCase());
               }
             }
@@ -362,14 +365,19 @@ export function createMigrationRisksTool(
             // DROP TABLE risks
             if (/^DROP\s+TABLE/i.test(cleanedPart)) {
               const dropTableRegex =
-                /DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:(?:\w+|"[^"]+"|'[^']+'|`[^`]+`|\[[^\]]+\])\.)?(?:"([^"]+)"|'([^']+)'|`([^`]+)`|\[([^\]]+)\]|(\w+))/i;
+                /DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:(?:\w+|"(?:[^"]|"")+"|'(?:[^']|'')+'|`(?:[^`]|``)+`|\[[^\]]+\])\.)?(?:"((?:[^"]|"")+)"|'((?:[^']|'')*)'|`((?:[^`]|``)+)`|\[([^\]]+)\]|(\w+))/i;
               const tableMatch = dropTableRegex.exec(cleanedPart);
-              const tableName =
+              let tableName =
                 tableMatch?.[1] ??
                 tableMatch?.[2] ??
                 tableMatch?.[3] ??
                 tableMatch?.[4] ??
                 tableMatch?.[5];
+              if (tableName) {
+                if (tableMatch?.[1]) tableName = tableName.replace(/""/g, '"');
+                else if (tableMatch?.[2]) tableName = tableName.replace(/''/g, "'");
+                else if (tableMatch?.[3]) tableName = tableName.replace(/``/g, "`");
+              }
               
               const lowerTableName = tableName?.toLowerCase();
               if (lowerTableName && createdInBatch.has(lowerTableName)) {
