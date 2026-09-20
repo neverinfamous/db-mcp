@@ -114,6 +114,13 @@ const ERROR_SUGGESTIONS: {
     code: "FUNCTION_NOT_FOUND",
   },
   {
+    pattern: /error in table .* after drop column/i,
+    suggestion:
+      "Cannot drop a column that is referenced by a CHECK constraint, foreign key, view, or trigger. Drop those dependent objects first.",
+    category: ErrorCategory.VALIDATION,
+    code: "DROP_COLUMN_FAILED",
+  },
+  {
     pattern: /no such column[:\s]*(['"]?)([a-zA-Z0-9_.]+)\1/i,
     suggestion:
       "Column not found. Use sqlite_describe_table to see available columns.",
@@ -349,13 +356,7 @@ const ERROR_SUGGESTIONS: {
     category: ErrorCategory.VALIDATION,
     code: "DROP_INDEX_FAILED",
   },
-  {
-    pattern: /error in table .* after drop column/i,
-    suggestion:
-      "Cannot drop a column that is referenced by a CHECK constraint, foreign key, view, or trigger. Drop those dependent objects first.",
-    category: ErrorCategory.VALIDATION,
-    code: "DROP_COLUMN_FAILED",
-  },
+
   {
     pattern: /NOT NULL constraint failed/i,
     suggestion:
