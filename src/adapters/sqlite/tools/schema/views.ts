@@ -342,7 +342,7 @@ export function createListViewsTool(adapter: SqliteAdapter): ToolDefinition {
         let sql = `SELECT schema_name, name, sql FROM (\n  ${unionParts.join("\n  UNION ALL\n  ")}\n)`;
         
         if (input.pattern) {
-          sql += ` WHERE name LIKE ?`;
+          sql += ` WHERE (CASE WHEN schema_name = 'main' THEN name ELSE schema_name || '.' || name END) LIKE ?`;
           queryParams.push(input.pattern);
         }
         sql += ` ORDER BY schema_name, name`;
