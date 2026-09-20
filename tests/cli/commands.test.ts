@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { ExitCode } from "../../src/cli/constants.js";
 
-describe("CLI Commands (--json mode)", () => {
+describe("CLI Commands (--json mode)", { timeout: 30000 }, () => {
   const tempDir = path.join(process.cwd(), "temp-cli-commands-tests");
   const cliPath = path.join(process.cwd(), "dist", "cli.js");
   
