@@ -6,8 +6,7 @@ import {
   ResourceNotFoundError,
   ValidationError,
 } from "../../../../utils/errors/index.js";
-import { DbMcpError } from "../../../../utils/errors/base.js";
-import { ErrorCategory } from "../../../../utils/errors/categories.js";
+
 
 /**
  * Coerce string-typed numbers to actual numbers.
@@ -112,10 +111,9 @@ export async function validateOrderByColumns(
     const colName = firstToken.replace(/^"|"$/g, "");
     // Reject expression-like tokens instead of skipping them (CWE-89 remediation)
     if (/[;()+*/]/.test(colName)) {
-      throw new DbMcpError(
+      throw new ValidationError(
         `Invalid ORDER BY expression: '${colName}' contains disallowed characters. Only column names with optional ASC/DESC/NULLS FIRST/LAST are permitted.`,
         "NATIVE_WINDOW_INVALID_ORDERBY",
-        ErrorCategory.VALIDATION,
       );
     }
     
@@ -124,10 +122,9 @@ export async function validateOrderByColumns(
       const token = tokens[i]?.toUpperCase();
       if (!token) continue;
       if (!["ASC", "DESC", "NULLS", "FIRST", "LAST"].includes(token)) {
-        throw new DbMcpError(
+        throw new ValidationError(
           `Invalid ORDER BY expression: unrecognized token '${token}'. Only ASC, DESC, NULLS FIRST, and NULLS LAST are permitted after the column name.`,
           "NATIVE_WINDOW_INVALID_ORDERBY",
-          ErrorCategory.VALIDATION,
         );
       }
     }
@@ -363,13 +360,12 @@ export function validateDefaultValue(value: string): void {
   // Allow single-quoted string literals (supports '' for escaped quotes)
   if (/^'(?:[^']|'')*'$/.test(value)) return;
 
-  // Allow NULL keyword
-  if (/^NULL$/i.test(value)) return;
+  // Allow NULL, TRUE, FALSE keywords
+  if (/^(NULL|TRUE|FALSE)$/i.test(value)) return;
 
-  throw new DbMcpError(
-    `Invalid default value: '${value}'. Only numeric literals, single-quoted strings, or NULL are permitted.`,
+  throw new ValidationError(
+    `Invalid default value: '${value}'. Only numeric literals, single-quoted strings, or NULL/TRUE/FALSE are permitted.`,
     "NATIVE_WINDOW_INVALID_DEFAULT",
-    ErrorCategory.VALIDATION,
   );
 }
 
