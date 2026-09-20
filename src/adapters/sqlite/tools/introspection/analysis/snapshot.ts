@@ -164,6 +164,7 @@ export async function captureSchemaSnapshot(
           FROM sqlite_master m
           LEFT JOIN pragma_table_info(m.name) p
           WHERE m.name IN (${placeholders})
+          ORDER BY m.name, p.cid
         `;
         const batchResult = await adapter.executeReadQuery(query, batch);
         const rows = batchResult.rows ?? [];
@@ -192,7 +193,8 @@ export async function captureSchemaSnapshot(
                p.*
              FROM sqlite_master m
              JOIN pragma_table_info(m.name) p
-             WHERE m.name IN (${placeholders})`,
+             WHERE m.name IN (${placeholders})
+             ORDER BY m.name, p.cid`,
             batch
           );
           for (const row of vBatchedResult.rows ?? []) {

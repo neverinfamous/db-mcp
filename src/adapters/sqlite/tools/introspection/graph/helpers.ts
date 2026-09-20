@@ -89,7 +89,7 @@ export async function buildForeignKeyGraph(
       const sql = row["sql"] as string;
       if (sql) {
         const match = /^\s*CREATE\s+VIRTUAL\s+TABLE\s+(?:(?:`[^`]+`)|(?:"[^"]+")|(?:\[[^\]]+\])|(?:[a-zA-Z0-9_]+))\s+USING\s+([a-zA-Z0-9_]+)/i.exec(sql);
-        if (match && match[1]) {
+        if (match?.[1]) {
           const v = row["name"] as string;
           virtualTableNames.add(v);
           const moduleName = match[1].toLowerCase();
@@ -129,14 +129,16 @@ export async function buildForeignKeyGraph(
     const batchedFkResult = await adapter.executeReadQuery(
       `SELECT 
          m.name as tableName, 
+         fk.id as fkId,
          fk."table" as toTable, 
-         fk."from" as fromColumn, 
-         fk."to" as toColumn, 
-         fk.on_delete as onDelete, 
-         fk.on_update as onUpdate
+         GROUP_CONCAT(fk."from", ', ') as fromColumn, 
+         GROUP_CONCAT(fk."to", ', ') as toColumn, 
+         MAX(fk.on_delete) as onDelete, 
+         MAX(fk.on_update) as onUpdate
        FROM sqlite_master m
        JOIN pragma_foreign_key_list(m.name) fk
-       WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite_%'`
+       WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite_%'
+       GROUP BY m.name, fk.id`
     );
     
     for (const row of batchedFkResult.rows ?? []) {
@@ -172,21 +174,35 @@ export async function buildForeignKeyGraph(
         const fkResult = await adapter.executeReadQuery(
           `PRAGMA foreign_key_list(${quoteIdentifier(tableName)})`
         );
+        
+        const groupedFks = new Map<number, ForeignKeyInfo>();
         for (const row of fkResult.rows ?? []) {
+          const fkId = Number(row["id"]) || 0;
           const rawToTable = row["table"] as string;
           const toTable = canonicalNames.get(rawToTable.toLowerCase()) || rawToTable;
           
-          const info: ForeignKeyInfo = {
-            fromTable: tableName,
-            toTable: toTable,
-            fromColumn: row["from"] as string,
-            toColumn: row["to"] as string,
-            onDelete: (row["on_delete"] as string) || "NO ACTION",
-            onUpdate: (row["on_update"] as string) || "NO ACTION",
-          };
+          if (!groupedFks.has(fkId)) {
+            groupedFks.set(fkId, {
+              fromTable: tableName,
+              toTable: toTable,
+              fromColumn: row["from"] as string,
+              toColumn: row["to"] as string,
+              onDelete: (row["on_delete"] as string) || "NO ACTION",
+              onUpdate: (row["on_update"] as string) || "NO ACTION",
+            });
+          } else {
+            const existing = groupedFks.get(fkId);
+            if (existing) {
+              existing.fromColumn += `, ${row["from"] as string}`;
+              existing.toColumn += `, ${row["to"] as string}`;
+            }
+          }
+        }
+        
+        for (const info of groupedFks.values()) {
           fkInfo.push(info);
           edges.push({
-            from: tableName,
+            from: info.fromTable,
             to: info.toTable,
             fromColumn: info.fromColumn,
             toColumn: info.toColumn,
