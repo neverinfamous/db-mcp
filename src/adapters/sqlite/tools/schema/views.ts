@@ -18,7 +18,7 @@ import {
   idempotent,
   destructive,
 } from "../../../../utils/annotations.js";
-import { quoteIdentifier } from "../../../../utils/index.js";
+import { quoteIdentifier, parseTableReference } from "../../../../utils/index.js";
 import { formatHandlerError, ValidationError, ResourceNotFoundError } from "../../../../utils/errors/index.js";
 import { resolveAliases } from "../../types.js";
 import {
@@ -126,9 +126,26 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
           };
         }
 
-        const parts = input.viewName.split(".");
-        const actualViewName = parts.length === 2 && parts[1] ? parts[1] : input.viewName;
-        const schemaPrefix = parts.length === 2 && parts[0] ? parts[0] : null;
+        const parsed = parseTableReference(input.viewName);
+        let schemaPrefix = parsed.schema ?? null;
+        let actualViewName = parsed.table;
+
+        const unquote = (name: string) => {
+          if (
+            (name.startsWith('"') && name.endsWith('"')) ||
+            (name.startsWith('[') && name.endsWith(']')) ||
+            (name.startsWith('`') && name.endsWith('`')) ||
+            (name.startsWith("'") && name.endsWith("'"))
+          ) {
+            return name.slice(1, -1).replace(/""/g, '"').replace(/\]\]/g, ']').replace(/``/g, '`').replace(/''/g, "'");
+          }
+          return name;
+        };
+
+        actualViewName = unquote(actualViewName);
+        if (schemaPrefix) {
+          schemaPrefix = unquote(schemaPrefix);
+        }
 
         // Check for SpatiaLite system views
         if (isSpatialiteSystemView(actualViewName)) {
@@ -405,9 +422,26 @@ export function createDropViewTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
-        const parts = input.viewName.split(".");
-        const actualViewName = parts.length === 2 && parts[1] ? parts[1] : input.viewName;
-        const schemaPrefix = parts.length === 2 && parts[0] ? parts[0] : null;
+        const parsed = parseTableReference(input.viewName);
+        let schemaPrefix = parsed.schema ?? null;
+        let actualViewName = parsed.table;
+
+        const unquote = (name: string) => {
+          if (
+            (name.startsWith('"') && name.endsWith('"')) ||
+            (name.startsWith('[') && name.endsWith(']')) ||
+            (name.startsWith('`') && name.endsWith('`')) ||
+            (name.startsWith("'") && name.endsWith("'"))
+          ) {
+            return name.slice(1, -1).replace(/""/g, '"').replace(/\]\]/g, ']').replace(/``/g, '`').replace(/''/g, "'");
+          }
+          return name;
+        };
+
+        actualViewName = unquote(actualViewName);
+        if (schemaPrefix) {
+          schemaPrefix = unquote(schemaPrefix);
+        }
 
         // Check for SpatiaLite system views or SQLite internal views
         if (
