@@ -12,7 +12,7 @@ import type {
 } from "../../../../types/index.js";
 import { readOnly, admin } from "../../../../utils/annotations.js";
 import { quoteIdentifier, parseTableReference } from "../../../../utils/index.js";
-import { formatHandlerError, ResourceNotFoundError } from "../../../../utils/errors/index.js";
+import { formatHandlerError, ResourceNotFoundError, ValidationError } from "../../../../utils/errors/index.js";
 import { DbstatOutputSchema } from "../../schemas/virtual.js";
 import {
   buildProgressContext,
@@ -314,6 +314,14 @@ export function createVacuumTool(adapter: SqliteAdapter): ToolDefinition {
         return formatHandlerError(error);
       }
       const progress = buildProgressContext(context);
+
+      if (input.schema?.toLowerCase() === "temp") {
+        return formatHandlerError(new ValidationError(
+          "Cannot vacuum the temp database.",
+          "VALIDATION_ERROR",
+          { suggestion: "Vacuum the main database or an attached database instead." }
+        ));
+      }
 
       // Phase 1: Starting vacuum
       await sendProgress(progress, 1, 2, "Starting vacuum operation...");

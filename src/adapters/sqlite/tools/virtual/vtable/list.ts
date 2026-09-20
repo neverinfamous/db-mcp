@@ -27,7 +27,8 @@ export function createListVirtualTablesTool(
 
         // Retrieve all databases (main, temp, attached)
         const dbsRes = await adapter.executeReadQuery("PRAGMA database_list");
-        const databases = dbsRes.rows?.map(r => r["name"] as string) ?? ["main"];
+        const databases = (dbsRes.rows?.map(r => r["name"] as string) ?? ["main"])
+          .filter(name => name.toLowerCase() !== "temp");
 
         const virtualTables: { schema: string; name: string; module: string; sql: string }[] = [];
 
