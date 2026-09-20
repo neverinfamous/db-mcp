@@ -15,6 +15,10 @@ export const RowNumberSchema = z.object({
     .array(WhereConditionSchema)
     .optional()
     .describe("Optional WHERE clause conditions"),
+  whereClause: z
+    .string()
+    .optional()
+    .describe("Deprecated: Use conditions instead"),
   limit: z.preprocess(
     coerceNumber,
     z.number().int().min(1).max(1000).optional().default(20).describe("Maximum rows to return"),
@@ -41,6 +45,10 @@ export const RankSchema = z.object({
     .array(WhereConditionSchema)
     .optional()
     .describe("Optional WHERE clause conditions"),
+  whereClause: z
+    .string()
+    .optional()
+    .describe("Deprecated: Use conditions instead"),
   limit: z.preprocess(
     coerceNumber,
     z.number().int().min(1).max(1000).optional().default(20).describe("Maximum rows to return"),
@@ -84,6 +92,10 @@ export const LagLeadSchema = z.object({
     .array(WhereConditionSchema)
     .optional()
     .describe("Optional WHERE clause conditions"),
+  whereClause: z
+    .string()
+    .optional()
+    .describe("Deprecated: Use conditions instead"),
   limit: z.preprocess(
     coerceNumber,
     z.number().int().min(1).max(1000).optional().default(20).describe("Maximum rows to return"),
@@ -106,6 +118,10 @@ export const RunningTotalSchema = z.object({
     .array(WhereConditionSchema)
     .optional()
     .describe("Optional WHERE clause conditions"),
+  whereClause: z
+    .string()
+    .optional()
+    .describe("Deprecated: Use conditions instead"),
   limit: z.preprocess(
     coerceNumber,
     z.number().int().min(1).max(1000).optional().default(20).describe("Maximum rows to return"),
@@ -129,6 +145,10 @@ export const MovingAverageSchema = z.object({
     .array(WhereConditionSchema)
     .optional()
     .describe("Optional WHERE clause conditions"),
+  whereClause: z
+    .string()
+    .optional()
+    .describe("Deprecated: Use conditions instead"),
   limit: z.preprocess(
     coerceNumber,
     z.number().int().min(1).max(1000).optional().default(20).describe("Maximum rows to return"),
@@ -151,6 +171,10 @@ export const NtileSchema = z.object({
     .array(WhereConditionSchema)
     .optional()
     .describe("Optional WHERE clause conditions"),
+  whereClause: z
+    .string()
+    .optional()
+    .describe("Deprecated: Use conditions instead"),
   limit: z.preprocess(
     coerceNumber,
     z.number().int().min(1).max(1000).optional().default(20).describe("Maximum rows to return"),

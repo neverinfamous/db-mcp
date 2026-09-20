@@ -61,9 +61,10 @@ export function createNtileTool(adapter: NativeSqliteAdapter): ToolDefinition {
                 FROM ${quoteIdentifier(input.table)}
             `;
 
-        if (input.conditions) {
+        if (input.conditions || ('whereClause' in input && input.whereClause)) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(
             input.conditions,
+            ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined)
           );
           if (whereSql !== "") {
             sql += ` WHERE ${whereSql}`;
