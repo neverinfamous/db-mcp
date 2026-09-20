@@ -133,10 +133,8 @@ export function createRegexExtractTool(adapter: SqliteAdapter): ToolDefinition {
             queryParams.push(...whereParams);
           }
         }
+        // Always fetch a large chunk because we filter in JavaScript
         sql += ` LIMIT 10000`;
-        if (input.offset !== undefined) {
-          sql += ` OFFSET ${input.offset}`;
-        }
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 
@@ -165,11 +163,15 @@ export function createRegexExtractTool(adapter: SqliteAdapter): ToolDefinition {
             return value;
         });
 
-        const extractResults = executeRegexSafely(input.pattern, values, "extract", input.groupIndex, input.limit ?? 100) as (string | null | undefined)[];
+        const targetLimit = input.limit ?? 100;
+        const targetOffset = input.offset ?? 0;
+        const totalMatchesNeeded = targetOffset + targetLimit;
+
+        const extractResults = executeRegexSafely(input.pattern, values, "extract", input.groupIndex, totalMatchesNeeded) as (string | null | undefined)[];
 
         const extracts = [];
         for (let i = 0; i < rawRows.length; i++) {
-            if (extracts.length >= (input.limit ?? 100)) break;
+            if (extracts.length >= totalMatchesNeeded) break;
             const extracted = extractResults[i];
             const row = rawRows[i];
             if (extracted !== undefined && row) {
@@ -177,10 +179,12 @@ export function createRegexExtractTool(adapter: SqliteAdapter): ToolDefinition {
             }
         }
 
+        const paginatedExtracts = extracts.slice(targetOffset);
+
         return {
           success: true,
-          rowCount: extracts.length,
-          matches: extracts,
+          rowCount: paginatedExtracts.length,
+          matches: paginatedExtracts,
         };
       } catch (error: unknown) {
         return formatHandlerError(error);
@@ -218,10 +222,8 @@ export function createRegexMatchTool(adapter: SqliteAdapter): ToolDefinition {
             queryParams.push(...whereParams);
           }
         }
+        // Always fetch a large chunk because we filter in JavaScript
         sql += ` LIMIT 10000`;
-        if (input.offset !== undefined) {
-          sql += ` OFFSET ${input.offset}`;
-        }
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 
@@ -250,21 +252,27 @@ export function createRegexMatchTool(adapter: SqliteAdapter): ToolDefinition {
             return value;
         });
 
-        const matchResults = executeRegexSafely(input.pattern, values, "match", 0, input.limit ?? 100) as (boolean | undefined)[];
+        const targetLimit = input.limit ?? 100;
+        const targetOffset = input.offset ?? 0;
+        const totalMatchesNeeded = targetOffset + targetLimit;
+
+        const matchResults = executeRegexSafely(input.pattern, values, "match", 0, totalMatchesNeeded) as (boolean | undefined)[];
         
         const matches = [];
         for (let i = 0; i < rawRows.length; i++) {
-            if (matches.length >= (input.limit ?? 100)) break;
+            if (matches.length >= totalMatchesNeeded) break;
             const row = rawRows[i];
             if (matchResults[i] && row) {
                 matches.push({ ...row });
             }
         }
 
+        const paginatedMatches = matches.slice(targetOffset);
+
         return {
           success: true,
-          rowCount: matches.length,
-          matches,
+          rowCount: paginatedMatches.length,
+          matches: paginatedMatches,
         };
       } catch (error: unknown) {
         return formatHandlerError(error);
