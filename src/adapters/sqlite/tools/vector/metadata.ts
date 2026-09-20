@@ -62,7 +62,7 @@ export function createVectorCountTool(adapter: SqliteAdapter): ToolDefinition {
             }
           } else if (input.vectorColumn) {
             const vc = quoteSingleIdentifier(input.vectorColumn);
-            sql += ` WHERE CASE WHEN json_valid(${vc}, 9) THEN json_array_length(${vc}) = ${input.dimensions} AND NOT EXISTS (SELECT 1 FROM json_each(${vc}) WHERE type NOT IN ('integer', 'real')) WHEN typeof(${vc}) = 'blob' THEN (length(${vc}) / 4) = ${input.dimensions} ELSE 0 END`;
+            sql += ` WHERE CASE WHEN json_valid(${vc}, 9) THEN json_array_length(${vc}) = ${input.dimensions} AND NOT EXISTS (SELECT 1 FROM json_each(${vc}) WHERE type NOT IN ('integer', 'real')) WHEN typeof(${vc}) = 'blob' THEN length(${vc}) = ${input.dimensions * 4} ELSE 0 END`;
           } else {
             throw new ValidationError(`Cannot filter by dimensions: table '${input.table}' does not have a 'dimensions' column and 'vectorColumn' was not provided`);
           }
