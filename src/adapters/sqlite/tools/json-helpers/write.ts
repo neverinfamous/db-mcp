@@ -28,6 +28,7 @@ import { write } from "../../../../utils/annotations.js";
 import {
   quoteIdentifier,
   validateJsonPath,
+  parseTableReference,
 } from "../../../../utils/index.js";
 import { isJsonbSupported } from "../../json-utils.js";
 import {
@@ -434,7 +435,10 @@ export function createJsonCollectionTool(
         const sqls: string[] = [];
 
         // Check if table already exists using PRAGMA table_info which respects schema prefixes
-        const checkSql = `PRAGMA table_info(${safeTableName})`;
+        const parsed = parseTableReference(input.tableName);
+        const checkSql = parsed.schema 
+          ? `PRAGMA "${parsed.schema.replace(/"/g, '""')}".table_info("${parsed.table.replace(/"/g, '""')}")`
+          : `PRAGMA table_info("${parsed.table.replace(/"/g, '""')}")`;
         const checkResult = await adapter.executeReadQuery(checkSql, []);
         const tableExists = checkResult.rows && checkResult.rows.length > 0;
         
