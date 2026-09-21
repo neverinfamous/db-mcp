@@ -243,8 +243,9 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
 
         const rawVector = row["__db_mcp_vector_data__"];
         if (rawVector === undefined || rawVector === null) {
+          const availableCols = Object.keys(row).filter(k => k !== "__db_mcp_vector_data__").join(", ");
           throw new ValidationError(
-            `Column '${input.vectorColumn}' not found or contains NULL. Available columns: ${Object.keys(row).join(", ")}`
+            `Column '${input.vectorColumn}' not found or contains NULL. Available columns: ${availableCols}`
           );
         }
         const vectorData = parseVector(rawVector);
