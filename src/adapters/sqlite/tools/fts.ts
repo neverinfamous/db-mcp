@@ -99,7 +99,7 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
         let pragmaQuery = "SELECT type FROM pragma_table_list(?) WHERE LOWER(name) = LOWER(?)";
         const pragmaParams: unknown[] = [targetTableBaseName, targetTableBaseName];
         if (tSchema) {
-           pragmaQuery = "SELECT type FROM pragma_table_list(?, ?) WHERE LOWER(name) = LOWER(?)";
+           pragmaQuery = "SELECT type FROM pragma_table_list(?) WHERE LOWER(schema) = LOWER(?) AND LOWER(name) = LOWER(?)";
            pragmaParams.length = 0;
            pragmaParams.push(targetTableBaseName, tSchema, targetTableBaseName);
         }
@@ -143,7 +143,7 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
           let contentPragmaQuery = "SELECT type, wr FROM pragma_table_list(?) WHERE LOWER(name) = LOWER(?)";
           const contentPragmaParams: unknown[] = [contentTableBaseName, contentTableBaseName];
           if (cSchema) {
-             contentPragmaQuery = "SELECT type, wr FROM pragma_table_list(?, ?) WHERE LOWER(name) = LOWER(?)";
+             contentPragmaQuery = "SELECT type, wr FROM pragma_table_list(?) WHERE LOWER(schema) = LOWER(?) AND LOWER(name) = LOWER(?)";
              contentPragmaParams.length = 0;
              contentPragmaParams.push(contentTableBaseName, cSchema, contentTableBaseName);
           }

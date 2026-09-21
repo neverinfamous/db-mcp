@@ -194,7 +194,7 @@ export function createTextSentimentTool(
         let pragmaQuery = "SELECT type, wr FROM pragma_table_list(?) WHERE LOWER(name) = LOWER(?)";
         const pragmaParams: unknown[] = [tableBaseName, tableBaseName];
         if (tSchema) {
-           pragmaQuery = "SELECT type, wr FROM pragma_table_list(?, ?) WHERE LOWER(name) = LOWER(?)";
+           pragmaQuery = "SELECT type, wr FROM pragma_table_list(?) WHERE LOWER(schema) = LOWER(?) AND LOWER(name) = LOWER(?)";
            pragmaParams.length = 0;
            pragmaParams.push(tableBaseName, tSchema, tableBaseName);
         }
