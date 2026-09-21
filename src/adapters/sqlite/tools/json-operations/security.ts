@@ -156,8 +156,19 @@ export function createJsonSecurityScanTool(
           try {
             parsed =
               typeof jsonData === "string" ? JSON.parse(jsonData) : jsonData;
-          } catch {
-            // Skip unparseable rows
+          } catch (rowError: unknown) {
+            const isTooDeep = rowError instanceof Error && rowError.message === "Maximum call stack size exceeded";
+            const mapKey = `malformed_json:${isTooDeep ? "_too_deep" : "_parse_error"}`;
+            const existing = issueMap.get(mapKey);
+            if (existing) {
+              existing.count++;
+            } else {
+              issueMap.set(mapKey, {
+                type: "malformed_json",
+                key: isTooDeep ? "_too_deep" : "_parse_error",
+                count: 1,
+              });
+            }
             continue;
           }
 
