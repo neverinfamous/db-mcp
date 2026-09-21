@@ -133,14 +133,21 @@ export function createRegexExtractTool(adapter: SqliteAdapter): ToolDefinition {
             queryParams.push(...whereParams);
           }
         }
-        // Always fetch a large chunk because we filter in JavaScript
-        sql += ` LIMIT 10000`;
+        const targetLimit = input.limit ?? 100;
+        const targetOffset = input.offset ?? 0;
+        const totalMatchesNeeded = targetOffset + targetLimit;
 
-        const result = await adapter.executeReadQuery(sql, queryParams);
+        const extracts: Record<string, unknown>[] = [];
+        let currentSqlOffset = 0;
+        const chunkSize = 10000;
 
-        // Apply regex safely in JavaScript
-        const rawRows = result.rows ?? [];
-        const values = rawRows.map(row => {
+        while (extracts.length < totalMatchesNeeded) {
+          const chunkSql = sql + ` LIMIT ${chunkSize} OFFSET ${currentSqlOffset}`;
+          const result = await adapter.executeReadQuery(chunkSql, queryParams);
+          const rawRows = result.rows ?? [];
+          if (rawRows.length === 0) break;
+
+          const values = rawRows.map(row => {
             const colKey = Object.keys(row).find(k => k.toLowerCase() === input.column.toLowerCase()) || input.column;
             const rawValue = row[colKey];
             let value: string | null;
@@ -161,22 +168,22 @@ export function createRegexExtractTool(adapter: SqliteAdapter): ToolDefinition {
               value = ("" + (rawValue as string | number | boolean)).substring(0, 10000);
             }
             return value;
-        });
+          });
 
-        const targetLimit = input.limit ?? 100;
-        const targetOffset = input.offset ?? 0;
-        const totalMatchesNeeded = targetOffset + targetLimit;
+          const remainingNeeded = totalMatchesNeeded - extracts.length;
+          const extractResults = executeRegexSafely(input.pattern, values, "extract", input.groupIndex, remainingNeeded) as (string | null | undefined)[];
 
-        const extractResults = executeRegexSafely(input.pattern, values, "extract", input.groupIndex, totalMatchesNeeded) as (string | null | undefined)[];
-
-        const extracts = [];
-        for (let i = 0; i < rawRows.length; i++) {
+          for (let i = 0; i < rawRows.length; i++) {
             if (extracts.length >= totalMatchesNeeded) break;
             const extracted = extractResults[i];
             const row = rawRows[i];
             if (extracted !== undefined && row) {
-                extracts.push({ ...row, extracted });
+              extracts.push({ ...row, extracted });
             }
+          }
+          
+          if (rawRows.length < chunkSize) break;
+          currentSqlOffset += chunkSize;
         }
 
         const paginatedExtracts = extracts.slice(targetOffset);
@@ -222,14 +229,21 @@ export function createRegexMatchTool(adapter: SqliteAdapter): ToolDefinition {
             queryParams.push(...whereParams);
           }
         }
-        // Always fetch a large chunk because we filter in JavaScript
-        sql += ` LIMIT 10000`;
+        const targetLimit = input.limit ?? 100;
+        const targetOffset = input.offset ?? 0;
+        const totalMatchesNeeded = targetOffset + targetLimit;
 
-        const result = await adapter.executeReadQuery(sql, queryParams);
+        const matches: Record<string, unknown>[] = [];
+        let currentSqlOffset = 0;
+        const chunkSize = 10000;
 
-        // Apply regex safely in JavaScript
-        const rawRows = result.rows ?? [];
-        const values = rawRows.map(row => {
+        while (matches.length < totalMatchesNeeded) {
+          const chunkSql = sql + ` LIMIT ${chunkSize} OFFSET ${currentSqlOffset}`;
+          const result = await adapter.executeReadQuery(chunkSql, queryParams);
+          const rawRows = result.rows ?? [];
+          if (rawRows.length === 0) break;
+
+          const values = rawRows.map(row => {
             const colKey = Object.keys(row).find(k => k.toLowerCase() === input.column.toLowerCase()) || input.column;
             const rawValue = row[colKey];
             let value: string | null;
@@ -250,21 +264,21 @@ export function createRegexMatchTool(adapter: SqliteAdapter): ToolDefinition {
               value = ("" + (rawValue as string | number | boolean)).substring(0, 10000);
             }
             return value;
-        });
+          });
 
-        const targetLimit = input.limit ?? 100;
-        const targetOffset = input.offset ?? 0;
-        const totalMatchesNeeded = targetOffset + targetLimit;
+          const remainingNeeded = totalMatchesNeeded - matches.length;
+          const matchResults = executeRegexSafely(input.pattern, values, "match", 0, remainingNeeded) as (boolean | undefined)[];
 
-        const matchResults = executeRegexSafely(input.pattern, values, "match", 0, totalMatchesNeeded) as (boolean | undefined)[];
-        
-        const matches = [];
-        for (let i = 0; i < rawRows.length; i++) {
+          for (let i = 0; i < rawRows.length; i++) {
             if (matches.length >= totalMatchesNeeded) break;
             const row = rawRows[i];
             if (matchResults[i] && row) {
-                matches.push({ ...row });
+              matches.push({ ...row });
             }
+          }
+
+          if (rawRows.length < chunkSize) break;
+          currentSqlOffset += chunkSize;
         }
 
         const paginatedMatches = matches.slice(targetOffset);
