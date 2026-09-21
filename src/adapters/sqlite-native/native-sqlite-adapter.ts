@@ -448,6 +448,8 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
    */
   commitTransaction(): void {
     txnCommit(this.ensureDb());
+    this.clearSchemaCache();
+    this.emit("schemaChanged");
   }
 
   /**
