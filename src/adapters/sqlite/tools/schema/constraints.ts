@@ -15,7 +15,7 @@ import {
   formatHandlerError,
   ResourceNotFoundError,
 } from "../../../../utils/errors/index.js";
-import { quoteIdentifier } from "../../../../utils/index.js";
+import { parseTableReference, quoteSingleIdentifier } from "../../../../utils/index.js";
 import { resolveAliases } from "../../types.js";
 import {
   ListConstraintsSchema,
@@ -210,7 +210,7 @@ export function createListConstraintsTool(
       
       try {
         const parsed = parseTableReference(input.table);
-        const schemaPrefix = parsed.schema ? `${quoteSingleIdentifier(parsed.schema)}.` : "";
+        const schemaPrefix = parsed.schema !== undefined ? `${quoteSingleIdentifier(parsed.schema)}.` : "";
         const tableStr = quoteSingleIdentifier(parsed.table);
         const quotedTableStr = `'${parsed.table.replace(/'/g, "''")}'`;
 
@@ -271,7 +271,7 @@ export function createListConstraintsTool(
             ORDER BY l.name, i.seqno
           `;
           let batchedResult;
-          if (parsed.schema) {
+          if (parsed.schema !== undefined) {
              batchedResult = await adapter.executeReadQuery(`
                SELECT l.name as indexName, i.name as colName
                FROM pragma_index_list(${quotedTableStr}, '${parsed.schema.replace(/'/g, "''")}') l

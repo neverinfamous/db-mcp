@@ -117,7 +117,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       const parsed = parseTableReference(input.table);
-      const schemaPrefix = parsed.schema ? `${quoteSingleIdentifier(parsed.schema)}.` : "";
+      const schemaPrefix = parsed.schema !== undefined ? `${quoteSingleIdentifier(parsed.schema)}.` : "";
 
       // Verify table exists (or view for rename_table)
       const tableCheck = await adapter.executeReadQuery(
@@ -146,7 +146,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
       if (!row) throw new Error("Unreachable");
       const actualTableName = row["name"] as string;
       const resourceType = row["type"] as string;
-      quotedTable = parsed.schema ? `"${parsed.schema.replace(/"/g, '""')}"."${actualTableName.replace(/"/g, '""')}"` : quoteSingleIdentifier(actualTableName);
+      quotedTable = parsed.schema !== undefined ? `"${parsed.schema.replace(/"/g, '""')}"."${actualTableName.replace(/"/g, '""')}"` : quoteSingleIdentifier(actualTableName);
 
       if (resourceType === "view") {
         return {
