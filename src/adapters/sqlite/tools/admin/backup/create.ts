@@ -93,7 +93,10 @@ export function createBackupTool(adapter: SqliteAdapter): ToolDefinition {
       }
       
       const configuredPath = nodePath.resolve(adapter.getConfiguredPath());
-      if (resolvedPath === configuredPath) {
+      const isSamePath = process.platform === "win32" 
+        ? resolvedPath.toLowerCase() === configuredPath.toLowerCase()
+        : resolvedPath === configuredPath;
+      if (isSamePath) {
         return {
           ...formatHandlerError(new ValidationError("Cannot backup to the currently active database file.")),
           path: input.targetPath,
@@ -274,7 +277,10 @@ export function createVacuumIntoTool(adapter: SqliteAdapter): ToolDefinition {
       }
       
       const configuredPath = nodePath.resolve(adapter.getConfiguredPath());
-      if (resolvedPath === configuredPath) {
+      const isSamePath = process.platform === "win32" 
+        ? resolvedPath.toLowerCase() === configuredPath.toLowerCase()
+        : resolvedPath === configuredPath;
+      if (isSamePath) {
         return {
           ...formatHandlerError(new ValidationError("Cannot vacuum into the currently active database file.")),
           outputPath: input.outputPath,
