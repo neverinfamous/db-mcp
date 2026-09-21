@@ -26,7 +26,7 @@ sqlite.stats.statsRegression({
   xColumn: "year",
   yColumn: "revenue",
   degree: 2,
-}); // quadratic
+}); // quadratic, or 3 for cubic
 sqlite.stats.statsOutliers({ table: "sales", column: "amount", method: "iqr" }); // or "zscore". Use maxOutliers to limit payload
 sqlite.stats.statsHypothesis({
   table: "samples",
