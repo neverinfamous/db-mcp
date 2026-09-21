@@ -58,7 +58,7 @@ export function createVectorCountTool(adapter: SqliteAdapter): ToolDefinition {
             sql += ` WHERE dimensions = ${input.dimensions}`;
             if (input.vectorColumn) {
               const vc = quoteSingleIdentifier(input.vectorColumn);
-              sql += ` AND CASE WHEN json_valid(${vc}, 9) THEN json_array_length(${vc}) > 0 AND NOT EXISTS (SELECT 1 FROM json_each(${vc}) WHERE type NOT IN ('integer', 'real')) WHEN typeof(${vc}) = 'blob' THEN length(${vc}) % 4 = 0 AND length(${vc}) > 0 ELSE 0 END`;
+              sql += ` AND CASE WHEN json_valid(${vc}, 9) THEN json_array_length(${vc}) = ${input.dimensions} AND NOT EXISTS (SELECT 1 FROM json_each(${vc}) WHERE type NOT IN ('integer', 'real')) WHEN typeof(${vc}) = 'blob' THEN length(${vc}) = ${input.dimensions * 4} ELSE 0 END`;
             }
           } else if (input.vectorColumn) {
             const vc = quoteSingleIdentifier(input.vectorColumn);
@@ -105,6 +105,17 @@ export function createVectorStatsTool(adapter: SqliteAdapter): ToolDefinition {
         const vectorColumn = quoteSingleIdentifier(input.vectorColumn);
         const condition = `CASE WHEN json_valid(${vectorColumn}, 9) THEN json_array_length(${vectorColumn}) > 0 AND NOT EXISTS (SELECT 1 FROM json_each(${vectorColumn}) WHERE type NOT IN ('integer', 'real')) WHEN typeof(${vectorColumn}) = 'blob' THEN length(${vectorColumn}) % 4 = 0 AND length(${vectorColumn}) > 0 ELSE 0 END`;
 
+        // Get expected dimensions first
+        let expectedDims: number | undefined;
+        try {
+          const dims = await validateDimensions(adapter, input.table, table, input.vectorColumn);
+          if (dims.expectedDims !== undefined && !dims.inferred) {
+            expectedDims = dims.expectedDims;
+          }
+        } catch {
+          // Ignore validation errors, fall back to inferring dimensions
+        }
+
         // Get sample of vectors
         const sql = `SELECT CASE WHEN json_valid(${vectorColumn}, 9) THEN json(${vectorColumn}) ELSE ${vectorColumn} END as _vec FROM ${table} WHERE ${condition} LIMIT ${input.sampleSize}`;
         const result = await adapter.executeReadQuery(sql, queryParams);
@@ -127,6 +138,10 @@ export function createVectorStatsTool(adapter: SqliteAdapter): ToolDefinition {
           try {
             const rawVector = row["_vec"];
             const v = parseVector(rawVector);
+            
+            if (expectedDims !== undefined && v.length !== expectedDims) {
+              continue; // Skip vectors that don't match the expected schema dimension
+            }
             
             if (inferredDims === null) {
               inferredDims = v.length;
@@ -154,20 +169,10 @@ export function createVectorStatsTool(adapter: SqliteAdapter): ToolDefinition {
           };
         }
 
-        let dimensions: number | null = uniformDims ? inferredDims : null;
-        try {
-          const dims = await validateDimensions(adapter, input.table, table, input.vectorColumn);
-          if (dims.expectedDims !== undefined && !dims.inferred) {
-            dimensions = dims.expectedDims;
-          }
-        } catch {
-          // Fall back to inferred dimensions if validation fails
-        }
-
         return {
           success: true,
           sampleSize: validCount,
-          dimensions: dimensions ?? undefined,
+          dimensions: expectedDims ?? (uniformDims ? inferredDims : undefined),
           magnitudeStats: {
             min: minMag,
             max: maxMag,
