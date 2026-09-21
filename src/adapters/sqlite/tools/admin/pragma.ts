@@ -17,7 +17,6 @@ import {
   quoteIdentifier,
   quoteSingleIdentifier,
   parseTableReference,
-  unquoteIdentifier,
 } from "../../../../utils/index.js";
 import { formatHandlerError, ValidationError, ResourceNotFoundError } from "../../../../utils/errors/index.js";
 
