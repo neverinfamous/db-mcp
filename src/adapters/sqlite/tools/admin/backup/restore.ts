@@ -236,33 +236,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
           };
         }
 
-        await sendProgress(progress, 3, 5, "Cleaning up virtual tables...");
-
-        try {
-          const allMainTables = await adapter.executeReadQuery(
-            `SELECT name, sql FROM sqlite_master
-             WHERE type='table'
-             AND name NOT LIKE 'sqlite_%'`
-          );
-
-          for (const row of allMainTables.rows ?? []) {
-            const sql = row["sql"] as string;
-            const cleanSql = sql ? sql.replace(/\/\*[\s\S]*?\*\//g, "").replace(/--.*$/gm, "").trim() : "";
-            if (/^CREATE\s+VIRTUAL\s+TABLE/i.test(cleanSql)) {
-              const tableName = row["name"] as string;
-              const quotedName = quoteIdentifier(tableName);
-              await adapter
-                .rawQuery(`DROP TABLE IF EXISTS main.${quotedName}`, undefined)
-                .catch(() => {
-                  // Ignore errors
-                });
-            }
-          }
-        } catch {
-          // Ignore
-        }
-
-        await sendProgress(progress, 4, 5, "Restoring tables from backup...");
+        await sendProgress(progress, 3, 5, "Cleaning up existing database...");
 
         await adapter.rawQuery("PRAGMA foreign_keys = OFF", undefined);
         await adapter.rawQuery("PRAGMA defensive = OFF", undefined).catch(() => {
@@ -273,9 +247,34 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
         const skippedTables: string[] = [];
         let allBackupTables: { rows?: Record<string, unknown>[] } = { rows: [] };
         let transactionActive = false;
+
         try {
           await adapter.rawQuery("BEGIN TRANSACTION", undefined);
           transactionActive = true;
+
+          const allMainObjects = await adapter.executeReadQuery(
+            `SELECT type, name FROM sqlite_master
+             WHERE type IN ('table', 'view', 'index', 'trigger')
+             AND name NOT LIKE 'sqlite_%'`
+          );
+
+          for (const row of allMainObjects.rows ?? []) {
+            const type = row["type"] as string;
+            const name = row["name"] as string;
+            if (type !== 'table') {
+              await adapter.rawQuery(`DROP ${type.toUpperCase()} IF EXISTS main.${quoteIdentifier(name)}`, undefined).catch(() => {});
+            }
+          }
+
+          for (const row of allMainObjects.rows ?? []) {
+            const type = row["type"] as string;
+            const name = row["name"] as string;
+            if (type === 'table') {
+              await adapter.rawQuery(`DROP TABLE IF EXISTS main.${quoteIdentifier(name)}`, undefined).catch(() => {});
+            }
+          }
+
+          await sendProgress(progress, 4, 5, "Restoring tables from backup...");
 
           allBackupTables = (await adapter.executeReadQuery(
             `SELECT name, sql FROM ${alias}.sqlite_master
