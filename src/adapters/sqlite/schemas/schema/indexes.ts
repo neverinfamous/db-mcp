@@ -55,7 +55,7 @@ export const DropIndexOutputSchema = z
   .extend(ErrorFieldsMixin.shape);
 
 export const CreateIndexSchema = z.preprocess(
-  (val) => resolveAliases(val, { tableName: "table", name: "indexName", where: "condition" }),
+  (val) => resolveAliases(val, { tableName: "table", name: "indexName", index: "indexName", where: "condition" }),
   z.object({
     indexName: z.string().min(1).describe("Name of the index"),
     name: z.string().optional().describe("Alias for indexName"),
@@ -79,7 +79,7 @@ export const GetIndexesSchema = z.object({
 });
 
 export const DropIndexSchema = z.preprocess(
-  (val) => resolveAliases(val, { name: "indexName" }),
+  (val) => resolveAliases(val, { name: "indexName", index: "indexName" }),
   z.object({
     indexName: z.string().min(1).describe("Name of the index to drop"),
     name: z.string().optional().describe("Alias for indexName"),

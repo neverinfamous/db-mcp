@@ -53,7 +53,7 @@ export const ListTriggersOutputSchema = z
 // =============================================================================
 
 export const CreateTriggerSchema = z.preprocess(
-  (val) => resolveAliases(val, { triggerName: "name", tableName: "table" }),
+  (val) => resolveAliases(val, { triggerName: "name", trigger: "name", tableName: "table" }),
   z.object({
     name: z.string().min(1).describe("Trigger name"),
     triggerName: z.string().optional().describe("Alias for name"),
@@ -114,7 +114,7 @@ export const CreateTriggerOutputSchema = z
   .extend(ErrorFieldsMixin.shape);
 
 export const DropTriggerSchema = z.preprocess(
-  (val) => resolveAliases(val, { triggerName: "name" }),
+  (val) => resolveAliases(val, { triggerName: "name", trigger: "name" }),
   z.object({
     name: z.string().min(1).describe("Trigger name to drop"),
     triggerName: z.string().optional().describe("Alias for name"),
