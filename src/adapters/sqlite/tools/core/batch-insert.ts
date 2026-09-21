@@ -113,14 +113,18 @@ export function createBatchInsertTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       let totalRowsAffected = 0;
+      let executionTimeMs = 0;
+      const allRows: Record<string, unknown>[] = [];
+      const savepointName = `batch_insert_${Date.now()}`;
+
       try {
+        await adapter.executeWriteQuery(`SAVEPOINT ${savepointName}`);
+
         const safeTable = sanitizeIdentifier(input.table);
         const safeColumns = columns.map(sanitizeIdentifier);
 
         const MAX_VARIABLES = 30000;
         const chunkSize = Math.max(1, Math.floor(MAX_VARIABLES / columns.length));
-        const allRows: Record<string, unknown>[] = [];
-        let executionTimeMs = 0;
 
         for (let i = 0; i < input.rows.length; i += chunkSize) {
           const chunk = input.rows.slice(i, i + chunkSize);
@@ -160,6 +164,8 @@ export function createBatchInsertTool(adapter: SqliteAdapter): ToolDefinition {
           executionTimeMs += result.executionTimeMs ?? 0;
         }
 
+        await adapter.executeWriteQuery(`RELEASE SAVEPOINT ${savepointName}`);
+
         const response: {
           success: boolean;
           rowsAffected?: number | undefined;
@@ -175,7 +181,13 @@ export function createBatchInsertTool(adapter: SqliteAdapter): ToolDefinition {
         }
         return response;
       } catch (error: unknown) {
-        return { ...formatHandlerError(error), rowsAffected: totalRowsAffected };
+        try {
+          await adapter.executeWriteQuery(`ROLLBACK TO SAVEPOINT ${savepointName}`);
+          await adapter.executeWriteQuery(`RELEASE SAVEPOINT ${savepointName}`);
+        } catch {
+          // Ignore rollback errors
+        }
+        return { ...formatHandlerError(error), rowsAffected: 0 };
       }
     },
   };
