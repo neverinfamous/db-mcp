@@ -144,10 +144,14 @@ export function createMigrationRollbackTool(
         }
 
         // Check if rollback SQL contains executable statements (not just comments/whitespace)
-        const strippedSql = rollbackSql
-          .replace(/--[^\n]*/g, "") // strip single-line comments
-          .replace(/\/\*[\s\S]*?\*\//g, "") // strip multi-line comments
-          .trim();
+        const strippedSql = rollbackSql.replace(
+          /('(?:[^']|'')*'|"(?:[^"]|"")*"|`[^`]*`|\[[^\]]*\])|(\/\*[\s\S]*?\*\/|--.*$)/gm,
+          (match, literal, comment) => {
+            if (comment !== undefined) return " ";
+            if (literal !== undefined) return "";
+            return match;
+          }
+        ).trim();
 
         if (!strippedSql) {
           return {
