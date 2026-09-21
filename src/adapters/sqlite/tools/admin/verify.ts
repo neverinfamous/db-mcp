@@ -16,6 +16,7 @@ import {
   validateSameDirPath,
   assertSafeIoPath,
   quoteIdentifier,
+  quoteSingleIdentifier,
   parseTableReference,
 } from "../../../../utils/index.js";
 import {
@@ -288,7 +289,7 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
               const idxName = row["name"] as string;
               try {
                 const infoRes = await adapter.executeReadQuery(
-                  `PRAGMA ${quoteIdentifier(schema)}.index_info(${quoteIdentifier(idxName)})`
+                  `PRAGMA ${quoteIdentifier(schema)}.index_info(${quoteSingleIdentifier(idxName)})`
                 );
                 const cols = (infoRes.rows ?? []).map((col) => {
                   const cName = col["name"];
@@ -328,7 +329,7 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
             // Fallback to sequential if UNION ALL table-valued functions fail
             for (const tableName of batch) {
               try {
-                const res = await adapter.executeReadQuery(`PRAGMA ${quoteIdentifier(schema)}.index_list(${quoteIdentifier(tableName)})`);
+                const res = await adapter.executeReadQuery(`PRAGMA ${quoteIdentifier(schema)}.index_list(${quoteSingleIdentifier(tableName)})`);
                 for (const lRow of res.rows ?? []) {
                   indexMetadata.set(lRow["name"] as string, {
                     unique: Boolean(lRow["unique"]),

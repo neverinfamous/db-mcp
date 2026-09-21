@@ -77,8 +77,8 @@ export function createPragmaDatabaseListTool(
         const configuredPath = adapter.getConfiguredPath();
 
         // Check if internal path differs from configured path (common in WASM mode)
-        // Normalize slashes for comparison — Windows SQLite returns backslashes
-        const normalize = (p: string): string => p.replace(/\\/g, "/");
+        // Normalize slashes and case for comparison — Windows SQLite returns backslashes and case might differ
+        const normalize = (p: string): string => p.replace(/\\/g, "/").toLowerCase();
         const mainDbRow = rows.find((r) => r?.["name"] === "main");
         const isMemory = configuredPath === ":memory:" && mainDbRow?.["file"] === "";
         const internalPathDiffers =
