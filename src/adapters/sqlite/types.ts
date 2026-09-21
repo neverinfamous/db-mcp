@@ -5,7 +5,6 @@
  * configuration, query results, and tool input schemas.
  */
 
-import { z } from "zod";
 import type { DatabaseConfig, QueryResult } from "../../types/index.js";
 
 // =============================================================================
@@ -167,14 +166,7 @@ export function resolveAliases(
 
 // JSON Operation Schemas
 
-// Vacuum Schema
-export const VacuumSchema = z.object({
-  analyze: z
-    .boolean()
-    .optional()
-    .default(true)
-    .describe("Run ANALYZE after VACUUM"),
-});
+// Vacuum Schema (Removed duplicate)
 
 // Analyze JSON Schema
 

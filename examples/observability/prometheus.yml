@@ -5,4 +5,4 @@ scrape_configs:
   - job_name: 'db-mcp'
     metrics_path: '/metrics'
     static_configs:
-      - targets: ['host.docker.internal:3130']
+      - targets: ['192.168.48.1:3130']

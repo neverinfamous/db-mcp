@@ -28,7 +28,7 @@ export const OptimizeSchema = z.object({
 }).strict();
 
 export const VacuumSchema = z.object({
-  schema: z.string().optional().describe("Specific schema to vacuum (e.g., 'main' or an attached database name). Defaults to main."),
+  schema: z.string().min(1, "Schema cannot be empty").optional().describe("Specific schema to vacuum (e.g., 'main' or an attached database name). Defaults to main."),
   analyze: z.preprocess(
     coerceBoolean,
     z
