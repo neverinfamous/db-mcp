@@ -43,6 +43,7 @@ export const VacuumIntoCopySchema = z.object({
     .string()
     .trim()
     .min(1, "Output path cannot be empty")
+    .max(1024, "Path exceeds maximum allowed length of 1024 characters")
     .describe(
       "Path for the output database file. Creates a compacted copy of the database.",
     ),
