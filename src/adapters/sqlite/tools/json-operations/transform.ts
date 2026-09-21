@@ -1,4 +1,5 @@
 import { buildWhereClause } from "../../../../utils/where-clause.js";
+import crypto from "crypto";
 import {
   JsonNormalizeColumnOutputSchema,
   JsonbConvertOutputSchema,
@@ -56,20 +57,22 @@ export function createJsonPrettyTool(): ToolDefinition {
       }
 
       try {
+        const marker = `__BIGINT_${crypto.randomUUID().replace(/-/g, "")}_`;
         const parsed: unknown = JSON.parse(
           input.json,
           (_key: string, value: unknown, context?: { source?: string }) => {
             if (context?.source && /^-?\d+$/.test(context.source)) {
               const num = Number(context.source);
               if (!Number.isSafeInteger(num)) {
-                return `__BIGINT__${context.source}__`;
+                return `${marker}${context.source}__`;
               }
             }
             return value;
           }
         );
         let pretty = JSON.stringify(parsed, null, 2);
-        pretty = pretty.replace(/"__BIGINT__(-?\d+)__"/g, "$1");
+        const regex = new RegExp(`"${marker}(-?\\d+)__"`, "g");
+        pretty = pretty.replace(regex, "$1");
         return Promise.resolve({
           success: true,
           formatted: pretty,
