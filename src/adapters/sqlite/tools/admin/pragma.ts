@@ -17,6 +17,7 @@ import {
   quoteIdentifier,
   quoteSingleIdentifier,
   parseTableReference,
+  unquoteIdentifier,
 } from "../../../../utils/index.js";
 import { formatHandlerError, ValidationError, ResourceNotFoundError } from "../../../../utils/errors/index.js";
 
@@ -345,7 +346,13 @@ export function createPragmaTableInfoTool(
 
         // Fallback to exact match using single identifier (no splitting on dots)
         if (rows.length === 0) {
-          const exactTableQuery = `PRAGMA table_info(${quoteSingleIdentifier(input.table)})`;
+          // If schema was parsed but not found, we don't fall back to treating the whole string as a table
+          // unless the user literally meant it. To be safe, we just use parsed.table if no schema,
+          // or if they really wanted the exact raw string, we'd use input.table. 
+          // But to be correct with quotes, we should use unquoteIdentifier(input.table) when schema is undefined.
+          // Since parsed.table is exactly unquoteIdentifier(input.table) when schema is undefined, we use parsed.table.
+          // For the rare case where schema WAS defined but failed, falling back to parsed.table checks the table in the current schema.
+          const exactTableQuery = `PRAGMA table_info(${quoteSingleIdentifier(parsed.table)})`;
           const result = await adapter.executeReadQuery(exactTableQuery);
           rows = result.rows ?? [];
         }
