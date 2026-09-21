@@ -130,35 +130,50 @@ export async function buildForeignKeyGraph(
       `SELECT 
          m.name as tableName, 
          fk.id as fkId,
+         fk.seq as fkSeq,
          fk."table" as toTable, 
-         GROUP_CONCAT(fk."from", ', ') as fromColumn, 
-         GROUP_CONCAT(fk."to", ', ') as toColumn, 
-         MAX(fk.on_delete) as onDelete, 
-         MAX(fk.on_update) as onUpdate
+         fk."from" as fromColumn, 
+         fk."to" as toColumn, 
+         fk.on_delete as onDelete, 
+         fk.on_update as onUpdate
        FROM sqlite_master m
        JOIN pragma_foreign_key_list(m.name) fk
        WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite_%'
-       GROUP BY m.name, fk.id`
+       ORDER BY m.name, fk.id, fk.seq`
     );
     
+    const groupedBatchedFks = new Map<string, ForeignKeyInfo>();
     for (const row of batchedFkResult.rows ?? []) {
       const tableName = row["tableName"] as string;
       if (!validTableSet.has(tableName)) continue;
       
       const rawToTable = row["toTable"] as string;
       const toTable = canonicalNames.get(rawToTable.toLowerCase()) || rawToTable;
+      const fkId = Number(row["fkId"]) || 0;
+      const key = `${tableName}:${fkId}`;
       
-      const info: ForeignKeyInfo = {
-        fromTable: tableName,
-        toTable: toTable,
-        fromColumn: row["fromColumn"] as string,
-        toColumn: row["toColumn"] as string,
-        onDelete: (row["onDelete"] as string) || "NO ACTION",
-        onUpdate: (row["onUpdate"] as string) || "NO ACTION",
-      };
+      if (!groupedBatchedFks.has(key)) {
+        groupedBatchedFks.set(key, {
+          fromTable: tableName,
+          toTable: toTable,
+          fromColumn: row["fromColumn"] as string,
+          toColumn: row["toColumn"] as string,
+          onDelete: (row["onDelete"] as string) || "NO ACTION",
+          onUpdate: (row["onUpdate"] as string) || "NO ACTION",
+        });
+      } else {
+        const existing = groupedBatchedFks.get(key);
+        if (existing) {
+          existing.fromColumn += `, ${row["fromColumn"] as string}`;
+          existing.toColumn += `, ${row["toColumn"] as string}`;
+        }
+      }
+    }
+
+    for (const info of groupedBatchedFks.values()) {
       fkInfo.push(info);
       edges.push({
-        from: tableName,
+        from: info.fromTable,
         to: info.toTable,
         fromColumn: info.fromColumn,
         toColumn: info.toColumn,
