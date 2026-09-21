@@ -106,7 +106,20 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
       const validationError = await validateConvenienceTableExists(adapter, input.table);
       if (validationError) return { ...validationError, rowsAffected: 0 };
 
-      if (input.expectedVersion === undefined) {
+      const columns = Object.keys(input.data);
+      const explicitUpdateCols = input.updateColumns !== undefined
+        ? Array.isArray(input.updateColumns)
+          ? input.updateColumns
+          : [input.updateColumns]
+        : undefined;
+
+      const colsToUpdate =
+        explicitUpdateCols ??
+        columns.filter((c) => !input.conflictColumns.includes(c));
+
+      const isDoNothing = input.conflictColumns.length > 0 && colsToUpdate.length === 0;
+
+      if (input.expectedVersion === undefined && !isDoNothing) {
         try {
           const pragmaCheck = await adapter.executeReadQuery(
             `PRAGMA table_info(${sanitizeIdentifier(input.table)})`,
@@ -135,7 +148,6 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
         }
       }
 
-      const columns = Object.keys(input.data);
       let values: unknown[];
       try {
         values = Object.values(input.data).map(normalizeValue);
@@ -155,17 +167,6 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
           const conflictCols = input.conflictColumns
             .map(sanitizeIdentifier)
             .join(", ");
-
-          const explicitUpdateCols = input.updateColumns !== undefined
-            ? Array.isArray(input.updateColumns)
-              ? input.updateColumns
-              : [input.updateColumns]
-            : undefined;
-
-          // Determine which columns to update
-          const colsToUpdate =
-            explicitUpdateCols ??
-            columns.filter((c) => !input.conflictColumns.includes(c));
 
           if (explicitUpdateCols !== undefined) {
             const missingCols = explicitUpdateCols.filter((c) => !columns.includes(c));

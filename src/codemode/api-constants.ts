@@ -206,6 +206,11 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
   disableVersioning: "table",
   checkVersion: ["table", "rowId"],
   conditionalUpdate: ["table", "data", "conditions", "expectedVersion"],
+  upsert: ["table", "data", "conflictColumns", "updateColumns"],
+  batchInsert: ["table", "rows", "returning"],
+  count: ["table", "conditions", "column"],
+  exists: ["table", "conditions"],
+  truncate: ["table", "restartIdentity"],
 
   // JSON
   extract: ["table", "column", "path", "whereClause"],
