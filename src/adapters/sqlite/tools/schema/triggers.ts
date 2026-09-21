@@ -30,13 +30,73 @@ import {
 import { resolveAliases } from "../../types.js";
 
 function parseTriggerDetails(sql: string): { event: string; timing: string } {
-  const cleanSql = sql
-    .replace(/\/\*[\s\S]*?\*\//g, ' ')
-    .replace(/--[^\n]*$/gm, ' ');
-  const regex = /CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TRIGGER\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:".*?"|'.*?'|\[.*?\]|`.*?`|[^\s]+)\s+(BEFORE|AFTER|INSTEAD\s+OF)?\s*(DELETE|INSERT|UPDATE)\b/is;
+  let cleanSql = "";
+  let inString = false;
+  let stringChar = "";
+  let inLineComment = false;
+  let inBlockComment = false;
+
+  for (let i = 0; i < sql.length; i++) {
+    const char = sql[i];
+    const nextChar = sql[i + 1] || "";
+
+    if (inLineComment) {
+      if (char === "\n") {
+        inLineComment = false;
+        cleanSql += " ";
+      }
+      continue;
+    }
+
+    if (inBlockComment) {
+      if (char === "*" && nextChar === "/") {
+        inBlockComment = false;
+        i++;
+        cleanSql += " ";
+      }
+      continue;
+    }
+
+    if (!inString) {
+      if (char === "-" && nextChar === "-") {
+        inLineComment = true;
+        i++;
+        cleanSql += " ";
+        continue;
+      }
+      if (char === "/" && nextChar === "*") {
+        inBlockComment = true;
+        i++;
+        cleanSql += " ";
+        continue;
+      }
+      if (char === "'" || char === '"' || char === "`" || char === "[") {
+        inString = true;
+        stringChar = char === "[" ? "]" : char;
+        cleanSql += char;
+        continue;
+      }
+    } else {
+      if (char === stringChar) {
+        if ((char === "'" || char === '"' || char === "`") && nextChar === char) {
+          cleanSql += char + char;
+          i++;
+          continue;
+        }
+        inString = false;
+      }
+    }
+
+    cleanSql += char;
+  }
+
+  const regex =
+    /CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TRIGGER\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:".*?"|'.*?'|\[.*?\]|`.*?`|[^\s]+)\s+(BEFORE|AFTER|INSTEAD\s+OF)?\s*(DELETE|INSERT|UPDATE)\b/is;
   const match = regex.exec(cleanSql);
   if (match) {
-    const timing = match[1] ? match[1].toUpperCase().replace(/\s+/g, ' ') : "BEFORE";
+    const timing = match[1]
+      ? match[1].toUpperCase().replace(/\s+/g, " ")
+      : "BEFORE";
     const event = match[2] ? match[2].toUpperCase() : "UNKNOWN";
     return { timing, event };
   }
