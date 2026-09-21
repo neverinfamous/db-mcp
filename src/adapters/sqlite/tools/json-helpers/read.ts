@@ -21,7 +21,7 @@ import type {
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import {
-  sanitizeIdentifier,
+  quoteIdentifier,
   validateJsonPath,
 } from "../../../../utils/index.js";
 import { formatHandlerError, ValidationError } from "../../../../utils/errors/index.js";
@@ -57,8 +57,8 @@ export function createJsonSelectTool(adapter: SqliteAdapter): ToolDefinition {
 
       try {
         // Validate names
-        const safeTable = sanitizeIdentifier(input.table);
-        const safeColumn = sanitizeIdentifier(input.column);
+        const safeTable = quoteIdentifier(input.table);
+        const safeColumn = quoteIdentifier(input.column);
 
         const isValidExpr = isJsonbSupported() ? `json_error_position(${safeColumn}) = 0` : `json_valid(${safeColumn}) = 1`;
         let selectClause: string;
@@ -154,8 +154,8 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
 
       try {
         // Validate names
-        const safeTable = sanitizeIdentifier(input.table);
-        const safeColumn = sanitizeIdentifier(input.column);
+        const safeTable = quoteIdentifier(input.table);
+        const safeColumn = quoteIdentifier(input.column);
 
         const isValidExpr = isJsonbSupported() ? `json_error_position(${safeColumn}) = 0` : `json_valid(${safeColumn}) = 1`;
         
@@ -359,8 +359,8 @@ export function createAnalyzeJsonSchemaTool(
 
       try {
         // Validate names
-        const safeTable = sanitizeIdentifier(input.table);
-        const safeColumn = sanitizeIdentifier(input.column);
+        const safeTable = quoteIdentifier(input.table);
+        const safeColumn = quoteIdentifier(input.column);
 
         const isValidExpr = isJsonbSupported() ? `json_error_position(${safeColumn}) = 0` : `json_valid(${safeColumn}) = 1`;
 
