@@ -37,12 +37,14 @@ async function formatDefaultValue(value: unknown, adapter: SqliteAdapter): Promi
   if (typeof value === "string") {
     // Check if it's a SQL expression (contains function call or keywords)
     const normalized = value.toUpperCase().trim();
+    const isSpecialKeyword = /^(CURRENT_TIMESTAMP|CURRENT_DATE|CURRENT_TIME|NULL)$/.test(normalized);
     const isSqlExpression =
       normalized === "DATETIME('NOW')" ||
-      normalized === "(DATETIME('NOW'))" ||
-      /^(CURRENT_TIMESTAMP|CURRENT_DATE|CURRENT_TIME|NULL)$/.test(normalized);
+      normalized === "(DATETIME('NOW'))";
     
-    if (isSqlExpression) {
+    if (isSpecialKeyword) {
+      return value;
+    } else if (isSqlExpression) {
       return normalized.startsWith("(") ? value : `(${value})`;
     } else if (normalized.startsWith("(") && normalized.endsWith(")")) {
       // If it starts and ends with parentheses, assume it's an expression like (strftime('%s','now'))
