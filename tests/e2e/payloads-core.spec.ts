@@ -99,7 +99,7 @@ test.describe("Payload Contracts: Core", () => {
     try {
       const payload = await callToolAndParse(client, "sqlite_read_query", {
         query: "SELECT name, price FROM test_products WHERE category = ?",
-        params: ["electronics"],
+        params: ["tech"],
       });
 
       expectSuccess(payload);
