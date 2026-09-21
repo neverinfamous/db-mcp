@@ -256,13 +256,13 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
           for (const row of freqResult.rows ?? []) {
             const col1 = String(row["col1"]);
             const col2 = String(row["col2"]);
-            observedMap.set(`${col1}|${col2}`, Number(row["observed"]));
+            observedMap.set(JSON.stringify([col1, col2]), Number(row["observed"]));
           }
 
           let chiSquare = 0;
           for (const col1 of rowTotals.keys()) {
             for (const col2 of colTotals.keys()) {
-              const observed = observedMap.get(`${col1}|${col2}`) ?? 0;
+              const observed = observedMap.get(JSON.stringify([col1, col2])) ?? 0;
               const expected =
                 ((rowTotals.get(col1) ?? 0) * (colTotals.get(col2) ?? 0)) /
                 grandTotal;
