@@ -162,7 +162,7 @@ export async function validateDimensions(
 
   // Fallback: infer from existing vector data in the vector column
   if (expectedDims === undefined && vectorColumn) {
-    const quotedVecCol = sanitizeIdentifier(vectorColumn);
+    const quotedVecCol = quoteSingleIdentifier(vectorColumn);
     const vecCheck = await adapter.executeReadQuery(
       `SELECT CASE WHEN json_valid(${quotedVecCol}, 9) THEN json(${quotedVecCol}) ELSE ${quotedVecCol} END as _vec FROM ${quotedTable} WHERE ${quotedVecCol} IS NOT NULL LIMIT 50`,
     );
