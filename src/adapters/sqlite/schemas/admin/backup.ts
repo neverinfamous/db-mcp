@@ -23,6 +23,7 @@ export const AttachDatabaseSchema = z.object({
   filepath: z.string().trim().max(1024, "Path exceeds maximum allowed length of 1024 characters").describe("Path to the database file to attach (use '' for unnamed temporary database, or ':memory:' for in-memory)"),
   alias: z
     .string()
+    .max(64, "Alias exceeds maximum allowed length of 64 characters")
     .regex(
       /^[a-zA-Z_]\w*$/,
       "Alias must start with a letter or underscore and contain only alphanumeric characters",
@@ -33,6 +34,7 @@ export const AttachDatabaseSchema = z.object({
 export const DetachDatabaseSchema = z.object({
   alias: z
     .string()
+    .max(64, "Alias exceeds maximum allowed length of 64 characters")
     .regex(
       /^[a-zA-Z_]\w*$/,
       "Alias must start with a letter or underscore and contain only alphanumeric characters",
