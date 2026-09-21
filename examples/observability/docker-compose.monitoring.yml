@@ -23,8 +23,9 @@ services:
     container_name: db-mcp-monitoring
     restart: unless-stopped
     environment:
-      - NODE_ENV=development
-      - ALLOWED_HOSTS=db-mcp,db-mcp:3100,localhost,127.0.0.1
+      - NODE_ENV=production
+      - ALLOWED_HOSTS=db-mcp-monitoring,host.docker.internal,192.168.48.1,localhost,127.0.0.1
+      - LOG_LEVEL=debug
     command: >
       --transport http --port 3100
       --metrics-export prometheus
