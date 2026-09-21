@@ -13,7 +13,7 @@ import type {
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import { sanitizeIdentifier } from "../../../../utils/index.js";
-import { formatHandlerError, isDbMcpError, TimeoutError } from "../../../../utils/errors/index.js";
+import { formatHandlerError, isDbMcpError, TimeoutError, ValidationError } from "../../../../utils/errors/index.js";
 import vm from "node:vm";
 import {
   RegexMatchOutputSchema,
@@ -96,6 +96,13 @@ export function executeRegexSafely(
         "Regex execution timed out. Pattern may be too complex (possible ReDoS).",
         "REGEX_TIMEOUT",
         { timeoutMs: 1000 },
+      );
+    }
+    if (/Invalid regular expression/i.test(errorMsg)) {
+      throw new ValidationError(
+        `Invalid regex pattern: ${errorMsg}`,
+        "INVALID_REGEX_PATTERN",
+        { suggestion: "Check your regex pattern for syntax errors." }
       );
     }
     throw err instanceof Error ? err : new Error(errorMsg);
