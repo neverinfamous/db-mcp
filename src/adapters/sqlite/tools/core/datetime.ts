@@ -12,6 +12,7 @@ import {
   ValidationError
 } from "../../../../utils/errors/index.js";
 import { quoteIdentifier } from "../../../../utils/index.js";
+import { resolveAliases } from "../../types.js";
 import { DateAddSchema, DateDiffSchema } from "../../schemas/core.js";
 import { DateMathOutputSchema } from "../../schemas/core.js";
 import { validateColumnExists, validateColumnsExist } from "../column-validation.js";
@@ -31,7 +32,16 @@ export function createDateAddTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       let input;
       try {
-        input = DateAddSchema.parse(params);
+        let aliasedParams = resolveAliases(params, {
+          tableName: "table",
+          columnName: "column",
+        });
+        aliasedParams = resolveAliases(aliasedParams, {
+          condition: "conditions",
+          filter: "conditions",
+          where: "whereClause",
+        });
+        input = DateAddSchema.parse(aliasedParams);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
@@ -142,7 +152,13 @@ export function createDateDiffTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       let input;
       try {
-        input = DateDiffSchema.parse(params);
+        let aliasedParams = resolveAliases(params, { tableName: "table" });
+        aliasedParams = resolveAliases(aliasedParams, {
+          condition: "conditions",
+          filter: "conditions",
+          where: "whereClause",
+        });
+        input = DateDiffSchema.parse(aliasedParams);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }

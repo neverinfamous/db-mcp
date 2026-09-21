@@ -265,7 +265,9 @@ export const TruncateSchema = z.object({
 
 export const DateAddSchema = z.object({
   table: z.string().describe("Table name"),
+  tableName: z.string().optional().describe("Alias for table"),
   column: z.string().describe("Column containing date/time values"),
+  columnName: z.string().optional().describe("Alias for column"),
   amount: z.preprocess(
     coerceNumber,
     z.number().describe("Amount of time to add (use negative to subtract)"),
@@ -294,6 +296,7 @@ export const DateAddSchema = z.object({
 
 export const DateDiffSchema = z.object({
   table: z.string().describe("Table name"),
+  tableName: z.string().optional().describe("Alias for table"),
   column1: z.string().describe("First date/time column"),
   column2: z.string().describe("Second date/time column (column1 - column2)"),
   unit: z
