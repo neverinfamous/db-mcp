@@ -328,7 +328,7 @@ export function createPragmaTableInfoTool(
         //       const queryParams: unknown[] = [];
 
         const parsed = parseTableReference(input.table);
-        let rows: any[] = [];
+        let rows: Record<string, unknown>[] = [];
 
         // Try schema-qualified query first if applicable
         if (parsed.schema && parsed.table) {

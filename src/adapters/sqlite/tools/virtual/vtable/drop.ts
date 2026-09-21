@@ -34,7 +34,7 @@ export function createDropVirtualTableTool(
           actualTableName = parsed.table;
         }
 
-        const safeSchemaPrefix = schemaPart ? quoteIdentifier(schemaPart) + "." : "";
+        const safeSchemaPrefix = schemaPart ? quoteSingleIdentifier(schemaPart) + "." : "";
 
         const existsResult = await adapter.executeReadQuery(
           `SELECT name, sql FROM ${safeSchemaPrefix}sqlite_master WHERE type='table' AND name COLLATE NOCASE = ?`,
@@ -68,7 +68,7 @@ export function createDropVirtualTableTool(
         if (tableExists) {
           const resolvedTableName = typeof matchedRow?.["name"] === "string" ? matchedRow["name"] : actualTableName;
           const safeActualName = schemaPart
-            ? `${quoteIdentifier(schemaPart)}.${quoteSingleIdentifier(resolvedTableName)}`
+            ? `${quoteSingleIdentifier(schemaPart)}.${quoteSingleIdentifier(resolvedTableName)}`
             : quoteSingleIdentifier(resolvedTableName);
           const sql = `DROP TABLE ${safeActualName}`;
           await adapter.executeWriteQuery(sql);
@@ -97,7 +97,7 @@ export function createDropVirtualTableTool(
                 if (typeof triggerName === "string" && triggerName.length <= 255) {
                   try {
                     const safeTriggerName = schemaPart
-                      ? `${quoteIdentifier(schemaPart)}.${quoteSingleIdentifier(triggerName)}`
+                      ? `${quoteSingleIdentifier(schemaPart)}.${quoteSingleIdentifier(triggerName)}`
                       : quoteSingleIdentifier(triggerName);
                     await adapter.executeWriteQuery(
                       `DROP TRIGGER IF EXISTS ${safeTriggerName}`,

@@ -262,7 +262,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
             const type = row["type"] as string;
             const name = row["name"] as string;
             if (type !== 'table') {
-              await adapter.rawQuery(`DROP ${type.toUpperCase()} IF EXISTS main.${quoteIdentifier(name)}`, undefined).catch(() => {});
+              await adapter.rawQuery(`DROP ${type.toUpperCase()} IF EXISTS main.${quoteIdentifier(name)}`, undefined).catch(() => { /* ignore */ });
             }
           }
 
@@ -270,7 +270,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
             const type = row["type"] as string;
             const name = row["name"] as string;
             if (type === 'table') {
-              await adapter.rawQuery(`DROP TABLE IF EXISTS main.${quoteIdentifier(name)}`, undefined).catch(() => {});
+              await adapter.rawQuery(`DROP TABLE IF EXISTS main.${quoteIdentifier(name)}`, undefined).catch(() => { /* ignore */ });
             }
           }
 

@@ -35,7 +35,7 @@ export function createVirtualTableInfoTool(
         }
 
         const schemaName = schemaPart ? schemaPart + "." : "";
-        const safeSchemaPrefix = schemaPart ? quoteIdentifier(schemaPart) + "." : "";
+        const safeSchemaPrefix = schemaPart ? quoteSingleIdentifier(schemaPart) + "." : "";
 
         const sqlResult = await adapter.executeReadQuery(
           `SELECT name, sql FROM ${safeSchemaPrefix}sqlite_master WHERE type = 'table' AND name COLLATE NOCASE = ?`,
