@@ -3,6 +3,7 @@ import type { ToolDefinition, RequestContext } from "../../../../types/index.js"
 import { readOnly } from "../../../../utils/annotations.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
 import { validateTableExists } from "../column-validation.js";
+import { parseTableReference } from "../../../../utils/identifiers.js";
 import {
   PerformanceIndexHitRateOutputSchema,
   IndexHitRateSchema,
@@ -28,8 +29,7 @@ export function createIndexHitRateTool(adapter: SqliteAdapter): ToolDefinition {
           await validateTableExists(adapter, targetTable);
           
           // sqlite_stat1 stores table names without schema prefix
-          const parts = targetTable.split(".");
-          const actualTable = parts.length === 2 && parts[0] && parts[1] ? parts[1] : targetTable;
+          const { table: actualTable } = parseTableReference(targetTable);
           
           extraWhere = ` WHERE tbl COLLATE NOCASE = ?`;
           queryParams.push(actualTable);
