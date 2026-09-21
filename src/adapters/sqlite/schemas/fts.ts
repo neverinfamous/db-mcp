@@ -86,7 +86,7 @@ export const FtsCreateSchema = z.object({
     .string()
     .optional()
     .describe("Content table for external content FTS"),
-  tokenizer: z.enum(["unicode61", "ascii", "porter"]).optional().default("unicode61"),
+  tokenizer: z.enum(["unicode61", "ascii", "porter", "trigram"]).optional().default("unicode61"),
   createTriggers: z
     .boolean()
     .optional()
