@@ -61,6 +61,13 @@ export function sanitizeFtsQuery(query: string): string {
     clean = clean.replace(/"/g, "");
   }
 
+  // 2.5 Balance parentheses
+  const openParenCount = (clean.match(/\(/g) ?? []).length;
+  const closeParenCount = (clean.match(/\)/g) ?? []).length;
+  if (openParenCount !== closeParenCount) {
+    clean = clean.replace(/[()]/g, "");
+  }
+
   // 3. Strip dangling colons (e.g. `title:`) to prevent FTS syntax errors
   clean = clean.replace(/:\s*(?=\s|$)/g, "");
 
