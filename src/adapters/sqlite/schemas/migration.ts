@@ -10,6 +10,14 @@ const coerceNumber = (val: unknown): unknown => {
   return val;
 };
 
+const coerceBoolean = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    if (val.toLowerCase() === "true") return true;
+    if (val.toLowerCase() === "false") return false;
+  }
+  return val;
+};
+
 /**
  * Migration record entry (shared sub-schema)
  */
@@ -195,12 +203,14 @@ export const MigrationRollbackSchema = z.object({
     .string()
     .optional()
     .describe("Migration version to roll back (alternative to id). MUST contain only alphanumeric characters, dots, dashes, or underscores. Note: Either id or version MUST be provided."),
-  dryRun: z
-    .boolean()
-    .optional()
-    .describe(
-      "If true, return the rollback SQL without executing (default: false)",
-    ),
+  dryRun: z.preprocess(
+    coerceBoolean,
+    z.boolean()
+      .optional()
+      .describe(
+        "If true, return the rollback SQL without executing (default: false)",
+      )
+  ),
 }).strict();
 
 export const MigrationRollbackValidationSchema =
@@ -237,12 +247,14 @@ export const MigrationHistorySchema = z
       coerceNumber,
       z.number().int().min(0).optional()
     ).describe("Offset for pagination (default: 0)"),
-    compact: z
-      .boolean()
-      .optional()
-      .describe(
-        "Omit migrationHash and sourceSystem from records to reduce payload (default: false)",
-      ),
+    compact: z.preprocess(
+      coerceBoolean,
+      z.boolean()
+        .optional()
+        .describe(
+          "Omit migrationHash and sourceSystem from records to reduce payload (default: false)",
+        )
+    ),
   })
   .strict()
   .default({});

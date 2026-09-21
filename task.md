@@ -1,1 +1,3 @@
-# Test Task\n
+# Tasks
+- [ ] sqlite.migration.migrationHistory
+- [ ] sqlite.migration.migrationStatus
