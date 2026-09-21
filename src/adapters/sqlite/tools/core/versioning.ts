@@ -307,6 +307,14 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
               .filter((col: Record<string, unknown>) => Number(col["pk"]) > 0)
               .sort((a: Record<string, unknown>, b: Record<string, unknown>) => Number(a["pk"]) - Number(b["pk"]))
               .map((col: Record<string, unknown>) => String(col["name"]));
+              
+            if (pkColumns.length > 1) {
+              return formatHandlerError(
+                new ValidationError(
+                  `Table '${input.table}' has a composite primary key. You must use 'conditions' instead of 'rowId' to specify the row, or explicitly provide 'idColumn'.`
+                )
+              );
+            }
             if (pkColumns.length === 1 && pkColumns[0] !== undefined) {
               defaultIdColumn = pkColumns[0];
             }
