@@ -145,10 +145,11 @@ export function createRegexExtractTool(adapter: SqliteAdapter): ToolDefinition {
         const totalMatchesNeeded = targetOffset + targetLimit;
 
         const extracts: Record<string, unknown>[] = [];
+        let matchesFound = 0;
         let currentSqlOffset = 0;
         const chunkSize = 10000;
 
-        while (extracts.length < totalMatchesNeeded) {
+        while (matchesFound < totalMatchesNeeded) {
           const chunkSql = sql + ` LIMIT ${chunkSize} OFFSET ${currentSqlOffset}`;
           const result = await adapter.executeReadQuery(chunkSql, queryParams);
           const rawRows = result.rows ?? [];
@@ -177,15 +178,18 @@ export function createRegexExtractTool(adapter: SqliteAdapter): ToolDefinition {
             return value;
           });
 
-          const remainingNeeded = totalMatchesNeeded - extracts.length;
+          const remainingNeeded = totalMatchesNeeded - matchesFound;
           const extractResults = executeRegexSafely(input.pattern, values, "extract", input.groupIndex, remainingNeeded) as (string | null | undefined)[];
 
           for (let i = 0; i < rawRows.length; i++) {
-            if (extracts.length >= totalMatchesNeeded) break;
+            if (matchesFound >= totalMatchesNeeded) break;
             const extracted = extractResults[i];
             const row = rawRows[i];
             if (extracted !== undefined && row) {
-              extracts.push({ ...row, extracted });
+              matchesFound++;
+              if (matchesFound > targetOffset) {
+                extracts.push({ ...row, extracted });
+              }
             }
           }
           
@@ -193,12 +197,10 @@ export function createRegexExtractTool(adapter: SqliteAdapter): ToolDefinition {
           currentSqlOffset += chunkSize;
         }
 
-        const paginatedExtracts = extracts.slice(targetOffset);
-
         return {
           success: true,
-          rowCount: paginatedExtracts.length,
-          matches: paginatedExtracts,
+          rowCount: extracts.length,
+          matches: extracts,
         };
       } catch (error: unknown) {
         return formatHandlerError(error);
@@ -241,10 +243,11 @@ export function createRegexMatchTool(adapter: SqliteAdapter): ToolDefinition {
         const totalMatchesNeeded = targetOffset + targetLimit;
 
         const matches: Record<string, unknown>[] = [];
+        let matchesFound = 0;
         let currentSqlOffset = 0;
         const chunkSize = 10000;
 
-        while (matches.length < totalMatchesNeeded) {
+        while (matchesFound < totalMatchesNeeded) {
           const chunkSql = sql + ` LIMIT ${chunkSize} OFFSET ${currentSqlOffset}`;
           const result = await adapter.executeReadQuery(chunkSql, queryParams);
           const rawRows = result.rows ?? [];
@@ -273,14 +276,17 @@ export function createRegexMatchTool(adapter: SqliteAdapter): ToolDefinition {
             return value;
           });
 
-          const remainingNeeded = totalMatchesNeeded - matches.length;
+          const remainingNeeded = totalMatchesNeeded - matchesFound;
           const matchResults = executeRegexSafely(input.pattern, values, "match", 0, remainingNeeded) as (boolean | undefined)[];
 
           for (let i = 0; i < rawRows.length; i++) {
-            if (matches.length >= totalMatchesNeeded) break;
+            if (matchesFound >= totalMatchesNeeded) break;
             const row = rawRows[i];
             if (matchResults[i] && row) {
-              matches.push({ ...row });
+              matchesFound++;
+              if (matchesFound > targetOffset) {
+                matches.push({ ...row });
+              }
             }
           }
 
@@ -288,12 +294,10 @@ export function createRegexMatchTool(adapter: SqliteAdapter): ToolDefinition {
           currentSqlOffset += chunkSize;
         }
 
-        const paginatedMatches = matches.slice(targetOffset);
-
         return {
           success: true,
-          rowCount: paginatedMatches.length,
-          matches: paginatedMatches,
+          rowCount: matches.length,
+          matches: matches,
         };
       } catch (error: unknown) {
         return formatHandlerError(error);
