@@ -270,7 +270,13 @@ export async function resolveSelectColumns(
     );
   }
 
-  if (excluded.length > 0 && included.length > 0) {
+  if (excluded.length > 0) {
+    if (included.length === 0) {
+      throw new ValidationError(
+        `All columns in table '${table}' were filtered out as long-content text/blob. You must explicitly provide 'selectColumns' to retrieve data.`,
+        "INVALID_INPUT"
+      );
+    }
     return {
       columnList: included.map((c) => quoteIdentifier(c)).join(", "),
       hint: `Excluded ${excluded.length} long-content column(s) (${excluded.join(", ")}) to reduce payload. Use selectColumns to override.`,

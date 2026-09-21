@@ -9,6 +9,7 @@ import { readOnly } from "../../../../utils/annotations.js";
 import { quoteIdentifier } from "../../../../utils/index.js";
 import {
   formatHandlerError,
+  ValidationError,
 } from "../../../../utils/errors/index.js";
 import {
   StatsSampleOutputSchema,
@@ -105,11 +106,26 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
             }
           }
 
-          if (excluded.length > 0 && included.length > 0) {
+          if (included.length > 10) {
+            throw new ValidationError(
+              `Table '${input.table}' has too many columns (${included.length} remaining after text filtering). You must explicitly provide 'selectColumns' to prevent context window bloat.`,
+              "INVALID_INPUT",
+            );
+          }
+
+          if (excluded.length > 0) {
+            if (included.length === 0) {
+              throw new ValidationError(
+                `All columns in table '${input.table}' were filtered out as long-content text/blob. You must explicitly provide 'selectColumns' to retrieve data.`,
+                "INVALID_INPUT"
+              );
+            }
             columnList = included
               .map((col) => quoteIdentifier(col))
               .join(", ");
             hint = `Excluded ${excluded.length} long-content column(s) (${excluded.join(", ")}) to reduce payload. Use selectColumns to override.`;
+          } else {
+            columnList = "*";
           }
         }
 
