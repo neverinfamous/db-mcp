@@ -238,8 +238,6 @@ export function createVacuumIntoTool(adapter: SqliteAdapter): ToolDefinition {
         };
       }
 
-
-
       let resolvedPath: string;
       const allowedIoRoots = adapter.getAllowedIoRoots();
 
@@ -274,6 +272,18 @@ export function createVacuumIntoTool(adapter: SqliteAdapter): ToolDefinition {
           };
         }
         resolvedPath = pathCheck.resolvedPath;
+      }
+
+      const fs = await import("node:fs");
+      if (fs.existsSync(resolvedPath)) {
+        return {
+          ...formatHandlerError(
+            new ValidationError("Output file already exists", "FILE_ALREADY_EXISTS", {
+              suggestion: "The specified output file already exists. Specify a different file path or remove the existing file."
+            })
+          ),
+          outputPath: input.outputPath,
+        };
       }
       
       const configuredPath = nodePath.resolve(adapter.getConfiguredPath());

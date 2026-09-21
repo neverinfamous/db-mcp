@@ -216,57 +216,52 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
           if (t.isWithoutRowid) withoutRowidTables.push(t.name);
         }
         const pkColumnsByTable = new Map<string, string[]>();
+        const allColumnsByTable = new Map<string, string[]>();
         
-        if (withoutRowidTables.length > 0) {
-          const BATCH_SIZE = 50;
-          for (let i = 0; i < withoutRowidTables.length; i += BATCH_SIZE) {
-            const batch = withoutRowidTables.slice(i, i + BATCH_SIZE);
-            const placeholders = batch.map(() => "?").join(",");
+        if (tables.length > 0) {
+          for (const t of tables) {
             try {
-              const pkResult = await adapter.executeReadQuery(
-                `SELECT m.name as tableName, p.name as columnName, p.pk
-                 FROM sqlite_master m
-                 JOIN pragma_table_info(m.name) p
-                 WHERE m.type = 'table' AND m.name IN (${placeholders}) AND p.pk > 0`,
-                batch
+              const xinfo = await adapter.executeReadQuery(
+                `PRAGMA table_xinfo(${quoteIdentifier(t.name)})`
               );
-              
-              const rawMap = new Map<string, { name: string; pk: number }[]>();
-              for (const row of pkResult.rows ?? []) {
-                const tName = row["tableName"] as string;
-                const colName = row["columnName"] as string;
-                const pk = Number(row["pk"]);
-                const existing = rawMap.get(tName) ?? [];
-                existing.push({ name: colName, pk });
-                rawMap.set(tName, existing);
-              }
-              
-              for (const [tName, cols] of rawMap.entries()) {
-                cols.sort((a, b) => a.pk - b.pk);
-                pkColumnsByTable.set(tName, cols.map((c) => c.name));
-              }
-            } catch {
-              // Fallback to sequential if JOIN table-valued function fails (older SQLite)
-              for (const tName of batch) {
-                try {
-                  const ti = await adapter.executeReadQuery(
-                    `PRAGMA table_info(${quoteIdentifier(tName)})`
-                  );
-                  const rows = ti.rows ?? [];
-                  const filteredRows: Record<string, unknown>[] = [];
-                  for (const r of rows) {
-                    if (Number(r["pk"]) > 0) filteredRows.push(r);
-                  }
-                  filteredRows.sort((a, b) => Number(a["pk"]) - Number(b["pk"]));
-                  
-                  const pks: string[] = [];
-                  for (const r of filteredRows) {
-                    pks.push(r["name"] as string);
-                  }
-                  pkColumnsByTable.set(tName, pks);
-                } catch {
-                  // Ignore
+              const rows = xinfo.rows ?? [];
+              const cols: string[] = [];
+              const pks: { name: string; pk: number }[] = [];
+              for (const r of rows) {
+                // hidden: 0 = normal, 1 = hidden, 2 = virtual generated, 3 = stored generated
+                const hidden = Number(r["hidden"] ?? 0);
+                if (hidden < 2) {
+                  cols.push(r["name"] as string);
                 }
+                const pk = Number(r["pk"] ?? 0);
+                if (pk > 0) {
+                  pks.push({ name: r["name"] as string, pk });
+                }
+              }
+              allColumnsByTable.set(t.name, cols);
+              pks.sort((a, b) => a.pk - b.pk);
+              pkColumnsByTable.set(t.name, pks.map(c => c.name));
+            } catch {
+              // Ignore if table_xinfo fails (e.g. older SQLite)
+              try {
+                const ti = await adapter.executeReadQuery(
+                  `PRAGMA table_info(${quoteIdentifier(t.name)})`
+                );
+                const rows = ti.rows ?? [];
+                const cols: string[] = [];
+                const pks: { name: string; pk: number }[] = [];
+                for (const r of rows) {
+                  cols.push(r["name"] as string);
+                  const pk = Number(r["pk"] ?? 0);
+                  if (pk > 0) {
+                    pks.push({ name: r["name"] as string, pk });
+                  }
+                }
+                allColumnsByTable.set(t.name, cols);
+                pks.sort((a, b) => a.pk - b.pk);
+                pkColumnsByTable.set(t.name, pks.map(c => c.name));
+              } catch {
+                // Ignore
               }
             }
           }
@@ -307,6 +302,11 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
             pkCols = pkColumnsByTable.get(table) ?? [];
           }
 
+          const tableCols = allColumnsByTable.get(table);
+          const colsSelectStr = tableCols && tableCols.length > 0 
+            ? tableCols.map(c => quoteIdentifier(c)).join(", ")
+            : "*";
+
           let lastRowid: number | bigint | null = null;
           let lastPkVals: unknown[] | null = null;
           let offset = 0;
@@ -320,14 +320,14 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
             const params: unknown[] = [];
             
             if (useRowid) {
-              query = `SELECT rowid as ${rowidAlias}, * FROM ${quotedTable}`;
+              query = `SELECT rowid as ${rowidAlias}, ${colsSelectStr} FROM ${quotedTable}`;
               if (lastRowid !== null) {
                 query += ` WHERE rowid > ?`;
                 params.push(lastRowid);
               }
               query += ` ORDER BY rowid ASC LIMIT ${limit}`;
             } else if (pkCols.length > 0) {
-              query = `SELECT * FROM ${quotedTable}`;
+              query = `SELECT ${colsSelectStr} FROM ${quotedTable}`;
               if (lastPkVals?.length === pkCols.length) {
                 const cols = pkCols.map(c => quoteIdentifier(c)).join(", ");
                 const qs = pkCols.map(() => "?").join(", ");
@@ -337,7 +337,7 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
               const order = pkCols.map(c => `${quoteIdentifier(c)} ASC`).join(", ");
               query += ` ORDER BY ${order} LIMIT ${limit}`;
             } else {
-              query = `SELECT * FROM ${quotedTable} LIMIT ${limit} OFFSET ${offset}`;
+              query = `SELECT ${colsSelectStr} FROM ${quotedTable} LIMIT ${limit} OFFSET ${offset}`;
             }
 
             let tableRows: Record<string, unknown>[] = [];
