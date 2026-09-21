@@ -130,9 +130,6 @@ export function createTextNormalizeTool(
             } else {
               original = "" + (rawOriginal as string | number | boolean);
             }
-            if (original.length > 10000) {
-              original = original.substring(0, 10000);
-            }
             let normalized: string;
 
             if (normalizedMode === "strip_accents") {
@@ -144,12 +141,13 @@ export function createTextNormalizeTool(
             }
             const matches = original === normalized;
             
-            const displayOriginal = original.length > 100 ? original.slice(0, 100) + "..." : original;
+            const displayOriginal = original.length > 10000 ? original.substring(0, 10000) + "..." : original;
+            const displayNormalized = normalized.length > 10000 ? normalized.substring(0, 10000) + "..." : normalized;
 
             rows.push({
               rowid,
               ...(matches ? {} : { original: displayOriginal }),
-              normalized: normalized,
+              normalized: displayNormalized,
               matches,
             });
           }
@@ -282,8 +280,8 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
           } else {
             value = "" + (rawValue as string | number | boolean);
           }
-          // Truncate massively long strings to prevent CPU exhaustion
-          return value === null ? null : (value.length > 10000 ? value.substring(0, 10000) : value);
+          // Do not truncate the string here, so regex validation runs on the full value
+          return value;
         });
 
         const matchResults = executeRegexSafely(patternStr, values, "match", 0, values.length, flagsStr) as boolean[];

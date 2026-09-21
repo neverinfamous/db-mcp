@@ -164,18 +164,18 @@ export function createRegexExtractTool(adapter: SqliteAdapter): ToolDefinition {
             if (rawValue === null || rawValue === undefined) {
               value = null;
             } else if (typeof rawValue === "string") {
-              value = rawValue.substring(0, 10000);
+              value = rawValue;
             } else if (rawValue instanceof Uint8Array) {
               const slice = rawValue.length > 30000 ? rawValue.subarray(0, 30000) : rawValue;
-              value = new TextDecoder().decode(slice).substring(0, 10000);
+              value = new TextDecoder().decode(slice);
             } else if (typeof rawValue === "object") {
               try {
-                value = JSON.stringify(rawValue, (_: string, v: unknown) => typeof v === 'bigint' ? v.toString() : v, 2).substring(0, 10000);
+                value = JSON.stringify(rawValue, (_: string, v: unknown) => typeof v === 'bigint' ? v.toString() : v, 2);
               } catch {
                 value = "[unserializable]";
               }
             } else {
-              value = ("" + (rawValue as string | number | boolean)).substring(0, 10000);
+              value = ("" + (rawValue as string | number | boolean));
             }
             return value;
           });
@@ -262,18 +262,18 @@ export function createRegexMatchTool(adapter: SqliteAdapter): ToolDefinition {
             if (rawValue === null || rawValue === undefined) {
               value = null;
             } else if (typeof rawValue === "string") {
-              value = rawValue.substring(0, 10000);
+              value = rawValue;
             } else if (rawValue instanceof Uint8Array) {
               const slice = rawValue.length > 30000 ? rawValue.subarray(0, 30000) : rawValue;
-              value = new TextDecoder().decode(slice).substring(0, 10000);
+              value = new TextDecoder().decode(slice);
             } else if (typeof rawValue === "object") {
               try {
-                value = JSON.stringify(rawValue, (_: string, v: unknown) => typeof v === 'bigint' ? v.toString() : v, 2).substring(0, 10000);
+                value = JSON.stringify(rawValue, (_: string, v: unknown) => typeof v === 'bigint' ? v.toString() : v, 2);
               } catch {
                 value = "[unserializable]";
               }
             } else {
-              value = ("" + (rawValue as string | number | boolean)).substring(0, 10000);
+              value = ("" + (rawValue as string | number | boolean));
             }
             return value;
           });
