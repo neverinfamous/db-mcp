@@ -2,7 +2,7 @@ import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type { ToolDefinition, RequestContext } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import { quoteIdentifier } from "../../../../utils/index.js";
-import { formatHandlerError, ResourceNotFoundError } from "../../../../utils/errors/index.js";
+import { formatHandlerError, ResourceNotFoundError, ValidationError } from "../../../../utils/errors/index.js";
 import { validateTableExists, validateColumnsExist } from "../column-validation.js";
 import {
   FtsSearchSchema,
@@ -68,7 +68,6 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
               throw new Error("Invalid offset in cursor");
             }
           } catch {
-            const { ValidationError } = await import("../../../../utils/errors/index.js");
             throw new ValidationError("Invalid pagination cursor provided", "VALIDATION_ERROR", {
               suggestion: "Ensure cursor is properly passed from a previous search result."
             });
