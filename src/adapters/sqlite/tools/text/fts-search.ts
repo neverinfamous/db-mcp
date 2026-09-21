@@ -80,7 +80,7 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Handle wildcard/list-all query - skip MATCH and return all rows
-        if (input.query === "*" || input.query.trim() === "") {
+        if (input.query.trim() === "*" || input.query.trim() === "") {
           const sql = `SELECT ${selectClause}, NULL as rank FROM ${safeTable} ORDER BY rowid LIMIT ${input.limit} OFFSET ${offset}`;
           const result = await adapter.executeReadQuery(sql, queryParams);
 
@@ -239,7 +239,7 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
         await verifyFts5Table(adapter, input.table);
 
         // Handle wildcard/list-all query - skip MATCH and return all rows with 0 score
-        if (input.query === "*" || input.query.trim() === "") {
+        if (input.query.trim() === "*" || input.query.trim() === "") {
           const selectCols = input.includeRowData ? "*" : "rowid";
           const sql = `SELECT ${selectCols}, 0 as rank FROM ${safeTable} ORDER BY rowid LIMIT ${String(input.limit)}`;
           const result = await adapter.executeReadQuery(sql, queryParams);
@@ -319,7 +319,7 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
         const sanitizedQuery = sanitizeFtsQuery(input.query);
         if (
           !sanitizedQuery &&
-          input.query !== "*" &&
+          input.query.trim() !== "*" &&
           input.query.trim() !== ""
         ) {
           return {
@@ -371,7 +371,7 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
           : `rowid, ${highlightExpr} as headline, ${snippetExpr} as snippet, rank`;
 
         // Handle wildcard query — return all rows without MATCH
-        if (input.query === "*" || input.query.trim() === "") {
+        if (input.query.trim() === "*" || input.query.trim() === "") {
           const wildcardSelect = input.includeRowData
             ? "*, NULL as headline, NULL as snippet, NULL as rank"
             : "rowid, NULL as headline, NULL as snippet, NULL as rank";
