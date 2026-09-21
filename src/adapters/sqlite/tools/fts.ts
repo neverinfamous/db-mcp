@@ -10,7 +10,8 @@ import type { ToolDefinition, RequestContext } from "../../../types/index.js";
 import { idempotent } from "../../../utils/annotations.js";
 import { 
   sanitizeTableName, 
-  sanitizeColumnRef 
+  sanitizeColumnRef,
+  parseTableReference
 } from "../../../utils/index.js";
 import {
   formatHandlerError,
@@ -91,17 +92,23 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
         
         const safeColumns = input.columns.map(c => sanitizeColumnRef(c));
 
-        const targetTableBaseName = targetTableName.split('.').pop() || targetTableName;
+        const targetParsed = parseTableReference(targetTableName);
+        const tSchema = targetParsed.schema ?? null;
+        const targetTableBaseName = targetParsed.table;
+        
+        let pragmaQuery = "SELECT type FROM pragma_table_list(?) WHERE LOWER(name) = LOWER(?)";
+        const pragmaParams: unknown[] = [targetTableBaseName, targetTableBaseName];
+        if (tSchema) {
+           pragmaQuery = "SELECT type FROM pragma_table_list(?, ?) WHERE LOWER(name) = LOWER(?)";
+           pragmaParams.length = 0;
+           pragmaParams.push(targetTableBaseName, tSchema, targetTableBaseName);
+        }
 
-        const existingTableQuery = await adapter.executeReadQuery(
-          "SELECT sql FROM sqlite_master WHERE name = ?",
-          [targetTableBaseName],
-        );
+        const existingTableQuery = await adapter.executeReadQuery(pragmaQuery, pragmaParams);
         if (existingTableQuery.rows && existingTableQuery.rows.length > 0) {
           const firstRow = existingTableQuery.rows[0];
-          const sqlVal = firstRow ? firstRow["sql"] : "";
-          const sqlDef = typeof sqlVal === "string" ? sqlVal : "";
-          if (!sqlDef.toLowerCase().includes("using fts5")) {
+          const typeVal = firstRow ? firstRow["type"] : "";
+          if (typeVal !== "virtual") {
             throw new ValidationError(
               `Table '${targetTableName}' already exists and is not an FTS5 virtual table`,
             );
@@ -129,15 +136,27 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
         // Create sync triggers for external content FTS tables
         let triggersCreated: string[] = [];
         if (input.createTriggers) {
+          const contentParsed = parseTableReference(effectiveContentTable);
+          const cSchema = contentParsed.schema ?? null;
+          const contentTableBaseName = contentParsed.table;
+          
+          let contentPragmaQuery = "SELECT type, wr FROM pragma_table_list(?) WHERE LOWER(name) = LOWER(?)";
+          const contentPragmaParams: unknown[] = [contentTableBaseName, contentTableBaseName];
+          if (cSchema) {
+             contentPragmaQuery = "SELECT type, wr FROM pragma_table_list(?, ?) WHERE LOWER(name) = LOWER(?)";
+             contentPragmaParams.length = 0;
+             contentPragmaParams.push(contentTableBaseName, cSchema, contentTableBaseName);
+          }
+
           const contentTableQuery = await adapter.executeReadQuery(
-            "SELECT type, sql FROM sqlite_master WHERE name = ?",
-            [contentTableBaseName],
+            contentPragmaQuery,
+            contentPragmaParams,
           );
           if (contentTableQuery.rows && contentTableQuery.rows.length > 0) {
             const firstRow = contentTableQuery.rows[0];
             const type = firstRow ? firstRow["type"] : "";
-            const sqlDef = firstRow && typeof firstRow["sql"] === "string" ? firstRow["sql"].toLowerCase() : "";
-            if (type === "view" || sqlDef.includes("without rowid")) {
+            const wr = firstRow ? firstRow["wr"] : 0;
+            if (type === "view" || wr === 1) {
               throw new ValidationError(
                 `Source table '${effectiveContentTable}' must have a rowid. Views and WITHOUT ROWID tables are not supported for FTS5 sync triggers.`,
               );

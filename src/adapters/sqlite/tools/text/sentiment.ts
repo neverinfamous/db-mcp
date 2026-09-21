@@ -16,7 +16,7 @@ import {
   formatHandlerError,
   ValidationError,
 } from "../../../../utils/errors/index.js";
-import { sanitizeIdentifier } from "../../../../utils/index.js";
+import { sanitizeIdentifier, parseTableReference } from "../../../../utils/index.js";
 import { TextSentimentOutputSchema } from "../../schemas/text.js";
 import { TextSentimentSchema } from "../../schemas/text.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
@@ -187,17 +187,28 @@ export function createTextSentimentTool(
         const column = sanitizeIdentifier(parsed.column);
         await validateColumnExists(adapter, parsed.table, parsed.column);
 
-        const tableBaseName = parsed.table.split('.').pop() || parsed.table;
+        const tableParsed = parseTableReference(parsed.table);
+        const tSchema = tableParsed.schema ?? null;
+        const tableBaseName = tableParsed.table;
+        
+        let pragmaQuery = "SELECT type, wr FROM pragma_table_list(?) WHERE LOWER(name) = LOWER(?)";
+        const pragmaParams: unknown[] = [tableBaseName, tableBaseName];
+        if (tSchema) {
+           pragmaQuery = "SELECT type, wr FROM pragma_table_list(?, ?) WHERE LOWER(name) = LOWER(?)";
+           pragmaParams.length = 0;
+           pragmaParams.push(tableBaseName, tSchema, tableBaseName);
+        }
+
         const isViewOrWithoutRowidQuery = await adapter.executeReadQuery(
-          `SELECT type, sql FROM sqlite_master WHERE name = ?`,
-          [tableBaseName]
+          pragmaQuery,
+          pragmaParams
         );
         let hasRowid = true;
         if (isViewOrWithoutRowidQuery.rows && isViewOrWithoutRowidQuery.rows.length > 0) {
            const firstRow = isViewOrWithoutRowidQuery.rows[0];
            const type = firstRow ? firstRow["type"] : "";
-           const sqlDef = firstRow && typeof firstRow["sql"] === "string" ? firstRow["sql"].toLowerCase() : "";
-           if (type === "view" || sqlDef.includes("without rowid")) {
+           const wr = firstRow ? firstRow["wr"] : 0;
+           if (type === "view" || wr === 1) {
              hasRowid = false;
            }
         }
