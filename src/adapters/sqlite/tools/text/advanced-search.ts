@@ -79,7 +79,7 @@ export function createAdvancedSearchTool(
             queryParams.push(...whereResult.params);
           }
         }
-        let query = `SELECT rowid as id, ${column} AS value FROM ${table} WHERE ${column} IS NOT NULL${conditions} LIMIT 10000`;
+        let query = `SELECT rowid as __mcp_rowid__, ${column} AS value FROM ${table} WHERE ${column} IS NOT NULL${conditions} LIMIT 10000`;
         let result;
         try {
           result = await adapter.executeReadQuery(query, queryParams);
@@ -90,7 +90,7 @@ export function createAdvancedSearchTool(
             const pkCol = tableInfo.rows?.find(r => Number(r["pk"]) > 0);
             if (pkCol?.["name"] !== undefined && typeof pkCol["name"] === "string") {
               const pkName = sanitizeIdentifier(pkCol["name"]);
-              query = `SELECT ${pkName} as id, ${column} AS value FROM ${table} WHERE ${column} IS NOT NULL${conditions} LIMIT 10000`;
+              query = `SELECT ${pkName} as __mcp_rowid__, ${column} AS value FROM ${table} WHERE ${column} IS NOT NULL${conditions} LIMIT 10000`;
               result = await adapter.executeReadQuery(query, queryParams);
             } else {
               throw err;
@@ -163,9 +163,10 @@ export function createAdvancedSearchTool(
           // Fuzzy match (Levenshtein ratio)
           if (input.techniques.includes("fuzzy")) {
             let bestSim = 0;
-            const searchTerms = input.searchTerm.trim().split(/\s+/);
+            const searchTerms = input.searchTerm.trim().split(/\s+/).slice(0, 50);
             if (input.searchTerm.trim().length > 0) {
-              const words = text.split(/\s+/);
+              // Limit words to prevent CPU exhaustion on very large text
+              const words = text.split(/\s+/).slice(0, 200);
               const n = searchTerms.length;
               if (n === 1) {
                 for (const word of words) {
@@ -201,7 +202,7 @@ export function createAdvancedSearchTool(
 
           // Phonetic match (Soundex)
           if (input.techniques.includes("phonetic") && searchSoundexes.length > 0) {
-            const words = text.split(/\s+/);
+            const words = text.split(/\s+/).slice(0, 500);
             let phoneticMatched = false;
             for (const word of words) {
               const wordSound = soundex(word);
@@ -218,7 +219,7 @@ export function createAdvancedSearchTool(
           if (matches.length > 0) {
             const best = matches.reduce((a, b) => (a.score > b.score ? a : b));
             // Safely coerce rowid to number, defaulting to 0 if undefined/null, but keep strings for text PKs
-            const rawRowid = row["id"];
+            const rawRowid = row["__mcp_rowid__"];
             const rowid = typeof rawRowid === "number" ? rawRowid : typeof rawRowid === "string" ? rawRowid : Number(rawRowid) || 0;
             allMatches.push({
               rowid,

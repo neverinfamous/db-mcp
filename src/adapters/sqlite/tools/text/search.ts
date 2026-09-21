@@ -59,7 +59,7 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
         const column = sanitizeIdentifier(input.column);
         await validateColumnExists(adapter, input.table, input.column);
 
-        let query = `SELECT rowid as id, ${column} FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
+        let query = `SELECT rowid as __mcp_rowid__, ${column} FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
         let result;
         try {
           result = await adapter.executeReadQuery(query, queryParams);
@@ -70,7 +70,7 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
             const pkCol = tableInfo.rows?.find(r => Number(r["pk"]) > 0);
             if (pkCol?.["name"] !== undefined && typeof pkCol["name"] === "string") {
               const pkName = sanitizeIdentifier(pkCol["name"]);
-              query = `SELECT ${pkName} as id, ${column} FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
+              query = `SELECT ${pkName} as __mcp_rowid__, ${column} FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
               result = await adapter.executeReadQuery(query, queryParams);
             } else {
               query = `SELECT ${column} FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
@@ -93,7 +93,7 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
           const colKey = Object.keys(row).find((k) => k.toLowerCase() === input.column.toLowerCase()) || input.column;
           const rawValue = row[colKey];
           
-          const rawRowid = row["id"];
+          const rawRowid = row["__mcp_rowid__"];
           const rowid = typeof rawRowid === "number" ? rawRowid : typeof rawRowid === "string" ? rawRowid : undefined;
 
           let value = "";
@@ -120,8 +120,9 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
 
           if (input.tokenize) {
             // Token-based matching: split into words and find best match
-            const searchTokens = input.search.split(/\s+/).filter((t) => t.length > 0);
-            const valueTokens = value.split(/\s+/).filter((t) => t.length > 0);
+            // Limit tokens to prevent CPU exhaustion on very large text
+            const searchTokens = input.search.split(/\s+/).filter((t) => t.length > 0).slice(0, 50);
+            const valueTokens = value.split(/\s+/).filter((t) => t.length > 0).slice(0, 200);
             
             // First check full string distance in case it's a direct match
             let bestDistance = levenshtein(input.search, value, input.maxDistance);
@@ -134,7 +135,9 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
                   bestDistance = dist;
                   bestToken = vToken;
                 }
+                if (bestDistance === 0) break;
               }
+              if (bestDistance === 0) break;
             }
 
             if (bestDistance <= input.maxDistance) {
@@ -254,7 +257,7 @@ export function createPhoneticMatchTool(
         // SQLite's native soundex() computes on the full string, which doesn't
         // support per-word matching.
         const selectCols = input.includeRowData ? "*" : column;
-        let query = `SELECT rowid as _rowid, ${selectCols} FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
+        let query = `SELECT rowid as __mcp_rowid__, ${selectCols} FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
         let result;
         try {
           result = await adapter.executeReadQuery(query, queryParams);
@@ -265,7 +268,7 @@ export function createPhoneticMatchTool(
             const pkCol = tableInfo.rows?.find(r => Number(r["pk"]) > 0);
             if (pkCol?.["name"] !== undefined && typeof pkCol["name"] === "string") {
               const pkName = sanitizeIdentifier(pkCol["name"]);
-              query = `SELECT ${pkName} as _rowid, ${selectCols} FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
+              query = `SELECT ${pkName} as __mcp_rowid__, ${selectCols} FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
               result = await adapter.executeReadQuery(query, queryParams);
             } else {
               query = `SELECT ${selectCols} FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
@@ -288,11 +291,11 @@ export function createPhoneticMatchTool(
             const colKey = Object.keys(row).find((k) => k.toLowerCase() === input.column.toLowerCase()) || input.column;
             const rawValue = row[colKey];
             
-            const rawRowid = row["_rowid"];
+            const rawRowid = row["__mcp_rowid__"];
             const rowid = typeof rawRowid === "number" ? rawRowid : typeof rawRowid === "string" ? rawRowid : undefined;
-            // clean up row so we don't leak _rowid if includeRowData is true
+            // clean up row so we don't leak __mcp_rowid__ if includeRowData is true
             const cleanRow = { ...row };
-            delete cleanRow["_rowid"];
+            delete cleanRow["__mcp_rowid__"];
 
             let value = "";
             if (typeof rawValue === "string") {
@@ -314,7 +317,7 @@ export function createPhoneticMatchTool(
                 }
               }
             }
-            const words = value.split(/\s+/).filter((w) => w.length > 0);
+            const words = value.split(/\s+/).filter((w) => w.length > 0).slice(0, 500);
 
             for (const word of words) {
               const code = soundex(word);
@@ -359,11 +362,11 @@ export function createPhoneticMatchTool(
             const colKey = Object.keys(row).find((k) => k.toLowerCase() === input.column.toLowerCase()) || input.column;
             const rawValue = row[colKey];
             
-            const rawRowid = row["_rowid"];
+            const rawRowid = row["__mcp_rowid__"];
             const rowid = typeof rawRowid === "number" ? rawRowid : typeof rawRowid === "string" ? rawRowid : undefined;
-            // clean up row so we don't leak _rowid if includeRowData is true
+            // clean up row so we don't leak __mcp_rowid__ if includeRowData is true
             const cleanRow = { ...row };
-            delete cleanRow["_rowid"];
+            delete cleanRow["__mcp_rowid__"];
 
             let value = "";
             if (typeof rawValue === "string") {
@@ -385,7 +388,7 @@ export function createPhoneticMatchTool(
                 }
               }
             }
-            const words = value.split(/\s+/).filter((w) => w.length > 0);
+            const words = value.split(/\s+/).filter((w) => w.length > 0).slice(0, 500);
 
             for (const word of words) {
               const code = metaphone(word);
