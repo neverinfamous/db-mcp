@@ -13,7 +13,7 @@ import type {
   ColumnInfo,
 } from "../../types/index.js";
 import { DbMcpError, ErrorCategory, suggestTableName } from "../../utils/errors/index.js";
-import { quoteIdentifier } from "../../utils/index.js";
+import { quoteIdentifier, parseTableReference } from "../../utils/index.js";
 import { metrics } from "../../observability/metrics.js";
 
 export interface QueryExecutor {
@@ -351,11 +351,9 @@ export class SchemaManager {
 
     // Use quoteIdentifier to safely construct queries
     let pragmaQuery = `PRAGMA table_xinfo(${quoteIdentifier(tableName)})`;
-    const parts = tableName.split(".");
-    if (parts.length === 2 && parts[0] && parts[1]) {
-      pragmaQuery = `PRAGMA ${quoteIdentifier(parts[0])}.table_xinfo(${quoteIdentifier(parts[1])})`;
-    } else if (parts.length > 2) {
-      throw new DbMcpError(`Invalid table identifier: ${tableName}`, "VALIDATION_ERROR", ErrorCategory.VALIDATION);
+    const parsed = parseTableReference(tableName);
+    if (parsed.schema) {
+      pragmaQuery = `PRAGMA ${quoteIdentifier(parsed.schema)}.table_xinfo(${quoteIdentifier(parsed.table)})`;
     }
     const result = await this.executor.executeReadQuery(pragmaQuery);
     const safeTable = quoteIdentifier(tableName);
@@ -395,8 +393,8 @@ export class SchemaManager {
     let withoutRowid = false;
     try {
       let listQuery = `PRAGMA table_list(${safeTable})`;
-      if (parts.length === 2 && parts[0] && parts[1]) {
-        listQuery = `PRAGMA ${quoteIdentifier(parts[0])}.table_list(${quoteIdentifier(parts[1])})`;
+      if (parsed.schema) {
+        listQuery = `PRAGMA ${quoteIdentifier(parsed.schema)}.table_list(${quoteIdentifier(parsed.table)})`;
       }
       const listResult = await this.executor.executeReadQuery(listQuery);
       if (listResult.rows && listResult.rows.length > 0) {
@@ -407,9 +405,9 @@ export class SchemaManager {
       try {
         let masterQuery = "SELECT sql FROM sqlite_master WHERE type IN ('table', 'view') AND name = ?";
         let masterArgs = [tableName];
-        if (parts.length === 2 && parts[0] && parts[1]) {
-           masterQuery = `SELECT sql FROM ${quoteIdentifier(parts[0])}.sqlite_master WHERE type IN ('table', 'view') AND name = ?`;
-           masterArgs = [parts[1]];
+        if (parsed.schema) {
+           masterQuery = `SELECT sql FROM ${quoteIdentifier(parsed.schema)}.sqlite_master WHERE type IN ('table', 'view') AND name = ?`;
+           masterArgs = [parsed.table];
         }
         const ddlResult = await this.executor.executeReadQuery(masterQuery, masterArgs);
         const ddl = (ddlResult.rows?.[0]?.["sql"] as string) ?? "";
