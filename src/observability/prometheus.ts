@@ -158,9 +158,9 @@ export function formatPrometheus(registry: MetricsRegistry): string {
   lines.push("# HELP db_mcp_cache_misses_total Total schema cache misses");
   lines.push("# TYPE db_mcp_cache_misses_total counter");
   lines.push(`db_mcp_cache_misses_total ${cache.misses}`);
-  lines.push("# HELP db_mcp_cache_items_total Current cached item count");
-  lines.push("# TYPE db_mcp_cache_items_total gauge");
-  lines.push(`db_mcp_cache_items_total ${cache.items}`);
+  lines.push("# HELP db_mcp_cache_items Current cached item count");
+  lines.push("# TYPE db_mcp_cache_items gauge");
+  lines.push(`db_mcp_cache_items ${cache.items}`);
   lines.push(
     "# HELP db_mcp_cache_evictions_total Total schema cache evictions",
   );

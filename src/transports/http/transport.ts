@@ -14,7 +14,6 @@
 import express from "express";
 import type { Request, Response } from "express";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { localhostHostValidation } from "@modelcontextprotocol/sdk/server/middleware/hostHeaderValidation.js";
 import { oauthErrorHandler } from "../../auth/middleware/index.js";
 import { createModuleLogger, ERROR_CODES } from "../../utils/logger/index.js";
 import { DbMcpError } from "../../utils/errors/base.js";
@@ -114,7 +113,8 @@ export class HttpTransport {
     this.state.app = express();
 
     // DNS rebinding protection — reject requests with unrecognized Host headers
-    this.state.app.use(localhostHostValidation());
+    // Note: We use our own setupHostValidation() instead of localhostHostValidation()
+    // to support dynamic ALLOWED_HOSTS for Docker service names.
 
     // Configure trust proxy (requires explicitly defined downstream IPs)
     if (this.state.config.trustedProxyIps !== undefined) {

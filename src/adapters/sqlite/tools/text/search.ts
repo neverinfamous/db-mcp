@@ -94,7 +94,7 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
           const rawValue = row[colKey];
           
           const rawRowid = row["__mcp_rowid__"];
-          const rowid = typeof rawRowid === "number" ? rawRowid : typeof rawRowid === "string" ? rawRowid : undefined;
+          const rowid = typeof rawRowid === "number" ? rawRowid : typeof rawRowid === "bigint" ? Number(rawRowid) : typeof rawRowid === "string" ? rawRowid : undefined;
 
           let value = "";
           if (typeof rawValue === "string") {
@@ -292,7 +292,7 @@ export function createPhoneticMatchTool(
             const rawValue = row[colKey];
             
             const rawRowid = row["__mcp_rowid__"];
-            const rowid = typeof rawRowid === "number" ? rawRowid : typeof rawRowid === "string" ? rawRowid : undefined;
+            const rowid = typeof rawRowid === "number" ? rawRowid : typeof rawRowid === "bigint" ? Number(rawRowid) : typeof rawRowid === "string" ? rawRowid : undefined;
             // clean up row so we don't leak __mcp_rowid__ if includeRowData is true
             const cleanRow = { ...row };
             delete cleanRow["__mcp_rowid__"];
@@ -363,7 +363,7 @@ export function createPhoneticMatchTool(
             const rawValue = row[colKey];
             
             const rawRowid = row["__mcp_rowid__"];
-            const rowid = typeof rawRowid === "number" ? rawRowid : typeof rawRowid === "string" ? rawRowid : undefined;
+            const rowid = typeof rawRowid === "number" ? rawRowid : typeof rawRowid === "bigint" ? Number(rawRowid) : typeof rawRowid === "string" ? rawRowid : undefined;
             // clean up row so we don't leak __mcp_rowid__ if includeRowData is true
             const cleanRow = { ...row };
             delete cleanRow["__mcp_rowid__"];
