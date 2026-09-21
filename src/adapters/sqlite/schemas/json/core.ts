@@ -81,7 +81,7 @@ export const JsonUpdateSchema = z.object({
 export const JsonSelectSchema = z.object({
   table: z.string().describe("Table name"),
   column: z.string().describe("JSON column name"),
-  paths: z.array(z.string()).optional().describe("JSON paths to extract"),
+  paths: z.array(z.string()).max(100).optional().describe("JSON paths to extract"),
   conditions: z
     .array(WhereConditionSchema)
     .optional()
@@ -118,7 +118,7 @@ export const JsonQuerySchema = z.object({
     ])
     .optional()
     .describe("Path-value filters"),
-  selectPaths: z.array(z.string()).optional().describe("Paths to select"),
+  selectPaths: z.array(z.string()).max(100).optional().describe("Paths to select"),
   conditions: z
     .array(WhereConditionSchema)
     .optional()

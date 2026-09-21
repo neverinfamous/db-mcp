@@ -182,7 +182,11 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
           typeof input.filterPaths === "object" &&
           !Array.isArray(input.filterPaths)
         ) {
-          for (const [path, value] of Object.entries(input.filterPaths ?? {})) {
+          const filterEntries = Object.entries(input.filterPaths ?? {});
+          if (filterEntries.length > 50) {
+             throw new ValidationError("filterPaths cannot have more than 50 keys to prevent exceeding database variable limits.", "VALIDATION_ERROR");
+          }
+          for (const [path, value] of filterEntries) {
             if (value === undefined) continue;
             validateJsonPath(path);
             if (value === null) {
