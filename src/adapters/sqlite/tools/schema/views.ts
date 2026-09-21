@@ -63,6 +63,16 @@ export function createGenerateSeriesTool(
       const limit = Math.min(input.limit ?? 100, 1000);
       const isFloat = !Number.isInteger(input.start) || !Number.isInteger(input.stop) || !Number.isInteger(input.step);
       const epsilon = isFloat ? Math.abs(input.step) * 1e-9 : 0;
+      
+      // Precision check to prevent infinite loops
+      if (isFloat && (input.start + input.step === input.start)) {
+        return Promise.resolve({
+          ...formatHandlerError(new ValidationError("Step is too small for float precision at start value", "VALIDATION_ERROR")),
+          count: 0,
+          values: [],
+        });
+      }
+
       for (
         let i = input.start;
         input.step > 0 ? i <= input.stop + epsilon : i >= input.stop - epsilon;
@@ -70,6 +80,11 @@ export function createGenerateSeriesTool(
       ) {
         values.push(isFloat ? parseFloat(i.toPrecision(12)) : i);
         if (values.length >= limit) break; // Safety limit
+        
+        // Dynamic precision check
+        if (isFloat && i + input.step === i) {
+          break; // Avoid infinite loop if precision limits are reached mid-series
+        }
       }
 
       return Promise.resolve({
