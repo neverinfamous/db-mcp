@@ -433,7 +433,7 @@ export function createCascadeSimulatorTool(
             : affected,
           severity,
           stats: {
-            totalTablesAffected: affected.length,
+            totalTablesAffected: new Set(affected.map((a) => a.table)).size,
             cascadeActions,
             blockingActions,
             setNullActions,
