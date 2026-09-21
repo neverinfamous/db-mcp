@@ -359,7 +359,7 @@ describe("createAnalyzeCsvSchemaTool", () => {
     } as any);
     const adapter = createMockAdapter();
     const mockImpl = (sql: string) => {
-      if (sql.includes("PRAGMA table_info")) {
+      if (sql.includes("table_info")) {
         return Promise.resolve({
           rows: [
             { name: "id", cid: 0 },
@@ -403,7 +403,7 @@ describe("createAnalyzeCsvSchemaTool", () => {
     } as any);
     const adapter = createMockAdapter();
     const mockImpl = (sql: string) => {
-      if (sql.includes("PRAGMA table_info")) {
+      if (sql.includes("table_info")) {
         return Promise.resolve({ rows: [{ name: "num", cid: 0 }] });
       }
       if (sql.includes("SELECT *")) {
@@ -434,7 +434,7 @@ describe("createAnalyzeCsvSchemaTool", () => {
     } as any);
     const adapter = createMockAdapter();
     const mockImpl = (sql: string) => {
-      if (sql.includes("PRAGMA table_info")) {
+      if (sql.includes("table_info")) {
         return Promise.resolve({ rows: [{ name: "col", cid: 0 }] });
       }
       if (sql.includes("SELECT *")) {
