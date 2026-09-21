@@ -109,7 +109,7 @@ export function createStorageAnalysisTool(
               `SELECT m.tbl_name as name, SUM(d.pgsize) as size_bytes, COUNT(d.name) as page_count
                FROM dbstat d
                JOIN sqlite_master m ON d.name = m.name
-               WHERE m.tbl_name NOT LIKE 'sqlite_%'
+               ${excludeSystem ? "WHERE m.tbl_name NOT LIKE 'sqlite_%'" : ""}
                GROUP BY m.tbl_name
                ORDER BY size_bytes DESC`,
             );
@@ -171,7 +171,7 @@ export function createStorageAnalysisTool(
             // dbstat not available — fallback to basic table list
             const tablesResult = await adapter.executeReadQuery(
               `SELECT name, sql FROM sqlite_master
-               WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
+               WHERE type = 'table' ${excludeSystem ? "AND name NOT LIKE 'sqlite_%'" : ""}
                ORDER BY name`,
             );
 

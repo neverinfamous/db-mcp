@@ -1,2 +1,3 @@
-- [x] Ensure full coverage for sqlite.core.truncate
-- [x] Ensure full coverage for sqlite.core.dateAdd
+# Test Progress
+- [ ] Ensure full coverage for sqlite.introspection.migrationRisks
+- [ ] Ensure full coverage for sqlite.introspection.storageAnalysis
