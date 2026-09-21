@@ -30,7 +30,7 @@ import {
   createFtsHeadlineTool,
 } from "./text/fts-search.js";
 import { createFtsRebuildTool } from "./text/fts-rebuild.js";
-import { isFts5UnavailableError, buildFts5UnavailableError } from "./text/fts-utils.js";
+import { isFts5UnavailableError, throwFts5UnavailableError } from "./text/fts-utils.js";
 
 // Utils have been extracted to fts-utils.ts
 
@@ -188,12 +188,7 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
         };
       } catch (error: unknown) {
         if (isFts5UnavailableError(error)) {
-          const isObj = typeof params === "object" && params !== null;
-          const pTableName = isObj ? (Reflect.get(params, "tableName") as unknown) : undefined;
-          const pFtsTable = isObj ? (Reflect.get(params, "ftsTable") as unknown) : undefined;
-          const tableName = typeof pTableName === "string" ? pTableName : undefined;
-          const ftsTable = typeof pFtsTable === "string" ? pFtsTable : undefined;
-          return buildFts5UnavailableError(tableName || ftsTable);
+          throwFts5UnavailableError();
         }
         return formatHandlerError(error);
       }

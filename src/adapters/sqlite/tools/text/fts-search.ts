@@ -15,7 +15,7 @@ import { sanitizeFtsQuery } from "./helpers.js";
 import {
   isFts5Available,
   isFts5UnavailableError,
-  buildFts5SearchUnavailableError,
+  throwFts5UnavailableError,
   verifyFts5Table,
 } from "./fts-utils.js";
 
@@ -38,7 +38,7 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Upfront FTS5 availability check
         if (!isFts5Available(adapter)) {
-          return buildFts5SearchUnavailableError();
+          throwFts5UnavailableError();
         }
 
         // Validate FTS table name and existence
@@ -203,7 +203,7 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
         };
       } catch (error: unknown) {
         if (isFts5UnavailableError(error)) {
-          return buildFts5SearchUnavailableError();
+          throwFts5UnavailableError();
         }
         return formatHandlerError(error);
       }
@@ -230,7 +230,7 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Upfront FTS5 availability check
         if (!isFts5Available(adapter)) {
-          return buildFts5SearchUnavailableError();
+          throwFts5UnavailableError();
         }
 
         // Validate FTS table name
@@ -279,7 +279,7 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
         };
       } catch (error: unknown) {
         if (isFts5UnavailableError(error)) {
-          return buildFts5SearchUnavailableError();
+          throwFts5UnavailableError();
         }
         return formatHandlerError(error);
       }
@@ -307,7 +307,7 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Upfront FTS5 availability check
         if (!isFts5Available(adapter)) {
-          return buildFts5SearchUnavailableError();
+          throwFts5UnavailableError();
         }
 
         // Validate FTS table name and existence
@@ -395,7 +395,7 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
         };
       } catch (error: unknown) {
         if (isFts5UnavailableError(error)) {
-          return buildFts5SearchUnavailableError();
+          throwFts5UnavailableError();
         }
         return formatHandlerError(error);
       }

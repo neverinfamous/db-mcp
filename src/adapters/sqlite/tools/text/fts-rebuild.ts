@@ -11,7 +11,7 @@ import {
 import {
   isFts5Available,
   isFts5UnavailableError,
-  buildFts5UnavailableError,
+  throwFts5UnavailableError,
   verifyFts5Table,
 } from "./fts-utils.js";
 
@@ -33,7 +33,7 @@ export function createFtsRebuildTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Upfront FTS5 availability check
         if (!isFts5Available(adapter)) {
-          return buildFts5UnavailableError(input.table);
+          throwFts5UnavailableError();
         }
 
         // Validate FTS table name and existence
@@ -52,11 +52,7 @@ export function createFtsRebuildTool(adapter: SqliteAdapter): ToolDefinition {
         };
       } catch (error: unknown) {
         if (isFts5UnavailableError(error)) {
-          const isObj = typeof params === "object" && params !== null;
-          const pTable = isObj ? (Reflect.get(params, "table") as unknown) : undefined;
-          return buildFts5UnavailableError(
-            typeof pTable === "string" ? pTable : undefined
-          );
+          throwFts5UnavailableError();
         }
         return formatHandlerError(error);
       }
