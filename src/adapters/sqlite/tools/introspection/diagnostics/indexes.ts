@@ -42,9 +42,9 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
         const input = IndexAuditSchema.parse(params);
 
         const excludeSystem = input.excludeSystemTables !== false;
-        // Get all user-created indexes
+        // Get all user-created and implicit indexes
         let indexQuery = `SELECT name, tbl_name, sql FROM sqlite_master
-                          WHERE type = 'index' AND sql IS NOT NULL`;
+                          WHERE type = 'index'`;
         if (input.table) {
           const escaped = input.table.replace(/'/g, "''");
           indexQuery += ` AND tbl_name = '${escaped}'`;
@@ -72,6 +72,7 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
           table: string;
           columns: string[];
           unique: boolean;
+          isImplicit: boolean;
         }
 
         // Get columns via PRAGMA index_info - batched approach first
@@ -92,12 +93,13 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
             // eslint-disable-next-line @typescript-eslint/prefer-optional-chain
             if (currentIndex === null || currentIndex.name !== indexName) {
               if (currentIndex !== null) indexes.push(currentIndex);
-              const sqlDef = (row["sqlDef"] as string) ?? "";
+              const sqlDef = row["sqlDef"] as string | undefined | null;
               currentIndex = {
                 name: indexName,
                 table: row["tableName"] as string,
                 columns: [],
-                unique: sqlDef.toUpperCase().includes("UNIQUE"),
+                unique: !sqlDef || sqlDef.toUpperCase().includes("UNIQUE"),
+                isImplicit: !sqlDef,
               };
             }
             if (typeof row["colName"] === "string") {
@@ -137,19 +139,20 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
               for (const row of batch) {
                 const idxName = row["name"] as string;
                 const tableName = row["tbl_name"] as string;
-                const sqlDef = (row["sql"] as string) ?? "";
+                const sqlDef = row["sql"] as string | undefined | null;
                 indexes.push({
                   name: idxName,
                   table: tableName,
                   columns: colsByIdx.get(idxName) ?? [],
-                  unique: sqlDef.toUpperCase().includes("UNIQUE"),
+                  unique: !sqlDef || sqlDef.toUpperCase().includes("UNIQUE"),
+                  isImplicit: !sqlDef,
                 });
               }
             } catch {
               for (const row of batch) {
                 const indexName = row["name"] as string;
                 const tableName = row["tbl_name"] as string;
-                const sqlDef = (row["sql"] as string) ?? "";
+                const sqlDef = row["sql"] as string | undefined | null;
 
                 try {
                   const colResult = await adapter.executeReadQuery(
@@ -163,7 +166,8 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
                     name: indexName,
                     table: tableName,
                     columns,
-                    unique: sqlDef.toUpperCase().includes("UNIQUE"),
+                    unique: !sqlDef || sqlDef.toUpperCase().includes("UNIQUE"),
+                    isImplicit: !sqlDef,
                   });
                 } catch {
                   // Ignore
@@ -201,7 +205,7 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
         for (const [, tableIndexes] of byTable) {
           for (let i = 0; i < tableIndexes.length; i++) {
             const shorter = tableIndexes[i];
-            if (!shorter) continue;
+            if (!shorter || shorter.isImplicit) continue; // cannot drop implicit index
             for (let j = 0; j < tableIndexes.length; j++) {
               if (i === j) continue;
               const longer = tableIndexes[j];
@@ -247,6 +251,26 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
         const tableList = await adapter.executeReadQuery(tableFilter);
 
         try {
+          // Check for primary keys via table_info because INTEGER PRIMARY KEY
+          // doesn't have an explicit index in sqlite_master.
+          // Get all columns with pk > 0.
+          const pkFilter = `WITH user_tables AS (${tableFilter})
+            SELECT t.name as tableName, i.name as colName, i.pk as pkSeq
+            FROM user_tables t
+            JOIN pragma_table_info(t.name) i
+            WHERE i.pk > 0
+            ORDER BY t.name, i.pk`;
+          const pkResult = await adapter.executeReadQuery(pkFilter);
+          const firstPkByTable = new Map<string, string>();
+          for (const pkRow of pkResult.rows ?? []) {
+            const tableName = pkRow["tableName"] as string;
+            const pkSeq = Number(pkRow["pkSeq"]);
+            // pkSeq = 1 is the first column of the primary key
+            if (pkSeq === 1 && !firstPkByTable.has(tableName)) {
+              firstPkByTable.set(tableName, pkRow["colName"] as string);
+            }
+          }
+
           // FK filter still uses the same CTE approach, it ignores sql column
           const fkFilter = `WITH user_tables AS (${tableFilter})
             SELECT t.name as tableName, f."from" as fromCol 
@@ -260,6 +284,11 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
             if (excludeSystem && isSpatialiteSystemTable(tableName)) continue;
             
             const fromCol = fk["fromCol"] as string;
+
+            // If this FK column is the first column of the PK, it is inherently indexed (e.g. INTEGER PRIMARY KEY)
+            if (firstPkByTable.get(tableName) === fromCol) {
+              continue;
+            }
 
             // Check if any index on this table starts with this FK column
             const tableIdxs = byTable.get(tableName) ?? [];
