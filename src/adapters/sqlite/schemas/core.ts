@@ -83,6 +83,14 @@ export const DateMathOutputSchema = z
 // Input Schemas
 // =============================================================================
 
+const coerceBoolean = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    if (val.toLowerCase() === "true") return true;
+    if (val.toLowerCase() === "false") return false;
+  }
+  return val;
+};
+
 export const ReadQuerySchema = z.object({
   query: z.string().default("").describe("SELECT query to execute"), sql: z.string().optional().describe("Alias for query"),
   params: z
@@ -90,21 +98,23 @@ export const ReadQuerySchema = z.object({
     .optional()
     .describe("Query parameters for prepared statements (array or object)"),
   cursor: z.string().optional().describe("Opaque cursor for pagination"),
-  stream: z
-    .boolean()
-    .optional()
-    .default(false)
-    .describe(
+  stream: z.preprocess(
+    coerceBoolean,
+    z.boolean()
+      .optional()
+      .default(false)
+  ).describe(
       "Stream results row-by-row via MCP progress notifications instead of returning all rows in the response. " +
         "Requires a progressToken in the request _meta. Falls back to normal behavior if unavailable. " +
         "The final response contains rowCount and metadata but not the rows themselves.",
     ),
-  chunkSize: z
-    .number()
-    .int()
-    .positive()
-    .optional()
-    .describe(
+  chunkSize: z.preprocess(
+    coerceNumber,
+    z.number()
+      .int()
+      .positive()
+      .optional()
+  ).describe(
       "When streaming, the number of rows to include in each progress notification chunk (default 10)",
     ),
   limit: z
