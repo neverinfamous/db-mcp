@@ -16,6 +16,7 @@ import {
   isMigrationTableInitialized,
   toMigrationRecord,
   validateMigrationSql,
+  migrationMutex,
 } from "../helpers.js";
 
 export function createMigrationRecordTool(
@@ -31,6 +32,7 @@ export function createMigrationRecordTool(
     requiredScopes: ["write"],
     annotations: write("Migration Record"),
     handler: async (params: unknown, _context: RequestContext) => {
+      const releaseLock = await migrationMutex.acquire();
       try {
         const input = MigrationRecordValidationSchema.parse(params);
 
@@ -180,6 +182,8 @@ export function createMigrationRecordTool(
         };
       } catch (error: unknown) {
         return formatHandlerError(error);
+      } finally {
+        releaseLock();
       }
     },
   };
