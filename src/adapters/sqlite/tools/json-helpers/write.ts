@@ -323,6 +323,14 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
             };
           }
           
+          if (keys.length > 100) {
+            throw new ValidationError(
+              `Too many keys for shallow merge (${keys.length}). Maximum allowed is 100.`,
+              "VALIDATION_ERROR",
+              { suggestion: "Use deep: true to merge larger objects, or update in smaller batches." }
+            );
+          }
+          
           const isJsonb = isJsonbSupported();
           
           // Chunk json_set calls to avoid SQLite 127 argument limit
