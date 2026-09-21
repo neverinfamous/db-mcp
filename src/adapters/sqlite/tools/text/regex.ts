@@ -51,6 +51,7 @@ export function executeRegexSafely(
           results.push(false);
           continue;
         }
+        regex.lastIndex = 0;
         const isMatch = regex.test(values[i]);
         results.push(isMatch);
         if (isMatch) {
@@ -67,6 +68,7 @@ export function executeRegexSafely(
           results.push(undefined);
           continue;
         }
+        regex.lastIndex = 0;
         const match = regex.exec(values[i]);
         if (match) {
           results.push(match[groupIndex] !== undefined ? match[groupIndex] : null);
@@ -179,7 +181,7 @@ export function createRegexExtractTool(adapter: SqliteAdapter): ToolDefinition {
           });
 
           const remainingNeeded = totalMatchesNeeded - matchesFound;
-          const extractResults = executeRegexSafely(input.pattern, values, "extract", input.groupIndex, remainingNeeded) as (string | null | undefined)[];
+          const extractResults = executeRegexSafely(input.pattern, values, "extract", input.groupIndex, remainingNeeded, input.flags) as (string | null | undefined)[];
 
           for (let i = 0; i < rawRows.length; i++) {
             if (matchesFound >= totalMatchesNeeded) break;
@@ -277,7 +279,7 @@ export function createRegexMatchTool(adapter: SqliteAdapter): ToolDefinition {
           });
 
           const remainingNeeded = totalMatchesNeeded - matchesFound;
-          const matchResults = executeRegexSafely(input.pattern, values, "match", 0, remainingNeeded) as (boolean | undefined)[];
+          const matchResults = executeRegexSafely(input.pattern, values, "match", 0, remainingNeeded, input.flags) as (boolean | undefined)[];
 
           for (let i = 0; i < rawRows.length; i++) {
             if (matchesFound >= totalMatchesNeeded) break;

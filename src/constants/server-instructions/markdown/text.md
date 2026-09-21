@@ -48,6 +48,7 @@ sqlite_regex_match({
   table: "logs",
   column: "message",
   pattern: "ERROR:\\\\s+(\\\\w+)",
+  flags: "i",
 });
 sqlite_regex_extract({
   table: "users",
