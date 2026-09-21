@@ -428,6 +428,10 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
                       !localSyntheticTables.has(tableName.toUpperCase()) &&
                       !tableName.toUpperCase().includes("VIRTUAL TABLE")
                     ) {
+                      if (excludeSystem && (tableName.toLowerCase().startsWith("sqlite_") || isSpatialiteSystemTable(tableName))) {
+                        continue;
+                      }
+
                       findings.push({
                         type: "missing_composite_index",
                         severity: "warning",
