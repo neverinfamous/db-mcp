@@ -107,11 +107,11 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
       let tableExisted = false;
       if (input.ifNotExists) {
         const parsed = parseTableReference(input.table);
-        let checkQuery = `SELECT 1 FROM sqlite_master WHERE type='table' AND name=? COLLATE NOCASE`;
+        let checkQuery = `SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name=? COLLATE NOCASE`;
         let tableNameToCheck = input.table;
         
         if (parsed.schema) {
-          checkQuery = `SELECT 1 FROM ${quoteIdentifier(parsed.schema)}.sqlite_master WHERE type='table' AND name=? COLLATE NOCASE`;
+          checkQuery = `SELECT 1 FROM ${quoteIdentifier(parsed.schema)}.sqlite_master WHERE type IN ('table', 'view') AND name=? COLLATE NOCASE`;
           tableNameToCheck = parsed.table;
         }
         
@@ -342,7 +342,7 @@ export function extractGeneratedExpression(
   const escapedRaw = colName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
   const colPattern = new RegExp(
-    `(?:^|[,(])\\s*(?:"${doubleQuoted}"|\`${backticked}\`|\\[${bracketed}\\]|\\b${escapedRaw}\\b)(?:\\s+[a-zA-Z_][a-zA-Z0-9_]*(?:\\s*\\([^)]*\\))?)*\\s+(?:GENERATED\\s+ALWAYS\\s+)?AS\\s*\\(`,
+    `(?:^|[,(])\\s*(?:"${doubleQuoted}"|\`${backticked}\`|\\[${bracketed}\\]|\\b${escapedRaw}\\b)(?:[^,()'"\`]|"[^"]*"|'[^']*'|\`[^\`]*\`|\\([^)]*\\))*?\\s+(?:GENERATED\\s+ALWAYS\\s+)?AS\\s*\\(`,
     "i",
   );
 
