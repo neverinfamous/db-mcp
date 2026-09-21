@@ -109,7 +109,7 @@ export const CreateSpatialTableSchema = z.object({
     .string()
     .optional()
     .default("POINT")
-    .describe("Type of geometry to store"),
+    .describe("Type of geometry to store (e.g., POINT, LINESTRING, POLYGON, MULTIPOINT, MULTILINESTRING, MULTIPOLYGON, GEOMETRY)"),
   srid: z.preprocess(
     coerceNumber,
     z
