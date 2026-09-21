@@ -201,8 +201,10 @@ export function createExecuteInTransactionTool(adapter: NativeSqliteAdapter): To
           }
         } else if (savepointCreated && input.rollbackOnError) {
           try {
-            adapter.rollbackToSavepoint(savepointName);
-            adapter.releaseSavepoint(savepointName);
+            if (adapter.getDatabase().inTransaction) {
+              adapter.rollbackToSavepoint(savepointName);
+              adapter.releaseSavepoint(savepointName);
+            }
           } catch (rbError) {
             rollbackFailure =
               rbError instanceof Error ? rbError.message : String(rbError);
