@@ -12,13 +12,10 @@ import {
   HybridSearchOutputSchema,
   HybridSearchSchema,
 } from "../../schemas/text.js";
-import {
-  cosineSimilarity,
-  euclideanDistance,
-  dotProduct,
-  parseVector,
-} from "../vector/helpers.js";
+import { cosineSimilarity, euclideanDistance, dotProduct, parseVector } from "../vector/helpers.js";
+import { validateDimensions } from "../vector/storage.js";
 import { sanitizeFtsQuery } from "./helpers.js";
+import { quoteIdentifier } from "../../../../utils/index.js";
 
 /**
  * Hybrid Search combining FTS and Vector similarity via RRF
@@ -36,8 +33,6 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       try {
         const input = HybridSearchSchema.parse(params);
-        const { quoteIdentifier } = await import("../../../../utils/index.js");
-
         const table = quoteIdentifier(input.table);
         const vectorColumn = quoteIdentifier(input.vectorColumn);
         await validateColumnExists(adapter, input.table, input.vectorColumn);
@@ -51,8 +46,6 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
         // Validate dimensions against table schema
         let expectedDims: number | undefined;
         try {
-          // Import inline to avoid circular dependencies or structural issues if needed, but we can also just import at top.
-          const { validateDimensions } = await import("../vector/storage.js");
           const dims = await validateDimensions(
             adapter,
             input.table,
