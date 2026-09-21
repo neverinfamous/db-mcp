@@ -89,7 +89,7 @@ sqlite_spatialite_analyze({
 
 // Geometry transforms
 // buffer: 'distance' = radius; simplify: 'distance' = tolerance (0.0001 for lat/lon)
-// ⚠️ Buffer auto-simplifies output by default (tolerance=0.0001). Use simplifyTolerance: 0 to disable
+// ⚠️ Buffer auto-simplifies output by default (scales with distance, min 0.0001). Use simplifyTolerance: 0 to disable
 sqlite_spatialite_transform({
   operation: "buffer",
   geometry1: "POINT(-73.99 40.75)",
