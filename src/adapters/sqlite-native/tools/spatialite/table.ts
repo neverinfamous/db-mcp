@@ -90,6 +90,16 @@ export function createSpatialTableTool(
           };
         }
 
+        if (input.geometryColumn.toLowerCase() === "id") {
+          return {
+            success: false,
+            error: "Geometry column cannot be named 'id' as it is reserved for the primary key.",
+            code: "VALIDATION_ERROR",
+            category: "validation" as const,
+            recoverable: false,
+          };
+        }
+
         // Validate dimension
         const validDimensions = ["XY", "XYZ", "XYM", "XYZM", "2D", "3D"];
         const dimension = input.dimension.trim().toUpperCase();
