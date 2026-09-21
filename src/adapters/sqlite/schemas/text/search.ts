@@ -11,6 +11,13 @@ const coerceNumber = (val: unknown): unknown => {
   return val;
 };
 
+const coerceEnumValues =
+  (allowed: readonly string[]) =>
+  (val: unknown): unknown =>
+    typeof val === "string"
+      ? allowed.includes(val.toLowerCase()) ? val.toLowerCase() : val
+      : val;
+
 const FuzzyMatchResultSchema = z.object({
   rowid: z.union([z.number(), z.string()]).optional(),
   value: z.string(),
@@ -197,11 +204,13 @@ export const HybridSearchSchema = z.object({
     coerceNumber,
     z.number().min(1).optional().default(60).describe("RRF k constant"),
   ),
-  metric: z
-    .enum(["cosine", "euclidean", "dot"])
+  metric: z.preprocess(
+    coerceEnumValues(["cosine", "euclidean", "dot"]),
+    z.enum(["cosine", "euclidean", "dot"])
     .optional()
     .default("cosine")
-    .describe("Vector similarity metric"),
+    .describe("Vector similarity metric")
+  ),
   ftsTable: z.string().optional().describe("Optional FTS virtual table name. If provided, text search runs against this table and vector search against 'table' (assuming they share rowids)."),
 });
 
@@ -252,11 +261,13 @@ export const FtsHeadlineSchema = z.preprocess(
       .describe("Specific FTS column to highlight (default: column 0)"),
     startSel: z
       .string()
+      .max(100, "Marker too long")
       .optional()
       .default("<b>")
       .describe("Start highlight marker"),
     stopSel: z
       .string()
+      .max(100, "Marker too long")
       .optional()
       .default("</b>")
       .describe("Stop highlight marker"),
