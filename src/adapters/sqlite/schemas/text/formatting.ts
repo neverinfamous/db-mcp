@@ -136,8 +136,10 @@ export const TextReplaceSchema = z.object({
 });
 
 export const TextTrimSchema = z.object({
-  table: z.string().describe("Table name"),
-  column: z.string().describe("Column to trim"),
+  table: z.string().default("").describe("Table name"),
+  column: z.string().default("").describe("Column to trim"),
+  tableName: z.string().optional().describe("Legacy alias for table"),
+  columnName: z.string().optional().describe("Legacy alias for column"),
   mode: z
     .string()
     .optional()

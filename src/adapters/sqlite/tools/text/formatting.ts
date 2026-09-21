@@ -167,10 +167,21 @@ export function createTextTrimTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
+        const isObj = typeof params === "object" && params !== null;
+        const pTableName = isObj ? (Reflect.get(params, "tableName") as unknown) : undefined;
+        const pColumnName = isObj ? (Reflect.get(params, "columnName") as unknown) : undefined;
+
+        const tableStr = input.table || (typeof pTableName === "string" ? pTableName : undefined) || "";
+        const columnStr = input.column || (typeof pColumnName === "string" ? pColumnName : undefined) || "";
+
+        if (!tableStr || !columnStr) {
+          throw new ValidationError("Table and column are required");
+        }
+
         // Validate and quote identifiers, then verify column exists
-        const table = sanitizeIdentifier(input.table);
-        const column = sanitizeIdentifier(input.column);
-        await validateColumnExists(adapter, input.table, input.column);
+        const table = sanitizeIdentifier(tableStr);
+        const column = sanitizeIdentifier(columnStr);
+        await validateColumnExists(adapter, tableStr, columnStr);
 
         let trimFunc: string;
         switch (normalizedMode) {
