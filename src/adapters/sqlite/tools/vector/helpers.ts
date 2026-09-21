@@ -25,7 +25,13 @@ export function cosineSimilarity(a: number[], b: number[]): number {
     if (absB > maxB) maxB = absB;
   }
 
-  if (maxA === 0 || maxB === 0) return 0;
+  if (maxA === 0 || maxB === 0) {
+    throw new DbMcpError(
+      "Cannot calculate cosine similarity with a zero vector",
+      "ZERO_VECTOR",
+      ErrorCategory.VALIDATION
+    );
+  }
 
   let sumA = 0;
   let sumB = 0;

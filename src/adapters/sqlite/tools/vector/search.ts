@@ -78,6 +78,22 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
+        if (input.metric === "cosine") {
+          let isZero = true;
+          for (const val of input.queryVector) {
+            if (val !== 0) {
+              isZero = false;
+              break;
+            }
+          }
+          if (isZero) {
+            throw new ValidationError(
+              "Cannot perform cosine search with a zero query vector",
+              "ZERO_VECTOR"
+            );
+          }
+        }
+
         // Build select clause
         // Determine if vector column should be included in final results
         // Exclude by default to prevent massive payload bloat, unless explicitly requested

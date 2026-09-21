@@ -23,7 +23,7 @@ services:
     container_name: db-mcp-monitoring
     restart: unless-stopped
     environment:
-      - NODE_ENV=production
+      - NODE_ENV=development
       - ALLOWED_HOSTS=db-mcp-monitoring,host.docker.internal,192.168.48.1,localhost,127.0.0.1
       - LOG_LEVEL=debug
     command: >
