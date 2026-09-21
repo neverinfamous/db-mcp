@@ -47,7 +47,7 @@ services:
           "tags": ["service:db_mcp", "env:production"]
         }]
     ports:
-      - "3110:3100"
+      - "3120:3100"
     networks:
       - db-mcp-net
     healthcheck:
