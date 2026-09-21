@@ -209,16 +209,16 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
             const dbNames = dbListRes.rows?.map(r => String(r["name"])) ?? ["main", "temp"];
             
             const unionParts = [];
-            for (const dbName of dbNames) {
-              if (dbName === "temp") {
-                unionParts.push(`SELECT 'temp' as db, sql FROM sqlite_temp_master WHERE type='view' AND name=? COLLATE NOCASE`);
-              } else if (dbName === "main") {
-                unionParts.push(`SELECT 'main' as db, sql FROM sqlite_master WHERE type='view' AND name=? COLLATE NOCASE`);
-              } else {
-                unionParts.push(`SELECT '${dbName}' as db, sql FROM ${quoteIdentifier(dbName)}.sqlite_master WHERE type='view' AND name=? COLLATE NOCASE`);
+              for (const dbName of dbNames) {
+                if (dbName === "temp") {
+                  unionParts.push(`SELECT 'temp' as db, sql FROM sqlite_temp_master WHERE type='view' AND name=? COLLATE NOCASE`);
+                } else if (dbName === "main") {
+                  unionParts.push(`SELECT 'main' as db, sql FROM sqlite_master WHERE type='view' AND name=? COLLATE NOCASE`);
+                } else {
+                  unionParts.push(`SELECT '${dbName.replace(/'/g, "''")}' as db, sql FROM ${quoteIdentifier(dbName)}.sqlite_master WHERE type='view' AND name=? COLLATE NOCASE`);
+                }
+                queryParams.push(actualViewName);
               }
-              queryParams.push(actualViewName);
-            }
             checkQuery = unionParts.join(" UNION ALL ");
           }
 
@@ -350,7 +350,7 @@ export function createListViewsTool(adapter: SqliteAdapter): ToolDefinition {
           } else if (dbName === "main") {
             unionParts.push(`SELECT 'main' as schema_name, name, sql FROM sqlite_master WHERE type = 'view'`);
           } else {
-            unionParts.push(`SELECT '${dbName}' as schema_name, name, sql FROM ${quoteIdentifier(dbName)}.sqlite_master WHERE type = 'view'`);
+            unionParts.push(`SELECT '${dbName.replace(/'/g, "''")}' as schema_name, name, sql FROM ${quoteIdentifier(dbName)}.sqlite_master WHERE type = 'view'`);
           }
         }
 
