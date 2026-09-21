@@ -176,6 +176,7 @@ export function createVerifyBackupTool(adapter: SqliteAdapter): ToolDefinition {
             pageSize,
             integrity: isOk ? "ok" : "errors_found",
             messages: isOk ? undefined : messages,
+            backupPath: input.backupPath,
           };
         } finally {
           // Always detach; swallow errors to avoid overriding verification result
