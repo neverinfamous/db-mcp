@@ -1,0 +1,2 @@
+- [x] Ensure full coverage for sqlite.core.truncate
+- [x] Ensure full coverage for sqlite.core.dateAdd
