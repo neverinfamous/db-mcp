@@ -148,8 +148,11 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
         let offset = 0;
         const batchSize = Math.max(50, effectiveLimit * 2);
         let hasMore = true;
+        let iterations = 0;
+        const MAX_ITERATIONS = 50;
 
-        while (diffs.length < effectiveLimit && hasMore) {
+        while (diffs.length < effectiveLimit && hasMore && iterations < MAX_ITERATIONS) {
+          iterations++;
           const sql = baseSql + ` LIMIT ${batchSize} OFFSET ${offset}`;
           
           let result;
