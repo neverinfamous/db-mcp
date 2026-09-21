@@ -15,6 +15,7 @@ import {
   validateSameDirPath,
   assertSafeIoPath,
   quoteIdentifier,
+  quoteSingleIdentifier,
   parseTableReference,
 } from "../../../../utils/index.js";
 import { formatHandlerError, ValidationError, ResourceNotFoundError } from "../../../../utils/errors/index.js";
@@ -326,24 +327,27 @@ export function createPragmaTableInfoTool(
         const input = PragmaTableInfoSchema.parse(_params);
         //       const queryParams: unknown[] = [];
 
-        const exactTableQuery = `PRAGMA table_info(${quoteIdentifier(input.table)})`;
-        const result = await adapter.executeReadQuery(exactTableQuery);
-        let rows = result.rows ?? [];
+        const parsed = parseTableReference(input.table);
+        let rows: any[] = [];
 
-        // If no columns returned, maybe it's a schema-qualified table
-        if (rows.length === 0) {
-          const parsed = parseTableReference(input.table);
-          if (parsed.schema && parsed.table) {
-            const schema = quoteIdentifier(parsed.schema);
-            const table = quoteIdentifier(parsed.table);
-            const schemaQuery = `PRAGMA ${schema}.table_info(${table})`;
-            try {
-              const schemaResult = await adapter.executeReadQuery(schemaQuery);
-              rows = schemaResult.rows ?? [];
-            } catch {
-              // Ignore schema error (e.g. schema not found)
-            }
+        // Try schema-qualified query first if applicable
+        if (parsed.schema && parsed.table) {
+          const schema = quoteSingleIdentifier(parsed.schema);
+          const table = quoteSingleIdentifier(parsed.table);
+          const schemaQuery = `PRAGMA ${schema}.table_info(${table})`;
+          try {
+            const schemaResult = await adapter.executeReadQuery(schemaQuery);
+            rows = schemaResult.rows ?? [];
+          } catch {
+            // Ignore schema error and fall through to exact match
           }
+        }
+
+        // Fallback to exact match using single identifier (no splitting on dots)
+        if (rows.length === 0) {
+          const exactTableQuery = `PRAGMA table_info(${quoteSingleIdentifier(input.table)})`;
+          const result = await adapter.executeReadQuery(exactTableQuery);
+          rows = result.rows ?? [];
         }
 
         const n = rows.length;
