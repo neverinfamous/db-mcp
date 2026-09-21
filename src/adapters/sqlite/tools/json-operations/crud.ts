@@ -592,10 +592,10 @@ export function createJsonArrayAppendTool(
         let sql: string;
         if (isJsonbSupported()) {
           sql = `UPDATE ${table} SET ${column} = CASE WHEN typeof(${column}) = 'blob' THEN jsonb_set(ifnull(${column}, '{}'), ?, json_insert(ifnull(json_extract(${column}, ?), '[]'), '$[#]', json(?))) ELSE json_set(ifnull(${column}, '{}'), ?, json_insert(ifnull(json_extract(${column}, ?), '[]'), '$[#]', json(?))) END${whereSql ? " WHERE " + whereSql : ""}`;
-          queryParams.push(path, path, valueJson, path, path, valueJson, path, path, ...whereParams);
+          queryParams.push(path, path, valueJson, path, path, valueJson, ...whereParams);
         } else {
           sql = `UPDATE ${table} SET ${column} = json_set(ifnull(${column}, '{}'), ?, json_insert(ifnull(json_extract(${column}, ?), '[]'), '$[#]', json(?)))${whereSql ? " WHERE " + whereSql : ""}`;
-          queryParams.push(path, path, valueJson, path, path, ...whereParams);
+          queryParams.push(path, path, valueJson, ...whereParams);
         }
 
         const result = await adapter.executeWriteQuery(sql, queryParams);
