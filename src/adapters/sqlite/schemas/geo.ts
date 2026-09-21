@@ -93,7 +93,7 @@ const coerceNumber = (val: unknown): unknown => {
 const coerceUnit = (val: unknown): unknown => {
   if (typeof val === "string") {
     if (val.trim() === "") return undefined;
-    return val.toLowerCase();
+    return val.trim().toLowerCase();
   }
   return val;
 };
