@@ -209,11 +209,14 @@ export function createListConstraintsTool(
       }
       
       try {
-        const table = quoteIdentifier(input.table);
+        const parsed = parseTableReference(input.table);
+        const schemaPrefix = parsed.schema ? `${quoteSingleIdentifier(parsed.schema)}.` : "";
+        const tableStr = quoteSingleIdentifier(parsed.table);
+        const quotedTableStr = `'${parsed.table.replace(/'/g, "''")}'`;
 
         // Verify table exists
         const tableCheck = await adapter.executeReadQuery(
-          `PRAGMA table_info(${table})`,
+          `PRAGMA ${schemaPrefix}table_info(${tableStr})`,
         );
         if (!tableCheck.rows || tableCheck.rows.length === 0) {
           throw new ResourceNotFoundError(
@@ -245,7 +248,7 @@ export function createListConstraintsTool(
 
         // 2. Extract foreign keys from PRAGMA foreign_key_list
         const fkResult = await adapter.executeReadQuery(
-          `PRAGMA foreign_key_list(${table})`,
+          `PRAGMA ${schemaPrefix}foreign_key_list(${tableStr})`,
         );
         const foreignKeys = (fkResult.rows ?? []).map((row) => ({
           id: row["id"] as number,
@@ -260,15 +263,25 @@ export function createListConstraintsTool(
         const uniqueIndexes: { name: string; columns: string[] }[] = [];
 
         try {
-          const safeTableString = `'${input.table.replace(/'/g, "''")}'`;
           const batchedIndexQuery = `
             SELECT l.name as indexName, i.name as colName
-            FROM pragma_index_list(${safeTableString}) l
+            FROM pragma_index_list(${quotedTableStr}) l
             JOIN pragma_index_info(l.name) i
             WHERE l."unique" = 1
             ORDER BY l.name, i.seqno
           `;
-          const batchedResult = await adapter.executeReadQuery(batchedIndexQuery);
+          let batchedResult;
+          if (parsed.schema) {
+             batchedResult = await adapter.executeReadQuery(`
+               SELECT l.name as indexName, i.name as colName
+               FROM pragma_index_list(${quotedTableStr}, '${parsed.schema.replace(/'/g, "''")}') l
+               JOIN pragma_index_info(l.name, '${parsed.schema.replace(/'/g, "''")}') i
+               WHERE l."unique" = 1
+               ORDER BY l.name, i.seqno
+             `);
+          } else {
+             batchedResult = await adapter.executeReadQuery(batchedIndexQuery);
+          }
           
           let currentIndex: { name: string; columns: string[] } | null = null;
           for (const row of batchedResult.rows ?? []) {
@@ -288,7 +301,7 @@ export function createListConstraintsTool(
         } catch {
           // Fallback if table-valued function isn't supported
           const indexResult = await adapter.executeReadQuery(
-            `PRAGMA index_list(${table})`,
+            `PRAGMA ${schemaPrefix}index_list(${tableStr})`,
           );
           
           const indexRows = indexResult.rows ?? [];
@@ -298,7 +311,7 @@ export function createListConstraintsTool(
 
             const indexName = indexRow["name"] as string;
             const infoResult = await adapter.executeReadQuery(
-              `PRAGMA index_info(${quoteIdentifier(indexName)})`,
+              `PRAGMA ${schemaPrefix}index_info(${quoteSingleIdentifier(indexName)})`,
             );
             const columns = (infoResult.rows ?? [])
               .sort((a, b) => (a["seqno"] as number) - (b["seqno"] as number))
@@ -310,8 +323,8 @@ export function createListConstraintsTool(
 
         // 4. Parse CHECK constraints from DDL
         const ddlResult = await adapter.executeReadQuery(
-          "SELECT sql FROM sqlite_master WHERE type = 'table' AND name COLLATE NOCASE = ?",
-          [input.table],
+          `SELECT sql FROM ${schemaPrefix}sqlite_master WHERE type = 'table' AND name COLLATE NOCASE = ?`,
+          [parsed.table],
         );
         const ddl = (ddlResult.rows?.[0]?.["sql"] as string) ?? "";
         const checkConstraints = parseCheckConstraints(ddl);

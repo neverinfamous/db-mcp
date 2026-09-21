@@ -12,7 +12,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { destructive } from "../../../../utils/annotations.js";
-import { validateColumnType, quoteIdentifier, validateIdentifier } from "../../../../utils/index.js";
+import { validateColumnType, quoteIdentifier, validateIdentifier, parseTableReference, quoteSingleIdentifier } from "../../../../utils/index.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -116,10 +116,13 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
         };
       }
 
+      const parsed = parseTableReference(input.table);
+      const schemaPrefix = parsed.schema ? `${quoteSingleIdentifier(parsed.schema)}.` : "";
+
       // Verify table exists (or view for rename_table)
       const tableCheck = await adapter.executeReadQuery(
-        `SELECT name, type FROM sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
-        [input.table],
+        `SELECT name, type FROM ${schemaPrefix}sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
+        [parsed.table],
       );
       if ((tableCheck.rows?.length ?? 0) === 0) {
         return {
@@ -143,7 +146,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
       if (!row) throw new Error("Unreachable");
       const actualTableName = row["name"] as string;
       const resourceType = row["type"] as string;
-      quotedTable = quoteIdentifier(actualTableName);
+      quotedTable = parsed.schema ? `"${parsed.schema.replace(/"/g, '""')}"."${actualTableName.replace(/"/g, '""')}"` : quoteSingleIdentifier(actualTableName);
 
       if (resourceType === "view") {
         return {
@@ -186,7 +189,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
 
             // Check if column already exists
             const colCheck = await adapter.executeReadQuery(
-              `PRAGMA table_info(${quotedTable})`,
+              `PRAGMA ${schemaPrefix}table_info(${quoteSingleIdentifier(actualTableName)})`,
             );
             const existingCols = (colCheck.rows ?? []).map(
               (r) => r["name"] as string,
@@ -291,7 +294,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
 
             // Verify source column exists
             const colInfo = await adapter.executeReadQuery(
-              `PRAGMA table_info(${quotedTable})`,
+              `PRAGMA ${schemaPrefix}table_info(${quoteSingleIdentifier(actualTableName)})`,
             );
             const colNames = (colInfo.rows ?? []).map(
               (r) => r["name"] as string,
@@ -348,7 +351,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
 
             // Verify column exists
             const dropColInfo = await adapter.executeReadQuery(
-              `PRAGMA table_info(${quotedTable})`,
+              `PRAGMA ${schemaPrefix}table_info(${quoteSingleIdentifier(actualTableName)})`,
             );
             const dropColNames = (dropColInfo.rows ?? []).map(
               (r) => r["name"] as string,
@@ -419,7 +422,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
             const newTableNameStr = input.newName;
             // Check new name doesn't exist
             const newTableCheck = await adapter.executeReadQuery(
-              `SELECT name FROM sqlite_master WHERE name COLLATE NOCASE = ?`,
+              `SELECT name FROM ${schemaPrefix}sqlite_master WHERE name COLLATE NOCASE = ?`,
               [newTableNameStr],
             );
             const foundNames = newTableCheck.rows?.map(r => r["name"] as string) ?? [];
