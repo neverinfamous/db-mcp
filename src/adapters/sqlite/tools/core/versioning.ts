@@ -72,7 +72,7 @@ export function createEnableVersioningTool(
       try {
         const safeTable = quoteIdentifier(input.table);
         const safeUnqualifiedTable = quoteSingleIdentifier(table);
-        const triggerName = quoteIdentifier(`_mcp_version_${input.table.replace('.', '_')}`);
+        const triggerName = quoteIdentifier(`_mcp_version_${table.replace(/\./g, '_')}`);
         const safeTriggerName = schema ? `${quoteIdentifier(schema)}.${triggerName}` : triggerName;
         
         // Check if _version already exists
@@ -181,11 +181,13 @@ export function createDisableVersioningTool(
         }
 
         const safeTable = quoteIdentifier(input.table);
-        const triggerName = quoteIdentifier(`_mcp_version_${input.table.replace('.', '_')}`);
 
-          const parsed = parseTableReference(input.table);
+        const parsed = parseTableReference(input.table);
         const schema: string | null = parsed.schema || null;
         const table = parsed.table;
+        
+        const triggerName = quoteIdentifier(`_mcp_version_${table.replace(/\./g, '_')}`);
+        
         const pragmaListQuery = schema ? `SELECT type FROM pragma_table_list(?) WHERE LOWER(schema) = LOWER(?) LIMIT 1` : `SELECT type FROM pragma_table_list(?) LIMIT 1`;
       const pragmaListParams = schema ? [table, schema] : [table];
       const tableCheck = await adapter.executeReadQuery(pragmaListQuery, pragmaListParams);
