@@ -272,7 +272,8 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
 
-        sql += ` GROUP BY ${groupByColumn} ORDER BY ${orderCol} DESC LIMIT ${input.limit}`;
+        const orderDirection = input.orderDirection === "asc" ? "ASC" : "DESC";
+        sql += ` GROUP BY ${groupByColumn} ORDER BY ${orderCol} ${orderDirection} LIMIT ${input.limit}`;
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 

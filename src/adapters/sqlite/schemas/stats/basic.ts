@@ -148,6 +148,10 @@ export const GroupByStatsSchema = z.object({
     coerceEnumValues(["value", "group"]),
     z.enum(["value", "group"]).optional().default("group").describe("Sort by 'group' name or statistical 'value'"),
   ),
+  orderDirection: z.preprocess(
+    coerceEnumValues(["asc", "desc"]),
+    z.enum(["asc", "desc"]).optional().default("desc").describe("Order direction: 'asc' or 'desc'"),
+  ),
   limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(100).describe("Maximum number of groups to return")),
 });
 
