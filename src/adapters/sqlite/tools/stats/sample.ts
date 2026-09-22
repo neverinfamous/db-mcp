@@ -128,6 +128,11 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
             columnList = "*";
           }
         }
+        
+        if (effectiveSize < input.sampleSize) {
+          const capHint = `Requested sample size ${input.sampleSize} was capped at maximum allowed limit of ${MAX_SAMPLE_SIZE}.`;
+          hint = hint ? `${hint} ${capHint}` : capHint;
+        }
 
         // Get total row count for context
         let countSql = `SELECT COUNT(*) as total FROM ${table}`;
