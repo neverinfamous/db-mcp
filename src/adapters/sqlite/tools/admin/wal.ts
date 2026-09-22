@@ -26,6 +26,7 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: admin("WAL Management"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
+        const start = Date.now();
         const input = WalSchema.parse(params);
 
         switch (input.action) {
@@ -40,6 +41,7 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
               success: true,
               message: `Current journal mode: ${journalMode}`,
               journalMode,
+              durationMs: Date.now() - start,
             };
           }
 
@@ -58,6 +60,7 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
                 message: "WAL mode is already enabled",
                 journalMode: "wal",
                 previousMode: "wal",
+                durationMs: Date.now() - start,
               };
             }
 
@@ -73,6 +76,7 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
               message: `Journal mode changed from '${previousMode}' to '${newMode}'`,
               journalMode: newMode,
               previousMode,
+              durationMs: Date.now() - start,
             };
           }
 
@@ -91,6 +95,7 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
                 message: "Already using default journal mode (DELETE)",
                 journalMode: "delete",
                 previousMode: "delete",
+                durationMs: Date.now() - start,
               };
             }
 
@@ -106,6 +111,7 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
               message: `Journal mode changed from '${previousMode}' to '${newMode}'`,
               journalMode: newMode,
               previousMode,
+              durationMs: Date.now() - start,
             };
           }
 
@@ -144,6 +150,7 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
                   walPages: -1,
                   checkpointedPages: -1,
                   busy: true,
+                  durationMs: Date.now() - start,
                 };
               }
               throw err;
@@ -164,6 +171,7 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
               walPages,
               checkpointedPages,
               busy,
+              durationMs: Date.now() - start,
             };
           }
         }

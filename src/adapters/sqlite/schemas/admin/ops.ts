@@ -137,6 +137,7 @@ export const WalOutputSchema = z
     walPages: z.number().optional(),
     checkpointedPages: z.number().optional(),
     busy: z.boolean().optional(),
+    durationMs: z.number().optional(),
   })
   .extend(ErrorResponseFields.shape);
 
