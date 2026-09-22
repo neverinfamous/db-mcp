@@ -469,9 +469,31 @@ export function createConditionalUpdateTool(
 
       try {
         const safeTable = quoteIdentifier(input.table);
+        
+        // Check for version column first
+        const pragmaQuery = schema ? `SELECT * FROM pragma_table_info(?, ?)` : `SELECT * FROM pragma_table_info(?)`;
+        const pragmaParams = schema ? [table, schema] : [table];
+        const pragmaCheck = await adapter.executeReadQuery(pragmaQuery, pragmaParams);
+        const versionColObj = (pragmaCheck.rows ?? []).find(
+          (col: Record<string, unknown>) => String(col["name"]).toLowerCase() === "_version"
+        );
+        
+        if (!versionColObj) {
+          return formatHandlerError(
+            new ValidationError(
+              `Table '${input.table}' does not appear to have versioning enabled (missing _version column).`,
+            ),
+          );
+        }
+        
+        const versionColName = String(versionColObj["name"]);
+
         const queryParams: unknown[] = [];
-        const setClauses = columns.map((c) => `${quoteIdentifier(c)} = ?`).join(", ");
+        const setClauses = columns.map((c) => `${quoteIdentifier(c)} = ?`).join(", ") + `, ${quoteIdentifier(versionColName)} = ?`;
         queryParams.push(...Object.values(input.data).map(normalizeValue));
+        
+        // Append new version for the SET clause
+        queryParams.push(input.expectedVersion + 1);
 
         const { sql: whereSql, params: whereParams } = buildWhereClause(
           input.conditions,
@@ -479,33 +501,14 @@ export function createConditionalUpdateTool(
         const normalizedWhereParams = whereParams.map(normalizeValue);
         queryParams.push(...normalizedWhereParams);
 
-        // Append version guard
+        // Append version guard for the WHERE clause
         queryParams.push(input.expectedVersion);
 
-        // Determine primary key columns or fallback to rowid
-        const pragmaQuery = schema ? `SELECT * FROM pragma_table_info(?, ?)` : `SELECT * FROM pragma_table_info(?)`;
-        const pragmaParams = schema ? [table, schema] : [table];
-        const pragmaCheck = await adapter.executeReadQuery(pragmaQuery, pragmaParams);
-        const hasVersionCol = (pragmaCheck.rows ?? []).some(
-          (col: Record<string, unknown>) => String(col["name"]).toLowerCase() === "_version"
-        );
-        
-        if (!hasVersionCol) {
-          return formatHandlerError(
-            new ValidationError(
-              `Table '${input.table}' does not appear to have versioning enabled (missing _version column).`,
-            ),
-          );
-        }
-
-
-
-        // We use RETURNING * to get the row state immediately.
-        // Note: SQLite's RETURNING clause returns the row BEFORE the AFTER UPDATE trigger fires.
-        // Therefore, the returned row will still have _version = expectedVersion.
-        // We manually increment it in JS to reflect the post-trigger state safely,
-        // avoiding a non-atomic SELECT that could read a newer version in concurrent environments.
-        const updateSql = `UPDATE ${safeTable} SET ${setClauses} WHERE (${whereSql}) AND _version = ? RETURNING *`;
+        // By explicitly updating the version column, we guarantee atomic increments even if the trigger is missing,
+        // and because NEW._version != OLD._version (expectedVersion+1 != expectedVersion), the trigger's WHEN clause
+        // evaluates to false, gracefully bypassing double-increments.
+        // And RETURNING * will naturally return the updated version.
+        const updateSql = `UPDATE ${safeTable} SET ${setClauses} WHERE (${whereSql}) AND ${quoteIdentifier(versionColName)} = ? RETURNING *`;
         const result = await adapter.executeWriteQuery(updateSql, queryParams);
 
         if (result.rowsAffected === 0) {
@@ -554,15 +557,7 @@ export function createConditionalUpdateTool(
           );
         }
 
-        // Apply the AFTER trigger logic manually to the returned rows
-        const updatedRows = (result.rows ?? []).map(row => {
-          const newRow = { ...row };
-          const versionKey = Object.keys(newRow).find(k => k.toLowerCase() === "_version");
-          if (versionKey && typeof newRow[versionKey] === 'number') {
-            newRow[versionKey] = newRow[versionKey] + 1;
-          }
-          return newRow;
-        });
+        const updatedRows = result.rows ?? [];
         
         let currentVersion: number | undefined;
         if (updatedRows.length > 0) {
