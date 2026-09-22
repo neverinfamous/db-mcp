@@ -105,6 +105,24 @@ export function createBackupTool(adapter: SqliteAdapter): ToolDefinition {
 
       try {
         const fs = await import("node:fs/promises");
+        
+        const dir = nodePath.dirname(resolvedPath);
+        try {
+          const dirStats = await fs.stat(dir);
+          if (!dirStats.isDirectory()) {
+             throw new Error("Parent is not a directory");
+          }
+        } catch {
+          return {
+            ...formatHandlerError(
+              new ValidationError("Target parent directory does not exist", "DIRECTORY_NOT_FOUND", {
+                suggestion: "Create the target directory before initiating the backup."
+              })
+            ),
+            path: input.targetPath,
+          };
+        }
+
         const stats = await fs.stat(resolvedPath);
         if (stats.isDirectory()) {
           return {
@@ -306,6 +324,24 @@ export function createVacuumIntoTool(adapter: SqliteAdapter): ToolDefinition {
 
       try {
         const fs = await import("node:fs/promises");
+        
+        const dir = nodePath.dirname(resolvedPath);
+        try {
+          const dirStats = await fs.stat(dir);
+          if (!dirStats.isDirectory()) {
+             throw new Error("Parent is not a directory");
+          }
+        } catch {
+          return {
+            ...formatHandlerError(
+              new ValidationError("Target parent directory does not exist", "DIRECTORY_NOT_FOUND", {
+                suggestion: "Create the target directory before initiating VACUUM INTO."
+              })
+            ),
+            outputPath: input.outputPath,
+          };
+        }
+
         const stats = await fs.stat(resolvedPath);
         if (stats.isDirectory()) {
           return {

@@ -111,6 +111,23 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
         };
       }
 
+      const dir = nodePath.dirname(resolvedPath);
+      try {
+        const dirStats = fs.statSync(dir);
+        if (!dirStats.isDirectory()) {
+          throw new Error("Parent is not a directory");
+        }
+      } catch {
+        return {
+          ...formatHandlerError(
+            new ValidationError("Target parent directory does not exist", "DIRECTORY_NOT_FOUND", {
+              suggestion: "Create the target directory before initiating SQL dump."
+            })
+          ),
+          path: input.outputPath,
+        };
+      }
+
       if (fs.existsSync(resolvedPath)) {
         return {
           ...formatHandlerError(
