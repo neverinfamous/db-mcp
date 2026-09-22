@@ -186,13 +186,14 @@ export function createJsonUpdateTool(adapter: SqliteAdapter): ToolDefinition {
         const isValidExpr = isJsonbSupported() ? `json_error_position(${safeColumn}) = 0` : `json_valid(${safeColumn}) = 1`;
         const baseCondition = `(${isValidExpr} OR ${safeColumn} IS NULL)`;
         let sql: string;
+        const versionUpdate = input.expectedVersion !== undefined ? ", _version = _version + 1" : "";
         
         if (isJsonbSupported()) {
-          sql = `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN typeof(${safeColumn}) = 'blob' THEN jsonb_replace(${safeColumn}, ?, json(?)) ELSE json_replace(${safeColumn}, ?, json(?)) END`;
+          sql = `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN typeof(${safeColumn}) = 'blob' THEN jsonb_replace(${safeColumn}, ?, json(?)) ELSE json_replace(${safeColumn}, ?, json(?)) END${versionUpdate}`;
           sql += ` WHERE ${baseCondition}${whereSql ? " AND (" + whereSql + ")" : ""}`;
           queryParams.push(input.path, valueJson, input.path, valueJson, ...whereParams);
         } else {
-          sql = `UPDATE ${safeTable} SET ${safeColumn} = json_replace(${safeColumn}, ?, json(?))`;
+          sql = `UPDATE ${safeTable} SET ${safeColumn} = json_replace(${safeColumn}, ?, json(?))${versionUpdate}`;
           sql += ` WHERE ${baseCondition}${whereSql ? " AND (" + whereSql + ")" : ""}`;
           queryParams.push(input.path, valueJson, ...whereParams);
         }
@@ -303,14 +304,15 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
         const isValidExpr = isJsonbSupported() ? `json_error_position(${safeColumn}) = 0` : `json_valid(${safeColumn}) = 1`;
         const baseCondition = `(${isValidExpr} OR ${safeColumn} IS NULL)`;
         let sql: string;
+        const versionUpdate = input.expectedVersion !== undefined ? ", _version = _version + 1" : "";
         
         // Deep merge -> use json_patch
         if (input.deep) {
           if (isJsonbSupported()) {
-            sql = `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN typeof(${safeColumn}) = 'blob' THEN jsonb_patch(COALESCE(${safeColumn}, jsonb('{}')), json(?)) ELSE json_patch(COALESCE(${safeColumn}, '{}'), json(?)) END`;
+            sql = `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN typeof(${safeColumn}) = 'blob' THEN jsonb_patch(COALESCE(${safeColumn}, jsonb('{}')), json(?)) ELSE json_patch(COALESCE(${safeColumn}, '{}'), json(?)) END${versionUpdate}`;
             queryParams.push(mergeJson, mergeJson);
           } else {
-            sql = `UPDATE ${safeTable} SET ${safeColumn} = json_patch(COALESCE(${safeColumn}, '{}'), json(?))`;
+            sql = `UPDATE ${safeTable} SET ${safeColumn} = json_patch(COALESCE(${safeColumn}, '{}'), json(?))${versionUpdate}`;
             queryParams.push(mergeJson);
           }
         } else {
@@ -357,10 +359,10 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
           }
           
           if (isJsonb) {
-             sql = `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN typeof(${safeColumn}) = 'blob' THEN ${setExprBlob} ELSE ${setExpr} END`;
+             sql = `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN typeof(${safeColumn}) = 'blob' THEN ${setExprBlob} ELSE ${setExpr} END${versionUpdate}`;
              queryParams.push(...chunkParams, ...chunkParams);
           } else {
-             sql = `UPDATE ${safeTable} SET ${safeColumn} = ${setExpr}`;
+             sql = `UPDATE ${safeTable} SET ${safeColumn} = ${setExpr}${versionUpdate}`;
              queryParams.push(...chunkParams);
           }
         }

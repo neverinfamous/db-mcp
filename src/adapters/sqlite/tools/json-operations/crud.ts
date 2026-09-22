@@ -245,12 +245,13 @@ export function createJsonSetTool(adapter: SqliteAdapter): ToolDefinition {
         const isArrayPath = input.path.startsWith('$[');
         const defaultJson = isArrayPath ? '[]' : '{}';
 
+        const versionUpdate = input.expectedVersion !== undefined ? ", _version = _version + 1" : "";
         let sql: string;
         if (isJsonbSupported()) {
-          sql = `UPDATE ${table} SET ${column} = CASE WHEN typeof(${column}) = 'blob' THEN jsonb_set(ifnull(${column}, '${defaultJson}'), ?, json(?)) ELSE json_set(ifnull(${column}, '${defaultJson}'), ?, json(?)) END${whereSql ? " WHERE " + whereSql : ""}`;
+          sql = `UPDATE ${table} SET ${column} = CASE WHEN typeof(${column}) = 'blob' THEN jsonb_set(ifnull(${column}, '${defaultJson}'), ?, json(?)) ELSE json_set(ifnull(${column}, '${defaultJson}'), ?, json(?)) END${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
           queryParams.push(input.path, valueJson, input.path, valueJson, ...whereParams);
         } else {
-          sql = `UPDATE ${table} SET ${column} = json_set(ifnull(${column}, '${defaultJson}'), ?, json(?))${whereSql ? " WHERE " + whereSql : ""}`;
+          sql = `UPDATE ${table} SET ${column} = json_set(ifnull(${column}, '${defaultJson}'), ?, json(?))${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
           queryParams.push(input.path, valueJson, ...whereParams);
         }
 
@@ -344,12 +345,13 @@ export function createJsonRemoveTool(adapter: SqliteAdapter): ToolDefinition {
           whereParams.push(input.expectedVersion);
         }
 
+        const versionUpdate = input.expectedVersion !== undefined ? ", _version = _version + 1" : "";
         let sql: string;
         if (isJsonbSupported()) {
-          sql = `UPDATE ${table} SET ${column} = CASE WHEN typeof(${column}) = 'blob' THEN jsonb_remove(${column}, ?) ELSE json_remove(${column}, ?) END${whereSql ? " WHERE " + whereSql : ""}`;
+          sql = `UPDATE ${table} SET ${column} = CASE WHEN typeof(${column}) = 'blob' THEN jsonb_remove(${column}, ?) ELSE json_remove(${column}, ?) END${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
           queryParams.push(input.path, input.path, ...whereParams);
         } else {
-          sql = `UPDATE ${table} SET ${column} = json_remove(${column}, ?)${whereSql ? " WHERE " + whereSql : ""}`;
+          sql = `UPDATE ${table} SET ${column} = json_remove(${column}, ?)${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
           queryParams.push(input.path, ...whereParams);
         }
 
@@ -589,12 +591,13 @@ export function createJsonArrayAppendTool(
           );
         }
 
+        const versionUpdate = input.expectedVersion !== undefined ? ", _version = _version + 1" : "";
         let sql: string;
         if (isJsonbSupported()) {
-          sql = `UPDATE ${table} SET ${column} = CASE WHEN typeof(${column}) = 'blob' THEN jsonb_set(ifnull(${column}, '{}'), ?, json_insert(ifnull(json_extract(${column}, ?), '[]'), '$[#]', json(?))) ELSE json_set(ifnull(${column}, '{}'), ?, json_insert(ifnull(json_extract(${column}, ?), '[]'), '$[#]', json(?))) END${whereSql ? " WHERE " + whereSql : ""}`;
+          sql = `UPDATE ${table} SET ${column} = CASE WHEN typeof(${column}) = 'blob' THEN jsonb_set(ifnull(${column}, '{}'), ?, json_insert(ifnull(json_extract(${column}, ?), '[]'), '$[#]', json(?))) ELSE json_set(ifnull(${column}, '{}'), ?, json_insert(ifnull(json_extract(${column}, ?), '[]'), '$[#]', json(?))) END${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
           queryParams.push(path, path, valueJson, path, path, valueJson, ...whereParams);
         } else {
-          sql = `UPDATE ${table} SET ${column} = json_set(ifnull(${column}, '{}'), ?, json_insert(ifnull(json_extract(${column}, ?), '[]'), '$[#]', json(?)))${whereSql ? " WHERE " + whereSql : ""}`;
+          sql = `UPDATE ${table} SET ${column} = json_set(ifnull(${column}, '{}'), ?, json_insert(ifnull(json_extract(${column}, ?), '[]'), '$[#]', json(?)))${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
           queryParams.push(path, path, valueJson, ...whereParams);
         }
 
