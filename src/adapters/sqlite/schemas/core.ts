@@ -133,7 +133,7 @@ export const WriteQuerySchema = z.object({
     .describe("Query parameters for prepared statements (array or object)"),
   expectedVersion: z.preprocess(
     coerceNumber,
-    z.number().int().positive().optional().describe(
+    z.number().int().optional().describe(
       "If set and rowsAffected is 0, throws ConflictError instead of returning silently. Use with manual WHERE _version = ? guards.",
     ),
   ),
@@ -181,7 +181,7 @@ export const UpsertSchema = z.object({
     .describe("Columns to return, or true for all columns"),
   expectedVersion: z.preprocess(
     coerceNumber,
-    z.number().int().positive().optional(),
+    z.number().int().optional(),
   ).describe(
     "Expected _version value for optimistic concurrency control. Requires conflictColumns and a versioned table.",
   ),
@@ -393,7 +393,7 @@ export const ConditionalUpdateSchema = z.object({
     .describe("WHERE conditions to locate the row (e.g. id = 1)"),
   expectedVersion: z.preprocess(
     coerceNumber,
-    z.number().int().positive()
+    z.number().int()
   ).describe(
     "The _version value expected to be currently in the database"
   ),
