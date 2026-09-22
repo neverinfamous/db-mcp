@@ -116,11 +116,11 @@ export function createAnalyzeCsvSchemaTool(
           });
         }
 
-        if (!fs.existsSync(input.filePath)) {
-          throw new ResourceNotFoundError(`File not found: ${input.filePath}`, "FILE_NOT_FOUND", {
+        if (!fs.existsSync(input.filePath) || !fs.statSync(input.filePath).isFile()) {
+          throw new ResourceNotFoundError(`File not found or is a directory: ${input.filePath}`, "FILE_NOT_FOUND", {
             resourceType: "file",
             resourceName: input.filePath,
-            suggestion: "Verify the absolute path exists and is readable."
+            suggestion: "Verify the absolute path exists, is a file, and is readable."
           });
         }
 
