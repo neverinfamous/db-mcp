@@ -17,7 +17,7 @@ export interface ForeignKeyInfo {
   fromTable: string;
   toTable: string;
   fromColumn: string;
-  toColumn: string;
+  toColumn: string | null;
   onDelete: string;
   onUpdate: string;
 }
@@ -31,7 +31,16 @@ export interface GraphEdge {
   from: string;
   to: string;
   fromColumn: string;
-  toColumn: string;
+  toColumn: string | null;
+  onDelete: string;
+  onUpdate: string;
+}
+
+export interface DependencyEdge {
+  from: string;
+  to: string;
+  fromColumn: string;
+  toColumn: string | null;
   onDelete: string;
   onUpdate: string;
 }
@@ -157,16 +166,21 @@ export async function buildForeignKeyGraph(
           fromTable: tableName,
           toTable: toTable,
           fromColumn: row["fromColumn"] as string,
-          toColumn: row["toColumn"] as string,
+          toColumn: (row["toColumn"] as string | null) || null,
           onDelete: (row["onDelete"] as string) || "NO ACTION",
           onUpdate: (row["onUpdate"] as string) || "NO ACTION",
         });
       } else {
         const existing = groupedBatchedFks.get(key);
-        if (existing) {
-          existing.fromColumn += `, ${row["fromColumn"] as string}`;
-          existing.toColumn += `, ${row["toColumn"] as string}`;
-        }
+          if (existing) {
+            existing.fromColumn += `, ${row["fromColumn"] as string}`;
+            const rowToCol = (row["toColumn"] as string | null) || null;
+            if (existing.toColumn && rowToCol) {
+              existing.toColumn += `, ${rowToCol}`;
+            } else if (!existing.toColumn && rowToCol) {
+              existing.toColumn = rowToCol;
+            }
+          }
       }
     }
 
@@ -201,7 +215,7 @@ export async function buildForeignKeyGraph(
               fromTable: tableName,
               toTable: toTable,
               fromColumn: row["from"] as string,
-              toColumn: row["to"] as string,
+              toColumn: (row["to"] as string | null) || null,
               onDelete: (row["on_delete"] as string) || "NO ACTION",
               onUpdate: (row["on_update"] as string) || "NO ACTION",
             });
@@ -209,7 +223,12 @@ export async function buildForeignKeyGraph(
             const existing = groupedFks.get(fkId);
             if (existing) {
               existing.fromColumn += `, ${row["from"] as string}`;
-              existing.toColumn += `, ${row["to"] as string}`;
+              const rowTo = (row["to"] as string | null) || null;
+              if (existing.toColumn && rowTo) {
+                existing.toColumn += `, ${rowTo}`;
+              } else if (!existing.toColumn && rowTo) {
+                existing.toColumn = rowTo;
+              }
             }
           }
         }

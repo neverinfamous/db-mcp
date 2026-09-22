@@ -25,7 +25,7 @@ export const DependencyGraphOutputSchema = z
           from: z.string(),
           to: z.string(),
           fromColumn: z.string(),
-          toColumn: z.string(),
+          toColumn: z.string().nullable(),
           onDelete: z.string(),
           onUpdate: z.string(),
         }),
