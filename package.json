@@ -31,7 +31,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage && tsx scripts/update-badges.ts",
-    "pretest:e2e": "tsx scripts/cleanup-ports.ts",
+    "pretest:e2e": "tsx scripts/cleanup-ports.ts && node -e \"require('fs').copyFileSync('./data/test.db', './data/e2e-test.db')\"",
     "test:e2e": "playwright test && tsx scripts/update-badges.ts",
     "bench": "vitest bench --run",
     "bench:verbose": "vitest bench --run --reporter=verbose",
