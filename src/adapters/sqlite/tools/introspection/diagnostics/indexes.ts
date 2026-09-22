@@ -273,37 +273,66 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
 
           // FK filter still uses the same CTE approach, it ignores sql column
           const fkFilter = `WITH user_tables AS (${tableFilter})
-            SELECT t.name as tableName, f."from" as fromCol 
+            SELECT t.name as tableName, f.id as fkId, f.seq as seq, f."from" as fromCol 
             FROM user_tables t 
-            JOIN pragma_foreign_key_list(t.name) f`;
+            JOIN pragma_foreign_key_list(t.name) f
+            ORDER BY t.name, f.id, f.seq`;
           
           const fkResult = await adapter.executeReadQuery(fkFilter);
           
-          for (const fk of fkResult.rows ?? []) {
-            const tableName = fk["tableName"] as string;
+          // Group FKs by table and fkId
+          const fksByTableAndId = new Map<string, Map<number, string[]>>();
+          
+          for (const row of fkResult.rows ?? []) {
+            const tableName = row["tableName"] as string;
+            const fkId = Number(row["fkId"]);
+            const fromCol = row["fromCol"] as string;
+            
             if (excludeSystem && isSpatialiteSystemTable(tableName)) continue;
             
-            const fromCol = fk["fromCol"] as string;
-
-            // If this FK column is the first column of the PK, it is inherently indexed (e.g. INTEGER PRIMARY KEY)
-            if (firstPkByTable.get(tableName) === fromCol) {
-              continue;
+            let tableFks = fksByTableAndId.get(tableName);
+            if (!tableFks) {
+              tableFks = new Map();
+              fksByTableAndId.set(tableName, tableFks);
             }
+            
+            let cols = tableFks.get(fkId);
+            if (!cols) {
+              cols = [];
+              tableFks.set(fkId, cols);
+            }
+            cols.push(fromCol);
+          }
 
-            // Check if any index on this table starts with this FK column
+          for (const [tableName, tableFks] of fksByTableAndId) {
             const tableIdxs = byTable.get(tableName) ?? [];
-            const hasIndex = tableIdxs.some(
-              (idx) => idx.columns[0] === fromCol,
-            );
+            const pkCol = firstPkByTable.get(tableName);
+            
+            for (const [fkId, cols] of tableFks) {
+              // If it's a single-column FK and it's the primary key, it's inherently indexed
+              if (cols.length === 1 && pkCol === cols[0]) {
+                continue;
+              }
 
-            if (!hasIndex) {
-              findings.push({
-                type: "missing_fk_index",
-                severity: "warning",
-                table: tableName,
-                column: fromCol,
-                suggestion: `CREATE INDEX "idx_${tableName}_${fromCol}" ON "${tableName}"("${fromCol}")`,
+              // Check if any index on this table has all these FK columns as its prefix (in any order)
+              const hasIndex = tableIdxs.some((idx) => {
+                if (idx.columns.length < cols.length) return false;
+                const prefix = idx.columns.slice(0, cols.length);
+                // Check if the prefix contains exactly the same columns as the FK
+                return cols.every(c => prefix.includes(c));
               });
+
+              if (!hasIndex) {
+                const colStr = cols.join(", ");
+                const idxName = cols.length === 1 ? `idx_${tableName}_${cols[0]}` : `idx_${tableName}_fk_${fkId}`;
+                findings.push({
+                  type: "missing_fk_index",
+                  severity: "warning",
+                  table: tableName,
+                  column: cols.length === 1 ? cols[0] : colStr,
+                  suggestion: `CREATE INDEX "${idxName}" ON "${tableName}"("${colStr}")`,
+                });
+              }
             }
           }
         } catch {
