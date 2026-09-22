@@ -97,7 +97,7 @@ export async function buildForeignKeyGraph(
     for (const row of sqlResult.rows ?? []) {
       const sql = row["sql"] as string;
       if (sql) {
-        const match = /^\s*CREATE\s+VIRTUAL\s+TABLE\s+(?:(?:`[^`]+`)|(?:"(?:[^"]|"")*")|(?:\[[^\]]+\])|(?:[a-zA-Z0-9_]+))\s+USING\s+([a-zA-Z0-9_]+)/i.exec(sql);
+        const match = /^\s*CREATE\s+VIRTUAL\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:(?:`[^`]+`)|(?:"(?:[^"]|"")*")|(?:\[[^\]]+\])|(?:[a-zA-Z0-9_]+))\s+USING\s+([a-zA-Z0-9_]+)/i.exec(sql);
         if (match?.[1]) {
           const v = row["name"] as string;
           virtualTableNames.add(v);
