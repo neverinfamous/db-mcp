@@ -140,8 +140,6 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
           let unique = false;
           
           if (sql) {
-            unique = /^\s*CREATE\s+UNIQUE\s+INDEX\b/i.test(sql);
-            
             // Strip string literals and comments to avoid false positives matching ") WHERE " inside strings
             const strippedSql = sql
               .replace(/'(?:[^']|'')*'/g, '')
@@ -150,7 +148,8 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
               .replace(/`[^`]*`/g, '')
               .replace(/\/\*[\s\S]*?\*\//g, '')
               .replace(/--[^\n]*$/gm, '');
-              
+
+            unique = /^\s*CREATE\s+UNIQUE\s+INDEX\b/i.test(strippedSql);
             partial = /\)\s*WHERE\b/i.test(strippedSql);
           }
 
