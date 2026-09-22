@@ -64,7 +64,7 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
         try {
           result = await adapter.executeReadQuery(query, queryParams);
         } catch (err: unknown) {
-          const isColError = err instanceof Error && err.message.includes("no such column: rowid");
+          const isColError = err instanceof Error && (err.message.includes("no such column: rowid") || err.message.includes("Column 'rowid' not found"));
           if (isColError) {
             const tableInfo = await adapter.executeReadQuery(`PRAGMA table_info(${table})`);
             const pkCol = tableInfo.rows?.find(r => Number(r["pk"]) > 0);
@@ -262,7 +262,7 @@ export function createPhoneticMatchTool(
         try {
           result = await adapter.executeReadQuery(query, queryParams);
         } catch (err: unknown) {
-          const isColError = err instanceof Error && err.message.includes("no such column: rowid");
+          const isColError = err instanceof Error && (err.message.includes("no such column: rowid") || err.message.includes("Column 'rowid' not found"));
           if (isColError) {
             const tableInfo = await adapter.executeReadQuery(`PRAGMA table_info(${table})`);
             const pkCol = tableInfo.rows?.find(r => Number(r["pk"]) > 0);

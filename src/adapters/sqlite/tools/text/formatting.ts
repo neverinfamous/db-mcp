@@ -67,7 +67,7 @@ export function createTextConcatTool(adapter: SqliteAdapter): ToolDefinition {
           result = await adapter.executeReadQuery(sql, queryParams);
         } catch (error: unknown) {
           let isRowidError = false;
-          if (error instanceof Error && error.message.includes("no such column: rowid")) {
+          if (error instanceof Error && (error.message.includes("no such column: rowid") || error.message.includes("Column 'rowid' not found"))) {
             isRowidError = true;
           } else if (isDbMcpError(error) && error.code === "COLUMN_NOT_FOUND" && error.details !== undefined && error.details !== null && "resourceName" in error.details && error.details["resourceName"] === "rowid") {
             isRowidError = true;
@@ -217,7 +217,7 @@ export function createTextTrimTool(adapter: SqliteAdapter): ToolDefinition {
           result = await adapter.executeReadQuery(sql, queryParams);
         } catch (error: unknown) {
           let isRowidError = false;
-          if (error instanceof Error && error.message.includes("no such column: rowid")) {
+          if (error instanceof Error && (error.message.includes("no such column: rowid") || error.message.includes("Column 'rowid' not found"))) {
             isRowidError = true;
           } else if (isDbMcpError(error) && error.code === "COLUMN_NOT_FOUND" && error.details !== undefined && error.details !== null && "resourceName" in error.details && error.details["resourceName"] === "rowid") {
             isRowidError = true;
@@ -322,7 +322,7 @@ export function createTextCaseTool(adapter: SqliteAdapter): ToolDefinition {
           result = await adapter.executeReadQuery(sql, queryParams);
         } catch (error: unknown) {
           let isRowidError = false;
-          if (error instanceof Error && error.message.includes("no such column: rowid")) {
+          if (error instanceof Error && (error.message.includes("no such column: rowid") || error.message.includes("Column 'rowid' not found"))) {
             isRowidError = true;
           } else if (isDbMcpError(error) && error.code === "COLUMN_NOT_FOUND" && error.details !== undefined && error.details !== null && "resourceName" in error.details && error.details["resourceName"] === "rowid") {
             isRowidError = true;
