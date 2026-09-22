@@ -142,25 +142,8 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const parsed = parseTableReference(input.viewName);
-        let schemaPrefix = parsed.schema ?? null;
-        let actualViewName = parsed.table;
-
-        const unquote = (name: string): string => {
-          if (
-            (name.startsWith('"') && name.endsWith('"')) ||
-            (name.startsWith('[') && name.endsWith(']')) ||
-            (name.startsWith('`') && name.endsWith('`')) ||
-            (name.startsWith("'") && name.endsWith("'"))
-          ) {
-            return name.slice(1, -1).replace(/""/g, '"').replace(/\]\]/g, ']').replace(/``/g, '`').replace(/''/g, "'");
-          }
-          return name;
-        };
-
-        actualViewName = unquote(actualViewName);
-        if (schemaPrefix) {
-          schemaPrefix = unquote(schemaPrefix);
-        }
+        const schemaPrefix = parsed.schema ?? null;
+        const actualViewName = parsed.table;
 
         // Check for SpatiaLite system views
         if (isSpatialiteSystemView(actualViewName)) {
@@ -438,25 +421,8 @@ export function createDropViewTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const parsed = parseTableReference(input.viewName);
-        let schemaPrefix = parsed.schema ?? null;
-        let actualViewName = parsed.table;
-
-        const unquote = (name: string): string => {
-          if (
-            (name.startsWith('"') && name.endsWith('"')) ||
-            (name.startsWith('[') && name.endsWith(']')) ||
-            (name.startsWith('`') && name.endsWith('`')) ||
-            (name.startsWith("'") && name.endsWith("'"))
-          ) {
-            return name.slice(1, -1).replace(/""/g, '"').replace(/\]\]/g, ']').replace(/``/g, '`').replace(/''/g, "'");
-          }
-          return name;
-        };
-
-        actualViewName = unquote(actualViewName);
-        if (schemaPrefix) {
-          schemaPrefix = unquote(schemaPrefix);
-        }
+        const schemaPrefix = parsed.schema ?? null;
+        const actualViewName = parsed.table;
 
         // Check for SpatiaLite system views or SQLite internal views
         if (
