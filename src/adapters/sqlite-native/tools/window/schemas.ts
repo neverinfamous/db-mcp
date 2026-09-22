@@ -61,7 +61,7 @@ export const LagLeadSchema = z.object({
   orderBy: z.string().trim().min(1).describe("Column(s) to order by"),
   direction: z.preprocess(
     (val) => typeof val === "string" ? val.toLowerCase() : val,
-    z.enum(["lag", "lead"]).describe("LAG (previous) or LEAD (next) row")
+    z.enum(["lag", "lead"]).optional().default("lag").describe("LAG (previous) or LEAD (next) row")
   ),
   offset: z.preprocess(
     coerceNumber,
