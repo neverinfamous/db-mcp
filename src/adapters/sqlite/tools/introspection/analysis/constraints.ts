@@ -88,11 +88,11 @@ export function createConstraintAnalysisTool(
           tables.push(name);
         }
 
-        if (input.table) {
+        if (input.table !== undefined) {
           tables = tables.filter((t) => t === input.table);
         }
 
-        if (input.table && tables.length === 0) {
+        if (input.table !== undefined && tables.length === 0) {
           return {
             success: false,
             error: `Table '${input.table}' does not exist`,
