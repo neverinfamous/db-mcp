@@ -64,7 +64,15 @@ export const MemoryUsageOutputSchema = z
 export const DatabaseStatsOutputSchema = z
   .object({
     success: z.boolean(),
-    stats: z.record(z.string(), z.unknown()).optional(),
+    stats: z
+      .object({
+        version: z.string(),
+        dbSizeBytes: z.number(),
+        journalMode: z.string(),
+        compileOptions: z.array(z.string()),
+      })
+      .strict()
+      .optional(),
     message: z.string().optional(),
   })
   .extend(ErrorResponseFields.shape);
