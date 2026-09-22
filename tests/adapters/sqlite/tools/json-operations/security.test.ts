@@ -283,8 +283,10 @@ describe("createJsonSecurityScanTool", () => {
       ctx,
     )) as any;
     expect(result.success).toBe(true);
-    // Should not crash — unparseable rows are skipped
-    expect(result.riskLevel).toBe("low");
+    // Should not crash — unparseable rows are logged as malformed_json issues
+    expect(result.riskLevel).toBe("medium");
+    expect(result.issues).toBeDefined();
+    expect(result.issues[0].type).toBe("malformed_json");
   });
 
   it("should skip non-object JSON (arrays)", async () => {

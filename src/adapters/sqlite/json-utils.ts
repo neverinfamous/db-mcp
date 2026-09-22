@@ -71,12 +71,13 @@ export function normalizeJson(
   if (typeof value === "string") {
     try {
       parsed = JSON.parse(value);
-    } catch (error) {
-      throw new DbMcpError(
-        error instanceof Error ? error.message : "Invalid JSON",
-        "JSON_PARSE_ERROR",
-        ErrorCategory.VALIDATION
-      );
+    } catch {
+      changes.push("Input is not valid JSON");
+      return {
+        normalized: value,
+        wasModified: false,
+        changes,
+      };
     }
   } else {
     parsed = value;
