@@ -62,10 +62,13 @@ export function createListVirtualTablesTool(
                 continue;
               }
               
-              const match = /CREATE\s+VIRTUAL\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:(?:(?:"[^"]+"|'[^']+'|`[^`]+`|\[[^\]]+\]|[^\s."'`[\]]+)\s*\.\s*)?(?:"[^"]+"|'[^']+'|`[^`]+`|\[[^\]]+\]|[^\s."'`[\]]+))\s+USING\s+("[^"]+"|'[^']+'|`[^`]+`|\[[^\]]+\]|[^\s(;]+)/i.exec(cleanedSql);
+              const identifierPattern = `(?:"(?:[^"]|"")+"|'(?:[^']|'')+'|\`(?:[^\`]|\`\`)+\`|\\[[^\\]]+\\]|[^\\s."'\[\\](]+)`;
+              const regexStr = `^CREATE\\s+VIRTUAL\\s+TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?(?:(?:${identifierPattern}\\s*\\.\\s*)?${identifierPattern})\\s+USING\\s+(${identifierPattern})`;
+              const match = new RegExp(regexStr, "i").exec(cleanedSql);
+              
               let moduleName = "unknown";
               if (match?.[1]) {
-                moduleName = match[1].replace(/^["'`[]|["'`\]]$/g, "");
+                moduleName = match[1].replace(/^["'\`\\[]|["'\`\\]]$/g, "");
               }
               
               virtualTables.push({
