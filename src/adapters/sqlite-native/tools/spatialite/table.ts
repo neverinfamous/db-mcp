@@ -124,17 +124,42 @@ export function createSpatialTableTool(
         if (alreadyExists) {
           // Check if it's actually a spatial table
           const spatialCheck = await adapter.executeReadQuery(
-            `SELECT f_table_name FROM geometry_columns WHERE LOWER(f_table_name)=LOWER(?)`,
+            `SELECT f_table_name, f_geometry_column, srid FROM geometry_columns WHERE LOWER(f_table_name)=LOWER(?)`,
             [input.tableName],
           );
-          const isSpatial = spatialCheck.rows != null && spatialCheck.rows.length > 0;
           
-          if (isSpatial) {
+          const rows = spatialCheck.rows;
+          if (rows && rows.length > 0) {
+            const row = rows[0];
+            if (!row) {
+                return {
+                    success: false,
+                    error: "Unexpected error reading geometry column",
+                    code: "VALIDATION_ERROR",
+                    category: "internal" as const,
+                    recoverable: false
+                };
+            }
+            const existingGeomCol = row["f_geometry_column"] as string;
+            const existingSrid = row["srid"] as number;
+            
+            if (existingGeomCol.toLowerCase() !== input.geometryColumn.toLowerCase()) {
+              return {
+                success: false,
+                error: `Table '${input.tableName}' already exists with geometry column '${existingGeomCol}', which differs from requested '${input.geometryColumn}'.`,
+                code: "VALIDATION_ERROR",
+                category: "validation" as const,
+                recoverable: false,
+              };
+            }
+            
             return {
               success: true,
               message: `Spatial table '${input.tableName}' already exists`,
               alreadyExists: true,
               tableName: input.tableName,
+              geometryColumn: existingGeomCol,
+              srid: existingSrid,
             };
           } else {
             return {
