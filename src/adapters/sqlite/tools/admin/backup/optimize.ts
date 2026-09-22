@@ -13,6 +13,7 @@ import { formatHandlerError } from "../../../../../utils/errors/index.js";
 import { OptimizeOutputSchema } from "../../../schemas/admin.js";
 import { OptimizeSchema } from "../../../schemas/admin.js";
 import { parseTableReference } from "../../../../../utils/identifiers.js";
+import { validateTableExists } from "../../column-validation.js";
 
 /**
  * Optimize database
@@ -30,6 +31,10 @@ export function createOptimizeTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         const input = OptimizeSchema.parse(params);
         const progress = buildProgressContext(context);
+
+        if (input.table) {
+          await validateTableExists(adapter, input.table);
+        }
 
         const totalSteps =
           1 + (input.reindex ? 1 : 0) + (input.analyze ? 1 : 0) + 1;
