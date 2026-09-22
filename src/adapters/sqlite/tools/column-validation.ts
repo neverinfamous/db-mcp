@@ -23,7 +23,7 @@ export async function validateTableExists(
   const schema: string | null = parsed.schema ?? null;
   const table = parsed.table;
 
-  let pragmaQuery = "SELECT 1 FROM pragma_table_list(?) WHERE type IN ('table', 'view', 'virtual', 'shadow')";
+  let pragmaQuery = "SELECT 1 FROM pragma_table_list WHERE type IN ('table', 'view', 'virtual', 'shadow') AND LOWER(name) = LOWER(?)";
   const params: unknown[] = [table];
 
   if (schema) {

@@ -96,12 +96,12 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
         const tSchema = targetParsed.schema ?? null;
         const targetTableBaseName = targetParsed.table;
         
-        let pragmaQuery = "SELECT type FROM pragma_table_list(?) WHERE LOWER(name) = LOWER(?)";
-        const pragmaParams: unknown[] = [targetTableBaseName, targetTableBaseName];
+        let pragmaQuery = "SELECT type FROM pragma_table_list WHERE LOWER(name) = LOWER(?)";
+        const pragmaParams: unknown[] = [targetTableBaseName];
         if (tSchema) {
-           pragmaQuery = "SELECT type FROM pragma_table_list(?) WHERE LOWER(schema) = LOWER(?) AND LOWER(name) = LOWER(?)";
+           pragmaQuery = "SELECT type FROM pragma_table_list WHERE LOWER(schema) = LOWER(?) AND LOWER(name) = LOWER(?)";
            pragmaParams.length = 0;
-           pragmaParams.push(targetTableBaseName, tSchema, targetTableBaseName);
+           pragmaParams.push(tSchema, targetTableBaseName);
         }
 
         const existingTableQuery = await adapter.executeReadQuery(pragmaQuery, pragmaParams);
@@ -130,39 +130,45 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
         // Pre-validate that the content table and columns exist before mutating
         await validateColumnsExist(adapter, effectiveContentTable, input.columns);
 
+        const contentParsed = parseTableReference(effectiveContentTable);
+        const cSchema = contentParsed.schema ?? null;
+        const baseContentName = contentParsed.table;
+        
+        let contentPragmaQuery = "SELECT type, wr FROM pragma_table_list WHERE LOWER(name) = LOWER(?)";
+        const contentPragmaParams: unknown[] = [baseContentName];
+        if (cSchema) {
+           contentPragmaQuery = "SELECT type, wr FROM pragma_table_list WHERE LOWER(schema) = LOWER(?) AND LOWER(name) = LOWER(?)";
+           contentPragmaParams.length = 0;
+           contentPragmaParams.push(cSchema, baseContentName);
+        }
+
+        const contentTableQuery = await adapter.executeReadQuery(
+          contentPragmaQuery,
+          contentPragmaParams,
+        );
+        
+        if (contentTableQuery.rows && contentTableQuery.rows.length > 0) {
+          const firstRow = contentTableQuery.rows[0];
+          const type = firstRow ? firstRow["type"] : "";
+          const wr = firstRow ? firstRow["wr"] : 0;
+          if (wr === 1) {
+            throw new ValidationError(
+              `Source table '${effectiveContentTable}' must have a rowid. WITHOUT ROWID tables are not supported for FTS5 external content.`,
+            );
+          }
+          if (type === "view" && input.createTriggers) {
+            throw new ValidationError(
+              `Views are not supported for FTS5 sync triggers (cannot create triggers on views).`,
+            );
+          }
+        }
+
         const sql = `CREATE VIRTUAL TABLE IF NOT EXISTS ${safeTargetTable} USING fts5(${columnList}, ${options})`;
         await adapter.executeQuery(sql);
 
         // Create sync triggers for external content FTS tables
         let triggersCreated: string[] = [];
         if (input.createTriggers) {
-          const contentParsed = parseTableReference(effectiveContentTable);
-          const cSchema = contentParsed.schema ?? null;
-          const contentTableBaseName = contentParsed.table;
-          
-          let contentPragmaQuery = "SELECT type, wr FROM pragma_table_list(?) WHERE LOWER(name) = LOWER(?)";
-          const contentPragmaParams: unknown[] = [contentTableBaseName, contentTableBaseName];
-          if (cSchema) {
-             contentPragmaQuery = "SELECT type, wr FROM pragma_table_list(?) WHERE LOWER(schema) = LOWER(?) AND LOWER(name) = LOWER(?)";
-             contentPragmaParams.length = 0;
-             contentPragmaParams.push(contentTableBaseName, cSchema, contentTableBaseName);
-          }
-
-          const contentTableQuery = await adapter.executeReadQuery(
-            contentPragmaQuery,
-            contentPragmaParams,
-          );
-          if (contentTableQuery.rows && contentTableQuery.rows.length > 0) {
-            const firstRow = contentTableQuery.rows[0];
-            const type = firstRow ? firstRow["type"] : "";
-            const wr = firstRow ? firstRow["wr"] : 0;
-            if (type === "view" || wr === 1) {
-              throw new ValidationError(
-                `Source table '${effectiveContentTable}' must have a rowid. Views and WITHOUT ROWID tables are not supported for FTS5 sync triggers.`,
-              );
-            }
-          }
-
           triggersCreated = await createSyncTriggers(
             adapter,
             targetTableName,

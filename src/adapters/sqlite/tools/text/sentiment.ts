@@ -191,12 +191,12 @@ export function createTextSentimentTool(
         const tSchema = tableParsed.schema ?? null;
         const tableBaseName = tableParsed.table;
         
-        let pragmaQuery = "SELECT type, wr FROM pragma_table_list(?) WHERE LOWER(name) = LOWER(?)";
-        const pragmaParams: unknown[] = [tableBaseName, tableBaseName];
+        let pragmaQuery = "SELECT type, wr FROM pragma_table_list WHERE LOWER(name) = LOWER(?)";
+        const pragmaParams: unknown[] = [tableBaseName];
         if (tSchema) {
-           pragmaQuery = "SELECT type, wr FROM pragma_table_list(?) WHERE LOWER(schema) = LOWER(?) AND LOWER(name) = LOWER(?)";
+           pragmaQuery = "SELECT type, wr FROM pragma_table_list WHERE LOWER(schema) = LOWER(?) AND LOWER(name) = LOWER(?)";
            pragmaParams.length = 0;
-           pragmaParams.push(tableBaseName, tSchema, tableBaseName);
+           pragmaParams.push(tSchema, tableBaseName);
         }
 
         const isViewOrWithoutRowidQuery = await adapter.executeReadQuery(
