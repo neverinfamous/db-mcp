@@ -12,7 +12,7 @@ const ForeignKeyEntrySchema = z.object({
   id: z.number(),
   table: z.string(),
   from: z.string(),
-  to: z.string(),
+  to: z.string().nullable(),
   onUpdate: z.string(),
   onDelete: z.string(),
 });

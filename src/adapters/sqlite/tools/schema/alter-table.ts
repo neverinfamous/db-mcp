@@ -264,6 +264,20 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
             ];
             if (!input.nullable) parts.push("NOT NULL");
             if (input.defaultValue !== undefined) {
+              if (typeof input.defaultValue === "string") {
+                const normalized = input.defaultValue.toUpperCase().trim();
+                if (/^(CURRENT_TIMESTAMP|CURRENT_DATE|CURRENT_TIME)$/.test(normalized) || normalized.includes("NOW")) {
+                  return {
+                    ...formatHandlerError(
+                      new ValidationError(
+                        "Cannot add a column with a non-constant default value (e.g., CURRENT_TIMESTAMP) using ALTER TABLE in SQLite. Use a constant value or allow NULL.",
+                        "SQLITE_LIMITATION",
+                      ),
+                    ),
+                    sql: "",
+                  };
+                }
+              }
               parts.push(`DEFAULT ${await formatDefaultValue(input.defaultValue, adapter)}`);
             }
             sql = parts.join(" ");
