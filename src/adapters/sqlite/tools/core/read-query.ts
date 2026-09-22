@@ -72,7 +72,7 @@ export function createReadQueryTool(adapter: SqliteAdapter): ToolDefinition {
 
       // Validate statement type: only allow SELECT/PRAGMA/EXPLAIN/WITH
       const cleanUpper = sqlWithoutComments.toUpperCase();
-      const allowedPrefixes = ["SELECT", "PRAGMA", "EXPLAIN", "WITH"];
+      const allowedPrefixes = ["SELECT", "PRAGMA", "EXPLAIN", "WITH", "VALUES"];
       const rejectedPrefixes = [
         "INSERT",
         "UPDATE",
@@ -159,7 +159,7 @@ export function createReadQueryTool(adapter: SqliteAdapter): ToolDefinition {
           const stmt = ast.statement[0];
           if (stmt?.variant !== undefined) {
             const variant = stmt.variant.toLowerCase();
-            if (variant === "select" || variant === "pragma") {
+            if (variant === "select" || variant === "pragma" || variant === "values") {
               isAllowed = true;
             }
           }
@@ -332,10 +332,11 @@ export function createReadQueryTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Inject a safety limit to prevent OOM or event loop blocking
         // on massive tables, especially critical for the WASM backend.
-        // Only apply to SELECT/WITH — PRAGMA and EXPLAIN don't support LIMIT.
+        // Only apply to SELECT/WITH/VALUES — PRAGMA and EXPLAIN don't support LIMIT.
         const isLimitable =
           cleanUpper.startsWith("SELECT") ||
-          cleanUpper.startsWith("WITH");
+          cleanUpper.startsWith("WITH") ||
+          cleanUpper.startsWith("VALUES");
 
         const limit = input.limit ?? 50;
 
