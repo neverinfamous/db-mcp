@@ -100,11 +100,11 @@ export function executeRegexSafely(
         { timeoutMs: 1000 },
       );
     }
-    if (/Invalid regular expression/i.test(errorMsg)) {
+    if (/Invalid regular expression/i.test(errorMsg) || /Invalid flags/i.test(errorMsg)) {
       throw new ValidationError(
-        `Invalid regex pattern: ${errorMsg}`,
+        `Invalid regex pattern or flags: ${errorMsg}`,
         "INVALID_REGEX_PATTERN",
-        { suggestion: "Check your regex pattern for syntax errors." }
+        { suggestion: "Check your regex pattern and flags for syntax errors." }
       );
     }
     throw err instanceof Error ? err : new Error(errorMsg);
