@@ -42,6 +42,7 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
         // Use canonical identifier validation (CWE-89 remediation)
         try {
           validateIdentifier(input.tableName);
+          validateIdentifier(input.geometryColumn);
         } catch (e) {
           return {
             success: false,
@@ -203,7 +204,8 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
                   finalValue = Buffer.from(finalValue.data);
                 } else if (typeof finalValue.data === 'string') {
                   // Validate base64 string
-                  const isBase64 = /^[A-Za-z0-9+/]*={0,2}$/.test(finalValue.data) && (finalValue.data.length % 4 === 0);
+                  const cleanBase64 = finalValue.data.replace(/\s+/g, '');
+                  const isBase64 = /^[A-Za-z0-9+/_-]*={0,2}$/.test(cleanBase64) && (cleanBase64.length % 4 === 0 || cleanBase64.length % 4 === 2 || cleanBase64.length % 4 === 3);
                   if (!isBase64) {
                     return {
                       success: false,
@@ -213,7 +215,7 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
                       recoverable: false,
                     };
                   }
-                  finalValue = Buffer.from(finalValue.data, 'base64');
+                  finalValue = Buffer.from(cleanBase64, 'base64');
                 } else {
                   return {
                     success: false,
