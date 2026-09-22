@@ -187,7 +187,7 @@ export type StorageAnalysisInput = z.infer<typeof StorageAnalysisSchema>;
 
 export const QueryPlanSchema = z.object({
   sql: z.string().default("").describe("SQL query to analyze (SELECT/WITH/UPDATE/DELETE/INSERT/REPLACE/VALUES)"), query: z.string().optional().describe("Legacy alias for sql"),
-  parameters: z.array(z.unknown()).optional().describe("Optional parameters to bind to the query"),
+  parameters: z.union([z.array(z.unknown()), z.record(z.string(), z.unknown())]).optional().describe("Optional parameters to bind to the query"),
 }).strict();
 
 export type QueryPlanInput = z.infer<typeof QueryPlanSchema>;
@@ -229,7 +229,7 @@ export const IndexAuditSchema = z
           z.string(),
           z.object({
             sql: z.string(),
-            parameters: z.array(z.unknown()).optional(),
+            parameters: z.union([z.array(z.unknown()), z.record(z.string(), z.unknown())]).optional(),
           }),
         ])
       )
