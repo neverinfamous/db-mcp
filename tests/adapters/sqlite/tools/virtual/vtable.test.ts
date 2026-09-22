@@ -16,6 +16,10 @@ vi.mock("../../../../../src/adapters/sqlite/tools/virtual/analysis.js", () => ({
 // Mock fs to prevent realpathSync from failing on fake test paths
 vi.mock("node:fs", () => ({
   realpathSync: vi.fn((p) => p),
+  existsSync: vi.fn(() => true),
+  promises: {
+    readFile: vi.fn(),
+  }
 }));
 
 import { createListVirtualTablesTool } from "../../../../../src/adapters/sqlite/tools/virtual/vtable/list.js";
