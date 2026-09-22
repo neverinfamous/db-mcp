@@ -113,6 +113,16 @@ export function createExecuteInTransactionTool(adapter: NativeSqliteAdapter): To
               statementResult.rowsAffected = result.rowsAffected;
             }
             results.push(statementResult);
+            
+            if (transactionStarted || savepointCreated) {
+              if (!adapter.getDatabase().inTransaction) {
+                results.push({
+                  statement: "ABORTED",
+                  error: "Transaction was dropped. Halting further execution.",
+                });
+                throw new Error("Transaction dropped");
+              }
+            }
           } catch (error: unknown) {
             const message =
               error instanceof Error ? error.message : String(error);
@@ -126,6 +136,17 @@ export function createExecuteInTransactionTool(adapter: NativeSqliteAdapter): To
             if (input.rollbackOnError) {
               throw error;
             }
+            
+            if (transactionStarted || savepointCreated) {
+              if (!adapter.getDatabase().inTransaction) {
+                results.push({
+                  statement: "ABORTED",
+                  error: "Transaction was automatically aborted by SQLite. Halting further execution.",
+                });
+                throw new Error("Transaction aborted by SQLite", { cause: error });
+              }
+            }
+            
             success = false;
           }
         }
