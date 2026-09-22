@@ -196,7 +196,29 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
       } else {
-        if (!/\b_version\b/i.test(safeQuery)) {
+        // Strip string literals to ensure _version is actually an identifier, not data
+        let queryWithoutStrings = "";
+        let inString = false;
+        for (let i = 0; i < safeQuery.length; i++) {
+          const c = safeQuery[i];
+          if (inString) {
+            if (c === "'") {
+              if (safeQuery[i + 1] === "'") {
+                i++; // escaped quote
+              } else {
+                inString = false;
+              }
+            }
+          } else {
+            if (c === "'") {
+              inString = true;
+            } else {
+              queryWithoutStrings += c;
+            }
+          }
+        }
+
+        if (!/\b_version\b/i.test(queryWithoutStrings)) {
           return {
             ...formatHandlerError(
               new ValidationError(
