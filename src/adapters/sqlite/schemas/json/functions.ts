@@ -72,7 +72,7 @@ export const JsonExtractSchema = z.object({
       }
       return val;
     },
-    z.number().min(1).max(10000).optional().default(100),
+    z.number().int().min(1).max(10000).optional().default(100),
   ),
 });
 
@@ -154,7 +154,7 @@ export const JsonTypeSchema = z.object({
       }
       return val;
     },
-    z.number().min(1).max(10000).optional().default(100),
+    z.number().int().min(1).max(10000).optional().default(100),
   ),
 });
 
@@ -179,7 +179,7 @@ export const JsonArrayLengthSchema = z.object({
       }
       return val;
     },
-    z.number().min(1).max(10000).optional().default(100),
+    z.number().int().min(1).max(10000).optional().default(100),
   ),
 });
 
@@ -230,7 +230,7 @@ export const JsonKeysSchema = z.object({
       }
       return val;
     },
-    z.number().min(1).max(10000).optional().default(100),
+    z.number().int().min(1).max(10000).optional().default(100),
   ),
 });
 

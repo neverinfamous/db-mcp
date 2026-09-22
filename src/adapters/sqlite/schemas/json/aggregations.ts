@@ -58,7 +58,7 @@ export const JsonEachSchema = z.object({
     .describe("Deprecated: Use conditions instead"),
   limit: z.preprocess(
     coerceNumber,
-    z.number().min(1).max(10000).optional().default(100),
+    z.number().int().min(1).max(10000).optional().default(100),
   ),
 });
 
@@ -90,7 +90,7 @@ export const JsonGroupArraySchema = z.object({
     .describe("Allow SQL expressions (like json_extract) instead of strict column identifiers"),
   limit: z.preprocess(
     coerceNumber,
-    z.number().min(1).max(10000).optional().default(100),
+    z.number().int().min(1).max(10000).optional().default(100),
   ),
 });
 
@@ -135,7 +135,7 @@ export const JsonGroupObjectSchema = z.object({
     .describe("Allow SQL expressions (like json_extract) instead of strict column identifiers"),
   limit: z.preprocess(
     coerceNumber,
-    z.number().min(1).max(10000).optional().default(100),
+    z.number().int().min(1).max(10000).optional().default(100),
   ),
 });
 
