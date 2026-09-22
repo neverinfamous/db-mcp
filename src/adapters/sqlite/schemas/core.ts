@@ -290,7 +290,7 @@ export const DateAddSchema = z.object({
     .array(z.string())
     .optional()
     .describe(
-      "Specific columns to return (defaults to all columns). Useful to prevent large payloads on wide tables.",
+      "Specific columns to return in addition to the computed result. By default, only the computed result is returned.",
     ),
 });
 
@@ -317,7 +317,7 @@ export const DateDiffSchema = z.object({
     .array(z.string())
     .optional()
     .describe(
-      "Specific columns to return (defaults to all columns). Useful to prevent large payloads on wide tables.",
+      "Specific columns to return in addition to the computed result. By default, only the computed result is returned.",
     ),
 });
 
