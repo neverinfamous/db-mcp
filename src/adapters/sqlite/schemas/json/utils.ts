@@ -10,6 +10,14 @@ const coerceNumber = (val: unknown): unknown => {
   }
   return val;
 };
+
+const coerceBoolean = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    return val.toLowerCase() === "true" || val === "1";
+  }
+  return val;
+};
+
 const JsonDiffEntrySchema = z.object({
   rowid: z.number().optional(),
   path1Value: z.unknown().optional(),
@@ -67,7 +75,7 @@ export const JsonMergeSchema = z.object({
     .string()
     .optional()
     .describe("Deprecated: Use conditions instead"),
-  deep: z.boolean().optional().default(false).describe("Deep merge"),
+  deep: z.preprocess(coerceBoolean, z.boolean().optional().default(false).describe("Deep merge")),
   expectedVersion: z.preprocess(
     (val: unknown): unknown => {
       if (typeof val === "string") {
@@ -103,11 +111,14 @@ export const JsonDiffSchema = z.object({
       .default(50)
       .describe("Maximum rows to compare (default: 50, max: 100)"),
   ),
-  onlyDifferences: z
-    .boolean()
-    .optional()
-    .default(false)
-    .describe("Only return rows where the values differ"),
+  onlyDifferences: z.preprocess(
+    coerceBoolean,
+    z
+      .boolean()
+      .optional()
+      .default(false)
+      .describe("Only return rows where the values differ")
+  ),
 });
 
 export const JsonDiffOutputSchema = z
