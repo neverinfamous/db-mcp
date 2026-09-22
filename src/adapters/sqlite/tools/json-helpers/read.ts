@@ -415,7 +415,15 @@ export function createAnalyzeJsonSchemaTool(
             } else if (Array.isArray(parsed)) {
               currentRootType = "array";
               if (parsed.length > 0) {
-                let currentItemType: string = typeof parsed[0];
+                let currentItemType: string;
+                if (parsed[0] === null) {
+                  currentItemType = "null";
+                } else if (Array.isArray(parsed[0])) {
+                  currentItemType = "array";
+                } else {
+                  currentItemType = typeof parsed[0];
+                }
+                
                 if (currentItemType === "string") {
                   const isoDateTimeRegex = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})?$/;
                   const isoDateRegex = /^\d{4}-\d{2}-\d{2}$/;
@@ -424,18 +432,24 @@ export function createAnalyzeJsonSchemaTool(
                 }
                 const len = Math.min(parsed.length, 100);
                 for (let j = 1; j < len; j++) {
-                  if (parsed[j] !== null) {
-                    let nextItemType: string = typeof parsed[j];
-                    if (nextItemType === "string") {
-                      const isoDateTimeRegex = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})?$/;
-                      const isoDateRegex = /^\d{4}-\d{2}-\d{2}$/;
-                      if (isoDateTimeRegex.test(parsed[j] as string)) nextItemType = "datetime";
-                      else if (isoDateRegex.test(parsed[j] as string)) nextItemType = "date";
-                    }
-                    if (nextItemType !== currentItemType) {
-                      currentItemType = "mixed";
-                      break;
-                    }
+                  let nextItemType: string;
+                  if (parsed[j] === null) {
+                    nextItemType = "null";
+                  } else if (Array.isArray(parsed[j])) {
+                    nextItemType = "array";
+                  } else {
+                    nextItemType = typeof parsed[j];
+                  }
+                  
+                  if (nextItemType === "string") {
+                    const isoDateTimeRegex = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})?$/;
+                    const isoDateRegex = /^\d{4}-\d{2}-\d{2}$/;
+                    if (isoDateTimeRegex.test(parsed[j] as string)) nextItemType = "datetime";
+                    else if (isoDateRegex.test(parsed[j] as string)) nextItemType = "date";
+                  }
+                  if (nextItemType !== currentItemType) {
+                    currentItemType = "mixed";
+                    break;
                   }
                 }
                 if (!rootItemType) {
@@ -487,7 +501,15 @@ export function createAnalyzeJsonSchemaTool(
                 } else if (Array.isArray(value)) {
                   valueType = "array";
                   if (value.length > 0) {
-                    let currentItemType: string = typeof value[0];
+                    let currentItemType: string;
+                    if (value[0] === null) {
+                      currentItemType = "null";
+                    } else if (Array.isArray(value[0])) {
+                      currentItemType = "array";
+                    } else {
+                      currentItemType = typeof value[0];
+                    }
+                    
                     if (currentItemType === "string") {
                       const isoDateTimeRegex = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})?$/;
                       const isoDateRegex = /^\d{4}-\d{2}-\d{2}$/;
@@ -496,18 +518,24 @@ export function createAnalyzeJsonSchemaTool(
                     }
                     const len = Math.min(value.length, 100);
                     for (let j = 1; j < len; j++) {
-                      if (value[j] !== null) {
-                        let nextItemType: string = typeof value[j];
-                        if (nextItemType === "string") {
-                          const isoDateTimeRegex = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})?$/;
-                          const isoDateRegex = /^\d{4}-\d{2}-\d{2}$/;
-                          if (isoDateTimeRegex.test(value[j] as string)) nextItemType = "datetime";
-                          else if (isoDateRegex.test(value[j] as string)) nextItemType = "date";
-                        }
-                        if (nextItemType !== currentItemType) {
-                          currentItemType = "mixed";
-                          break;
-                        }
+                      let nextItemType: string;
+                      if (value[j] === null) {
+                        nextItemType = "null";
+                      } else if (Array.isArray(value[j])) {
+                        nextItemType = "array";
+                      } else {
+                        nextItemType = typeof value[j];
+                      }
+                      
+                      if (nextItemType === "string") {
+                        const isoDateTimeRegex = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})?$/;
+                        const isoDateRegex = /^\d{4}-\d{2}-\d{2}$/;
+                        if (isoDateTimeRegex.test(value[j] as string)) nextItemType = "datetime";
+                        else if (isoDateRegex.test(value[j] as string)) nextItemType = "date";
+                      }
+                      if (nextItemType !== currentItemType) {
+                        currentItemType = "mixed";
+                        break;
                       }
                     }
                     if (!targetProps[key].itemType) {
