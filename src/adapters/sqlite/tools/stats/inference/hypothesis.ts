@@ -66,7 +66,7 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
           : { sql: "", params: [] };
 
         const conditions = whereSql !== ""
-          ? ` AND ${whereSql}`
+          ? ` AND (${whereSql})`
           : "";
 
         if (input.testType === "ttest_one") {

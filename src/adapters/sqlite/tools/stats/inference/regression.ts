@@ -62,7 +62,7 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
           : { sql: "", params: [] };
 
         const andClause = whereSql !== ""
-          ? ` AND ${whereSql}`
+          ? ` AND (${whereSql})`
           : "";
         const degree = input.degree ?? 1;
 
