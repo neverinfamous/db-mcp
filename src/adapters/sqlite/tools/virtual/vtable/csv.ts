@@ -1,4 +1,5 @@
 import * as path from "node:path";
+import * as fs from "node:fs";
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
 import type {
   ToolDefinition,
@@ -14,6 +15,7 @@ import {
 import {
   formatHandlerError,
   ExtensionNotAvailableError,
+  ResourceNotFoundError,
 } from "../../../../../utils/errors/index.js";
 import { isModuleAvailable, isCsvModuleAvailable } from "../analysis.js";
 import { CreateCsvTableSchema } from "../../../schemas/virtual.js";
@@ -105,6 +107,14 @@ export function createCsvTableTool(adapter: SqliteAdapter): ToolDefinition {
               ? "CSV extension not available in WASM mode. Use native SQLite with the csv extension."
               : "CSV extension not available. Load the csv/xsv extension using --csv flag or set CSV_EXTENSION_PATH.",
             details: { wasmLimitation: isWasm },
+          });
+        }
+
+        if (!fs.existsSync(input.filePath)) {
+          throw new ResourceNotFoundError(`File not found: ${input.filePath}`, "FILE_NOT_FOUND", {
+            resourceType: "file",
+            resourceName: input.filePath,
+            suggestion: "Verify the absolute path exists and is readable."
           });
         }
 
