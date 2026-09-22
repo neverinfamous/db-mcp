@@ -107,6 +107,7 @@ export const AttachDatabaseOutputSchema = z
     message: z.string().optional(),
     alias: z.string().optional(),
     filepath: z.string().optional(),
+    wasmLimitation: z.boolean().optional(),
   })
   .extend(ErrorResponseFields.shape);
 

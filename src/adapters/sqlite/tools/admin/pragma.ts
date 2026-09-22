@@ -406,7 +406,7 @@ export function createAttachDatabaseTool(
   return {
     name: "sqlite_attach_database",
     description:
-      "Attach an external SQLite database file under a schema alias. The filepath must be in the same directory as the primary database (security restriction). Use DETACH DATABASE to remove.",
+      "Attach an external SQLite database file under a schema alias. The filepath must be within the explicitly authorized ALLOWED_IO_ROOTS, or in the same directory as the primary database if no roots are configured. Use DETACH DATABASE to remove.",
     group: "admin",
     inputSchema: AttachDatabaseSchema,
     outputSchema: AttachDatabaseOutputSchema,
@@ -436,11 +436,17 @@ export function createAttachDatabaseTool(
           input.filepath !== "" &&
           !adapter.isNativeBackend()
         ) {
-          throw new ValidationError(
-            "Attach external database not available: file system access is not supported in WASM mode.",
-            "VALIDATION_ERROR",
-            { suggestion: "You can only attach in-memory databases (filepath='') in WASM mode." }
-          );
+          return {
+            ...formatHandlerError(
+              new ValidationError(
+                "Attach external database not available: file system access is not supported in WASM mode.",
+                "VALIDATION_ERROR",
+                { suggestion: "You can only attach in-memory databases (filepath='') in WASM mode." }
+              )
+            ),
+            success: false,
+            wasmLimitation: true,
+          };
         }
 
         if (input.filepath === ":memory:" || input.filepath === "") {
