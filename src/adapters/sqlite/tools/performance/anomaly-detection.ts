@@ -23,7 +23,7 @@ import { readOnly } from "../../../../utils/annotations.js";
 import {
   formatHandlerError,
 } from "../../../../utils/errors/index.js";
-import { quoteIdentifier } from "../../../../utils/index.js";
+import { quoteIdentifier, quoteSingleIdentifier } from "../../../../utils/index.js";
 import {
   PerformanceDetectAnomaliesOutputSchema,
   DetectAnomaliesSchema,
@@ -168,7 +168,7 @@ async function analyzeColumns(
   // 1. Batch Compute Mean and Count
   const countSelects = columns
     .map((col, i) => {
-      const qc = quoteIdentifier(col);
+      const qc = quoteSingleIdentifier(col);
       const valid = `${qc} IS NOT NULL AND typeof(${qc}) IN ('integer', 'real')`;
       return `SUM(CASE WHEN ${valid} THEN 1 ELSE 0 END) as cnt_${i}, AVG(CASE WHEN ${valid} THEN CAST(${qc} AS REAL) ELSE NULL END) as mean_${i}`;
     })
@@ -183,7 +183,7 @@ async function analyzeColumns(
   // 2. Batch Compute Variance
   const varSelects = columns
     .map((col, i) => {
-      const qc = quoteIdentifier(col);
+      const qc = quoteSingleIdentifier(col);
       const valid = `${qc} IS NOT NULL AND typeof(${qc}) IN ('integer', 'real')`;
       const mean = toNum(statsRow[`mean_${i}`]);
       if (!Number.isFinite(mean)) return `0 as var_${i}`;
@@ -208,7 +208,7 @@ async function analyzeColumns(
       const stddev = Math.sqrt(variance);
       if (stddev === 0 || !Number.isFinite(stddev)) return `0 as ac_${i}`;
 
-      const qc = quoteIdentifier(col);
+      const qc = quoteSingleIdentifier(col);
       const valid = `${qc} IS NOT NULL AND typeof(${qc}) IN ('integer', 'real')`;
       const lo = mean - threshold * stddev;
       const hi = mean + threshold * stddev;
@@ -251,7 +251,7 @@ async function analyzeColumns(
     const anomalyCount = toNum(acRow[`ac_${i}`]);
     if (anomalyCount === 0 || !Number.isFinite(anomalyCount)) continue;
 
-    const qc = quoteIdentifier(col);
+    const qc = quoteSingleIdentifier(col);
     const lo = mean - threshold * stddev;
     const hi = mean + threshold * stddev;
     if (!Number.isFinite(lo) || !Number.isFinite(hi)) continue;
