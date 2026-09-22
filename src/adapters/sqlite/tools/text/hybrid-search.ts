@@ -83,7 +83,7 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
               if (r) {
                 const rawId = r["id"] ?? r["rowid"];
                 textResults.push({
-                  id: typeof rawId === "number" ? rawId : typeof rawId === "string" ? rawId : Number(rawId),
+                  id: typeof rawId === "number" ? rawId : typeof rawId === "string" ? rawId : typeof rawId === "bigint" ? String(rawId) : Number(rawId),
                   rank: i + 1,
                 });
               }
@@ -137,7 +137,7 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
                 break;
             }
             const rawId = row["id"] ?? row["rowid"];
-            const id = typeof rawId === "number" ? rawId : typeof rawId === "string" ? rawId : Number(rawId);
+            const id = typeof rawId === "number" ? rawId : typeof rawId === "string" ? rawId : typeof rawId === "bigint" ? String(rawId) : Number(rawId);
             vecScored.push({ id, score });
           } catch {
             skipped++;

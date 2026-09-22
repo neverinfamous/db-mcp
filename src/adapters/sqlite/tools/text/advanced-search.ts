@@ -220,7 +220,7 @@ export function createAdvancedSearchTool(
             const best = matches.reduce((a, b) => (a.score > b.score ? a : b));
             // Safely coerce rowid to number, defaulting to 0 if undefined/null, but keep strings for text PKs
             const rawRowid = row["__mcp_rowid__"];
-            const rowid = typeof rawRowid === "number" ? rawRowid : typeof rawRowid === "string" ? rawRowid : Number(rawRowid) || 0;
+            const rowid = typeof rawRowid === "number" ? rawRowid : typeof rawRowid === "string" ? rawRowid : typeof rawRowid === "bigint" ? String(rawRowid) : Number(rawRowid) || 0;
             allMatches.push({
               rowid,
               text: text.length > 100 ? text.slice(0, 100) + "..." : text,
