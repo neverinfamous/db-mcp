@@ -44,7 +44,6 @@ sqlite_audit_search({ tool: "sqlite_drop_table", limit: 10 }); // search and fil
 sqlite_pragma_settings({ pragma: "journal_mode" }); // get value
 sqlite_pragma_settings({ pragma: "cache_size", value: 10000 }); // set value (restricted to specific safe pragmas)
 sqlite_pragma_table_info({ table: "users" }); // column details
-sqlite_pragma_compile_options({ filter: "FTS" }); // ⚠️ WASM may show FTS3, not FTS5
 sqlite_pragma_database_list(); // list attached databases
 sqlite_attach_database({ filepath: "/path/to/other.db", alias: "archive" }); // attach external DB (⚠️ Native only; subject to ALLOWED_IO_ROOTS)
 sqlite_detach_database({ alias: "archive" }); // detach DB

@@ -276,11 +276,14 @@ export function createPragmaSettingsTool(
 
           // SQLite returns 0 rows for unknown or write-only PRAGMAs
           if (value === undefined && (!result.rows || result.rows.length === 0)) {
-            throw new ValidationError(
-              `Unknown or write-only PRAGMA: '${input.pragma}'`,
-              "VALIDATION_ERROR",
-              { suggestion: "Verify the PRAGMA name is correct" }
-            );
+            const allowedEmpty = ["foreign_key_check", "foreign_key_list", "index_list", "index_info", "table_info", "table_xinfo", "table_list", "incremental_vacuum"];
+            if (!allowedEmpty.includes(basePragmaName)) {
+              throw new ValidationError(
+                `Unknown or write-only PRAGMA: '${input.pragma}'`,
+                "VALIDATION_ERROR",
+                { suggestion: "Verify the PRAGMA name is correct" }
+              );
+            }
           }
 
           return {
