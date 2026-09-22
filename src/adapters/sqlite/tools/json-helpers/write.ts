@@ -335,8 +335,8 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
           const isJsonb = isJsonbSupported();
           
           // Chunk json_set calls to avoid SQLite 127 argument limit
-          let setExpr = `COALESCE(${safeColumn}, '{}')`;
-          let setExprBlob = `COALESCE(${safeColumn}, jsonb('{}'))`;
+          let setExpr = `CASE WHEN json_type(${safeColumn}) = 'object' THEN ${safeColumn} ELSE '{}' END`;
+          let setExprBlob = `CASE WHEN json_type(${safeColumn}) = 'object' THEN ${safeColumn} ELSE jsonb('{}') END`;
           const chunkParams: unknown[] = [];
           for (let i = 0; i < keys.length; i += 60) {
             const chunk = keys.slice(i, i + 60);

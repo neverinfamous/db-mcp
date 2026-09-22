@@ -329,7 +329,7 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
                   type: "missing_fk_index",
                   severity: "warning",
                   table: tableName,
-                  column: cols.length === 1 ? cols[0] : colStr,
+                  column: cols.length === 1 ? (cols[0] ?? "") : colStr,
                   suggestion: `CREATE INDEX "${idxName}" ON "${tableName}"("${colStr}")`,
                 });
               }
