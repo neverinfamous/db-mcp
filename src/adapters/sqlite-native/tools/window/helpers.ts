@@ -108,7 +108,7 @@ export async function validateOrderByColumns(
     const firstToken = tokens[0];
     if (!firstToken) continue;
     validColumnCount++;
-    const colName = firstToken.replace(/^["`\[]|["`\]]$/g, "");
+    const colName = firstToken.replace(/^["`[]|["`\]]$/g, "");
     // Reject expression-like tokens instead of skipping them (CWE-89 remediation)
     if (/[;()+*/]/.test(colName)) {
       throw new ValidationError(
@@ -133,7 +133,7 @@ export async function validateOrderByColumns(
     // Allow dotted references (table.column) by validating each segment
     if (colName.includes(".")) {
       for (const segment of colName.split(".")) {
-        quoteIdentifier(segment.replace(/^["`\[]|["`\]]$/g, ""));
+        quoteIdentifier(segment.replace(/^["`[]|["`\]]$/g, ""));
       }
       continue;
     }
@@ -168,11 +168,11 @@ export async function validatePartitionByColumns(
   }
 
   for (const col of columns) {
-    const colName = col.replace(/^["`\[]|["`\]]$/g, "");
+    const colName = col.replace(/^["`[]|["`\]]$/g, "");
     if (colName.includes(".")) {
       const segments = colName.split(".");
       for (const segment of segments) {
-        quoteIdentifier(segment.replace(/^["`\[]|["`\]]$/g, ""));
+        quoteIdentifier(segment.replace(/^["`[]|["`\]]$/g, ""));
       }
       continue;
     }
