@@ -11,6 +11,15 @@ const coerceNumber = (val: unknown): unknown => {
   return val;
 };
 
+const coerceBoolean = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    const lower = val.toLowerCase().trim();
+    if (lower === "true" || lower === "1" || lower === "yes" || lower === "on") return true;
+    if (lower === "false" || lower === "0" || lower === "no" || lower === "off") return false;
+  }
+  return val;
+};
+
 const coerceEnumValues =
   (allowed: readonly string[]) =>
   (val: unknown): unknown =>
@@ -113,7 +122,7 @@ export const StatsCountSchema = z.object({
   tableName: z.string().optional().describe("Alias for table name"),
   column: z.string().optional().describe("Column to count (default: *)"),
   columnName: z.string().optional().describe("Alias for column name"),
-  distinct: z.boolean().optional().default(false).describe("Whether to count only distinct values"),
+  distinct: z.preprocess(coerceBoolean, z.boolean().optional().default(false).describe("Whether to count only distinct values")),
   conditions: z
     .array(WhereConditionSchema)
     .optional()
