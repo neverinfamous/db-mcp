@@ -184,18 +184,19 @@ export function createJsonUpdateTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const isValidExpr = isJsonbSupported() ? `json_error_position(${safeColumn}) = 0` : `json_valid(${safeColumn}) = 1`;
-        const baseCondition = `(${isValidExpr} OR ${safeColumn} IS NULL)`;
+        const pathExistsExpr = `json_type(${safeColumn}, ?) IS NOT NULL`;
+        const baseCondition = `(${isValidExpr} AND ${pathExistsExpr})`;
         let sql: string;
         const versionUpdate = input.expectedVersion !== undefined ? ", _version = _version + 1" : "";
         
         if (isJsonbSupported()) {
           sql = `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN typeof(${safeColumn}) = 'blob' THEN jsonb_replace(${safeColumn}, ?, json(?)) ELSE json_replace(${safeColumn}, ?, json(?)) END${versionUpdate}`;
           sql += ` WHERE ${baseCondition}${whereSql ? " AND (" + whereSql + ")" : ""}`;
-          queryParams.push(input.path, valueJson, input.path, valueJson, ...whereParams);
+          queryParams.push(input.path, valueJson, input.path, valueJson, input.path, ...whereParams);
         } else {
           sql = `UPDATE ${safeTable} SET ${safeColumn} = json_replace(${safeColumn}, ?, json(?))${versionUpdate}`;
           sql += ` WHERE ${baseCondition}${whereSql ? " AND (" + whereSql + ")" : ""}`;
-          queryParams.push(input.path, valueJson, ...whereParams);
+          queryParams.push(input.path, valueJson, input.path, ...whereParams);
         }
 
         const result = await adapter.executeWriteQuery(sql, queryParams);
