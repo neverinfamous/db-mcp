@@ -578,7 +578,9 @@ export function createJsonArrayAppendTool(
           whereParams.push(input.expectedVersion);
         }
 
-        const checkSql = `SELECT count(*) as count FROM ${table} WHERE (json_type(${column}, ?) NOT IN ('array') AND json_type(${column}, ?) IS NOT NULL)${whereSql ? " AND (" + whereSql + ")" : ""}`;
+        const isValidExpr = isJsonbSupported() ? `json_error_position(${column}) = 0` : `json_valid(${column}) = 1`;
+        
+        const checkSql = `SELECT count(*) as count FROM (SELECT * FROM ${table} WHERE ${isValidExpr}${whereSql ? " AND (" + whereSql + ")" : ""}) WHERE json_type(${column}, ?) NOT IN ('array') AND json_type(${column}, ?) IS NOT NULL`;
         const checkParams = [path, path, ...whereParams];
         const checkResult = await adapter.executeReadQuery(checkSql, checkParams);
         const row = checkResult.rows?.[0];
@@ -592,12 +594,14 @@ export function createJsonArrayAppendTool(
         }
 
         const versionUpdate = input.expectedVersion !== undefined ? ", _version = _version + 1" : "";
+        const finalWhere = whereSql ? ` WHERE (${whereSql}) AND ${isValidExpr}` : ` WHERE ${isValidExpr}`;
+        
         let sql: string;
         if (isJsonbSupported()) {
-          sql = `UPDATE ${table} SET ${column} = CASE WHEN typeof(${column}) = 'blob' THEN jsonb_set(ifnull(${column}, '{}'), ?, json_insert(ifnull(json_extract(${column}, ?), '[]'), '$[#]', json(?))) ELSE json_set(ifnull(${column}, '{}'), ?, json_insert(ifnull(json_extract(${column}, ?), '[]'), '$[#]', json(?))) END${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
+          sql = `UPDATE ${table} SET ${column} = CASE WHEN typeof(${column}) = 'blob' THEN jsonb_set(ifnull(${column}, '{}'), ?, json_insert(ifnull(json_extract(${column}, ?), '[]'), '$[#]', json(?))) ELSE json_set(ifnull(${column}, '{}'), ?, json_insert(ifnull(json_extract(${column}, ?), '[]'), '$[#]', json(?))) END${versionUpdate}${finalWhere}`;
           queryParams.push(path, path, valueJson, path, path, valueJson, ...whereParams);
         } else {
-          sql = `UPDATE ${table} SET ${column} = json_set(ifnull(${column}, '{}'), ?, json_insert(ifnull(json_extract(${column}, ?), '[]'), '$[#]', json(?)))${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
+          sql = `UPDATE ${table} SET ${column} = json_set(ifnull(${column}, '{}'), ?, json_insert(ifnull(json_extract(${column}, ?), '[]'), '$[#]', json(?)))${versionUpdate}${finalWhere}`;
           queryParams.push(path, path, valueJson, ...whereParams);
         }
 
