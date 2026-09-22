@@ -97,49 +97,55 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
         // Attempt to clean up orphaned FTS5 sync triggers on source tables
         // These triggers are named {tableName}_ai, {tableName}_ad, {tableName}_au
         const triggerNames = [
-          `${input.table}_ai`,
-          `${input.table}_ad`,
-          `${input.table}_au`,
+          `${baseTableName}_ai`,
+          `${baseTableName}_ad`,
+          `${baseTableName}_au`,
         ];
 
         try {
-          const triggersResult = await adapter.executeReadQuery(
-            `SELECT name, sql FROM sqlite_master WHERE type='trigger' AND name IN (?, ?, ?)`,
-            [...triggerNames],
-          );
+            let triggerQuery = `SELECT name, sql FROM sqlite_master WHERE type='trigger' AND name IN (?, ?, ?)`;
+            if (parsed.schema) {
+              triggerQuery = `SELECT name, sql FROM ${quoteIdentifier(parsed.schema)}.sqlite_master WHERE type='trigger' AND name IN (?, ?, ?)`;
+            }
+            const triggersResult = await adapter.executeReadQuery(
+              triggerQuery,
+              [...triggerNames],
+            );
 
-          if (triggersResult.rows && triggersResult.rows.length > 0) {
-            for (const row of triggersResult.rows) {
-              const rawSql = row["sql"];
-              const sql = typeof rawSql === "string" ? rawSql : "";
-              const triggerName = row["name"];
+            if (triggersResult.rows && triggersResult.rows.length > 0) {
+              for (const row of triggersResult.rows) {
+                const rawSql = row["sql"];
+                const sql = typeof rawSql === "string" ? rawSql : "";
+                const triggerName = row["name"];
 
-              if (typeof triggerName !== "string") continue;
+                if (typeof triggerName !== "string") continue;
 
-              const quoted = quoteIdentifier(input.table);
-              const backticked = `\`${input.table.replace(/`/g, '``')}\``;
-              const bracketed = `[${input.table.replace(/]/g, ']]')}]`;
-              
-              if (
-                sql.includes(`INTO ${quoted}`) ||
-                sql.includes(`INTO ${backticked}`) ||
-                sql.includes(`INTO ${bracketed}`) ||
-                sql.includes(`INTO ${input.table}`) ||
-                sql.includes(`INTO "${input.table}"`)
-              ) {
-                await adapter.executeQuery(
-                  `DROP TRIGGER IF EXISTS ${quoteIdentifier(triggerName)}`,
-                );
+                const quoted = quoteIdentifier(baseTableName);
+                const backticked = `\`${baseTableName.replace(/`/g, '``')}\``;
+                const bracketed = `[${baseTableName.replace(/]/g, ']]')}]`;
+                
+                if (
+                  sql.includes(`INTO ${quoted}`) ||
+                  sql.includes(`INTO ${backticked}`) ||
+                  sql.includes(`INTO ${bracketed}`) ||
+                  sql.includes(`INTO ${baseTableName}`) ||
+                  sql.includes(`INTO "${baseTableName}"`)
+                ) {
+                  let dropTriggerSql = `DROP TRIGGER IF EXISTS ${quoteIdentifier(triggerName)}`;
+                  if (parsed.schema) {
+                    dropTriggerSql = `DROP TRIGGER IF EXISTS ${quoteIdentifier(parsed.schema)}.${quoteIdentifier(triggerName)}`;
+                  }
+                  await adapter.executeQuery(dropTriggerSql);
+                }
               }
             }
+          } catch (err) {
+            // Ignore cleanup errors to ensure the primary DROP TABLE operation proceeds
+            logger.warning(`Failed to clean up FTS triggers for ${input.table}`, {
+              code: "FTS_CLEANUP_FAILED",
+              error: err instanceof Error ? err : new Error(String(err)),
+            });
           }
-        } catch (err) {
-          // Ignore cleanup errors to ensure the primary DROP TABLE operation proceeds
-          logger.warning(`Failed to clean up FTS triggers for ${input.table}`, {
-            code: "FTS_CLEANUP_FAILED",
-            error: err instanceof Error ? err : new Error(String(err)),
-          });
-        }
 
         const sql = `DROP TABLE ${safeTable}`;
         await adapter.executeQuery(sql);
