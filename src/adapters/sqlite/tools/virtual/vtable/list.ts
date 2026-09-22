@@ -62,13 +62,10 @@ export function createListVirtualTablesTool(
                 continue;
               }
               
-              const identifierPattern = `(?:"(?:[^"]|"")+"|'(?:[^']|'')+'|\`(?:[^\`]|\`\`)+\`|\\[[^\\]]+\\]|[^\\s."'\[\\](]+)`;
-              const regexStr = `^CREATE\\s+VIRTUAL\\s+TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?(?:(?:${identifierPattern}\\s*\\.\\s*)?${identifierPattern})\\s+USING\\s+(${identifierPattern})`;
-              const match = new RegExp(regexStr, "i").exec(cleanedSql);
-              
               let moduleName = "unknown";
-              if (match?.[1]) {
-                moduleName = match[1].replace(/^["'\`\\[]|["'\`\\]]$/g, "");
+              const usingMatch = /USING\s+("[^"]+"|'[^']+'|`[^`]+`|\[[^\]]+\]|[^\s(;]+)/i.exec(cleanedSql);
+              if (usingMatch?.[1]) {
+                moduleName = usingMatch[1].replace(/^["'`[]|["'`\]]$/g, "");
               }
               
               virtualTables.push({
