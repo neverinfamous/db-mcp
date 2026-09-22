@@ -161,10 +161,12 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
                 recoverable: false,
               };
             }
-            if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(key)) {
+            try {
+              validateIdentifier(key);
+            } catch (e) {
               return {
                 success: false,
-                error: `Invalid column name: '${key}'`,
+                error: e instanceof Error ? e.message : "Invalid column name",
                 code: "VALIDATION_ERROR",
                 category: "validation" as const,
                 recoverable: false,
@@ -189,10 +191,10 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
                   };
                 }
                 if (Array.isArray(finalValue.data)) {
-                  if (!finalValue.data.every(n => typeof n === 'number')) {
+                  if (!finalValue.data.every(n => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= 255)) {
                     return {
                       success: false,
-                      error: `Invalid buffer data format for column: '${key}': data array must contain only numbers`,
+                      error: `Invalid buffer data format for column: '${key}': data array must contain only bytes (0-255)`,
                       code: "VALIDATION_ERROR",
                       category: "validation" as const,
                       recoverable: false,
