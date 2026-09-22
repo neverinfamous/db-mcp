@@ -103,6 +103,25 @@ export function createBackupTool(adapter: SqliteAdapter): ToolDefinition {
         };
       }
 
+      try {
+        const fs = await import("node:fs/promises");
+        const stats = await fs.stat(resolvedPath);
+        if (stats.isDirectory()) {
+          return {
+            ...formatHandlerError(new ValidationError("Target path is a directory. Backup requires a file path.")),
+            path: input.targetPath,
+          };
+        }
+      } catch (e: unknown) {
+        if (e instanceof Error && (e as NodeJS.ErrnoException).code !== "ENOENT") {
+          return {
+            ...formatHandlerError(e),
+            path: input.targetPath,
+          };
+        }
+      }
+
+
       const escapedPath = resolvedPath.replace(/'/g, "''");
       
       const start = Date.now();
@@ -296,6 +315,25 @@ export function createVacuumIntoTool(adapter: SqliteAdapter): ToolDefinition {
           outputPath: input.outputPath,
         };
       }
+
+      try {
+        const fs = await import("node:fs/promises");
+        const stats = await fs.stat(resolvedPath);
+        if (stats.isDirectory()) {
+          return {
+            ...formatHandlerError(new ValidationError("Output path is a directory. VACUUM INTO requires a file path.")),
+            outputPath: input.outputPath,
+          };
+        }
+      } catch (e: unknown) {
+        if (e instanceof Error && (e as NodeJS.ErrnoException).code !== "ENOENT") {
+          return {
+            ...formatHandlerError(e),
+            outputPath: input.outputPath,
+          };
+        }
+      }
+
 
       const escapedPath = resolvedPath.replace(/'/g, "''");
       
