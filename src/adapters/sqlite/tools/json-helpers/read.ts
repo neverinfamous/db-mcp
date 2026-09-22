@@ -25,6 +25,7 @@ import {
   validateJsonPath,
 } from "../../../../utils/index.js";
 import { formatHandlerError, ValidationError } from "../../../../utils/errors/index.js";
+import { validateColumnExists } from "../column-validation.js";
 import {
   JsonQueryOutputSchema,
   JsonValidatePathOutputSchema,
@@ -59,6 +60,7 @@ export function createJsonSelectTool(adapter: SqliteAdapter): ToolDefinition {
         // Validate names
         const safeTable = quoteIdentifier(input.table);
         const safeColumn = quoteIdentifier(input.column);
+        await validateColumnExists(adapter, input.table, input.column);
 
         const isValidExpr = isJsonbSupported() ? `json_error_position(${safeColumn}) = 0` : `json_valid(${safeColumn}) = 1`;
         let selectClause: string;
@@ -156,6 +158,7 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
         // Validate names
         const safeTable = quoteIdentifier(input.table);
         const safeColumn = quoteIdentifier(input.column);
+        await validateColumnExists(adapter, input.table, input.column);
 
         const isValidExpr = isJsonbSupported() ? `json_error_position(${safeColumn}) = 0` : `json_valid(${safeColumn}) = 1`;
         
@@ -361,6 +364,7 @@ export function createAnalyzeJsonSchemaTool(
         // Validate names
         const safeTable = quoteIdentifier(input.table);
         const safeColumn = quoteIdentifier(input.column);
+        await validateColumnExists(adapter, input.table, input.column);
 
         const isValidExpr = isJsonbSupported() ? `json_error_position(${safeColumn}) = 0` : `json_valid(${safeColumn}) = 1`;
 
