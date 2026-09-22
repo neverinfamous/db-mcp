@@ -411,13 +411,17 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Restore system tables manually if they exist (they were filtered out by name NOT LIKE 'sqlite_%')
         const systemTablesResult = await adapter.executeReadQuery(
-          `SELECT name FROM ${alias}.sqlite_master 
+          `SELECT name, sql FROM ${alias}.sqlite_master 
            WHERE type='table' 
            AND name IN ('sqlite_sequence', 'sqlite_stat1', 'sqlite_stat4')`
         );
         for (const row of systemTablesResult.rows ?? []) {
           const sysTable = row["name"] as string;
+          const createSql = row["sql"] as string;
           try {
+            if (createSql) {
+              await adapter.executeScript(createSql).catch(() => { /* ignore if already exists */ });
+            }
             // Delete existing data to avoid conflicts, then insert from backup
             await adapter.executeScript(`
               DELETE FROM main.${sysTable};
