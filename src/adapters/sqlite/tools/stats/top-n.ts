@@ -1,6 +1,7 @@
 import { buildWhereClause } from "../../../../utils/where-clause.js";
 import {
   validateColumnExists,
+  validateColumnsExist,
   formatCellValue,
 } from "./helpers.js";
 
@@ -38,6 +39,12 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
         const queryParams: unknown[] = [];
 
         await validateColumnExists(adapter, input.table, input.column);
+        if (input.selectColumns && input.selectColumns.length > 0) {
+          const colsToValidate = input.selectColumns.filter(c => c !== "*");
+          if (colsToValidate.length > 0) {
+            await validateColumnsExist(adapter, input.table, colsToValidate);
+          }
+        }
 
         const table = quoteIdentifier(input.table);
         const column = quoteIdentifier(input.column);
