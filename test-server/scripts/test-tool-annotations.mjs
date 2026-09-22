@@ -71,7 +71,6 @@ const OPEN_WORLD_ALLOWLIST = new Set([
   // Code Mode — can invoke any tool including FS tools
   "sqlite_execute_code", // Sandboxed JS execution with full API access
   // SpatiaLite — imports data from external files
-  "sqlite_spatialite_import", // Imports geometry from WKT/GeoJSON file
 ]);
 
 // =============================================================================
