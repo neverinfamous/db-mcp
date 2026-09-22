@@ -201,12 +201,14 @@ async function gatherTableBloat(
   } catch {
     // Fallback when dbstat is unavailable
     const result = await adapter.executeReadQuery(
-      `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name`,
+      `SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name`,
     );
     
     const fallbackTables: string[] = [];
     for (const r of result.rows ?? []) {
       const name = r["name"] as string;
+      const sql = (r["sql"] as string) || "";
+      if (/^\s*CREATE\s+VIRTUAL\s+TABLE/i.test(sql)) continue;
       if (!(excludeSystem && isSpatialiteSystemTable(name))) {
         fallbackTables.push(name);
       }
