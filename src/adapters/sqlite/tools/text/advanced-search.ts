@@ -66,7 +66,9 @@ export function createAdvancedSearchTool(
             techniques: input.techniques,
             matchCount: 0,
             matches: [],
-            ...(input.includeFacets ? { facets: {} } : {}),
+            ...(input.includeFacets
+              ? { facets: Object.fromEntries(input.techniques.map((t) => [t, 0])) }
+              : {}),
           };
         }
 
@@ -107,6 +109,9 @@ export function createAdvancedSearchTool(
             techniques: input.techniques,
             matchCount: 0,
             matches: [],
+            ...(input.includeFacets
+              ? { facets: Object.fromEntries(input.techniques.map((t) => [t, 0])) }
+              : {}),
           };
         }
 
