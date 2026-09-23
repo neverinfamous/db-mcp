@@ -62,6 +62,14 @@ export function createVectorCreateTableTool(
         // Validate and quote table name
         const tableName = sanitizeIdentifier(input.tableName);
 
+        // Check if table already exists
+        const { expectedDims } = await validateDimensions(adapter, input.tableName, tableName);
+        if (expectedDims !== undefined && expectedDims !== input.dimensions) {
+          throw new ValidationError(
+            `Vector table '${input.tableName}' already exists with ${expectedDims} dimensions (requested ${input.dimensions})`
+          );
+        }
+
         const columns = [
           `id ${input.idType} PRIMARY KEY`,
           "vector TEXT NOT NULL", // JSON array
