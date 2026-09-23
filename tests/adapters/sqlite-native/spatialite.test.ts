@@ -139,8 +139,22 @@ describe("createSpatialTableTool", () => {
 
   it("should return already-exists", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({
-      rows: [{ name: "locations" }],
+    adapter.executeReadQuery.mockImplementation(async (query: string) => {
+      if (query.includes("sqlite_master")) {
+        return { rows: [{ name: "locations" }] };
+      }
+      if (query.includes("geometry_columns")) {
+        return {
+          rows: [
+            {
+              f_table_name: "locations",
+              f_geometry_column: "geom",
+              srid: 4326,
+            },
+          ],
+        };
+      }
+      return { rows: [] };
     });
     const tool = createSpatialTableTool(adapter);
     const result = (await tool.handler(

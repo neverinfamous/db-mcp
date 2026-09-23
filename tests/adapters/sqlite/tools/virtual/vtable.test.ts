@@ -17,6 +17,7 @@ vi.mock("../../../../../src/adapters/sqlite/tools/virtual/analysis.js", () => ({
 vi.mock("node:fs", () => ({
   realpathSync: vi.fn((p) => p),
   existsSync: vi.fn(() => true),
+  statSync: vi.fn(() => ({ isFile: () => true })),
   promises: {
     readFile: vi.fn(),
   }
