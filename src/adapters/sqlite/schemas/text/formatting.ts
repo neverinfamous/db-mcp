@@ -18,7 +18,7 @@ export const TextNormalizeOutputSchema = z
     rows: z
       .array(
         z.object({
-          rowid: z.number(),
+          rowid: z.union([z.number(), z.string()]),
           original: z.string().nullable().optional(),
           normalized: z.string().nullable(),
           matches: z.boolean().optional(),
@@ -35,7 +35,7 @@ export const TextSplitOutputSchema = z
     rows: z
       .array(
         z.object({
-          rowid: z.number(),
+          rowid: z.union([z.number(), z.string()]),
           parts: z.array(z.string()),
         }),
       )
@@ -50,7 +50,7 @@ export const TextConcatOutputSchema = z
     rows: z
       .array(
         z.object({
-          rowid: z.number(),
+          rowid: z.union([z.number(), z.string()]),
           value: z.string(),
         })
       )

@@ -100,7 +100,7 @@ export function createTextNormalizeTool(
               typeof rawRowid === "number"
                 ? rawRowid
                 : typeof rawRowid === "bigint"
-                  ? Number(rawRowid)
+                  ? (rawRowid > BigInt(Number.MAX_SAFE_INTEGER) || rawRowid < BigInt(Number.MIN_SAFE_INTEGER) ? rawRowid.toString() : Number(rawRowid)) as unknown as number
                   : typeof rawRowid === "string"
                     ? parseInt(rawRowid, 10) || i
                     : i;
