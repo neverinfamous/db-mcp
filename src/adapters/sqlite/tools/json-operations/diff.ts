@@ -111,11 +111,16 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
         
         // Build query comparing two JSON paths within each row
         // Filter out malformed JSON to prevent the query from throwing MALFORMED_JSON errors
+        const safeExtract1 = `CASE WHEN (${isValidExpr} OR ${column} IS NULL) THEN json_extract(${column}, ?) ELSE NULL END`;
+        const safeExtract2 = `CASE WHEN (${isValidExpr} OR ${column} IS NULL) THEN json_extract(${column}, ?) ELSE NULL END`;
+        const safeType1 = `CASE WHEN (${isValidExpr} OR ${column} IS NULL) THEN json_type(${column}, ?) ELSE NULL END`;
+        const safeType2 = `CASE WHEN (${isValidExpr} OR ${column} IS NULL) THEN json_type(${column}, ?) ELSE NULL END`;
+
         let baseSql = `SELECT rowid,
-          json_extract(${column}, ?) as path1_value,
-          json_type(${column}, ?) as path1_type,
-          json_extract(${column}, ?) as path2_value,
-          json_type(${column}, ?) as path2_type
+          ${safeExtract1} as path1_value,
+          ${safeType1} as path1_type,
+          ${safeExtract2} as path2_value,
+          ${safeType2} as path2_type
         FROM ${table}
         WHERE (${isValidExpr} OR ${column} IS NULL)`;
 
@@ -137,7 +142,7 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
         if (input.onlyDifferences) {
           // Use SQLite's string-based IS NOT as a bloom filter.
           // We check both value and type to correctly distinguish explicit null from missing paths.
-          baseSql += ` AND (json_extract(${column}, ?) IS NOT json_extract(${column}, ?) OR json_type(${column}, ?) IS NOT json_type(${column}, ?))`;
+          baseSql += ` AND (${safeExtract1} IS NOT ${safeExtract2} OR ${safeType1} IS NOT ${safeType2})`;
           queryParams.push(input.path1, input.path2, input.path1, input.path2);
         }
 
