@@ -4,7 +4,7 @@ import type {
   RequestContext,
 } from "../../../../../types/index.js";
 import { admin } from "../../../../../utils/annotations.js";
-import { quoteIdentifier } from "../../../../../utils/index.js";
+import { quoteSingleIdentifier } from "../../../../../utils/index.js";
 import {
   buildProgressContext,
   sendProgress,
@@ -54,9 +54,9 @@ export function createOptimizeTool(adapter: SqliteAdapter): ToolDefinition {
         if (input.table) {
           const { schema, table } = parseTableReference(input.table);
           if (schema) {
-            targetSql = ` ${quoteIdentifier(schema)}.${quoteIdentifier(table)}`;
+            targetSql = ` ${quoteSingleIdentifier(schema)}.${quoteSingleIdentifier(table)}`;
           } else {
-            targetSql = ` ${quoteIdentifier(table)}`;
+            targetSql = ` ${quoteSingleIdentifier(table)}`;
           }
         }
 

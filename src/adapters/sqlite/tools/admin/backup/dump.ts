@@ -17,6 +17,7 @@ import {
   validateSameDirPath,
   assertSafeIoPath,
   quoteIdentifier,
+  quoteSingleIdentifier,
 } from "../../../../../utils/index.js";
 import { SqlDumpSchema, SqlDumpOutputSchema } from "../../../schemas/admin.js";
 import {
@@ -239,7 +240,7 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
           for (const t of tables) {
             try {
               const xinfo = await adapter.executeReadQuery(
-                `PRAGMA table_xinfo(${quoteIdentifier(t.name)})`
+                `PRAGMA table_xinfo(${quoteSingleIdentifier(t.name)})`
               );
               const rows = xinfo.rows ?? [];
               const cols: string[] = [];
@@ -288,7 +289,7 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
 
         for (const tableObj of tables) {
           const table = tableObj.name;
-          const quotedTable = quoteIdentifier(table);
+          const quotedTable = quoteSingleIdentifier(table);
           
           if (table === "sqlite_sequence" || table.startsWith("sqlite_stat")) {
             const canWrite = stream.write(`DELETE FROM ${quotedTable};\n`);

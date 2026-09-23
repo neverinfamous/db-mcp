@@ -13,7 +13,7 @@ import type {
   ColumnInfo,
 } from "../../types/index.js";
 import { DbMcpError, ErrorCategory, suggestTableName } from "../../utils/errors/index.js";
-import { quoteIdentifier, parseTableReference } from "../../utils/index.js";
+import { quoteIdentifier, quoteSingleIdentifier, parseTableReference } from "../../utils/index.js";
 import { metrics } from "../../observability/metrics.js";
 
 export interface QueryExecutor {
@@ -240,7 +240,7 @@ export class SchemaManager {
           for (const table of sBatch) {
             try {
               const result = await this.executor.executeReadQuery(
-                `PRAGMA table_xinfo(${quoteIdentifier(table)})`,
+                `PRAGMA table_xinfo(${quoteSingleIdentifier(table)})`,
               );
               const tableInfo = tableMap.get(table);
               if (tableInfo) {
