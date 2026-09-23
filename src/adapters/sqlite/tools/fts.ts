@@ -156,9 +156,9 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
               `Source table '${effectiveContentTable}' must have a rowid. WITHOUT ROWID tables are not supported for FTS5 external content.`,
             );
           }
-          if (type === "view" && input.createTriggers) {
+          if (type === "view") {
             throw new ValidationError(
-              `Views are not supported for FTS5 sync triggers (cannot create triggers on views).`,
+              `Views are not supported for FTS5 external content (views lack a native rowid required for the rebuild step).`,
             );
           }
         }
