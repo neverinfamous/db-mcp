@@ -171,6 +171,15 @@ function normalizeParams(
     }
   }
 
+  // Handle polymorphism for conditions vs whereClause
+  if (result['conditions'] !== undefined && typeof result['conditions'] === "string") {
+    result['whereClause'] = result['conditions'];
+    delete result['conditions'];
+  } else if (result['whereClause'] !== undefined && Array.isArray(result['whereClause'])) {
+    result['conditions'] = result['whereClause'];
+    delete result['whereClause'];
+  }
+
   return result;
 }
 
