@@ -29,7 +29,7 @@ describe("Analysis Tools", () => {
     it("should fallback to PRAGMA page_count and estimated rows when dbstat fails", async () => {
       const adapter = createMockAdapter();
       // Throw on the first dbstat query, but succeed on fallback queries
-      vi.mocked(adapter.executeReadQuery).mockImplementation(
+      (adapter.executeReadQuery as any).mockImplementation(
         async (sql: string, params?: any[]) => {
           if (sql.includes("dbstat")) {
             throw new Error("dbstat not available");
@@ -97,7 +97,7 @@ describe("Analysis Tools", () => {
 
     it("should handle vacuum errors", async () => {
       const adapter = createMockAdapter();
-      vi.mocked(adapter.executeQuery).mockRejectedValue(
+      (adapter.executeQuery as any).mockRejectedValue(
         new Error("Vacuum failed"),
       );
       const tool = createVacuumTool(adapter);

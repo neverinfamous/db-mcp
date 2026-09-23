@@ -273,6 +273,7 @@ describe("createVectorCreateTableTool", () => {
   it("should create vector table", async () => {
     const adapter = createMockAdapter();
     adapter.executeQuery.mockResolvedValue({ rows: [] });
+    adapter.executeReadQuery.mockResolvedValue({ rows: [] });
     const tool = createVectorCreateTableTool(adapter);
     const result = (await tool.handler(
       {
@@ -282,6 +283,7 @@ describe("createVectorCreateTableTool", () => {
       },
       ctx,
     )) as any;
+    if (!result.success) console.log(result);
     expect(result.success).toBe(true);
     expect(result.sql).toContain("CREATE TABLE");
     expect(result.sql).toContain("384");
@@ -301,11 +303,13 @@ describe("createVectorCreateTableTool", () => {
   it("should create without additional columns", async () => {
     const adapter = createMockAdapter();
     adapter.executeQuery.mockResolvedValue({ rows: [] });
+    adapter.executeReadQuery.mockResolvedValue({ rows: [] });
     const tool = createVectorCreateTableTool(adapter);
     const result = (await tool.handler(
       { tableName: "vecs", dimensions: 128, additionalColumns: [] },
       ctx,
     )) as any;
+    if (!result.success) console.log(result);
     expect(result.success).toBe(true);
   });
 });
@@ -381,12 +385,17 @@ describe("createVectorStoreTool", () => {
 
   it("should detect dimension mismatch", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({
-      rows: [
-        {
-          sql: "CREATE TABLE vecs (id INTEGER, vector TEXT, dimensions INTEGER DEFAULT 3)",
-        },
-      ],
+    adapter.executeReadQuery.mockImplementation(async (sql: string) => {
+      if (sql.includes("PRAGMA table_info")) {
+        return { rows: [{ name: "dimensions", dflt_value: "3" }] };
+      }
+      return {
+        rows: [
+          {
+            sql: "CREATE TABLE vecs (id INTEGER, vector TEXT, dimensions INTEGER DEFAULT 3)",
+          },
+        ],
+      };
     });
     const tool = createVectorStoreTool(adapter);
     const result = (await tool.handler(

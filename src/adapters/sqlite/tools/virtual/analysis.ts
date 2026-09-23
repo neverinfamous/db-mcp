@@ -47,7 +47,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
       let tableName = input.table;
       
       if (typeof input.table === "string") {
-        const exactCheck = await adapter.executeQuery(
+        const exactCheck = await adapter.executeReadQuery(
           `SELECT name FROM sqlite_master WHERE type IN ('table', 'index') AND name='${input.table.replace(/'/g, "''")}'`
         );
         if (exactCheck.rows && exactCheck.rows.length > 0) {
@@ -223,7 +223,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
         // dbstat may not be available
         // Fallback to basic stats with optional table-specific estimates
         const pageCountResult =
-          await adapter.executeQuery("PRAGMA page_count");
+          await adapter.executeReadQuery("PRAGMA page_count");
         const totalPageCount =
           pageCountResult.rows?.[0]?.["page_count"] ??
           pageCountResult.rows?.[0]?.[0];
@@ -238,7 +238,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
           const schemaPrefix = typeof dbName === "string" && dbName !== "main" ? `${quoteIdentifier(dbName)}.` : "";
 
           // Check if table exists
-          const tableCheck = await adapter.executeQuery(
+          const tableCheck = await adapter.executeReadQuery(
             `SELECT name, type FROM ${schemaPrefix}sqlite_master WHERE type IN ('table', 'index') AND name='${escapedTable}'`,
           );
           if (!tableCheck.rows || tableCheck.rows.length === 0) {
@@ -257,7 +257,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
           let rowCount = 0;
           if (objType === "table") {
             // Get row count for the specific table
-            const countResult = await adapter.executeQuery(
+            const countResult = await adapter.executeReadQuery(
               `SELECT COUNT(*) as count FROM ${schemaPrefix}${quoteIdentifier(tableName)}`,
             );
             rowCount = Number(countResult.rows?.[0]?.["count"] ?? 0);
@@ -277,7 +277,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Get table count for additional context
-        const tableCountResult = await adapter.executeQuery(
+        const tableCountResult = await adapter.executeReadQuery(
           `SELECT COUNT(*) as cnt FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'`,
         );
         const tableCount = Number(tableCountResult.rows?.[0]?.["cnt"] ?? 0);

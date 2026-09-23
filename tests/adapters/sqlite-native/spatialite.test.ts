@@ -39,6 +39,8 @@ function createMockAdapter() {
     beginTransaction: vi.fn(),
     commitTransaction: vi.fn(),
     rollbackTransaction: vi.fn(),
+    clearSchemaCache: vi.fn(),
+    emit: vi.fn(),
     _mockDb: mockDb,
   } as any;
 }
@@ -63,6 +65,8 @@ function createUnloadedAdapter() {
     beginTransaction: vi.fn(),
     commitTransaction: vi.fn(),
     rollbackTransaction: vi.fn(),
+    clearSchemaCache: vi.fn(),
+    emit: vi.fn(),
     _mockDb: mockDb,
   } as any;
 }
@@ -290,6 +294,7 @@ describe("createSpatialIndexTool", () => {
       { tableName: "places", geometryColumn: "geom", action: "create" },
       ctx,
     )) as any;
+    if (!result.success) console.log(result);
     expect(result.success).toBe(true);
     expect(result.action).toBe("create");
   });
