@@ -181,29 +181,11 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
         // SQLite doesn't support CREATE OR REPLACE VIEW
         // Use DROP IF EXISTS + CREATE VIEW pattern instead
         if (input.replace) {
-          let checkQuery = "";
-          let queryParams: unknown[] = [];
-
-          if (schemaPrefix) {
-            checkQuery = `SELECT '${schemaPrefix}' as db, sql FROM ${quoteIdentifier(schemaPrefix)}.sqlite_master WHERE type='view' AND name=? COLLATE NOCASE`;
-            queryParams = [actualViewName];
-          } else {
-            const dbListRes = await adapter.executeReadQuery("PRAGMA database_list");
-            const dbNames = dbListRes.rows?.map(r => String(r["name"])) ?? ["main", "temp"];
-            
-            const unionParts = [];
-              for (const dbName of dbNames) {
-                if (dbName === "temp") {
-                  unionParts.push(`SELECT 'temp' as db, sql FROM sqlite_temp_master WHERE type='view' AND name=? COLLATE NOCASE`);
-                } else if (dbName === "main") {
-                  unionParts.push(`SELECT 'main' as db, sql FROM sqlite_master WHERE type='view' AND name=? COLLATE NOCASE`);
-                } else {
-                  unionParts.push(`SELECT '${dbName.replace(/'/g, "''")}' as db, sql FROM ${quoteIdentifier(dbName)}.sqlite_master WHERE type='view' AND name=? COLLATE NOCASE`);
-                }
-                queryParams.push(actualViewName);
-              }
-            checkQuery = unionParts.join(" UNION ALL ");
-          }
+          const targetDb = schemaPrefix ? schemaPrefix : (input.temporary ? "temp" : "main");
+          const targetMaster = targetDb === "temp" ? "sqlite_temp_master" : (targetDb === "main" ? "sqlite_master" : `${quoteIdentifier(targetDb)}.sqlite_master`);
+          
+          const checkQuery = `SELECT '${targetDb.replace(/'/g, "''")}' as db, sql FROM ${targetMaster} WHERE type='view' AND name=? COLLATE NOCASE`;
+          const queryParams = [actualViewName];
 
           const res = await adapter.executeReadQuery(checkQuery, queryParams);
           if (res.rows && res.rows.length > 0 && typeof res.rows[0]?.["sql"] === "string") {
@@ -216,29 +198,8 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
             originalSql = sqlToRestore;
 
             // Backup triggers since DROP VIEW will cascade delete them
-            let triggerQuery = "";
-            let triggerParams: unknown[] = [];
-
-            if (schemaPrefix) {
-              triggerQuery = `SELECT sql FROM ${quoteIdentifier(schemaPrefix)}.sqlite_master WHERE type='trigger' AND tbl_name=? COLLATE NOCASE`;
-              triggerParams = [actualViewName];
-            } else {
-              const dbListRes = await adapter.executeReadQuery("PRAGMA database_list");
-              const dbNames = dbListRes.rows?.map(r => String(r["name"])) ?? ["main", "temp"];
-              
-              const unionParts = [];
-              for (const dbName of dbNames) {
-                if (dbName === "temp") {
-                  unionParts.push(`SELECT sql FROM sqlite_temp_master WHERE type='trigger' AND tbl_name=? COLLATE NOCASE`);
-                } else if (dbName === "main") {
-                  unionParts.push(`SELECT sql FROM sqlite_master WHERE type='trigger' AND tbl_name=? COLLATE NOCASE`);
-                } else {
-                  unionParts.push(`SELECT sql FROM ${quoteIdentifier(dbName)}.sqlite_master WHERE type='trigger' AND tbl_name=? COLLATE NOCASE`);
-                }
-                triggerParams.push(actualViewName);
-              }
-              triggerQuery = unionParts.join(" UNION ALL ");
-            }
+            const triggerQuery = `SELECT sql FROM ${targetMaster} WHERE type='trigger' AND tbl_name=? COLLATE NOCASE`;
+            const triggerParams = [actualViewName];
 
             const triggerRes = await adapter.executeReadQuery(triggerQuery, triggerParams);
             if (triggerRes.rows) {
@@ -247,11 +208,15 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
                 .filter((s): s is string => typeof s === "string" && s.trim().length > 0);
             }
 
-            await adapter.executeQuery(`DROP VIEW IF EXISTS ${viewName}`);
+            const schemaStr = schemaPrefix ? quoteIdentifier(schemaPrefix) : (input.temporary ? '"temp"' : '"main"');
+            const dropTarget = `${schemaStr}.${viewName}`;
+            await adapter.executeQuery(`DROP VIEW IF EXISTS ${dropTarget}`);
             didDrop = true;
           } else {
-            // Even if we couldn't fetch it, try to drop it just in case
-            await adapter.executeQuery(`DROP VIEW IF EXISTS ${viewName}`);
+            // Even if we couldn't fetch it, try to drop it just in case from the target schema
+            const schemaStr = schemaPrefix ? quoteIdentifier(schemaPrefix) : (input.temporary ? '"temp"' : '"main"');
+            const dropTarget = `${schemaStr}.${viewName}`;
+            await adapter.executeQuery(`DROP VIEW IF EXISTS ${dropTarget}`);
           }
         }
         const tempKeyword = input.temporary ? "TEMP " : "";
