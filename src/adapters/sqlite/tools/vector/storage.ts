@@ -140,12 +140,13 @@ export async function validateDimensions(
   );
   
   if (pragmaResult.rows) {
-    const dimsCol = pragmaResult.rows.find((r: Record<string, unknown>) => typeof r.name === 'string' && r.name.toLowerCase() === 'dimensions');
+    const dimsCol = pragmaResult.rows.find((r: Record<string, unknown>) => typeof r['name'] === 'string' && r['name'].toLowerCase() === 'dimensions');
     if (dimsCol) {
       hasDimsColumn = true;
-      if (dimsCol.dflt_value !== undefined && dimsCol.dflt_value !== null) {
+      if (dimsCol['dflt_value'] !== undefined && dimsCol['dflt_value'] !== null) {
         // dflt_value might be a string like "'3'" or "3"
-        const defaultMatch = /^\s*'?(\d+)'?\s*$/.exec(String(dimsCol.dflt_value));
+        const dfltValueStr = typeof dimsCol['dflt_value'] === 'string' ? dimsCol['dflt_value'] : typeof dimsCol['dflt_value'] === 'number' ? dimsCol['dflt_value'].toString() : '';
+        const defaultMatch = /^\s*'?(\d+)'?\s*$/.exec(dfltValueStr);
         if (defaultMatch?.[1]) {
           expectedDims = parseInt(defaultMatch[1], 10);
         }
