@@ -125,11 +125,13 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
                 const bracketed = `[${baseTableName.replace(/]/g, ']]')}]`;
                 
                 if (
-                  sql.includes(`INTO ${quoted}`) ||
-                  sql.includes(`INTO ${backticked}`) ||
-                  sql.includes(`INTO ${bracketed}`) ||
-                  sql.includes(`INTO ${baseTableName}`) ||
-                  sql.includes(`INTO "${baseTableName}"`)
+                  sql.includes(`ON ${quoted}`) ||
+                  sql.includes(`ON ${backticked}`) ||
+                  sql.includes(`ON ${bracketed}`) ||
+                  sql.includes(`ON ${baseTableName}`) ||
+                  sql.includes(`ON "${baseTableName}"`) ||
+                  // Also match case-insensitively just in case
+                  sql.toUpperCase().includes(`ON ${baseTableName.toUpperCase()}`)
                 ) {
                   let dropTriggerSql = `DROP TRIGGER IF EXISTS ${quoteIdentifier(triggerName)}`;
                   if (parsed.schema) {
