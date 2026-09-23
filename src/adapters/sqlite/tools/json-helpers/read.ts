@@ -409,10 +409,13 @@ export function createAnalyzeJsonSchemaTool(
             const parsed: unknown =
               typeof jsonStr === "string" ? JSON.parse(jsonStr) : jsonStr;
 
-            let currentRootType: string;
             if (parsed === null) {
-              currentRootType = "null";
-            } else if (Array.isArray(parsed)) {
+              nullCount++;
+              continue;
+            }
+
+            let currentRootType: string;
+            if (Array.isArray(parsed)) {
               currentRootType = "array";
               if (parsed.length > 0) {
                 let currentItemType: string;
