@@ -125,7 +125,7 @@ export function createSpatialAnalysisTool(
             const srcTable = sanitizeIdentifier(input.sourceTable);
             const tgtTable = sanitizeIdentifier(nnTarget);
             // Exclude self-matches when tables are the same and excludeSelf is true
-            const sameTable = input.sourceTable === nnTarget;
+            const sameTable = input.sourceTable.toLowerCase() === nnTarget.toLowerCase();
             const selfFilter =
               sameTable && input.excludeSelf ? "WHERE s.rowid != t.rowid" : "";
             // Conditionally include WKT geometry based on includeGeometry param
@@ -172,7 +172,7 @@ export function createSpatialAnalysisTool(
 
           case "distance_matrix": {
             const dmTarget = input.targetTable ?? input.sourceTable;
-            const dmSameTable = dmTarget === input.sourceTable;
+            const dmSameTable = dmTarget.toLowerCase() === input.sourceTable.toLowerCase();
             const dmFilter = dmSameTable && input.excludeSelf ? "WHERE a.rowid < b.rowid" : "";
             const geomCol = sanitizeIdentifier(input.geometryColumn);
             const tgtGeomCol = input.targetGeometryColumn ? sanitizeIdentifier(input.targetGeometryColumn) : geomCol;
