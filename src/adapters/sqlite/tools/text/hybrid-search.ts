@@ -43,6 +43,12 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
+        if (input.metric === "cosine" && input.queryVector.every((v) => v === 0)) {
+          throw new ValidationError(
+            "queryVector cannot be a zero vector when using cosine similarity",
+          );
+        }
+
         // Validate dimensions against table schema
         let expectedDims: number | undefined;
         try {
