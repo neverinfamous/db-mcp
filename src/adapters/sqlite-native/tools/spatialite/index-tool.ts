@@ -138,6 +138,9 @@ export function createSpatialIndexTool(
                 "SPATIAL_INDEX_CREATE_FAILED"
               );
             }
+            // Invalidate schema cache because CreateSpatialIndex creates triggers and virtual tables (DDL)
+            adapter.clearSchemaCache();
+            adapter.emit("schemaChanged");
             return {
               success: true,
               message: `Spatial index created on ${input.tableName}.${input.geometryColumn}`,
@@ -165,6 +168,9 @@ export function createSpatialIndexTool(
                 "SPATIAL_INDEX_DROP_FAILED"
               );
             }
+            // Invalidate schema cache because DisableSpatialIndex drops triggers and virtual tables (DDL)
+            adapter.clearSchemaCache();
+            adapter.emit("schemaChanged");
             return {
               success: true,
               message: `Spatial index dropped from ${input.tableName}.${input.geometryColumn}`,
