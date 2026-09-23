@@ -581,7 +581,7 @@ export function createJsonArrayAppendTool(
         const isValidExpr = isJsonbSupported() ? `json_error_position(${column}) = 0` : `json_valid(${column}) = 1`;
         
         const checkSql = `SELECT count(*) as count FROM (SELECT * FROM ${table} WHERE ${isValidExpr}${whereSql ? " AND (" + whereSql + ")" : ""}) WHERE json_type(${column}, ?) NOT IN ('array') AND json_type(${column}, ?) IS NOT NULL`;
-        const checkParams = [path, path, ...whereParams];
+        const checkParams = [...whereParams, path, path];
         const checkResult = await adapter.executeReadQuery(checkSql, checkParams);
         const row = checkResult.rows?.[0];
         
