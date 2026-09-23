@@ -121,14 +121,14 @@ const ERROR_SUGGESTIONS: {
     code: "DROP_COLUMN_FAILED",
   },
   {
-    pattern: /no such column[:\s]*(['"]?)([a-zA-Z0-9_.]+)\1/i,
+    pattern: /no such column[:\s]*(['"]?)(.+?)\1(?:$|\n| - )/i,
     suggestion:
       "Column not found. Use sqlite_describe_table to see available columns.",
     category: ErrorCategory.RESOURCE,
     code: "COLUMN_NOT_FOUND",
   },
   {
-    pattern: /has no column named\s+(['"]?)([a-zA-Z0-9_.]+)\1/i,
+    pattern: /has no column named\s+(['"]?)(.+?)\1(?:$|\n| - )/i,
     suggestion:
       "Column not found in target table. Use sqlite_describe_table to verify column names before INSERT or UPDATE.",
     category: ErrorCategory.RESOURCE,
