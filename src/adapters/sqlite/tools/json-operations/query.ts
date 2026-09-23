@@ -158,8 +158,8 @@ export function createJsonEachTool(adapter: SqliteAdapter): ToolDefinition {
         let result;
         try {
           result = await adapter.executeReadQuery(sql, queryParams);
-        } catch (error: any) {
-          if (error.code === "COLUMN_NOT_FOUND" && error.details?.resourceName === "rowid") {
+        } catch (error: unknown) {
+          if (error && typeof error === "object" && "code" in error && error.code === "COLUMN_NOT_FOUND" && "details" in error && (error.details as any)?.resourceName === "rowid") {
             // Fallback for views or WITHOUT ROWID tables
             let fallbackSql: string;
             if (input.conditions || input.whereClause) {
@@ -194,12 +194,12 @@ export function createJsonEachTool(adapter: SqliteAdapter): ToolDefinition {
             }
             // text, integer, real, null remain as is (except text is not double-parsed)
             
-            const parsedRow: any = {
+            const parsedRow: Record<string, unknown> = {
               ...row,
               value: val,
             };
-            if (parsedRow.row_id === null) {
-              delete parsedRow.row_id;
+            if (parsedRow["row_id"] === null) {
+              delete parsedRow["row_id"];
             }
             return parsedRow;
           }) ?? [];
