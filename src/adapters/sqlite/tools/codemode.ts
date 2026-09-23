@@ -240,7 +240,7 @@ function createExecuteCodeTool(adapter: SqliteAdapter): ToolDefinition {
             rollbackTransaction: () => void;
           };
           const db = nativeAdapter.getDatabase();
-          if (!wasInTransaction && Boolean(db.inTransaction)) {
+          if (!wasInTransaction && db.inTransaction) {
             logger.warn("Code Mode leaked an active transaction. Automatically rolling back.", {
               module: "CODEMODE" as const,
               operation: "executeCode",
@@ -282,7 +282,7 @@ function createExecuteCodeTool(adapter: SqliteAdapter): ToolDefinition {
           };
           try {
             const db = nativeAdapter.getDatabase();
-            if (!wasInTransaction && Boolean(db?.inTransaction)) {
+            if (!wasInTransaction && db.inTransaction) {
               logger.warn("Code Mode leaked an active transaction on error. Automatically rolling back.", {
                 module: "CODEMODE" as const,
                 operation: "executeCode",
