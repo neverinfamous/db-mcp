@@ -140,12 +140,12 @@ export async function validateDimensions(
   );
   
   if (pragmaResult.rows) {
-    const dimsCol = pragmaResult.rows.find((r: any) => (r["name"] as string).toLowerCase() === 'dimensions');
+    const dimsCol = pragmaResult.rows.find((r: Record<string, unknown>) => typeof r.name === 'string' && r.name.toLowerCase() === 'dimensions');
     if (dimsCol) {
       hasDimsColumn = true;
-      if (dimsCol["dflt_value"]) {
+      if (dimsCol.dflt_value !== undefined && dimsCol.dflt_value !== null) {
         // dflt_value might be a string like "'3'" or "3"
-        const defaultMatch = /^\s*'?(\d+)'?\s*$/.exec(String(dimsCol["dflt_value"]));
+        const defaultMatch = /^\s*'?(\d+)'?\s*$/.exec(String(dimsCol.dflt_value));
         if (defaultMatch?.[1]) {
           expectedDims = parseInt(defaultMatch[1], 10);
         }
@@ -160,7 +160,7 @@ export async function validateDimensions(
   );
   const ddlSql = ddlResult.rows?.[0]?.["sql"] as string | undefined;
   if (ddlSql) {
-    if (!expectedDims && vectorColumn) {
+    if (expectedDims === undefined && vectorColumn) {
       const escapedCol = vectorColumn.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const typeMatch = new RegExp(`(?:"|'|\\[|\`)?${escapedCol}(?:"|'|\\]|\`)?\\s+(?:FLOAT32|FLOAT|NUMERIC|VECTOR)\\s*\\(\\s*(\\d+)\\s*\\)`, 'i').exec(ddlSql);
       if (typeMatch?.[1]) {
