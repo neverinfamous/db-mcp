@@ -339,7 +339,8 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
                 await adapter.rawQuery(createSql, undefined);
                 
                 // Copy data directly into the virtual table
-                const xinfoResult = await adapter.executeReadQuery(`PRAGMA ${alias}.table_xinfo(${quoteIdentifier(tableName)})`);
+                const escapedTableName = tableName.replace(/'/g, "''");
+                const xinfoResult = await adapter.executeReadQuery(`PRAGMA ${alias}.table_xinfo('${escapedTableName}')`);
                 const validColumns = (xinfoResult.rows ?? [])
                   .filter((col) => col["hidden"] === 0)
                   .map((col) => quoteIdentifier(col["name"] as string));
@@ -394,7 +395,8 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
             tablesScript += `DROP TABLE IF EXISTS main.${quotedName};\n`;
             tablesScript += `${createSql};\n`;
             
-            const xinfoResult = await adapter.executeReadQuery(`PRAGMA ${alias}.table_xinfo(${quoteIdentifier(tableName)})`);
+            const escapedTableName = tableName.replace(/'/g, "''");
+            const xinfoResult = await adapter.executeReadQuery(`PRAGMA ${alias}.table_xinfo('${escapedTableName}')`);
             const validColumns = (xinfoResult.rows ?? [])
               .filter((col) => col["hidden"] === 0)
               .map((col) => quoteIdentifier(col["name"] as string));
