@@ -155,7 +155,28 @@ export function createJsonEachTool(adapter: SqliteAdapter): ToolDefinition {
         }
         sql += ` LIMIT ${input.limit}`;
 
-        const result = await adapter.executeReadQuery(sql, queryParams);
+        let result;
+        try {
+          result = await adapter.executeReadQuery(sql, queryParams);
+        } catch (error: any) {
+          if (error.code === "COLUMN_NOT_FOUND" && error.details?.resourceName === "rowid") {
+            // Fallback for views or WITHOUT ROWID tables
+            let fallbackSql: string;
+            if (input.conditions || input.whereClause) {
+              const { sql: whereSql } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
+              if (whereSql !== "") {
+                fallbackSql = `SELECT null as row_id, je.key, je.value, je.type FROM (SELECT * FROM ${table} WHERE (${whereSql}) AND ${isValidExpr}) AS t CROSS JOIN json_each(t.${column}, ?) AS je LIMIT ${input.limit}`;
+              } else {
+                fallbackSql = `SELECT null as row_id, je.key, je.value, je.type FROM (SELECT * FROM ${table} WHERE ${isValidExpr}) AS t CROSS JOIN json_each(t.${column}, ?) AS je LIMIT ${input.limit}`;
+              }
+            } else {
+              fallbackSql = `SELECT null as row_id, je.key, je.value, je.type FROM (SELECT * FROM ${table} WHERE ${isValidExpr}) AS t CROSS JOIN json_each(t.${column}, ?) AS je LIMIT ${input.limit}`;
+            }
+            result = await adapter.executeReadQuery(fallbackSql, queryParams);
+          } else {
+            throw error;
+          }
+        }
 
         const parsedElements =
           result.rows?.map((row) => {
@@ -173,10 +194,14 @@ export function createJsonEachTool(adapter: SqliteAdapter): ToolDefinition {
             }
             // text, integer, real, null remain as is (except text is not double-parsed)
             
-            return {
+            const parsedRow: any = {
               ...row,
               value: val,
             };
+            if (parsedRow.row_id === null) {
+              delete parsedRow.row_id;
+            }
+            return parsedRow;
           }) ?? [];
 
         return {
@@ -225,7 +250,7 @@ export function createJsonGroupArrayTool(
           ? (validateSafeExpression(input.valueColumn, "valueColumn"), input.valueColumn)
           : sanitizeIdentifier(input.valueColumn);
 
-        let innerSql = `SELECT rowid, * FROM ${table}`;
+        let innerSql = `SELECT * FROM ${table}`;
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
           if (whereSql !== "") {
