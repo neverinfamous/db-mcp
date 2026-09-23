@@ -95,8 +95,10 @@ export function createBatchInsertTool(adapter: SqliteAdapter): ToolDefinition {
         return response;
       }
 
-      const columnSet = new Set<string>();
+      const rowGroups = new Map<string, { columns: string[], rows: Record<string, unknown>[] }>();
+
       for (const row of input.rows) {
+        const rowCols: string[] = [];
         for (const k in row) {
           if (k.toLowerCase() === "_version") {
             return {
@@ -104,16 +106,28 @@ export function createBatchInsertTool(adapter: SqliteAdapter): ToolDefinition {
               rowsAffected: 0,
             };
           }
-          columnSet.add(k);
+          if (row[k] !== undefined) {
+            rowCols.push(k);
+          }
         }
-      }
-      const columns = Array.from(columnSet);
+        
+        if (rowCols.length === 0) {
+          return {
+            ...formatHandlerError(new ValidationError("Rows must contain at least one column to insert.")),
+            rowsAffected: 0,
+          };
+        }
 
-      if (columns.length === 0) {
-        return {
-          ...formatHandlerError(new ValidationError("Rows must contain at least one column to insert.")),
-          rowsAffected: 0,
-        };
+        rowCols.sort();
+        const signature = rowCols.join("|");
+        
+        if (!rowGroups.has(signature)) {
+          rowGroups.set(signature, { columns: rowCols, rows: [] });
+        }
+        const group = rowGroups.get(signature);
+        if (group) {
+          group.rows.push(row);
+        }
       }
 
       let totalRowsAffected = 0;
@@ -125,28 +139,27 @@ export function createBatchInsertTool(adapter: SqliteAdapter): ToolDefinition {
         await adapter.executeWriteQuery(`SAVEPOINT ${savepointName}`);
 
         const safeTable = sanitizeIdentifier(input.table);
-        const safeColumns = columns.map(sanitizeIdentifier);
 
-        const MAX_VARIABLES = 30000;
-        const chunkSize = Math.max(1, Math.floor(MAX_VARIABLES / columns.length));
+        for (const group of rowGroups.values()) {
+          const { columns, rows } = group;
+          const safeColumns = columns.map(sanitizeIdentifier);
 
-        for (let i = 0; i < input.rows.length; i += chunkSize) {
-          const chunk = input.rows.slice(i, i + chunkSize);
-          const chunkQueryParams: unknown[] = [];
-          const valueGroups: string[] = [];
+          const MAX_VARIABLES = 30000;
+          const chunkSize = Math.max(1, Math.floor(MAX_VARIABLES / columns.length));
 
-          for (const row of chunk) {
-            const rowValueGroup: string[] = [];
-            for (const col of columns) {
-              rowValueGroup.push("?");
-              if (row[col] === undefined) {
-                chunkQueryParams.push(null);
-              } else {
+          for (let i = 0; i < rows.length; i += chunkSize) {
+            const chunk = rows.slice(i, i + chunkSize);
+            const chunkQueryParams: unknown[] = [];
+            const valueGroups: string[] = [];
+
+            for (const row of chunk) {
+              const rowValueGroup: string[] = [];
+              for (const col of columns) {
+                rowValueGroup.push("?");
                 chunkQueryParams.push(normalizeValue(row[col]));
               }
+              valueGroups.push(`(${rowValueGroup.join(", ")})`);
             }
-            valueGroups.push(`(${rowValueGroup.join(", ")})`);
-          }
 
           let sql = `INSERT INTO ${safeTable} (${safeColumns.join(", ")}) VALUES ${valueGroups.join(", ")}`;
 
@@ -166,6 +179,7 @@ export function createBatchInsertTool(adapter: SqliteAdapter): ToolDefinition {
           totalRowsAffected += result.rowsAffected ?? 0;
           if (result.rows) allRows.push(...result.rows);
           executionTimeMs += result.executionTimeMs ?? 0;
+        }
         }
 
         await adapter.executeWriteQuery(`RELEASE SAVEPOINT ${savepointName}`);
