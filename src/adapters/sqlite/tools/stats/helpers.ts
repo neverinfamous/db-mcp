@@ -38,6 +38,8 @@ export const NUMERIC_TYPES = new Set([
   "bigint",
   "tinyint",
   "mediumint",
+  "boolean",
+  "bool",
 ]);
 
 /**
