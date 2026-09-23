@@ -46,7 +46,7 @@ export function createMigrationStatusTool(
         }
 
         const latestResult = await adapter.executeReadQuery(
-          `SELECT version, applied_at FROM "${MIGRATIONS_TABLE}" WHERE status = 'applied' ORDER BY id DESC LIMIT 1`,
+          `SELECT version, applied_at FROM "${MIGRATIONS_TABLE}" WHERE status IN ('applied', 'recorded') ORDER BY id DESC LIMIT 1`,
         );
         const latest = latestResult.rows?.[0];
 
