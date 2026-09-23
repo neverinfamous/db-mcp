@@ -83,10 +83,10 @@ export function validateMigrationSql(sql: string): void {
   // Use a single tokenizer pass to safely remove string literals, quoted identifiers, and comments.
   // This prevents injection bypasses where a string literal contains a comment marker (e.g. '--').
   const cleanSql = sql.replace(
-    /('(?:[^']|'')*')|(\/\*[\s\S]*?\*\/|--.*$)/gm,
-    (match, stringLiteral, comment) => {
+    /('(?:[^']|'')*')|("(?:[^"]|"")*")|(`(?:[^`]|``)*`)|(\[[^\]]*\])|(\/\*[\s\S]*?\*\/|--.*$)/gm,
+    (match, s1, s2, s3, s4, comment) => {
       if (comment !== undefined) return " ";
-      if (stringLiteral !== undefined) return "";
+      if (s1 !== undefined || s2 !== undefined || s3 !== undefined || s4 !== undefined) return "";
       return match;
     }
   );
