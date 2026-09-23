@@ -484,6 +484,15 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
             formatted.code = "SCHEMA_CORRUPTION";
             formatted.suggestion = undefined;
           }
+        } else if (/error in (trigger|view) ([\w_]+): (.*)/i.test(formatted.error)) {
+          const match = /error in (trigger|view) ([\w_]+): (.*)/i.exec(formatted.error);
+          if (match) {
+            const type = match[1]?.toLowerCase();
+            const name = match[2];
+            formatted.error = `ALTER TABLE failed due to broken database schema. SQLite requires all views and triggers to be valid before altering tables, but it found a broken ${type} '${name}'. Please drop or fix the broken ${type}.`;
+            formatted.code = "SCHEMA_CORRUPTION";
+            formatted.suggestion = undefined;
+          }
         }
         return { ...formatted, sql: "" };
       }
