@@ -319,7 +319,7 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
         } else {
           // Shallow merge -> use json_set on top-level keys
           const keys = Object.keys(input.mergeData);
-          if (keys.length === 0) {
+          if (keys.length === 0 && input.expectedVersion === undefined) {
             return {
               success: true,
               message: `No keys to merge into ${input.table}.${input.column}`,
