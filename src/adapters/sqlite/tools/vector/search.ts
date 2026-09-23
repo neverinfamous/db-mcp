@@ -156,6 +156,9 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
             const rawVector = row["__db_mcp_vector_data__"];
             const storedVector = parseVector(rawVector);
             const score = scoreFn(queryVector, storedVector);
+            if (!Number.isFinite(score)) {
+              throw new Error("Score is not finite");
+            }
 
             scored.push({
               ...row,
