@@ -66,7 +66,7 @@ export default defineConfig({
     },
     {
       command:
-        "node dist/cli.js --transport http --port 3001 --sqlite-native ./data/test.db --csv --spatialite --tool-filter +all --no-auth-enforcement --audit-log ./logs/playwright-audit.db",
+        "node dist/cli.js --transport http --port 3001 --sqlite-native ./data/e2e-native-test.db --csv --spatialite --tool-filter +all --no-auth-enforcement --audit-log ./logs/playwright-audit.db",
       url: "http://localhost:3001/health",
       reuseExistingServer: !process.env.CI,
       timeout: 30000,

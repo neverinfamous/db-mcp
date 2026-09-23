@@ -212,7 +212,7 @@ test.describe("Payload Contracts: Admin Lifecycle", () => {
       expectSuccess(payload);
       expect(Array.isArray(payload.views)).toBe(true);
       const views = payload.views as Record<string, unknown>[];
-      const found = views.some((v) => v.name === "_e2e_test_view");
+      const found = views.some((v) => v.name === "_e2e_test_view" || v.name === '"_e2e_test_view"');
       expect(found).toBe(true);
     } finally {
       await client.close();

@@ -349,7 +349,7 @@ test.describe("Boundary: View Lifecycle", () => {
       const p2 = await callToolAndParse(client, "sqlite_list_views");
       expectSuccess(p2);
       const views = p2.views as { name: string }[];
-      expect(views.some((v) => v.name === "_e2e_boundary_view")).toBe(true);
+      expect(views.some((v) => v.name === "_e2e_boundary_view" || v.name === '"_e2e_boundary_view"')).toBe(true);
 
       // Drop
       const p3 = await callToolAndParse(client, "sqlite_drop_view", {

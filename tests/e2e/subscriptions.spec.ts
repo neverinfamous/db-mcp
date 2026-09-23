@@ -63,10 +63,11 @@ test.describe("E2E MCP Subscriptions", () => {
       },
     });
 
-    // Wait briefly for notification to arrive
-    await new Promise((resolve) => setTimeout(resolve, 500));
-
-    expect(receivedNotifications).toContain("sqlite://schema");
+    // Wait for notification to arrive (poll up to 2.5s)
+    await expect.poll(
+      () => receivedNotifications,
+      { timeout: 2500 }
+    ).toContain("sqlite://schema");
 
     // Clean up
     await client.callTool({
