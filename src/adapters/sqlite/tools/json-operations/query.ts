@@ -159,7 +159,7 @@ export function createJsonEachTool(adapter: SqliteAdapter): ToolDefinition {
         try {
           result = await adapter.executeReadQuery(sql, queryParams);
         } catch (error: unknown) {
-          if (error !== null && typeof error === "object" && "code" in error && error.code === "COLUMN_NOT_FOUND" && "details" in error && error.details !== undefined && error.details !== null && typeof error.details === "object" && "resourceName" in error.details && (error.details as Record<string, unknown>).resourceName === "rowid") {
+          if (error !== null && typeof error === "object" && "code" in error && error.code === "COLUMN_NOT_FOUND" && "details" in error && error.details !== undefined && error.details !== null && typeof error.details === "object" && "resourceName" in error.details && (error.details as Record<string, unknown>)["resourceName"] === "rowid") {
             // Fallback for views or WITHOUT ROWID tables
             let fallbackSql: string;
             if (input.conditions || input.whereClause) {
@@ -455,7 +455,7 @@ export function createJsonGroupObjectTool(
         try {
           result = await adapter.executeReadQuery(sql, queryParams);
         } catch (error: unknown) {
-          if (error !== null && typeof error === "object" && "code" in error && error.code === "COLUMN_NOT_FOUND" && "details" in error && error.details !== undefined && error.details !== null && typeof error.details === "object" && "resourceName" in error.details && (error.details as Record<string, unknown>).resourceName === "rowid") {
+          if (error !== null && typeof error === "object" && "code" in error && error.code === "COLUMN_NOT_FOUND" && "details" in error && error.details !== undefined && error.details !== null && typeof error.details === "object" && "resourceName" in error.details && (error.details as Record<string, unknown>)["resourceName"] === "rowid") {
             let fallbackInnerSql = `SELECT * FROM ${table}`;
             if (input.conditions || input.whereClause) {
               const { sql: whereSql } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
