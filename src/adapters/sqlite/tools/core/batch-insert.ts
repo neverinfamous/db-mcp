@@ -88,7 +88,11 @@ export function createBatchInsertTool(adapter: SqliteAdapter): ToolDefinition {
       if (validationError) return { ...validationError, rowsAffected: 0 };
 
       if (input.rows.length === 0) {
-        return { success: true, rowsAffected: 0 };
+        const response: { success: boolean; rowsAffected: number; rows?: Record<string, unknown>[] } = { success: true, rowsAffected: 0 };
+        if (input.returning !== undefined && input.returning !== false) {
+          response.rows = [];
+        }
+        return response;
       }
 
       const columnSet = new Set<string>();
