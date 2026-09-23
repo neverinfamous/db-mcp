@@ -204,14 +204,12 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
                 .filter((s): s is string => typeof s === "string" && s.trim().length > 0);
             }
 
-            const schemaStr = schemaPrefix ? quoteIdentifier(schemaPrefix) : (input.temporary ? '"temp"' : '"main"');
-            const dropTarget = `${schemaStr}.${viewName}`;
+            const dropTarget = schemaPrefix ? viewName : (input.temporary ? `"temp".${viewName}` : `"main".${viewName}`);
             await adapter.executeQuery(`DROP VIEW IF EXISTS ${dropTarget}`);
             didDrop = true;
           } else {
             // Even if we couldn't fetch it, try to drop it just in case from the target schema
-            const schemaStr = schemaPrefix ? quoteIdentifier(schemaPrefix) : (input.temporary ? '"temp"' : '"main"');
-            const dropTarget = `${schemaStr}.${viewName}`;
+            const dropTarget = schemaPrefix ? viewName : (input.temporary ? `"temp".${viewName}` : `"main".${viewName}`);
             await adapter.executeQuery(`DROP VIEW IF EXISTS ${dropTarget}`);
           }
         }
