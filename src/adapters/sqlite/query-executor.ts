@@ -10,8 +10,11 @@ import type { QueryResult, ColumnInfo } from "../../types/index.js";
 import {
   QueryError,
   ResourceNotFoundError,
+  ValidationError,
+  ConnectionError,
   findSuggestion,
 } from "../../utils/errors/index.js";
+import { ErrorCategory } from "../../utils/errors/categories.js";
 import { createModuleLogger, ERROR_CODES } from "../../utils/logger/index.js";
 import type { ModuleLogger } from "../../utils/logger/index.js";
 import { normalizeSqliteParams } from "../sqlite-helpers.js";
@@ -74,6 +77,22 @@ export function translateSqliteError(
   loggerToUse.error(`${operation} failed: ${message}`, {
     code: ERROR_CODES.DB.QUERY_FAILED.full,
   });
+
+  if (match?.category === ErrorCategory.VALIDATION) {
+    throw new ValidationError(improvedMessage, match?.code ?? "VALIDATION_ERROR", {
+      suggestion: match.suggestion,
+      details,
+      cause: error instanceof Error ? error : undefined,
+    });
+  }
+
+  if (match?.category === ErrorCategory.CONNECTION) {
+    throw new ConnectionError(improvedMessage, match?.code ?? "CONNECTION_ERROR", {
+      suggestion: match.suggestion,
+      details,
+      cause: error instanceof Error ? error : undefined,
+    });
+  }
 
   throw new QueryError(improvedMessage, match?.code ?? "DB_QUERY_FAILED", {
     sql: truncatedSql,
