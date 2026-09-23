@@ -13,12 +13,8 @@ import type {
   ToolDefinition,
   RequestContext,
 } from "../../../../types/index.js";
-import {
-  readOnly,
-  idempotent,
-  destructive,
-} from "../../../../utils/annotations.js";
-import { quoteIdentifier, parseTableReference } from "../../../../utils/index.js";
+import { readOnly, idempotent, destructive } from "../../../../utils/annotations.js";
+import { quoteIdentifier, parseTableReference, quoteSingleIdentifier, needsQuoting } from "../../../../utils/identifiers.js";
 import { formatHandlerError, ValidationError, ResourceNotFoundError } from "../../../../utils/errors/index.js";
 import { resolveAliases } from "../../types.js";
 import {
@@ -320,8 +316,12 @@ export function createListViewsTool(adapter: SqliteAdapter): ToolDefinition {
           if (row) {
             const schemaName = typeof row["schema_name"] === "string" ? row["schema_name"] : "main";
             const rawName = typeof row["name"] === "string" ? row["name"] : "";
+            
+            const formattedSchema = (schemaName.includes('.') || needsQuoting(schemaName)) ? quoteSingleIdentifier(schemaName) : schemaName;
+            const formattedName = (rawName.includes('.') || needsQuoting(rawName)) ? quoteSingleIdentifier(rawName) : rawName;
+
             views.push({
-              name: schemaName === "main" ? rawName : `${schemaName}.${rawName}`,
+              name: schemaName === "main" ? formattedName : `${formattedSchema}.${formattedName}`,
               sql: typeof row["sql"] === "string" ? row["sql"] : null,
             });
           }
@@ -451,7 +451,7 @@ export function createDropViewTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
-        const sql = `DROP VIEW ${viewName}`;
+        const sql = `DROP VIEW ${input.ifExists ? "IF EXISTS " : ""}${viewName}`;
 
         await adapter.executeQuery(sql);
 
