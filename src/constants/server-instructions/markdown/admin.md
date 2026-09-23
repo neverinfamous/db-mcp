@@ -24,6 +24,7 @@ sqlite_vacuum_into({ outputPath: "/path/to/compact.db" }); // create defragmente
 sqlite_dump({ outputPath: "/path/to/dump.sql" }); // export SQL text dump
 sqlite_verify_backup({ backupPath: "/path/to/backup.db" }); // check integrity without restoring
 sqlite_restore({ sourcePath: "/path/to/backup.db" }); // ⚠️ WARNING: Replaces current database
+sqlite_restore({ sourcePath: "/path/to/backup.db", allowTriggers: true }); // enable if you trust the backup file
 ```
 
 ## Server Management & Audit
