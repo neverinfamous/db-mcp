@@ -47,7 +47,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
       let tableName = input.table;
       
       if (typeof input.table === "string") {
-        const exactCheck = await adapter.executeReadQuery(
+        const exactCheck = await adapter.executeQuery(
           `SELECT name FROM sqlite_master WHERE type IN ('table', 'index') AND name='${input.table.replace(/'/g, "''")}'`
         );
         if (exactCheck.rows && exactCheck.rows.length > 0) {
@@ -65,7 +65,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         let allowedTablesSql = "";
         if (!input.table && input.excludeSystemTables) {
-          const masterResult = await adapter.executeReadQuery("SELECT name, sql FROM sqlite_master WHERE type IN ('table', 'index')");
+          const masterResult = await adapter.executeQuery("SELECT name, sql FROM sqlite_master WHERE type IN ('table', 'index')");
           const allNames = masterResult.rows?.map(r => r["name"] as string) ?? [];
           
           // Detect FTS virtual tables to properly exclude their shadow tables
@@ -125,7 +125,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
 
           sql += ` GROUP BY name ORDER BY name LIMIT ${input.limit}`;
 
-          const result = await adapter.executeReadQuery(sql);
+          const result = await adapter.executeQuery(sql);
 
           const rows = result.rows ?? [];
           const n = rows.length;
@@ -147,7 +147,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
 
           if (tableName !== undefined && tables.length === 0) {
             const schemaPrefix = dbName === "main" ? "" : `${quoteIdentifier(dbName)}.`;
-            const tableCheck = await adapter.executeReadQuery(
+            const tableCheck = await adapter.executeQuery(
               `SELECT name FROM ${schemaPrefix}sqlite_master WHERE type IN ('table', 'index') AND name='${tableName.replace(/'/g, "''")}'`
             );
             if (!tableCheck.rows || tableCheck.rows.length === 0) {
@@ -183,12 +183,12 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
         
         sql += ` LIMIT ${input.limit}`;
 
-        const result = await adapter.executeReadQuery(sql);
+        const result = await adapter.executeQuery(sql);
         const stats = result.rows ?? [];
 
         if (tableName !== undefined && stats.length === 0) {
           const schemaPrefix = dbName === "main" ? "" : `${quoteIdentifier(dbName)}.`;
-          const tableCheck = await adapter.executeReadQuery(
+          const tableCheck = await adapter.executeQuery(
             `SELECT name FROM ${schemaPrefix}sqlite_master WHERE type IN ('table', 'index') AND name='${tableName.replace(/'/g, "''")}'`
           );
           if (!tableCheck.rows || tableCheck.rows.length === 0) {
@@ -223,7 +223,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
         // dbstat may not be available
         // Fallback to basic stats with optional table-specific estimates
         const pageCountResult =
-          await adapter.executeReadQuery("PRAGMA page_count");
+          await adapter.executeQuery("PRAGMA page_count");
         const totalPageCount =
           pageCountResult.rows?.[0]?.["page_count"] ??
           pageCountResult.rows?.[0]?.[0];
@@ -238,7 +238,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
           const schemaPrefix = typeof dbName === "string" && dbName !== "main" ? `${quoteIdentifier(dbName)}.` : "";
 
           // Check if table exists
-          const tableCheck = await adapter.executeReadQuery(
+          const tableCheck = await adapter.executeQuery(
             `SELECT name, type FROM ${schemaPrefix}sqlite_master WHERE type IN ('table', 'index') AND name='${escapedTable}'`,
           );
           if (!tableCheck.rows || tableCheck.rows.length === 0) {
@@ -257,7 +257,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
           let rowCount = 0;
           if (objType === "table") {
             // Get row count for the specific table
-            const countResult = await adapter.executeReadQuery(
+            const countResult = await adapter.executeQuery(
               `SELECT COUNT(*) as count FROM ${schemaPrefix}${quoteIdentifier(tableName)}`,
             );
             rowCount = Number(countResult.rows?.[0]?.["count"] ?? 0);
@@ -277,7 +277,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Get table count for additional context
-        const tableCountResult = await adapter.executeReadQuery(
+        const tableCountResult = await adapter.executeQuery(
           `SELECT COUNT(*) as cnt FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'`,
         );
         const tableCount = Number(tableCountResult.rows?.[0]?.["cnt"] ?? 0);
@@ -340,8 +340,8 @@ export function createVacuumTool(adapter: SqliteAdapter): ToolDefinition {
         try {
           const pageCountQuery = targetSchema ? `PRAGMA ${targetSchema}.page_count` : "PRAGMA page_count";
           const pageSizeQuery = targetSchema ? `PRAGMA ${targetSchema}.page_size` : "PRAGMA page_size";
-          const pageCountRes1 = await adapter.executeReadQuery(pageCountQuery);
-          const pageSizeRes = await adapter.executeReadQuery(pageSizeQuery);
+          const pageCountRes1 = await adapter.executeQuery(pageCountQuery);
+          const pageSizeRes = await adapter.executeQuery(pageSizeQuery);
           const pc1 = Number(pageCountRes1.rows?.[0]?.["page_count"]);
           const ps = Number(pageSizeRes.rows?.[0]?.["page_size"]);
           if (!isNaN(pc1) && !isNaN(ps)) {
@@ -364,8 +364,8 @@ export function createVacuumTool(adapter: SqliteAdapter): ToolDefinition {
           if (before !== undefined) {
             const pageCountQuery2 = targetSchema ? `PRAGMA ${targetSchema}.page_count` : "PRAGMA page_count";
             const pageSizeQuery2 = targetSchema ? `PRAGMA ${targetSchema}.page_size` : "PRAGMA page_size";
-            const pageCountRes2 = await adapter.executeReadQuery(pageCountQuery2);
-            const pageSizeRes2 = await adapter.executeReadQuery(pageSizeQuery2);
+            const pageCountRes2 = await adapter.executeQuery(pageCountQuery2);
+            const pageSizeRes2 = await adapter.executeQuery(pageSizeQuery2);
             const pc2 = Number(pageCountRes2.rows?.[0]?.["page_count"]);
             const ps2 = Number(pageSizeRes2.rows?.[0]?.["page_size"]);
             if (!isNaN(pc2) && !isNaN(ps2)) {
@@ -409,7 +409,7 @@ export async function isModuleAvailable(
   moduleName: string,
 ): Promise<boolean> {
   try {
-    const result = await adapter.executeReadQuery(
+    const result = await adapter.executeQuery(
       `SELECT name FROM pragma_module_list WHERE name = '${moduleName}'`,
     );
     return (result.rows?.length ?? 0) > 0;

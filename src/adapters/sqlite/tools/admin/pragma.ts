@@ -54,7 +54,7 @@ export function createPragmaDatabaseListTool(
     handler: async (_params: unknown, _context: RequestContext) => {
       try {
         PragmaDatabaseListSchema.parse(_params);
-        // Use executeQuery (writer connection) instead of executeReadQuery (reader connection)
+        // Use executeQuery (writer connection) instead of executeQuery (reader connection)
         // because attached databases are connection-scoped and ATTACH uses the writer.
         const result = await adapter.executeQuery("PRAGMA database_list");
         const rows = result.rows ?? [];
@@ -235,7 +235,7 @@ export function createPragmaSettingsTool(
 
         if (input.value !== undefined) {
           // Get old value first
-          const oldResult = await adapter.executeReadQuery(
+          const oldResult = await adapter.executeQuery(
             `PRAGMA ${input.pragma}`,
           );
           const oldValue = getPragmaValue(oldResult.rows, basePragmaName);
@@ -255,7 +255,7 @@ export function createPragmaSettingsTool(
           );
 
           // Verify new value
-          const newResult = await adapter.executeReadQuery(
+          const newResult = await adapter.executeQuery(
             `PRAGMA ${input.pragma}`,
           );
           const newValue = getPragmaValue(newResult.rows, basePragmaName);
@@ -269,7 +269,7 @@ export function createPragmaSettingsTool(
           };
         } else {
           // Just read value
-          const result = await adapter.executeReadQuery(
+          const result = await adapter.executeQuery(
             `PRAGMA ${input.pragma}`,
           );
           const value = getPragmaValue(result.rows, basePragmaName);
@@ -295,7 +295,7 @@ export function createPragmaSettingsTool(
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : String(error);
         // Unknown PRAGMAs: better-sqlite3 treats them as statements (no cursor),
-        // so executeReadQuery throws "does not return data"
+        // so executeQuery throws "does not return data"
         if (msg.includes("does not return data") || msg.includes("SQL logic error") || msg.includes("syntax error")) {
           return formatHandlerError(
             new ValidationError(
@@ -339,10 +339,11 @@ export function createPragmaTableInfoTool(
           const table = quoteSingleIdentifier(parsed.table);
           const schemaQuery = `PRAGMA ${schema}.table_info(${table})`;
           try {
-            const schemaResult = await adapter.executeReadQuery(schemaQuery);
+            const schemaResult = await adapter.executeQuery(schemaQuery);
             rows = schemaResult.rows ?? [];
-          } catch {
-            // Ignore schema error and fall through to exact match
+          } catch (e: unknown) {
+            const msg = e instanceof Error ? e.message : String(e);
+            return { success: false, error: msg, code: "SCHEMA_ERROR" };
           }
         }
 
@@ -355,7 +356,7 @@ export function createPragmaTableInfoTool(
           // Since parsed.table is exactly unquoteIdentifier(input.table) when schema is undefined, we use parsed.table.
           // For the rare case where schema WAS defined but failed, falling back to parsed.table checks the table in the current schema.
           const exactTableQuery = `PRAGMA table_info(${quoteSingleIdentifier(parsed.table)})`;
-          const result = await adapter.executeReadQuery(exactTableQuery);
+          const result = await adapter.executeQuery(exactTableQuery);
           rows = result.rows ?? [];
         }
 
