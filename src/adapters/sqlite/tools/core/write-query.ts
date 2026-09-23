@@ -155,7 +155,7 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
         const cleanQuery = safeQuery;
         const tables: string[] = [];
         const tableRegex =
-          /\b(?:UPDATE|DELETE\s+FROM|REPLACE\s+INTO)\s+(?:["'`[]?\w+["'`\]]?\.)?["'`[]?([a-zA-Z0-9_]+)["'`\]]?\b/gi;
+          /\b(?:UPDATE(?:\s+OR\s+(?:ROLLBACK|ABORT|REPLACE|FAIL|IGNORE))?|DELETE\s+FROM|REPLACE\s+INTO)\s+(?:["'`[]?\w+["'`\]]?\.)?["'`[]?([a-zA-Z0-9_]+)["'`\]]?\b/gi;
         let match;
         while ((match = tableRegex.exec(cleanQuery)) !== null) {
           if (match[1]) tables.push(match[1]);
