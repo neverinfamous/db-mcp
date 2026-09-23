@@ -134,6 +134,25 @@ export async function validateDimensions(
 
   const unqualifiedName = getUnqualifiedTableName(tableName);
 
+  // Safely check for dimensions column using PRAGMA
+  const pragmaResult = await adapter.executeReadQuery(
+    `PRAGMA table_info(${quoteSingleIdentifier(unqualifiedName)})`
+  );
+  
+  if (pragmaResult.rows) {
+    const dimsCol = pragmaResult.rows.find((r: any) => (r["name"] as string).toLowerCase() === 'dimensions');
+    if (dimsCol) {
+      hasDimsColumn = true;
+      if (dimsCol["dflt_value"]) {
+        // dflt_value might be a string like "'3'" or "3"
+        const defaultMatch = /^\s*'?(\d+)'?\s*$/.exec(String(dimsCol["dflt_value"]));
+        if (defaultMatch?.[1]) {
+          expectedDims = parseInt(defaultMatch[1], 10);
+        }
+      }
+    }
+  }
+
   // Try DDL-based check first (works even on empty tables)
   const ddlResult = await adapter.executeReadQuery(
     `SELECT sql FROM sqlite_master WHERE type='table' AND name COLLATE NOCASE = ? UNION ALL SELECT sql FROM sqlite_temp_master WHERE type='table' AND name COLLATE NOCASE = ?`,
@@ -141,11 +160,7 @@ export async function validateDimensions(
   );
   const ddlSql = ddlResult.rows?.[0]?.["sql"] as string | undefined;
   if (ddlSql) {
-    hasDimsColumn = /\bdimensions\b/i.test(ddlSql);
-    const defaultMatch = /dimensions\s+INTEGER\s+DEFAULT\s+(\d+)/i.exec(ddlSql);
-    if (defaultMatch?.[1]) {
-      expectedDims = parseInt(defaultMatch[1], 10);
-    } else if (vectorColumn) {
+    if (!expectedDims && vectorColumn) {
       const escapedCol = vectorColumn.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const typeMatch = new RegExp(`(?:"|'|\\[|\`)?${escapedCol}(?:"|'|\\]|\`)?\\s+(?:FLOAT32|FLOAT|NUMERIC|VECTOR)\\s*\\(\\s*(\\d+)\\s*\\)`, 'i').exec(ddlSql);
       if (typeMatch?.[1]) {
