@@ -90,6 +90,7 @@ function createExecuteCodeTool(adapter: SqliteAdapter): ToolDefinition {
       params: unknown,
       _context: RequestContext,
     ): Promise<unknown> => {
+      let wasInTransaction = false;
       try {
         const parsed = ExecuteCodeSchema.parse(params);
         const { code, timeout: timeoutMs, readonly: requestedReadonly } = parsed;
@@ -147,6 +148,16 @@ function createExecuteCodeTool(adapter: SqliteAdapter): ToolDefinition {
           initializePool();
         }
 
+        // Track if a transaction was already active before executing
+        if (typeof adapter.isNativeBackend === 'function' && adapter.isNativeBackend()) {
+          try {
+            const nativeAdapter = adapter as unknown as { getDatabase: () => { inTransaction: boolean } };
+            wasInTransaction = nativeAdapter.getDatabase().inTransaction;
+          } catch {
+            // ignore
+          }
+        }
+
         // Build API bindings from adapter's tool definitions
         // Use capability-filtered tools if available to accurately reflect runtime
         const baseTools =
@@ -172,7 +183,6 @@ function createExecuteCodeTool(adapter: SqliteAdapter): ToolDefinition {
         if (isReadonly) {
           wrapReadonlyGuards(api, allTools, bindings);
         }
-
         // Execute in sandbox
         if (!pool) {
           throw new DbMcpError(
@@ -181,6 +191,7 @@ function createExecuteCodeTool(adapter: SqliteAdapter): ToolDefinition {
             ErrorCategory.INTERNAL,
           );
         }
+
         const result = await pool.execute(code, bindings, timeoutMs);
 
         // Sanitize result
@@ -229,7 +240,7 @@ function createExecuteCodeTool(adapter: SqliteAdapter): ToolDefinition {
             rollbackTransaction: () => void;
           };
           const db = nativeAdapter.getDatabase();
-          if (db.inTransaction) {
+          if (!wasInTransaction && Boolean(db.inTransaction)) {
             logger.warn("Code Mode leaked an active transaction. Automatically rolling back.", {
               module: "CODEMODE" as const,
               operation: "executeCode",
@@ -271,7 +282,7 @@ function createExecuteCodeTool(adapter: SqliteAdapter): ToolDefinition {
           };
           try {
             const db = nativeAdapter.getDatabase();
-            if (db?.inTransaction) {
+            if (!wasInTransaction && Boolean(db?.inTransaction)) {
               logger.warn("Code Mode leaked an active transaction on error. Automatically rolling back.", {
                 module: "CODEMODE" as const,
                 operation: "executeCode",
