@@ -27,6 +27,7 @@ import type {
 import { write } from "../../../../utils/annotations.js";
 import {
   quoteIdentifier,
+  quoteSingleIdentifier,
   validateJsonPath,
   parseTableReference,
 } from "../../../../utils/index.js";
@@ -513,7 +514,7 @@ export function createJsonCollectionTool(
             seenIndexes.add(indexName);
             
             try {
-              const safeIndexName = quoteIdentifier(indexName);
+              const safeIndexName = quoteSingleIdentifier(indexName);
               const safePath = idx.path.replace(/'/g, "''");
               const indexSql = `CREATE INDEX ${safeIndexName} ON ${safeTableName}(json_extract(${quoteIdentifier(dataCol)}, '${safePath}'))`;
               sqls.push(indexSql);
