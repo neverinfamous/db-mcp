@@ -10,7 +10,6 @@ import { readOnly } from "../../../../utils/annotations.js";
 import { sanitizeIdentifier } from "../../../../utils/index.js";
 import {
   formatHandlerError, isDbMcpError,
-  ValidationError,
 } from "../../../../utils/errors/index.js";
 import {
   TextSubstringOutputSchema,
@@ -36,12 +35,7 @@ export function createTextSubstringTool(
         const input = TextSubstringSchema.parse(params);
         const queryParams: unknown[] = [];
 
-        // Handler-side validation: start is required (schema uses .optional() to prevent raw MCP errors)
-        if (input.start === undefined || input.start === null) {
-          throw new ValidationError(
-            "'start' parameter is required (1-indexed position)",
-          );
-        }
+        // start is strictly required by the schema
 
         // Validate and quote identifiers, then verify column exists
         const table = sanitizeIdentifier(input.table);

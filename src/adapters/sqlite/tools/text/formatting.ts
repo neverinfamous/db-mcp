@@ -288,7 +288,7 @@ export function createTextCaseTool(adapter: SqliteAdapter): ToolDefinition {
 
         const normalizedMode = input.mode ? input.mode.trim().toLowerCase() : "";
 
-        // Handler-side enum validation (schema uses z.string() to prevent raw MCP -32602)
+        // Handler-side enum validation (schema uses z.string() to provide friendly error messages)
         if (
           !normalizedMode ||
           !VALID_TEXT_CASE_MODES.includes(
