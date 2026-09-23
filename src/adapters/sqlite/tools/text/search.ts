@@ -94,7 +94,7 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
           const rawValue = row[colKey];
           
           const rawRowid = row["__mcp_rowid__"];
-          const rowid = typeof rawRowid === "number" ? rawRowid : typeof rawRowid === "bigint" ? Number(rawRowid) : typeof rawRowid === "string" ? rawRowid : undefined;
+          const rowid = typeof rawRowid === "number" ? rawRowid : typeof rawRowid === "bigint" ? (rawRowid > BigInt(Number.MAX_SAFE_INTEGER) || rawRowid < BigInt(Number.MIN_SAFE_INTEGER) ? rawRowid.toString() : Number(rawRowid)) : typeof rawRowid === "string" ? rawRowid : undefined;
 
           let value = "";
           if (typeof rawValue === "string") {
@@ -292,10 +292,14 @@ export function createPhoneticMatchTool(
             const rawValue = row[colKey];
             
             const rawRowid = row["__mcp_rowid__"];
-            const rowid = typeof rawRowid === "number" ? rawRowid : typeof rawRowid === "bigint" ? Number(rawRowid) : typeof rawRowid === "string" ? rawRowid : undefined;
+            const rowid = typeof rawRowid === "number" ? rawRowid : typeof rawRowid === "bigint" ? (rawRowid > BigInt(Number.MAX_SAFE_INTEGER) || rawRowid < BigInt(Number.MIN_SAFE_INTEGER) ? rawRowid.toString() : Number(rawRowid)) : typeof rawRowid === "string" ? rawRowid : undefined;
             // clean up row so we don't leak __mcp_rowid__ if includeRowData is true
-            const cleanRow = { ...row };
-            delete cleanRow["__mcp_rowid__"];
+            const cleanRow: Record<string, unknown> = {};
+            for (const [k, v] of Object.entries(row)) {
+              if (k !== "__mcp_rowid__") {
+                cleanRow[k] = typeof v === "bigint" ? v.toString() : v;
+              }
+            }
 
             let value = "";
             if (typeof rawValue === "string") {
@@ -363,10 +367,14 @@ export function createPhoneticMatchTool(
             const rawValue = row[colKey];
             
             const rawRowid = row["__mcp_rowid__"];
-            const rowid = typeof rawRowid === "number" ? rawRowid : typeof rawRowid === "bigint" ? Number(rawRowid) : typeof rawRowid === "string" ? rawRowid : undefined;
+            const rowid = typeof rawRowid === "number" ? rawRowid : typeof rawRowid === "bigint" ? (rawRowid > BigInt(Number.MAX_SAFE_INTEGER) || rawRowid < BigInt(Number.MIN_SAFE_INTEGER) ? rawRowid.toString() : Number(rawRowid)) : typeof rawRowid === "string" ? rawRowid : undefined;
             // clean up row so we don't leak __mcp_rowid__ if includeRowData is true
-            const cleanRow = { ...row };
-            delete cleanRow["__mcp_rowid__"];
+            const cleanRow: Record<string, unknown> = {};
+            for (const [k, v] of Object.entries(row)) {
+              if (k !== "__mcp_rowid__") {
+                cleanRow[k] = typeof v === "bigint" ? v.toString() : v;
+              }
+            }
 
             let value = "";
             if (typeof rawValue === "string") {

@@ -20,7 +20,7 @@ export const TextValidateOutputSchema = z
       .array(
         z.object({
           value: z.string().nullable(),
-          rowid: z.number().optional(),
+          rowid: z.union([z.number(), z.string()]).optional(),
         }),
       )
       .optional(),
