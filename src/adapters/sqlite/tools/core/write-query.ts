@@ -157,19 +157,19 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
         // Match table name, allowing for optional schema prefix and quoting.
         // Group 1 matches the table name with or without quotes.
         const tableRegex =
-          /\b(?:UPDATE(?:\s+OR\s+(?:ROLLBACK|ABORT|REPLACE|FAIL|IGNORE))?|DELETE\s+FROM|REPLACE\s+INTO)\s+(?:(?:[a-zA-Z_][a-zA-Z0-9_]*|["'`\[][^"'`\]]+["'`\]])\.)?([a-zA-Z_][a-zA-Z0-9_]*|["'`\[][^"'`\]]+["'`\]])/gi;
+          /\b(?:UPDATE(?:\s+OR\s+(?:ROLLBACK|ABORT|REPLACE|FAIL|IGNORE))?|DELETE\s+FROM|REPLACE\s+INTO)\s+(?:(?:[a-zA-Z_][a-zA-Z0-9_]*|["'`[][^"'`\]]+["'`\]])\.)?([a-zA-Z_][a-zA-Z0-9_]*|["'`[][^"'`\]]+["'`\]])/gi;
         let match;
         while ((match = tableRegex.exec(cleanQuery)) !== null) {
           if (match[1]) {
             // Strip quotes if present
-            tables.push(match[1].replace(/^["'`\[]|["'`\]]$/g, ""));
+            tables.push(match[1].replace(/^["'`[]|["'`\]]$/g, ""));
           }
         }
 
         if (/\bON\s+CONFLICT\b/i.test(cleanQuery) && /\bDO\s+UPDATE\b/i.test(cleanQuery)) {
-          const insertMatch = /\bINSERT\s+INTO\s+(?:(?:[a-zA-Z_][a-zA-Z0-9_]*|["'`\[][^"'`\]]+["'`\]])\.)?([a-zA-Z_][a-zA-Z0-9_]*|["'`\[][^"'`\]]+["'`\]])/i.exec(cleanQuery);
+          const insertMatch = /\bINSERT\s+INTO\s+(?:(?:[a-zA-Z_][a-zA-Z0-9_]*|["'`[][^"'`\]]+["'`\]])\.)?([a-zA-Z_][a-zA-Z0-9_]*|["'`[][^"'`\]]+["'`\]])/i.exec(cleanQuery);
           if (insertMatch?.[1]) {
-            tables.push(insertMatch[1].replace(/^["'`\[]|["'`\]]$/g, ""));
+            tables.push(insertMatch[1].replace(/^["'`[]|["'`\]]$/g, ""));
           }
         }
 

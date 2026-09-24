@@ -323,7 +323,9 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
            try {
               await adapter.executeWriteQuery(`ROLLBACK TO SAVEPOINT ${savepointName}`);
               await adapter.executeWriteQuery(`RELEASE SAVEPOINT ${savepointName}`);
-           } catch {}
+           } catch {
+             // Ignore rollback failures
+           }
         }
         return { ...formatHandlerError(error), rowsAffected: 0 };
       }

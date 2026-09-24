@@ -12,7 +12,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { sanitizeIdentifier } from "../../../../utils/index.js";
+import { quoteIdentifier } from "../../../../utils/identifiers.js";
 import { formatHandlerError, isDbMcpError, TimeoutError, ValidationError } from "../../../../utils/errors/index.js";
 import vm from "node:vm";
 import {
@@ -131,7 +131,7 @@ export function createRegexExtractTool(adapter: SqliteAdapter): ToolDefinition {
         const input = RegexExtractSchema.parse(params);
 
         // Validate and quote identifiers, then verify column exists
-        const table = sanitizeIdentifier(input.table);
+        const table = quoteIdentifier(input.table);
         await validateColumnExists(adapter, input.table, input.column);
 
         let sql = `SELECT * FROM ${table}`;
@@ -229,7 +229,7 @@ export function createRegexMatchTool(adapter: SqliteAdapter): ToolDefinition {
         const input = RegexMatchSchema.parse(params);
         const queryParams: unknown[] = [];
         // Validate and quote identifiers, then verify column exists
-        const table = sanitizeIdentifier(input.table);
+        const table = quoteIdentifier(input.table);
         await validateColumnExists(adapter, input.table, input.column);
 
         let sql = `SELECT * FROM ${table}`;
@@ -325,10 +325,10 @@ export function createTextSplitTool(adapter: SqliteAdapter): ToolDefinition {
         const input = TextSplitSchema.parse(params);
         const queryParams: unknown[] = [];
         // Validate and quote identifiers, then verify column exists
-        const table = sanitizeIdentifier(input.table);
+        const table = quoteIdentifier(input.table);
         await validateColumnExists(adapter, input.table, input.column);
 
-        const quotedCol = sanitizeIdentifier(input.column);
+        const quotedCol = quoteIdentifier(input.column);
         let sql = `SELECT rowid as __rowid, ${quotedCol} FROM ${table}`;
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));

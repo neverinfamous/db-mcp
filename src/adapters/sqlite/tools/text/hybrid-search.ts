@@ -6,7 +6,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { sanitizeIdentifier } from "../../../../utils/index.js";
+import { quoteIdentifier } from "../../../../utils/index.js";
 import { formatHandlerError, ValidationError } from "../../../../utils/errors/index.js";
 import {
   HybridSearchOutputSchema,
@@ -112,7 +112,7 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
             const tableInfo = await adapter.executeReadQuery(`PRAGMA table_info(${table})`);
             const pkCol = tableInfo.rows?.find(r => Number(r["pk"]) > 0);
             if (pkCol?.["name"] !== undefined && typeof pkCol["name"] === "string") {
-              const pkName = sanitizeIdentifier(pkCol["name"]);
+              const pkName = quoteIdentifier(pkCol["name"]);
               vecSql = `SELECT ${pkName} as id, CASE WHEN json_valid(${vectorColumn}, 9) THEN json(${vectorColumn}) ELSE ${vectorColumn} END as vec FROM ${table} WHERE ${vectorColumn} IS NOT NULL LIMIT 10000`;
               vecResult = await adapter.executeReadQuery(vecSql, []);
             } else {

@@ -10,7 +10,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { sanitizeIdentifier } from "../../../../utils/index.js";
+import { quoteIdentifier } from "../../../../utils/index.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -55,8 +55,8 @@ export function createAdvancedSearchTool(
         }
 
         // Validate and quote identifiers, then verify column exists
-        const table = sanitizeIdentifier(input.table);
-        const column = sanitizeIdentifier(input.column);
+        const table = quoteIdentifier(input.table);
+        const column = quoteIdentifier(input.column);
         await validateColumnExists(adapter, input.table, input.column);
 
         if (input.searchTerm.trim().length === 0) {
@@ -91,7 +91,7 @@ export function createAdvancedSearchTool(
             const tableInfo = await adapter.executeReadQuery(`PRAGMA table_info(${table})`);
             const pkCol = tableInfo.rows?.find(r => Number(r["pk"]) > 0);
             if (pkCol?.["name"] !== undefined && typeof pkCol["name"] === "string") {
-              const pkName = sanitizeIdentifier(pkCol["name"]);
+              const pkName = quoteIdentifier(pkCol["name"]);
               query = `SELECT ${pkName} as __mcp_rowid__, ${column} AS value FROM ${table} WHERE ${column} IS NOT NULL${conditions} LIMIT 10000`;
               result = await adapter.executeReadQuery(query, queryParams);
             } else {

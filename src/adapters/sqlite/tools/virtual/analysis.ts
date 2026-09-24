@@ -256,7 +256,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
           // Check if table exists
           const isSys = escapedTable === 'sqlite_master' || escapedTable === 'sqlite_schema' || escapedTable === 'sqlite_temp_master' || escapedTable === 'sqlite_temp_schema';
           let exists = isSys;
-          let tableCheck: { rows?: Record<string, unknown>[] } = { rows: [] };
+          let tableCheck: { rows?: Record<string, unknown>[] };
           if (!exists) {
             tableCheck = await adapter.executeReadQuery(
               `SELECT name, type FROM ${schemaPrefix}sqlite_master WHERE type IN ('table', 'index') AND name='${escapedTable}'`,

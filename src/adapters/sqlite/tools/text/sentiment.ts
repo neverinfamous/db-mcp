@@ -16,7 +16,7 @@ import {
   formatHandlerError,
   ValidationError,
 } from "../../../../utils/errors/index.js";
-import { sanitizeIdentifier, parseTableReference } from "../../../../utils/index.js";
+import { quoteIdentifier, parseTableReference } from "../../../../utils/index.js";
 import { TextSentimentOutputSchema } from "../../schemas/text.js";
 import { TextSentimentSchema } from "../../schemas/text.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
@@ -183,8 +183,8 @@ export function createTextSentimentTool(
         }
 
         // Table mode
-        const table = sanitizeIdentifier(parsed.table);
-        const column = sanitizeIdentifier(parsed.column);
+        const table = quoteIdentifier(parsed.table);
+        const column = quoteIdentifier(parsed.column);
         await validateColumnExists(adapter, parsed.table, parsed.column);
 
         const tableParsed = parseTableReference(parsed.table);
