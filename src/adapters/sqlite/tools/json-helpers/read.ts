@@ -64,13 +64,21 @@ export function createJsonSelectTool(adapter: SqliteAdapter): ToolDefinition {
 
         const isValidExpr = isJsonbSupported() ? `json_error_position(${safeColumn}) = 0` : `json_valid(${safeColumn}) = 1`;
         let selectClause: string;
+        let typeAliases: string[] = [];
         if (input.paths && input.paths.length > 0) {
           // Extract specific paths with meaningful column names
           const columnNames = getUniqueColumnNames(input.paths);
+          typeAliases = input.paths.map((_, i) => {
+            let alias = `__type_${i}`;
+            while (columnNames.includes(alias)) {
+              alias += "_t";
+            }
+            return alias;
+          });
           const extracts = input.paths.map((path, i) => {
             validateJsonPath(path);
             queryParams.push(path, path);
-            return `CASE WHEN ${isValidExpr} THEN json_extract(${safeColumn}, ?) ELSE NULL END as "${columnNames[i]}", CASE WHEN ${isValidExpr} THEN json_type(${safeColumn}, ?) ELSE NULL END as "__type_${i}"`;
+            return `CASE WHEN ${isValidExpr} THEN json_extract(${safeColumn}, ?) ELSE NULL END as "${columnNames[i]}", CASE WHEN ${isValidExpr} THEN json_type(${safeColumn}, ?) ELSE NULL END as "${typeAliases[i]}"`;
           });
           selectClause = extracts.join(", ");
         } else {
@@ -99,7 +107,7 @@ export function createJsonSelectTool(adapter: SqliteAdapter): ToolDefinition {
               for (let i = 0; i < columnNames.length; i++) {
                 const colName = columnNames[i];
                 if (!colName) continue;
-                const typeVal = row[`__type_${i}`];
+                const typeVal = row[typeAliases[i]];
                 let val: unknown = row[colName];
                 
                 if (typeVal === 'text') {
@@ -164,12 +172,20 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
         
         // Build select clause with meaningful column names
         let selectClause: string;
+        let typeAliases: string[] = [];
         if (input.selectPaths && input.selectPaths.length > 0) {
           const columnNames = getUniqueColumnNames(input.selectPaths);
+          typeAliases = input.selectPaths.map((_, i) => {
+            let alias = `__type_${i}`;
+            while (columnNames.includes(alias)) {
+              alias += "_t";
+            }
+            return alias;
+          });
           const extracts = input.selectPaths.map((path, i) => {
             validateJsonPath(path);
             queryParams.push(path, path);
-            return `CASE WHEN ${isValidExpr} THEN json_extract(${safeColumn}, ?) ELSE NULL END as "${columnNames[i]}", CASE WHEN ${isValidExpr} THEN json_type(${safeColumn}, ?) ELSE NULL END as "__type_${i}"`;
+            return `CASE WHEN ${isValidExpr} THEN json_extract(${safeColumn}, ?) ELSE NULL END as "${columnNames[i]}", CASE WHEN ${isValidExpr} THEN json_type(${safeColumn}, ?) ELSE NULL END as "${typeAliases[i]}"`;
           });
           selectClause = extracts.join(", ");
         } else {
@@ -258,7 +274,7 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
               for (let i = 0; i < columnNames.length; i++) {
                 const colName = columnNames[i];
                 if (!colName) continue;
-                const typeVal = row[`__type_${i}`];
+                const typeVal = row[typeAliases[i]];
                 let val: unknown = row[colName];
                 
                 if (typeVal === 'text') {
