@@ -418,12 +418,22 @@ function createGeoClusterTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Use ROUND to create grid cells. Cast to REAL to prevent integer division bugs.
+        // We shift longitudes > 180 - (gridSize/2) by -360 degrees to seamlessly wrap across the dateline.
         const sql = `SELECT
                   ROUND(CAST(${latColumn} AS REAL) / ?) * ? as grid_lat,
-                  ROUND(CAST(${lonColumn} AS REAL) / ?) * ? as grid_lon,
+                  ROUND(
+                    CASE 
+                      WHEN CAST(${lonColumn} AS REAL) > 180 - (? / 2.0) THEN CAST(${lonColumn} AS REAL) - 360
+                      ELSE CAST(${lonColumn} AS REAL)
+                    END / ?) * ? as grid_lon,
                   COUNT(*) as point_count,
                   AVG(CAST(${latColumn} AS REAL)) as center_lat,
-                  AVG(CAST(${lonColumn} AS REAL)) as center_lon
+                  AVG(
+                    CASE 
+                      WHEN CAST(${lonColumn} AS REAL) > 180 - (? / 2.0) THEN CAST(${lonColumn} AS REAL) - 360
+                      ELSE CAST(${lonColumn} AS REAL)
+                    END
+                  ) as center_lon
               FROM ${table}
               ${(() => {
                 const { sql: wSql, params: wParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
@@ -440,7 +450,8 @@ function createGeoClusterTool(adapter: SqliteAdapter): ToolDefinition {
 
         const finalQueryParams = [
             input.gridSize, input.gridSize,
-            input.gridSize, input.gridSize,
+            input.gridSize, input.gridSize, input.gridSize,
+            input.gridSize,
             ...queryParams,
             input.limit
         ];
@@ -454,11 +465,17 @@ function createGeoClusterTool(adapter: SqliteAdapter): ToolDefinition {
         for (let i = 0; i < n; i++) {
           const row = rows[i];
           if (row) {
+            let centerLon = Number(row["center_lon"]) || 0;
+            // Normalize longitude back to [-180, 180] if it was shifted
+            if (centerLon <= -180) {
+              centerLon += 360;
+            }
+
             clusters.push({
               clusterId: i + 1,
               center: {
                 latitude: Number(row["center_lat"]) || 0,
-                longitude: Number(row["center_lon"]) || 0,
+                longitude: centerLon,
               },
               pointCount: Number(row["point_count"]) || 0,
             });
