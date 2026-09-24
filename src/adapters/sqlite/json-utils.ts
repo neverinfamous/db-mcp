@@ -349,8 +349,8 @@ export function isValidJsonPath(path: string): boolean {
     return false;
   }
 
-  // Basic validation: alphanumeric, dots, brackets, underscores
-  const pathRegex = /^\$(\.[a-zA-Z_][a-zA-Z0-9_]*|\[\d+\])*$/;
+  // Basic validation: alphanumeric, dots, brackets, underscores, quoted strings, and array syntax including #
+  const pathRegex = /^\$(\.[a-zA-Z_][a-zA-Z0-9_]*|\."[^"]*"|\[\d+\]|\[#[-\d]*\]|\["[^"]*"\]|\['[^']*'\])*$/;
   return pathRegex.test(path);
 }
 
