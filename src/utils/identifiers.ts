@@ -180,6 +180,7 @@ export class InvalidIdentifierError extends Error {
  * @throws InvalidIdentifierError if the identifier is invalid
  */
 export function validateIdentifier(name: string): void {
+  console.error("VALIDATE_IDENTIFIER_CALLED", name, new Error().stack);
   if (!name || typeof name !== "string") {
     throw new InvalidIdentifierError(
       name,
