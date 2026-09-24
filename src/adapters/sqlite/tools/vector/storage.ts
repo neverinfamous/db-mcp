@@ -63,11 +63,29 @@ export function createVectorCreateTableTool(
         const tableName = sanitizeIdentifier(input.tableName);
 
         // Check if table already exists
+        const unqualifiedName = sanitizeIdentifier(input.tableName).replace(/^"|"$/g, "").replace(/^`|`$/g, "").replace(/^\[|\]$/g, "");
+        const tableCheck = await adapter.executeReadQuery(
+          `SELECT name FROM sqlite_master WHERE type='table' AND name COLLATE NOCASE = ? UNION ALL SELECT name FROM sqlite_temp_master WHERE type='table' AND name COLLATE NOCASE = ?`,
+          [unqualifiedName, unqualifiedName]
+        );
+        const tableExists = tableCheck.rows && tableCheck.rows.length > 0;
+
         const { expectedDims } = await validateDimensions(adapter, input.tableName, tableName);
-        if (expectedDims !== undefined && expectedDims !== input.dimensions) {
-          throw new ValidationError(
-            `Vector table '${input.tableName}' already exists with ${expectedDims} dimensions (requested ${input.dimensions})`
-          );
+        
+        if (tableExists) {
+          if (expectedDims !== undefined && expectedDims !== input.dimensions) {
+            throw new ValidationError(
+              `Vector table '${input.tableName}' already exists with ${expectedDims} dimensions (requested ${input.dimensions})`
+            );
+          } else if (expectedDims === undefined) {
+            const pragma = await adapter.executeReadQuery(`PRAGMA table_info(${tableName})`);
+            const cols = (pragma.rows ?? []).map((r: Record<string, unknown>) => typeof r['name'] === 'string' ? r['name'].toLowerCase() : '');
+            if (!cols.includes('id') || !cols.includes('vector')) {
+              throw new ValidationError(
+                `Table '${input.tableName}' already exists but is not a valid vector table (missing 'id' or 'vector' columns)`
+              );
+            }
+          }
         }
 
         const columns = [
