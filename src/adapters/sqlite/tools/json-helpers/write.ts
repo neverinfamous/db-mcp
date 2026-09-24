@@ -516,7 +516,9 @@ export function createJsonCollectionTool(
             try {
               const safeIndexName = quoteSingleIdentifier(indexName);
               const safePath = idx.path.replace(/'/g, "''");
-              const indexSql = `CREATE INDEX ${safeIndexName} ON ${safeTableName}(json_extract(${quoteIdentifier(dataCol)}, '${safePath}'))`;
+              const safeSchema = parsed.schema ? `"${parsed.schema.replace(/"/g, '""')}".` : "";
+              const safeTableUnqualified = `"${parsed.table.replace(/"/g, '""')}"`;
+              const indexSql = `CREATE INDEX ${safeSchema}${safeIndexName} ON ${safeTableUnqualified}(json_extract(${quoteIdentifier(dataCol)}, '${safePath}'))`;
               sqls.push(indexSql);
               await adapter.executeWriteQuery(indexSql, queryParams);
               indexCount++;
