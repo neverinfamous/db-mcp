@@ -156,6 +156,16 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
       }
       const placeholders = columns.map(() => "?").join(", ");
 
+      let savepointName = "";
+      if (input.expectedVersion !== undefined) {
+        savepointName = `upsert_occ_${Date.now()}`;
+        try {
+          await adapter.executeWriteQuery(`SAVEPOINT ${savepointName}`);
+        } catch {
+          savepointName = "";
+        }
+      }
+
       try {
         const safeTable = sanitizeIdentifier(input.table);
         const safeColumns = columns.map(sanitizeIdentifier);
@@ -171,6 +181,10 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
           if (explicitUpdateCols !== undefined) {
             const missingCols = explicitUpdateCols.filter((c) => !columns.includes(c));
             if (missingCols.length > 0) {
+              if (savepointName) {
+                await adapter.executeWriteQuery(`ROLLBACK TO SAVEPOINT ${savepointName}`);
+                await adapter.executeWriteQuery(`RELEASE SAVEPOINT ${savepointName}`);
+              }
               return {
                 ...formatHandlerError(
                   new ValidationError(
@@ -197,13 +211,15 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
             let updateClause = ` ON CONFLICT (${conflictCols}) DO UPDATE SET ${updateSets}`;
             if (input.expectedVersion !== undefined) {
               // OCC Guard: only update if the existing version matches expectedVersion.
-              // Using a parameterized query isn't strictly necessary here since it's a number,
-              // but we can just interpolate the validated integer.
               updateClause += ` WHERE _version = ${input.expectedVersion}`;
             }
             sql += updateClause;
           } else {
             if (input.expectedVersion !== undefined) {
+              if (savepointName) {
+                await adapter.executeWriteQuery(`ROLLBACK TO SAVEPOINT ${savepointName}`);
+                await adapter.executeWriteQuery(`RELEASE SAVEPOINT ${savepointName}`);
+              }
               return {
                 ...formatHandlerError(
                   new ValidationError(
@@ -217,6 +233,10 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
           }
         } else {
           if (input.expectedVersion !== undefined) {
+            if (savepointName) {
+              await adapter.executeWriteQuery(`ROLLBACK TO SAVEPOINT ${savepointName}`);
+              await adapter.executeWriteQuery(`RELEASE SAVEPOINT ${savepointName}`);
+            }
             return {
               ...formatHandlerError(
                 new ValidationError(
@@ -240,25 +260,48 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
             const safeReturning = input.returning.map(c => c === "*" ? "*" : sanitizeIdentifier(c));
             sql += ` RETURNING ${safeReturning.join(", ")}`;
           }
+        } else if (input.expectedVersion !== undefined && savepointName) {
+          sql += ` RETURNING _version`;
         }
 
         const result = await adapter.executeWriteQuery(sql, queryParams);
 
-        if (result.rowsAffected === 0 && input.expectedVersion !== undefined) {
-          return {
-            ...formatHandlerError(
-              new ConflictError(
-                `Version conflict during upsert: expected version ${input.expectedVersion}. Re-read the row and retry.`,
-                "CONFLICT_ERROR",
-                {
-                  conflictType: "version_mismatch",
-                  suggestion:
-                    "Re-read the row to get the current version, then retry the update.",
-                },
+        if (input.expectedVersion !== undefined) {
+          let conflict = false;
+          if (result.rowsAffected === 0) {
+            conflict = true;
+          } else if (savepointName && result.rows && result.rows.length > 0) {
+            const returnedVersion = Number(result.rows[0]._version);
+            const expectedNext = input.expectedVersion === 0 ? 1 : input.expectedVersion + 1;
+            if (returnedVersion !== expectedNext) {
+              conflict = true;
+            }
+          }
+          
+          if (conflict) {
+            if (savepointName) {
+              await adapter.executeWriteQuery(`ROLLBACK TO SAVEPOINT ${savepointName}`);
+              await adapter.executeWriteQuery(`RELEASE SAVEPOINT ${savepointName}`);
+            }
+            return {
+              ...formatHandlerError(
+                new ConflictError(
+                  `Version conflict during upsert: expected version ${input.expectedVersion}. Re-read the row and retry.`,
+                  "CONFLICT_ERROR",
+                  {
+                    conflictType: "version_mismatch",
+                    suggestion:
+                      "Re-read the row to get the current version, then retry the update.",
+                  },
+                ),
               ),
-            ),
-            rowsAffected: 0,
-          };
+              rowsAffected: 0,
+            };
+          }
+        }
+
+        if (savepointName) {
+           await adapter.executeWriteQuery(`RELEASE SAVEPOINT ${savepointName}`);
         }
 
         const response: {
@@ -276,6 +319,12 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
         }
         return response;
       } catch (error: unknown) {
+        if (savepointName) {
+           try {
+              await adapter.executeWriteQuery(`ROLLBACK TO SAVEPOINT ${savepointName}`);
+              await adapter.executeWriteQuery(`RELEASE SAVEPOINT ${savepointName}`);
+           } catch {}
+        }
         return { ...formatHandlerError(error), rowsAffected: 0 };
       }
     },
