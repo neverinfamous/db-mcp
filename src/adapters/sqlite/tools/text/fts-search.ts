@@ -262,14 +262,17 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
         const queryEscaped = sanitizedQuery.replace(/'/g, "''");
 
         let rankExpr: string;
+        let rankAlias: string;
         if (input.format === "bm25") {
           rankExpr = `bm25(${safeTable})`;
+          rankAlias = "bm25";
         } else {
           rankExpr = "rank";
+          rankAlias = "rank";
         }
 
         const selectCols = input.includeRowData ? "*" : "rowid";
-        const sql = `SELECT ${selectCols}, ${rankExpr} as rank FROM ${safeTable} WHERE ${safeTable} MATCH '${queryEscaped}' ORDER BY rank LIMIT ${String(input.limit)}`;
+        const sql = `SELECT ${selectCols}, ${rankExpr} as ${rankAlias} FROM ${safeTable} WHERE ${safeTable} MATCH '${queryEscaped}' ORDER BY ${rankAlias} LIMIT ${String(input.limit)}`;
         const result = await adapter.executeReadQuery(sql, queryParams);
 
         return {
