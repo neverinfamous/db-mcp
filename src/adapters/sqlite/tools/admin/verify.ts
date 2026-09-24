@@ -253,7 +253,7 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
         const validIndexes = [];
         for (const row of rawIndexes) {
           const indexName = row["name"] as string;
-          if (input.excludeSystemIndexes && isSpatialiteSystemIndex(indexName)) {
+          if (input.excludeSystemIndexes && (isSpatialiteSystemIndex(indexName) || indexName.toLowerCase().startsWith("sqlite_autoindex_"))) {
             continue;
           }
           validIndexes.push(row);

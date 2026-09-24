@@ -84,6 +84,7 @@ export function createPragmaDatabaseListTool(
         const isMemory = configuredPath === ":memory:" && mainDbRow?.["file"] === "";
         const internalPathDiffers =
           !isMemory &&
+          configuredPath !== undefined &&
           mainDbRow !== undefined &&
           typeof mainDbRow["file"] === "string" &&
           normalize(mainDbRow["file"]) !== normalize(configuredPath);
