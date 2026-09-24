@@ -49,7 +49,7 @@ export const TextValidateSchema = z.object({
     .string()
     .optional()
     .describe("Deprecated: Use conditions instead"),
-  limit: z.preprocess(coerceNumber, z.number().int().positive().optional().default(100)),
+  limit: z.preprocess(coerceNumber, z.number().int().positive().max(10000).optional().default(100)).describe("Maximum number of rows to return"),
   maxInvalid: z.preprocess(
     coerceNumber,
     z

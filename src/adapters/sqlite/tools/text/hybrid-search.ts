@@ -15,7 +15,6 @@ import {
 import { cosineSimilarity, euclideanDistance, dotProduct, parseVector } from "../vector/helpers.js";
 import { validateDimensions } from "../vector/storage.js";
 import { sanitizeFtsQuery } from "./helpers.js";
-import { quoteIdentifier } from "../../../../utils/index.js";
 
 /**
  * Hybrid Search combining FTS and Vector similarity via RRF
