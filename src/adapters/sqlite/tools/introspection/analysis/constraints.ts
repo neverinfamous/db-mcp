@@ -202,9 +202,9 @@ export function createConstraintAnalysisTool(
                 }
               }
 
-              // Also treat primary key columns as indexed (SQLite auto-indexes them, and we treat any PK col as passing for simplicity since we don't know the exact PK order here)
+              // Also treat the leading primary key column as indexed (SQLite auto-indexes the PK)
               for (const col of columns) {
-                if (col.pk !== 0) {
+                if (col.pk === 1) {
                   indexedColumns.add(col.name.toLowerCase());
                 }
               }

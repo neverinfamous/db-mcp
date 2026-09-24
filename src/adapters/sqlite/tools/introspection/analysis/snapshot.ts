@@ -238,7 +238,7 @@ export async function captureSchemaSnapshot(
           const cols = columnsByTable.get(tableName) ?? [];
           const columns = cols.map((c) => ({
             name: c["name"] as string,
-            type: (c["type"] as string) || "TEXT",
+            type: typeof c["type"] === "string" ? c["type"] : "UNKNOWN",
             nullable: (c["notnull"] as number) === 0,
             primaryKey: (c["pk"] as number) > 0,
             defaultValue: c["dflt_value"] ?? undefined,
