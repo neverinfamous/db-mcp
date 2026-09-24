@@ -134,6 +134,107 @@ function splitSqlStatements(sql: string): string[] {
 }
 
 // =============================================================================
+// Helper: Strip comments and literals for safe regex analysis
+// =============================================================================
+
+function stripCommentsAndLiterals(sql: string): string {
+  let result = "";
+  let i = 0;
+  let inSingleQuote = false;
+  let inDoubleQuote = false;
+  let inBacktick = false;
+  let inBracket = false;
+  let inLineComment = false;
+  let inBlockComment = false;
+
+  while (i < sql.length) {
+    const ch = sql[i] ?? "";
+    const nextCh = sql[i + 1] ?? "";
+
+    if (inLineComment) {
+      if (ch === "\n") {
+        inLineComment = false;
+        result += ch;
+      }
+      i++;
+    } else if (inBlockComment) {
+      if (ch === "*" && nextCh === "/") {
+        inBlockComment = false;
+        i += 2;
+      } else {
+        i++;
+      }
+    } else if (inSingleQuote) {
+      if (ch === "'") {
+        if (nextCh === "'") {
+          i += 2; // skip escaped quote
+        } else {
+          inSingleQuote = false;
+          result += "'";
+          i++;
+        }
+      } else {
+        i++;
+      }
+    } else if (inDoubleQuote) {
+      if (ch === '"') {
+        if (nextCh === '"') {
+          i += 2; // skip escaped quote
+        } else {
+          inDoubleQuote = false;
+          result += '"';
+          i++;
+        }
+      } else {
+        i++;
+      }
+    } else if (inBacktick) {
+      if (ch === "`") {
+        inBacktick = false;
+        result += "`";
+      }
+      i++;
+    } else if (inBracket) {
+      if (ch === "]") {
+        inBracket = false;
+        result += "]";
+      }
+      i++;
+    } else {
+      if (ch === "-" && nextCh === "-") {
+        inLineComment = true;
+        i += 2;
+      } else if (ch === "/" && nextCh === "*") {
+        inBlockComment = true;
+        i += 2;
+      } else if (ch === "'") {
+        inSingleQuote = true;
+        result += "'";
+        i++;
+      } else if (ch === '"') {
+        // We preserve the quotes in the result so regexes still see them if needed
+        // but we skip the content. (For analysis, we don't need the content).
+        inDoubleQuote = true;
+        result += '"';
+        i++;
+      } else if (ch === "`") {
+        inBacktick = true;
+        result += "`";
+        i++;
+      } else if (ch === "[") {
+        inBracket = true;
+        result += "[";
+        i++;
+      } else {
+        result += ch;
+        i++;
+      }
+    }
+  }
+  return result;
+}
+
+// =============================================================================
 // Tool Creator
 // =============================================================================
 
@@ -236,10 +337,11 @@ export function createMigrationRisksTool(
               .trim();
             if (cleanedPart.length === 0) continue;
 
-            const upper = cleanedPart.toUpperCase();
+            const analyzedPart = stripCommentsAndLiterals(cleanedPart);
+            const upper = analyzedPart.toUpperCase();
 
             // Track table creations in this batch to prevent false alarms on DROP
-            if (/^CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TABLE/i.test(cleanedPart)) {
+            if (/^CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TABLE/i.test(analyzedPart)) {
               const createTableRegex =
                 /CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:(?:\w+|"(?:[^"]|"")+"|'(?:[^']|'')+'|`(?:[^`]|``)+`|\[[^\]]+\])\.)?(?:"((?:[^"]|"")+)"|'((?:[^']|'')*)'|`((?:[^`]|``)+)`|\[([^\]]+)\]|(\w+))/i;
               const match = createTableRegex.exec(cleanedPart);
@@ -308,8 +410,8 @@ export function createMigrationRisksTool(
             }
 
             // ALTER TABLE limitations
-            if (/^ALTER\s+TABLE/i.test(cleanedPart)) {
-              if (/\bDROP\s+COLUMN\b/i.test(cleanedPart)) {
+            if (/^ALTER\s+TABLE/i.test(analyzedPart)) {
+              if (/\bDROP\s+COLUMN\b/i.test(analyzedPart)) {
                 addRisk(
                   "high",
                   "alter_limitation",
@@ -317,7 +419,7 @@ export function createMigrationRisksTool(
                   "Verify SQLite version >= 3.35.0, or use the copy-table strategy.",
                 );
               }
-              if (/\bRENAME\s+COLUMN\b/i.test(cleanedPart)) {
+              if (/\bRENAME\s+COLUMN\b/i.test(analyzedPart)) {
                 addRisk(
                   "medium",
                   "alter_limitation",
@@ -325,9 +427,9 @@ export function createMigrationRisksTool(
                   "Verify SQLite version >= 3.25.0.",
                 );
               }
-              const isAddColumn = /\bADD\s+(?:COLUMN\s+)?/i.test(cleanedPart);
-              if (isAddColumn && /\bNOT\s+NULL\b/i.test(cleanedPart)) {
-                if (!/\bDEFAULT\b/i.test(cleanedPart)) {
+              const isAddColumn = /\bADD\s+(?:COLUMN\s+)?/i.test(analyzedPart);
+              if (isAddColumn && /\bNOT\s+NULL\b/i.test(analyzedPart)) {
+                if (!/\bDEFAULT\b/i.test(analyzedPart)) {
                   addRisk(
                     "high",
                     "alter_limitation",
@@ -336,7 +438,7 @@ export function createMigrationRisksTool(
                   );
                 }
               }
-              if (isAddColumn && /\bPRIMARY\s+KEY\b/i.test(cleanedPart)) {
+              if (isAddColumn && /\bPRIMARY\s+KEY\b/i.test(analyzedPart)) {
                 addRisk(
                   "critical",
                   "alter_limitation",
@@ -344,7 +446,7 @@ export function createMigrationRisksTool(
                   "Use the copy-table strategy: create new table, copy data, drop old, rename.",
                 );
               }
-              if (isAddColumn && /\bUNIQUE\b/i.test(cleanedPart)) {
+              if (isAddColumn && /\bUNIQUE\b/i.test(analyzedPart)) {
                 addRisk(
                   "high",
                   "alter_limitation",
@@ -352,7 +454,7 @@ export function createMigrationRisksTool(
                   "Verify no duplicate values exist, or add the column as nullable first.",
                 );
               }
-              if (/\bADD\s+CONSTRAINT\b/i.test(cleanedPart)) {
+              if (/\bADD\s+CONSTRAINT\b/i.test(analyzedPart)) {
                 addRisk(
                   "critical",
                   "alter_limitation",
@@ -363,7 +465,7 @@ export function createMigrationRisksTool(
             }
 
             // DROP TABLE risks
-            if (/^DROP\s+TABLE/i.test(cleanedPart)) {
+            if (/^DROP\s+TABLE/i.test(analyzedPart)) {
               const dropTableRegex =
                 /DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:(?:\w+|"(?:[^"]|"")+"|'(?:[^']|'')+'|`(?:[^`]|``)+`|\[[^\]]+\])\.)?(?:"((?:[^"]|"")+)"|'((?:[^']|'')*)'|`((?:[^`]|``)+)`|\[([^\]]+)\]|(\w+))/i;
               const tableMatch = dropTableRegex.exec(cleanedPart);
@@ -407,7 +509,7 @@ export function createMigrationRisksTool(
                   `Back up data first with sqlite_backup or export the table.${dependentInfo ? " Handle or drop dependent tables first." : ""}`,
                 );
               } else if (tableName !== undefined && tableName !== null) {
-                const hasIfExists = /\bIF\s+EXISTS\b/i.test(cleanedPart);
+                const hasIfExists = /\bIF\s+EXISTS\b/i.test(analyzedPart);
                 if (hasIfExists) {
                   addRisk(
                     "low",
@@ -433,7 +535,7 @@ export function createMigrationRisksTool(
             }
 
           // DROP INDEX risks
-          if (/^DROP\s+INDEX/i.test(cleanedPart)) {
+          if (/^DROP\s+INDEX/i.test(analyzedPart)) {
             addRisk(
               "medium",
               "index_removal",
@@ -443,7 +545,7 @@ export function createMigrationRisksTool(
           }
 
           // DELETE without WHERE
-          if (/^DELETE\b/i.test(cleanedPart) && !/\bWHERE\b/i.test(cleanedPart)) {
+          if (/^DELETE\b/i.test(analyzedPart) && !/\bWHERE\b/i.test(analyzedPart)) {
             addRisk(
               "critical",
               "data_loss",
@@ -453,7 +555,7 @@ export function createMigrationRisksTool(
           }
 
           // VACUUM considerations
-          if (/^VACUUM\b/i.test(cleanedPart)) {
+          if (/^VACUUM\b/i.test(analyzedPart)) {
             addRisk(
               "medium",
               "performance",
@@ -489,7 +591,7 @@ export function createMigrationRisksTool(
           }
 
           // PRAGMA writable_schema
-          if (/^PRAGMA\s+writable_schema\s*=\s*(?:1|ON|TRUE)/i.test(cleanedPart)) {
+          if (/^PRAGMA\s+writable_schema\s*=\s*(?:1|ON|TRUE)/i.test(analyzedPart)) {
             addRisk(
               "critical",
               "corruption",
@@ -499,7 +601,7 @@ export function createMigrationRisksTool(
           }
 
           // sqlite_master direct modification
-          if (/^(?:UPDATE|DELETE|INSERT)\s+(?:INTO\s+)?sqlite_master\b/i.test(cleanedPart)) {
+          if (/^(?:UPDATE|DELETE|INSERT)\s+(?:INTO\s+)?sqlite_master\b/i.test(analyzedPart)) {
             addRisk(
               "critical",
               "corruption",
