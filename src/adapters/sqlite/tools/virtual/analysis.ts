@@ -118,7 +118,10 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
             FROM dbstat('${dbNameEscaped}')`;
 
           if (tableName !== undefined) {
-            sql += ` WHERE name = '${tableName.replace(/'/g, "''")}'`;
+            let dbstatName = tableName;
+            if (tableName === 'sqlite_master') dbstatName = 'sqlite_schema';
+            if (tableName === 'sqlite_temp_master') dbstatName = 'sqlite_temp_schema';
+            sql += ` WHERE name = '${dbstatName.replace(/'/g, "''")}'`;
           } else if (input.excludeSystemTables) {
             sql += allowedTablesSql;
           }
@@ -146,13 +149,18 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
           }
 
           if (tableName !== undefined && tables.length === 0) {
-            const schemaPrefix = dbName === "main" ? "" : `${quoteIdentifier(dbName)}.`;
-            const tableCheck = await adapter.executeQuery(
-              `SELECT name FROM ${schemaPrefix}sqlite_master WHERE type IN ('table', 'index') AND name='${tableName.replace(/'/g, "''")}'`
-            );
-            if (!tableCheck.rows || tableCheck.rows.length === 0) {
+            const isSys = tableName === 'sqlite_master' || tableName === 'sqlite_schema' || tableName === 'sqlite_temp_master' || tableName === 'sqlite_temp_schema';
+            let exists = isSys;
+            if (!exists) {
+              const schemaPrefix = dbName === "main" ? "" : `${quoteIdentifier(dbName)}.`;
+              const tableCheck = await adapter.executeQuery(
+                `SELECT name FROM ${schemaPrefix}sqlite_master WHERE type IN ('table', 'index') AND name='${tableName.replace(/'/g, "''")}'`
+              );
+              exists = !!(tableCheck.rows && tableCheck.rows.length > 0);
+            }
+            if (!exists) {
               throw new ResourceNotFoundError(
-                `Table '${input.table}' not found`,
+                `Table '${input.table}' not found (summarize)`,
                 "TABLE_NOT_FOUND",
                 {
                   suggestion: "Run sqlite_list_tables to see available tables",
@@ -176,7 +184,10 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
                     FROM dbstat('${dbNameEscaped}')`;
 
         if (tableName !== undefined) {
-          sql += ` WHERE name = '${tableName.replace(/'/g, "''")}'`;
+          let dbstatName = tableName;
+          if (tableName === 'sqlite_master') dbstatName = 'sqlite_schema';
+          if (tableName === 'sqlite_temp_master') dbstatName = 'sqlite_temp_schema';
+          sql += ` WHERE name = '${dbstatName.replace(/'/g, "''")}'`;
         } else if (input.excludeSystemTables) {
           sql += allowedTablesSql;
         }
@@ -187,13 +198,18 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
         const stats = result.rows ?? [];
 
         if (tableName !== undefined && stats.length === 0) {
-          const schemaPrefix = dbName === "main" ? "" : `${quoteIdentifier(dbName)}.`;
-          const tableCheck = await adapter.executeQuery(
-            `SELECT name FROM ${schemaPrefix}sqlite_master WHERE type IN ('table', 'index') AND name='${tableName.replace(/'/g, "''")}'`
-          );
-          if (!tableCheck.rows || tableCheck.rows.length === 0) {
+          const isSys = tableName === 'sqlite_master' || tableName === 'sqlite_schema' || tableName === 'sqlite_temp_master' || tableName === 'sqlite_temp_schema';
+          let exists = isSys;
+          if (!exists) {
+            const schemaPrefix = dbName === "main" ? "" : `${quoteIdentifier(dbName)}.`;
+            const tableCheck = await adapter.executeQuery(
+              `SELECT name FROM ${schemaPrefix}sqlite_master WHERE type IN ('table', 'index') AND name='${tableName.replace(/'/g, "''")}'`
+            );
+            exists = !!(tableCheck.rows && tableCheck.rows.length > 0);
+          }
+          if (!exists) {
             throw new ResourceNotFoundError(
-              `Table '${input.table}' not found`,
+              `Table '${input.table}' not found (raw)`,
               "TABLE_NOT_FOUND",
               {
                 suggestion: "Run sqlite_list_tables to see available tables",
@@ -238,12 +254,20 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
           const schemaPrefix = typeof dbName === "string" && dbName !== "main" ? `${quoteIdentifier(dbName)}.` : "";
 
           // Check if table exists
-          const tableCheck = await adapter.executeReadQuery(
-            `SELECT name, type FROM ${schemaPrefix}sqlite_master WHERE type IN ('table', 'index') AND name='${escapedTable}'`,
-          );
-          if (!tableCheck.rows || tableCheck.rows.length === 0) {
+          const isSys = escapedTable === 'sqlite_master' || escapedTable === 'sqlite_schema' || escapedTable === 'sqlite_temp_master' || escapedTable === 'sqlite_temp_schema';
+          let exists = isSys;
+          let tableCheck: { rows?: Record<string, unknown>[] } = { rows: [] };
+          if (!exists) {
+            tableCheck = await adapter.executeReadQuery(
+              `SELECT name, type FROM ${schemaPrefix}sqlite_master WHERE type IN ('table', 'index') AND name='${escapedTable}'`,
+            );
+            exists = !!(tableCheck.rows && tableCheck.rows.length > 0);
+          } else {
+            tableCheck = { rows: [{ type: 'table' }] };
+          }
+          if (!exists) {
             throw new ResourceNotFoundError(
-              `Table '${input.table}' not found`,
+              `Table '${input.table}' not found (fallback)`,
               "TABLE_NOT_FOUND",
               {
                 suggestion: "Run sqlite_list_tables to see available tables",
@@ -253,7 +277,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
             );
           }
 
-          const objType = (tableCheck.rows[0]?.["type"] as string) ?? "table";
+          const objType = (tableCheck.rows?.[0]?.["type"] as string) ?? "table";
           let rowCount = 0;
           if (objType === "table") {
             // Get row count for the specific table
