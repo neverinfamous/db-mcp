@@ -59,7 +59,7 @@ export function createGeometryTransformTool(adapter: NativeSqliteAdapter): ToolD
             // Auto-simplify buffer output with adaptive tolerance based on buffer distance
             // Tolerance scales with distance (1% of buffer distance) for effective vertex reduction
             // Use simplifyTolerance: 0 to disable, or specify custom tolerance
-            const defaultTolerance = Math.max(0.0001, Math.abs(input.distance) * 0.01);
+            const defaultTolerance = Math.abs(input.distance) * 0.01;
             const tolerance = input.simplifyTolerance ?? defaultTolerance;
             
             if (tolerance < 0) {
