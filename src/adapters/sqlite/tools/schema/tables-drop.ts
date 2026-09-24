@@ -69,7 +69,7 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
       
       let tableExists = false;
       try {
-        const checkResult = await adapter.executeReadQuery(checkQuery, [tableNameToCheck]);
+        const checkResult = await adapter.executeQuery(checkQuery, [tableNameToCheck]);
         tableExists = (checkResult.rows?.length ?? 0) > 0;
       } catch {
         // If querying sqlite_master fails (e.g. unknown schema), table doesn't exist
@@ -107,7 +107,7 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
             if (parsed.schema) {
               triggerQuery = `SELECT name, sql FROM ${quoteIdentifier(parsed.schema)}.sqlite_master WHERE type='trigger' AND name IN (?, ?, ?)`;
             }
-            const triggersResult = await adapter.executeReadQuery(
+            const triggersResult = await adapter.executeQuery(
               triggerQuery,
               [...triggerNames],
             );

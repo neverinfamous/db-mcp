@@ -108,7 +108,7 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
         }
         
         try {
-          const existsResult = await adapter.executeReadQuery(checkQuery, [tableNameToCheck]);
+          const existsResult = await adapter.executeQuery(checkQuery, [tableNameToCheck]);
           tableExisted = (existsResult.rows?.length ?? 0) > 0;
         } catch {
           // If querying sqlite_master fails (e.g. unknown schema), assume it doesn't exist
