@@ -161,23 +161,19 @@ export function createJsonUpdateTool(adapter: SqliteAdapter): ToolDefinition {
 
         if (input.expectedVersion === undefined) {
           try {
-            const sqlCheck = `SELECT m.name as tableName FROM sqlite_master m JOIN pragma_table_info(m.name) p WHERE m.name = ? AND lower(p.name) = '_version' LIMIT 1`;
-            const versionCheck = await adapter.executeReadQuery(sqlCheck, [input.table]);
-            if (versionCheck.rows && versionCheck.rows.length > 0 && versionCheck.rows[0]) {
-              const tableName = versionCheck.rows[0]["tableName"] as string;
-              return formatHandlerError(
-                new ConflictError(
-                  `expectedVersion is required when updating versioned table '${tableName}'`,
-                  "CONFLICT_ERROR",
-                  {
-                    conflictType: "missing_expected_version",
-                    suggestion: "Use sqlite_check_version to get the current version, then include expectedVersion in your request.",
-                  }
-                )
-              );
-            }
+            await validateColumnExists(adapter, input.table, "_version");
+            return formatHandlerError(
+              new ConflictError(
+                `expectedVersion is required when updating versioned table '${input.table}'`,
+                "CONFLICT_ERROR",
+                {
+                  conflictType: "missing_expected_version",
+                  suggestion: "Use sqlite_check_version to get the current version, then include expectedVersion in your request.",
+                }
+              )
+            );
           } catch {
-            // ignore
+            // ignore if _version does not exist
           }
         } else {
           whereSql = whereSql ? `(${whereSql}) AND _version = ?` : `_version = ?`;
@@ -280,23 +276,19 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
 
         if (input.expectedVersion === undefined) {
           try {
-            const sqlCheck = `SELECT m.name as tableName FROM sqlite_master m JOIN pragma_table_info(m.name) p WHERE m.name = ? AND lower(p.name) = '_version' LIMIT 1`;
-            const versionCheck = await adapter.executeReadQuery(sqlCheck, [input.table]);
-            if (versionCheck.rows && versionCheck.rows.length > 0 && versionCheck.rows[0]) {
-              const tableName = versionCheck.rows[0]["tableName"] as string;
-              return formatHandlerError(
-                new ConflictError(
-                  `expectedVersion is required when updating versioned table '${tableName}'`,
-                  "CONFLICT_ERROR",
-                  {
-                    conflictType: "missing_expected_version",
-                    suggestion: "Use sqlite_check_version to get the current version, then include expectedVersion in your request.",
-                  }
-                )
-              );
-            }
+            await validateColumnExists(adapter, input.table, "_version");
+            return formatHandlerError(
+              new ConflictError(
+                `expectedVersion is required when updating versioned table '${input.table}'`,
+                "CONFLICT_ERROR",
+                {
+                  conflictType: "missing_expected_version",
+                  suggestion: "Use sqlite_check_version to get the current version, then include expectedVersion in your request.",
+                }
+              )
+            );
           } catch {
-            // ignore
+            // ignore if _version does not exist
           }
         } else {
           whereSql = whereSql ? `(${whereSql}) AND _version = ?` : `_version = ?`;
