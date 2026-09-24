@@ -1,0 +1,11 @@
+{
+  "name": "db-mcp",
+  "version": "5.0.1",
+  "transport": "stdio",
+  "databases": [
+    {
+      "type": "sqlite",
+      "connectionString": "C:/Users/chris/Desktop/db-mcp/data/test.db"
+    }
+  ]
+}

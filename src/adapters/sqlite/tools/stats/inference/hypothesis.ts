@@ -74,16 +74,15 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
 
           const statsResult = await adapter.executeReadQuery(
             `SELECT COUNT(*) as n, AVG(${safeColumn}) as mean,
-                    SUM((${safeColumn} - (SELECT AVG(${safeColumn}) FROM ${safeTable} WHERE typeof(${safeColumn}) IN ('integer', 'real') AND ${safeColumn} > -9e999 AND ${safeColumn} < 9e999${conditions})) *
-                        (${safeColumn} - (SELECT AVG(${safeColumn}) FROM ${safeTable} WHERE typeof(${safeColumn}) IN ('integer', 'real') AND ${safeColumn} > -9e999 AND ${safeColumn} < 9e999${conditions}))) /
-                    (COUNT(*) - 1) as variance
+                    SUM(${safeColumn} * ${safeColumn}) as sum_sq
              FROM ${safeTable} WHERE typeof(${safeColumn}) IN ('integer', 'real') AND ${safeColumn} > -9e999 AND ${safeColumn} < 9e999${conditions}`,
-             [...whereParams, ...whereParams, ...whereParams]
+             [...whereParams]
           );
 
           const n = Number(statsResult.rows?.[0]?.["n"] ?? 0);
           const mean = Number(statsResult.rows?.[0]?.["mean"] ?? 0);
-          const variance = Number(statsResult.rows?.[0]?.["variance"] ?? 0);
+          const sumSq = Number(statsResult.rows?.[0]?.["sum_sq"] ?? 0);
+          const variance = n > 1 ? Math.max(0, (sumSq - n * mean * mean) / (n - 1)) : 0;
           const stdDev = Math.sqrt(variance);
           const df = n - 1;
 
@@ -146,28 +145,23 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
             `SELECT
                COUNT(CASE WHEN typeof(${safeColumn}) IN ('integer', 'real') AND ${safeColumn} > -9e999 AND ${safeColumn} < 9e999 THEN ${safeColumn} END) as n1,
                AVG(CASE WHEN typeof(${safeColumn}) IN ('integer', 'real') AND ${safeColumn} > -9e999 AND ${safeColumn} < 9e999 THEN ${safeColumn} END) as mean1,
-               SUM(CASE WHEN typeof(${safeColumn}) IN ('integer', 'real') AND ${safeColumn} > -9e999 AND ${safeColumn} < 9e999 THEN
-                   (${safeColumn} - (SELECT AVG(${safeColumn}) FROM ${safeTable} WHERE typeof(${safeColumn}) IN ('integer', 'real') AND ${safeColumn} > -9e999 AND ${safeColumn} < 9e999${conditions})) *
-                   (${safeColumn} - (SELECT AVG(${safeColumn}) FROM ${safeTable} WHERE typeof(${safeColumn}) IN ('integer', 'real') AND ${safeColumn} > -9e999 AND ${safeColumn} < 9e999${conditions}))
-               END) /
-               (COUNT(CASE WHEN typeof(${safeColumn}) IN ('integer', 'real') AND ${safeColumn} > -9e999 AND ${safeColumn} < 9e999 THEN ${safeColumn} END) - 1) as var1,
+               SUM(CASE WHEN typeof(${safeColumn}) IN ('integer', 'real') AND ${safeColumn} > -9e999 AND ${safeColumn} < 9e999 THEN ${safeColumn} * ${safeColumn} END) as sum_sq1,
                COUNT(CASE WHEN typeof(${safeColumn2}) IN ('integer', 'real') AND ${safeColumn2} > -9e999 AND ${safeColumn2} < 9e999 THEN ${safeColumn2} END) as n2,
                AVG(CASE WHEN typeof(${safeColumn2}) IN ('integer', 'real') AND ${safeColumn2} > -9e999 AND ${safeColumn2} < 9e999 THEN ${safeColumn2} END) as mean2,
-               SUM(CASE WHEN typeof(${safeColumn2}) IN ('integer', 'real') AND ${safeColumn2} > -9e999 AND ${safeColumn2} < 9e999 THEN
-                   (${safeColumn2} - (SELECT AVG(${safeColumn2}) FROM ${safeTable} WHERE typeof(${safeColumn2}) IN ('integer', 'real') AND ${safeColumn2} > -9e999 AND ${safeColumn2} < 9e999${conditions})) *
-                   (${safeColumn2} - (SELECT AVG(${safeColumn2}) FROM ${safeTable} WHERE typeof(${safeColumn2}) IN ('integer', 'real') AND ${safeColumn2} > -9e999 AND ${safeColumn2} < 9e999${conditions}))
-               END) /
-               (COUNT(CASE WHEN typeof(${safeColumn2}) IN ('integer', 'real') AND ${safeColumn2} > -9e999 AND ${safeColumn2} < 9e999 THEN ${safeColumn2} END) - 1) as var2
+               SUM(CASE WHEN typeof(${safeColumn2}) IN ('integer', 'real') AND ${safeColumn2} > -9e999 AND ${safeColumn2} < 9e999 THEN ${safeColumn2} * ${safeColumn2} END) as sum_sq2
              FROM ${safeTable} WHERE 1=1${conditions}`,
-             [...whereParams, ...whereParams, ...whereParams, ...whereParams, ...whereParams]
+             [...whereParams]
           );
 
           const n1 = Number(statsResult.rows?.[0]?.["n1"] ?? 0);
           const n2 = Number(statsResult.rows?.[0]?.["n2"] ?? 0);
           const mean1 = Number(statsResult.rows?.[0]?.["mean1"] ?? 0);
           const mean2 = Number(statsResult.rows?.[0]?.["mean2"] ?? 0);
-          const var1 = Number(statsResult.rows?.[0]?.["var1"] ?? 0);
-          const var2 = Number(statsResult.rows?.[0]?.["var2"] ?? 0);
+          const sumSq1 = Number(statsResult.rows?.[0]?.["sum_sq1"] ?? 0);
+          const sumSq2 = Number(statsResult.rows?.[0]?.["sum_sq2"] ?? 0);
+          
+          const var1 = n1 > 1 ? Math.max(0, (sumSq1 - n1 * mean1 * mean1) / (n1 - 1)) : 0;
+          const var2 = n2 > 1 ? Math.max(0, (sumSq2 - n2 * mean2 * mean2) / (n2 - 1)) : 0;
 
           if (n1 < 2 || n2 < 2) {
             throw new DbMcpError(
