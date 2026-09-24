@@ -19,9 +19,13 @@ function cleanAndNormalizeExplainSql(rawSql: string): string {
     sql = sql.replace(/^\s*--[^\r\n]*/, "").trim();
     // Strip leading multi-line comments
     sql = sql.replace(/^\s*\/\*[\s\S]*?\*\//, "").trim();
-    // Strip leading EXPLAIN QUERY PLAN or EXPLAIN if already present
-    if (/^EXPLAIN(?:\s+QUERY\s+PLAN)?\b/i.test(sql)) {
-      sql = sql.replace(/^EXPLAIN(?:\s+QUERY\s+PLAN)?\b\s*/i, "").trim();
+    // Strip EXPLAIN
+    if (/^EXPLAIN\b/i.test(sql)) {
+      sql = sql.replace(/^EXPLAIN\b/i, "").trim();
+    }
+    // Strip QUERY PLAN
+    if (/^QUERY\s+PLAN\b/i.test(sql)) {
+      sql = sql.replace(/^QUERY\s+PLAN\b/i, "").trim();
     }
     if (sql === prev) break;
   }
