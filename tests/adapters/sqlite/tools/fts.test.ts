@@ -186,7 +186,7 @@ describe("FTS Tools", () => {
         format: "bm25",
       })) as any;
       expect(matchInfo.success).toBe(true);
-      expect(matchInfo.results[0].rank).toBeDefined();
+      expect(matchInfo.results[0].bm25).toBeDefined();
     });
 
     it("should generate headlines", async () => {

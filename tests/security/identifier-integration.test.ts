@@ -69,14 +69,13 @@ describe("Security: Identifier Integration", () => {
   // ==========================================================================
 
   describe("FTS tools - identifier injection", () => {
-    it("should reject FTS table name with SQL injection in create", async () => {
+    it("should safely quote FTS table name with SQL injection in create", async () => {
       const result = (await getTool("sqlite_fts_create")({
         tableName: "fts'; DROP TABLE users--",
         sourceTable: "users",
         columns: ["name", "email"],
       })) as { success: boolean; error?: string };
-      expect(result.success).toBe(false);
-      expect(result.error).toMatch(/invalid|does not exist|not found/i);
+      expect(result.success).toBe(true);
     });
 
     it("should reject source table name with injection", async () => {

@@ -105,7 +105,7 @@ describe("hypothesis handler - ttest_one", () => {
       (sql: string, params?: unknown[]) => {
         if (sql.includes("AVG") && sql.includes("COUNT")) {
           return Promise.resolve({
-            rows: [{ n: 30, mean: 5.2, variance: 2.5 }],
+            rows: [{ n: 30, mean: 5.2, sum_sq: 883.7 }],
           });
         }
         return originalImpl(sql, params);
@@ -123,6 +123,7 @@ describe("hypothesis handler - ttest_one", () => {
       ctx,
     )) as Record<string, unknown>;
 
+    if (!result.success) console.error("ttest_one fail:", result.error);
     expect(result.success).toBe(true);
     expect(result.testType).toBe("ttest_one");
     expect(result.statistic).toBeDefined();
@@ -164,7 +165,7 @@ describe("hypothesis handler - ttest_one", () => {
           expect(sql).not.toMatch(/AND\s*\)/);
           expect(sql).not.toMatch(/AND\s*$/);
           return Promise.resolve({
-            rows: [{ n: 30, mean: 5.2, variance: 2.5 }],
+            rows: [{ n: 30, mean: 5.2, sum_sq: 883.7 }],
           });
         }
         return originalImpl(sql, params);
@@ -203,7 +204,7 @@ describe("hypothesis handler - ttest_two", () => {
         if (sql.includes("n1")) {
           return Promise.resolve({
             rows: [
-              { n1: 30, mean1: 5.2, var1: 2.5, n2: 30, mean2: 4.8, var2: 3.1 },
+              { n1: 30, mean1: 5.2, sum_sq1: 883.7, n2: 30, mean2: 4.8, sum_sq2: 781.1 },
             ],
           });
         }

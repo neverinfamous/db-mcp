@@ -113,8 +113,8 @@ test.describe("Payload Contracts: FTS5", () => {
 
       const results = payload.results as Record<string, unknown>[];
       if (results.length > 0) {
-        // bm25 results should have a rank field
-        expect(results[0]).toHaveProperty("rank");
+        // bm25 results should have a bm25 field
+        expect(results[0]).toHaveProperty("bm25");
       }
     } finally {
       await client.close();

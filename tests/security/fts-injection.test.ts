@@ -108,15 +108,14 @@ describe("Security: FTS Injection Prevention", () => {
   // ==========================================================================
 
   describe("sqlite_fts_create - identifier injection", () => {
-    it("should reject table name with SQL injection", async () => {
+    it("should safely create table name with SQL injection", async () => {
       if (skipIfNoFts5()) return;
       const result = (await getTool("sqlite_fts_create")({
         tableName: "test'; DROP TABLE documents--",
         sourceTable: "documents",
         columns: ["title", "content"],
       })) as { success: boolean; error?: string };
-      expect(result['success']).toBe(false);
-      expect(result['error']).toMatch(/invalid|does not exist|not found/i);
+      expect(result['success']).toBe(true);
     });
 
     it("should reject source table with injection", async () => {

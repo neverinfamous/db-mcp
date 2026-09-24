@@ -9,8 +9,6 @@ import type { SqliteAdapter } from "../sqlite-adapter.js";
 import type { ToolDefinition, RequestContext } from "../../../types/index.js";
 import { idempotent } from "../../../utils/annotations.js";
 import { 
-  sanitizeTableName, 
-  sanitizeColumnRef,
   parseTableReference,
   quoteIdentifier,
   quoteSingleIdentifier
@@ -86,9 +84,6 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Quote identifiers to properly support schema.table notation and prevent injection
-        const safeSourceTable = quoteIdentifier(input.sourceTable);
-        if (input.contentTable) quoteIdentifier(input.contentTable);
-
         const safeTargetTable = quoteIdentifier(targetTableName);
         
         const safeColumns = input.columns.map(c => quoteSingleIdentifier(c));
