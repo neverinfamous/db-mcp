@@ -169,6 +169,15 @@ export async function validatePartitionByColumns(
 
   for (const col of columns) {
     const colName = col.replace(/^["`[]|["`\]]$/g, "");
+    
+    // Reject expression-like tokens (CWE-89 remediation parity with validateOrderByColumns)
+    if (/[;()+*/]/.test(colName)) {
+      throw new ValidationError(
+        `Invalid PARTITION BY expression: '${colName}' contains disallowed characters. Only column names are permitted.`,
+        "NATIVE_WINDOW_INVALID_PARTITIONBY",
+      );
+    }
+
     if (colName.includes(".")) {
       const segments = colName.split(".");
       for (const segment of segments) {
