@@ -270,8 +270,8 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
           let conflict = false;
           if (result.rowsAffected === 0) {
             conflict = true;
-          } else if (savepointName && result.rows && result.rows.length > 0) {
-            const returnedVersion = Number(result.rows[0]._version);
+          } else if (savepointName && result.rows && result.rows.length > 0 && result.rows[0]) {
+            const returnedVersion = Number(result.rows[0]["_version"]);
             const expectedNext = input.expectedVersion === 0 ? 1 : input.expectedVersion + 1;
             if (returnedVersion !== expectedNext) {
               conflict = true;
