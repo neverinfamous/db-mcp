@@ -153,6 +153,16 @@ export function createSpatialTableTool(
               };
             }
             
+            if (existingSrid !== input.srid) {
+              return {
+                success: false,
+                error: `Table '${input.tableName}' already exists with SRID ${existingSrid}, which differs from requested SRID ${input.srid}.`,
+                code: "VALIDATION_ERROR",
+                category: "validation" as const,
+                recoverable: false,
+              };
+            }
+            
             return {
               success: true,
               message: `Spatial table '${input.tableName}' already exists`,
