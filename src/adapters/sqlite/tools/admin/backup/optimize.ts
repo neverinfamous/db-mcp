@@ -13,7 +13,7 @@ import { formatHandlerError } from "../../../../../utils/errors/index.js";
 import { OptimizeOutputSchema } from "../../../schemas/admin.js";
 import { OptimizeSchema } from "../../../schemas/admin.js";
 import { parseTableReference } from "../../../../../utils/identifiers.js";
-import { validateTableExists } from "../../column-validation.js";
+
 
 /**
  * Optimize database
@@ -32,9 +32,7 @@ export function createOptimizeTool(adapter: SqliteAdapter): ToolDefinition {
         const input = OptimizeSchema.parse(params);
         const progress = buildProgressContext(context);
 
-        if (input.table) {
-          await validateTableExists(adapter, input.table);
-        }
+
 
         const totalSteps =
           1 + (input.reindex ? 1 : 0) + (input.analyze ? 1 : 0) + 1;
@@ -98,8 +96,21 @@ export function createOptimizeTool(adapter: SqliteAdapter): ToolDefinition {
           durationMs: duration,
         };
       } catch (error: unknown) {
+        const response = formatHandlerError(error);
+        
+        const target = typeof params === 'object' && params !== null && 'table' in params && typeof (params as Record<string, unknown>)["table"] === 'string' 
+          ? (params as Record<string, unknown>)["table"] 
+          : undefined;
+          
+        if (response.code === "OBJECT_NOT_FOUND" && target !== undefined) {
+          response.details = {
+            ...response.details,
+            resourceName: target
+          };
+        }
+
         return {
-          ...formatHandlerError(error),
+          ...response,
           operations: [],
           durationMs: 0,
         };
