@@ -77,16 +77,16 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
       
       if (schemaPrefix) {
         if (schemaPrefix.toLowerCase() === "temp") {
-          sql = `SELECT name, tbl_name, sql FROM sqlite_temp_master WHERE type = 'index' AND sql IS NOT NULL`;
+          sql = `SELECT name, tbl_name, sql FROM sqlite_temp_master WHERE type = 'index'`;
         } else {
-          sql = `SELECT name, tbl_name, sql FROM ${quoteIdentifier(schemaPrefix)}.sqlite_master WHERE type = 'index' AND sql IS NOT NULL`;
+          sql = `SELECT name, tbl_name, sql FROM ${quoteIdentifier(schemaPrefix)}.sqlite_master WHERE type = 'index'`;
         }
       } else {
         sql = `
           SELECT name, tbl_name, sql FROM (
-            SELECT name, tbl_name, sql FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL
+            SELECT name, tbl_name, sql FROM sqlite_master WHERE type = 'index'
             UNION ALL
-            SELECT name, tbl_name, sql FROM sqlite_temp_master WHERE type = 'index' AND sql IS NOT NULL
+            SELECT name, tbl_name, sql FROM sqlite_temp_master WHERE type = 'index'
           ) WHERE 1=1
         `;
       }
@@ -135,9 +135,10 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
         const row = rows[i];
         if (row) {
           const sql = row["sql"] as string | null | undefined;
+          const name = row["name"] as string;
           
           let partial = false;
-          let unique = false;
+          let unique = name.startsWith("sqlite_autoindex_");
           
           if (sql) {
             // Strip string literals and comments to avoid false positives matching ") WHERE " inside strings
@@ -149,7 +150,7 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
               .replace(/\/\*[\s\S]*?\*\//g, '')
               .replace(/--[^\n]*$/gm, '');
 
-            unique = /^\s*CREATE\s+UNIQUE\s+INDEX\b/i.test(strippedSql);
+            unique = unique || /^\s*CREATE\s+UNIQUE\s+INDEX\b/i.test(strippedSql);
             partial = /\)\s*WHERE\b/i.test(strippedSql);
           }
 

@@ -29,7 +29,6 @@ const SPATIALITE_SYSTEM_INDEX_PREFIXES = [
   "idx_virtssrid",
   "idx_vector_layers",
   "idx_geometry_columns",
-  "sqlite_autoindex_",
 ];
 
 /**
