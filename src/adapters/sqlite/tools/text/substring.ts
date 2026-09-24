@@ -7,7 +7,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { sanitizeIdentifier } from "../../../../utils/index.js";
+import { quoteIdentifier } from "../../../../utils/index.js";
 import {
   formatHandlerError, isDbMcpError,
 } from "../../../../utils/errors/index.js";
@@ -38,8 +38,8 @@ export function createTextSubstringTool(
         // start is strictly required by the schema
 
         // Validate and quote identifiers, then verify column exists
-        const table = sanitizeIdentifier(input.table);
-        const column = sanitizeIdentifier(input.column);
+        const table = quoteIdentifier(input.table);
+        const column = quoteIdentifier(input.column);
         await validateColumnExists(adapter, input.table, input.column);
 
         let substrExpr = "";
