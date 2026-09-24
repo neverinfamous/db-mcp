@@ -106,8 +106,9 @@ export function createJsonSelectTool(adapter: SqliteAdapter): ToolDefinition {
               const columnNames = getUniqueColumnNames(input.paths);
               for (let i = 0; i < columnNames.length; i++) {
                 const colName = columnNames[i];
-                if (!colName) continue;
-                const typeVal = row[typeAliases[i]];
+                const typeAlias = typeAliases[i];
+                if (!colName || !typeAlias) continue;
+                const typeVal = row[typeAlias];
                 let val: unknown = row[colName];
                 
                 if (typeVal === 'text') {
@@ -273,8 +274,9 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
               const columnNames = getUniqueColumnNames(input.selectPaths);
               for (let i = 0; i < columnNames.length; i++) {
                 const colName = columnNames[i];
-                if (!colName) continue;
-                const typeVal = row[typeAliases[i]];
+                const typeAlias = typeAliases[i];
+                if (!colName || !typeAlias) continue;
+                const typeVal = row[typeAlias];
                 let val: unknown = row[colName];
                 
                 if (typeVal === 'text') {
