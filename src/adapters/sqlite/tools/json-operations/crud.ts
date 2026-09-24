@@ -578,7 +578,8 @@ export function createJsonArrayAppendTool(
           whereParams.push(input.expectedVersion);
         }
 
-        const checkSql = `SELECT count(*) as count FROM ${table} WHERE json_type(${column}, ?) NOT IN ('array') AND json_type(${column}, ?) IS NOT NULL${whereSql ? " AND (" + whereSql + ")" : ""}`;
+        const safeCol = `ifnull(nullif(${column}, ''), '{}')`;
+        const checkSql = `SELECT count(*) as count FROM ${table} WHERE json_type(${safeCol}, ?) NOT IN ('array') AND json_type(${safeCol}, ?) IS NOT NULL${whereSql ? " AND (" + whereSql + ")" : ""}`;
         const checkParams = [path, path, ...whereParams];
         const checkResult = await adapter.executeReadQuery(checkSql, checkParams);
         const row = checkResult.rows?.[0];
@@ -596,10 +597,10 @@ export function createJsonArrayAppendTool(
         
         let sql: string;
         if (isJsonbSupported()) {
-          sql = `UPDATE ${table} SET ${column} = CASE WHEN typeof(${column}) = 'blob' THEN jsonb_set(ifnull(nullif(${column}, ''), '{}'), ?, json_insert(ifnull(json_extract(${column}, ?), '[]'), '$[#]', json(?))) ELSE json_set(ifnull(nullif(${column}, ''), '{}'), ?, json_insert(ifnull(json_extract(${column}, ?), '[]'), '$[#]', json(?))) END${versionUpdate}${finalWhere}`;
+          sql = `UPDATE ${table} SET ${column} = CASE WHEN typeof(${column}) = 'blob' THEN jsonb_set(${safeCol}, ?, json_insert(ifnull(json_extract(${safeCol}, ?), '[]'), '$[#]', json(?))) ELSE json_set(${safeCol}, ?, json_insert(ifnull(json_extract(${safeCol}, ?), '[]'), '$[#]', json(?))) END${versionUpdate}${finalWhere}`;
           queryParams.push(path, path, valueJson, path, path, valueJson, ...whereParams);
         } else {
-          sql = `UPDATE ${table} SET ${column} = json_set(ifnull(nullif(${column}, ''), '{}'), ?, json_insert(ifnull(json_extract(${column}, ?), '[]'), '$[#]', json(?)))${versionUpdate}${finalWhere}`;
+          sql = `UPDATE ${table} SET ${column} = json_set(${safeCol}, ?, json_insert(ifnull(json_extract(${safeCol}, ?), '[]'), '$[#]', json(?)))${versionUpdate}${finalWhere}`;
           queryParams.push(path, path, valueJson, ...whereParams);
         }
 
