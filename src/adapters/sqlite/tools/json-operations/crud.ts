@@ -578,10 +578,8 @@ export function createJsonArrayAppendTool(
           whereParams.push(input.expectedVersion);
         }
 
-        const isValidExpr = isJsonbSupported() ? `json_error_position(${column}) = 0` : `json_valid(${column}) = 1`;
-        
-        const checkSql = `SELECT count(*) as count FROM (SELECT * FROM ${table} WHERE ${isValidExpr}${whereSql ? " AND (" + whereSql + ")" : ""}) WHERE json_type(${column}, ?) NOT IN ('array') AND json_type(${column}, ?) IS NOT NULL`;
-        const checkParams = [...whereParams, path, path];
+        const checkSql = `SELECT count(*) as count FROM ${table} WHERE json_type(${column}, ?) NOT IN ('array') AND json_type(${column}, ?) IS NOT NULL${whereSql ? " AND (" + whereSql + ")" : ""}`;
+        const checkParams = [path, path, ...whereParams];
         const checkResult = await adapter.executeReadQuery(checkSql, checkParams);
         const row = checkResult.rows?.[0];
         
@@ -594,7 +592,7 @@ export function createJsonArrayAppendTool(
         }
 
         const versionUpdate = input.expectedVersion !== undefined ? ", _version = _version + 1" : "";
-        const finalWhere = whereSql ? ` WHERE (${whereSql}) AND ${isValidExpr}` : ` WHERE ${isValidExpr}`;
+        const finalWhere = whereSql ? ` WHERE ${whereSql}` : ``;
         
         let sql: string;
         if (isJsonbSupported()) {
