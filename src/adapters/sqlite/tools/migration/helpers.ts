@@ -86,7 +86,21 @@ export function validateMigrationSql(sql: string): void {
     /('(?:[^']|'')*')|("(?:[^"]|"")*")|(`(?:[^`]|``)*`)|(\[[^\]]*\])|(\/\*[\s\S]*?\*\/|--.*$)/gm,
     (match, s1, s2, s3, s4, comment) => {
       if (comment !== undefined) return " ";
-      if (s1 !== undefined || s2 !== undefined || s3 !== undefined || s4 !== undefined) return "";
+      
+      // If it's an identifier (s2, s3, s4), check if it references the tracking table
+      if (s2 !== undefined || s3 !== undefined || s4 !== undefined) {
+        const identifier = match.slice(1, -1).toUpperCase();
+        if (identifier === MIGRATIONS_TABLE.toUpperCase()) {
+          throw new ValidationError(
+            `Migration validation failed: migration SQL cannot reference the tracking table '${MIGRATIONS_TABLE}'`
+          );
+        }
+        return "";
+      }
+      
+      // If it's a string literal (s1), just remove it
+      if (s1 !== undefined) return "";
+      
       return match;
     }
   );
