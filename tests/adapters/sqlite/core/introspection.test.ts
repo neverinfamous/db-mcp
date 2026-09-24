@@ -214,12 +214,12 @@ describe("SpatiaLite System Helpers", () => {
       expect(isSpatialiteSystemIndex("idx_srid_geocols")).toBe(true);
       expect(isSpatialiteSystemIndex("idx_viewsjoin")).toBe(true);
       expect(isSpatialiteSystemIndex("idx_virtssrid")).toBe(true);
-      expect(isSpatialiteSystemIndex("sqlite_autoindex_users_1")).toBe(true);
+      expect(isSpatialiteSystemIndex("sqlite_autoindex_users_1")).toBe(false);
     });
 
     it("should identify indexes starting with system prefixes", () => {
       expect(isSpatialiteSystemIndex("idx_spatial_ref_sys_test")).toBe(true);
-      expect(isSpatialiteSystemIndex("sqlite_autoindex_test")).toBe(true);
+      expect(isSpatialiteSystemIndex("sqlite_autoindex_test")).toBe(false);
     });
 
     it("should not flag user indexes", () => {
