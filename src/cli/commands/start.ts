@@ -10,6 +10,7 @@ import { StartOptionsSchema, resolveServerConfig, getSafeConfig } from "../core/
 export function registerStartCommand(program: Command): void {
   program
     .command("start", { isDefault: true })
+    .alias("../old-adamic/adamic_tests/start")
     .description("Start the db-mcp server (default command)")
     // Transport Options
     .option("-t, --transport <type>", "Transport type: stdio (default), http, sse")
