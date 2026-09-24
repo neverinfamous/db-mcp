@@ -68,11 +68,22 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
               throw new Error("Must be a JSON object");
             }
             const obj = parsed as Record<string, unknown>;
+            
+            let geomObj = obj;
+            if (obj["type"] === 'Feature') {
+              if (obj["geometry"] === null || typeof obj["geometry"] !== 'object') {
+                throw new Error("Feature missing valid geometry");
+              }
+              geomObj = obj["geometry"] as Record<string, unknown>;
+              // Update input.data to just the geometry so SQLite ST_GeomFromGeoJSON can parse it
+              input.data = JSON.stringify(geomObj);
+            }
+            
             const validTypes = ['Point', 'MultiPoint', 'LineString', 'MultiLineString', 'Polygon', 'MultiPolygon', 'GeometryCollection'];
-            if (typeof obj["type"] !== 'string' || !validTypes.includes(obj["type"])) {
+            if (typeof geomObj["type"] !== 'string' || !validTypes.includes(geomObj["type"])) {
               throw new Error("Invalid or missing GeoJSON type");
             }
-            if (obj["type"] !== 'GeometryCollection' && !Array.isArray(obj["coordinates"])) {
+            if (geomObj["type"] !== 'GeometryCollection' && !Array.isArray(geomObj["coordinates"])) {
               throw new Error("Missing or invalid coordinates array");
             }
           } catch (e) {
