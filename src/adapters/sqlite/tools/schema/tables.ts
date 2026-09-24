@@ -93,15 +93,7 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
         };
       }
 
-      // Validate columns
-      if (input.columns.length === 0) {
-        return {
-          ...formatHandlerError(
-            new ValidationError("At least one column definition is required"),
-          ),
-          sql: "",
-        };
-      }
+
 
       // Check if table already exists (when using IF NOT EXISTS)
       let tableExisted = false;

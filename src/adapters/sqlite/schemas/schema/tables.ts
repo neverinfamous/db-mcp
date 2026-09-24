@@ -102,6 +102,7 @@ export const CreateTableSchema = z.object({
         generatedType: z.enum(["VIRTUAL", "STORED"]).optional().describe("Type of generated column (defaults to VIRTUAL)"),
       }),
     )
+    .min(1, "At least one column definition is required")
     .max(2000)
     .describe("Column definitions"),
   foreignKeys: z
