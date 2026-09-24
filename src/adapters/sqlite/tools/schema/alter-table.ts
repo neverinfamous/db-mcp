@@ -18,6 +18,7 @@ import {
   ValidationError,
   ResourceNotFoundError,
   ConflictError,
+  suggestColumnName,
 } from "../../../../utils/errors/index.js";
 import { resolveAliases } from "../../types.js";
 import {
@@ -322,6 +323,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
                     `Column '${renameColStr}' does not exist in table '${input.table}'`,
                     "COLUMN_NOT_FOUND",
                     {
+                      suggestion: suggestColumnName(renameColStr, colNames),
                       resourceType: "column",
                       resourceName: renameColStr,
                     },
@@ -379,6 +381,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
                     `Column '${dropColStr}' does not exist in table '${input.table}'`,
                     "COLUMN_NOT_FOUND",
                     {
+                      suggestion: suggestColumnName(dropColStr, dropColNames),
                       resourceType: "column",
                       resourceName: dropColStr,
                     },
