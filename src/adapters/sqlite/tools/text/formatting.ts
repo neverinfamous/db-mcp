@@ -17,7 +17,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { sanitizeIdentifier } from "../../../../utils/index.js";
+import { quoteIdentifier } from "../../../../utils/identifiers.js";
 import {
   formatHandlerError, isDbMcpError,
   ValidationError,
@@ -48,8 +48,8 @@ export function createTextConcatTool(adapter: SqliteAdapter): ToolDefinition {
         const input = TextConcatSchema.parse(params);
 
         // Validate and quote identifiers, then verify columns exist
-        const table = sanitizeIdentifier(input.table);
-        const quotedCols = input.columns.map((c) => sanitizeIdentifier(c));
+        const table = quoteIdentifier(input.table);
+        const quotedCols = input.columns.map((c) => quoteIdentifier(c));
         await validateColumnsExist(adapter, input.table, input.columns);
 
         let sql = `SELECT rowid as __rowid, ${quotedCols.join(", ")} FROM ${table}`;
@@ -179,8 +179,8 @@ export function createTextTrimTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Validate and quote identifiers, then verify column exists
-        const table = sanitizeIdentifier(tableStr);
-        const column = sanitizeIdentifier(columnStr);
+        const table = quoteIdentifier(tableStr);
+        const column = quoteIdentifier(columnStr);
         await validateColumnExists(adapter, tableStr, columnStr);
 
         let trimFunc: string;
@@ -301,8 +301,8 @@ export function createTextCaseTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Validate and quote identifiers, then verify column exists
-        const table = sanitizeIdentifier(input.table);
-        const column = sanitizeIdentifier(input.column);
+        const table = quoteIdentifier(input.table);
+        const column = quoteIdentifier(input.column);
         await validateColumnExists(adapter, input.table, input.column);
 
         const caseFunc = normalizedMode === "upper" ? "upper" : "lower";

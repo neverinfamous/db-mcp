@@ -7,7 +7,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { write } from "../../../../utils/annotations.js";
-import { sanitizeIdentifier } from "../../../../utils/index.js";
+import { quoteIdentifier } from "../../../../utils/identifiers.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -53,8 +53,8 @@ export function createTextReplaceTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Validate and quote identifiers, then verify column exists
-        const table = sanitizeIdentifier(tableStr);
-        const column = sanitizeIdentifier(columnStr);
+        const table = quoteIdentifier(tableStr);
+        const column = quoteIdentifier(columnStr);
         await validateColumnExists(adapter, tableStr, columnStr);
 
         const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
