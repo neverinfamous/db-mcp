@@ -18,7 +18,7 @@ import {
   quoteSingleIdentifier,
   parseTableReference,
 } from "../../../../utils/index.js";
-import { formatHandlerError, ValidationError, ResourceNotFoundError } from "../../../../utils/errors/index.js";
+import { formatHandlerError, ValidationError, ResourceNotFoundError, QueryError } from "../../../../utils/errors/index.js";
 
 import {
   PragmaDatabaseListOutputSchema,
@@ -348,7 +348,7 @@ export function createPragmaTableInfoTool(
             rows = schemaResult.rows ?? [];
           } catch (e: unknown) {
             const msg = e instanceof Error ? e.message : String(e);
-            return { success: false, error: msg, code: "SCHEMA_ERROR" };
+            throw new QueryError(msg, "SCHEMA_ERROR");
           }
         }
 
