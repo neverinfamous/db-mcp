@@ -19,6 +19,20 @@ const ERROR_SUGGESTIONS: {
 }[] = [
   // Validation errors
   {
+    pattern: /use DROP TABLE to delete table/i,
+    suggestion:
+      "Cannot drop or replace a view because a table with that name exists. Use DROP TABLE instead.",
+    category: ErrorCategory.RESOURCE,
+    code: "TABLE_ALREADY_EXISTS",
+  },
+  {
+    pattern: /use DROP VIEW to delete view/i,
+    suggestion:
+      "Cannot drop or replace a table because a view with that name exists. Use DROP VIEW instead.",
+    category: ErrorCategory.RESOURCE,
+    code: "VIEW_ALREADY_EXISTS",
+  },
+  {
     pattern: /unknown datatype/i,
     suggestion:
       "The specified data type is not recognized. If using STRICT mode, only INT, INTEGER, REAL, TEXT, BLOB, or ANY are allowed.",
