@@ -7,6 +7,7 @@ import type {
 } from "../../../../../types/index.js";
 import { readOnly } from "../../../../../utils/annotations.js";
 import { quoteIdentifier } from "../../../../../utils/index.js";
+import { resolveAliases } from "../../../types.js";
 import { formatHandlerError, ValidationError, DbMcpError, ErrorCategory } from "../../../../../utils/errors/index.js";
 import { OutlierSchema } from "../../../schemas/stats.js";
 import { StatsOutliersOutputSchema } from "../../../schemas/stats.js";
@@ -26,7 +27,11 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Outlier Detection"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = OutlierSchema.parse(params);
+        const aliasedParams = resolveAliases(params, {
+          tableName: "table",
+          columnName: "column",
+        });
+        const input = OutlierSchema.parse(aliasedParams);
 
         // Validate maxOutliers bounds (was previously .min(1).max(500) in schema, moved here to avoid refinement leak)
         if (

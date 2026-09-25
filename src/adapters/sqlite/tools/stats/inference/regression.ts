@@ -7,6 +7,7 @@ import type {
 } from "../../../../../types/index.js";
 import { readOnly } from "../../../../../utils/annotations.js";
 import { quoteIdentifier } from "../../../../../utils/index.js";
+import { resolveAliases } from "../../../types.js";
 import {
   formatHandlerError,
   DbMcpError,
@@ -35,7 +36,12 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Regression Analysis"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = RegressionSchema.parse(params);
+        const aliasedParams = resolveAliases(params, {
+          tableName: "table",
+          xColumnName: "xColumn",
+          yColumnName: "yColumn",
+        });
+        const input = RegressionSchema.parse(aliasedParams);
 
         if (input.degree < 1 || input.degree > 3) {
           throw new ValidationError(
