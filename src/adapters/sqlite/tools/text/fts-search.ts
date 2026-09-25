@@ -246,7 +246,7 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
         await validateTableExists(adapter, input.table);
         await verifyFts5Table(adapter, input.table);
 
-        let rankAlias = input.format === "bm25" ? "bm25" : "rank";
+        const rankAlias = input.format === "bm25" ? "bm25" : "rank";
 
         // Handle wildcard/list-all query - skip MATCH and return all rows with 0 score
         if (input.query.trim() === "*" || input.query.trim() === "") {
