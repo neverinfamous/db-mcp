@@ -282,7 +282,7 @@ export function detectJsonStorageFormat(
   if (value instanceof Buffer || value instanceof Uint8Array) {
     return "jsonb";
   }
-  if (typeof value === "string") {
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
     return "text";
   }
   return "unknown";
