@@ -232,12 +232,12 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
               };
             }
 
-            // NOT NULL without default is not allowed
-            if (!input.nullable && input.defaultValue === undefined) {
+            // NOT NULL without default or with NULL default is not allowed
+            if (!input.nullable && (input.defaultValue === undefined || input.defaultValue === null)) {
               return {
                 ...formatHandlerError(
                   new ValidationError(
-                    "Cannot add a NOT NULL column without a default value. Provide 'defaultValue' or set 'nullable' to true.",
+                    "Cannot add a NOT NULL column without a non-null default value. Provide a valid 'defaultValue' or set 'nullable' to true.",
                     "SQLITE_LIMITATION",
                   ),
                 ),
