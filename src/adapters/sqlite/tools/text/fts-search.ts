@@ -246,10 +246,12 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
         await validateTableExists(adapter, input.table);
         await verifyFts5Table(adapter, input.table);
 
+        let rankAlias = input.format === "bm25" ? "bm25" : "rank";
+
         // Handle wildcard/list-all query - skip MATCH and return all rows with 0 score
         if (input.query.trim() === "*" || input.query.trim() === "") {
           const selectCols = input.includeRowData ? "*" : "rowid";
-          const sql = `SELECT ${selectCols}, 0 as rank FROM ${safeTable} ORDER BY rowid LIMIT ${String(input.limit)}`;
+          const sql = `SELECT ${selectCols}, 0 as ${rankAlias} FROM ${safeTable} ORDER BY rowid LIMIT ${String(input.limit)}`;
           const result = await adapter.executeReadQuery(sql, queryParams);
           return {
             success: true,
@@ -270,13 +272,10 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
         const queryEscaped = sanitizedQuery.replace(/'/g, "''");
 
         let rankExpr: string;
-        let rankAlias: string;
         if (input.format === "bm25") {
           rankExpr = `bm25(${safeTable})`;
-          rankAlias = "bm25";
         } else {
           rankExpr = "rank";
-          rankAlias = "rank";
         }
 
         const selectCols = input.includeRowData ? "*" : "rowid";
