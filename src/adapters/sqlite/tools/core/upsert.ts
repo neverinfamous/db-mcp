@@ -27,9 +27,14 @@ function normalizeValue(v: unknown): unknown {
     if (isNaN(v.getTime())) throw new ValidationError("Invalid Date provided to normalizeValue");
     return v.toISOString();
   }
-  if (Buffer.isBuffer(v) || v instanceof Uint8Array) return v;
+  if (Buffer.isBuffer(v)) return v;
+  if (v instanceof Uint8Array || Object.prototype.toString.call(v) === '[object Uint8Array]') return Buffer.from(v as unknown as Uint8Array);
   if (ArrayBuffer.isView(v)) return Buffer.from(v.buffer, v.byteOffset, v.byteLength);
-  if (v instanceof ArrayBuffer) return Buffer.from(v);
+  if (typeof v === 'object' && v !== null && 'buffer' in v && 'byteLength' in v && 'byteOffset' in v) {
+    const view = v as { buffer: ArrayBuffer; byteOffset: number; byteLength: number };
+    return Buffer.from(view.buffer, view.byteOffset, view.byteLength);
+  }
+  if (v instanceof ArrayBuffer || Object.prototype.toString.call(v) === '[object ArrayBuffer]') return Buffer.from(v as unknown as ArrayBuffer);
   
   if (typeof v === 'object') {
     // Handle JSON-serialized Buffers
