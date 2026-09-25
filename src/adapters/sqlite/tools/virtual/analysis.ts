@@ -68,12 +68,20 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
           const masterResult = await adapter.executeQuery("SELECT name, sql FROM sqlite_master WHERE type IN ('table', 'index')");
           const allNames = masterResult.rows?.map(r => r["name"] as string) ?? [];
           
-          // Detect FTS virtual tables to properly exclude their shadow tables
-          const ftsVirtualTables = masterResult.rows?.filter(r => 
+          // Detect FTS and RTREE/GEOPOLY virtual tables to properly exclude their shadow tables
+          const virtualTables = masterResult.rows?.filter(r => 
             typeof r["sql"] === "string" && 
-            r["sql"].toUpperCase().includes("VIRTUAL TABLE") && 
-            r["sql"].toUpperCase().includes("FTS")
-          ).map(r => r["name"] as string) ?? [];
+            r["sql"].toUpperCase().includes("VIRTUAL TABLE")
+          ) ?? [];
+
+          const ftsVirtualTables = virtualTables.filter(r => 
+            (r["sql"] as string).toUpperCase().includes("FTS")
+          ).map(r => r["name"] as string);
+
+          const rtreeVirtualTables = virtualTables.filter(r => 
+            (r["sql"] as string).toUpperCase().includes("RTREE") || 
+            (r["sql"] as string).toUpperCase().includes("GEOPOLY")
+          ).map(r => r["name"] as string);
 
           const allowedTables = allNames.filter(name => {
             if (isSpatialiteSystemTable(name) || isSpatialiteSystemIndex(name) || name.startsWith("sqlite_")) {
@@ -95,6 +103,17 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
                 return false;
               }
             }
+
+            for (const vtable of rtreeVirtualTables) {
+              if (
+                name === `${vtable}_node` ||
+                name === `${vtable}_rowid` ||
+                name === `${vtable}_parent`
+              ) {
+                return false;
+              }
+            }
+
             return true;
           });
           
