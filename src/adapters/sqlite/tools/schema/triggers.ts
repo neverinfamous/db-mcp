@@ -461,6 +461,17 @@ export function createDropTriggerTool(adapter: SqliteAdapter): ToolDefinition {
         );
       }
 
+      try {
+        quoteIdentifier(input.name);
+      } catch {
+        const truncatedName = input.name.length > 50 ? input.name.substring(0, 50) + "..." : input.name;
+        return formatHandlerError(
+          new ValidationError(
+            `Invalid trigger name '${truncatedName}': must be a valid identifier`,
+          ),
+        );
+      }
+
       const parsed = parseTableReference(input.name);
       const actualTriggerName = parsed.table;
       const schemaPrefix = parsed.schema ?? null;
