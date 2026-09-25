@@ -261,7 +261,7 @@ export function createJsonGroupArrayTool(
         
         innerSql += ` LIMIT ${input.limit}`;
 
-        let sql = `SELECT json_group_array(${valCol}) as array_result FROM (${innerSql})`;
+        let sql = `SELECT json_group_array(${valCol}) as array_result FROM (${innerSql}) AS ${table}`;
         if (input.groupByColumn) {
           const groupByCol = input.allowExpressions
             ? (validateSafeExpression(input.groupByColumn, "groupByColumn"), input.groupByColumn)
@@ -273,7 +273,7 @@ export function createJsonGroupArrayTool(
             const sanitizedAlias = sanitizeIdentifier(input.groupByColumn);
             groupAlias = sanitizedAlias === '"array_result"' ? '"group_val"' : sanitizedAlias;
           }
-          sql = `SELECT ${groupByCol} AS ${groupAlias}, json_group_array(${valCol}) as array_result FROM (${innerSql}) GROUP BY ${groupAlias}`;
+          sql = `SELECT ${groupByCol} AS ${groupAlias}, json_group_array(${valCol}) as array_result FROM (${innerSql}) AS ${table} GROUP BY ${groupAlias}`;
         }
 
         const result = await adapter.executeReadQuery(sql, queryParams);
@@ -436,7 +436,7 @@ export function createJsonGroupObjectTool(
         
         innerSql += ` LIMIT ${input.limit}`;
 
-        let sql = `SELECT json_group_object(${keyColumn}, ${valueColumn}) as object_result FROM (${innerSql})`;
+        let sql = `SELECT json_group_object(${keyColumn}, ${valueColumn}) as object_result FROM (${innerSql}) AS ${table}`;
         if (input.groupByColumn) {
           const groupByCol = input.allowExpressions
             ? (validateSafeExpression(input.groupByColumn, "groupByColumn"), input.groupByColumn)
@@ -448,7 +448,7 @@ export function createJsonGroupObjectTool(
             const sanitizedAlias = sanitizeIdentifier(input.groupByColumn);
             groupAlias = sanitizedAlias === '"object_result"' ? '"group_val"' : sanitizedAlias;
           }
-          sql = `SELECT ${groupByCol} AS ${groupAlias}, json_group_object(${keyColumn}, ${valueColumn}) as object_result FROM (${innerSql}) GROUP BY ${groupAlias}`;
+          sql = `SELECT ${groupByCol} AS ${groupAlias}, json_group_object(${keyColumn}, ${valueColumn}) as object_result FROM (${innerSql}) AS ${table} GROUP BY ${groupAlias}`;
         }
 
         let result;
@@ -462,7 +462,7 @@ export function createJsonGroupObjectTool(
               if (whereSql !== "") fallbackInnerSql += ` WHERE ${whereSql}`;
             }
             fallbackInnerSql += ` LIMIT ${input.limit}`;
-            let fallbackSql = `SELECT json_group_object(${keyColumn}, ${valueColumn}) as object_result FROM (${fallbackInnerSql})`;
+            let fallbackSql = `SELECT json_group_object(${keyColumn}, ${valueColumn}) as object_result FROM (${fallbackInnerSql}) AS ${table}`;
             if (input.groupByColumn) {
               const groupByCol = input.allowExpressions ? input.groupByColumn : sanitizeIdentifier(input.groupByColumn);
               let groupAlias: string;
@@ -472,7 +472,7 @@ export function createJsonGroupObjectTool(
                 const sanitizedAlias = sanitizeIdentifier(input.groupByColumn);
                 groupAlias = sanitizedAlias === '"object_result"' ? '"group_val"' : sanitizedAlias;
               }
-              fallbackSql = `SELECT ${groupByCol} AS ${groupAlias}, json_group_object(${keyColumn}, ${valueColumn}) as object_result FROM (${fallbackInnerSql}) GROUP BY ${groupAlias}`;
+              fallbackSql = `SELECT ${groupByCol} AS ${groupAlias}, json_group_object(${keyColumn}, ${valueColumn}) as object_result FROM (${fallbackInnerSql}) AS ${table} GROUP BY ${groupAlias}`;
             }
             result = await adapter.executeReadQuery(fallbackSql, queryParams);
           } else {
