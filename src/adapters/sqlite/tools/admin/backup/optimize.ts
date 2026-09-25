@@ -28,18 +28,16 @@ export function createOptimizeTool(adapter: SqliteAdapter): ToolDefinition {
     requiredScopes: ["admin"],
     annotations: admin("Optimize Database"),
     handler: async (params: unknown, context: RequestContext) => {
+      const operations: string[] = [];
+      const start = Date.now();
+      
       try {
         const input = OptimizeSchema.parse(params);
         const progress = buildProgressContext(context);
 
-
-
         const totalSteps =
           1 + (input.reindex ? 1 : 0) + (input.analyze ? 1 : 0) + 1;
         let step = 0;
-
-        const operations: string[] = [];
-        const start = Date.now();
 
         await sendProgress(
           progress,
@@ -111,8 +109,8 @@ export function createOptimizeTool(adapter: SqliteAdapter): ToolDefinition {
 
         return {
           ...response,
-          operations: [],
-          durationMs: 0,
+          operations,
+          durationMs: Date.now() - start,
         };
       }
     },
