@@ -111,11 +111,11 @@ export function createJsonSelectTool(adapter: SqliteAdapter): ToolDefinition {
                 const typeVal = row[typeAlias];
                 let val: unknown = row[colName];
                 
-                if (typeVal === 'text') {
-                  if (Buffer.isBuffer(val) || val instanceof Uint8Array) {
-                    val = Buffer.isBuffer(val) ? val.toString('utf8') : Buffer.from(val).toString('utf8');
-                  }
-                } else {
+                if (Buffer.isBuffer(val) || val instanceof Uint8Array) {
+                  val = Buffer.isBuffer(val) ? val.toString('utf8') : Buffer.from(val).toString('utf8');
+                }
+                
+                if (typeVal !== 'text') {
                   val = parseJsonValue(val);
                 }
                 parsedRow[colName] = val;
@@ -279,11 +279,11 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
                 const typeVal = row[typeAlias];
                 let val: unknown = row[colName];
                 
-                if (typeVal === 'text') {
-                  if (Buffer.isBuffer(val) || val instanceof Uint8Array) {
-                    val = Buffer.isBuffer(val) ? val.toString('utf8') : Buffer.from(val).toString('utf8');
-                  }
-                } else {
+                if (Buffer.isBuffer(val) || val instanceof Uint8Array) {
+                  val = Buffer.isBuffer(val) ? val.toString('utf8') : Buffer.from(val).toString('utf8');
+                }
+                
+                if (typeVal !== 'text') {
                   val = parseJsonValue(val);
                 }
                 parsedRow[colName] = val;
