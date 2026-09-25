@@ -38,7 +38,7 @@ export function createVirtualTableInfoTool(
         const safeSchemaPrefix = schemaPart ? quoteSingleIdentifier(schemaPart) + "." : "";
 
         const sqlResult = await adapter.executeReadQuery(
-          `SELECT name, sql FROM ${safeSchemaPrefix}sqlite_master WHERE type = 'table' AND name COLLATE NOCASE = ?`,
+          `SELECT name, sql, type FROM ${safeSchemaPrefix}sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
           [actualTableName],
         );
 
@@ -59,7 +59,16 @@ export function createVirtualTableInfoTool(
           typeof matchedRow?.["sql"] === "string"
             ? matchedRow["sql"]
             : "";
+        const tableType = matchedRow?.["type"];
             
+        if (tableType === "view") {
+          throw new ValidationError(
+            `'${input.tableName}' is a view, not a virtual table.`,
+            "VALIDATION_ERROR",
+            { suggestion: "Use sqlite_list_views or other view tools for views" }
+          );
+        }
+
         if (!/^CREATE\s+(?:(?:--[^\n]*\n|\/\*[\s\S]*?\*\/)\s*)*VIRTUAL\s+(?:(?:--[^\n]*\n|\/\*[\s\S]*?\*\/)\s*)*TABLE/i.test(sqlStr.trim())) {
           throw new ValidationError(
             `'${input.tableName}' is a regular table, not a virtual table.`,

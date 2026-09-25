@@ -37,15 +37,17 @@ export function createDropVirtualTableTool(
         const safeSchemaPrefix = schemaPart ? quoteSingleIdentifier(schemaPart) + "." : "";
 
         const existsResult = await adapter.executeReadQuery(
-          `SELECT name, sql FROM ${safeSchemaPrefix}sqlite_master WHERE type='table' AND name COLLATE NOCASE = ?`,
+          `SELECT name, sql, type FROM ${safeSchemaPrefix}sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
           [actualTableName],
         );
         const tableExists =
           existsResult.rows !== undefined && existsResult.rows.length > 0;
         const matchedRow = existsResult.rows?.[0];
         const sqlValue = matchedRow?.["sql"];
+        const tableType = matchedRow?.["type"];
         const isVirtualTable =
           tableExists &&
+          tableType === "table" &&
           typeof sqlValue === "string" &&
           /^CREATE\s+(?:(?:--[^\n]*\n|\/\*[\s\S]*?\*\/)\s*)*VIRTUAL\s+(?:(?:--[^\n]*\n|\/\*[\s\S]*?\*\/)\s*)*TABLE/i.test(sqlValue.trim());
 
@@ -54,6 +56,14 @@ export function createDropVirtualTableTool(
             `Virtual table '${input.tableName}' not found`,
             "TABLE_NOT_FOUND",
             { resourceType: "table", resourceName: input.tableName }
+          );
+        }
+
+        if (tableExists && tableType === "view") {
+          throw new ValidationError(
+            `'${input.tableName}' is a view, not a virtual table. Use sqlite_drop_view instead.`,
+            "VALIDATION_ERROR",
+            { suggestion: "Use sqlite_drop_view for views" }
           );
         }
 
