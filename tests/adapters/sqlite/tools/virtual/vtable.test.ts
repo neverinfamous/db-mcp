@@ -39,6 +39,7 @@ function createMockAdapter() {
   return {
     executeReadQuery: vi.fn(),
     executeWriteQuery: vi.fn(),
+    executeQuery: vi.fn(),
     getConfiguredPath: vi.fn().mockReturnValue("/absolute/test.db"),
     getAllowedIoRoots: vi.fn().mockReturnValue(undefined),
   } as any;
@@ -57,7 +58,7 @@ describe("createListVirtualTablesTool", () => {
 
   it("should list virtual tables", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockImplementation(async (sql: string) => {
+    adapter.executeQuery.mockImplementation(async (sql: string) => {
       if (sql === "PRAGMA database_list") {
         return { rows: [{ name: "main" }] };
       }
@@ -84,7 +85,7 @@ describe("createListVirtualTablesTool", () => {
 
   it("should filter by pattern", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockImplementation(async (sql: string) => {
+    adapter.executeQuery.mockImplementation(async (sql: string) => {
       if (sql === "PRAGMA database_list") {
         return { rows: [{ name: "main" }] };
       }
@@ -100,7 +101,7 @@ describe("createListVirtualTablesTool", () => {
     const tool = createListVirtualTablesTool(adapter);
     const result = (await tool.handler({ pattern: "fts_%" }, ctx)) as any;
     expect(result.success).toBe(true);
-    expect(adapter.executeReadQuery).toHaveBeenCalledWith(
+    expect(adapter.executeQuery).toHaveBeenCalledWith(
       expect.stringContaining("AND name LIKE ?"),
       ["fts_%"],
     );
@@ -108,7 +109,7 @@ describe("createListVirtualTablesTool", () => {
 
   it("should handle empty result", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({ rows: [] });
+    adapter.executeQuery.mockResolvedValue({ rows: [] });
     const tool = createListVirtualTablesTool(adapter);
     const result = (await tool.handler({}, ctx)) as any;
     expect(result.success).toBe(true);
@@ -195,7 +196,7 @@ describe("createDropVirtualTableTool", () => {
   it("should drop virtual table", async () => {
     const adapter = createMockAdapter();
     adapter.executeReadQuery.mockResolvedValue({
-      rows: [{ sql: "CREATE VIRTUAL TABLE vtbl USING fts5(content)" }],
+      rows: [{ name: "vtbl", type: "table", sql: "CREATE VIRTUAL TABLE vtbl USING fts5(content)" }],
     });
     adapter.executeWriteQuery.mockResolvedValue({ rows: [] });
     const tool = createDropVirtualTableTool(adapter);
@@ -220,7 +221,7 @@ describe("createDropVirtualTableTool", () => {
   it("should require confirmation when not provided", async () => {
     const adapter = createMockAdapter();
     adapter.executeReadQuery.mockResolvedValue({
-      rows: [{ sql: "CREATE VIRTUAL TABLE vtbl USING fts5(content)" }],
+      rows: [{ name: "vtbl", type: "table", sql: "CREATE VIRTUAL TABLE vtbl USING fts5(content)" }],
     });
     const tool = createDropVirtualTableTool(adapter);
     const result = (await tool.handler(

@@ -276,6 +276,11 @@ export function needsQuoting(name: string): boolean {
     return true;
   }
 
+  // SQLite internal identifiers often start with an underscore. Quote them to be safe.
+  if (name.startsWith("_")) {
+    return true;
+  }
+
   // Identifiers with mixed case need quoting for safety
   if (name !== name.toLowerCase()) {
     return true;

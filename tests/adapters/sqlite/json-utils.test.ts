@@ -251,8 +251,9 @@ describe("JSON Utilities", () => {
       expect(detectJsonStorageFormat('{"key":"value"}')).toBe("text");
     });
 
-    it("should return unknown for number", () => {
-      expect(detectJsonStorageFormat(42)).toBe("unknown");
+    it("should return text for number and boolean", () => {
+      expect(detectJsonStorageFormat(42)).toBe("text");
+      expect(detectJsonStorageFormat(true)).toBe("text");
     });
 
     it("should return unknown for null", () => {

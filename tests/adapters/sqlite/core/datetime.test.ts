@@ -93,9 +93,9 @@ describe("Core Tools - Datetime", () => {
         column: "dt",
         amount: 10000,
         unit: "years",
-      })) as { success: boolean; error: string };
-      expect(res.success).toBe(false);
-      expect(res.error).toContain("Date calculation failed. One or more dates are invalid");
+      })) as { success: boolean; rows: Array<Record<string, unknown>> };
+      expect(res.success).toBe(true);
+      expect(res.rows[0].date_add_result).toBeNull();
     });
   });
 

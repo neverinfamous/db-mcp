@@ -114,7 +114,7 @@ describe("Core Tools - Alter Table", () => {
           nullable: false,
         })) as { success: boolean; error: string };
         expect(res.success).toBe(false);
-        expect(res.error).toContain("without a default value");
+        expect(res.error).toContain("without a non-null default value");
       });
 
       it("should add a column successfully", async () => {

@@ -23,6 +23,9 @@ importers:
       acorn:
         specifier: ^8.18.0
         version: 8.18.0
+      better-sqlite3:
+        specifier: ^13.0.3
+        version: 13.0.3
       commander:
         specifier: ^15.0.0
         version: 15.0.0
@@ -93,9 +96,6 @@ importers:
       '@vitest/coverage-v8':
         specifier: ^5.0.1
         version: 5.0.1(vitest@5.0.1)
-      better-sqlite3:
-        specifier: ^13.0.3
-        version: 13.0.3
       eslint:
         specifier: ^10.11.0
         version: 10.11.0
