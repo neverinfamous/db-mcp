@@ -12,6 +12,15 @@ const coerceEnumValues =
       ? allowed.includes(val.toLowerCase()) ? val.toLowerCase() : val
       : val;
 
+const coerceNumber = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    if (val.trim() === "") return undefined;
+    const num = Number(val);
+    return isNaN(num) ? val : num;
+  }
+  return val;
+};
+
 export const FtsCreateOutputSchema = z
   .object({
     success: z.boolean(),
@@ -131,13 +140,7 @@ export const FtsSearchSchema = z.preprocess(
       .array(z.string())
       .optional()
       .describe("Specific columns to search"),
-    limit: z.preprocess((val) => {
-      if (typeof val === "string") {
-        const parsed = Number(val);
-        return isNaN(parsed) ? val : parsed;
-      }
-      return val;
-    }, z.number().int().nonnegative().max(1000).optional().default(100)),
+    limit: z.preprocess(coerceNumber, z.number().int().nonnegative().max(1000).optional().default(100)),
     highlight: z
       .boolean()
       .optional()
@@ -186,13 +189,7 @@ export const FtsMatchInfoSchema = z.preprocess(
       .optional()
       .default(true)
       .describe("Include full row data in results"),
-    limit: z.preprocess((val) => {
-      if (typeof val === "string") {
-        const parsed = Number(val);
-        return isNaN(parsed) ? val : parsed;
-      }
-      return val;
-    }, z.number().int().nonnegative().max(1000).optional().default(100)),
+    limit: z.preprocess(coerceNumber, z.number().int().nonnegative().max(1000).optional().default(100)),
   }),
 );
 export type FtsMatchInfoInput = z.infer<typeof FtsMatchInfoSchema>;
