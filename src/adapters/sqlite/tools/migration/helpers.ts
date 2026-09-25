@@ -71,6 +71,26 @@ export async function isMigrationTableInitialized(
         `Migration initialization failed: an object named '${MIGRATIONS_TABLE}' exists but it is a ${String(type)}, not a table.`
       );
     }
+    
+    // Verify required columns
+    const columnsResult = await adapter.executeReadQuery(
+      `PRAGMA table_info('${MIGRATIONS_TABLE}')`
+    );
+    
+    if (columnsResult.rows) {
+      const colNames = new Set(columnsResult.rows.map(r => r["name"]));
+      const required = [
+        "id", "version", "migration_sql", "migration_hash", "applied_at", "status"
+      ];
+      
+      const missing = required.filter(c => !colNames.has(c));
+      if (missing.length > 0) {
+        throw new ValidationError(
+          `Migration initialization failed: the tracking table '${MIGRATIONS_TABLE}' exists but is malformed. Missing columns: ${missing.join(", ")}`
+        );
+      }
+    }
+    
     return true;
   }
   return false;
