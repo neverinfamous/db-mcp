@@ -13,8 +13,8 @@ import type {
 } from "../../../../types/index.js";
 
 function getUnqualifiedTableName(tableName: string): string {
-  const parts = tableName.split(".");
-  return parts[parts.length - 1] ?? tableName;
+  const { table } = parseTableReference(tableName);
+  return table;
 }
 
 import {
@@ -22,7 +22,7 @@ import {
   idempotent,
   destructive,
 } from "../../../../utils/annotations.js";
-import { sanitizeIdentifier, quoteSingleIdentifier, validateColumnType } from "../../../../utils/index.js";
+import { sanitizeIdentifier, quoteSingleIdentifier, validateColumnType, parseTableReference } from "../../../../utils/index.js";
 import { formatHandlerError, ValidationError, ResourceNotFoundError } from "../../../../utils/errors/index.js";
 import {
   VectorStoreOutputSchema,
@@ -63,7 +63,7 @@ export function createVectorCreateTableTool(
         const tableName = sanitizeIdentifier(input.tableName);
 
         // Check if table already exists
-        const unqualifiedName = sanitizeIdentifier(input.tableName).replace(/^"|"$/g, "").replace(/^`|`$/g, "").replace(/^\[|\]$/g, "");
+        const unqualifiedName = getUnqualifiedTableName(input.tableName);
         const tableCheck = await adapter.executeReadQuery(
           `SELECT name FROM sqlite_master WHERE type='table' AND name COLLATE NOCASE = ? UNION ALL SELECT name FROM sqlite_temp_master WHERE type='table' AND name COLLATE NOCASE = ?`,
           [unqualifiedName, unqualifiedName]
@@ -327,7 +327,7 @@ export function createVectorStoreTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Use UPSERT to atomically insert or update, preserving other columns and avoiding race conditions
         const sql = hasDimsColumn
-          ? `INSERT INTO ${table} (${idColumn}, ${vectorColumn}, dimensions${metadataCols}) VALUES (?, ?, ?${metadataVals}) ON CONFLICT(${idColumn}) DO UPDATE SET ${vectorColumn} = excluded.${vectorColumn}${metadataUpdates}`
+          ? `INSERT INTO ${table} (${idColumn}, ${vectorColumn}, dimensions${metadataCols}) VALUES (?, ?, ?${metadataVals}) ON CONFLICT(${idColumn}) DO UPDATE SET ${vectorColumn} = excluded.${vectorColumn}, dimensions = excluded.dimensions${metadataUpdates}`
           : `INSERT INTO ${table} (${idColumn}, ${vectorColumn}${metadataCols}) VALUES (?, ?${metadataVals}) ON CONFLICT(${idColumn}) DO UPDATE SET ${vectorColumn} = excluded.${vectorColumn}${metadataUpdates}`;
           
         const sqlParams = hasDimsColumn
@@ -494,7 +494,7 @@ export function createVectorBatchStoreTool(
             }
             
             const sql = hasDimsColumn
-              ? `INSERT INTO ${table} (${idColumn}, ${vectorColumn}, dimensions${metadataCols}) SELECT ${selectCols} FROM json_each(?) WHERE true ON CONFLICT(${idColumn}) DO UPDATE SET ${vectorColumn} = excluded.${vectorColumn}${metadataUpdates}`
+              ? `INSERT INTO ${table} (${idColumn}, ${vectorColumn}, dimensions${metadataCols}) SELECT ${selectCols} FROM json_each(?) WHERE true ON CONFLICT(${idColumn}) DO UPDATE SET ${vectorColumn} = excluded.${vectorColumn}, dimensions = excluded.dimensions${metadataUpdates}`
               : `INSERT INTO ${table} (${idColumn}, ${vectorColumn}${metadataCols}) SELECT ${selectCols} FROM json_each(?) WHERE true ON CONFLICT(${idColumn}) DO UPDATE SET ${vectorColumn} = excluded.${vectorColumn}${metadataUpdates}`;
               
             await adapter.executeWriteQuery(sql, [JSON.stringify(items)]);
