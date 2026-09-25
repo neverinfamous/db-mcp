@@ -137,10 +137,16 @@ export function validateMigrationSql(sql: string): void {
     /(?:^|;)\s*ATTACH\b/.test(upperSql) ||
     /(?:^|;)\s*DETACH\b/.test(upperSql) ||
     /(?:^|;)\s*PRAGMA\b/.test(upperSql) ||
+    /(?:^|;)\s*BEGIN\b/.test(upperSql) ||
+    /(?:^|;)\s*COMMIT\b/.test(upperSql) ||
+    /(?:^|;)\s*END\b/.test(upperSql) ||
+    /(?:^|;)\s*ROLLBACK\b/.test(upperSql) ||
+    /(?:^|;)\s*SAVEPOINT\b/.test(upperSql) ||
+    /(?:^|;)\s*RELEASE\b/.test(upperSql) ||
     /\bLOAD_EXTENSION\b/.test(upperSql)
   ) {
     throw new ValidationError(
-      `Migration validation failed: unauthorized command or function call`,
+      `Migration validation failed: unauthorized command or function call (transaction control and pragmas are not allowed inside migrations)`,
     );
   }
 
