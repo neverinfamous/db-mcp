@@ -91,7 +91,7 @@ function parseTriggerDetails(sql: string): { event: string; timing: string } {
   }
 
   const regex =
-    /CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TRIGGER\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:".*?"|'.*?'|\[.*?\]|`.*?`|[^\s]+)\s+(BEFORE|AFTER|INSTEAD\s+OF)?\s*(DELETE|INSERT|UPDATE)\b/is;
+    /CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TRIGGER\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:(?:".*?"|'.*?'|\[.*?\]|`.*?`|[^\s\."]+)(?:\.(?:".*?"|'.*?'|\[.*?\]|`.*?`|[^\s\."]+))?)\s+(BEFORE|AFTER|INSTEAD\s+OF)?\s*(DELETE|INSERT|UPDATE)\b/is;
   const match = regex.exec(cleanSql);
   if (match) {
     const timing = match[1]
