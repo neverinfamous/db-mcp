@@ -65,7 +65,7 @@ export function createVectorCreateTableTool(
         // Check if table already exists
         const unqualifiedName = getUnqualifiedTableName(input.tableName);
         const tableCheck = await adapter.executeReadQuery(
-          `SELECT name FROM sqlite_master WHERE type='table' AND name COLLATE NOCASE = ? UNION ALL SELECT name FROM sqlite_temp_master WHERE type='table' AND name COLLATE NOCASE = ?`,
+          `SELECT type, name FROM sqlite_master WHERE name COLLATE NOCASE = ? UNION ALL SELECT type, name FROM sqlite_temp_master WHERE name COLLATE NOCASE = ?`,
           [unqualifiedName, unqualifiedName]
         );
         const tableExists = tableCheck.rows && tableCheck.rows.length > 0;
@@ -73,6 +73,12 @@ export function createVectorCreateTableTool(
         const { expectedDims } = await validateDimensions(adapter, input.tableName, tableName);
         
         if (tableExists) {
+          const objType = tableCheck.rows?.[0]?.['type'] as string;
+          if (objType !== "table") {
+            throw new ValidationError(
+              `Cannot create vector table '${input.tableName}' because an object of type '${objType}' already exists with that name`
+            );
+          }
           if (expectedDims !== undefined && expectedDims !== input.dimensions) {
             throw new ValidationError(
               `Vector table '${input.tableName}' already exists with ${expectedDims} dimensions (requested ${input.dimensions})`
