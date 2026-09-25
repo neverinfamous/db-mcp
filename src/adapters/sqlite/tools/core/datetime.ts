@@ -8,8 +8,7 @@ import type {
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import {
-  formatHandlerError,
-  ValidationError
+  formatHandlerError
 } from "../../../../utils/errors/index.js";
 import { quoteIdentifier } from "../../../../utils/index.js";
 import { resolveAliases } from "../../types.js";
