@@ -49,6 +49,7 @@ export function createNtileTool(adapter: NativeSqliteAdapter): ToolDefinition {
           adapter,
           input.table,
           input.selectColumns,
+          "ntile"
         );
         const partition = input.partitionBy
           ? `PARTITION BY ${sanitizePartitionBy(input.partitionBy)}`
