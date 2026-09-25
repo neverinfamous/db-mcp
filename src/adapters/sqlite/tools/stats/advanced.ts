@@ -2,7 +2,6 @@ import { buildWhereClause } from "../../../../utils/where-clause.js";
 import {
   validateColumnExists,
   validateTableExists,
-  NUMERIC_TYPES,
   isNumericType,
   formatCellValue,
 } from "./helpers.js";
