@@ -213,20 +213,29 @@ export async function validateDimensions(
       `SELECT CASE WHEN json_valid(${quotedVecCol}, 9) THEN json(${quotedVecCol}) ELSE ${quotedVecCol} END as _vec FROM ${quotedTable} WHERE ${quotedVecCol} IS NOT NULL LIMIT 50`,
     );
     if (vecCheck.rows && vecCheck.rows.length > 0) {
+      let inferredDim: number | undefined;
+      let uniform = true;
       for (const row of vecCheck.rows) {
         const rawVec = row["_vec"];
         if (rawVec !== undefined && rawVec !== null) {
           try {
             const parsed = parseVector(rawVec);
             if (parsed.length > 0) {
-              expectedDims = parsed.length;
-              inferred = true;
-              break;
+              if (inferredDim === undefined) {
+                inferredDim = parsed.length;
+              } else if (inferredDim !== parsed.length) {
+                uniform = false;
+                break;
+              }
             }
           } catch {
             // Not valid format — skip inference, try next row
           }
         }
+      }
+      if (uniform && inferredDim !== undefined) {
+        expectedDims = inferredDim;
+        inferred = true;
       }
     }
   }
