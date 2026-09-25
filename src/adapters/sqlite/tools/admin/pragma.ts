@@ -54,7 +54,7 @@ export function createPragmaDatabaseListTool(
     handler: async (_params: unknown, _context: RequestContext) => {
       try {
         PragmaDatabaseListSchema.parse(_params);
-        // Use executeQuery (writer connection) instead of executeQuery (reader connection)
+        // Use executeQuery (writer connection) instead of executeReadQuery (reader connection)
         // because attached databases are connection-scoped and ATTACH uses the writer.
         const result = await adapter.executeQuery("PRAGMA database_list");
         const rows = result.rows ?? [];
