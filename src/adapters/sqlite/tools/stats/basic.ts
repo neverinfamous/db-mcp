@@ -174,7 +174,7 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
 
         return {
           success: true,
-          count: result.rows?.[0]?.["count"] ?? 0,
+          count: Number(result.rows?.[0]?.["count"] ?? 0),
           distinct: input.distinct,
         };
       } catch (error: unknown) {
