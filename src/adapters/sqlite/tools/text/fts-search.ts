@@ -47,7 +47,15 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
         await verifyFts5Table(adapter, input.table);
 
         // Validate columns if specified
-        if (input.columns && input.columns.length > 0) {
+        if (input.columns) {
+          if (input.columns.length === 0) {
+            return {
+              success: true,
+              rowCount: 0,
+              results: [],
+              ...(input.includeFacets ? { facets: {} } : {}),
+            };
+          }
           for (const col of input.columns) {
             quoteIdentifier(col);
           }
