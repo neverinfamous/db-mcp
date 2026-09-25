@@ -118,10 +118,6 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
 
         const columnList = safeColumns.join(", ");
         let options = `tokenize="${input.tokenizer}"`;
-        // FTS5 content option must be unquoted if it doesn't need quoting, but FTS5 handles standard identifiers. We'll use the raw name, but we must ensure it's safe.
-        // FTS5 external content tables must be in the same schema as the FTS table, and the content= argument takes just the table name without schema prefix.
-        const contentTableBaseName = effectiveContentTable.split('.').pop() || effectiveContentTable;
-        options += `, content="${contentTableBaseName}"`;
 
         // Pre-validate that the content table and columns exist before mutating
         await validateColumnsExist(adapter, effectiveContentTable, input.columns);
@@ -130,6 +126,9 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
         const cSchema = contentParsed.schema ?? null;
         const baseContentName = contentParsed.table;
         
+        // FTS5 external content tables must be in the same schema as the FTS table, and the content= argument takes just the table name without schema prefix.
+        options += `, content=${quoteSingleIdentifier(baseContentName)}`;
+
         let contentPragmaQuery = "SELECT type, wr FROM pragma_table_list WHERE LOWER(name) = LOWER(?)";
         const contentPragmaParams: unknown[] = [baseContentName];
         if (cSchema) {
@@ -210,8 +209,9 @@ async function createSyncTriggers(
   const triggersCreated: string[] = [];
   
   const safeContentTable = quoteIdentifier(contentTable);
-  const ftsTableBaseName = ftsTable.split('.').pop() || ftsTable;
-  const safeFtsTableTriggerBody = quoteIdentifier(ftsTableBaseName);
+  const ftsParsed = parseTableReference(ftsTable);
+  const ftsTableBaseName = ftsParsed.table;
+  const safeFtsTableTriggerBody = quoteSingleIdentifier(ftsTableBaseName);
   const safeFtsTableCol = quoteSingleIdentifier(ftsTableBaseName);
   
   const colList = columns.map((c) => quoteSingleIdentifier(c)).join(", ");
