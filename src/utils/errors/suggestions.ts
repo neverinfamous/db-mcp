@@ -104,6 +104,20 @@ const ERROR_SUGGESTIONS: {
       "Not enough data points for the requested analysis. Add more data or reduce the degree.",
     category: ErrorCategory.VALIDATION,
   },
+  {
+    pattern: /Matrix is singular, cannot compute inverse/i,
+    suggestion:
+      "The data lacks variance (e.g. collinear points or constant X values) to compute regression. Add more varied data points.",
+    category: ErrorCategory.VALIDATION,
+    code: "MATH_SINGULAR",
+  },
+  {
+    pattern: /produced invalid numeric values/i,
+    suggestion:
+      "Check the dataset for extremely large values, Infinity, or zero-variance columns.",
+    category: ErrorCategory.VALIDATION,
+    code: "MATH_INVALID_RESULT",
+  },
 
   // Resource errors — specific codes for table/column not found
   {
