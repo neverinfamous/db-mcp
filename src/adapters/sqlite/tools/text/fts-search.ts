@@ -1,7 +1,7 @@
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type { ToolDefinition, RequestContext } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { quoteIdentifier } from "../../../../utils/index.js";
+import { quoteIdentifier, quoteSingleIdentifier, parseTableReference } from "../../../../utils/index.js";
 import { formatHandlerError, ResourceNotFoundError, ValidationError } from "../../../../utils/errors/index.js";
 import { validateTableExists, validateColumnsExist } from "../column-validation.js";
 import {
@@ -43,6 +43,7 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Validate FTS table name and existence
         const safeTable = quoteIdentifier(input.table);
+        const safeTableBaseName = quoteSingleIdentifier(parseTableReference(input.table).table);
         await validateTableExists(adapter, input.table);
         await verifyFts5Table(adapter, input.table);
 
@@ -84,7 +85,7 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
 
         let selectClause = input.includeRowData ? "*" : "rowid";
         if (input.highlight) {
-          selectClause += `, snippet(${safeTable}, -1, '<b>', '</b>', '...', 15) as snippet`;
+          selectClause += `, snippet(${safeTableBaseName}, -1, '<b>', '</b>', '...', 15) as snippet`;
         }
 
         // Handle wildcard/list-all query - skip MATCH and return all rows
@@ -132,7 +133,7 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
           };
         }
         const queryEscaped = sanitizedQuery.replace(/'/g, "''");
-        let matchExpr = `${safeTable} MATCH '${queryEscaped}'`;
+        let matchExpr = `${safeTableBaseName} MATCH '${queryEscaped}'`;
 
         // If specific columns, use column filters
         if (input.columns && input.columns.length > 0) {
@@ -144,7 +145,7 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
           const colFilter = sanitizedColumns
             .map((c) => `${c}:(${queryEscaped})`)
             .join(" OR ");
-          matchExpr = `${safeTable} MATCH '${colFilter}'`;
+          matchExpr = `${safeTableBaseName} MATCH '${colFilter}'`;
         }
 
         // Faceting logic
@@ -170,7 +171,7 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
           }
 
           for (const col of columnsToFacet) {
-            selectClause += `, highlight(${safeTable}, ${col.index}, '\x02', '\x03') as _facet_${col.index}`;
+            selectClause += `, highlight(${safeTableBaseName}, ${col.index}, '\x02', '\x03') as _facet_${col.index}`;
           }
         }
 
@@ -243,6 +244,7 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Validate FTS table name
         const safeTable = quoteIdentifier(input.table);
+        const safeTableBaseName = quoteSingleIdentifier(parseTableReference(input.table).table);
         await validateTableExists(adapter, input.table);
         await verifyFts5Table(adapter, input.table);
 
@@ -273,13 +275,13 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
 
         let rankExpr: string;
         if (input.format === "bm25") {
-          rankExpr = `bm25(${safeTable})`;
+          rankExpr = `bm25(${safeTableBaseName})`;
         } else {
           rankExpr = "rank";
         }
 
         const selectCols = input.includeRowData ? "*" : "rowid";
-        const sql = `SELECT ${selectCols}, ${rankExpr} as ${rankAlias} FROM ${safeTable} WHERE ${safeTable} MATCH '${queryEscaped}' ORDER BY ${rankAlias} LIMIT ${String(input.limit)}`;
+        const sql = `SELECT ${selectCols}, ${rankExpr} as ${rankAlias} FROM ${safeTable} WHERE ${safeTableBaseName} MATCH '${queryEscaped}' ORDER BY ${rankAlias} LIMIT ${String(input.limit)}`;
         const result = await adapter.executeReadQuery(sql, queryParams);
 
         return {
@@ -322,6 +324,7 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Validate FTS table name and existence
         const safeTable = quoteIdentifier(input.table);
+        const safeTableBaseName = quoteSingleIdentifier(parseTableReference(input.table).table);
         await validateTableExists(adapter, input.table);
         await verifyFts5Table(adapter, input.table);
 
@@ -374,8 +377,8 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
         const stopSel = input.stopSel.replace(/'/g, "''");
 
         // Build SELECT with highlight() and snippet()
-        const highlightExpr = `highlight(${safeTable}, ${String(columnIndex)}, '${startSel}', '${stopSel}')`;
-        const snippetExpr = `snippet(${safeTable}, ${String(snippetColumnIndex)}, '${startSel}', '${stopSel}', '...', ${String(input.snippetWords)})`;
+        const highlightExpr = `highlight(${safeTableBaseName}, ${String(columnIndex)}, '${startSel}', '${stopSel}')`;
+        const snippetExpr = `snippet(${safeTableBaseName}, ${String(snippetColumnIndex)}, '${startSel}', '${stopSel}', '...', ${String(input.snippetWords)})`;
         const selectCols = input.includeRowData
           ? `*, ${highlightExpr} as headline, ${snippetExpr} as snippet, rank`
           : `rowid, ${highlightExpr} as headline, ${snippetExpr} as snippet, rank`;
@@ -394,7 +397,7 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
           };
         }
 
-        const sql = `SELECT ${selectCols} FROM ${safeTable} WHERE ${safeTable} MATCH '${queryEscaped}' ORDER BY rank LIMIT ${String(input.limit)}`;
+        const sql = `SELECT ${selectCols} FROM ${safeTable} WHERE ${safeTableBaseName} MATCH '${queryEscaped}' ORDER BY rank LIMIT ${String(input.limit)}`;
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 
