@@ -26,7 +26,8 @@ export function createListVirtualTablesTool(
         const input = ListVirtualTablesSchema.parse(params);
 
         // Retrieve all databases (main, temp, attached)
-        const dbsRes = await adapter.executeReadQuery("PRAGMA database_list");
+        // Use executeQuery (writer connection) because attached databases are connection-scoped to the writer
+        const dbsRes = await adapter.executeQuery("PRAGMA database_list");
         const databases = dbsRes.rows?.map(r => r["name"] as string) ?? ["main"];
 
         const virtualTables: { schema: string; name: string; module: string; sql: string }[] = [];
@@ -42,7 +43,7 @@ export function createListVirtualTablesTool(
 
           let rows: Record<string, unknown>[] = [];
           try {
-            const result = await adapter.executeReadQuery(sql, queryParams);
+            const result = await adapter.executeQuery(sql, queryParams);
             rows = result.rows ?? [];
           } catch {
             // Ignore errors for unreadable attached databases
