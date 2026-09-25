@@ -118,9 +118,6 @@ export function createDateAddTool(adapter: SqliteAdapter): ToolDefinition {
 
         if (result.rows && result.rows.length > 0) {
           for (const row of result.rows) {
-            if (row["date_add_result"] === null && row["__db_mcp_original_date"] !== null) {
-              throw new ValidationError("Date calculation failed. One or more dates are invalid or out of bounds.");
-            }
             delete row["__db_mcp_original_date"];
           }
         }
@@ -241,9 +238,6 @@ export function createDateDiffTool(adapter: SqliteAdapter): ToolDefinition {
 
         if (result.rows && result.rows.length > 0) {
           for (const row of result.rows) {
-            if (row["date_diff_result"] === null && row["__db_mcp_original_col1"] !== null && row["__db_mcp_original_col2"] !== null) {
-              throw new ValidationError("Date calculation failed. One or more dates are invalid or out of bounds.");
-            }
             delete row["__db_mcp_original_col1"];
             delete row["__db_mcp_original_col2"];
           }
