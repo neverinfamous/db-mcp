@@ -237,3 +237,40 @@ export type HypothesisInput = z.infer<typeof HypothesisSchema>;
 
 export type StatsSampleInput = z.infer<typeof StatsSampleSchema>;
 
+export const WindowRankSchema = z.object({
+  table: z.string().trim().min(1).describe("Table name"),
+  orderBy: z.string().trim().min(1).describe("ORDER BY clause (e.g., 'revenue DESC')"),
+  partitionBy: z.string().trim().min(1).optional().describe("Optional PARTITION BY clause (e.g., 'region')"),
+  rankType: z.enum(["rank", "dense_rank", "row_number", "percent_rank"]).optional().default("rank").describe("Type of rank: rank, dense_rank, row_number, percent_rank"),
+});
+
+export const StatsWindowRankOutputSchema = z
+  .object({
+    success: z.boolean(),
+    rows: z.array(StatsRowRecordSchema).optional(),
+    totalRows: z.number().optional(),
+    truncated: z.boolean().optional(),
+  })
+  .extend(ErrorFieldsMixin.shape);
+
+export const WindowLagLeadSchema = z.object({
+  table: z.string().trim().min(1).describe("Table name"),
+  column: z.string().trim().min(1).describe("Column to lag/lead"),
+  orderBy: z.string().trim().min(1).describe("ORDER BY clause (e.g., 'date ASC')"),
+  partitionBy: z.string().trim().min(1).optional().describe("Optional PARTITION BY clause"),
+  direction: z.enum(["lag", "lead"]).optional().default("lag").describe("Direction: lag or lead"),
+  offset: z.preprocess(coerceNumber, z.number().int().min(1).optional().default(1).describe("Offset for lag/lead")),
+  defaultValue: z.unknown().optional().describe("Default value if out of bounds"),
+});
+
+export const StatsWindowLagLeadOutputSchema = z
+  .object({
+    success: z.boolean(),
+    rows: z.array(StatsRowRecordSchema).optional(),
+    totalRows: z.number().optional(),
+    truncated: z.boolean().optional(),
+  })
+  .extend(ErrorFieldsMixin.shape);
+
+export type WindowRankInput = z.infer<typeof WindowRankSchema>;
+export type WindowLagLeadInput = z.infer<typeof WindowLagLeadSchema>;
