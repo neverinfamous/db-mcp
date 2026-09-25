@@ -101,7 +101,9 @@ export const PercentileSchema = z.object({
 
 export const FrequencySchema = z.object({
   table: z.string().describe("Table name"),
+  tableName: z.string().optional().describe("Alias for table name"),
   column: z.string().describe("Column to count frequency"),
+  columnName: z.string().optional().describe("Alias for column name"),
   limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(20).describe("Maximum number of frequency buckets to return")),
   conditions: z
     .array(WhereConditionSchema)

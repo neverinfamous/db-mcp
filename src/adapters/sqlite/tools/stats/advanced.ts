@@ -3,6 +3,7 @@ import {
   validateColumnExists,
   validateTableExists,
   NUMERIC_TYPES,
+  isNumericType,
   formatCellValue,
 } from "./helpers.js";
 /**
@@ -12,6 +13,7 @@ import {
  */
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
+import { resolveAliases } from "../../types.js";
 import type {
   ToolDefinition,
   RequestContext,
@@ -109,7 +111,10 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Summary Stats"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = SummaryStatsSchema.parse(params);
+        const aliasedParams = resolveAliases(params, {
+          tableName: "table",
+        });
+        const input = SummaryStatsSchema.parse(aliasedParams);
         const queryParams: unknown[] = [];
 
         const table = quoteIdentifier(input.table);
@@ -144,12 +149,7 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
           columns = input.columns;
         } else {
           columns = (tableInfo.columns ?? [])
-            .filter((c) => {
-              const typeLower = (c.type ?? "").toLowerCase();
-              return [...numericTypes].some(
-                (nt) => typeLower === nt || typeLower.startsWith(nt),
-              );
-            })
+            .filter((c) => isNumericType(c.type ?? ""))
             .map((c) => c.name);
         }
 
@@ -178,10 +178,7 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
         const validColumns: string[] = [];
         for (const col of columns) {
           const colType = columnTypeMap.get(col.toLowerCase()) ?? "";
-          const isNumeric = [...numericTypes].some(
-            (nt) => colType === nt || colType.startsWith(nt),
-          );
-          if (!isNumeric) {
+          if (!isNumericType(colType)) {
             summaries.push({ column: col, error: "Not numeric" });
           } else {
             validColumns.push(col);
@@ -256,7 +253,11 @@ export function createFrequencyTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Frequency"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = FrequencySchema.parse(params);
+        const aliasedParams = resolveAliases(params, {
+          tableName: "table",
+          columnName: "column",
+        });
+        const input = FrequencySchema.parse(aliasedParams);
         const queryParams: unknown[] = [];
 
         await validateColumnExists(adapter, input.table, input.column);

@@ -210,6 +210,7 @@ export const DistinctValuesSchema = z.object({
 
 export const SummaryStatsSchema = z.object({
   table: z.string().describe("Table name"),
+  tableName: z.string().optional().describe("Alias for table name"),
   columns: z
     .array(z.string())
     .max(100)
