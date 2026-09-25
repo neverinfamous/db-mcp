@@ -362,32 +362,31 @@ export function createCascadeSimulatorTool(
             maxDepth = Math.max(maxDepth, depth);
 
             let action: string;
+            const onAction = fk.onDelete;
+            switch (onAction.toUpperCase()) {
+              case "CASCADE":
+                action = `CASCADE ${operation === "DROP" ? "DELETE" : operation}`;
+                cascadeActions++;
+                break;
+              case "SET NULL":
+                action = "SET NULL";
+                setNullActions++;
+                break;
+              case "SET DEFAULT":
+                action = "SET DEFAULT";
+                setNullActions++;
+                break;
+              case "RESTRICT":
+              case "NO ACTION":
+                action = `BLOCKED (${onAction})`;
+                blockingActions++;
+                break;
+              default:
+                action = onAction;
+            }
+            
             if (operation === "DROP") {
-              action = "ORPHANED (parent table dropped)";
-              cascadeActions++;
-            } else {
-              const onAction = fk.onDelete;
-              switch (onAction.toUpperCase()) {
-                case "CASCADE":
-                  action = `CASCADE ${operation}`;
-                  cascadeActions++;
-                  break;
-                case "SET NULL":
-                  action = "SET NULL";
-                  setNullActions++;
-                  break;
-                case "SET DEFAULT":
-                  action = "SET DEFAULT";
-                  setNullActions++;
-                  break;
-                case "RESTRICT":
-                case "NO ACTION":
-                  action = `BLOCKED (${onAction})`;
-                  blockingActions++;
-                  break;
-                default:
-                  action = onAction;
-              }
+              action += " (schema orphaned)";
             }
 
             const entry: AffectedEntry = {
