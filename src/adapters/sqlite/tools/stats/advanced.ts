@@ -99,8 +99,6 @@ export function createDistinctValuesTool(
  * Summary statistics for all numeric columns
  */
 export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
-  const numericTypes = new Set([...NUMERIC_TYPES]);
-
   return {
     name: "sqlite_stats_summary",
     description: "Get summary statistics for multiple columns at once.",
