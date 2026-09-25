@@ -238,7 +238,7 @@ export const MigrationHistorySchema = z
       .enum(["applied", "recorded", "rolled_back", "failed"])
       .optional()
       .describe("Filter by status"),
-    sourceSystem: z.string().optional().describe("Filter by source system"),
+    sourceSystem: z.string().max(50, "Source system filter must be 50 characters or less").optional().describe("Filter by source system"),
     limit: z.preprocess(
       coerceNumber,
       z.number().int().min(1).max(1000).optional()
