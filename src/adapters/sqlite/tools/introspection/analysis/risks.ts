@@ -468,11 +468,11 @@ export function createMigrationRisksTool(
                 let oldTableName = renameTableMatch[1] ?? renameTableMatch[2] ?? renameTableMatch[3] ?? renameTableMatch[4] ?? renameTableMatch[5];
                 let newTableName = renameTableMatch[6] ?? renameTableMatch[7] ?? renameTableMatch[8] ?? renameTableMatch[9] ?? renameTableMatch[10];
                 if (oldTableName && newTableName) {
-                  if (renameTableMatch[1]) oldTableName = oldTableName.replace(/\"\"/g, '"');
+                  if (renameTableMatch[1]) oldTableName = oldTableName.replace(/""/g, '"');
                   else if (renameTableMatch[2]) oldTableName = oldTableName.replace(/''/g, "'");
                   else if (renameTableMatch[3]) oldTableName = oldTableName.replace(/``/g, "`");
 
-                  if (renameTableMatch[6]) newTableName = newTableName.replace(/\"\"/g, '"');
+                  if (renameTableMatch[6]) newTableName = newTableName.replace(/""/g, '"');
                   else if (renameTableMatch[7]) newTableName = newTableName.replace(/''/g, "'");
                   else if (renameTableMatch[8]) newTableName = newTableName.replace(/``/g, "`");
 
