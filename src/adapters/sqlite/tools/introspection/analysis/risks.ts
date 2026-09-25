@@ -462,6 +462,33 @@ export function createMigrationRisksTool(
                   "Create a new table with the constraint, copy data, drop old, and rename.",
                 );
               }
+
+              const renameTableMatch = /ALTER\s+TABLE\s+(?:(?:\w+|"(?:[^"]|"")+"|'(?:[^']|'')+'|`(?:[^`]|``)+`|\[[^\]]+\])\.)?(?:"((?:[^"]|"")+)"|'((?:[^']|'')*)'|`((?:[^`]|``)+)`|\[([^\]]+)\]|(\w+))\s+RENAME\s+TO\s+(?:"((?:[^"]|"")+)"|'((?:[^']|'')*)'|`((?:[^`]|``)+)`|\[([^\]]+)\]|(\w+))/i.exec(cleanedPart);
+              if (renameTableMatch) {
+                let oldTableName = renameTableMatch[1] ?? renameTableMatch[2] ?? renameTableMatch[3] ?? renameTableMatch[4] ?? renameTableMatch[5];
+                let newTableName = renameTableMatch[6] ?? renameTableMatch[7] ?? renameTableMatch[8] ?? renameTableMatch[9] ?? renameTableMatch[10];
+                if (oldTableName && newTableName) {
+                  if (renameTableMatch[1]) oldTableName = oldTableName.replace(/\"\"/g, '"');
+                  else if (renameTableMatch[2]) oldTableName = oldTableName.replace(/''/g, "'");
+                  else if (renameTableMatch[3]) oldTableName = oldTableName.replace(/``/g, "`");
+
+                  if (renameTableMatch[6]) newTableName = newTableName.replace(/\"\"/g, '"');
+                  else if (renameTableMatch[7]) newTableName = newTableName.replace(/''/g, "'");
+                  else if (renameTableMatch[8]) newTableName = newTableName.replace(/``/g, "`");
+
+                  const oldLower = oldTableName.toLowerCase();
+                  const newLower = newTableName.toLowerCase();
+
+                  if (existingTables.has(oldLower)) {
+                    existingTables.add(newLower);
+                    existingTables.delete(oldLower);
+                  }
+                  if (createdInBatch.has(oldLower)) {
+                    createdInBatch.add(newLower);
+                    createdInBatch.delete(oldLower);
+                  }
+                }
+              }
             }
 
             // DROP TABLE risks
