@@ -271,8 +271,13 @@ export function needsQuoting(name: string): boolean {
     return true;
   }
 
-  // Identifiers with mixed case or starting with underscore need quoting for safety
-  if (name !== name.toLowerCase() || name.startsWith("_")) {
+  // If it doesn't match the valid identifier pattern, it needs quoting
+  if (!IDENTIFIER_PATTERN.test(name)) {
+    return true;
+  }
+
+  // Identifiers with mixed case need quoting for safety
+  if (name !== name.toLowerCase()) {
     return true;
   }
 
