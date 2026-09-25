@@ -141,14 +141,30 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
         const schemaPrefix = parsed.schema ?? null;
         const actualViewName = parsed.table;
 
-        // Check for SpatiaLite system views
-        if (isSpatialiteSystemView(actualViewName)) {
+        // Check for SpatiaLite system views or SQLite internal views
+        if (
+          isSpatialiteSystemView(actualViewName) ||
+          actualViewName.toLowerCase().startsWith("sqlite_")
+        ) {
           return {
             ...formatHandlerError(
               new ValidationError(
-                `Cannot create or replace SpatiaLite system view '${input.viewName}'`,
+                `Cannot create or replace system view '${input.viewName}'`,
                 "SYSTEM_VIEW_PROTECTED",
               ),
+            ),
+            message: "",
+            sql: "",
+          };
+        }
+
+        if (input.temporary && schemaPrefix && schemaPrefix.toLowerCase() !== "temp") {
+          return {
+            ...formatHandlerError(
+              new ValidationError(
+                "Temporary views cannot have a schema prefix other than 'temp'",
+                "VALIDATION_ERROR"
+              )
             ),
             message: "",
             sql: "",
