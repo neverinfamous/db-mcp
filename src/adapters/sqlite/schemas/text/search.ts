@@ -11,6 +11,15 @@ const coerceNumber = (val: unknown): unknown => {
   return val;
 };
 
+const coerceBoolean = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    const lower = val.trim().toLowerCase();
+    if (lower === "true") return true;
+    if (lower === "false") return false;
+  }
+  return val;
+};
+
 const coerceEnumValues =
   (allowed: readonly string[]) =>
   (val: unknown): unknown =>
@@ -130,13 +139,16 @@ export const FuzzyMatchSchema = z.object({
     coerceNumber,
     z.number().int().min(0).max(100).optional().default(3).describe("Maximum Levenshtein distance"),
   ),
-  tokenize: z
-    .boolean()
-    .optional()
-    .default(true)
-    .describe(
-      "Split column values into words and match against tokens (default: true). Set false to match entire column value.",
-    ),
+  tokenize: z.preprocess(
+    coerceBoolean,
+    z
+      .boolean()
+      .optional()
+      .default(true)
+      .describe(
+        "Split column values into words and match against tokens (default: true). Set false to match entire column value.",
+      ),
+  ),
   limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(10)),
 });
 
@@ -150,11 +162,14 @@ export const PhoneticMatchSchema = z.object({
     .default("soundex")
     .describe("Phonetic algorithm: 'soundex' or 'metaphone'"),
   limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(100)),
-  includeRowData: z
-    .boolean()
-    .optional()
-    .default(false)
-    .describe("Include full row data in results (default: false)"),
+  includeRowData: z.preprocess(
+    coerceBoolean,
+    z
+      .boolean()
+      .optional()
+      .default(false)
+      .describe("Include full row data in results (default: false)"),
+  ),
 });
 
 export const AdvancedSearchSchema = z.object({
@@ -187,11 +202,14 @@ export const AdvancedSearchSchema = z.object({
     .optional()
     .describe("Deprecated: Use conditions instead"),
   limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(100)),
-  includeFacets: z
-    .boolean()
-    .optional()
-    .default(false)
-    .describe("Return match counts per type"),
+  includeFacets: z.preprocess(
+    coerceBoolean,
+    z
+      .boolean()
+      .optional()
+      .default(false)
+      .describe("Return match counts per type"),
+  ),
 });
 
 export const HybridSearchSchema = z.object({
@@ -218,11 +236,14 @@ export const TextSentimentSchema = z.object({
   table: z.string().optional().describe("Table name"),
   column: z.string().optional().describe("Column to analyze"),
   text: z.string().max(10000, "Text is too long for sentiment analysis").optional().describe("Text to analyze"),
-  returnWords: z
-    .boolean()
-    .optional()
-    .default(false)
-    .describe("Return matched positive/negative words"),
+  returnWords: z.preprocess(
+    coerceBoolean,
+    z
+      .boolean()
+      .optional()
+      .default(false)
+      .describe("Return matched positive/negative words"),
+  ),
   conditions: z
     .array(WhereConditionSchema)
     .optional()
@@ -283,11 +304,14 @@ export const FtsHeadlineSchema = z.preprocess(
         .describe("Number of context words around match for snippet() (1-64)"),
     ),
     limit: z.preprocess(coerceNumber, z.number().int().nonnegative().max(1000).optional().default(100)),
-    includeRowData: z
-      .boolean()
-      .optional()
-      .default(false)
-      .describe("Include full row data in results"),
+    includeRowData: z.preprocess(
+      coerceBoolean,
+      z
+        .boolean()
+        .optional()
+        .default(false)
+        .describe("Include full row data in results"),
+    ),
   }),
 );
 
