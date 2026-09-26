@@ -117,7 +117,7 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
         const safeType2 = `CASE WHEN (${isValidExpr} OR ${column} IS NULL) THEN json_type(${column}, ?) ELSE NULL END`;
 
         const pragmaResult = await adapter.executeReadQuery(`PRAGMA table_info(${table})`);
-        const columns = (pragmaResult.rows || []).map(r => String(r["name"]));
+        const columns = (pragmaResult.rows ?? []).map(r => String(r["name"]));
         const hasIdColumn = columns.includes("id");
         const idSelect = hasIdColumn ? `id,` : ``;
 
