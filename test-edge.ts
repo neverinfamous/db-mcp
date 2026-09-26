@@ -1,0 +1,1 @@
+import Database from 'better-sqlite3'; const db = new Database('data/backup_edge.db'); db.exec('CREATE TABLE test_edge (id INTEGER PRIMARY KEY, attach TEXT, detach TEXT, pragma TEXT); INSERT INTO test_edge (attach) VALUES (''test'');'); db.close();

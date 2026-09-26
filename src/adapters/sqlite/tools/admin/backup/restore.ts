@@ -52,9 +52,9 @@ function validateDdl(
   // Reject potentially destructive or unauthorized statements
   if (
     /\bLOAD_EXTENSION\s*\(/i.test(cleanSql) ||
-    /\bATTACH\b/i.test(cleanSql) ||
-    /\bDETACH\b/i.test(cleanSql) ||
-    /\bPRAGMA\b/i.test(cleanSql) ||
+    /(?:^|;)\s*ATTACH\b/i.test(cleanSql) ||
+    /(?:^|;)\s*DETACH\b/i.test(cleanSql) ||
+    /(?:^|;)\s*PRAGMA\b/i.test(cleanSql) ||
     /\b(?:writefile|readfile)\s*\(/i.test(cleanSql) ||
     /\bsqlite_exec\s*\(/i.test(cleanSql) ||
     (type !== "trigger" &&

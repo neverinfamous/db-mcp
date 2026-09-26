@@ -17,8 +17,6 @@ const UNSAFE_FUNCTIONS = new Set([
   "LOAD_EXTENSION",
   "WRITEFILE",
   "READFILE",
-  "ATTACH",
-  "DETACH",
 ]);
 
 /**
@@ -197,6 +195,18 @@ export function validateQuery(sql: string, isReadOnly: boolean): void {
       );
     }
   } else {
+    if (/^\s*(?:WITH\s+[\s\S]+?)?ATTACH\b/i.test(rootStmt)) {
+      throw new ValidationError(
+        "Direct ATTACH statements are not allowed. Use the appropriate admin tool.",
+        "DB_DANGEROUS_PATTERN",
+      );
+    }
+    if (/^\s*(?:WITH\s+[\s\S]+?)?DETACH\b/i.test(rootStmt)) {
+      throw new ValidationError(
+        "Direct DETACH statements are not allowed. Use the appropriate admin tool.",
+        "DB_DANGEROUS_PATTERN",
+      );
+    }
     if (DDL_PATTERN.test(strippedAll)) {
       const authCtx = getAuthContext();
       if (
