@@ -123,7 +123,7 @@ export function createVectorStatsTool(adapter: SqliteAdapter): ToolDefinition {
         let validCount = 0;
         let minMag = Infinity;
         let maxMag = -Infinity;
-        let sumMag = 0;
+        let avgMag = 0;
         let inferredDims: number | null = null;
         let uniformDims = true;
 
@@ -152,7 +152,7 @@ export function createVectorStatsTool(adapter: SqliteAdapter): ToolDefinition {
             const mag = vectorMagnitude(v);
             if (Number.isFinite(mag)) {
               validCount++;
-              sumMag += mag;
+              avgMag += (mag - avgMag) / validCount;
               if (mag < minMag) minMag = mag;
               if (mag > maxMag) maxMag = mag;
             }
@@ -177,7 +177,7 @@ export function createVectorStatsTool(adapter: SqliteAdapter): ToolDefinition {
           magnitudeStats: {
             min: minMag,
             max: maxMag,
-            avg: sumMag / validCount,
+            avg: avgMag,
           },
         };
       } catch (error: unknown) {
