@@ -26,13 +26,12 @@ export function createDropVirtualTableTool(
 
         quoteIdentifier(input.tableName);
 
-        let schemaPart = "";
-        let actualTableName = input.tableName;
         const parsed = parseTableReference(input.tableName);
+        let schemaPart = "";
         if (parsed.schema) {
           schemaPart = parsed.schema;
-          actualTableName = parsed.table;
         }
+        let actualTableName = parsed.table;
 
         const safeSchemaPrefix = schemaPart ? quoteSingleIdentifier(schemaPart) + "." : "";
 
