@@ -156,6 +156,11 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
               `Views are not supported for FTS5 external content (views lack a native rowid required for the rebuild step).`,
             );
           }
+          if (type === "virtual") {
+            throw new ValidationError(
+              `Virtual tables are not supported for FTS5 external content (cannot create triggers on virtual tables).`,
+            );
+          }
         }
 
         const sql = `CREATE VIRTUAL TABLE IF NOT EXISTS ${safeTargetTable} USING fts5(${columnList}, ${options})`;
