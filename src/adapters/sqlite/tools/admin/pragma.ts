@@ -128,14 +128,20 @@ export function createPragmaOptimizeTool(
           input.mask !== undefined
             ? `PRAGMA optimize(${Math.trunc(input.mask)})`
             : "PRAGMA optimize";
-        await adapter.executeQuery(sql);
+        const result = await adapter.executeQuery(sql);
 
         const duration = Date.now() - start;
+        
+        let queries: string[] | undefined;
+        if (input.mask !== undefined && (Math.trunc(input.mask) & 0x01) !== 0 && result.rows) {
+          queries = result.rows.map(r => String(Object.values(r)[0]));
+        }
 
         return {
           success: true,
-          message: "Database optimized",
+          message: queries && queries.length > 0 ? "Optimization analysis complete" : "Database optimized",
           durationMs: duration,
+          queries,
         };
       } catch (error: unknown) {
         return formatHandlerError(error);

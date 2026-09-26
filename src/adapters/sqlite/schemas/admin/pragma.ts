@@ -64,6 +64,7 @@ export const PragmaOptimizeOutputSchema = z
     success: z.boolean(),
     message: z.string().optional(),
     durationMs: z.number().optional(),
+    queries: z.array(z.string()).optional().describe("Analysis queries returned when mask includes 0x01"),
   })
   .extend(ErrorResponseFields.shape);
 
