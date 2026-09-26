@@ -103,7 +103,10 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
           let emptyFacets: Record<string, number> | undefined;
           if (input.includeFacets) {
             emptyFacets = {};
-            const colResult = await adapter.executeReadQuery(`PRAGMA table_info(${safeTable})`, []);
+            let pragmaQuery = `PRAGMA table_info(${safeTableBaseName})`;
+            const parsed = parseTableReference(input.table);
+            if (parsed.schema) pragmaQuery = `PRAGMA ${quoteIdentifier(parsed.schema)}.table_info(${safeTableBaseName})`;
+            const colResult = await adapter.executeReadQuery(pragmaQuery, []);
             for (const r of colResult.rows ?? []) {
               const name = String(r["name"]);
               if (name !== input.table && name !== "rank") {
@@ -151,10 +154,10 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
         // Faceting logic
         let columnsToFacet: { name: string; index: number }[] = [];
         if (input.includeFacets) {
-          const colResult = await adapter.executeReadQuery(
-            `PRAGMA table_info(${safeTable})`,
-            [],
-          );
+          let pragmaQuery = `PRAGMA table_info(${safeTableBaseName})`;
+          const parsed = parseTableReference(input.table);
+          if (parsed.schema) pragmaQuery = `PRAGMA ${quoteIdentifier(parsed.schema)}.table_info(${safeTableBaseName})`;
+          const colResult = await adapter.executeReadQuery(pragmaQuery, []);
           const allCols = (colResult.rows ?? []).map((r, i) => ({
             name: String(r["name"]),
             index: i,
@@ -348,10 +351,10 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
         let snippetColumnIndex = -1;
         if (input.column) {
           // Look up column index from FTS table structure
-          const colResult = await adapter.executeReadQuery(
-            `PRAGMA table_info(${safeTable})`,
-            queryParams,
-          );
+          let pragmaQuery = `PRAGMA table_info(${safeTableBaseName})`;
+          const parsed = parseTableReference(input.table);
+          if (parsed.schema) pragmaQuery = `PRAGMA ${quoteIdentifier(parsed.schema)}.table_info(${safeTableBaseName})`;
+          const colResult = await adapter.executeReadQuery(pragmaQuery, queryParams);
           const colRows = colResult.rows ?? [];
           const found = colRows.findIndex(
             (r) => String(r["name"]) === input.column,
