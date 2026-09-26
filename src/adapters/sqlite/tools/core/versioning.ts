@@ -330,6 +330,11 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
           return formatHandlerError(
             new ResourceNotFoundError(
               `Row not found in table '${input.table}' matching the provided conditions`,
+              "RESOURCE_NOT_FOUND",
+              {
+                resourceType: "row",
+                resourceName: input.rowId !== undefined ? String(input.rowId) : "unknown",
+              }
             ),
           );
         }
@@ -339,6 +344,11 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
           return formatHandlerError(
             new ResourceNotFoundError(
               `Row not found in table '${input.table}' matching the provided conditions`,
+              "RESOURCE_NOT_FOUND",
+              {
+                resourceType: "row",
+                resourceName: input.rowId !== undefined ? String(input.rowId) : "unknown",
+              }
             ),
           );
         }
