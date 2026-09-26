@@ -412,7 +412,9 @@ export function createCreateTriggerTool(
         parts.push("BEGIN");
         // Ensure body ends with semicolon safely (avoiding comment-outs)
         const body = input.body.trim();
-        parts.push(body.endsWith(";") ? body : `${body}\n;`);
+        const strippedBody = body.replace(/--.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '').trim();
+        const needsSemicolon = strippedBody.length > 0 && !strippedBody.endsWith(";");
+        parts.push(needsSemicolon ? `${body}\n;` : body);
         parts.push("END");
 
         const sql = parts.join("\n");
