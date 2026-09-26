@@ -149,7 +149,7 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
         // Add deterministic ordering for reliable pagination
         baseSql += ` ORDER BY rowid ASC`;
 
-        const diffs: { rowid?: number; path1Value: unknown; path2Value: unknown; identical: boolean }[] = [];
+        const diffs: { rowid?: number | string; path1Value: unknown; path2Value: unknown; identical: boolean }[] = [];
         let offset = 0;
         const batchSize = Math.max(50, effectiveLimit * 2);
         let hasMore = true;
@@ -225,7 +225,7 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
                 continue; // Skip semantic false positives from the bloom filter
               }
 
-              const obj: { rowid?: number; path1Value: unknown; path2Value: unknown; identical: boolean } = {
+              const obj: { rowid?: number | string; path1Value: unknown; path2Value: unknown; identical: boolean } = {
                 path1Value: p1Val,
                 path2Value: p2Val,
                 identical,
@@ -233,7 +233,7 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
               if (row["rowid"] !== undefined && row["rowid"] !== null) {
                 obj.rowid = Number(row["rowid"]);
               } else if (row["id"] !== undefined && row["id"] !== null) {
-                obj.rowid = Number(row["id"]);
+                obj.rowid = typeof row["id"] === "number" ? row["id"] : String(row["id"] as string | number | boolean);
               }
               diffs.push(obj);
             }

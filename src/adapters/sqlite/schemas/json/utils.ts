@@ -19,7 +19,7 @@ const coerceBoolean = (val: unknown): unknown => {
 };
 
 const JsonDiffEntrySchema = z.object({
-  rowid: z.number().optional(),
+  rowid: z.union([z.number(), z.string()]).optional(),
   path1Value: z.unknown().optional(),
   path2Value: z.unknown().optional(),
   identical: z.boolean(),
