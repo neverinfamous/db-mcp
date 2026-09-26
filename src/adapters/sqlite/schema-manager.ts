@@ -355,7 +355,17 @@ export class SchemaManager {
     if (parsed.schema) {
       pragmaQuery = `PRAGMA ${quoteIdentifier(parsed.schema)}.table_xinfo(${quoteIdentifier(parsed.table)})`;
     }
-    const result = await this.executor.executeReadQuery(pragmaQuery);
+    let result = await this.executor.executeReadQuery(pragmaQuery);
+    
+    // Fallback to table_info for older SQLite versions (< 3.26.0) where table_xinfo might be unavailable
+    if (!result.rows || result.rows.length === 0) {
+      let fallbackQuery = `PRAGMA table_info(${quoteIdentifier(tableName)})`;
+      if (parsed.schema) {
+        fallbackQuery = `PRAGMA ${quoteIdentifier(parsed.schema)}.table_info(${quoteIdentifier(parsed.table)})`;
+      }
+      result = await this.executor.executeReadQuery(fallbackQuery);
+    }
+    
     const safeTable = quoteIdentifier(tableName);
 
     if (!result.rows || result.rows.length === 0) {
