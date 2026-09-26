@@ -165,6 +165,7 @@ export function createVectorStatsTool(adapter: SqliteAdapter): ToolDefinition {
           return {
             success: true,
             sampleSize: 0,
+            ...(expectedDims !== undefined ? { dimensions: expectedDims } : {}),
             message: "No valid vectors found with finite magnitudes",
           };
         }
