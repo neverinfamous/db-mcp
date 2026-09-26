@@ -106,8 +106,9 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
           selectCols = quotedCols.join(", ");
         }
 
+        const vectorAlias = `__mcp_vec_${Math.random().toString(36).slice(2)}`;
         // Always fetch vector column for similarity calculation, but may remove from results
-        let sql = `SELECT ${selectCols}, CASE WHEN json_valid(${vectorColumn}, 9) THEN json(${vectorColumn}) ELSE ${vectorColumn} END as __db_mcp_vector_data__ FROM ${table}`;
+        let sql = `SELECT ${selectCols}, CASE WHEN json_valid(${vectorColumn}, 9) THEN json(${vectorColumn}) ELSE ${vectorColumn} END as ${vectorAlias} FROM ${table}`;
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
           if (whereSql !== "") {
@@ -153,7 +154,7 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
           const row = rows[i];
           if (!row) continue;
           try {
-            const rawVector = row["__db_mcp_vector_data__"];
+            const rawVector = row[vectorAlias];
             const storedVector = parseVector(rawVector);
             const score = scoreFn(queryVector, storedVector);
             if (!Number.isFinite(score)) {
@@ -185,8 +186,8 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
               const colKey = Object.keys(rowData).find(k => k.toLowerCase() === col.toLowerCase());
               if (colKey) {
                 // If this is the vector column, return the parsed array instead of the raw string
-                if (col.toLowerCase() === input.vectorColumn.toLowerCase() && rowData["__db_mcp_vector_data__"] !== undefined) {
-                  filtered[colKey] = parseVector(rowData["__db_mcp_vector_data__"]);
+                if (col.toLowerCase() === input.vectorColumn.toLowerCase() && rowData[vectorAlias] !== undefined) {
+                  filtered[colKey] = parseVector(rowData[vectorAlias]);
                 } else {
                   filtered[colKey] = rowData[colKey];
                 }
@@ -197,7 +198,7 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
           }
           // No returnColumns specified: include all except vector column (for cleaner output)
           const cleanRow = { ...rowData };
-          delete cleanRow["__db_mcp_vector_data__"];
+          delete cleanRow[vectorAlias];
           const vectorKey = Object.keys(cleanRow).find(k => k.toLowerCase() === input.vectorColumn.toLowerCase());
           // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
           if (vectorKey) delete cleanRow[vectorKey];
@@ -247,7 +248,8 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
         const idColumn = quoteSingleIdentifier(input.idColumn);
         const vectorColumn = quoteSingleIdentifier(input.vectorColumn);
 
-        const sql = `SELECT *, CASE WHEN json_valid(${vectorColumn}, 9) THEN json(${vectorColumn}) ELSE ${vectorColumn} END as __db_mcp_vector_data__ FROM ${table} WHERE ${idColumn} = ? LIMIT 1`;
+        const vectorAlias = `__mcp_vec_${Math.random().toString(36).slice(2)}`;
+        const sql = `SELECT *, CASE WHEN json_valid(${vectorColumn}, 9) THEN json(${vectorColumn}) ELSE ${vectorColumn} END as ${vectorAlias} FROM ${table} WHERE ${idColumn} = ? LIMIT 1`;
 
         const result = await adapter.executeReadQuery(sql, [input.id]);
 
@@ -260,9 +262,9 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
           throw new ResourceNotFoundError("Vector not found", "VECTOR_NOT_FOUND", { resourceType: "vector", resourceName: String(input.id) });
         }
 
-        const rawVector = row["__db_mcp_vector_data__"];
+        const rawVector = row[vectorAlias];
         if (rawVector === undefined || rawVector === null) {
-          const availableCols = Object.keys(row).filter(k => k !== "__db_mcp_vector_data__").join(", ");
+          const availableCols = Object.keys(row).filter(k => k !== vectorAlias).join(", ");
           throw new ValidationError(
             `Column '${input.vectorColumn}' not found or contains NULL. Available columns: ${availableCols}`
           );
@@ -270,7 +272,7 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
         const vectorData = parseVector(rawVector);
 
         const metadata = { ...row };
-        delete metadata["__db_mcp_vector_data__"];
+        delete metadata[vectorAlias];
         const vectorKey = Object.keys(metadata).find(k => k.toLowerCase() === input.vectorColumn.toLowerCase());
         // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
         if (vectorKey) delete metadata[vectorKey];
