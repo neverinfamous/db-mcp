@@ -13,6 +13,7 @@ import {
 import {
   validateSameDirPath,
   assertSafeIoPath,
+  quoteSingleIdentifier,
 } from "../../../../../utils/index.js";
 import { BackupOutputSchema } from "../../../schemas/admin.js";
 import { BackupSchema, VacuumIntoCopySchema } from "../../../schemas/admin.js";
@@ -371,7 +372,8 @@ export function createVacuumIntoTool(adapter: SqliteAdapter): ToolDefinition {
       
       const start = Date.now();
       try {
-        const sql = `VACUUM INTO '${escapedPath}'`;
+        const targetSchema = input.schema ? `${quoteSingleIdentifier(input.schema)} ` : "";
+        const sql = `VACUUM ${targetSchema}INTO '${escapedPath}'`;
         await adapter.rawQuery(sql);
 
         const duration = Date.now() - start;

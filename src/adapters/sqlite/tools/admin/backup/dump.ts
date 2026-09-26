@@ -292,7 +292,11 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
           const quotedTable = quoteSingleIdentifier(table);
           
           if (table === "sqlite_sequence" || table.startsWith("sqlite_stat")) {
-            const canWrite = stream.write(`DELETE FROM ${quotedTable};\n`);
+            let prefix = "";
+            if (table.startsWith("sqlite_stat")) {
+              prefix = "ANALYZE sqlite_master;\n";
+            }
+            const canWrite = stream.write(`${prefix}DELETE FROM ${quotedTable};\n`);
             if (!canWrite) {
               await new Promise<void>((resolve, reject): void => {
                 if (streamError) {
