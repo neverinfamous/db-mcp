@@ -130,6 +130,15 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       if (fs.existsSync(resolvedPath)) {
+        const stats = fs.statSync(resolvedPath);
+        if (stats.isDirectory()) {
+          return {
+            ...formatHandlerError(
+              new ValidationError("Output path is a directory. SQL Dump requires a file path.")
+            ),
+            path: input.outputPath,
+          };
+        }
         return {
           ...formatHandlerError(
             new ValidationError("Output file already exists", "FILE_ALREADY_EXISTS", {
