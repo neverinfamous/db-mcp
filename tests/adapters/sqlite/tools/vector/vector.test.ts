@@ -37,11 +37,22 @@ describe("createVectorSearchTool", () => {
 
   it("should search by cosine similarity", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({
-      rows: [
+    adapter.executeReadQuery.mockImplementation(async (sql) => {
+      const match = sql ? sql.match(/as (__mcp_vec_[a-z0-9]+)/) : null;
+      const alias = match ? match[1] : "__db_mcp_vector_data__";
+      const rows = [
         { id: 1, vector: "[1,0,0]", __db_mcp_vector_data__: "[1,0,0]" },
         { id: 2, vector: "[0,1,0]", __db_mcp_vector_data__: "[0,1,0]" },
-      ],
+      ];
+      return { 
+        rows: rows.map(r => { 
+          if(r.__db_mcp_vector_data__ !== undefined) { 
+            r[alias] = r.__db_mcp_vector_data__; 
+            delete r.__db_mcp_vector_data__; 
+          } 
+          return r; 
+        }) 
+      };
     });
     const tool = createVectorSearchTool(adapter);
     const result = (await tool.handler(
@@ -61,8 +72,19 @@ describe("createVectorSearchTool", () => {
 
   it("should search by euclidean distance", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({
-      rows: [{ id: 1, vector: "[1,0]", __db_mcp_vector_data__: "[1,0]" }],
+    adapter.executeReadQuery.mockImplementation(async (sql) => {
+      const match = sql ? sql.match(/as (__mcp_vec_[a-z0-9]+)/) : null;
+      const alias = match ? match[1] : "__db_mcp_vector_data__";
+      const rows = [{ id: 1, vector: "[1,0]", __db_mcp_vector_data__: "[1,0]" }];
+      return { 
+        rows: rows.map(r => { 
+          if(r.__db_mcp_vector_data__ !== undefined) { 
+            r[alias] = r.__db_mcp_vector_data__; 
+            delete r.__db_mcp_vector_data__; 
+          } 
+          return r; 
+        }) 
+      };
     });
     const tool = createVectorSearchTool(adapter);
     const result = (await tool.handler(
@@ -80,8 +102,19 @@ describe("createVectorSearchTool", () => {
 
   it("should search by dot product", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({
-      rows: [{ id: 1, vector: "[1,2,3]", __db_mcp_vector_data__: "[1,2,3]" }],
+    adapter.executeReadQuery.mockImplementation(async (sql) => {
+      const match = sql ? sql.match(/as (__mcp_vec_[a-z0-9]+)/) : null;
+      const alias = match ? match[1] : "__db_mcp_vector_data__";
+      const rows = [{ id: 1, vector: "[1,2,3]", __db_mcp_vector_data__: "[1,2,3]" }];
+      return { 
+        rows: rows.map(r => { 
+          if(r.__db_mcp_vector_data__ !== undefined) { 
+            r[alias] = r.__db_mcp_vector_data__; 
+            delete r.__db_mcp_vector_data__; 
+          } 
+          return r; 
+        }) 
+      };
     });
     const tool = createVectorSearchTool(adapter);
     const result = (await tool.handler(
@@ -114,7 +147,20 @@ describe("createVectorSearchTool", () => {
 
   it("should support whereClause", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({ rows: [] });
+    adapter.executeReadQuery.mockImplementation(async (sql) => {
+      const match = sql ? sql.match(/as (__mcp_vec_[a-z0-9]+)/) : null;
+      const alias = match ? match[1] : "__db_mcp_vector_data__";
+      const rows = [];
+      return { 
+        rows: rows.map(r => { 
+          if(r.__db_mcp_vector_data__ !== undefined) { 
+            r[alias] = r.__db_mcp_vector_data__; 
+            delete r.__db_mcp_vector_data__; 
+          } 
+          return r; 
+        }) 
+      };
+    });
     const tool = createVectorSearchTool(adapter);
     const result = (await tool.handler(
       {
@@ -136,8 +182,19 @@ describe("createVectorSearchTool", () => {
 
   it("should support returnColumns", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({
-      rows: [{ id: 1, name: "test", vector: "[1,0]", __db_mcp_vector_data__: "[1,0]" }],
+    adapter.executeReadQuery.mockImplementation(async (sql) => {
+      const match = sql ? sql.match(/as (__mcp_vec_[a-z0-9]+)/) : null;
+      const alias = match ? match[1] : "__db_mcp_vector_data__";
+      const rows = [{ id: 1, name: "test", vector: "[1,0]", __db_mcp_vector_data__: "[1,0]" }];
+      return { 
+        rows: rows.map(r => { 
+          if(r.__db_mcp_vector_data__ !== undefined) { 
+            r[alias] = r.__db_mcp_vector_data__; 
+            delete r.__db_mcp_vector_data__; 
+          } 
+          return r; 
+        }) 
+      };
     });
     const tool = createVectorSearchTool(adapter);
     const result = (await tool.handler(
@@ -157,11 +214,22 @@ describe("createVectorSearchTool", () => {
 
   it("should skip invalid vectors and report warning", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({
-      rows: [
+    adapter.executeReadQuery.mockImplementation(async (sql) => {
+      const match = sql ? sql.match(/as (__mcp_vec_[a-z0-9]+)/) : null;
+      const alias = match ? match[1] : "__db_mcp_vector_data__";
+      const rows = [
         { id: 1, vector: "[1,0]", __db_mcp_vector_data__: "[1,0]" },
         { id: 2, vector: "invalid", __db_mcp_vector_data__: "invalid" },
-      ],
+      ];
+      return { 
+        rows: rows.map(r => { 
+          if(r.__db_mcp_vector_data__ !== undefined) { 
+            r[alias] = r.__db_mcp_vector_data__; 
+            delete r.__db_mcp_vector_data__; 
+          } 
+          return r; 
+        }) 
+      };
     });
     const tool = createVectorSearchTool(adapter);
     const result = (await tool.handler(
@@ -206,8 +274,19 @@ describe("createVectorGetTool", () => {
 
   it("should get vector by numeric ID", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({
-      rows: [{ id: 1, vector: "[1,2,3]", __db_mcp_vector_data__: "[1,2,3]", name: "test" }],
+    adapter.executeReadQuery.mockImplementation(async (sql) => {
+      const match = sql ? sql.match(/as (__mcp_vec_[a-z0-9]+)/) : null;
+      const alias = match ? match[1] : "__db_mcp_vector_data__";
+      const rows = [{ id: 1, vector: "[1,2,3]", __db_mcp_vector_data__: "[1,2,3]", name: "test" }];
+      return { 
+        rows: rows.map(r => { 
+          if(r.__db_mcp_vector_data__ !== undefined) { 
+            r[alias] = r.__db_mcp_vector_data__; 
+            delete r.__db_mcp_vector_data__; 
+          } 
+          return r; 
+        }) 
+      };
     });
     const tool = createVectorGetTool(adapter);
     const result = (await tool.handler(
@@ -221,8 +300,19 @@ describe("createVectorGetTool", () => {
 
   it("should get vector by string ID", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({
-      rows: [{ id: "abc", vector: "[1,0]", __db_mcp_vector_data__: "[1,0]" }],
+    adapter.executeReadQuery.mockImplementation(async (sql) => {
+      const match = sql ? sql.match(/as (__mcp_vec_[a-z0-9]+)/) : null;
+      const alias = match ? match[1] : "__db_mcp_vector_data__";
+      const rows = [{ id: "abc", vector: "[1,0]", __db_mcp_vector_data__: "[1,0]" }];
+      return { 
+        rows: rows.map(r => { 
+          if(r.__db_mcp_vector_data__ !== undefined) { 
+            r[alias] = r.__db_mcp_vector_data__; 
+            delete r.__db_mcp_vector_data__; 
+          } 
+          return r; 
+        }) 
+      };
     });
     const tool = createVectorGetTool(adapter);
     const result = (await tool.handler(
@@ -238,7 +328,20 @@ describe("createVectorGetTool", () => {
 
   it("should return not found", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({ rows: [] });
+    adapter.executeReadQuery.mockImplementation(async (sql) => {
+      const match = sql ? sql.match(/as (__mcp_vec_[a-z0-9]+)/) : null;
+      const alias = match ? match[1] : "__db_mcp_vector_data__";
+      const rows = [];
+      return { 
+        rows: rows.map(r => { 
+          if(r.__db_mcp_vector_data__ !== undefined) { 
+            r[alias] = r.__db_mcp_vector_data__; 
+            delete r.__db_mcp_vector_data__; 
+          } 
+          return r; 
+        }) 
+      };
+    });
     const tool = createVectorGetTool(adapter);
     const result = (await tool.handler(
       { table: "vectors", idColumn: "id", vectorColumn: "vector", id: 999 },
@@ -250,8 +353,19 @@ describe("createVectorGetTool", () => {
 
   it("should handle null vector column", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({
-      rows: [{ id: 1, vector: null, __db_mcp_vector_data__: null }],
+    adapter.executeReadQuery.mockImplementation(async (sql) => {
+      const match = sql ? sql.match(/as (__mcp_vec_[a-z0-9]+)/) : null;
+      const alias = match ? match[1] : "__db_mcp_vector_data__";
+      const rows = [{ id: 1, vector: null, __db_mcp_vector_data__: null }];
+      return { 
+        rows: rows.map(r => { 
+          if(r.__db_mcp_vector_data__ !== undefined) { 
+            r[alias] = r.__db_mcp_vector_data__; 
+            delete r.__db_mcp_vector_data__; 
+          } 
+          return r; 
+        }) 
+      };
     });
     const tool = createVectorGetTool(adapter);
     const result = (await tool.handler(
@@ -273,7 +387,20 @@ describe("createVectorCreateTableTool", () => {
   it("should create vector table", async () => {
     const adapter = createMockAdapter();
     adapter.executeQuery.mockResolvedValue({ rows: [] });
-    adapter.executeReadQuery.mockResolvedValue({ rows: [] });
+    adapter.executeReadQuery.mockImplementation(async (sql) => {
+      const match = sql ? sql.match(/as (__mcp_vec_[a-z0-9]+)/) : null;
+      const alias = match ? match[1] : "__db_mcp_vector_data__";
+      const rows = [];
+      return { 
+        rows: rows.map(r => { 
+          if(r.__db_mcp_vector_data__ !== undefined) { 
+            r[alias] = r.__db_mcp_vector_data__; 
+            delete r.__db_mcp_vector_data__; 
+          } 
+          return r; 
+        }) 
+      };
+    });
     const tool = createVectorCreateTableTool(adapter);
     const result = (await tool.handler(
       {
@@ -303,7 +430,20 @@ describe("createVectorCreateTableTool", () => {
   it("should create without additional columns", async () => {
     const adapter = createMockAdapter();
     adapter.executeQuery.mockResolvedValue({ rows: [] });
-    adapter.executeReadQuery.mockResolvedValue({ rows: [] });
+    adapter.executeReadQuery.mockImplementation(async (sql) => {
+      const match = sql ? sql.match(/as (__mcp_vec_[a-z0-9]+)/) : null;
+      const alias = match ? match[1] : "__db_mcp_vector_data__";
+      const rows = [];
+      return { 
+        rows: rows.map(r => { 
+          if(r.__db_mcp_vector_data__ !== undefined) { 
+            r[alias] = r.__db_mcp_vector_data__; 
+            delete r.__db_mcp_vector_data__; 
+          } 
+          return r; 
+        }) 
+      };
+    });
     const tool = createVectorCreateTableTool(adapter);
     const result = (await tool.handler(
       { tableName: "vecs", dimensions: 128, additionalColumns: [] },
@@ -323,12 +463,23 @@ describe("createVectorStoreTool", () => {
 
   it("should store vector (insert when update returns 0)", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({
-      rows: [
+    adapter.executeReadQuery.mockImplementation(async (sql) => {
+      const match = sql ? sql.match(/as (__mcp_vec_[a-z0-9]+)/) : null;
+      const alias = match ? match[1] : "__db_mcp_vector_data__";
+      const rows = [
         {
           sql: "CREATE TABLE vecs (id INTEGER, vector TEXT, dimensions INTEGER DEFAULT 3)",
         },
-      ],
+      ];
+      return { 
+        rows: rows.map(r => { 
+          if(r.__db_mcp_vector_data__ !== undefined) { 
+            r[alias] = r.__db_mcp_vector_data__; 
+            delete r.__db_mcp_vector_data__; 
+          } 
+          return r; 
+        }) 
+      };
     });
     adapter.executeWriteQuery
       .mockResolvedValueOnce({ rowsAffected: 0 }) // update
@@ -350,8 +501,19 @@ describe("createVectorStoreTool", () => {
 
   it("should update existing vector", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({
-      rows: [{ sql: "CREATE TABLE vecs (id, vector)" }],
+    adapter.executeReadQuery.mockImplementation(async (sql) => {
+      const match = sql ? sql.match(/as (__mcp_vec_[a-z0-9]+)/) : null;
+      const alias = match ? match[1] : "__db_mcp_vector_data__";
+      const rows = [{ sql: "CREATE TABLE vecs (id, vector)" }];
+      return { 
+        rows: rows.map(r => { 
+          if(r.__db_mcp_vector_data__ !== undefined) { 
+            r[alias] = r.__db_mcp_vector_data__; 
+            delete r.__db_mcp_vector_data__; 
+          } 
+          return r; 
+        }) 
+      };
     });
     adapter.executeWriteQuery.mockResolvedValue({ rowsAffected: 1 });
     const tool = createVectorStoreTool(adapter);
@@ -414,8 +576,19 @@ describe("createVectorStoreTool", () => {
 
   it("should store with string ID", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({
-      rows: [{ sql: "CREATE TABLE vecs (id, vector)" }],
+    adapter.executeReadQuery.mockImplementation(async (sql) => {
+      const match = sql ? sql.match(/as (__mcp_vec_[a-z0-9]+)/) : null;
+      const alias = match ? match[1] : "__db_mcp_vector_data__";
+      const rows = [{ sql: "CREATE TABLE vecs (id, vector)" }];
+      return { 
+        rows: rows.map(r => { 
+          if(r.__db_mcp_vector_data__ !== undefined) { 
+            r[alias] = r.__db_mcp_vector_data__; 
+            delete r.__db_mcp_vector_data__; 
+          } 
+          return r; 
+        }) 
+      };
     });
     adapter.executeWriteQuery.mockResolvedValue({ rowsAffected: 1 });
     const tool = createVectorStoreTool(adapter);
@@ -442,10 +615,21 @@ describe("createVectorBatchStoreTool", () => {
 
   it("should batch store vectors", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({
-      rows: [
+    adapter.executeReadQuery.mockImplementation(async (sql) => {
+      const match = sql ? sql.match(/as (__mcp_vec_[a-z0-9]+)/) : null;
+      const alias = match ? match[1] : "__db_mcp_vector_data__";
+      const rows = [
         { sql: "CREATE TABLE vecs (id, vector, dimensions INTEGER DEFAULT 2)" },
-      ],
+      ];
+      return { 
+        rows: rows.map(r => { 
+          if(r.__db_mcp_vector_data__ !== undefined) { 
+            r[alias] = r.__db_mcp_vector_data__; 
+            delete r.__db_mcp_vector_data__; 
+          } 
+          return r; 
+        }) 
+      };
     });
     adapter.executeWriteQuery.mockResolvedValue({ rowsAffected: 1 });
     const tool = createVectorBatchStoreTool(adapter);
@@ -467,8 +651,19 @@ describe("createVectorBatchStoreTool", () => {
 
   it("should handle empty items with existing table", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({
-      rows: [{ name: "vecs" }],
+    adapter.executeReadQuery.mockImplementation(async (sql) => {
+      const match = sql ? sql.match(/as (__mcp_vec_[a-z0-9]+)/) : null;
+      const alias = match ? match[1] : "__db_mcp_vector_data__";
+      const rows = [{ name: "vecs" }];
+      return { 
+        rows: rows.map(r => { 
+          if(r.__db_mcp_vector_data__ !== undefined) { 
+            r[alias] = r.__db_mcp_vector_data__; 
+            delete r.__db_mcp_vector_data__; 
+          } 
+          return r; 
+        }) 
+      };
     });
     const tool = createVectorBatchStoreTool(adapter);
     const result = (await tool.handler(
@@ -503,10 +698,21 @@ describe("createVectorBatchStoreTool", () => {
 
   it("should detect dimension mismatch in batch", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({
-      rows: [
+    adapter.executeReadQuery.mockImplementation(async (sql) => {
+      const match = sql ? sql.match(/as (__mcp_vec_[a-z0-9]+)/) : null;
+      const alias = match ? match[1] : "__db_mcp_vector_data__";
+      const rows = [
         { sql: "CREATE TABLE vecs (id, vector, dimensions INTEGER DEFAULT 3)" },
-      ],
+      ];
+      return { 
+        rows: rows.map(r => { 
+          if(r.__db_mcp_vector_data__ !== undefined) { 
+            r[alias] = r.__db_mcp_vector_data__; 
+            delete r.__db_mcp_vector_data__; 
+          } 
+          return r; 
+        }) 
+      };
     });
     const tool = createVectorBatchStoreTool(adapter);
     const result = (await tool.handler(
@@ -547,7 +753,20 @@ describe("createVectorDeleteTool", () => {
 
   it("should handle empty IDs array", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockResolvedValue({ rows: [{ "1": 1 }] });
+    adapter.executeReadQuery.mockImplementation(async (sql) => {
+      const match = sql ? sql.match(/as (__mcp_vec_[a-z0-9]+)/) : null;
+      const alias = match ? match[1] : "__db_mcp_vector_data__";
+      const rows = [{ "1": 1 }];
+      return { 
+        rows: rows.map(r => { 
+          if(r.__db_mcp_vector_data__ !== undefined) { 
+            r[alias] = r.__db_mcp_vector_data__; 
+            delete r.__db_mcp_vector_data__; 
+          } 
+          return r; 
+        }) 
+      };
+    });
     const tool = createVectorDeleteTool(adapter);
     const result = (await tool.handler(
       { table: "vecs", idColumn: "id", ids: [] },
