@@ -105,7 +105,7 @@ describe("hypothesis handler - ttest_one", () => {
       (sql: string, params?: unknown[]) => {
         if (sql.includes("AVG") && sql.includes("COUNT")) {
           return Promise.resolve({
-            rows: [{ n: 30, mean: 5.2, sum_sq: 883.7 }],
+            rows: [{ n: 30, mean: 5.2, sum_sq_diff: 72.5 }],
           });
         }
         return originalImpl(sql, params);
@@ -165,7 +165,7 @@ describe("hypothesis handler - ttest_one", () => {
           expect(sql).not.toMatch(/AND\s*\)/);
           expect(sql).not.toMatch(/AND\s*$/);
           return Promise.resolve({
-            rows: [{ n: 30, mean: 5.2, sum_sq: 883.7 }],
+            rows: [{ n: 30, mean: 5.2, sum_sq_diff: 72.5 }],
           });
         }
         return originalImpl(sql, params);
@@ -204,7 +204,7 @@ describe("hypothesis handler - ttest_two", () => {
         if (sql.includes("n1")) {
           return Promise.resolve({
             rows: [
-              { n1: 30, mean1: 5.2, sum_sq1: 883.7, n2: 30, mean2: 4.8, sum_sq2: 781.1 },
+              { n1: 30, mean1: 5.2, sum_sq_diff1: 72.5, n2: 30, mean2: 4.8, sum_sq_diff2: 89.9 },
             ],
           });
         }
