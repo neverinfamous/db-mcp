@@ -11,6 +11,7 @@ export const WhereConditionSchema = z.object({
     "<=",
     "LIKE",
     "IN",
+    "NOT IN",
     "IS",
     "IS NOT",
     "NOT LIKE",

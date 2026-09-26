@@ -330,6 +330,7 @@ export function buildWhereClause(
       "<=",
       "LIKE",
       "IN",
+      "NOT IN",
       "IS",
       "IS NOT",
       "NOT LIKE",
@@ -367,10 +368,11 @@ export function buildWhereClause(
         col = quoteIdentifier(cond.column);
       }
 
-      if (cond.operator.toUpperCase() === "IN") {
+      const op = cond.operator.toUpperCase();
+      if (op === "IN" || op === "NOT IN") {
         const arrValue = Array.isArray(cond.value) ? cond.value : [cond.value];
         const placeholders = arrValue.map(() => "?").join(", ");
-        clauses.push(`${col} IN (${placeholders})`);
+        clauses.push(`${col} ${op} (${placeholders})`);
         for (const v of arrValue) {
           params.push(serializeParam(v));
         }
