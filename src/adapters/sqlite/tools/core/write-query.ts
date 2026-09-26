@@ -167,7 +167,7 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         if (/\bON\s+CONFLICT\b/i.test(cleanQuery) && /\bDO\s+UPDATE\b/i.test(cleanQuery)) {
-          const insertMatch = /\bINSERT\s+INTO\s+(?:(?:[a-zA-Z_][a-zA-Z0-9_]*|["'`[][^"'`\]]+["'`\]])\.)?([a-zA-Z_][a-zA-Z0-9_]*|["'`[][^"'`\]]+["'`\]])/i.exec(cleanQuery);
+          const insertMatch = /\bINSERT\s+(?:OR\s+(?:ROLLBACK|ABORT|REPLACE|FAIL|IGNORE)\s+)?INTO\s+(?:(?:[a-zA-Z_][a-zA-Z0-9_]*|["'`[][^"'`\]]+["'`\]])\.)?([a-zA-Z_][a-zA-Z0-9_]*|["'`[][^"'`\]]+["'`\]])/i.exec(cleanQuery);
           if (insertMatch?.[1]) {
             tables.push(insertMatch[1].replace(/^["'`[]|["'`\]]$/g, ""));
           }
