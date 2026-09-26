@@ -280,11 +280,9 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
         const safeTable = quoteIdentifier(input.table);
         
         // 1. Verify _version column exists first
-        const pragmaQuery = schema ? `SELECT * FROM pragma_table_info(?, ?)` : `SELECT * FROM pragma_table_info(?)`;
-        const pragmaParams = schema ? [table, schema] : [table];
-        const pragmaCheck = await adapter.executeReadQuery(pragmaQuery, pragmaParams);
-        const hasVersionCol = (pragmaCheck.rows ?? []).some(
-          (col: Record<string, unknown>) => String(col["name"]).toLowerCase() === "_version",
+        const tableInfo = await adapter.describeTable(input.table);
+        const hasVersionCol = (tableInfo.columns ?? []).some(
+          (col) => col.name.toLowerCase() === "_version",
         );
         
         if (!hasVersionCol) {
@@ -305,10 +303,9 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
         } else {
           let defaultIdColumn = "rowid";
           if (!input.idColumn) {
-            const pkColumns = (pragmaCheck.rows ?? [])
-              .filter((col: Record<string, unknown>) => Number(col["pk"]) > 0)
-              .sort((a: Record<string, unknown>, b: Record<string, unknown>) => Number(a["pk"]) - Number(b["pk"]))
-              .map((col: Record<string, unknown>) => String(col["name"]));
+            const pkColumns = (tableInfo.columns ?? [])
+              .filter((col) => col.primaryKey)
+              .map((col) => col.name);
               
             if (pkColumns.length > 1) {
               return formatHandlerError(
@@ -476,11 +473,9 @@ export function createConditionalUpdateTool(
         const safeTable = quoteIdentifier(input.table);
         
         // Check for version column first
-        const pragmaQuery = schema ? `SELECT * FROM pragma_table_info(?, ?)` : `SELECT * FROM pragma_table_info(?)`;
-        const pragmaParams = schema ? [table, schema] : [table];
-        const pragmaCheck = await adapter.executeReadQuery(pragmaQuery, pragmaParams);
-        const versionColObj = (pragmaCheck.rows ?? []).find(
-          (col: Record<string, unknown>) => String(col["name"]).toLowerCase() === "_version"
+        const tableInfo = await adapter.describeTable(input.table);
+        const versionColObj = (tableInfo.columns ?? []).find(
+          (col) => col.name.toLowerCase() === "_version"
         );
         
         if (!versionColObj) {
@@ -491,7 +486,7 @@ export function createConditionalUpdateTool(
           );
         }
         
-        const versionColName = String(versionColObj["name"]);
+        const versionColName = versionColObj.name;
 
         const queryParams: unknown[] = [];
         const setClauses = columns.map((c) => `${quoteIdentifier(c)} = ?`).join(", ") + `, ${quoteIdentifier(versionColName)} = ?`;

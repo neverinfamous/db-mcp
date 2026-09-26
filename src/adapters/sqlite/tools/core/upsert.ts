@@ -124,15 +124,13 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
 
       const isDoNothing = input.conflictColumns.length > 0 && colsToUpdate.length === 0;
 
-      if (input.expectedVersion === undefined && !isDoNothing) {
+      if (!isDoNothing || input.expectedVersion !== undefined) {
         try {
-          const pragmaCheck = await adapter.executeReadQuery(
-            `PRAGMA table_info(${sanitizeIdentifier(input.table)})`,
+          const tableInfo = await adapter.describeTable(input.table);
+          const isVersioned = (tableInfo.columns ?? []).some(
+            (col) => col.name.toLowerCase() === "_version",
           );
-          const isVersioned = (pragmaCheck.rows ?? []).some(
-            (col: Record<string, unknown>) => String(col["name"]).toLowerCase() === "_version",
-          );
-          if (isVersioned) {
+          if (isVersioned && input.expectedVersion === undefined && !isDoNothing) {
             return {
               ...formatHandlerError(
                 new ConflictError(
@@ -144,6 +142,16 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
                       "Use sqlite_check_version to get the current version, then include expectedVersion in your request.",
                   },
                 ),
+              ),
+              rowsAffected: 0,
+            };
+          }
+          if (!isVersioned && input.expectedVersion !== undefined) {
+            return {
+              ...formatHandlerError(
+                new ValidationError(
+                  `Table '${input.table}' does not appear to have versioning enabled (missing _version column).`
+                )
               ),
               rowsAffected: 0,
             };
