@@ -131,7 +131,7 @@ export function createSpatialTableTool(
           const rows = spatialCheck.rows;
           if (rows && rows.length > 0) {
             let matchedRow = null;
-            let existingGeomCols = [];
+            const existingGeomCols = [];
             
             // Search for the requested geometry column among all geometry columns
             for (const row of rows) {

@@ -71,10 +71,13 @@ export function createGeometryTransformTool(adapter: NativeSqliteAdapter): ToolD
 
             const finalGeom =
               tolerance > 0
-                ? `Simplify(${bufferGeom}, ${String(tolerance)})`
+                ? `Simplify(${bufferGeom}, ?)`
                 : bufferGeom;
             query = `SELECT AsText(${finalGeom}) as result`;
             queryParams.push(input.geometry1, input.srid, input.distance);
+            if (tolerance > 0) {
+              queryParams.push(tolerance);
+            }
             break;
           }
 
