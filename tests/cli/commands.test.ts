@@ -24,10 +24,18 @@ describe("CLI Commands (--json mode)", { timeout: 30000 }, () => {
   });
 
   function runCli(args: string[], env: Record<string, string> = {}, expectedExitCode = 0): any {
+    const cleanEnv = { ...process.env, ...env };
+    // Strip DB_MCP_ variables to ensure clean test environment for config logic
+    for (const key of Object.keys(cleanEnv)) {
+      if (key.startsWith("DB_MCP_") || key.startsWith("SQLITE_")) {
+        delete cleanEnv[key];
+      }
+    }
+    
     try {
       const output = execFileSync("node", [cliPath, ...args], {
         encoding: "utf-8",
-        env: { ...process.env, ...env },
+        env: cleanEnv,
         cwd: tempDir, // Run in tempDir so db-mcp.config.json gets created there
       });
       return JSON.parse(output);

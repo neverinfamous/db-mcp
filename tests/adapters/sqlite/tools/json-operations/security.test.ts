@@ -15,7 +15,7 @@ setJsonbSupported(true);
 function createMockAdapter() {
   return {
     executeReadQuery: vi.fn().mockImplementation((sql: string) => {
-      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info") || sql.includes("pragma_table_xinfo")) {
         return Promise.resolve({ rows: [{ 1: 1 }] });
       }
       return Promise.resolve({ rows: [] });
@@ -33,7 +33,7 @@ describe("createJsonSecurityScanTool", () => {
   it("should return low risk for clean data", async () => {
     const adapter = createMockAdapter();
     adapter.executeReadQuery.mockImplementation((sql: string) => {
-      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info") || sql.includes("pragma_table_xinfo")) {
         return Promise.resolve({ rows: [{ 1: 1 }] });
       }
       return Promise.resolve({
@@ -57,7 +57,7 @@ describe("createJsonSecurityScanTool", () => {
   it("should detect sensitive key names", async () => {
     const adapter = createMockAdapter();
     adapter.executeReadQuery.mockImplementation((sql: string) => {
-      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info") || sql.includes("pragma_table_xinfo")) {
         return Promise.resolve({ rows: [{ 1: 1 }] });
       }
       return Promise.resolve({
@@ -92,7 +92,7 @@ describe("createJsonSecurityScanTool", () => {
   it("should detect sensitive keys case-insensitively", async () => {
     const adapter = createMockAdapter();
     adapter.executeReadQuery.mockImplementation((sql: string) => {
-      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info") || sql.includes("pragma_table_xinfo")) {
         return Promise.resolve({ rows: [{ 1: 1 }] });
       }
       return Promise.resolve({
@@ -122,7 +122,7 @@ describe("createJsonSecurityScanTool", () => {
   it("should detect SQL injection patterns in values", async () => {
     const adapter = createMockAdapter();
     adapter.executeReadQuery.mockImplementation((sql: string) => {
-      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info") || sql.includes("pragma_table_xinfo")) {
         return Promise.resolve({ rows: [{ 1: 1 }] });
       }
       return Promise.resolve({
@@ -152,7 +152,7 @@ describe("createJsonSecurityScanTool", () => {
   it("should detect XSS patterns in values", async () => {
     const adapter = createMockAdapter();
     adapter.executeReadQuery.mockImplementation((sql: string) => {
-      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info") || sql.includes("pragma_table_xinfo")) {
         return Promise.resolve({ rows: [{ 1: 1 }] });
       }
       return Promise.resolve({
@@ -180,7 +180,7 @@ describe("createJsonSecurityScanTool", () => {
     const adapter = createMockAdapter();
     // 3+ issues → "high"
     adapter.executeReadQuery.mockImplementation((sql: string) => {
-      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info") || sql.includes("pragma_table_xinfo")) {
         return Promise.resolve({ rows: [{ 1: 1 }] });
       }
       return Promise.resolve({
@@ -209,7 +209,7 @@ describe("createJsonSecurityScanTool", () => {
   it("should return medium risk for 1-2 issues", async () => {
     const adapter = createMockAdapter();
     adapter.executeReadQuery.mockImplementation((sql: string) => {
-      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info") || sql.includes("pragma_table_xinfo")) {
         return Promise.resolve({ rows: [{ 1: 1 }] });
       }
       return Promise.resolve({
@@ -228,7 +228,7 @@ describe("createJsonSecurityScanTool", () => {
   it("should handle empty table gracefully", async () => {
     const adapter = createMockAdapter();
     adapter.executeReadQuery.mockImplementation((sql: string) => {
-      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info") || sql.includes("pragma_table_xinfo")) {
         return Promise.resolve({ rows: [{ 1: 1 }] });
       }
       return Promise.resolve({ rows: [] });
@@ -247,7 +247,7 @@ describe("createJsonSecurityScanTool", () => {
   it("should skip NULL json_data rows", async () => {
     const adapter = createMockAdapter();
     adapter.executeReadQuery.mockImplementation((sql: string) => {
-      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info") || sql.includes("pragma_table_xinfo")) {
         return Promise.resolve({ rows: [{ 1: 1 }] });
       }
       return Promise.resolve({
@@ -267,7 +267,7 @@ describe("createJsonSecurityScanTool", () => {
   it("should skip invalid JSON without crashing", async () => {
     const adapter = createMockAdapter();
     adapter.executeReadQuery.mockImplementation((sql: string) => {
-      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info") || sql.includes("pragma_table_xinfo")) {
         return Promise.resolve({ rows: [{ 1: 1 }] });
       }
       return Promise.resolve({
@@ -292,7 +292,7 @@ describe("createJsonSecurityScanTool", () => {
   it("should skip non-object JSON (arrays)", async () => {
     const adapter = createMockAdapter();
     adapter.executeReadQuery.mockImplementation((sql: string) => {
-      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info") || sql.includes("pragma_table_xinfo")) {
         return Promise.resolve({ rows: [{ 1: 1 }] });
       }
       return Promise.resolve({
@@ -362,7 +362,7 @@ describe("createJsonSecurityScanTool", () => {
     const adapter = createMockAdapter();
     // Numeric and boolean values should not be scanned for patterns
     adapter.executeReadQuery.mockImplementation((sql: string) => {
-      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info") || sql.includes("pragma_table_xinfo")) {
         return Promise.resolve({ rows: [{ 1: 1 }] });
       }
       return Promise.resolve({
@@ -390,7 +390,7 @@ describe("createJsonSecurityScanTool", () => {
   it("should detect multiple issue types in the same row", async () => {
     const adapter = createMockAdapter();
     adapter.executeReadQuery.mockImplementation((sql: string) => {
-      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info") || sql.includes("pragma_table_xinfo")) {
         return Promise.resolve({ rows: [{ 1: 1 }] });
       }
       return Promise.resolve({

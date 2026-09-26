@@ -20,7 +20,7 @@ setJsonbSupported(true);
 function createMockAdapter() {
   return {
     executeReadQuery: vi.fn().mockImplementation((sql: string) => {
-      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info") || sql.includes("pragma_table_xinfo")) {
         return Promise.resolve({ rows: [{ 1: 1 }] });
       }
       return Promise.resolve({ rows: [] });
@@ -113,7 +113,7 @@ describe("createJsonStorageInfoTool", () => {
   it("should analyze text JSON storage", async () => {
     const adapter = createMockAdapter();
     adapter.executeReadQuery.mockImplementation((sql: string) => {
-      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info") || sql.includes("pragma_table_xinfo")) {
         return Promise.resolve({ rows: [{ 1: 1 }] });
       }
       return Promise.resolve({
@@ -134,7 +134,7 @@ describe("createJsonStorageInfoTool", () => {
   it("should handle empty table", async () => {
     const adapter = createMockAdapter();
     adapter.executeReadQuery.mockImplementation((sql: string) => {
-      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info") || sql.includes("pragma_table_xinfo")) {
         return Promise.resolve({ rows: [{ 1: 1 }] });
       }
       return Promise.resolve({ rows: [] });
@@ -151,7 +151,7 @@ describe("createJsonStorageInfoTool", () => {
   it("should detect JSONB (Buffer) storage", async () => {
     const adapter = createMockAdapter();
     adapter.executeReadQuery.mockImplementation((sql: string) => {
-      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info") || sql.includes("pragma_table_xinfo")) {
         return Promise.resolve({ rows: [{ 1: 1 }] });
       }
       return Promise.resolve({
@@ -193,7 +193,7 @@ describe("createJsonNormalizeColumnTool", () => {
     const adapter = createMockAdapter();
     // Return rows with json_data that can be normalized (keys out of order)
     adapter.executeReadQuery.mockImplementation((sql: string) => {
-      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info") || sql.includes("pragma_table_xinfo")) {
         return Promise.resolve({ rows: [{ 1: 1 }] });
       }
       return Promise.resolve({
@@ -218,7 +218,7 @@ describe("createJsonNormalizeColumnTool", () => {
   it("should skip null json_data", async () => {
     const adapter = createMockAdapter();
     adapter.executeReadQuery.mockImplementation((sql: string) => {
-      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info") || sql.includes("pragma_table_xinfo")) {
         return Promise.resolve({ rows: [{ 1: 1 }] });
       }
       return Promise.resolve({
@@ -248,7 +248,7 @@ describe("createJsonNormalizeColumnTool", () => {
     const adapter = createMockAdapter();
     // raw_data is a Buffer (JSONB), outputFormat is 'text' → needs format change
     adapter.executeReadQuery.mockImplementation((sql: string) => {
-      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info") || sql.includes("pragma_table_xinfo")) {
         return Promise.resolve({ rows: [{ 1: 1 }] });
       }
       return Promise.resolve({
@@ -269,7 +269,7 @@ describe("createJsonNormalizeColumnTool", () => {
   it("should support jsonb outputFormat with text data", async () => {
     const adapter = createMockAdapter();
     adapter.executeReadQuery.mockImplementation((sql: string) => {
-      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info") || sql.includes("pragma_table_xinfo")) {
         return Promise.resolve({ rows: [{ 1: 1 }] });
       }
       return Promise.resolve({
@@ -314,7 +314,7 @@ describe("createJsonNormalizeColumnTool", () => {
     const adapter = createMockAdapter();
     // A normalizable row (keys out of order → wasModified: true) but write fails
     adapter.executeReadQuery.mockImplementation((sql: string) => {
-      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info")) {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info") || sql.includes("pragma_table_xinfo")) {
         return Promise.resolve({ rows: [{ 1: 1 }] });
       }
       return Promise.resolve({

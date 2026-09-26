@@ -9,7 +9,7 @@ import { validateTableExists, validateColumnsExist } from "../column-validation.
 
 export function createWindowNtileTool(adapter: SqliteAdapter): ToolDefinition {
   return {
-    name: "sqlite_window_ntile",
+    name: "sqlite.stats.windowNtile",
     description: "Divide rows into N buckets.",
     group: "stats",
     inputSchema: WindowNtileSchema,

@@ -32,7 +32,7 @@ function createMockAdapter(columns: Array<{ name: string; type: string }>) {
         return Promise.resolve({ rows: [{ "1": 1 }] });
       }
       // Column existence check (validateColumnExists → pragma_table_info)
-      if (sql.includes("pragma_table_info")) {
+      if (sql.includes("pragma_table_info") || sql.includes("pragma_table_xinfo")) {
         // With param binding, the column name is in params[1]
         const requestedCol =
           params?.[1] ??

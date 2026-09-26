@@ -1,4 +1,22 @@
 import { defineConfig, devices } from "@playwright/test";
+import * as fs from "node:fs";
+import * as path from "node:path";
+
+// Mutate process.env directly to strip variables injected by Antigravity
+// to prevent the test webServer from configuring dual-databases which causes
+// "Tool sqlite_read_query is already registered" errors.
+for (const key of Object.keys(process.env)) {
+  if (key.startsWith("DB_MCP_") || key.startsWith("SQLITE_")) {
+    delete process.env[key];
+  }
+}
+
+// Write an empty config so we don't accidentally load db-mcp.config.json
+const emptyConfigPath = path.join(".test-output", "empty-config.json");
+if (!fs.existsSync(".test-output")) {
+  fs.mkdirSync(".test-output", { recursive: true });
+}
+fs.writeFileSync(emptyConfigPath, JSON.stringify({}));
 
 export default defineConfig({
   testDir: "./tests/e2e",
@@ -48,7 +66,7 @@ export default defineConfig({
   webServer: [
     {
       command:
-        "node dist/cli.js --transport http --port 3000 --sqlite ./data/e2e-test.db --tool-filter +all --no-auth-enforcement --audit-log ./logs/playwright-audit.db",
+        "node dist/cli.js --transport http --port 3000 --sqlite ./data/e2e-test.db --config .test-output/empty-config.json --tool-filter +all --no-auth-enforcement --audit-log ./logs/playwright-audit.db",
       url: "http://localhost:3000/health",
       reuseExistingServer: !process.env.CI,
       timeout: 30000,
@@ -66,7 +84,7 @@ export default defineConfig({
     },
     {
       command:
-        "node dist/cli.js --transport http --port 3001 --sqlite-native ./data/e2e-native-test.db --csv --spatialite --tool-filter +all --no-auth-enforcement --audit-log ./logs/playwright-audit.db",
+        "node dist/cli.js --transport http --port 3001 --sqlite-native ./data/e2e-native-test.db --csv --spatialite --config .test-output/empty-config.json --tool-filter +all --no-auth-enforcement --audit-log ./logs/playwright-audit.db",
       url: "http://localhost:3001/health",
       reuseExistingServer: !process.env.CI,
       timeout: 30000,
