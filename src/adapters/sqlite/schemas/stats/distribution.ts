@@ -73,7 +73,7 @@ export const HistogramSchema = z.object({
   columnName: z.string().optional().describe("Alias for column name"),
   buckets: z.preprocess(
     coerceNumber,
-    z.number().int().min(1).max(100).optional().default(10).describe("Number of buckets"),
+    z.number().int().optional().default(10).describe("Number of buckets"),
   ),
   conditions: z
     .array(WhereConditionSchema)
