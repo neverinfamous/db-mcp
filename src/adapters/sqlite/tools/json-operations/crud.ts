@@ -579,7 +579,8 @@ export function createJsonArrayAppendTool(
           whereParams.push(input.expectedVersion);
         }
 
-        const safeCol = `ifnull(nullif(nullif(${column}, ''), X''), '{}')`;
+        const defaultObj = path === '$' ? '[]' : '{}';
+        const safeCol = `ifnull(nullif(nullif(${column}, ''), X''), '${defaultObj}')`;
         const checkSql = `SELECT count(*) as count FROM ${table} WHERE json_type(${safeCol}, ?) NOT IN ('array') AND json_type(${safeCol}, ?) IS NOT NULL${whereSql ? " AND (" + whereSql + ")" : ""}`;
         const checkParams = [path, path, ...whereParams];
         const checkResult = await adapter.executeReadQuery(checkSql, checkParams);
