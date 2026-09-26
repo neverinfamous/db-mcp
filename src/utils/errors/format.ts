@@ -191,13 +191,31 @@ export function formatHandlerError(
   // 3. Standard Error — match against suggestion patterns
   if (error instanceof Error) {
     const match = findSuggestion(error.message);
-    const category = match?.category ?? ErrorCategory.INTERNAL;
+    let category = match?.category ?? ErrorCategory.INTERNAL;
+    let code = match?.code ?? CATEGORY_DEFAULT_CODES[category];
+    const suggestion = match?.suggestion;
+
+    // Node.js FS Error coercions
+    if (!match) {
+      const nodeErr = error as NodeJS.ErrnoException;
+      if (nodeErr.code === "EACCES" || nodeErr.code === "EPERM") {
+        category = ErrorCategory.PERMISSION;
+        code = "PERMISSION_DENIED";
+      } else if (nodeErr.code === "ENOENT") {
+        category = ErrorCategory.VALIDATION;
+        code = "NOT_FOUND";
+      } else if (nodeErr.code === "EISDIR") {
+        category = ErrorCategory.VALIDATION;
+        code = "IS_DIRECTORY";
+      }
+    }
+
     return {
       success: false,
       error: sanitizeErrorMessage(error.message),
-      code: match?.code ?? CATEGORY_DEFAULT_CODES[category],
+      code,
       category,
-      suggestion: match?.suggestion,
+      suggestion,
       recoverable: false,
       details: undefined,
     };
