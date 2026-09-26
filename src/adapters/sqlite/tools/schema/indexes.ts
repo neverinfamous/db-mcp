@@ -33,7 +33,7 @@ import {
   CreateIndexOutputSchema,
   DropIndexOutputSchema,
 } from "../../schemas/schema.js";
-import { isSpatialiteSystemIndex } from "./system-filters.js";
+import { isSpatialiteSystemIndex, isSpatialiteSystemTable } from "./system-filters.js";
 
 /**
  * Get indexes
@@ -123,10 +123,19 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
         sql += ` AND tbl_name = ? COLLATE NOCASE`;
       }
 
-      const result = await adapter.executeReadQuery(
-        sql,
-        input.table !== undefined && actualTableName !== undefined ? [actualTableName] : undefined,
-      );
+      let result;
+      try {
+        result = await adapter.executeReadQuery(
+          sql,
+          input.table !== undefined && actualTableName !== undefined ? [actualTableName] : undefined,
+        );
+      } catch (error: unknown) {
+        return {
+          ...formatHandlerError(error),
+          count: 0,
+          indexes: [],
+        };
+      }
 
       const rows = result.rows ?? [];
       const n = rows.length;
@@ -166,7 +175,7 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
 
       // Filter out SpatiaLite system indexes if requested
       if (input.excludeSystemIndexes) {
-        indexes = indexes.filter((idx) => !isSpatialiteSystemIndex(idx.name));
+        indexes = indexes.filter((idx) => !isSpatialiteSystemIndex(idx.name) && !isSpatialiteSystemTable(idx.table));
       }
 
       return {
@@ -280,32 +289,42 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
 
       const unique = input.unique ? "UNIQUE " : "";
       const ifNotExists = input.ifNotExists ? "IF NOT EXISTS " : "";
-      const columns = input.columns.map(col => {
-        if (col.includes("(") || col.includes(" ") || col.includes("->")) {
-          validateSafeExpression(col, "index column");
-          return col;
+      let columns: string;
+      let condition: string = "";
+      try {
+        columns = input.columns.map((col) => {
+          if (col.includes("(") || col.includes(" ") || col.includes("->")) {
+            validateSafeExpression(col, "index column");
+            return col;
+          }
+          return quoteIdentifier(col);
+        }).join(", ");
+
+        const trimmedCondition = input.condition ? input.condition.trim() : "";
+        if (trimmedCondition) {
+          validateSafeExpression(trimmedCondition, "where condition");
         }
-        return quoteIdentifier(col);
-      }).join(", ");
-      
-      const trimmedCondition = input.condition ? input.condition.trim() : "";
-      if (trimmedCondition) {
-        validateSafeExpression(trimmedCondition, "where condition");
+        condition = trimmedCondition ? ` WHERE ${trimmedCondition}` : "";
+      } catch (error: unknown) {
+        return { ...formatHandlerError(error), sql: "" };
       }
-      const condition = trimmedCondition ? ` WHERE ${trimmedCondition}` : "";
 
       // Check if index already exists (when using IF NOT EXISTS)
       let indexExisted = false;
       if (input.ifNotExists) {
-        let existsQuery = `SELECT 1 FROM sqlite_master WHERE type='index' AND name=? COLLATE NOCASE UNION ALL SELECT 1 FROM sqlite_temp_master WHERE type='index' AND name=? COLLATE NOCASE`;
-        let existsParams = [actualIndexName, actualIndexName];
-        if (schemaPrefix) {
-          existsQuery = `SELECT 1 FROM ${quoteIdentifier(schemaPrefix)}.sqlite_master WHERE type='index' AND name=? COLLATE NOCASE`;
-          existsParams = [actualIndexName];
-        }
+        try {
+          let existsQuery = `SELECT 1 FROM sqlite_master WHERE type='index' AND name=? COLLATE NOCASE UNION ALL SELECT 1 FROM sqlite_temp_master WHERE type='index' AND name=? COLLATE NOCASE`;
+          let existsParams = [actualIndexName, actualIndexName];
+          if (schemaPrefix) {
+            existsQuery = `SELECT 1 FROM ${quoteIdentifier(schemaPrefix)}.sqlite_master WHERE type='index' AND name=? COLLATE NOCASE`;
+            existsParams = [actualIndexName];
+          }
 
-        const existsResult = await adapter.executeReadQuery(existsQuery, existsParams);
-        indexExisted = (existsResult.rows?.length ?? 0) > 0;
+          const existsResult = await adapter.executeReadQuery(existsQuery, existsParams);
+          indexExisted = (existsResult.rows?.length ?? 0) > 0;
+        } catch (error: unknown) {
+          return { ...formatHandlerError(error), sql: "" };
+        }
       }
 
       const sql = `CREATE ${unique}INDEX ${ifNotExists}${fullIndexName} ON ${quoteIdentifier(actualTableName)} (${columns})${condition}`;
@@ -398,7 +417,12 @@ export function createDropIndexTool(adapter: SqliteAdapter): ToolDefinition {
         queryParams = [actualIndexName];
       }
 
-      const checkResult = await adapter.executeReadQuery(checkQuery, queryParams);
+      let checkResult;
+      try {
+        checkResult = await adapter.executeReadQuery(checkQuery, queryParams);
+      } catch (error: unknown) {
+        return formatHandlerError(error);
+      }
       const indexExists = (checkResult.rows?.length ?? 0) > 0;
 
       if (!indexExists) {
