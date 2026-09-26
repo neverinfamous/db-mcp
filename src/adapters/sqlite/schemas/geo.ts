@@ -166,7 +166,7 @@ export const GeoClusterSchema = z.object({
   lonColumn: z.string().describe("Longitude column"),
   gridSize: z.preprocess(
     coerceNumber,
-    z.number().positive().optional().default(0.1).describe("Grid size in degrees"),
+    z.number().positive().max(360).optional().default(0.1).describe("Grid size in degrees"),
   ),
   conditions: z
     .array(WhereConditionSchema)
