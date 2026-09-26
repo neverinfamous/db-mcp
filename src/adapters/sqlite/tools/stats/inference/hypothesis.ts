@@ -73,16 +73,23 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
           const expectedMean = input.expectedMean ?? 0;
 
           const statsResult = await adapter.executeReadQuery(
-            `SELECT COUNT(*) as n, AVG(${safeColumn}) as mean,
-                    SUM(${safeColumn} * ${safeColumn}) as sum_sq
-             FROM ${safeTable} WHERE typeof(${safeColumn}) IN ('integer', 'real') AND ${safeColumn} > -9e999 AND ${safeColumn} < 9e999${conditions}`,
+            `WITH data AS (
+               SELECT ${safeColumn} as val FROM ${safeTable}
+               WHERE typeof(${safeColumn}) IN ('integer', 'real') AND ${safeColumn} > -9e999 AND ${safeColumn} < 9e999${conditions}
+             ),
+             stats AS (
+               SELECT COUNT(val) as n, AVG(val) as mean FROM data
+             )
+             SELECT stats.n, stats.mean,
+                    SUM((data.val - stats.mean) * (data.val - stats.mean)) as sum_sq_diff
+             FROM data CROSS JOIN stats`,
              [...whereParams]
           );
 
           const n = Number(statsResult.rows?.[0]?.["n"] ?? 0);
           const mean = Number(statsResult.rows?.[0]?.["mean"] ?? 0);
-          const sumSq = Number(statsResult.rows?.[0]?.["sum_sq"] ?? 0);
-          const variance = n > 1 ? Math.max(0, (sumSq - n * mean * mean) / (n - 1)) : 0;
+          const sumSqDiff = Number(statsResult.rows?.[0]?.["sum_sq_diff"] ?? 0);
+          const variance = n > 1 ? sumSqDiff / (n - 1) : 0;
           const stdDev = Math.sqrt(variance);
           const df = n - 1;
 
@@ -142,14 +149,24 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
           const safeColumn2 = quoteIdentifier(input.column2);
 
           const statsResult = await adapter.executeReadQuery(
-            `SELECT
-               COUNT(CASE WHEN typeof(${safeColumn}) IN ('integer', 'real') AND ${safeColumn} > -9e999 AND ${safeColumn} < 9e999 THEN ${safeColumn} END) as n1,
-               AVG(CASE WHEN typeof(${safeColumn}) IN ('integer', 'real') AND ${safeColumn} > -9e999 AND ${safeColumn} < 9e999 THEN ${safeColumn} END) as mean1,
-               SUM(CASE WHEN typeof(${safeColumn}) IN ('integer', 'real') AND ${safeColumn} > -9e999 AND ${safeColumn} < 9e999 THEN ${safeColumn} * ${safeColumn} END) as sum_sq1,
-               COUNT(CASE WHEN typeof(${safeColumn2}) IN ('integer', 'real') AND ${safeColumn2} > -9e999 AND ${safeColumn2} < 9e999 THEN ${safeColumn2} END) as n2,
-               AVG(CASE WHEN typeof(${safeColumn2}) IN ('integer', 'real') AND ${safeColumn2} > -9e999 AND ${safeColumn2} < 9e999 THEN ${safeColumn2} END) as mean2,
-               SUM(CASE WHEN typeof(${safeColumn2}) IN ('integer', 'real') AND ${safeColumn2} > -9e999 AND ${safeColumn2} < 9e999 THEN ${safeColumn2} * ${safeColumn2} END) as sum_sq2
-             FROM ${safeTable} WHERE 1=1${conditions}`,
+            `WITH data AS (
+               SELECT
+                 CASE WHEN typeof(${safeColumn}) IN ('integer', 'real') AND ${safeColumn} > -9e999 AND ${safeColumn} < 9e999 THEN ${safeColumn} END as val1,
+                 CASE WHEN typeof(${safeColumn2}) IN ('integer', 'real') AND ${safeColumn2} > -9e999 AND ${safeColumn2} < 9e999 THEN ${safeColumn2} END as val2
+               FROM ${safeTable} WHERE 1=1${conditions}
+             ),
+             stats AS (
+               SELECT
+                 COUNT(val1) as n1, AVG(val1) as mean1,
+                 COUNT(val2) as n2, AVG(val2) as mean2
+               FROM data
+             )
+             SELECT
+               stats.n1, stats.mean1,
+               SUM((data.val1 - stats.mean1) * (data.val1 - stats.mean1)) as sum_sq_diff1,
+               stats.n2, stats.mean2,
+               SUM((data.val2 - stats.mean2) * (data.val2 - stats.mean2)) as sum_sq_diff2
+             FROM data CROSS JOIN stats`,
              [...whereParams]
           );
 
@@ -157,11 +174,11 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
           const n2 = Number(statsResult.rows?.[0]?.["n2"] ?? 0);
           const mean1 = Number(statsResult.rows?.[0]?.["mean1"] ?? 0);
           const mean2 = Number(statsResult.rows?.[0]?.["mean2"] ?? 0);
-          const sumSq1 = Number(statsResult.rows?.[0]?.["sum_sq1"] ?? 0);
-          const sumSq2 = Number(statsResult.rows?.[0]?.["sum_sq2"] ?? 0);
+          const sumSqDiff1 = Number(statsResult.rows?.[0]?.["sum_sq_diff1"] ?? 0);
+          const sumSqDiff2 = Number(statsResult.rows?.[0]?.["sum_sq_diff2"] ?? 0);
           
-          const var1 = n1 > 1 ? Math.max(0, (sumSq1 - n1 * mean1 * mean1) / (n1 - 1)) : 0;
-          const var2 = n2 > 1 ? Math.max(0, (sumSq2 - n2 * mean2 * mean2) / (n2 - 1)) : 0;
+          const var1 = n1 > 1 ? sumSqDiff1 / (n1 - 1) : 0;
+          const var2 = n2 > 1 ? sumSqDiff2 / (n2 - 1) : 0;
 
           if (n1 < 2 || n2 < 2) {
             throw new DbMcpError(
