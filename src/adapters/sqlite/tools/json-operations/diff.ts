@@ -233,7 +233,7 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
               if (row["rowid"] !== undefined && row["rowid"] !== null) {
                 obj.rowid = Number(row["rowid"]);
               } else if (row["id"] !== undefined && row["id"] !== null) {
-                obj.rowid = typeof row["id"] === "number" ? row["id"] : String(row["id"] as string | number | boolean);
+                obj.rowid = typeof row["id"] === "number" ? row["id"] : String(row["id"] as unknown as string);
               }
               diffs.push(obj);
             }
