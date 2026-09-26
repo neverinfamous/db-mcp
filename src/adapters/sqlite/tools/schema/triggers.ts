@@ -309,16 +309,24 @@ export function createCreateTriggerTool(
         return { ...formatHandlerError(error), sql: "" };
       }
 
-      let pragmaQuery = "SELECT type FROM pragma_table_list(?) WHERE type IN ('table', 'view', 'virtual', 'shadow')";
+      let pragmaQuery = "SELECT schema, type FROM pragma_table_list(?) WHERE type IN ('table', 'view', 'virtual', 'shadow')";
       const pragmaParams: string[] = [actualTableName];
       if (schemaPrefix) {
         pragmaQuery += " AND LOWER(schema) = LOWER(?)";
         pragmaParams.push(schemaPrefix);
       }
-      pragmaQuery += " LIMIT 1";
       
       const typeCheck = await adapter.executeReadQuery(pragmaQuery, pragmaParams);
-      const targetType = typeCheck.rows?.[0]?.["type"] as string;
+      let targetType: string;
+      if (schemaPrefix) {
+        targetType = typeCheck.rows?.[0]?.["type"] as string;
+      } else {
+        const rows = typeCheck.rows ?? [];
+        const tempRow = rows.find(r => typeof r["schema"] === "string" && r["schema"].toLowerCase() === "temp");
+        const mainRow = rows.find(r => typeof r["schema"] === "string" && r["schema"].toLowerCase() === "main");
+        const selectedRow = tempRow ?? mainRow ?? rows[0];
+        targetType = selectedRow?.["type"] as string;
+      }
       if (input.timing === "INSTEAD OF" && targetType !== "view") {
         return {
           ...formatHandlerError(
