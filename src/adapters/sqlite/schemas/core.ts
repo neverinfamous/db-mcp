@@ -175,10 +175,10 @@ export const UpsertSchema = z.object({
     .describe(
       "Columns to update on conflict (default: all except conflict columns). Only used if conflictColumns is provided.",
     ),
-  returning: z
-    .union([z.boolean(), z.array(z.string())])
-    .optional()
-    .describe("Columns to return, or true for all columns"),
+  returning: z.preprocess(
+    coerceBoolean,
+    z.union([z.boolean(), z.array(z.string())]).optional()
+  ).describe("Columns to return, or true for all columns"),
   expectedVersion: z.preprocess(
     coerceNumber,
     z.number().int().optional(),
@@ -197,10 +197,10 @@ export const BatchInsertSchema = z.object({
   rows: z
     .array(z.record(z.string(), z.unknown()))
     .describe("Array of row objects to insert"),
-  returning: z
-    .union([z.boolean(), z.array(z.string())])
-    .optional()
-    .describe("Columns to return, or true for all columns"),
+  returning: z.preprocess(
+    coerceBoolean,
+    z.union([z.boolean(), z.array(z.string())]).optional()
+  ).describe("Columns to return, or true for all columns"),
 });
 
 // =============================================================================
@@ -223,10 +223,10 @@ export const CountSchema = z.object({
     .optional()
     .describe("Column to count (default: * for all rows)"),
   columnName: z.string().optional().describe("Alias for column"),
-  distinct: z
-    .boolean()
-    .optional()
-    .describe("Count distinct values of the specified column"),
+  distinct: z.preprocess(
+    coerceBoolean,
+    z.boolean().optional()
+  ).describe("Count distinct values of the specified column"),
 });
 
 // =============================================================================
@@ -253,10 +253,10 @@ export const ExistsSchema = z.object({
 export const TruncateSchema = z.object({
   table: z.string().min(1, "Table name is required").describe("Table name"),
   tableName: z.string().optional().describe("Alias for table"),
-  restartIdentity: z
-    .boolean()
-    .optional()
-    .describe("Restart identity sequences (DELETE FROM sqlite_sequence)"),
+  restartIdentity: z.preprocess(
+    coerceBoolean,
+    z.boolean().optional()
+  ).describe("Restart identity sequences (DELETE FROM sqlite_sequence)"),
 });
 
 // =============================================================================
@@ -344,7 +344,7 @@ export const EnableVersioningOutputSchema = z
 export const DisableVersioningSchema = z.object({
   table: z.string().describe("Name of the table to disable versioning for"),
   tableName: z.string().optional().describe("Alias for table"),
-  ifExists: z.boolean().optional().default(false),
+  ifExists: z.preprocess(coerceBoolean, z.boolean().optional().default(false)),
 });
 
 export const DisableVersioningOutputSchema = z
