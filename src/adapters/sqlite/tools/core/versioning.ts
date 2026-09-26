@@ -485,6 +485,15 @@ export function createConditionalUpdateTool(
             ),
           );
         }
+
+        const colType = versionColObj.type.toUpperCase();
+        if (colType !== "INTEGER" && colType !== "INT" && colType !== "NUMERIC") {
+          return formatHandlerError(
+            new ValidationError(
+              `Table '${input.table}' has a corrupted _version column (type is '${colType}', expected 'INTEGER').`
+            )
+          );
+        }
         
         const versionColName = versionColObj.name;
 
