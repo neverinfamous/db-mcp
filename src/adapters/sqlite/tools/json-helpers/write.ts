@@ -201,11 +201,11 @@ export function createJsonUpdateTool(adapter: SqliteAdapter): ToolDefinition {
         if (result.rowsAffected === 0 && input.expectedVersion !== undefined) {
           return formatHandlerError(
             new ConflictError(
-              `Version conflict or row not found. expectedVersion ${input.expectedVersion} was provided but 0 rows were affected.`,
+              `Version conflict, row not found, or JSON path '${input.path}' does not exist. expectedVersion ${input.expectedVersion} was provided but 0 rows were affected.`,
               "CONFLICT_ERROR",
               {
-                conflictType: "version_mismatch_or_not_found",
-                suggestion: "Verify the row exists and the version matches.",
+                conflictType: "version_mismatch_or_not_found_or_path_missing",
+                suggestion: "Verify the row exists, the version matches, and the JSON path exists.",
               }
             )
           );
