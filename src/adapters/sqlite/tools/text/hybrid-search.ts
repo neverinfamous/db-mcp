@@ -115,7 +115,8 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
               vecSql = `SELECT ${pkName} as id, CASE WHEN json_valid(${vectorColumn}, 9) THEN json(${vectorColumn}) ELSE ${vectorColumn} END as vec FROM ${table} WHERE ${vectorColumn} IS NOT NULL LIMIT 10000`;
               vecResult = await adapter.executeReadQuery(vecSql, []);
             } else {
-              throw err;
+              vecSql = `SELECT row_number() OVER () as id, CASE WHEN json_valid(${vectorColumn}, 9) THEN json(${vectorColumn}) ELSE ${vectorColumn} END as vec FROM ${table} WHERE ${vectorColumn} IS NOT NULL LIMIT 10000`;
+              vecResult = await adapter.executeReadQuery(vecSql, []);
             }
           } else {
             throw err;

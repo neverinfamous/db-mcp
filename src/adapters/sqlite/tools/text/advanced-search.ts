@@ -95,7 +95,8 @@ export function createAdvancedSearchTool(
               query = `SELECT ${pkName} as __mcp_rowid__, ${column} AS value FROM ${table} WHERE ${column} IS NOT NULL${conditions} LIMIT 10000`;
               result = await adapter.executeReadQuery(query, queryParams);
             } else {
-              throw err;
+              query = `SELECT row_number() OVER () as __mcp_rowid__, ${column} AS value FROM ${table} WHERE ${column} IS NOT NULL${conditions} LIMIT 10000`;
+              result = await adapter.executeReadQuery(query, queryParams);
             }
           } else {
             throw err;
