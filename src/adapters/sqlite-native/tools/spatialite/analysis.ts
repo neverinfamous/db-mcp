@@ -173,7 +173,7 @@ export function createSpatialAnalysisTool(
           case "distance_matrix": {
             const dmTarget = input.targetTable ?? input.sourceTable;
             const dmSameTable = dmTarget.toLowerCase() === input.sourceTable.toLowerCase();
-            const dmFilter = dmSameTable && input.excludeSelf ? "WHERE a.rowid < b.rowid" : "";
+            const dmFilter = dmSameTable && input.excludeSelf ? "WHERE a.rowid != b.rowid" : "";
             const geomCol = sanitizeIdentifier(input.geometryColumn);
             const tgtGeomCol = input.targetGeometryColumn ? sanitizeIdentifier(input.targetGeometryColumn) : geomCol;
             const srcTable = sanitizeIdentifier(input.sourceTable);
