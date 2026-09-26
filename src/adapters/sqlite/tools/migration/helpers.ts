@@ -80,7 +80,9 @@ export async function isMigrationTableInitialized(
     if (columnsResult.rows) {
       const colNames = new Set(columnsResult.rows.map(r => r["name"]));
       const required = [
-        "id", "version", "migration_sql", "migration_hash", "applied_at", "status"
+        "id", "version", "description", "migration_sql", "rollback_sql", 
+        "migration_hash", "source_system", "applied_by", "applied_at", 
+        "status", "rolled_back_at"
       ];
       
       const missing = required.filter(c => !colNames.has(c));
