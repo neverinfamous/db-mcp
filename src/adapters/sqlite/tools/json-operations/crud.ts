@@ -248,10 +248,10 @@ export function createJsonSetTool(adapter: SqliteAdapter): ToolDefinition {
         const versionUpdate = input.expectedVersion !== undefined ? ", _version = _version + 1" : "";
         let sql: string;
         if (isJsonbSupported()) {
-          sql = `UPDATE ${table} SET ${column} = CASE WHEN typeof(${column}) = 'blob' THEN jsonb_set(ifnull(nullif(${column}, ''), '${defaultJson}'), ?, json(?)) ELSE json_set(ifnull(nullif(${column}, ''), '${defaultJson}'), ?, json(?)) END${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
+          sql = `UPDATE ${table} SET ${column} = CASE WHEN typeof(${column}) = 'blob' THEN jsonb_set(ifnull(nullif(nullif(${column}, ''), X''), '${defaultJson}'), ?, json(?)) ELSE json_set(ifnull(nullif(nullif(${column}, ''), X''), '${defaultJson}'), ?, json(?)) END${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
           queryParams.push(input.path, valueJson, input.path, valueJson, ...whereParams);
         } else {
-          sql = `UPDATE ${table} SET ${column} = json_set(ifnull(nullif(${column}, ''), '${defaultJson}'), ?, json(?))${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
+          sql = `UPDATE ${table} SET ${column} = json_set(ifnull(nullif(nullif(${column}, ''), X''), '${defaultJson}'), ?, json(?))${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
           queryParams.push(input.path, valueJson, ...whereParams);
         }
 
@@ -578,7 +578,7 @@ export function createJsonArrayAppendTool(
           whereParams.push(input.expectedVersion);
         }
 
-        const safeCol = `ifnull(nullif(${column}, ''), '{}')`;
+        const safeCol = `ifnull(nullif(nullif(${column}, ''), X''), '{}')`;
         const checkSql = `SELECT count(*) as count FROM ${table} WHERE json_type(${safeCol}, ?) NOT IN ('array') AND json_type(${safeCol}, ?) IS NOT NULL${whereSql ? " AND (" + whereSql + ")" : ""}`;
         const checkParams = [path, path, ...whereParams];
         const checkResult = await adapter.executeReadQuery(checkSql, checkParams);
