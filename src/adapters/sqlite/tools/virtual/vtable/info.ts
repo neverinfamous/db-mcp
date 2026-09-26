@@ -31,7 +31,7 @@ export function createVirtualTableInfoTool(
         if (parsed.schema) {
           schemaPart = parsed.schema;
         }
-        let actualTableName = parsed.table;
+        const actualTableName = parsed.table;
 
         const schemaName = schemaPart ? schemaPart + "." : "";
         const safeSchemaPrefix = schemaPart ? quoteSingleIdentifier(schemaPart) + "." : "";

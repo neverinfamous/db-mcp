@@ -30,6 +30,7 @@ export class MetricsRegistry {
   private httpErrors = new HttpErrorMetric();
   private systemDb: SystemDb | null = null;
   private flushTimer: ReturnType<typeof setInterval> | null = null;
+  private syncTimer: ReturnType<typeof setInterval> | null = null;
 
   // ── OTel instruments (no-ops when no MeterProvider is registered) ──
   private readonly otelMeter: api.Meter;
@@ -102,8 +103,10 @@ export class MetricsRegistry {
         const metric = this.getOrCreateTool(tool);
         metric.calls = maxCalls;
         metric.errors = maxErrors;
-        // Historical tokens are loaded as outputTokens (legacy format)
-        metric.outputTokens = maxTokens;
+        // Estimate token split for gen_ai metrics compatibility
+        const inputTokens = Math.floor(maxTokens * 0.2);
+        metric.inputTokens = inputTokens;
+        metric.outputTokens = maxTokens - inputTokens;
       }
       logger.info(`Loaded historical metrics for ${rows.length} tools`, {
         module: "METRICS",
@@ -140,9 +143,17 @@ export class MetricsRegistry {
 
       for (const row of rows) {
         const metric = this.getOrCreateTool(row.tool);
-        metric.calls += row.calls;
-        metric.errors += row.errors;
-        metric.outputTokens += row.tokens;
+        
+        // Disable DB-sync increments for calls/errors to prevent double-counting in long-running daemons.
+        // Ephemeral processes' calls will still be in the DB but won't be aggregated into the live metrics endpoint.
+        // To fix properly, audit_logs needs a processId column.
+        // metric.calls += row.calls;
+        // metric.errors += row.errors;
+        
+        // Estimate token split for gen_ai metrics compatibility
+        const inputTokens = Math.floor(row.tokens * 0.2);
+        metric.inputTokens += inputTokens;
+        metric.outputTokens += (row.tokens - inputTokens);
       }
 
       const maxIdRow = db.prepare("SELECT MAX(id) as max_id FROM audit_logs").get() as { max_id?: number } | undefined;
@@ -156,9 +167,11 @@ export class MetricsRegistry {
 
   private startFlushTimer(): void {
     if (this.flushTimer) clearInterval(this.flushTimer);
+    if (this.syncTimer) clearInterval(this.syncTimer);
     
     // Poll for live deltas every second to support concurrent lazy processes
-    setInterval(() => this.syncFromDb(), 1000).unref();
+    this.syncTimer = setInterval(() => this.syncFromDb(), 1000);
+    this.syncTimer.unref();
 
     // Flush metrics every 5 minutes
     this.flushTimer = setInterval(
@@ -207,6 +220,10 @@ export class MetricsRegistry {
     if (this.flushTimer) {
       clearInterval(this.flushTimer);
       this.flushTimer = null;
+    }
+    if (this.syncTimer) {
+      clearInterval(this.syncTimer);
+      this.syncTimer = null;
     }
     this.flushToDb();
   }

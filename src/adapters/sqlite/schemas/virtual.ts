@@ -182,17 +182,17 @@ export const ListVirtualTablesSchema = z.object({
 }).strict();
 
 export const VirtualTableInfoSchema = z.object({
-  tableName: z.string().describe("Name of the virtual table"),
+  tableName: z.string().trim().min(1, "Table name cannot be empty").describe("Name of the virtual table"),
 }).strict();
 
 export const DropVirtualTableSchema = z.object({
-  tableName: z.string().describe("Name of the virtual table to drop"),
+  tableName: z.string().trim().min(1, "Table name cannot be empty").describe("Name of the virtual table to drop"),
   ifExists: z.preprocess(coerceBoolean, z.boolean().optional().default(false)),
 }).strict();
 
 export const CreateCsvTableSchema = z.object({
-  tableName: z.string().describe("Name for the virtual table"),
-  filePath: z.string().describe("Path to the CSV file"),
+  tableName: z.string().trim().min(1, "Table name cannot be empty").describe("Name for the virtual table"),
+  filePath: z.string().trim().min(1, "File path cannot be empty").describe("Path to the CSV file"),
   header: z.preprocess(coerceBoolean, z.boolean().optional().default(true).describe("First row is header")),
   delimiter: z
     .string()
@@ -207,7 +207,7 @@ export const CreateCsvTableSchema = z.object({
 }).strict();
 
 export const AnalyzeCsvSchemaSchema = z.object({
-  filePath: z.string().describe("Path to the CSV file"),
+  filePath: z.string().trim().min(1, "File path cannot be empty").describe("Path to the CSV file"),
   header: z.preprocess(coerceBoolean, z.boolean().optional().default(true).describe("First row is header")),
   sampleRows: z.preprocess(
     coerceNumber,
@@ -226,23 +226,23 @@ export const AnalyzeCsvSchemaSchema = z.object({
 }).strict();
 
 export const CreateRtreeTableSchema = z.object({
-  tableName: z.string().describe("Name for the R-Tree table"),
+  tableName: z.string().trim().min(1, "Table name cannot be empty").describe("Name for the R-Tree table"),
   dimensions: z.preprocess(
     coerceNumber,
     z.number().int().min(1, "Dimensions must be at least 1").max(5, "Dimensions cannot exceed 5").optional().default(2).describe("Number of dimensions (1-5)"),
   ),
-  idColumn: z.string().optional().default("id").describe("ID column name"),
+  idColumn: z.string().trim().min(1, "Column name cannot be empty").optional().default("id").describe("ID column name"),
 }).strict();
 
 export const CreateSeriesTableSchema = z.object({
-  tableName: z.string().describe("Name for the series table"),
+  tableName: z.string().trim().min(1, "Table name cannot be empty").describe("Name for the series table"),
   start: z.preprocess(coerceNumber, z.number().int().describe("Start value")),
   stop: z.preprocess(coerceNumber, z.number().int().describe("Stop value")),
   step: z.preprocess(
     coerceNumber,
     z.number().int().refine(val => val !== 0, { message: "Step cannot be zero" }).optional().default(1).describe("Step value"),
   ),
-  columnName: z.string().optional().default("value").describe("Column name"),
+  columnName: z.string().trim().min(1, "Column name cannot be empty").optional().default("value").describe("Column name"),
 }).strict();
 
 // =============================================================================
