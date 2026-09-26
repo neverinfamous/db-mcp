@@ -196,6 +196,7 @@ export function createTopologicalSortTool(
 
         for (const edge of edges) {
           if (!adjacency.has(edge.to)) continue; // ignore edges to excluded/missing nodes
+          if (!adjacency.has(edge.from)) continue; // ignore edges from excluded/missing nodes
           if (edge.from === edge.to) continue; // Self-referencing FKs do not affect topological ordering
 
           // from depends on to: from -> to is a dependency
