@@ -71,6 +71,14 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
             const newMode =
               (enableResult.rows?.[0]?.["journal_mode"] as string) ?? "wal";
 
+            if (newMode !== "wal") {
+              throw new ValidationError(
+                `Failed to enable WAL mode. The database returned journal mode: '${newMode}'. This typically occurs when WAL is not supported by the VFS (e.g., in-memory databases).`,
+                "VALIDATION_ERROR",
+                { suggestion: "Verify that the database file path supports WAL mode." }
+              );
+            }
+
             return {
               success: true,
               message: `Journal mode changed from '${previousMode}' to '${newMode}'`,
@@ -105,6 +113,14 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
             );
             const newMode =
               (disableResult.rows?.[0]?.["journal_mode"] as string) ?? "delete";
+
+            if (newMode !== "delete") {
+              throw new ValidationError(
+                `Failed to disable WAL mode. The database returned journal mode: '${newMode}'. Ensure there are no active connections blocking the change.`,
+                "VALIDATION_ERROR",
+                { suggestion: "Close active transactions or connections before disabling WAL." }
+              );
+            }
 
             return {
               success: true,
