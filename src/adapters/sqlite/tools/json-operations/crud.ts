@@ -595,13 +595,15 @@ export function createJsonArrayAppendTool(
         const versionUpdate = input.expectedVersion !== undefined ? ", _version = _version + 1" : "";
         const finalWhere = whereSql ? ` WHERE ${whereSql}` : ``;
         
+        const arrayPath = path === '$' ? '$[#]' : `${path}[#]`;
+        
         let sql: string;
         if (isJsonbSupported()) {
-          sql = `UPDATE ${table} SET ${column} = CASE WHEN typeof(${column}) = 'blob' THEN jsonb_set(${safeCol}, ?, json_insert(ifnull(json_extract(${safeCol}, ?), '[]'), '$[#]', json(?))) ELSE json_set(${safeCol}, ?, json_insert(ifnull(json_extract(${safeCol}, ?), '[]'), '$[#]', json(?))) END${versionUpdate}${finalWhere}`;
-          queryParams.push(path, path, valueJson, path, path, valueJson, ...whereParams);
+          sql = `UPDATE ${table} SET ${column} = CASE WHEN typeof(${column}) = 'blob' THEN jsonb_insert(${safeCol}, ?, json(?)) ELSE json_insert(${safeCol}, ?, json(?)) END${versionUpdate}${finalWhere}`;
+          queryParams.push(arrayPath, valueJson, arrayPath, valueJson, ...whereParams);
         } else {
-          sql = `UPDATE ${table} SET ${column} = json_set(${safeCol}, ?, json_insert(ifnull(json_extract(${safeCol}, ?), '[]'), '$[#]', json(?)))${versionUpdate}${finalWhere}`;
-          queryParams.push(path, path, valueJson, ...whereParams);
+          sql = `UPDATE ${table} SET ${column} = json_insert(${safeCol}, ?, json(?))${versionUpdate}${finalWhere}`;
+          queryParams.push(arrayPath, valueJson, ...whereParams);
         }
 
         const result = await adapter.executeWriteQuery(sql, queryParams);
