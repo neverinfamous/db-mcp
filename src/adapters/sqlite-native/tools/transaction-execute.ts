@@ -71,7 +71,7 @@ export function createExecuteInTransactionTool(adapter: NativeSqliteAdapter): To
 
       let transactionStarted = false;
       let savepointCreated = false;
-      const savepointName = `txn_exec_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+      const savepointName = `txn_exec_${Date.now()}_${Math.random().toString(36).substring(2, 10)}`;
       const db = adapter.getDatabase();
       const originallyInTransaction = db.inTransaction;
 
