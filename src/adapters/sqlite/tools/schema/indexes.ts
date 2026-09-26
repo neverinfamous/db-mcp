@@ -290,7 +290,7 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
       const unique = input.unique ? "UNIQUE " : "";
       const ifNotExists = input.ifNotExists ? "IF NOT EXISTS " : "";
       let columns: string;
-      let condition: string = "";
+      let condition: string;
       try {
         columns = input.columns.map((col) => {
           if (col.includes("(") || col.includes(" ") || col.includes("->")) {
