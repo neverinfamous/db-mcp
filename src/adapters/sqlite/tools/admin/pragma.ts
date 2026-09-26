@@ -342,16 +342,18 @@ export function createPragmaTableInfoTool(
         //       const queryParams: unknown[] = [];
 
         const parsed = parseTableReference(input.table);
+
         let rows: Record<string, unknown>[] = [];
 
         // Try schema-qualified query first if applicable
         if (parsed.schema && parsed.table) {
           const schema = quoteSingleIdentifier(parsed.schema);
-          const table = quoteSingleIdentifier(parsed.table);
+          const table = `'${parsed.table.replace(/'/g, "''")}'`;
           const schemaQuery = `PRAGMA ${schema}.table_info(${table})`;
           try {
             const schemaResult = await adapter.executeQuery(schemaQuery);
             rows = schemaResult.rows ?? [];
+
           } catch (e: unknown) {
             const msg = e instanceof Error ? e.message : String(e);
             throw new QueryError(msg, "SCHEMA_ERROR");
@@ -366,7 +368,7 @@ export function createPragmaTableInfoTool(
           // But to be correct with quotes, we should use unquoteIdentifier(input.table) when schema is undefined.
           // Since parsed.table is exactly unquoteIdentifier(input.table) when schema is undefined, we use parsed.table.
           // For the rare case where schema WAS defined but failed, falling back to parsed.table checks the table in the current schema.
-          const exactTableQuery = `PRAGMA table_info(${quoteSingleIdentifier(parsed.table)})`;
+          const exactTableQuery = `PRAGMA table_info('${parsed.table.replace(/'/g, "''")}')`;
           const result = await adapter.executeQuery(exactTableQuery);
           rows = result.rows ?? [];
         }

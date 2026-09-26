@@ -258,7 +258,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
         // dbstat may not be available
         // Fallback to basic stats with optional table-specific estimates
         const pageCountResult =
-          await adapter.executeReadQuery("PRAGMA page_count");
+          await adapter.executeReadQuery(dbName === "main" ? "PRAGMA page_count" : `PRAGMA ${quoteIdentifier(dbName)}.page_count`);
         const totalPageCount =
           pageCountResult.rows?.[0]?.["page_count"] ??
           pageCountResult.rows?.[0]?.[0];
