@@ -198,6 +198,7 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
           }
           // No returnColumns specified: include all except vector column (for cleaner output)
           const cleanRow = { ...rowData };
+          // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
           delete cleanRow[vectorAlias];
           const vectorKey = Object.keys(cleanRow).find(k => k.toLowerCase() === input.vectorColumn.toLowerCase());
           // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
@@ -272,6 +273,7 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
         const vectorData = parseVector(rawVector);
 
         const metadata = { ...row };
+        // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
         delete metadata[vectorAlias];
         const vectorKey = Object.keys(metadata).find(k => k.toLowerCase() === input.vectorColumn.toLowerCase());
         // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
