@@ -44,7 +44,7 @@ export const RegexExtractSchema = z.object({
     coerceNumber,
     z.number().int().min(0).optional().default(0).describe("Capture group index"),
   ),
-  flags: z.string().max(10).regex(/^[gimsuy]*$/).optional().describe("Regex flags (e.g., 'i', 'g', 'm')"),
+  flags: z.string().max(10).regex(/^[gimsuy]*$/, { message: "Invalid flags. Only g, i, m, s, u, y are allowed." }).optional().describe("Regex flags (e.g., 'i', 'g', 'm')"),
   conditions: z
     .array(WhereConditionSchema)
     .optional()
@@ -77,7 +77,7 @@ export const RegexMatchSchema = z.object({
     },
     { message: "Invalid regular expression pattern" }
   ),
-  flags: z.string().max(10).regex(/^[gimsuy]*$/).optional().describe("Regex flags (e.g., 'i', 'g', 'm')"),
+  flags: z.string().max(10).regex(/^[gimsuy]*$/, { message: "Invalid flags. Only g, i, m, s, u, y are allowed." }).optional().describe("Regex flags (e.g., 'i', 'g', 'm')"),
   conditions: z
     .array(WhereConditionSchema)
     .optional()
