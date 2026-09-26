@@ -116,7 +116,7 @@ export function createMigrationRecordTool(
                    source_system = COALESCE(?, source_system), 
                    applied_by = COALESCE(?, applied_by), 
                    status = 'recorded',
-                   applied_at = COALESCE(?, applied_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                   applied_at = COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
                    rolled_back_at = NULL
                WHERE id = ?
                RETURNING id, version, description, applied_at, applied_by, migration_hash, source_system, status, rolled_back_at`,
