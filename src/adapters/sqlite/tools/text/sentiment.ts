@@ -215,8 +215,8 @@ export function createTextSentimentTool(
 
         const queryParams: unknown[] = [];
         let sql = hasRowid 
-          ? `SELECT rowid as id, ${column} as value FROM ${table}`
-          : `SELECT ${column} as value FROM ${table}`;
+          ? `SELECT rowid as id, SUBSTR(CAST(${column} AS TEXT), 1, 10000) as value FROM ${table}`
+          : `SELECT SUBSTR(CAST(${column} AS TEXT), 1, 10000) as value FROM ${table}`;
         if (parsed.conditions !== undefined || parsed.whereClause !== undefined) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(
             parsed.conditions,
