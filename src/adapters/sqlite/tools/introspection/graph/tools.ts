@@ -355,7 +355,7 @@ export function createCascadeSimulatorTool(
           const referencing = reverseAdj.get(current.table) ?? [];
 
           for (const fk of referencing) {
-            const fkId = `${fk.fromTable}:${fk.fromColumn}->${fk.toTable}:${fk.toColumn}`;
+            const fkId = JSON.stringify([fk.fromTable, fk.fromColumn, fk.toTable, fk.toColumn]);
             if (visited.has(fkId)) continue;
             visited.add(fkId);
 
