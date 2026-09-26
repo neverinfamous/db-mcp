@@ -21,6 +21,15 @@ const coerceNumber = (val: unknown): unknown => {
   return val;
 };
 
+const coerceBoolean = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    const lower = val.trim().toLowerCase();
+    if (lower === "true") return true;
+    if (lower === "false") return false;
+  }
+  return val;
+};
+
 export const FtsCreateOutputSchema = z
   .object({
     success: z.boolean(),
@@ -107,11 +116,14 @@ export const FtsCreateSchema = z.object({
     coerceEnumValues(["unicode61", "ascii", "porter", "trigram"]),
     z.enum(["unicode61", "ascii", "porter", "trigram"]).optional().default("unicode61")
   ),
-  createTriggers: z
-    .boolean()
-    .optional()
-    .default(true)
-    .describe("Create triggers"),
+  createTriggers: z.preprocess(
+    coerceBoolean,
+    z
+      .boolean()
+      .optional()
+      .default(true)
+      .describe("Create triggers")
+  ),
 }).refine(data => data.tableName || data.ftsTable, {
   message: "Must provide either tableName or ftsTable",
   path: []
@@ -141,24 +153,33 @@ export const FtsSearchSchema = z.preprocess(
       .optional()
       .describe("Specific columns to search"),
     limit: z.preprocess(coerceNumber, z.number().int().nonnegative().max(1000).optional().default(100)),
-    highlight: z
-      .boolean()
-      .optional()
-      .default(false)
-      .describe("Include highlighted snippets"),
-    includeRowData: z
-      .boolean()
-      .optional()
-      .default(true)
-      .describe("Include full row data in results"),
+    highlight: z.preprocess(
+      coerceBoolean,
+      z
+        .boolean()
+        .optional()
+        .default(false)
+        .describe("Include highlighted snippets")
+    ),
+    includeRowData: z.preprocess(
+      coerceBoolean,
+      z
+        .boolean()
+        .optional()
+        .default(true)
+        .describe("Include full row data in results")
+    ),
     cursor: z.string().optional().describe("Opaque cursor for pagination"),
-    includeFacets: z
-      .boolean()
-      .optional()
-      .default(false)
-      .describe(
-        "Return match counts per column (distribution by matched column)",
-      ),
+    includeFacets: z.preprocess(
+      coerceBoolean,
+      z
+        .boolean()
+        .optional()
+        .default(false)
+        .describe(
+          "Return match counts per column (distribution by matched column)",
+        )
+    ),
   }),
 );
 export type FtsSearchInput = z.infer<typeof FtsSearchSchema>;
@@ -184,11 +205,14 @@ export const FtsMatchInfoSchema = z.preprocess(
       coerceEnumValues(["bm25", "rank"]),
       z.enum(["bm25", "rank"]).optional().default("bm25")
     ),
-    includeRowData: z
-      .boolean()
-      .optional()
-      .default(true)
-      .describe("Include full row data in results"),
+    includeRowData: z.preprocess(
+      coerceBoolean,
+      z
+        .boolean()
+        .optional()
+        .default(true)
+        .describe("Include full row data in results")
+    ),
     limit: z.preprocess(coerceNumber, z.number().int().nonnegative().max(1000).optional().default(100)),
   }),
 );
