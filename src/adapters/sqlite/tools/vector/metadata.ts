@@ -211,7 +211,7 @@ export function createVectorDimensionsTool(
         await adapter.executeReadQuery(`SELECT ${quotedCol} FROM ${quotedTable} LIMIT 0`);
 
 
-        const { expectedDims } = await validateDimensions(
+        const { expectedDims, uniform } = await validateDimensions(
           adapter,
           input.table,
           sanitizeIdentifier(input.table),
@@ -219,6 +219,13 @@ export function createVectorDimensionsTool(
         );
 
         if (expectedDims === undefined) {
+          if (uniform === false) {
+            return {
+              success: true,
+              dimensions: null,
+              message: "Vectors found but they have mixed dimensions",
+            };
+          }
           return {
             success: true,
             dimensions: null,

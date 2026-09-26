@@ -151,7 +151,7 @@ export async function validateDimensions(
   tableName: string,
   quotedTable: string,
   vectorColumn?: string,
-): Promise<{ expectedDims?: number; hasDimsColumn: boolean; inferred: boolean }> {
+): Promise<{ expectedDims?: number; hasDimsColumn: boolean; inferred: boolean; uniform?: boolean }> {
   let expectedDims: number | undefined;
   let hasDimsColumn = false;
   let inferred = false;
@@ -243,6 +243,12 @@ export async function validateDimensions(
         expectedDims = inferredDim;
         inferred = true;
       }
+      return {
+        ...(expectedDims !== undefined ? { expectedDims } : {}),
+        hasDimsColumn,
+        inferred,
+        uniform
+      };
     }
   }
 
