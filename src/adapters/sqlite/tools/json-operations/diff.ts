@@ -116,7 +116,12 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
         const safeType1 = `CASE WHEN (${isValidExpr} OR ${column} IS NULL) THEN json_type(${column}, ?) ELSE NULL END`;
         const safeType2 = `CASE WHEN (${isValidExpr} OR ${column} IS NULL) THEN json_type(${column}, ?) ELSE NULL END`;
 
-        let baseSql = `SELECT rowid,
+        const pragmaResult = await adapter.executeReadQuery(`PRAGMA table_info(${table})`);
+        const columns = (pragmaResult.rows || []).map(r => String(r["name"]));
+        const hasIdColumn = columns.includes("id");
+        const idSelect = hasIdColumn ? `id,` : ``;
+
+        let baseSql = `SELECT rowid, ${idSelect}
           ${safeExtract1} as path1_value,
           ${safeType1} as path1_type,
           ${safeExtract2} as path2_value,
@@ -174,7 +179,7 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
               msg.toLowerCase().includes("rowid")
             ) {
               baseSql = baseSql.replace(/^SELECT\s+rowid,/i, "SELECT NULL as rowid,");
-              baseSql = baseSql.replace(/\s+ORDER BY rowid ASC/i, "");
+              baseSql = baseSql.replace(/\s+ORDER BY rowid ASC/i, hasIdColumn ? " ORDER BY id ASC" : "");
               const fallbackSql = baseSql + ` LIMIT ${batchSize} OFFSET ${offset}`;
               result = await adapter.executeReadQuery(fallbackSql, queryParams);
             } else {
