@@ -259,6 +259,18 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
               rowsAffected: 0,
             };
           }
+
+          if (explicitUpdateCols !== undefined) {
+            return {
+              ...formatHandlerError(
+                new ValidationError(
+                  "updateColumns cannot be used without conflictColumns (REPLACE does not support partial updates)"
+                )
+              ),
+              rowsAffected: 0,
+            };
+          }
+
           // Fallback to INSERT OR REPLACE if no conflict columns are provided
           sql = `INSERT OR REPLACE INTO ${safeTable} (${safeColumns.join(", ")}) VALUES (${placeholders})`;
         }
