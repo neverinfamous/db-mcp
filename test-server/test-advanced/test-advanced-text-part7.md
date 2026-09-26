@@ -90,8 +90,8 @@
 
 ## Tasks
 
-- [x] Ensure full coverage for sqlite.text.advancedSearch
-- [x] Ensure full coverage for sqlite.text.hybridSearch
+- [ ] Ensure full coverage for sqlite.text.advancedSearch
+- [ ] Ensure full coverage for sqlite.text.hybridSearch
 
 
 ---

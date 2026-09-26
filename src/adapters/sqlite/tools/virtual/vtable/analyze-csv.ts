@@ -176,7 +176,7 @@ export function createAnalyzeCsvSchemaTool(
             } else {
               if (samples.length < 3) samples.push(strVal);
               if (/^-?\d+$/.test(strVal)) intCount++;
-              else if (/^-?\d+\.\d+$/.test(strVal)) floatCount++;
+              else if (!isNaN(Number(strVal)) && strVal.trim() !== "") floatCount++;
             }
           }
 
