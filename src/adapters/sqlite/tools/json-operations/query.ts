@@ -391,7 +391,20 @@ export function createJsonGroupObjectTool(
           }
 
           const sql = `SELECT ${outerSelect} FROM (${subquery})${outerGroupBy}`;
-          const result = await adapter.executeReadQuery(sql, queryParams);
+          let result;
+          try {
+            result = await adapter.executeReadQuery(sql, queryParams);
+          } catch (error: unknown) {
+            if (error !== null && typeof error === "object" && "code" in error && error.code === "COLUMN_NOT_FOUND" && "details" in error && error.details !== undefined && error.details !== null && typeof error.details === "object" && "resourceName" in error.details && (error.details as Record<string, unknown>)["resourceName"] === "rowid") {
+              if (!input.keyColumn) {
+                throw new ValidationError(
+                  "keyColumn is required for views and WITHOUT ROWID tables",
+                  "VALIDATION_ERROR"
+                );
+              }
+            }
+            throw error;
+          }
 
           const parsedRows =
             result.rows?.map((row) => {
@@ -456,6 +469,12 @@ export function createJsonGroupObjectTool(
           result = await adapter.executeReadQuery(sql, queryParams);
         } catch (error: unknown) {
           if (error !== null && typeof error === "object" && "code" in error && error.code === "COLUMN_NOT_FOUND" && "details" in error && error.details !== undefined && error.details !== null && typeof error.details === "object" && "resourceName" in error.details && (error.details as Record<string, unknown>)["resourceName"] === "rowid") {
+            if (!input.keyColumn) {
+              throw new ValidationError(
+                "keyColumn is required for views and WITHOUT ROWID tables",
+                "VALIDATION_ERROR"
+              );
+            }
             let fallbackInnerSql = `SELECT * FROM ${table}`;
             if (input.conditions || input.whereClause) {
               const { sql: whereSql } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));

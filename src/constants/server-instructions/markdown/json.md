@@ -45,6 +45,7 @@ sqlite_json_group_array({
   allowExpressions: true,
 });
 
+// ⚠️ keyColumn is required for views and WITHOUT ROWID tables (defaults to rowid otherwise)
 // For aggregate values (COUNT, SUM, AVG), use aggregateFunction parameter instead
 sqlite_json_group_object({
   table: "events",
