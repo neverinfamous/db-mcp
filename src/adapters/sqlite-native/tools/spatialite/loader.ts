@@ -143,8 +143,7 @@ export function ensureSpatialite(adapter: NativeSqliteAdapter): void {
     const result = tryLoadSpatialite(adapter);
     if (!result.success) {
       throw new ExtensionNotAvailableError("SpatiaLite", {
-        suggestion:
-          "Install mod_spatialite and set SPATIALITE_PATH environment variable.",
+        suggestion: result.error || "Install mod_spatialite and set SPATIALITE_PATH environment variable.",
       });
     }
   }

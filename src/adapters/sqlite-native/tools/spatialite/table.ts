@@ -130,47 +130,48 @@ export function createSpatialTableTool(
           
           const rows = spatialCheck.rows;
           if (rows && rows.length > 0) {
-            const row = rows[0];
-            if (!row) {
+            let matchedRow = null;
+            let existingGeomCols = [];
+            
+            // Search for the requested geometry column among all geometry columns
+            for (const row of rows) {
+              const geomCol = row["f_geometry_column"] as string;
+              existingGeomCols.push(geomCol);
+              if (geomCol.toLowerCase() === input.geometryColumn.toLowerCase()) {
+                matchedRow = row;
+                break;
+              }
+            }
+            
+            if (matchedRow) {
+              const existingSrid = matchedRow["srid"] as number;
+              if (existingSrid !== input.srid) {
                 return {
-                    success: false,
-                    error: "Unexpected error reading geometry column",
-                    code: "VALIDATION_ERROR",
-                    category: "internal" as const,
-                    recoverable: false
+                  success: false,
+                  error: `Table '${input.tableName}' already exists with SRID ${existingSrid} for column '${input.geometryColumn}', which differs from requested SRID ${input.srid}.`,
+                  code: "VALIDATION_ERROR",
+                  category: "validation" as const,
+                  recoverable: false,
                 };
-            }
-            const existingGeomCol = row["f_geometry_column"] as string;
-            const existingSrid = row["srid"] as number;
-            
-            if (existingGeomCol.toLowerCase() !== input.geometryColumn.toLowerCase()) {
+              }
+              
+              return {
+                success: true,
+                message: `Spatial table '${input.tableName}' already exists`,
+                alreadyExists: true,
+                tableName: input.tableName,
+                geometryColumn: input.geometryColumn,
+                srid: existingSrid,
+              };
+            } else {
               return {
                 success: false,
-                error: `Table '${input.tableName}' already exists with geometry column '${existingGeomCol}', which differs from requested '${input.geometryColumn}'.`,
+                error: `Table '${input.tableName}' already exists with geometry column(s) '${existingGeomCols.join(", ")}', which differs from requested '${input.geometryColumn}'.`,
                 code: "VALIDATION_ERROR",
                 category: "validation" as const,
                 recoverable: false,
               };
             }
-            
-            if (existingSrid !== input.srid) {
-              return {
-                success: false,
-                error: `Table '${input.tableName}' already exists with SRID ${existingSrid}, which differs from requested SRID ${input.srid}.`,
-                code: "VALIDATION_ERROR",
-                category: "validation" as const,
-                recoverable: false,
-              };
-            }
-            
-            return {
-              success: true,
-              message: `Spatial table '${input.tableName}' already exists`,
-              alreadyExists: true,
-              tableName: input.tableName,
-              geometryColumn: existingGeomCol,
-              srid: existingSrid,
-            };
           } else {
             return {
               success: false,
