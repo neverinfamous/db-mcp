@@ -345,13 +345,14 @@ export function createJsonRemoveTool(adapter: SqliteAdapter): ToolDefinition {
           whereParams.push(input.expectedVersion);
         }
 
+        const safeCol = `ifnull(nullif(nullif(${column}, ''), X''), '{}')`;
         const versionUpdate = input.expectedVersion !== undefined ? ", _version = _version + 1" : "";
         let sql: string;
         if (isJsonbSupported()) {
-          sql = `UPDATE ${table} SET ${column} = CASE WHEN typeof(${column}) = 'blob' THEN jsonb_remove(${column}, ?) ELSE json_remove(${column}, ?) END${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
+          sql = `UPDATE ${table} SET ${column} = CASE WHEN typeof(${column}) = 'blob' THEN jsonb_remove(${safeCol}, ?) ELSE json_remove(${safeCol}, ?) END${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
           queryParams.push(input.path, input.path, ...whereParams);
         } else {
-          sql = `UPDATE ${table} SET ${column} = json_remove(${column}, ?)${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
+          sql = `UPDATE ${table} SET ${column} = json_remove(${safeCol}, ?)${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
           queryParams.push(input.path, ...whereParams);
         }
 
