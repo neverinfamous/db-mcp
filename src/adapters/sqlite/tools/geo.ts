@@ -230,22 +230,29 @@ function createGeoNearbyTool(adapter: SqliteAdapter): ToolDefinition {
 
         const minLon = centerLon - lonDelta;
         const maxLon = centerLon + lonDelta;
-        let lonCondition = `${lonColumn} BETWEEN ${minLon} AND ${maxLon}`;
+        let lonCondition = "";
         
+        queryParams.push(minLat, maxLat);
+
         if (lonDelta >= 180) {
           lonCondition = `${lonColumn} IS NOT NULL`;
         } else if (minLon < -180 || maxLon > 180) {
           const nMin = minLon < -180 ? minLon + 360 : minLon;
           const nMax = maxLon > 180 ? maxLon - 360 : maxLon;
           if (nMin > nMax) {
-            lonCondition = `(${lonColumn} >= ${nMin} OR ${lonColumn} <= ${nMax})`;
+            lonCondition = `(${lonColumn} >= ? OR ${lonColumn} <= ?)`;
+            queryParams.push(nMin, nMax);
           } else {
-            lonCondition = `${lonColumn} BETWEEN ${nMin} AND ${nMax}`;
+            lonCondition = `${lonColumn} BETWEEN ? AND ?`;
+            queryParams.push(nMin, nMax);
           }
+        } else {
+          lonCondition = `${lonColumn} BETWEEN ? AND ?`;
+          queryParams.push(minLon, maxLon);
         }
 
         const sql = `SELECT ${selectCols} FROM ${table}
-                  WHERE ${latColumn} BETWEEN ${minLat} AND ${maxLat}
+                  WHERE ${latColumn} BETWEEN ? AND ?
                   AND ${lonCondition}`;
 
         const result = await adapter.executeReadQuery(sql, queryParams);

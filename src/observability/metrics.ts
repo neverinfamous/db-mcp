@@ -144,11 +144,10 @@ export class MetricsRegistry {
       for (const row of rows) {
         const metric = this.getOrCreateTool(row.tool);
         
-        // Disable DB-sync increments for calls/errors to prevent double-counting in long-running daemons.
-        // Ephemeral processes' calls will still be in the DB but won't be aggregated into the live metrics endpoint.
-        // To fix properly, audit_logs needs a processId column.
-        // metric.calls += row.calls;
-        // metric.errors += row.errors;
+        // Restore DB-sync increments for calls/errors since stdio processes
+        // are separate from the metrics daemon and rely on DB aggregation.
+        metric.calls += row.calls;
+        metric.errors += row.errors;
         
         // Estimate token split for gen_ai metrics compatibility
         const inputTokens = Math.floor(row.tokens * 0.2);
