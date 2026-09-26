@@ -111,7 +111,7 @@ export function createMigrationRecordTool(
               `UPDATE "${MIGRATIONS_TABLE}" 
                SET description = COALESCE(?, description), 
                    migration_sql = ?, 
-                   rollback_sql = COALESCE(?, rollback_sql), 
+                   rollback_sql = ?, 
                    migration_hash = ?, 
                    source_system = COALESCE(?, source_system), 
                    applied_by = COALESCE(?, applied_by), 
