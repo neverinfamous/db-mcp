@@ -85,7 +85,7 @@ export const TextSubstringOutputSchema = z
 export const TextSplitSchema = z.object({
   table: z.string().describe("Table name"),
   column: z.string().describe("Column to split"),
-  delimiter: z.string().describe("Delimiter string"),
+  delimiter: z.string().max(1000).describe("Delimiter string"),
   conditions: z
     .array(WhereConditionSchema)
     .optional()
@@ -102,6 +102,7 @@ export const TextConcatSchema = z.object({
   columns: z.array(z.string()).min(1).describe("Columns to concatenate"),
   separator: z
     .string()
+    .max(1000)
     .optional()
     .default("")
     .describe("Separator between values"),
