@@ -162,7 +162,10 @@ async function analyzeColumns(
       whereParams = params;
     }
   } else if (whereClause) {
-    extraWhere = ` AND (${whereClause})`;
+    const { sql } = buildWhereClause(undefined, whereClause);
+    if (sql !== "") {
+      extraWhere = ` AND (${sql})`;
+    }
   }
 
   // 1. Batch Compute Mean and Count
