@@ -16,7 +16,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly, write } from "../../../../utils/annotations.js";
-import { sanitizeIdentifier } from "../../../../utils/index.js";
+import { sanitizeIdentifier, parseTableReference } from "../../../../utils/identifiers.js";
 import { validateColumnExists } from "../column-validation.js";
 import {
   formatHandlerError,
@@ -343,6 +343,26 @@ export function createJsonNormalizeColumnTool(
         const table = sanitizeIdentifier(input.table);
         const column = sanitizeIdentifier(input.column);
         await validateColumnExists(adapter, input.table, input.column);
+
+        // Check if the table is a view
+        const parsed = parseTableReference(input.table);
+        const schema = parsed.schema;
+        const tableName = parsed.table;
+        
+        let pragmaQuery = "SELECT type FROM pragma_table_list WHERE LOWER(name) = LOWER(?)";
+        const pragmaParams: unknown[] = [tableName];
+        if (schema) {
+          pragmaQuery += " AND LOWER(schema) = LOWER(?)";
+          pragmaParams.push(schema);
+        }
+        const tableTypeInfo = await adapter.executeReadQuery(pragmaQuery, pragmaParams);
+        const isView = tableTypeInfo.rows?.[0]?.["type"] === "view";
+        if (isView) {
+          throw new ValidationError(
+            `Cannot normalize columns in a view`,
+            "VALIDATION_ERROR"
+          );
+        }
 
         // Select both the raw column value (to detect JSONB format) and the text
         // representation via json(). This allows us to:
