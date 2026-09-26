@@ -46,7 +46,7 @@ export const NUMERIC_TYPES = new Set([
  * Check if a column type string matches a known numeric type.
  */
 export function isNumericType(typeStr: string): boolean {
-  const lower = typeStr.toLowerCase();
+  const lower = typeStr.trim().toLowerCase();
   if (lower === "" || lower === "any") return true;
   return [...NUMERIC_TYPES].some((nt) => lower === nt || lower.startsWith(nt));
 }
