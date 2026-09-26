@@ -77,16 +77,16 @@ function diffNameSets<T extends NamedItem>(
   target: T[],
 ): { added: T[]; removed: T[]; common: [T, T][] } {
   const baseMap = new Map<string, T>();
-  for (const b of baseline) baseMap.set(b.name, b);
+  for (const b of baseline) baseMap.set(b.name.toLowerCase(), b);
   
   const targetMap = new Map<string, T>();
-  for (const t of target) targetMap.set(t.name, t);
+  for (const t of target) targetMap.set(t.name.toLowerCase(), t);
 
-  const added = target.filter((t) => !baseMap.has(t.name));
-  const removed = baseline.filter((b) => !targetMap.has(b.name));
+  const added = target.filter((t) => !baseMap.has(t.name.toLowerCase()));
+  const removed = baseline.filter((b) => !targetMap.has(b.name.toLowerCase()));
   const common: [T, T][] = [];
-  for (const [name, baseItem] of baseMap) {
-    const targetItem = targetMap.get(name);
+  for (const [lowerName, baseItem] of baseMap) {
+    const targetItem = targetMap.get(lowerName);
     if (targetItem) {
       common.push([baseItem, targetItem]);
     }
@@ -104,34 +104,34 @@ function diffTableColumns(
 ): ColumnChange[] {
   const changes: ColumnChange[] = [];
   const baseMap = new Map<string, TableColumn>();
-  for (const c of baselineColumns) baseMap.set(c.name, c);
+  for (const c of baselineColumns) baseMap.set(c.name.toLowerCase(), c);
   
   const targetMap = new Map<string, TableColumn>();
-  for (const c of targetColumns) targetMap.set(c.name, c);
+  for (const c of targetColumns) targetMap.set(c.name.toLowerCase(), c);
 
   // Added columns
-  for (const [name] of targetMap) {
-    if (!baseMap.has(name)) {
-      changes.push({ type: "column_added", column: name });
+  for (const [lowerName, targetCol] of targetMap) {
+    if (!baseMap.has(lowerName)) {
+      changes.push({ type: "column_added", column: targetCol.name });
     }
   }
 
   // Removed columns
-  for (const [name] of baseMap) {
-    if (!targetMap.has(name)) {
-      changes.push({ type: "column_removed", column: name });
+  for (const [lowerName, baseCol] of baseMap) {
+    if (!targetMap.has(lowerName)) {
+      changes.push({ type: "column_removed", column: baseCol.name });
     }
   }
 
   // Modified columns
-  for (const [name, baseCol] of baseMap) {
-    const targetCol = targetMap.get(name);
+  for (const [lowerName, baseCol] of baseMap) {
+    const targetCol = targetMap.get(lowerName);
     if (!targetCol) continue;
 
     if (baseCol.type.toLowerCase() !== targetCol.type.toLowerCase()) {
       changes.push({
         type: "column_type_changed",
-        column: name,
+        column: baseCol.name,
         baseline: baseCol.type,
         target: targetCol.type,
       });
@@ -139,7 +139,7 @@ function diffTableColumns(
     if (baseCol.nullable !== targetCol.nullable) {
       changes.push({
         type: "column_nullable_changed",
-        column: name,
+        column: baseCol.name,
         baseline: String(baseCol.nullable),
         target: String(targetCol.nullable),
       });
@@ -147,7 +147,7 @@ function diffTableColumns(
     if (baseCol.primaryKey !== targetCol.primaryKey) {
       changes.push({
         type: "column_pk_changed",
-        column: name,
+        column: baseCol.name,
         baseline: String(baseCol.primaryKey),
         target: String(targetCol.primaryKey),
       });
@@ -157,7 +157,7 @@ function diffTableColumns(
     if (baseDef !== targetDef) {
       changes.push({
         type: "column_default_changed",
-        column: name,
+        column: baseCol.name,
         baseline: baseDef,
         target: targetDef,
       });
