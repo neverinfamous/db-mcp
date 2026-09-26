@@ -274,5 +274,23 @@ export const StatsWindowLagLeadOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
+export const WindowNtileSchema = z.object({
+  table: z.string().trim().min(1).describe("Table name"),
+  buckets: z.preprocess(coerceNumber, z.number().int().min(1).describe("Number of buckets (e.g. 4 for quartiles)")),
+  orderBy: z.string().trim().min(1).describe("ORDER BY clause (e.g., 'revenue DESC')"),
+  partitionBy: z.string().trim().min(1).optional().describe("Optional PARTITION BY clause"),
+  selectColumns: z.array(z.string()).optional().describe("Columns to include in result (default: all non-blob columns)"),
+});
+
+export const StatsWindowNtileOutputSchema = z
+  .object({
+    success: z.boolean(),
+    rows: z.array(StatsRowRecordSchema).optional(),
+    totalRows: z.number().optional(),
+    truncated: z.boolean().optional(),
+  })
+  .extend(ErrorFieldsMixin.shape);
+
 export type WindowRankInput = z.infer<typeof WindowRankSchema>;
 export type WindowLagLeadInput = z.infer<typeof WindowLagLeadSchema>;
+export type WindowNtileInput = z.infer<typeof WindowNtileSchema>;

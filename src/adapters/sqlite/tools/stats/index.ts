@@ -23,6 +23,7 @@ import {
 } from "./advanced.js";
 import { createWindowRankTool } from "./window-rank.js";
 import { createWindowLagLeadTool } from "./window-lag-lead.js";
+import { createWindowNtileTool } from "./window-ntile.js";
 import {
   createOutlierTool,
   createRegressionTool,
@@ -48,6 +49,7 @@ export function getStatsTools(adapter: SqliteAdapter): ToolDefinition[] {
     // Window functions
     createWindowRankTool(adapter),
     createWindowLagLeadTool(adapter),
+    createWindowNtileTool(adapter),
     // Statistical inference tools
     createOutlierTool(adapter),
     createRegressionTool(adapter),
