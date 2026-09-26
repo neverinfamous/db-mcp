@@ -248,7 +248,7 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
               for (const r of rows) {
                 // hidden: 0 = normal, 1 = hidden, 2 = virtual generated, 3 = stored generated
                 const hidden = Number(r["hidden"] ?? 0);
-                if (hidden < 2) {
+                if (hidden === 0) {
                   cols.push(r["name"] as string);
                 }
                 const pk = Number(r["pk"] ?? 0);

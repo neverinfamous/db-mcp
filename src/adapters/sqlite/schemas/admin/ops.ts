@@ -39,6 +39,7 @@ export const VacuumSchema = z.object({
 }).strict();
 
 export const VacuumIntoCopySchema = z.object({
+  schema: z.string().trim().min(1, "Schema cannot be empty").max(100, "Schema name exceeds maximum allowed length of 100 characters").optional().describe("Specific schema to vacuum into (e.g., 'main' or an attached database name). Defaults to main."),
   outputPath: z
     .string()
     .trim()
