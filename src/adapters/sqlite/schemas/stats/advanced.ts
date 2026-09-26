@@ -242,6 +242,7 @@ export const WindowRankSchema = z.object({
   orderBy: z.string().trim().min(1).describe("ORDER BY clause (e.g., 'revenue DESC')"),
   partitionBy: z.string().trim().min(1).optional().describe("Optional PARTITION BY clause (e.g., 'region')"),
   rankType: z.enum(["rank", "dense_rank", "row_number", "percent_rank"]).optional().default("rank").describe("Type of rank: rank, dense_rank, row_number, percent_rank"),
+  selectColumns: z.array(z.string()).optional().describe("Columns to include in result (default: all non-blob columns)"),
 });
 
 export const StatsWindowRankOutputSchema = z
@@ -261,6 +262,7 @@ export const WindowLagLeadSchema = z.object({
   direction: z.enum(["lag", "lead"]).optional().default("lag").describe("Direction: lag or lead"),
   offset: z.preprocess(coerceNumber, z.number().int().min(1).optional().default(1).describe("Offset for lag/lead")),
   defaultValue: z.unknown().optional().describe("Default value if out of bounds"),
+  selectColumns: z.array(z.string()).optional().describe("Columns to include in result (default: all non-blob columns)"),
 });
 
 export const StatsWindowLagLeadOutputSchema = z
