@@ -210,15 +210,54 @@ export function createListConstraintsTool(
       
       try {
         const parsed = parseTableReference(input.table);
-        const schemaPrefix = parsed.schema !== undefined ? `${quoteSingleIdentifier(parsed.schema)}.` : "";
-        const tableStr = quoteSingleIdentifier(parsed.table);
-        const quotedTableStr = `'${parsed.table.replace(/'/g, "''")}'`;
+        let schemaPrefix = parsed.schema !== undefined ? `${quoteSingleIdentifier(parsed.schema)}.` : "";
+        let tableStr = quoteSingleIdentifier(parsed.table);
+        let quotedTableStr = `'${parsed.table.replace(/'/g, "''")}'`;
+        let resolvedSchema = parsed.schema;
+        let actualTableName = parsed.table;
 
-        // Verify table exists
-        const tableCheck = await adapter.executeReadQuery(
-          `PRAGMA ${schemaPrefix}table_info(${tableStr})`,
-        );
-        if (!tableCheck.rows || tableCheck.rows.length === 0) {
+        // Determine actual schema
+        const dbListRes = await adapter.executeReadQuery("PRAGMA database_list");
+        const dbs = (dbListRes.rows ?? []).map((r) => r["name"] as string);
+        let found = false;
+
+        if (parsed.schema !== undefined) {
+          const res = await adapter.executeReadQuery(
+            `SELECT name FROM ${schemaPrefix}sqlite_master WHERE type = 'table' AND name COLLATE NOCASE = ?`,
+            [parsed.table],
+          );
+          if (res.rows && res.rows.length > 0) {
+            const row = res.rows[0];
+            if (row) {
+              actualTableName = row["name"] as string;
+              tableStr = quoteSingleIdentifier(actualTableName);
+              quotedTableStr = `'${actualTableName.replace(/'/g, "''")}'`;
+              found = true;
+            }
+          }
+        } else {
+          const searchOrder = dbs.includes("temp") ? ["temp", ...dbs.filter((d) => d !== "temp")] : dbs;
+          for (const db of searchOrder) {
+            const res = await adapter.executeReadQuery(
+              `SELECT name FROM ${quoteSingleIdentifier(db)}.sqlite_master WHERE type = 'table' AND name COLLATE NOCASE = ?`,
+              [parsed.table],
+            );
+            if (res.rows && res.rows.length > 0) {
+              const row = res.rows[0];
+              if (row) {
+                resolvedSchema = db;
+                schemaPrefix = `${quoteSingleIdentifier(db)}.`;
+                actualTableName = row["name"] as string;
+                tableStr = quoteSingleIdentifier(actualTableName);
+                quotedTableStr = `'${actualTableName.replace(/'/g, "''")}'`;
+                found = true;
+                break;
+              }
+            }
+          }
+        }
+
+        if (!found) {
           throw new ResourceNotFoundError(
             `Table '${input.table}' does not exist`,
             "TABLE_NOT_FOUND",
@@ -230,6 +269,10 @@ export function createListConstraintsTool(
             },
           );
         }
+        
+        const tableCheck = await adapter.executeReadQuery(
+          `PRAGMA ${schemaPrefix}table_info(${tableStr})`,
+        );
 
         // 1. Extract primary key columns from PRAGMA table_info
         const rows = tableCheck.rows ?? [];
@@ -271,11 +314,11 @@ export function createListConstraintsTool(
             ORDER BY l.name, i.seqno
           `;
           let batchedResult;
-          if (parsed.schema !== undefined) {
+          if (resolvedSchema !== undefined) {
              batchedResult = await adapter.executeReadQuery(`
                SELECT l.name as indexName, i.name as colName
-               FROM pragma_index_list(${quotedTableStr}, '${parsed.schema.replace(/'/g, "''")}') l
-               JOIN pragma_index_info(l.name, '${parsed.schema.replace(/'/g, "''")}') i
+               FROM pragma_index_list(${quotedTableStr}, '${resolvedSchema.replace(/'/g, "''")}') l
+               JOIN pragma_index_info(l.name, '${resolvedSchema.replace(/'/g, "''")}') i
                WHERE l."unique" = 1
                ORDER BY l.name, i.seqno
              `);
@@ -324,7 +367,7 @@ export function createListConstraintsTool(
         // 4. Parse CHECK constraints from DDL
         const ddlResult = await adapter.executeReadQuery(
           `SELECT sql FROM ${schemaPrefix}sqlite_master WHERE type = 'table' AND name COLLATE NOCASE = ?`,
-          [parsed.table],
+          [actualTableName],
         );
         const ddl = (ddlResult.rows?.[0]?.["sql"] as string) ?? "";
         const checkConstraints = parseCheckConstraints(ddl);

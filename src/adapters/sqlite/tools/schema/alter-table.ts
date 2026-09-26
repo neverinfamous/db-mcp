@@ -118,14 +118,52 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       const parsed = parseTableReference(input.table);
-      const schemaPrefix = parsed.schema !== undefined ? `${quoteSingleIdentifier(parsed.schema)}.` : "";
+      let schemaPrefix = parsed.schema !== undefined ? `${quoteSingleIdentifier(parsed.schema)}.` : "";
+      
+      let actualTableName = parsed.table;
+      let resourceType = "table";
+      let resolvedSchema = parsed.schema;
+      let found = false;
 
-      // Verify table exists (or view for rename_table)
-      const tableCheck = await adapter.executeReadQuery(
-        `SELECT name, type FROM ${schemaPrefix}sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
-        [parsed.table],
-      );
-      if ((tableCheck.rows?.length ?? 0) === 0) {
+      const dbListRes = await adapter.executeReadQuery("PRAGMA database_list");
+      const dbs = (dbListRes.rows ?? []).map((r) => r["name"] as string);
+      
+      if (parsed.schema !== undefined) {
+        const res = await adapter.executeReadQuery(
+          `SELECT name, type FROM ${schemaPrefix}sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
+          [parsed.table],
+        );
+        if (res.rows && res.rows.length > 0) {
+          const row = res.rows[0];
+          if (row) {
+            actualTableName = row["name"] as string;
+            resourceType = row["type"] as string;
+            found = true;
+          }
+        }
+      } else {
+        // SQLite resolution order: temp, main, then attached databases in order
+        const searchOrder = dbs.includes("temp") ? ["temp", ...dbs.filter((d) => d !== "temp")] : dbs;
+        for (const db of searchOrder) {
+          const res = await adapter.executeReadQuery(
+            `SELECT name, type FROM ${quoteSingleIdentifier(db)}.sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
+            [parsed.table],
+          );
+          if (res.rows && res.rows.length > 0) {
+            const row = res.rows[0];
+            if (row) {
+              resolvedSchema = db;
+              schemaPrefix = `${quoteSingleIdentifier(db)}.`;
+              actualTableName = row["name"] as string;
+              resourceType = row["type"] as string;
+              found = true;
+              break;
+            }
+          }
+        }
+      }
+
+      if (!found) {
         return {
           ...formatHandlerError(
             new ResourceNotFoundError(
@@ -142,12 +180,8 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
           sql: "",
         };
       }
-      const rows = tableCheck.rows ?? [];
-      const row = rows[0];
-      if (!row) throw new Error("Unreachable");
-      const actualTableName = row["name"] as string;
-      const resourceType = row["type"] as string;
-      quotedTable = parsed.schema !== undefined ? `"${parsed.schema.replace(/"/g, '""')}"."${actualTableName.replace(/"/g, '""')}"` : quoteSingleIdentifier(actualTableName);
+
+      quotedTable = resolvedSchema !== undefined ? `"${resolvedSchema.replace(/"/g, '""')}"."${actualTableName.replace(/"/g, '""')}"` : quoteSingleIdentifier(actualTableName);
 
       if (resourceType === "view") {
         return {
