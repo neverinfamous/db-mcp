@@ -350,6 +350,13 @@ const ERROR_SUGGESTIONS: {
     code: "EMPTY_STATEMENT",
   },
   {
+    pattern: /ON CONFLICT clause does not match any PRIMARY KEY or UNIQUE constraint/i,
+    suggestion:
+      "The specified ON CONFLICT target column does not have a PRIMARY KEY or UNIQUE constraint. Ensure the correct ID column is specified and that it has a unique constraint.",
+    category: ErrorCategory.VALIDATION,
+    code: "CONSTRAINT_MISSING",
+  },
+  {
     pattern: /UNIQUE constraint failed/i,
     suggestion:
       "A row with this value already exists. Use UPDATE to modify existing data or check for duplicates.",
