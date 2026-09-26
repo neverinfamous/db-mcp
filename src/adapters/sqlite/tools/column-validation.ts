@@ -78,10 +78,10 @@ export async function validateColumnExists(
     );
   }
 
-  let pragmaQuery = "SELECT name FROM pragma_table_info(?) WHERE LOWER(name) = LOWER(?) LIMIT 1";
+  let pragmaQuery = "SELECT name FROM pragma_table_xinfo(?) WHERE LOWER(name) = LOWER(?) LIMIT 1";
   const params: unknown[] = [table, colNameToCheck];
   if (schema) {
-    pragmaQuery = "SELECT name FROM pragma_table_info(?, ?) WHERE LOWER(name) = LOWER(?) LIMIT 1";
+    pragmaQuery = "SELECT name FROM pragma_table_xinfo(?, ?) WHERE LOWER(name) = LOWER(?) LIMIT 1";
     params.length = 0;
     params.push(table, schema, colNameToCheck);
   }
@@ -104,7 +104,7 @@ export async function validateColumnExists(
 /**
  * Validate that multiple columns exist in a table.
  * Optimized: validates table once, fetches all columns in a single
- * pragma_table_info query, then checks membership in-memory.
+ * pragma_table_xinfo query, then checks membership in-memory.
  */
 export async function validateColumnsExist(
   adapter: SqliteAdapter,
@@ -118,10 +118,10 @@ export async function validateColumnsExist(
   const schema: string | null = parsed.schema ?? null;
   const table = parsed.table;
 
-  let pragmaQuery = "SELECT name FROM pragma_table_info(?)";
+  let pragmaQuery = "SELECT name FROM pragma_table_xinfo(?)";
   const params: unknown[] = [table];
   if (schema) {
-    pragmaQuery = "SELECT name FROM pragma_table_info(?, ?)";
+    pragmaQuery = "SELECT name FROM pragma_table_xinfo(?, ?)";
     params.length = 0;
     params.push(table, schema);
   }
