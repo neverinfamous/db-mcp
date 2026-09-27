@@ -75,6 +75,15 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
                 throw new Error("Feature missing valid geometry");
               }
               geomObj = obj["geometry"] as Record<string, unknown>;
+              
+              // Merge Feature properties into additionalData (with additionalData taking precedence)
+              if (obj["properties"] !== null && typeof obj["properties"] === 'object') {
+                input.additionalData = {
+                  ...(obj["properties"] as Record<string, unknown>),
+                  ...(input.additionalData ?? {})
+                };
+              }
+
               // Update input.data to just the geometry so SQLite ST_GeomFromGeoJSON can parse it
               input.data = JSON.stringify(geomObj);
             }
