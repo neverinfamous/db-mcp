@@ -372,7 +372,7 @@ export function createTextSplitTool(adapter: SqliteAdapter): ToolDefinition {
                 : typeof rawRowid === "bigint"
                   ? Number(rawRowid)
                   : typeof rawRowid === "string"
-                    ? parseInt(rawRowid, 10) || 0
+                    ? (!Number.isNaN(parseInt(rawRowid, 10)) ? parseInt(rawRowid, 10) : i)
                     : i;
             const colKey = Object.keys(row).find(k => k.toLowerCase() === input.column.toLowerCase()) || input.column;
             const rawValue = row[colKey];

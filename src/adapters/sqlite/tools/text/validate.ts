@@ -102,7 +102,7 @@ export function createTextNormalizeTool(
                 : typeof rawRowid === "bigint"
                   ? (rawRowid > BigInt(Number.MAX_SAFE_INTEGER) || rawRowid < BigInt(Number.MIN_SAFE_INTEGER) ? rawRowid.toString() : Number(rawRowid)) as unknown as number
                   : typeof rawRowid === "string"
-                    ? parseInt(rawRowid, 10) || i
+                    ? (!Number.isNaN(parseInt(rawRowid, 10)) ? parseInt(rawRowid, 10) : i)
                     : i;
             const rawOriginal = row["value"];
             if (rawOriginal === null || rawOriginal === undefined) {

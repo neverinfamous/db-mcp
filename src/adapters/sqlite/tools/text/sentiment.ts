@@ -255,7 +255,7 @@ export function createTextSentimentTool(
               typeof rawRowid === "number"
                 ? rawRowid
                 : typeof rawRowid === "string"
-                  ? parseInt(rawRowid, 10) || 0
+                  ? (!Number.isNaN(parseInt(rawRowid, 10)) ? parseInt(rawRowid, 10) : i)
                   : typeof rawRowid === "bigint"
                     ? Number(rawRowid)
                     : undefined;

@@ -117,7 +117,7 @@ export function createTextConcatTool(adapter: SqliteAdapter): ToolDefinition {
               : typeof rawRowid === "bigint"
                 ? Number(rawRowid)
                 : typeof rawRowid === "string"
-                  ? parseInt(rawRowid, 10) || 0
+                  ? (!Number.isNaN(parseInt(rawRowid, 10)) ? parseInt(rawRowid, 10) : i)
                   : i;
 
           return { rowid, value: finalVal };
@@ -239,7 +239,7 @@ export function createTextTrimTool(adapter: SqliteAdapter): ToolDefinition {
                 : typeof rawRowid === "bigint"
                   ? Number(rawRowid)
                   : typeof rawRowid === "string"
-                    ? parseInt(rawRowid, 10) || 0
+                    ? (!Number.isNaN(parseInt(rawRowid, 10)) ? parseInt(rawRowid, 10) : i)
                     : i;
             let trimmed = row["trimmed"];
             if (trimmed instanceof Uint8Array) {
@@ -344,7 +344,7 @@ export function createTextCaseTool(adapter: SqliteAdapter): ToolDefinition {
                 : typeof rawRowid === "bigint"
                   ? Number(rawRowid)
                   : typeof rawRowid === "string"
-                    ? parseInt(rawRowid, 10) || 0
+                    ? (!Number.isNaN(parseInt(rawRowid, 10)) ? parseInt(rawRowid, 10) : i)
                     : i;
             let transformed = row["transformed"];
             if (transformed instanceof Uint8Array) {

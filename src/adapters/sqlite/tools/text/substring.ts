@@ -92,7 +92,7 @@ export function createTextSubstringTool(
                 : typeof rawRowid === "bigint"
                   ? Number(rawRowid)
                   : typeof rawRowid === "string"
-                    ? parseInt(rawRowid, 10) || 0
+                    ? (!Number.isNaN(parseInt(rawRowid, 10)) ? parseInt(rawRowid, 10) : i)
                     : i;
             let substring = row["substring"];
             if (substring instanceof Uint8Array) {
