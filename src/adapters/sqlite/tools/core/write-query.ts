@@ -37,7 +37,7 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
         };
       }
 
-      // Validate statement type: only allow DML statements.
+      // Validate statement type: only allow DML statements and trigger DDL.
       // Support CTE-prefixed writes (WITH ... INSERT/UPDATE/DELETE/REPLACE).
       const allowedPrefixes = ["INSERT", "UPDATE", "DELETE", "REPLACE"];
       const rejectedPrefixes = [
@@ -61,7 +61,7 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
       // This correctly handles complex CTEs, string literals, and nested parentheses
       // without false positives.
       try {
-        const ast = sqliteParser(input.query) as { statement?: { variant?: string; action?: string }[] } | null;
+        const ast = sqliteParser(input.query) as { statement?: { variant?: string; action?: string; type?: string; target?: string; format?: string }[] } | null;
         if (ast !== null && Array.isArray(ast.statement) && ast.statement.length > 0) {
           const stmt = ast.statement[0];
           if (stmt?.variant !== undefined) {
@@ -76,6 +76,7 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
         const cleanQuery = stripSqlComments(input.query).trim();
         const cleanUpper = cleanQuery.toUpperCase();
         leadingKeyword = /^([A-Z]+)/.exec(cleanUpper)?.[1] ?? "";
+        
         if (leadingKeyword === "WITH") {
           let stripped = "";
           let depth = 0;
@@ -112,7 +113,10 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
         }
       }
 
-      const isAllowed = allowedPrefixes.includes(leadingKeyword);
+      // Check for trigger DDL (bypassing AST strict `CREATE` / `DROP` variants)
+      const isTriggerDdl = /^\s*(?:WITH\s+[\s\S]+?)?(?:CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TRIGGER|DROP\s+TRIGGER)\b/i.test(stripSqlComments(input.query));
+
+      const isAllowed = allowedPrefixes.includes(leadingKeyword) || isTriggerDdl;
       if (!isAllowed) {
         const rejectedPrefix = rejectedPrefixes.find(
           (p) => p === leadingKeyword,
