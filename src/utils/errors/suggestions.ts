@@ -99,6 +99,13 @@ const ERROR_SUGGESTIONS: {
     category: ErrorCategory.VALIDATION,
   },
   {
+    pattern: /non-deterministic functions prohibited in index expressions/i,
+    suggestion:
+      "Cannot use non-deterministic functions (like random() or datetime('now')) in index expressions.",
+    category: ErrorCategory.VALIDATION,
+    code: "NON_DETERMINISTIC_FUNCTION",
+  },
+  {
     pattern: /insufficient data/i,
     suggestion:
       "Not enough data points for the requested analysis. Add more data or reduce the degree.",
