@@ -6,7 +6,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { quoteIdentifier } from "../../../../utils/index.js";
+import { quoteIdentifier, quoteSingleIdentifier, parseTableReference } from "../../../../utils/index.js";
 import { formatHandlerError, ValidationError } from "../../../../utils/errors/index.js";
 import {
   HybridSearchOutputSchema,
@@ -74,10 +74,17 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
 
         let textResults: { id: number | string; rank: number }[] = [];
         try {
-          const sanitizedQuery = sanitizeFtsQuery(input.query);
+          const ftsTableName = input.ftsTable ? quoteIdentifier(input.ftsTable) : table;
+          // Fetch valid columns for sanitizeFtsQuery
+          let pragmaQueryValidCols = `PRAGMA table_info(${quoteSingleIdentifier(ftsTableName)})`;
+          const parsedValidCols = parseTableReference(ftsTableName);
+          if (parsedValidCols.schema) pragmaQueryValidCols = `PRAGMA ${quoteIdentifier(parsedValidCols.schema)}.table_info(${quoteSingleIdentifier(ftsTableName)})`;
+          const colResultValidCols = await adapter.executeReadQuery(pragmaQueryValidCols, []);
+          const validColumnsSearch = (colResultValidCols.rows ?? []).map((r) => String(r["name"]));
+
+          const sanitizedQuery = sanitizeFtsQuery(input.query, validColumnsSearch);
           if (sanitizedQuery) {
             const queryEscaped = sanitizedQuery.replace(/'/g, "''");
-            const ftsTableName = input.ftsTable ? quoteIdentifier(input.ftsTable) : table;
             const ftsSql = `SELECT rowid as id, rank as score FROM ${ftsTableName} WHERE ${ftsTableName} MATCH '${queryEscaped}' ORDER BY rank LIMIT 1000`;
             const result = await adapter.executeReadQuery(ftsSql, []);
             const rows = result.rows ?? [];
