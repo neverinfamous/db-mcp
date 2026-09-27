@@ -445,7 +445,7 @@ export function createCreateTriggerTool(
           if (c === "`") { inBacktick = true; lastSignificantChar = c; continue; }
           if (c === "[") { inBracket = true; lastSignificantChar = c; continue; }
           
-          if (c.trim() !== "") lastSignificantChar = c;
+          if (c && c.trim() !== "") lastSignificantChar = c;
         }
         
         const needsSemicolon = body.length > 0 && lastSignificantChar !== ";";
