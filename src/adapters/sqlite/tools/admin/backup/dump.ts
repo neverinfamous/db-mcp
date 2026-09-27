@@ -351,12 +351,12 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
             const params: unknown[] = [];
             
             if (useRowid) {
-              query = `SELECT rowid as ${rowidAlias}, ${colsSelectStr} FROM ${quotedTable}`;
+              query = `SELECT _rowid_ as ${rowidAlias}, ${colsSelectStr} FROM ${quotedTable}`;
               if (lastRowid !== null) {
-                query += ` WHERE rowid > ?`;
+                query += ` WHERE _rowid_ > ?`;
                 params.push(lastRowid);
               }
-              query += ` ORDER BY rowid ASC LIMIT ${limit}`;
+              query += ` ORDER BY _rowid_ ASC LIMIT ${limit}`;
             } else if (pkCols.length > 0) {
               query = `SELECT ${colsSelectStr} FROM ${quotedTable}`;
               if (lastPkVals?.length === pkCols.length) {
