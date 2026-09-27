@@ -217,11 +217,12 @@ export function createPhoneticMatchTool(
         const input = PhoneticMatchSchema.parse(params);
         const queryParams: unknown[] = [];
 
+        const algorithm = (input.algorithm || "soundex").trim().toLowerCase();
+
         // Handler-side enum validation (schema uses z.string() to prevent raw MCP -32602)
         if (
-          input.algorithm &&
           !VALID_PHONETIC_ALGORITHMS.includes(
-            input.algorithm as (typeof VALID_PHONETIC_ALGORITHMS)[number],
+            algorithm as (typeof VALID_PHONETIC_ALGORITHMS)[number],
           )
         ) {
           throw new ValidationError(
@@ -236,7 +237,7 @@ export function createPhoneticMatchTool(
 
         const searchWords = input.search.split(/\s+/).filter(w => w.length > 0);
         const searchCodes = Array.from(new Set(searchWords.map(w => 
-          input.algorithm === "metaphone" ? metaphone(w) : soundex(w)
+          algorithm === "metaphone" ? metaphone(w) : soundex(w)
         ))).filter(code => code !== "0000" && code !== "");
 
         // If the search string contains no letters, it produces a null phonetic code.
@@ -244,13 +245,13 @@ export function createPhoneticMatchTool(
         if (searchCodes.length === 0) {
           return {
             success: true,
-            searchCode: input.algorithm === "soundex" ? "0000" : "",
+            searchCode: algorithm === "soundex" ? "0000" : "",
             matchCount: 0,
             matches: [],
           };
         }
         
-        const primarySearchCode = searchCodes[0] ?? (input.algorithm === "soundex" ? "0000" : "");
+        const primarySearchCode = searchCodes[0] ?? (algorithm === "soundex" ? "0000" : "");
 
         // Use JS-based word splitting for both native and WASM to match
         // against individual words (consistent with advanced_search behavior).
@@ -279,7 +280,7 @@ export function createPhoneticMatchTool(
           }
         }
 
-        if (input.algorithm === "soundex") {
+        if (algorithm === "soundex") {
           const matches: {
             rowid?: number | string;
             value: string;
