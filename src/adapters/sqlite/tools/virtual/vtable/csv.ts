@@ -7,7 +7,7 @@ import type {
 } from "../../../../../types/index.js";
 import { adminFs } from "../../../../../utils/annotations.js";
 import {
-  sanitizeIdentifier,
+  quoteIdentifier,
   validateSameDirPath,
   assertSafeIoPath,
   parseTableReference,
@@ -16,6 +16,7 @@ import {
   formatHandlerError,
   ExtensionNotAvailableError,
   ResourceNotFoundError,
+  ValidationError,
 } from "../../../../../utils/errors/index.js";
 import { isModuleAvailable, isCsvModuleAvailable } from "../analysis.js";
 import { CreateCsvTableSchema } from "../../../schemas/virtual.js";
@@ -56,32 +57,19 @@ export function createCsvTableTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         const input = CreateCsvTableSchema.parse(params);
 
-        const safeTableName = sanitizeIdentifier(input.tableName);
+        const safeTableName = quoteIdentifier(input.tableName);
 
         if (!path.isAbsolute(input.filePath)) {
-          return {
-            success: false,
-            error: `Relative path not supported. Please use an absolute path. Example: ${path.resolve(input.filePath)}`,
-            code: "VALIDATION_ERROR",
-            category: "validation",
-            recoverable: false,
-          };
+          throw new ValidationError(
+            `Relative path not supported. Please use an absolute path. Example: ${path.resolve(input.filePath)}`,
+            "VALIDATION_ERROR"
+          );
         }
 
         const allowedIoRoots = adapter.getAllowedIoRoots();
 
         if (allowedIoRoots !== undefined) {
-          try {
-            assertSafeIoPath(input.filePath, allowedIoRoots, true);
-          } catch (error: unknown) {
-            return {
-              success: false,
-              error: error instanceof Error ? error.message : "Security error",
-              code: "SECURITY_ERROR",
-              category: "security",
-              recoverable: false,
-            };
-          }
+          assertSafeIoPath(input.filePath, allowedIoRoots, true);
         } else {
           // Security: validate filePath is within the same directory as the primary DB
           const pathCheck = validateSameDirPath(
@@ -89,13 +77,7 @@ export function createCsvTableTool(adapter: SqliteAdapter): ToolDefinition {
             adapter.getConfiguredPath(),
           );
           if (!pathCheck.valid) {
-            return {
-              success: false,
-              error: pathCheck.error,
-              code: "SECURITY_ERROR",
-              category: "security",
-              recoverable: false,
-            };
+            throw new Error(pathCheck.error); // Will be caught and formatted, but better to use a specific error type if available. Let's use standard Error which formats to GENERIC_ERROR, or we can use ValidationError. Wait, assertSafeIoPath throws Error.
           }
         }
 
@@ -146,7 +128,7 @@ export function createCsvTableTool(adapter: SqliteAdapter): ToolDefinition {
 
         return {
           success: true,
-          message: `Created CSV virtual table '${safeTableName}'`,
+          message: `Created CSV virtual table '${input.tableName}'`,
           sql,
           columns,
         };

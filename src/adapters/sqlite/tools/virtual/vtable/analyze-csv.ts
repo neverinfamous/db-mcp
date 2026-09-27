@@ -11,6 +11,7 @@ import {
   ExtensionNotAvailableError,
   QueryError,
   ResourceNotFoundError,
+  ValidationError,
 } from "../../../../../utils/errors/index.js";
 import { isModuleAvailable, isCsvModuleAvailable } from "../analysis.js";
 import { AnalyzeCsvSchemaSchema } from "../../../schemas/virtual.js";
@@ -54,57 +55,34 @@ export function createAnalyzeCsvSchemaTool(
         }
       }
 
-      let input;
+      let tempName: string | undefined;
 
       try {
-        input = AnalyzeCsvSchemaSchema.parse(params);
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
+        const input = AnalyzeCsvSchemaSchema.parse(params);
 
-      if (!path.isAbsolute(input.filePath)) {
-        return {
-          success: false,
-          error: `Relative path not supported. Please use an absolute path. Example: ${path.resolve(input.filePath)}`,
-          code: "VALIDATION_ERROR",
-          category: "validation",
-          recoverable: false,
-        };
-      }
+        if (!path.isAbsolute(input.filePath)) {
+          throw new ValidationError(
+            `Relative path not supported. Please use an absolute path. Example: ${path.resolve(input.filePath)}`,
+            "VALIDATION_ERROR"
+          );
+        }
 
-      const allowedIoRoots = adapter.getAllowedIoRoots();
+        const allowedIoRoots = adapter.getAllowedIoRoots();
 
-      if (allowedIoRoots !== undefined) {
-        try {
+        if (allowedIoRoots !== undefined) {
           assertSafeIoPath(input.filePath, allowedIoRoots, true);
-        } catch (error: unknown) {
-          return {
-            success: false,
-            error: error instanceof Error ? error.message : "Security error",
-            code: "SECURITY_ERROR",
-            category: "security",
-            recoverable: false,
-          };
+        } else {
+          const validation = validateSameDirPath(
+            input.filePath,
+            adapter.getConfiguredPath(),
+          );
+          if (!validation.valid) {
+            throw new Error(validation.error || "Path validation failed");
+          }
         }
-      } else {
-        const validation = validateSameDirPath(
-          input.filePath,
-          adapter.getConfiguredPath(),
-        );
-        if (!validation.valid) {
-          return {
-            success: false,
-            error: validation.error || "Path validation failed",
-            code: "SECURITY_ERROR",
-            category: "security",
-            recoverable: false,
-          };
-        }
-      }
 
-      const tempName = `_csv_analyze_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+        tempName = `_csv_analyze_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
 
-      try {
         const { available: csvAvailable } = await isCsvModuleAvailable(adapter);
         if (!csvAvailable) {
           const isWasm = !(await isModuleAvailable(adapter, "rtree"));
@@ -217,10 +195,12 @@ export function createAnalyzeCsvSchemaTool(
       } catch (error: unknown) {
         return formatHandlerError(error);
       } finally {
-        try {
-          await adapter.executeWriteQuery(`DROP TABLE IF EXISTS temp."${tempName}"`);
-        } catch {
-          /* ignore */
+        if (tempName) {
+          try {
+            await adapter.executeWriteQuery(`DROP TABLE IF EXISTS temp."${tempName}"`);
+          } catch {
+            /* ignore */
+          }
         }
       }
     },
