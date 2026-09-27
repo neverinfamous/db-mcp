@@ -156,11 +156,12 @@ export async function validateDimensions(
   let hasDimsColumn = false;
   let inferred = false;
 
-  const unqualifiedName = getUnqualifiedTableName(tableName);
+  const { schema, table } = parseTableReference(tableName);
+  const schemaPrefix = schema ? `${quoteSingleIdentifier(schema)}.` : "";
 
   // Safely check for dimensions column using PRAGMA
   const pragmaResult = await adapter.executeReadQuery(
-    `PRAGMA table_info(${quoteSingleIdentifier(unqualifiedName)})`
+    `PRAGMA ${schemaPrefix}table_info(${quoteSingleIdentifier(table)})`
   );
   
   if (pragmaResult.rows) {
@@ -179,11 +180,21 @@ export async function validateDimensions(
   }
 
   // Try DDL-based check first (works even on empty tables)
-  const ddlResult = await adapter.executeReadQuery(
-    `SELECT sql FROM sqlite_master WHERE type='table' AND name COLLATE NOCASE = ? UNION ALL SELECT sql FROM sqlite_temp_master WHERE type='table' AND name COLLATE NOCASE = ?`,
-    [unqualifiedName, unqualifiedName],
-  );
-  const ddlSql = ddlResult.rows?.[0]?.["sql"] as string | undefined;
+  let ddlSql: string | undefined;
+  if (schema && schema.toLowerCase() !== 'main' && schema.toLowerCase() !== 'temp') {
+    const ddlResult = await adapter.executeReadQuery(
+      `SELECT sql FROM ${quoteSingleIdentifier(schema)}.sqlite_master WHERE type='table' AND name COLLATE NOCASE = ?`,
+      [table],
+    );
+    ddlSql = ddlResult.rows?.[0]?.["sql"] as string | undefined;
+  } else {
+    const ddlResult = await adapter.executeReadQuery(
+      `SELECT sql FROM sqlite_master WHERE type='table' AND name COLLATE NOCASE = ? UNION ALL SELECT sql FROM sqlite_temp_master WHERE type='table' AND name COLLATE NOCASE = ?`,
+      [table, table],
+    );
+    ddlSql = ddlResult.rows?.[0]?.["sql"] as string | undefined;
+  }
+
   if (ddlSql) {
     if (expectedDims === undefined && vectorColumn) {
       const escapedCol = vectorColumn.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
