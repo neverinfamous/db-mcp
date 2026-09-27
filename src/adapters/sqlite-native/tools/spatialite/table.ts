@@ -124,7 +124,7 @@ export function createSpatialTableTool(
         if (alreadyExists) {
           // Check if it's actually a spatial table
           const spatialCheck = await adapter.executeReadQuery(
-            `SELECT f_table_name, f_geometry_column, srid FROM geometry_columns WHERE LOWER(f_table_name)=LOWER(?)`,
+            `SELECT f_table_name, f_geometry_column, geometry_type, srid FROM geometry_columns WHERE LOWER(f_table_name)=LOWER(?)`,
             [input.tableName],
           );
           
@@ -145,10 +145,45 @@ export function createSpatialTableTool(
             
             if (matchedRow) {
               const existingSrid = matchedRow["srid"] as number;
+              const typeInt = matchedRow["geometry_type"] as number;
+              const baseType = typeInt % 1000;
+              const GEOMETRY_TYPE_MAP: Record<number, string> = {
+                0: "GEOMETRY", 1: "POINT", 2: "LINESTRING", 3: "POLYGON",
+                4: "MULTIPOINT", 5: "MULTILINESTRING", 6: "MULTIPOLYGON", 7: "GEOMETRYCOLLECTION"
+              };
+              const existingGeomType = GEOMETRY_TYPE_MAP[baseType] || "UNKNOWN";
+              
+              let existingDim = "XY";
+              if (typeInt >= 1000 && typeInt < 2000) existingDim = "XYZ";
+              else if (typeInt >= 2000 && typeInt < 3000) existingDim = "XYM";
+              else if (typeInt >= 3000 && typeInt < 4000) existingDim = "XYZM";
+              
+              const normalizeDim = (d: string) => d === "2D" ? "XY" : d === "3D" ? "XYZ" : d;
+              
               if (existingSrid !== input.srid) {
                 return {
                   success: false,
                   error: `Table '${input.tableName}' already exists with SRID ${existingSrid} for column '${input.geometryColumn}', which differs from requested SRID ${input.srid}.`,
+                  code: "VALIDATION_ERROR",
+                  category: "validation" as const,
+                  recoverable: false,
+                };
+              }
+
+              if (existingGeomType !== geometryType && existingGeomType !== "GEOMETRY") {
+                return {
+                  success: false,
+                  error: `Table '${input.tableName}' already exists with geometry type ${existingGeomType} for column '${input.geometryColumn}', which differs from requested type ${geometryType}.`,
+                  code: "VALIDATION_ERROR",
+                  category: "validation" as const,
+                  recoverable: false,
+                };
+              }
+              
+              if (normalizeDim(existingDim) !== normalizeDim(dimension) && existingGeomType !== "GEOMETRY") {
+                return {
+                  success: false,
+                  error: `Table '${input.tableName}' already exists with dimension ${existingDim} for column '${input.geometryColumn}', which differs from requested dimension ${dimension}.`,
                   code: "VALIDATION_ERROR",
                   category: "validation" as const,
                   recoverable: false,
