@@ -301,9 +301,7 @@ export function createTextCaseTool(adapter: SqliteAdapter): ToolDefinition {
         const column = quoteIdentifier(input.column);
         await validateColumnExists(adapter, input.table, input.column);
 
-        const caseFunc = normalizedMode === "upper" ? "upper" : "lower";
-
-        let sql = `SELECT rowid as __rowid, ${caseFunc}(${column}) as transformed FROM ${table}`;
+        let sql = `SELECT rowid as __rowid, ${column} as transformed FROM ${table}`;
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
           if (whereSql !== "") {
@@ -351,8 +349,13 @@ export function createTextCaseTool(adapter: SqliteAdapter): ToolDefinition {
               const slice = transformed.length > 300000 ? transformed.subarray(0, 300000) : transformed;
               transformed = new TextDecoder().decode(slice);
             }
-            if (typeof transformed === "string" && transformed.length > 10000) {
-              transformed = transformed.substring(0, 10000);
+            if (typeof transformed === "string") {
+              let strValue: string = transformed;
+              strValue = normalizedMode === "upper" ? strValue.toUpperCase() : strValue.toLowerCase();
+              if (strValue.length > 10000) {
+                strValue = strValue.substring(0, 10000);
+              }
+              transformed = strValue;
             }
             results.push({ rowid, transformed });
           }
