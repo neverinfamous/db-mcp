@@ -320,8 +320,9 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Get table count for additional context
+        const countSchemaPrefix = dbName === "main" ? "" : `${quoteIdentifier(dbName)}.`;
         const tableCountResult = await adapter.executeReadQuery(
-          `SELECT COUNT(*) as cnt FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'`,
+          `SELECT COUNT(*) as cnt FROM ${countSchemaPrefix}sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'`,
         );
         const tableCount = Number(tableCountResult.rows?.[0]?.["cnt"] ?? 0);
 
