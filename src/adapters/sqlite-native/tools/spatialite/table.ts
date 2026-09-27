@@ -24,6 +24,7 @@ import {
 import {
   CreateSpatialTableSchema,
   VALID_GEOMETRY_TYPES,
+  VALID_COLUMN_TYPES,
 } from "./schemas.js";
 import {
   ensureSpatialite,
@@ -247,7 +248,19 @@ export function createSpatialTableTool(
               recoverable: false,
             };
           }
-          columns.push(`${sanitizeIdentifier(col.name)} ${col.type}`);
+          
+          const colType = col.type.trim().toUpperCase();
+          if (!(VALID_COLUMN_TYPES as readonly string[]).includes(colType)) {
+            return {
+              success: false,
+              error: `Invalid column type: '${col.type.substring(0, 50)}'. Must be one of: ${VALID_COLUMN_TYPES.join(", ")}`,
+              code: "VALIDATION_ERROR",
+              category: "validation" as const,
+              recoverable: false,
+            };
+          }
+          
+          columns.push(`${sanitizeIdentifier(col.name)} ${colType}`);
         }
 
         // Ensure atomicity
