@@ -32,18 +32,12 @@ export function createTextReplaceTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       try {
         const input = TextReplaceSchema.parse(params);
-        const isObj = typeof params === "object" && params !== null;
-        const pTableName = isObj ? (Reflect.get(params, "tableName") as unknown) : undefined;
-        const pColumnName = isObj ? (Reflect.get(params, "columnName") as unknown) : undefined;
-        const pSearchPattern = isObj ? (Reflect.get(params, "searchPattern") as unknown) : undefined;
-        const pReplaceWith = isObj ? (Reflect.get(params, "replaceWith") as unknown) : undefined;
         const queryParams: unknown[] = [];
 
-        const tableStr = input.table || (typeof pTableName === "string" ? pTableName : undefined) || "";
-        const columnStr = input.column || (typeof pColumnName === "string" ? pColumnName : undefined) || "";
-        const searchStr = input.search || (typeof pSearchPattern === "string" ? pSearchPattern : undefined) || "";
-        const replaceStr =
-          input.replacement ?? (typeof pReplaceWith === "string" ? pReplaceWith : undefined) ?? "";
+        const tableStr = input.table || input.tableName || "";
+        const columnStr = input.column || input.columnName || "";
+        const searchStr = input.search || input.searchPattern || "";
+        const replaceStr = input.replacement ?? input.replaceWith ?? "";
 
         if (!tableStr || !columnStr) {
           throw new ValidationError("Table and column are required");
