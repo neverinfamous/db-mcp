@@ -28,7 +28,7 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
       };
       try {
         input = WriteQuerySchema.parse(
-          resolveAliases(params, { sql: "query" }),
+          resolveAliases(params, { sql: "query", parameters: "params" }),
         );
       } catch (error: unknown) {
         return {

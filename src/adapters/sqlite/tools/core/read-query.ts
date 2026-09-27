@@ -32,7 +32,7 @@ export function createReadQueryTool(adapter: SqliteAdapter): ToolDefinition {
         limit?: number | undefined;
       };
       try {
-        input = ReadQuerySchema.parse(resolveAliases(params, { sql: "query" }));
+        input = ReadQuerySchema.parse(resolveAliases(params, { sql: "query", parameters: "params" }));
       } catch (error: unknown) {
         return {
           ...formatHandlerError(error),
