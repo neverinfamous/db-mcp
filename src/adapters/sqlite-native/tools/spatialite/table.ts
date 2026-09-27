@@ -158,7 +158,7 @@ export function createSpatialTableTool(
               else if (typeInt >= 2000 && typeInt < 3000) existingDim = "XYM";
               else if (typeInt >= 3000 && typeInt < 4000) existingDim = "XYZM";
               
-              const normalizeDim = (d: string) => d === "2D" ? "XY" : d === "3D" ? "XYZ" : d;
+              const normalizeDim = (d: string): string => d === "2D" ? "XY" : d === "3D" ? "XYZ" : d;
               
               if (existingSrid !== input.srid) {
                 return {
