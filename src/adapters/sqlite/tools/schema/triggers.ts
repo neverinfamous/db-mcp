@@ -418,10 +418,37 @@ export function createCreateTriggerTool(
         }
 
         parts.push("BEGIN");
-        // Ensure body ends with semicolon safely (avoiding comment-outs)
+        
+        // Ensure body ends with semicolon safely (avoiding comment-outs and string literals)
         const body = input.body.trim();
-        const strippedBody = body.replace(/--.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '').trim();
-        const needsSemicolon = strippedBody.length > 0 && !strippedBody.endsWith(";");
+        let inString = false, inDoubleQuote = false, inBacktick = false, inBracket = false;
+        let inLineComment = false, inBlockComment = false;
+        let lastSignificantChar = "";
+        
+        for (let i = 0; i < body.length; i++) {
+          const c = body[i];
+          const next = body[i + 1] || "";
+          
+          if (inLineComment) { if (c === "\n") inLineComment = false; continue; }
+          if (inBlockComment) { if (c === "*" && next === "/") { inBlockComment = false; i++; } continue; }
+          
+          if (inString) { if (c === "'") { if (next === "'") i++; else inString = false; } continue; }
+          if (inDoubleQuote) { if (c === '"') { if (next === '"') i++; else inDoubleQuote = false; } continue; }
+          if (inBacktick) { if (c === "`") { if (next === "`") i++; else inBacktick = false; } continue; }
+          if (inBracket) { if (c === "]") inBracket = false; continue; }
+          
+          if (c === "-" && next === "-") { inLineComment = true; i++; continue; }
+          if (c === "/" && next === "*") { inBlockComment = true; i++; continue; }
+          
+          if (c === "'") { inString = true; lastSignificantChar = c; continue; }
+          if (c === '"') { inDoubleQuote = true; lastSignificantChar = c; continue; }
+          if (c === "`") { inBacktick = true; lastSignificantChar = c; continue; }
+          if (c === "[") { inBracket = true; lastSignificantChar = c; continue; }
+          
+          if (c.trim() !== "") lastSignificantChar = c;
+        }
+        
+        const needsSemicolon = body.length > 0 && lastSignificantChar !== ";";
         parts.push(needsSemicolon ? `${body}\n;` : body);
         parts.push("END");
 
