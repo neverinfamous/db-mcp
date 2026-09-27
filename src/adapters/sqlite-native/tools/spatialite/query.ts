@@ -48,7 +48,22 @@ export function createSpatialQueryTool(
 
         ensureSpatialite(adapter);
 
-        const result = await adapter.executeReadQuery(input.query, input.params);
+        let finalQuery = input.query.trim();
+        while (finalQuery.endsWith(";") || finalQuery.endsWith(" ") || finalQuery.endsWith("\n") || finalQuery.endsWith("\r") || finalQuery.endsWith("\t")) {
+            finalQuery = finalQuery.replace(/[\s;]+$/, "");
+        }
+
+        const cleanUpper = finalQuery.toUpperCase();
+        const isLimitable =
+          cleanUpper.startsWith("SELECT") ||
+          cleanUpper.startsWith("WITH") ||
+          cleanUpper.startsWith("VALUES");
+
+        if (isLimitable) {
+          finalQuery = `SELECT * FROM (\n${finalQuery}\n) LIMIT ${input.limit}`;
+        }
+
+        const result = await adapter.executeReadQuery(finalQuery, input.params);
 
         return {
           success: true,

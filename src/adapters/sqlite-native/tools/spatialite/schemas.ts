@@ -144,6 +144,10 @@ export const SpatialQuerySchema = z.object({
     .union([z.array(z.unknown()), z.record(z.string(), z.unknown())])
     .optional()
     .describe("Query parameters (array or object)"),
+  limit: z.preprocess(
+    coerceNumber,
+    z.number().int().nonnegative().optional().default(100).describe("Maximum rows to return"),
+  ),
 });
 
 export const SpatialAnalysisSchema = z.object({
