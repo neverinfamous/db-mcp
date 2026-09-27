@@ -153,6 +153,7 @@ describe("createSpatialTableTool", () => {
             {
               f_table_name: "locations",
               f_geometry_column: "geom",
+              geometry_type: 1, // POINT
               srid: 4326,
             },
           ],

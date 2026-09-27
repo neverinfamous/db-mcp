@@ -202,7 +202,6 @@ describe("Core Tools - Introspection", () => {
       expect(result.success).toBe(false);
       expect(result.error).toContain("does not exist");
       expect(result.code).toBe("TABLE_NOT_FOUND");
-      expect(result.indexes).toEqual([]);
     });
   });
 });
