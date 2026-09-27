@@ -19,7 +19,7 @@ import {
   readOnly,
   idempotent,
 } from "../../../../utils/annotations.js";
-import { validateColumnType, quoteIdentifier, parseTableReference } from "../../../../utils/index.js";
+import { validateColumnType, quoteIdentifier, parseTableReference, quoteSingleIdentifier } from "../../../../utils/index.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -103,7 +103,7 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
         let tableNameToCheck = input.table;
         
         if (parsed.schema) {
-          checkQuery = `SELECT 1 FROM ${quoteIdentifier(parsed.schema)}.sqlite_master WHERE type IN ('table', 'view') AND name=? COLLATE NOCASE`;
+          checkQuery = `SELECT 1 FROM ${quoteSingleIdentifier(parsed.schema)}.sqlite_master WHERE type IN ('table', 'view') AND name=? COLLATE NOCASE`;
           tableNameToCheck = parsed.table;
         }
         
@@ -470,9 +470,9 @@ export function createDescribeTableTool(
         // table_xinfo returns 'hidden' field: 0=normal, 2=virtual generated, 3=stored generated
         try {
           const parsed = parseTableReference(input.table);
-          let pragmaQuery = `PRAGMA table_xinfo(${quoteIdentifier(input.table)})`;
+          let pragmaQuery = `PRAGMA table_xinfo(${quoteSingleIdentifier(parsed.table)})`;
           if (parsed.schema) {
-            pragmaQuery = `PRAGMA ${quoteIdentifier(parsed.schema)}.table_xinfo(${quoteIdentifier(parsed.table)})`;
+            pragmaQuery = `PRAGMA ${quoteSingleIdentifier(parsed.schema)}.table_xinfo(${quoteSingleIdentifier(parsed.table)})`;
           }
           const xinfoResult = await adapter.executeReadQuery(pragmaQuery);
 
@@ -496,7 +496,7 @@ export function createDescribeTableTool(
               
               let ddlQuery = `SELECT sql FROM sqlite_master WHERE type IN ('table', 'view') AND name = ${safeLiteral}`;
               if (schemaName) {
-                ddlQuery = `SELECT sql FROM ${quoteIdentifier(schemaName)}.sqlite_master WHERE type IN ('table', 'view') AND name = ${safeLiteral}`;
+                ddlQuery = `SELECT sql FROM ${quoteSingleIdentifier(schemaName)}.sqlite_master WHERE type IN ('table', 'view') AND name = ${safeLiteral}`;
               }
               const ddlResult = await adapter.executeReadQuery(ddlQuery);
               const ddl = (ddlResult.rows?.[0]?.["sql"] as string) ?? "";

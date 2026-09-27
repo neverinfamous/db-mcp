@@ -3,7 +3,7 @@ import { logger } from "../../../../utils/logger/index.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type { ToolDefinition, RequestContext } from "../../../../types/index.js";
 import { destructive } from "../../../../utils/annotations.js";
-import { quoteIdentifier, parseTableReference } from "../../../../utils/index.js";
+import { quoteIdentifier, parseTableReference, quoteSingleIdentifier } from "../../../../utils/index.js";
 import { formatHandlerError, ValidationError, ResourceNotFoundError } from "../../../../utils/errors/index.js";
 import { resolveAliases } from "../../types.js";
 import { isSpatialiteSystemTable } from "./system-filters.js";
@@ -63,7 +63,7 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
       let tableNameToCheck = input.table;
       
       if (parsed.schema) {
-        checkQuery = `SELECT 1 FROM ${quoteIdentifier(parsed.schema)}.sqlite_master WHERE type='table' AND name=? COLLATE NOCASE`;
+        checkQuery = `SELECT 1 FROM ${quoteSingleIdentifier(parsed.schema)}.sqlite_master WHERE type='table' AND name=? COLLATE NOCASE`;
         tableNameToCheck = parsed.table;
       }
       
@@ -105,7 +105,7 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
         try {
             let triggerQuery = `SELECT name, sql FROM sqlite_master WHERE type='trigger' AND name IN (?, ?, ?)`;
             if (parsed.schema) {
-              triggerQuery = `SELECT name, sql FROM ${quoteIdentifier(parsed.schema)}.sqlite_master WHERE type='trigger' AND name IN (?, ?, ?)`;
+              triggerQuery = `SELECT name, sql FROM ${quoteSingleIdentifier(parsed.schema)}.sqlite_master WHERE type='trigger' AND name IN (?, ?, ?)`;
             }
             const triggersResult = await adapter.executeQuery(
               triggerQuery,
@@ -133,9 +133,9 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
                   // Also match case-insensitively just in case
                   sql.toUpperCase().includes(`ON ${baseTableName.toUpperCase()}`)
                 ) {
-                  let dropTriggerSql = `DROP TRIGGER IF EXISTS ${quoteIdentifier(triggerName)}`;
+                  let dropTriggerSql = `DROP TRIGGER IF EXISTS ${quoteSingleIdentifier(triggerName)}`;
                   if (parsed.schema) {
-                    dropTriggerSql = `DROP TRIGGER IF EXISTS ${quoteIdentifier(parsed.schema)}.${quoteIdentifier(triggerName)}`;
+                    dropTriggerSql = `DROP TRIGGER IF EXISTS ${quoteSingleIdentifier(parsed.schema)}.${quoteSingleIdentifier(triggerName)}`;
                   }
                   await adapter.executeQuery(dropTriggerSql);
                 }
