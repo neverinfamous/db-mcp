@@ -205,6 +205,7 @@ export const FtsMatchInfoSchema = z.preprocess(
       coerceEnumValues(["bm25", "rank"]),
       z.enum(["bm25", "rank"]).optional().default("bm25")
     ),
+    bm25Weights: z.array(z.number()).optional().describe("Optional weights for bm25 ranking algorithm, one per column in the FTS table"),
     includeRowData: z.preprocess(
       coerceBoolean,
       z

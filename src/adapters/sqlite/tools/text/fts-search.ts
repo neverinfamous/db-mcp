@@ -292,7 +292,17 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
 
         let rankExpr: string;
         if (input.format === "bm25") {
-          rankExpr = `bm25(${safeTableBaseName})`;
+          if (input.bm25Weights && input.bm25Weights.length > 0) {
+            // Validate that we have the exact number of weights as columns
+            if (input.bm25Weights.length !== validColumnsSearch.length) {
+              throw new ValidationError(
+                `bm25Weights length (${input.bm25Weights.length}) does not match FTS table columns count (${validColumnsSearch.length})`
+              );
+            }
+            rankExpr = `bm25(${safeTableBaseName}, ${input.bm25Weights.join(", ")})`;
+          } else {
+            rankExpr = `bm25(${safeTableBaseName})`;
+          }
         } else {
           rankExpr = "rank";
         }
