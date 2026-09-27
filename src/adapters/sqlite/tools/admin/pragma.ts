@@ -354,9 +354,7 @@ export function createPragmaTableInfoTool(
             const schemaResult = await adapter.executeQuery(schemaQuery);
             rows = schemaResult.rows ?? [];
 
-          } catch (e: unknown) {
-            
-          }
+          } catch { /* ignore */ }
         }
 
         // Fallback to exact match using single identifier (no splitting on dots)

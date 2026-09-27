@@ -63,9 +63,54 @@ export function createListVirtualTablesTool(
               }
               
               let moduleName = "unknown";
-              const usingMatch = /USING\s+("[^"]+"|'[^']+'|`[^`]+`|\[[^\]]+\]|[^\s(;]+)/i.exec(cleanedSql);
-              if (usingMatch?.[1]) {
-                moduleName = usingMatch[1].replace(/^["'`[]|["'`\]]$/g, "");
+              
+              // Find the first 'USING' outside of string literals and brackets
+              let inString = false;
+              let stringChar = '';
+              let inBrackets = false;
+              let usingIndex = -1;
+              
+              for (let i = 0; i < cleanedSql.length; i++) {
+                const c = cleanedSql[i] ?? "";
+                if (!inString && !inBrackets) {
+                  if (c === "'" || c === '"' || c === "`") {
+                    inString = true;
+                    stringChar = c;
+                  } else if (c === '[') {
+                    inBrackets = true;
+                  } else {
+                    // Check for " USING " (case-insensitive)
+                    if (
+                      (c === 'u' || c === 'U') &&
+                      cleanedSql.substring(i, i + 5).toUpperCase() === 'USING' &&
+                      i > 0 && /\s/.test(cleanedSql[i - 1] ?? "") &&
+                      (i + 5 === cleanedSql.length || /\s/.test(cleanedSql[i + 5] ?? ""))
+                    ) {
+                      usingIndex = i;
+                      break;
+                    }
+                  }
+                } else if (inString) {
+                  if (c === stringChar) {
+                    if (i + 1 < cleanedSql.length && cleanedSql[i + 1] === stringChar) {
+                      i++; // Skip escaped quote
+                    } else {
+                      inString = false;
+                    }
+                  }
+                } else if (inBrackets) {
+                  if (c === ']') {
+                    inBrackets = false;
+                  }
+                }
+              }
+
+              if (usingIndex !== -1) {
+                const afterUsing = cleanedSql.substring(usingIndex + 5).trim();
+                const match = /^("[^"]+"|'[^']+'|`[^`]+`|\[[^\]]+\]|[^\s(;]+)/.exec(afterUsing);
+                if (match?.[1]) {
+                  moduleName = match[1].replace(/^["'`[]|["'`\]]$/g, "");
+                }
               }
               
               virtualTables.push({
