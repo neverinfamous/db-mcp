@@ -115,7 +115,11 @@ export function createJsonSelectTool(adapter: SqliteAdapter): ToolDefinition {
                   val = Buffer.isBuffer(val) ? val.toString('utf8') : Buffer.from(val).toString('utf8');
                 }
                 
-                if (typeVal !== 'text') {
+                if (typeVal === 'true') {
+                  val = true;
+                } else if (typeVal === 'false') {
+                  val = false;
+                } else if (typeVal !== 'text') {
                   val = parseJsonValue(val);
                 }
                 parsedRow[colName] = val;
@@ -283,7 +287,11 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
                   val = Buffer.isBuffer(val) ? val.toString('utf8') : Buffer.from(val).toString('utf8');
                 }
                 
-                if (typeVal !== 'text') {
+                if (typeVal === 'true') {
+                  val = true;
+                } else if (typeVal === 'false') {
+                  val = false;
+                } else if (typeVal !== 'text') {
                   val = parseJsonValue(val);
                 }
                 parsedRow[colName] = val;
