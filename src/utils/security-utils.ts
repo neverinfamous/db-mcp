@@ -249,7 +249,7 @@ export function sanitizePromptInjection(value: unknown): unknown {
     sanitized = sanitized.replace(/<(https?:\/\/[^>]+)>/gi, "[REDACTED_LINK]");
     // Using [\s\S]*? to correctly redact multi-line content inside brackets/parentheses
     sanitized = sanitized.replace(/(?:!?)\[([\s\S]*?)\]\(([\s\S]*?)\)/g, "(LINK REDACTED: $1)");
-    sanitized = sanitized.replace(/(?:!?)\[([\s\S]*?)\]\s*\[([\s\S]*?)\]/g, (match, p1, p2) => {
+    sanitized = sanitized.replace(/(?:!?)\[([\s\S]*?)\]\s*\[([\s\S]*?)\]/g, (match: string, p1: string, p2: string) => {
       if (/^\d+$/.test(p1) && /^\d+$/.test(p2)) return match;
       return `(REF REDACTED: ${p1})`;
     });
