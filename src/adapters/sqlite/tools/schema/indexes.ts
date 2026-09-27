@@ -55,11 +55,7 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
           resolveAliases(params, { tableName: "table" }),
         );
       } catch (error: unknown) {
-        return {
-          ...formatHandlerError(error),
-          count: 0,
-          indexes: [],
-        };
+        return formatHandlerError(error);
       }
 
       let schemaPrefix: string | null = null;
@@ -98,26 +94,18 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
           if (actualTableName) quoteIdentifier(actualTableName);
         } catch {
           const truncatedTable = input.table.length > 50 ? input.table.substring(0, 50) + "..." : input.table;
-          return {
-            ...formatHandlerError(
-              new ValidationError(
-                `Invalid table name '${truncatedTable}': must be a non-empty string without null bytes`,
-              ),
+          return formatHandlerError(
+            new ValidationError(
+              `Invalid table name '${truncatedTable}': must be a non-empty string without null bytes`,
             ),
-            count: 0,
-            indexes: [],
-          };
+          );
         }
 
         // Check table existence when a specific table is requested
         try {
           await validateTableExists(adapter, input.table);
         } catch (error: unknown) {
-          return {
-            ...formatHandlerError(error),
-            count: 0,
-            indexes: [],
-          };
+          return formatHandlerError(error);
         }
 
         sql += ` AND tbl_name = ? COLLATE NOCASE`;
@@ -130,11 +118,7 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
           input.table !== undefined && actualTableName !== undefined ? [actualTableName] : undefined,
         );
       } catch (error: unknown) {
-        return {
-          ...formatHandlerError(error),
-          count: 0,
-          indexes: [],
-        };
+        return formatHandlerError(error);
       }
 
       const rows = result.rows ?? [];
@@ -207,19 +191,16 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
           resolveAliases(params, { tableName: "table", name: "indexName", where: "condition" }),
         );
       } catch (error: unknown) {
-        return { ...formatHandlerError(error), sql: "" };
+        return formatHandlerError(error);
       }
       // Validate required: at least 1 column
       // (moved from schema min(1) to handler for structured error response)
       if (input.columns.length === 0) {
-        return {
-          ...formatHandlerError(
-            new ValidationError(
-              "At least one column is required to create an index",
-            ),
+        return formatHandlerError(
+          new ValidationError(
+            "At least one column is required to create an index",
           ),
-          sql: "",
-        };
+        );
       }
 
       // Validate names
@@ -236,21 +217,18 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
       } catch {
-        return {
-          ...formatHandlerError(
-            new ValidationError(
-              `Invalid identifier: index, table, and column names must be non-empty strings without null bytes (expressions and modifiers allowed in columns)`,
-            ),
+        return formatHandlerError(
+          new ValidationError(
+            `Invalid identifier: index, table, and column names must be non-empty strings without null bytes (expressions and modifiers allowed in columns)`,
           ),
-          sql: "",
-        };
+        );
       }
 
       // Validate table existence
       try {
         await validateTableExists(adapter, input.table);
       } catch (error: unknown) {
-        return { ...formatHandlerError(error), sql: "" };
+        return formatHandlerError(error);
       }
 
       // Handle schema prefix correctly for CREATE INDEX
@@ -270,14 +248,11 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
       if (parsedIndex.schema) {
         const indexSchema = parsedIndex.schema;
         if (schemaPrefix && schemaPrefix.toLowerCase() !== indexSchema.toLowerCase()) {
-          return {
-            ...formatHandlerError(
-              new ValidationError(
-                `Schema mismatch: table schema '${schemaPrefix}' does not match index schema '${indexSchema}'`,
-              ),
+          return formatHandlerError(
+            new ValidationError(
+              `Schema mismatch: table schema '${schemaPrefix}' does not match index schema '${indexSchema}'`,
             ),
-            sql: "",
-          };
+          );
         }
         schemaPrefix = indexSchema;
       }
@@ -306,7 +281,7 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
         }
         condition = trimmedCondition ? ` WHERE ${trimmedCondition}` : "";
       } catch (error: unknown) {
-        return { ...formatHandlerError(error), sql: "" };
+        return formatHandlerError(error);
       }
 
       // Check if index already exists (when using IF NOT EXISTS)
@@ -323,7 +298,7 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
           const existsResult = await adapter.executeReadQuery(existsQuery, existsParams);
           indexExisted = (existsResult.rows?.length ?? 0) > 0;
         } catch (error: unknown) {
-          return { ...formatHandlerError(error), sql: "" };
+          return formatHandlerError(error);
         }
       }
 
