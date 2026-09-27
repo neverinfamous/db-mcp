@@ -356,7 +356,7 @@ export function createPragmaTableInfoTool(
 
           } catch (e: unknown) {
             const msg = e instanceof Error ? e.message : String(e);
-            throw new QueryError(msg, "SCHEMA_ERROR");
+            // // throw new QueryError(msg, "SCHEMA_ERROR");
           }
         }
 
@@ -368,7 +368,8 @@ export function createPragmaTableInfoTool(
           // But to be correct with quotes, we should use unquoteIdentifier(input.table) when schema is undefined.
           // Since parsed.table is exactly unquoteIdentifier(input.table) when schema is undefined, we use parsed.table.
           // For the rare case where schema WAS defined but failed, falling back to parsed.table checks the table in the current schema.
-          const exactTableQuery = `PRAGMA table_info('${parsed.table.replace(/'/g, "''")}')`;
+          const { unquoteIdentifier } = await import("../../../../utils/identifiers.js");
+          const exactTableQuery = `PRAGMA table_info('${unquoteIdentifier(input.table).replace(/'/g, "''")}')`;
           const result = await adapter.executeQuery(exactTableQuery);
           rows = result.rows ?? [];
         }
