@@ -48,7 +48,7 @@ export {
  * 4. Escaping single quotes to prevent SQL injection.
  * Allows balanced double quotes for exact phrase matching.
  */
-export function sanitizeFtsQuery(query: string): string {
+export function sanitizeFtsQuery(query: string, validColumns?: string[]): string {
   if (!query) return "";
 
   // 1. Normalize whitespace
@@ -87,7 +87,20 @@ export function sanitizeFtsQuery(query: string): string {
   // Re-run the end trim in case the previous replacement left a trailing AND/OR/NOT
   clean = clean.replace(/(?:^|\s)(?:AND|OR|NOT)(?:\s+(?:AND|OR|NOT))*\s*$/i, "");
 
-  // 6. Wrap words containing special chars in double quotes if not already quoted.
+  // 6. Prevent invalid column filters (e.g. http://...)
+  if (validColumns && validColumns.length > 0) {
+    const colFilterRegex = /(^|\s|AND |OR |NOT |\()([a-zA-Z0-9_]+):([^"\s][^\s]*|"[^"]+")/gi;
+    clean = clean.replace(colFilterRegex, (match: string, prefix: string, col: string, val: string) => {
+      if (!validColumns.includes(col)) {
+        // Not a valid column, so it's not a column filter. Escape the colon by wrapping the whole thing in quotes
+        // e.g. http: //... -> "http://..."
+        return `${prefix}"${col}:${val.replace(/"/g, "")}"`;
+      }
+      return match;
+    });
+  }
+
+  // 7. Wrap words containing special chars in double quotes if not already quoted.
   // This prevents FTS5 syntax errors (e.g. from dangling single quotes).
   // Also wrap reserved operators (AND/OR/NOT) if used as search terms (e.g. title:AND or AND*)
   clean = clean.replace(/(^|\s|:)(?!")([^\s":]+?)(?!")(\*?)(?=\s|$)/g, (match: string, prefix: string, word: string, ast: string) => {

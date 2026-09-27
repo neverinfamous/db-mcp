@@ -126,8 +126,15 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
           };
         }
 
+        // Fetch valid columns for sanitizeFtsQuery
+        let pragmaQueryValidCols = `PRAGMA table_info(${safeTableBaseName})`;
+        const parsedValidCols = parseTableReference(input.table);
+        if (parsedValidCols.schema) pragmaQueryValidCols = `PRAGMA ${quoteIdentifier(parsedValidCols.schema)}.table_info(${safeTableBaseName})`;
+        const colResultValidCols = await adapter.executeReadQuery(pragmaQueryValidCols, []);
+        const validColumnsSearch = (colResultValidCols.rows ?? []).map((r) => String(r["name"]));
+
         // Build query - use single quotes for FTS5 MATCH strings
-        const sanitizedQuery = sanitizeFtsQuery(input.query);
+        const sanitizedQuery = sanitizeFtsQuery(input.query, validColumnsSearch);
         if (!sanitizedQuery) {
           return {
             success: true,
@@ -265,8 +272,15 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
           };
         }
 
+        // Fetch valid columns for sanitizeFtsQuery
+        let pragmaQueryValidCols = `PRAGMA table_info(${safeTableBaseName})`;
+        const parsedValidCols = parseTableReference(input.table);
+        if (parsedValidCols.schema) pragmaQueryValidCols = `PRAGMA ${quoteIdentifier(parsedValidCols.schema)}.table_info(${safeTableBaseName})`;
+        const colResultValidCols = await adapter.executeReadQuery(pragmaQueryValidCols, []);
+        const validColumnsSearch = (colResultValidCols.rows ?? []).map((r) => String(r["name"]));
+
         // Use single quotes for FTS5 MATCH strings
-        const sanitizedQuery = sanitizeFtsQuery(input.query);
+        const sanitizedQuery = sanitizeFtsQuery(input.query, validColumnsSearch);
         if (!sanitizedQuery) {
           return {
             success: true,
@@ -331,8 +345,15 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
         await validateTableExists(adapter, input.table);
         await verifyFts5Table(adapter, input.table);
 
+        // Fetch valid columns for sanitizeFtsQuery
+        let pragmaQueryValidCols = `PRAGMA table_info(${safeTableBaseName})`;
+        const parsedValidCols = parseTableReference(input.table);
+        if (parsedValidCols.schema) pragmaQueryValidCols = `PRAGMA ${quoteIdentifier(parsedValidCols.schema)}.table_info(${safeTableBaseName})`;
+        const colResultValidCols = await adapter.executeReadQuery(pragmaQueryValidCols, []);
+        const validColumnsSearch = (colResultValidCols.rows ?? []).map((r) => String(r["name"]));
+
         // Escape single quotes in query
-        const sanitizedQuery = sanitizeFtsQuery(input.query);
+        const sanitizedQuery = sanitizeFtsQuery(input.query, validColumnsSearch);
         if (
           !sanitizedQuery &&
           input.query.trim() !== "*"
