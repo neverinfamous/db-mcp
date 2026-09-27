@@ -91,7 +91,7 @@ export function createTextNormalizeTool(
 
         const rawRows = result.rows ?? [];
         const n = rawRows.length;
-        const rows: { rowid: number; original?: string | null; normalized: string | null; matches: boolean }[] = [];
+        const rows: { rowid: number | string; original?: string | null; normalized: string | null; matches: boolean }[] = [];
         for (let i = 0; i < n; i++) {
           const row = rawRows[i];
           if (row) {
@@ -100,7 +100,7 @@ export function createTextNormalizeTool(
               typeof rawRowid === "number"
                 ? rawRowid
                 : typeof rawRowid === "bigint"
-                  ? (rawRowid > BigInt(Number.MAX_SAFE_INTEGER) || rawRowid < BigInt(Number.MIN_SAFE_INTEGER) ? rawRowid.toString() : Number(rawRowid)) as unknown as number
+                  ? (rawRowid > BigInt(Number.MAX_SAFE_INTEGER) || rawRowid < BigInt(Number.MIN_SAFE_INTEGER) ? rawRowid.toString() : Number(rawRowid))
                   : typeof rawRowid === "string"
                     ? (!Number.isNaN(parseInt(rawRowid, 10)) ? parseInt(rawRowid, 10) : i)
                     : i;
@@ -286,7 +286,7 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
 
         const matchResults = executeRegexSafely(patternStr, values, "match", 0, values.length, flagsStr) as boolean[];
 
-        const invalidRows: { value: string | null; rowid?: number }[] = [];
+        const invalidRows: { value: string | null; rowid?: number | string }[] = [];
         let validCount = 0;
 
         for (let i = 0; i < rawRows.length; i++) {
@@ -309,7 +309,7 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
             if (typeof rowid === "number") {
               invalidRows.push({ value: displayValue, rowid });
             } else if (typeof rowid === "bigint") {
-              invalidRows.push({ value: displayValue, rowid: (rowid > BigInt(Number.MAX_SAFE_INTEGER) || rowid < BigInt(Number.MIN_SAFE_INTEGER) ? rowid.toString() : Number(rowid)) as unknown as number });
+              invalidRows.push({ value: displayValue, rowid: (rowid > BigInt(Number.MAX_SAFE_INTEGER) || rowid < BigInt(Number.MIN_SAFE_INTEGER) ? rowid.toString() : Number(rowid)) });
             } else if (typeof rowid === "string") {
               const parsed = parseInt(rowid, 10);
               if (!Number.isNaN(parsed)) {
