@@ -78,20 +78,20 @@ function createBeginTransactionTool(
     outputSchema: TransactionBeginOutputSchema,
     annotations: write("Begin Transaction"),
     requiredScopes: ["write"],
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: (params: unknown, _context: RequestContext) => {
       try {
         const input = BeginTransactionSchema.parse(params);
 
         const mode = input.mode.toUpperCase();
         adapter.beginTransaction(mode);
 
-        return {
+        return Promise.resolve({
           success: true,
           message: `Transaction started (${input.mode} mode)`,
           mode: input.mode,
-        };
+        });
       } catch (error: unknown) {
-        return formatHandlerError(error);
+        return Promise.resolve(formatHandlerError(error));
       }
     },
   };
