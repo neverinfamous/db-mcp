@@ -173,7 +173,7 @@ function normalizeParams(
       lastArg !== null &&
       !Array.isArray(lastArg)
     ) {
-      const options: Record<string, unknown> = { ...(lastArg as object) };
+      const options: Record<string, unknown> = { ...lastArg };
       const restOptions: Record<string, unknown> = {};
       const mappedKeys = paramMapping.slice(0, posCount);
       for (const key of Object.keys(options)) {
