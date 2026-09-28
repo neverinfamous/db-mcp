@@ -78,11 +78,17 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
           sql = `SELECT name, tbl_name, sql FROM ${quoteIdentifier(schemaPrefix)}.sqlite_master WHERE type = 'index'`;
         }
       } else {
+        const dbsResult = await adapter.executeReadQuery("pragma database_list");
+        const schemas = (dbsResult.rows ?? []).map((row) => row["name"] as string);
+        const queries = schemas.map((schema) => {
+          if (schema.toLowerCase() === "temp") {
+            return `SELECT name, tbl_name, sql FROM sqlite_temp_master WHERE type = 'index'`;
+          }
+          return `SELECT name, tbl_name, sql FROM ${quoteIdentifier(schema)}.sqlite_master WHERE type = 'index'`;
+        });
         sql = `
           SELECT name, tbl_name, sql FROM (
-            SELECT name, tbl_name, sql FROM sqlite_master WHERE type = 'index'
-            UNION ALL
-            SELECT name, tbl_name, sql FROM sqlite_temp_master WHERE type = 'index'
+            ${queries.join("\n            UNION ALL\n            ")}
           ) WHERE 1=1
         `;
       }
@@ -288,11 +294,26 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
       let indexExisted = false;
       if (input.ifNotExists) {
         try {
-          let existsQuery = `SELECT 1 FROM sqlite_master WHERE type='index' AND name=? COLLATE NOCASE UNION ALL SELECT 1 FROM sqlite_temp_master WHERE type='index' AND name=? COLLATE NOCASE`;
-          let existsParams = [actualIndexName, actualIndexName];
+          let existsQuery: string;
+          let existsParams: string[];
           if (schemaPrefix) {
-            existsQuery = `SELECT 1 FROM ${quoteIdentifier(schemaPrefix)}.sqlite_master WHERE type='index' AND name=? COLLATE NOCASE`;
+            if (schemaPrefix.toLowerCase() === "temp") {
+              existsQuery = `SELECT 1 FROM sqlite_temp_master WHERE type='index' AND name=? COLLATE NOCASE`;
+            } else {
+              existsQuery = `SELECT 1 FROM ${quoteIdentifier(schemaPrefix)}.sqlite_master WHERE type='index' AND name=? COLLATE NOCASE`;
+            }
             existsParams = [actualIndexName];
+          } else {
+            const dbsResult = await adapter.executeReadQuery("pragma database_list");
+            const schemas = (dbsResult.rows ?? []).map((row) => row["name"] as string);
+            const queries = schemas.map((schema) => {
+              if (schema.toLowerCase() === "temp") {
+                return `SELECT 1 FROM sqlite_temp_master WHERE type='index' AND name=? COLLATE NOCASE`;
+              }
+              return `SELECT 1 FROM ${quoteIdentifier(schema)}.sqlite_master WHERE type='index' AND name=? COLLATE NOCASE`;
+            });
+            existsQuery = queries.join(" UNION ALL ");
+            existsParams = Array(schemas.length).fill(actualIndexName);
           }
 
           const existsResult = await adapter.executeReadQuery(existsQuery, existsParams);
@@ -384,12 +405,27 @@ export function createDropIndexTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       // Check if index exists before dropping
-      let checkQuery = `SELECT 1 FROM sqlite_master WHERE type='index' AND name=? COLLATE NOCASE UNION ALL SELECT 1 FROM sqlite_temp_master WHERE type='index' AND name=? COLLATE NOCASE`;
-      let queryParams = [actualIndexName, actualIndexName];
+      let checkQuery: string;
+      let queryParams: string[];
 
       if (schemaPrefix) {
-        checkQuery = `SELECT 1 FROM ${quoteIdentifier(schemaPrefix)}.sqlite_master WHERE type='index' AND name=? COLLATE NOCASE`;
+        if (schemaPrefix.toLowerCase() === "temp") {
+          checkQuery = `SELECT 1 FROM sqlite_temp_master WHERE type='index' AND name=? COLLATE NOCASE`;
+        } else {
+          checkQuery = `SELECT 1 FROM ${quoteIdentifier(schemaPrefix)}.sqlite_master WHERE type='index' AND name=? COLLATE NOCASE`;
+        }
         queryParams = [actualIndexName];
+      } else {
+        const dbsResult = await adapter.executeReadQuery("pragma database_list");
+        const schemas = (dbsResult.rows ?? []).map((row) => row["name"] as string);
+        const queries = schemas.map((schema) => {
+          if (schema.toLowerCase() === "temp") {
+            return `SELECT 1 FROM sqlite_temp_master WHERE type='index' AND name=? COLLATE NOCASE`;
+          }
+          return `SELECT 1 FROM ${quoteIdentifier(schema)}.sqlite_master WHERE type='index' AND name=? COLLATE NOCASE`;
+        });
+        checkQuery = queries.join(" UNION ALL ");
+        queryParams = Array(schemas.length).fill(actualIndexName);
       }
 
       let checkResult;
