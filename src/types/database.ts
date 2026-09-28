@@ -69,6 +69,7 @@ export interface ColumnInfo {
   type: string;
   nullable?: boolean;
   primaryKey?: boolean;
+  pkIndex?: number;
   defaultValue?: unknown;
 }
 

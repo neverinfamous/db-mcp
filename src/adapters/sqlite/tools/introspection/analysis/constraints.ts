@@ -148,6 +148,7 @@ export function createConstraintAnalysisTool(
             type: c.type,
             notnull: c.nullable ? 0 : 1,
             pk: c.primaryKey ? 1 : 0,
+            pkIndex: c.pkIndex ?? 0,
           }));
 
           // Check: Implicit/missing primary keys
@@ -204,7 +205,7 @@ export function createConstraintAnalysisTool(
 
               // Also treat the leading primary key column as indexed (SQLite auto-indexes the PK)
               for (const col of columns) {
-                if (col.pk === 1) {
+                if (col.pkIndex === 1) {
                   indexedColumns.add(col.name.toLowerCase());
                 }
               }
