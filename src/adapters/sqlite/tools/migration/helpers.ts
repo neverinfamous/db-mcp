@@ -134,17 +134,19 @@ export function validateMigrationSql(sql: string): void {
   }
 
   const upperSql = cleanSql.toUpperCase();
-  
+  // Temporarily strip CREATE TRIGGER blocks for transaction keyword validation to avoid false positives on BEGIN/END
+  const sqlWithoutTriggers = upperSql.replace(/\bCREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TRIGGER\b[\s\S]+?\bEND\s*;/g, "");
+
   if (
     /(?:^|;)\s*ATTACH\b/.test(upperSql) ||
     /(?:^|;)\s*DETACH\b/.test(upperSql) ||
     /(?:^|;)\s*PRAGMA\b/.test(upperSql) ||
-    /(?:^|;)\s*BEGIN\b/.test(upperSql) ||
-    /(?:^|;)\s*COMMIT\b/.test(upperSql) ||
-    /(?:^|;)\s*END\b/.test(upperSql) ||
-    /(?:^|;)\s*ROLLBACK\b/.test(upperSql) ||
-    /(?:^|;)\s*SAVEPOINT\b/.test(upperSql) ||
-    /(?:^|;)\s*RELEASE\b/.test(upperSql) ||
+    /(?:^|;)\s*BEGIN\b/.test(sqlWithoutTriggers) ||
+    /(?:^|;)\s*COMMIT\b/.test(sqlWithoutTriggers) ||
+    /(?:^|;)\s*END\b/.test(sqlWithoutTriggers) ||
+    /(?:^|;)\s*ROLLBACK\b/.test(sqlWithoutTriggers) ||
+    /(?:^|;)\s*SAVEPOINT\b/.test(sqlWithoutTriggers) ||
+    /(?:^|;)\s*RELEASE\b/.test(sqlWithoutTriggers) ||
     /\bLOAD_EXTENSION\b/.test(upperSql)
   ) {
     throw new ValidationError(
