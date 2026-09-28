@@ -33,13 +33,25 @@ export function createVirtualTableInfoTool(
         }
         const actualTableName = parsed.table;
 
-        const schemaName = schemaPart ? schemaPart + "." : "";
-        const safeSchemaPrefix = schemaPart ? quoteSingleIdentifier(schemaPart) + "." : "";
+        let schemaName = schemaPart ? schemaPart + "." : "";
+        let safeSchemaPrefix = schemaPart ? quoteSingleIdentifier(schemaPart) + "." : "";
 
-        const sqlResult = await adapter.executeReadQuery(
+        let sqlResult = await adapter.executeReadQuery(
           `SELECT name, sql, type FROM ${safeSchemaPrefix}sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
           [actualTableName],
         );
+
+        if ((!sqlResult.rows || sqlResult.rows.length === 0) && !schemaPart) {
+          sqlResult = await adapter.executeReadQuery(
+            `SELECT name, sql, type FROM sqlite_temp_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
+            [actualTableName],
+          );
+          if (sqlResult.rows && sqlResult.rows.length > 0) {
+            schemaPart = "temp";
+            safeSchemaPrefix = '"temp".';
+            schemaName = "temp.";
+          }
+        }
 
         if (!sqlResult.rows || sqlResult.rows.length === 0) {
           throw new ResourceNotFoundError(

@@ -33,12 +33,24 @@ export function createDropVirtualTableTool(
         }
         const actualTableName = parsed.table;
 
-        const safeSchemaPrefix = schemaPart ? quoteSingleIdentifier(schemaPart) + "." : "";
+        let safeSchemaPrefix = schemaPart ? quoteSingleIdentifier(schemaPart) + "." : "";
 
-        const existsResult = await adapter.executeReadQuery(
+        let existsResult = await adapter.executeReadQuery(
           `SELECT name, sql, type FROM ${safeSchemaPrefix}sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
           [actualTableName],
         );
+
+        if ((!existsResult.rows || existsResult.rows.length === 0) && !schemaPart) {
+          existsResult = await adapter.executeReadQuery(
+            `SELECT name, sql, type FROM sqlite_temp_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
+            [actualTableName],
+          );
+          if (existsResult.rows && existsResult.rows.length > 0) {
+            schemaPart = "temp";
+            safeSchemaPrefix = '"temp".';
+          }
+        }
+
         const tableExists =
           existsResult.rows !== undefined && existsResult.rows.length > 0;
         const matchedRow = existsResult.rows?.[0];
