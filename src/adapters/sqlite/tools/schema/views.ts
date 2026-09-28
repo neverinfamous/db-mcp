@@ -186,6 +186,19 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
           };
         }
 
+        if (input.replace && input.ifNotExists) {
+          return {
+            ...formatHandlerError(
+              new ValidationError(
+                "Cannot use both 'replace' and 'ifNotExists' flags together",
+                "VALIDATION_ERROR"
+              )
+            ),
+            message: "",
+            sql: "",
+          };
+        }
+
         let originalSql: string | null = null;
         let originalTriggers: string[] = [];
         let didDrop = false;
@@ -233,6 +246,10 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
         const sql = `CREATE ${tempKeyword}VIEW ${input.ifNotExists && !input.replace ? "IF NOT EXISTS " : ""}${viewName} AS ${input.selectQuery}`;
 
         try {
+          // Validate the query to prevent stacked queries (SQL injection)
+          const { validateQuery } = await import("../../../query-validation.js");
+          validateQuery(sql, false);
+
           await adapter.executeQuery(sql);
           
           // Restore triggers if we dropped them
