@@ -149,9 +149,9 @@ const ERROR_SUGGESTIONS: {
     code: "FUNCTION_NOT_FOUND",
   },
   {
-    pattern: /error in table .* after drop column/i,
+    pattern: /error in .* after drop column/i,
     suggestion:
-      "Cannot drop a column that is referenced by a CHECK constraint, foreign key, view, or trigger. Drop those dependent objects first.",
+      "Cannot drop a column that is referenced by an index, CHECK constraint, foreign key, view, or trigger. Drop those dependent objects first.",
     category: ErrorCategory.VALIDATION,
     code: "DROP_COLUMN_FAILED",
   },
