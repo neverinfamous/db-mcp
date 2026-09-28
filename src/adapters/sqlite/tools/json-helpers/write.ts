@@ -176,6 +176,15 @@ export function createJsonUpdateTool(adapter: SqliteAdapter): ToolDefinition {
             // ignore if _version does not exist
           }
         } else {
+          try {
+            await validateColumnExists(adapter, input.table, "_version");
+          } catch {
+            throw new ValidationError(
+              `expectedVersion was provided, but table '${input.table}' is not versioned (missing _version column)`,
+              "VALIDATION_ERROR",
+              { suggestion: "Remove expectedVersion from your request, or add a _version column to the table." }
+            );
+          }
           whereSql = whereSql ? `(${whereSql}) AND _version = ?` : `_version = ?`;
           whereParams.push(input.expectedVersion);
         }
@@ -291,6 +300,15 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
             // ignore if _version does not exist
           }
         } else {
+          try {
+            await validateColumnExists(adapter, input.table, "_version");
+          } catch {
+            throw new ValidationError(
+              `expectedVersion was provided, but table '${input.table}' is not versioned (missing _version column)`,
+              "VALIDATION_ERROR",
+              { suggestion: "Remove expectedVersion from your request, or add a _version column to the table." }
+            );
+          }
           whereSql = whereSql ? `(${whereSql}) AND _version = ?` : `_version = ?`;
           whereParams.push(input.expectedVersion);
         }
