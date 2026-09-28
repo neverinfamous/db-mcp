@@ -149,7 +149,7 @@ export function createJsonExtractTool(adapter: SqliteAdapter): ToolDefinition {
             let val = r["value"];
             
             if (Buffer.isBuffer(val) || val instanceof Uint8Array) {
-              val = Buffer.isBuffer(val) ? val.toString('utf8') : Buffer.from(val).toString('utf8');
+              val = Buffer.isBuffer(val) ? val.toString('utf8') : Buffer.from(val as Uint8Array).toString('utf8');
             }
             
             if (type === null) return null;

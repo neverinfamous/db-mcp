@@ -123,7 +123,7 @@ export const ValidateJsonSchema = z.object({
       return typeof Buffer !== 'undefined' && Buffer.isBuffer(val) ? val.toString('utf8') : new TextDecoder().decode(val);
     }
     if (val !== null && val !== undefined && typeof val === 'object' && 'type' in val && val.type === 'Buffer' && 'data' in val && Array.isArray(val.data)) {
-      return Buffer.from(val.data).toString('utf8');
+      return Buffer.from(val.data as number[]).toString('utf8');
     }
     return JSON.stringify(val);
   }, z.string()).describe("JSON string, object, or buffer to validate"),
