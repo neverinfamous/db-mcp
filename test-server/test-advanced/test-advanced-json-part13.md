@@ -88,7 +88,7 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite.json.diff
+- [x] Ensure full coverage for sqlite.json.diff
 
 
 ---

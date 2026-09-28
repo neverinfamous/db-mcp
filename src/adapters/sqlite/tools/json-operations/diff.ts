@@ -118,8 +118,19 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
 
         const pragmaResult = await adapter.executeReadQuery(`PRAGMA table_info(${table})`);
         const columns = (pragmaResult.rows ?? []).map(r => String(r["name"]));
-        const hasIdColumn = columns.includes("id");
-        const idSelect = hasIdColumn ? `id,` : ``;
+        const pkColumns = (pragmaResult.rows ?? [])
+          .filter(r => Number(r["pk"]) > 0)
+          .sort((a, b) => Number(a["pk"]) - Number(b["pk"]))
+          .map(r => String(r["name"]));
+        
+        let idSelect = "";
+        let hasIdColumn = false;
+        if (pkColumns.length > 0) {
+          idSelect = pkColumns.map(pk => quoteIdentifier(pk)).join(", ") + ", ";
+        } else if (columns.includes("id")) {
+          hasIdColumn = true;
+          idSelect = `"id", `;
+        }
 
         let baseSql = `SELECT rowid, ${idSelect}
           ${safeExtract1} as path1_value,
@@ -179,7 +190,8 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
               msg.toLowerCase().includes("rowid")
             ) {
               baseSql = baseSql.replace(/^SELECT\s+rowid,/i, "SELECT NULL as rowid,");
-              baseSql = baseSql.replace(/\s+ORDER BY rowid ASC/i, hasIdColumn ? " ORDER BY id ASC" : "");
+              const orderClause = pkColumns.length > 0 ? ` ORDER BY ${pkColumns.map(pk => quoteIdentifier(pk) + " ASC").join(", ")}` : (hasIdColumn ? ' ORDER BY "id" ASC' : '');
+              baseSql = baseSql.replace(/\s+ORDER BY rowid ASC/i, orderClause);
               const fallbackSql = baseSql + ` LIMIT ${batchSize} OFFSET ${offset}`;
               result = await adapter.executeReadQuery(fallbackSql, queryParams);
             } else {
@@ -237,6 +249,13 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
               };
               if (row["rowid"] !== undefined && row["rowid"] !== null) {
                 obj.rowid = Number(row["rowid"]);
+              } else if (pkColumns.length > 0) {
+                if (pkColumns.length === 1) {
+                  const pk = pkColumns[0]!;
+                  obj.rowid = typeof row[pk] === "number" ? row[pk] as number : String(row[pk]);
+                } else {
+                  obj.rowid = pkColumns.map(pk => String(row[pk])).join("-");
+                }
               } else if (row["id"] !== undefined && row["id"] !== null) {
                 // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
                 obj.rowid = typeof row["id"] === "number" ? row["id"] : String(row["id"] as string | number);
