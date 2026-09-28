@@ -133,8 +133,8 @@ describe("Stats Tools", () => {
       );
       const gadgets = result.results.find((r) => r["category"] === "Gadgets");
 
-      expect(electronics?.["stat_value"]).toBe(350); // 100 + 200 + 50
-      expect(gadgets?.["stat_value"]).toBe(450); // 150 + 300
+      expect(electronics?.["_mcp_stat_value"]).toBe(350); // 100 + 200 + 50
+      expect(gadgets?.["_mcp_stat_value"]).toBe(450); // 150 + 300
     });
 
     it("should group and aggregate with avg", async () => {
@@ -148,7 +148,7 @@ describe("Stats Tools", () => {
       const electronics = result.results.find(
         (r) => r["category"] === "Electronics",
       );
-      expect(electronics?.["stat_value"]).toBeCloseTo(116.67, 1);
+      expect(electronics?.["_mcp_stat_value"]).toBeCloseTo(116.67, 1);
     });
 
     it("should group and aggregate with count", async () => {
@@ -162,7 +162,7 @@ describe("Stats Tools", () => {
       const electronics = result.results.find(
         (r) => r["category"] === "Electronics",
       );
-      expect(electronics?.["stat_value"]).toBe(3);
+      expect(electronics?.["_mcp_stat_value"]).toBe(3);
     });
   });
 
