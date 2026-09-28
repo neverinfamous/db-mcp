@@ -18,19 +18,18 @@ import { parseTableReference } from "../../../utils/identifiers.js";
 export async function validateTableExists(
   adapter: SqliteAdapter,
   tableName: string,
-): Promise<void> {
+): Promise<{ schema: string; table: string }> {
   const parsed = parseTableReference(tableName);
   const schema: string | null = parsed.schema ?? null;
   const table = parsed.table;
 
-  let pragmaQuery = "SELECT 1 FROM pragma_table_list WHERE type IN ('table', 'view', 'virtual', 'shadow') AND LOWER(name) = LOWER(?)";
+  let pragmaQuery = "SELECT schema, name FROM pragma_table_list WHERE type IN ('table', 'view', 'virtual', 'shadow') AND LOWER(name) = LOWER(?)";
   const params: unknown[] = [table];
 
   if (schema) {
     pragmaQuery += " AND LOWER(schema) = LOWER(?)";
     params.push(schema);
   }
-  pragmaQuery += " LIMIT 1";
 
   const tableCheck = await adapter.executeReadQuery(pragmaQuery, params);
 
@@ -46,6 +45,32 @@ export async function validateTableExists(
       },
     );
   }
+
+  // SQLite resolves tables in the order: temp, main, attached databases.
+  // We mimic this resolution if multiple schemas match.
+  let resolvedRow = tableCheck.rows[0];
+  if (tableCheck.rows.length > 1) {
+    const tempRow = tableCheck.rows.find((r) => String(r["schema"]).toLowerCase() === "temp");
+    const mainRow = tableCheck.rows.find((r) => String(r["schema"]).toLowerCase() === "main");
+    resolvedRow = tempRow ?? mainRow ?? tableCheck.rows[0];
+  }
+
+  if (!resolvedRow) {
+    throw new ResourceNotFoundError(
+      `Table '${tableName}' does not exist`,
+      "TABLE_NOT_FOUND",
+      {
+        suggestion: "Table not found. Run sqlite_list_tables to see available tables.",
+        resourceType: "table",
+        resourceName: tableName,
+      }
+    );
+  }
+
+  return {
+    schema: String(resolvedRow["schema"]),
+    table: String(resolvedRow["name"])
+  };
 }
 
 /**

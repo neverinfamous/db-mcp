@@ -17,7 +17,6 @@ import {
   assertSafeIoPath,
   quoteIdentifier,
   quoteSingleIdentifier,
-  parseTableReference,
 } from "../../../../utils/index.js";
 import {
   formatHandlerError,
@@ -214,12 +213,9 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
         let tableNameStr: string | undefined = input.table;
 
         if (input.table !== undefined) {
-          await validateTableExists(adapter, input.table);
-          const parsed = parseTableReference(input.table);
-          if (parsed.schema) {
-            schema = parsed.schema;
-          }
-          tableNameStr = parsed.table;
+          const resolved = await validateTableExists(adapter, input.table);
+          schema = resolved.schema;
+          tableNameStr = resolved.table;
         }
 
         // Query for indexes
