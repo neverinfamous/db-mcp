@@ -46,7 +46,7 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       try {
         const input = QueryPlanSchema.parse(params);
-        let sql = (input.sql || input.query || "").trim();
+        const sql = (input.sql || input.query || "").trim();
 
         if (!sql) {
           return {
