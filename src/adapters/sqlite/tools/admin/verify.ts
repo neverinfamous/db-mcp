@@ -187,7 +187,7 @@ export function createVerifyBackupTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
       } catch (error: unknown) {
-        return formatHandlerError(error);
+        return { ...formatHandlerError(error), backupPath: input.backupPath };
       }
     },
   };
