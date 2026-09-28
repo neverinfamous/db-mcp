@@ -508,7 +508,7 @@ export function createConditionalUpdateTool(
         const versionColName = versionColObj.name;
 
         const queryParams: unknown[] = [];
-        const setClauses = columns.map((c) => `${quoteIdentifier(c)} = ?`).join(", ") + `, ${quoteIdentifier(versionColName)} = ?`;
+        const setClauses = columns.map((c) => `${quoteSingleIdentifier(c)} = ?`).join(", ") + `, ${quoteSingleIdentifier(versionColName)} = ?`;
         queryParams.push(...Object.values(input.data).map(normalizeValue));
         
         // Append new version for the SET clause
