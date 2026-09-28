@@ -59,22 +59,23 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
           };
         }
 
+        // Strip comments first to ensure EXPLAIN matching and validation work correctly
+        const stripped = sql.replace(/--.*$|\/\*[\s\S]*?\*\//gm, "").trim();
+        let safeQuery = stripped;
+
         // Strip EXPLAIN [QUERY PLAN] prefix if user accidentally included it
-        const explainMatch = /^EXPLAIN\s+(?:QUERY\s+PLAN\s+)?/i.exec(sql);
+        const explainMatch = /^EXPLAIN\s+(?:QUERY\s+PLAN\s+)?/i.exec(safeQuery);
         if (explainMatch) {
-          sql = sql.substring(explainMatch[0].length).trim();
+          safeQuery = safeQuery.substring(explainMatch[0].length).trim();
         }
 
-        // Strip comments for validation
-        const stripped = sql.replace(/--.*$|\/\*[\s\S]*?\*\//gm, "").trim().toUpperCase();
-        
         // Only allow data statements that can be planned
-        if (!/^(?:SELECT|WITH|UPDATE|DELETE|INSERT|REPLACE|VALUES)\b/.test(stripped)) {
+        if (!/^(?:SELECT|WITH|UPDATE|DELETE|INSERT|REPLACE|VALUES)\b/i.test(safeQuery)) {
           return {
             success: false,
             error:
               "Only SELECT, WITH, UPDATE, DELETE, INSERT, REPLACE, and VALUES queries can be analyzed. Received: " +
-              stripped.substring(0, 20),
+              safeQuery.substring(0, 20),
             code: "VALIDATION_ERROR",
             category: "validation",
             recoverable: false,
@@ -82,7 +83,7 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const result = await adapter.executeReadQuery(
-          `EXPLAIN QUERY PLAN ${sql}`,
+          `EXPLAIN QUERY PLAN ${safeQuery}`,
           input.parameters
         );
 

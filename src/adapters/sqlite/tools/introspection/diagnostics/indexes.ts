@@ -427,6 +427,9 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
             const params = typeof item === "string" ? undefined : item.parameters;
 
             let safeQuery = query.trim();
+            // Strip comments first
+            safeQuery = safeQuery.replace(/--.*$|\/\*[\s\S]*?\*\//gm, "").trim();
+            
             const explainMatch = /^EXPLAIN\s+(?:QUERY\s+PLAN\s+)?/i.exec(safeQuery);
             if (explainMatch) {
               safeQuery = safeQuery.substring(explainMatch[0].length).trim();
@@ -434,8 +437,7 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
 
             // Don't run EXPLAIN QUERY PLAN on DDL. SQLite EXPLAIN is safe for DML (SELECT/WITH/UPDATE/DELETE/INSERT/REPLACE/VALUES)
             // Safe query check:
-            const stripped = safeQuery.replace(/--.*$|\/\*[\s\S]*?\*\//gm, "").trim();
-            if (/^(?:SELECT|WITH|UPDATE|DELETE|INSERT|REPLACE|VALUES)\b/i.test(stripped)) {
+            if (/^(?:SELECT|WITH|UPDATE|DELETE|INSERT|REPLACE|VALUES)\b/i.test(safeQuery)) {
               try {
                 const planResult = await adapter.executeReadQuery(
                   `EXPLAIN QUERY PLAN ${safeQuery}`,
