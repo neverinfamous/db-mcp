@@ -345,17 +345,30 @@ export function createTextCaseTool(adapter: SqliteAdapter): ToolDefinition {
                     ? (!Number.isNaN(parseInt(rawRowid, 10)) ? parseInt(rawRowid, 10) : i)
                     : i;
             let transformed = row["transformed"];
-            if (transformed instanceof Uint8Array) {
-              const slice = transformed.length > 300000 ? transformed.subarray(0, 300000) : transformed;
-              transformed = new TextDecoder().decode(slice);
-            }
-            if (typeof transformed === "string") {
-              let strValue: string = transformed;
-              strValue = normalizedMode === "upper" ? strValue.toUpperCase() : strValue.toLowerCase();
-              if (strValue.length > 10000) {
-                strValue = strValue.substring(0, 10000);
+            if (transformed !== null && transformed !== undefined) {
+              if (transformed instanceof Uint8Array) {
+                const slice = transformed.length > 300000 ? transformed.subarray(0, 300000) : transformed;
+                transformed = new TextDecoder().decode(slice);
+              } else if (typeof transformed !== "string") {
+                if (typeof transformed === "object") {
+                  try {
+                    transformed = JSON.stringify(transformed, (_: string, v: unknown) => typeof v === 'bigint' ? v.toString() : v);
+                  } catch {
+                    transformed = "[unserializable]";
+                  }
+                } else {
+                  transformed = "" + (transformed as string | number | boolean | bigint);
+                }
               }
-              transformed = strValue;
+              
+              if (typeof transformed === "string") {
+                let strValue: string = transformed;
+                strValue = normalizedMode === "upper" ? strValue.toUpperCase() : strValue.toLowerCase();
+                if (strValue.length > 10000) {
+                  strValue = strValue.substring(0, 10000);
+                }
+                transformed = strValue;
+              }
             }
             results.push({ rowid, transformed });
           }
