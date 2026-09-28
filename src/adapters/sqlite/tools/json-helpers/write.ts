@@ -477,10 +477,10 @@ export function createJsonCollectionTool(
 
         // Build CREATE TABLE
         const columns = [
-          `${quoteIdentifier(idCol)} TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16))))`,
+          `${quoteSingleIdentifier(idCol)} TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16))))`,
           // Use json_type() IS NOT NULL instead of json_valid() to support both text JSON and JSONB
           // ANY affinity prevents SQLite from casting jsonb (BLOB) back to text JSON
-          `${quoteIdentifier(dataCol)} ANY NOT NULL CHECK(json_type(${quoteIdentifier(dataCol)}) IS NOT NULL)`,
+          `${quoteSingleIdentifier(dataCol)} ANY NOT NULL CHECK(json_type(${quoteSingleIdentifier(dataCol)}) IS NOT NULL)`,
         ];
 
         if (input.timestamps) {
@@ -528,7 +528,7 @@ export function createJsonCollectionTool(
               const safePath = idx.path.replace(/'/g, "''");
               const safeSchema = parsed.schema ? `"${parsed.schema.replace(/"/g, '""')}".` : "";
               const safeTableUnqualified = `"${parsed.table.replace(/"/g, '""')}"`;
-              const indexSql = `CREATE INDEX ${safeSchema}${safeIndexName} ON ${safeTableUnqualified}(json_extract(${quoteIdentifier(dataCol)}, '${safePath}'))`;
+              const indexSql = `CREATE INDEX ${safeSchema}${safeIndexName} ON ${safeTableUnqualified}(json_extract(${quoteSingleIdentifier(dataCol)}, '${safePath}'))`;
               sqls.push(indexSql);
               await adapter.executeWriteQuery(indexSql, queryParams);
               indexCount++;
