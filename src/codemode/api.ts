@@ -144,26 +144,40 @@ function normalizeParams(
 
   // Array mapping — map positional args to named params
   const result: Record<string, unknown> = {};
+  const objectParams = new Set(["data", "mergeData", "metadata", "json", "filterPaths"]);
 
+  let posCount = 0;
   for (let i = 0; i < paramMapping.length && i < args.length; i++) {
     const key = paramMapping[i];
+    const arg = args[i];
+    
+    // Check if this argument is the last one and is a plain object
+    if (i === args.length - 1 && typeof arg === "object" && arg !== null && !Array.isArray(arg)) {
+      // If the expected parameter is not typically an object, treat this as the options object
+      if (key === undefined || !objectParams.has(key)) {
+        break; // Stop positional mapping, handle as options
+      }
+    }
+    
     if (key !== undefined) {
-      result[key] = args[i];
+      result[key] = arg;
+      posCount++;
     }
   }
 
   // Merge trailing options object
-  if (args.length > paramMapping.length) {
+  if (args.length > posCount) {
     const lastArg = args[args.length - 1];
     if (
       typeof lastArg === "object" &&
       lastArg !== null &&
       !Array.isArray(lastArg)
     ) {
-      const options: Record<string, unknown> = typeof lastArg === "object" && lastArg !== null ? { ...lastArg } : {};
+      const options: Record<string, unknown> = { ...(lastArg as object) };
       const restOptions: Record<string, unknown> = {};
+      const mappedKeys = paramMapping.slice(0, posCount);
       for (const key of Object.keys(options)) {
-        if (!paramMapping.includes(key)) {
+        if (!mappedKeys.includes(key)) {
           restOptions[key] = options[key];
         }
       }
