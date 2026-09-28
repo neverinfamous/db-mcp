@@ -251,8 +251,8 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
                 obj.rowid = Number(row["rowid"]);
               } else if (pkColumns.length > 0) {
                 if (pkColumns.length === 1) {
-                  const pk = pkColumns[0]!;
-                  obj.rowid = typeof row[pk] === "number" ? row[pk] as number : String(row[pk]);
+                  const pk = pkColumns[0] || "";
+                  obj.rowid = typeof row[pk] === "number" ? row[pk] : String(row[pk]);
                 } else {
                   obj.rowid = pkColumns.map(pk => String(row[pk])).join("-");
                 }

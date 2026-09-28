@@ -288,8 +288,17 @@ export function createListTablesTool(adapter: SqliteAdapter): ToolDefinition {
       }
       
       if (input.search) {
-        const term = input.search.toLowerCase();
-        tables = tables.filter((t) => t.name.toLowerCase().includes(term));
+        if (input.search.includes("%") || input.search.includes("_")) {
+          const regexStr = "^" + input.search
+            .replace(/[.+?^${}()|[\]\\]/g, '\\$&')
+            .replace(/%/g, '.*')
+            .replace(/_/g, '.') + "$";
+          const regex = new RegExp(regexStr, "i");
+          tables = tables.filter((t) => regex.test(t.name));
+        } else {
+          const term = input.search.toLowerCase();
+          tables = tables.filter((t) => t.name.toLowerCase().includes(term));
+        }
       }
       
       const totalCount = tables.length;
