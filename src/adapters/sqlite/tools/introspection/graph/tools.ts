@@ -70,8 +70,16 @@ export function createDependencyGraphTool(
           includeRowCounts,
         });
 
-        let finalNodes = nodes;
+        let finalNodes = [...nodes];
         const validTables = new Set(nodes.map(n => n.table));
+        
+        for (const e of edges) {
+          if (validTables.has(e.from) && !validTables.has(e.to)) {
+            finalNodes.push({ table: e.to, rowCount: 0 });
+            validTables.add(e.to);
+          }
+        }
+
         let finalEdges = edges.filter(e => validTables.has(e.from) && validTables.has(e.to));
 
         if (input.table) {
@@ -89,7 +97,7 @@ export function createDependencyGraphTool(
               }
             }
           }
-          finalNodes = nodes.filter((n) => connected.has(n.table));
+          finalNodes = finalNodes.filter((n) => connected.has(n.table));
           finalEdges = finalEdges.filter(
             (e) => connected.has(e.from) && connected.has(e.to),
           );
