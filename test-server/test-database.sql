@@ -260,6 +260,20 @@ INSERT INTO test_embeddings (content, category, embedding) VALUES
     ('Yoga and flexibility', 'fitness', '[-0.55, -0.24, -0.44, 0.88, 0.13, -0.66, 0.35, 0.76]'),
     ('Solo travel adventures', 'travel', '[0.24, 0.77, 0.46, -0.33, -0.13, 0.88, -0.55, 0.02]');
 
+-- Create FTS5 virtual table for embeddings testing
+DROP TABLE IF EXISTS test_embeddings_fts;
+CREATE VIRTUAL TABLE IF NOT EXISTS test_embeddings_fts USING fts5(
+    content,
+    category,
+    content='test_embeddings',
+    content_rowid='id',
+    tokenize="unicode61"
+);
+
+-- Populate FTS index from test_embeddings
+INSERT INTO test_embeddings_fts(rowid, content, category)
+SELECT id, content, category FROM test_embeddings;
+
 -- =============================================================================
 -- GEO: Location Points
 -- =============================================================================

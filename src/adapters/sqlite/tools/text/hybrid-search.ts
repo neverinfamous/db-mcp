@@ -75,10 +75,11 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
         let textResults: { id: number | string; rank: number }[] = [];
         try {
           const ftsTableName = input.ftsTable ? quoteIdentifier(input.ftsTable) : table;
+          const rawFtsTableName = input.ftsTable ? input.ftsTable : input.table;
           // Fetch valid columns for sanitizeFtsQuery
-          let pragmaQueryValidCols = `PRAGMA table_info(${quoteSingleIdentifier(ftsTableName)})`;
-          const parsedValidCols = parseTableReference(ftsTableName);
-          if (parsedValidCols.schema) pragmaQueryValidCols = `PRAGMA ${quoteIdentifier(parsedValidCols.schema)}.table_info(${quoteSingleIdentifier(ftsTableName)})`;
+          let pragmaQueryValidCols = `PRAGMA table_info(${quoteSingleIdentifier(rawFtsTableName)})`;
+          const parsedValidCols = parseTableReference(rawFtsTableName);
+          if (parsedValidCols.schema) pragmaQueryValidCols = `PRAGMA ${quoteIdentifier(parsedValidCols.schema)}.table_info(${quoteSingleIdentifier(parsedValidCols.table)})`;
           const colResultValidCols = await adapter.executeReadQuery(pragmaQueryValidCols, []);
           const validColumnsSearch = (colResultValidCols.rows ?? []).map((r) => String(r["name"]));
 
