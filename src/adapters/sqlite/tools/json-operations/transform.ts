@@ -147,6 +147,26 @@ export function createJsonbConvertTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
+        // Check if the table is a view
+        const parsed = parseTableReference(input.table);
+        const schema = parsed.schema;
+        const tableName = parsed.table;
+        
+        let pragmaQuery = "SELECT type FROM pragma_table_list WHERE LOWER(name) = LOWER(?)";
+        const pragmaParams: unknown[] = [tableName];
+        if (schema) {
+          pragmaQuery += " AND LOWER(schema) = LOWER(?)";
+          pragmaParams.push(schema);
+        }
+        const tableTypeInfo = await adapter.executeReadQuery(pragmaQuery, pragmaParams);
+        const isView = tableTypeInfo.rows?.[0]?.["type"] === "view";
+        if (isView) {
+          throw new ValidationError(
+            `Cannot convert columns in a view`,
+            "VALIDATION_ERROR"
+          );
+        }
+
         // First, check for invalid JSON to provide a better hint (15 = 1 (RFC) + 2 (JSON5) + 4 (RFC JSONB) + 8 (JSON5 JSONB))
         let countSql = `SELECT count(*) as total, sum(CASE WHEN json_valid(${column}, 15) = 0 THEN 1 ELSE 0 END) as invalidCount FROM ${table}`;
         const countParams: unknown[] = [];
