@@ -254,13 +254,13 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
 
         const statFunc = statType.toUpperCase();
         const orderCol =
-          input.orderBy === "value" ? "stat_value" : `${table}.${groupByColumn}`;
+          input.orderBy === "value" ? "_mcp_stat_value" : `${table}.${groupByColumn}`;
 
         let sql = `SELECT ${groupByColumn}, `;
         if (statType !== "count") {
-          sql += `${statFunc}(CASE WHEN typeof(${valueColumn}) IN ('integer', 'real') AND ${valueColumn} > -9e999 AND ${valueColumn} < 9e999 THEN ${valueColumn} END) as stat_value`;
+          sql += `${statFunc}(CASE WHEN typeof(${valueColumn}) IN ('integer', 'real') AND ${valueColumn} > -9e999 AND ${valueColumn} < 9e999 THEN ${valueColumn} END) as _mcp_stat_value`;
         } else {
-          sql += `${statFunc}(${valueColumn}) as stat_value`;
+          sql += `${statFunc}(${valueColumn}) as _mcp_stat_value`;
         }
         sql += `\n                  FROM ${table}`;
 
