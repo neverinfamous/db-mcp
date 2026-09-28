@@ -149,7 +149,7 @@ export function createJsonExtractTool(adapter: SqliteAdapter): ToolDefinition {
             let val = r["value"];
             
             if (Buffer.isBuffer(val) || val instanceof Uint8Array) {
-              val = Buffer.isBuffer(val) ? val.toString('utf8') : Buffer.from(val as Uint8Array).toString('utf8');
+              val = Buffer.isBuffer(val) ? val.toString('utf8') : Buffer.from(val).toString('utf8');
             }
             
             if (type === null) return null;
@@ -608,7 +608,8 @@ export function createJsonArrayAppendTool(
 
         const defaultObj = path === '$' ? '[]' : '{}';
         const safeCol = `ifnull(nullif(nullif(${column}, ''), X''), '${defaultObj}')`;
-        const checkSql = `SELECT count(*) as count FROM ${table} WHERE json_type(${safeCol}, ?) NOT IN ('array') AND json_type(${safeCol}, ?) IS NOT NULL${whereSql ? " AND (" + whereSql + ")" : ""}`;
+        const isValidExpr = isJsonbSupported() ? `json_error_position(${safeCol}) = 0` : `json_valid(${safeCol}) = 1`;
+        const checkSql = `SELECT count(*) as count FROM ${table} WHERE ${isValidExpr} AND json_type(${safeCol}, ?) NOT IN ('array') AND json_type(${safeCol}, ?) IS NOT NULL${whereSql ? " AND (" + whereSql + ")" : ""}`;
         const checkParams = [path, path, ...whereParams];
         const checkResult = await adapter.executeReadQuery(checkSql, checkParams);
         const row = checkResult.rows?.[0];
@@ -622,7 +623,7 @@ export function createJsonArrayAppendTool(
         }
 
         const versionUpdate = input.expectedVersion !== undefined ? ", _version = _version + 1" : "";
-        const finalWhere = whereSql ? ` WHERE ${whereSql}` : ``;
+        const finalWhere = whereSql ? ` WHERE (${whereSql}) AND ${isValidExpr}` : ` WHERE ${isValidExpr}`;
         
         const arrayPath = path === '$' ? '$[#]' : `${path}[#]`;
         
