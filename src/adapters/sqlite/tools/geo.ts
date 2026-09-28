@@ -240,19 +240,19 @@ function createGeoNearbyTool(adapter: SqliteAdapter): ToolDefinition {
           const nMin = minLon < -180 ? minLon + 360 : minLon;
           const nMax = maxLon > 180 ? maxLon - 360 : maxLon;
           if (nMin > nMax) {
-            lonCondition = `(${lonColumn} >= ? OR ${lonColumn} <= ?)`;
+            lonCondition = `(CAST(${lonColumn} AS REAL) >= ? OR CAST(${lonColumn} AS REAL) <= ?)`;
             queryParams.push(nMin, nMax);
           } else {
-            lonCondition = `${lonColumn} BETWEEN ? AND ?`;
+            lonCondition = `CAST(${lonColumn} AS REAL) BETWEEN ? AND ?`;
             queryParams.push(nMin, nMax);
           }
         } else {
-          lonCondition = `${lonColumn} BETWEEN ? AND ?`;
+          lonCondition = `CAST(${lonColumn} AS REAL) BETWEEN ? AND ?`;
           queryParams.push(minLon, maxLon);
         }
 
         const sql = `SELECT ${selectCols} FROM ${table}
-                  WHERE ${latColumn} BETWEEN ? AND ?
+                  WHERE CAST(${latColumn} AS REAL) BETWEEN ? AND ?
                   AND ${lonCondition}`;
 
         const result = await adapter.executeReadQuery(sql, queryParams);
@@ -369,13 +369,13 @@ function createGeoBoundingBoxTool(adapter: SqliteAdapter): ToolDefinition {
           selectCols = createColumnList(input.returnColumns);
         }
 
-        let lonCondition = `${lonColumn} BETWEEN ? AND ?`;
+        let lonCondition = `CAST(${lonColumn} AS REAL) BETWEEN ? AND ?`;
         if (minLon > maxLon) {
-          lonCondition = `(${lonColumn} >= ? OR ${lonColumn} <= ?)`;
+          lonCondition = `(CAST(${lonColumn} AS REAL) >= ? OR CAST(${lonColumn} AS REAL) <= ?)`;
         }
 
         const sql = `SELECT ${selectCols} FROM ${table}
-                  WHERE ${latColumn} BETWEEN ? AND ?
+                  WHERE CAST(${latColumn} AS REAL) BETWEEN ? AND ?
                   AND ${lonCondition}
                   LIMIT ?`;
         queryParams.push(minLat, maxLat, minLon, maxLon, input.limit);
