@@ -430,6 +430,14 @@ const ERROR_SUGGESTIONS: {
     suggestion:
       "Not enough parameter values provided for the prepared statement placeholders (?). Ensure params array matches the number of ? placeholders in the query.",
     category: ErrorCategory.QUERY,
+    code: "PARAMETER_MISMATCH",
+  },
+  {
+    pattern: /too many SQL variables/i,
+    suggestion:
+      "Too many parameters were provided. SQLite has a limit on the number of variables in a single statement (typically 999 or 32766). Consider chunking your data or using a temporary table.",
+    category: ErrorCategory.VALIDATION,
+    code: "TOO_MANY_VARIABLES",
   },
   {
     pattern: /too many terms in compound SELECT/i,
