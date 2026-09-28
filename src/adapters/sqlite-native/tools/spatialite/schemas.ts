@@ -218,8 +218,8 @@ export const GeometryTransformSchema = z.object({
     .describe(
       "Geometry operation: buffer, intersection, union, difference, centroid, envelope, simplify",
     ),
-  geometry1: z.string().describe("First geometry (WKT format)"),
-  geometry2: z.string().optional().describe("Second geometry for binary ops"),
+  geometry1: z.string().max(50000, "WKT geometry exceeds maximum length of 50,000 characters").describe("First geometry (WKT format)"),
+  geometry2: z.string().max(50000, "WKT geometry exceeds maximum length of 50,000 characters").optional().describe("Second geometry for binary ops"),
   distance: z.preprocess(
     coerceNumber,
     z
