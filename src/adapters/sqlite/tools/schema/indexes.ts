@@ -313,7 +313,7 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
               return `SELECT 1 FROM ${quoteIdentifier(schema)}.sqlite_master WHERE type='index' AND name=? COLLATE NOCASE`;
             });
             existsQuery = queries.join(" UNION ALL ");
-            existsParams = Array(schemas.length).fill(actualIndexName);
+            existsParams = Array.from({ length: schemas.length }, () => actualIndexName);
           }
 
           const existsResult = await adapter.executeReadQuery(existsQuery, existsParams);
@@ -425,7 +425,7 @@ export function createDropIndexTool(adapter: SqliteAdapter): ToolDefinition {
           return `SELECT 1 FROM ${quoteIdentifier(schema)}.sqlite_master WHERE type='index' AND name=? COLLATE NOCASE`;
         });
         checkQuery = queries.join(" UNION ALL ");
-        queryParams = Array(schemas.length).fill(actualIndexName);
+        queryParams = Array.from({ length: schemas.length }, () => actualIndexName);
       }
 
       let checkResult;

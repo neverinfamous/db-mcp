@@ -154,32 +154,36 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
 
-        let sql = "SELECT name, tbl_name, sql FROM sqlite_master WHERE type = 'trigger'";
-        let tempSql = "SELECT name, tbl_name, sql FROM sqlite_temp_master WHERE type = 'trigger'";
+        let sql = "";
         
         if (schemaPrefix) {
            if (schemaPrefix.toLowerCase() === "temp") {
-              sql = tempSql;
-              if (actualTableName) {
-                sql += " AND tbl_name = ? COLLATE NOCASE";
-                queryParams.push(actualTableName);
-              }
-              sql += " ORDER BY tbl_name, name";
+              sql = "SELECT name, tbl_name, sql FROM sqlite_temp_master WHERE type = 'trigger'";
            } else {
               sql = `SELECT name, tbl_name, sql FROM ${quoteIdentifier(schemaPrefix)}.sqlite_master WHERE type = 'trigger'`;
-              if (actualTableName) {
-                sql += " AND tbl_name = ? COLLATE NOCASE";
-                queryParams.push(actualTableName);
-              }
-              sql += " ORDER BY tbl_name, name";
            }
-        } else {
            if (actualTableName) {
              sql += " AND tbl_name = ? COLLATE NOCASE";
-             tempSql += " AND tbl_name = ? COLLATE NOCASE";
-             queryParams.push(actualTableName, actualTableName);
+             queryParams.push(actualTableName);
            }
-           sql = `${sql} UNION ALL ${tempSql} ORDER BY tbl_name, name`;
+           sql += " ORDER BY tbl_name, name";
+        } else {
+           const dbsResult = await adapter.executeReadQuery("pragma database_list");
+           const schemas = (dbsResult.rows ?? []).map((row) => row["name"] as string);
+           const queries = schemas.map((schema) => {
+             if (schema.toLowerCase() === "temp") {
+               return `SELECT name, tbl_name, sql FROM sqlite_temp_master WHERE type = 'trigger'`;
+             }
+             return `SELECT name, tbl_name, sql FROM ${quoteIdentifier(schema)}.sqlite_master WHERE type = 'trigger'`;
+           });
+           
+           sql = `SELECT name, tbl_name, sql FROM (\n  ${queries.join("\n  UNION ALL\n  ")}\n) WHERE 1=1`;
+           
+           if (actualTableName) {
+             sql += " AND tbl_name = ? COLLATE NOCASE";
+             queryParams.push(actualTableName);
+           }
+           sql += " ORDER BY tbl_name, name";
         }
 
         const result = await adapter.executeReadQuery(sql, queryParams);
@@ -523,12 +527,27 @@ export function createDropTriggerTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       // Check if trigger exists
-      let checkQuery = `SELECT 1 FROM sqlite_master WHERE type='trigger' AND name=? COLLATE NOCASE UNION ALL SELECT 1 FROM sqlite_temp_master WHERE type='trigger' AND name=? COLLATE NOCASE`;
-      let queryParams = [actualTriggerName, actualTriggerName];
+      let checkQuery: string;
+      let queryParams: string[];
 
       if (schemaPrefix) {
-        checkQuery = `SELECT 1 FROM ${quoteIdentifier(schemaPrefix)}.sqlite_master WHERE type='trigger' AND name=? COLLATE NOCASE`;
+        if (schemaPrefix.toLowerCase() === "temp") {
+          checkQuery = `SELECT 1 FROM sqlite_temp_master WHERE type='trigger' AND name=? COLLATE NOCASE`;
+        } else {
+          checkQuery = `SELECT 1 FROM ${quoteIdentifier(schemaPrefix)}.sqlite_master WHERE type='trigger' AND name=? COLLATE NOCASE`;
+        }
         queryParams = [actualTriggerName];
+      } else {
+        const dbsResult = await adapter.executeReadQuery("pragma database_list");
+        const schemas = (dbsResult.rows ?? []).map((row) => row["name"] as string);
+        const queries = schemas.map((schema) => {
+          if (schema.toLowerCase() === "temp") {
+            return `SELECT 1 FROM sqlite_temp_master WHERE type='trigger' AND name=? COLLATE NOCASE`;
+          }
+          return `SELECT 1 FROM ${quoteIdentifier(schema)}.sqlite_master WHERE type='trigger' AND name=? COLLATE NOCASE`;
+        });
+        checkQuery = queries.join(" UNION ALL ");
+        queryParams = Array.from({ length: schemas.length }, () => actualTriggerName);
       }
 
       const triggerCheck = await adapter.executeReadQuery(checkQuery, queryParams);
