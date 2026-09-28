@@ -90,7 +90,7 @@ test.describe("Payload Contracts: Stats", () => {
       const results = payload.results as Record<string, unknown>[];
       expect(results.length).toBeGreaterThan(0);
       expect(results[0]).toHaveProperty("category");
-      expect(results[0]).toHaveProperty("stat_value");
+      expect(results[0]).toHaveProperty("_mcp_stat_value");
     } finally {
       await client.close();
     }
