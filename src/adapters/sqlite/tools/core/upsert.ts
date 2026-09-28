@@ -283,6 +283,9 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
             input.returning.length > 0
           ) {
             const safeReturning = input.returning.map(c => c === "*" ? "*" : sanitizeIdentifier(c));
+            if (input.expectedVersion !== undefined && savepointName && !safeReturning.includes(`"_version"`) && !safeReturning.includes("*")) {
+              safeReturning.push(`"_version"`);
+            }
             sql += ` RETURNING ${safeReturning.join(", ")}`;
           }
         } else if (input.expectedVersion !== undefined && savepointName) {
