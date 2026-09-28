@@ -18,13 +18,16 @@ function resolveDbPath(path: string): string {
     try {
       return fileURLToPath(new URL(path));
     } catch {
+      let rawPath = "";
       if (path.startsWith("file://")) {
-        return path.substring(7);
+        rawPath = path.substring(7);
+      } else {
+        rawPath = path.substring(5);
       }
-      return path.substring(5);
+      return rawPath.split("?")[0] || "";
     }
   }
-  return path;
+  return path.split("?")[0] || path;
 }
 
 /**
