@@ -16,13 +16,14 @@ const coerceBoolean = (val: unknown): unknown => {
 export const AnalyzeSchema = z.object({
   table: z
     .string()
+    .trim()
     .min(1, "Table name cannot be empty")
     .optional()
     .describe("Specific table to analyze (default: all)"),
 }).strict();
 
 export const OptimizeSchema = z.object({
-  table: z.string().min(1, "Table name cannot be empty").optional().describe("Specific table to optimize"),
+  table: z.string().trim().min(1, "Table name cannot be empty").optional().describe("Specific table to optimize"),
   reindex: z.preprocess(coerceBoolean, z.boolean().optional().default(false)).describe("Whether to reindex the database or table"),
   analyze: z.preprocess(coerceBoolean, z.boolean().optional().default(true)).describe("Whether to run ANALYZE"),
 }).strict();
@@ -98,6 +99,7 @@ export const VacuumIntoCopyOutputSchema = z
 export const ReindexSchema = z.object({
   target: z
     .string()
+    .trim()
     .min(1, "Target cannot be empty")
     .optional()
     .describe(
