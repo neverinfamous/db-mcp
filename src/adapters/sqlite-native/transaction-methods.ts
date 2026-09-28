@@ -16,8 +16,9 @@ import type { Database as BetterSqliteDb } from "better-sqlite3";
 /**
  * Begin a transaction
  */
-export function beginTransaction(db: BetterSqliteDb): void {
-  db.exec("BEGIN TRANSACTION");
+export function beginTransaction(db: BetterSqliteDb, mode?: string): void {
+  const modeStr = mode ? ` ${mode.toUpperCase()}` : "";
+  db.exec(`BEGIN${modeStr} TRANSACTION`);
 }
 
 /**

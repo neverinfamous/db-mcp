@@ -83,13 +83,13 @@ function createBeginTransactionTool(
         const input = BeginTransactionSchema.parse(params);
 
         const mode = input.mode.toUpperCase();
-        await adapter.executeWriteQuery(`BEGIN ${mode} TRANSACTION`);
+        adapter.beginTransaction(mode);
 
-        return {
+        return Promise.resolve({
           success: true,
           message: `Transaction started (${input.mode} mode)`,
           mode: input.mode,
-        };
+        });
       } catch (error: unknown) {
         return formatHandlerError(error);
       }

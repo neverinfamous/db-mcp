@@ -439,8 +439,8 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
   /**
    * Begin a transaction
    */
-  beginTransaction(): void {
-    txnBegin(this.ensureDb());
+  beginTransaction(mode?: string): void {
+    txnBegin(this.ensureDb(), mode);
   }
 
   /**
