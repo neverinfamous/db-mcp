@@ -85,11 +85,11 @@ function createBeginTransactionTool(
         const mode = input.mode.toUpperCase();
         adapter.beginTransaction(mode);
 
-        return Promise.resolve({
+        return {
           success: true,
           message: `Transaction started (${input.mode} mode)`,
           mode: input.mode,
-        });
+        };
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
