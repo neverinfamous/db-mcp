@@ -428,16 +428,19 @@ function createGeoClusterTool(adapter: SqliteAdapter): ToolDefinition {
         // We shift longitudes > 180 - (gridSize/2) by -360 degrees to seamlessly wrap across the dateline.
         const sql = `SELECT
                   ROUND(CAST(${latColumn} AS REAL) / ?) * ? as grid_lat,
-                  ROUND(
-                    CASE 
-                      WHEN CAST(${lonColumn} AS REAL) > 180 - (? / 2.0) THEN CAST(${lonColumn} AS REAL) - 360
-                      ELSE CAST(${lonColumn} AS REAL)
-                    END / ?) * ? as grid_lon,
+                  CASE 
+                    WHEN ROUND(CAST(${lonColumn} AS REAL) / ?) * ? = 180 THEN -180
+                    ELSE ROUND(CAST(${lonColumn} AS REAL) / ?) * ?
+                  END as grid_lon,
                   COUNT(*) as point_count,
                   AVG(CAST(${latColumn} AS REAL)) as center_lat,
                   AVG(
                     CASE 
-                      WHEN CAST(${lonColumn} AS REAL) > 180 - (? / 2.0) THEN CAST(${lonColumn} AS REAL) - 360
+                      WHEN (CASE 
+                              WHEN ROUND(CAST(${lonColumn} AS REAL) / ?) * ? = 180 THEN -180
+                              ELSE ROUND(CAST(${lonColumn} AS REAL) / ?) * ?
+                            END) = -180 AND CAST(${lonColumn} AS REAL) > 0 
+                      THEN CAST(${lonColumn} AS REAL) - 360
                       ELSE CAST(${lonColumn} AS REAL)
                     END
                   ) as center_lon
@@ -457,8 +460,8 @@ function createGeoClusterTool(adapter: SqliteAdapter): ToolDefinition {
 
         const finalQueryParams = [
             input.gridSize, input.gridSize,
-            input.gridSize, input.gridSize, input.gridSize,
-            input.gridSize,
+            input.gridSize, input.gridSize, input.gridSize, input.gridSize,
+            input.gridSize, input.gridSize, input.gridSize, input.gridSize,
             ...queryParams,
             input.limit
         ];
