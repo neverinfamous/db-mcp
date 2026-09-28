@@ -117,34 +117,33 @@ export function createSeriesTableTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
-        try {
-          // Create table
-          await adapter.executeWriteQuery(
-            `CREATE TABLE ${tableName} (${columnName} INTEGER PRIMARY KEY) STRICT`,
-          );
+        // Create table
+        await adapter.executeWriteQuery(
+          `CREATE TABLE ${tableName} (${columnName} INTEGER PRIMARY KEY) STRICT`,
+        );
 
-          // Insert values using a recursive CTE for optimal performance
-          // This avoids the AST explosion and parsing overhead of massive VALUES clauses
-          const operator = input.step > 0 ? "<=" : ">=";
-          try {
-            await adapter.executeWriteQuery(
-              `
-              WITH RECURSIVE
-                cnt(x) AS (
-                   SELECT ${input.start} WHERE ${input.start} ${operator} ${input.stop}
-                   UNION ALL
-                   SELECT x + (${input.step}) FROM cnt
-                    WHERE x + (${input.step}) ${operator} ${input.stop}
-                )
-              INSERT OR IGNORE INTO ${tableName} (${columnName})
-              SELECT x FROM cnt;
-              `
-            );
-          } catch (error) {
-            // If insertion fails, drop the table we just created to rollback
-            await adapter.executeWriteQuery(`DROP TABLE IF EXISTS ${tableName}`);
-            throw error;
-          }
+        // Insert values using a recursive CTE for optimal performance
+        // This avoids the AST explosion and parsing overhead of massive VALUES clauses
+        const operator = input.step > 0 ? "<=" : ">=";
+        try {
+          await adapter.executeWriteQuery(
+            `
+            WITH RECURSIVE
+              cnt(x) AS (
+                 SELECT ${input.start} WHERE ${input.start} ${operator} ${input.stop}
+                 UNION ALL
+                 SELECT x + (${input.step}) FROM cnt
+                  WHERE x + (${input.step}) ${operator} ${input.stop}
+              )
+            INSERT OR IGNORE INTO ${tableName} (${columnName})
+            SELECT x FROM cnt;
+            `
+          );
+        } catch (error) {
+          // If insertion fails, drop the table we just created to rollback
+          await adapter.executeWriteQuery(`DROP TABLE IF EXISTS ${tableName}`);
+          throw error;
+        }
 
         // Count rows
         const countResult = await adapter.executeReadQuery(
