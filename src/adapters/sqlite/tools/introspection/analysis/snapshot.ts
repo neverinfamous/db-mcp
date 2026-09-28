@@ -131,27 +131,12 @@ export async function captureSchemaSnapshot(
     const safeTables: string[] = [];
     const virtualTables: string[] = [];
     
-    try {
-      const sqlQuery = `SELECT name, sql FROM sqlite_master WHERE type='table'`;
-      const sqlResult = await adapter.executeReadQuery(sqlQuery);
-      const virtualTableNames = new Set<string>();
-      for (const r of sqlResult.rows ?? []) {
-        const sql = r["sql"] as string;
-        if (sql && /^\s*CREATE\s+VIRTUAL\s+TABLE/i.test(sql)) {
-          virtualTableNames.add(r["name"] as string);
-        }
+    for (const t of tablesList) {
+      if (virtualTableNames.has(t)) {
+        virtualTables.push(t);
+      } else {
+        safeTables.push(t);
       }
-      
-      for (const t of tablesList) {
-        if (virtualTableNames.has(t)) {
-          virtualTables.push(t);
-        } else {
-          safeTables.push(t);
-        }
-      }
-    } catch {
-      // Fallback: treat all as safe and rely on the catch block if it fails
-      safeTables.push(...tablesList);
     }
     
     try {
