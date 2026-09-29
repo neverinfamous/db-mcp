@@ -66,7 +66,11 @@ function splitSqlStatements(sql: string): string[] {
       }
     } else if (inBacktick) {
       if (ch === "`") {
-        inBacktick = false;
+        if (nextCh === "`") {
+          i++;
+        } else {
+          inBacktick = false;
+        }
       }
     } else if (inBracket) {
       if (ch === "]") {
@@ -190,10 +194,16 @@ function stripCommentsAndLiterals(sql: string): string {
       }
     } else if (inBacktick) {
       if (ch === "`") {
-        inBacktick = false;
-        result += "`";
+        if (nextCh === "`") {
+          i += 2; // skip escaped backtick
+        } else {
+          inBacktick = false;
+          result += "`";
+          i++;
+        }
+      } else {
+        i++;
       }
-      i++;
     } else if (inBracket) {
       if (ch === "]") {
         inBracket = false;
