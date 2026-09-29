@@ -84,7 +84,7 @@ export function createListVirtualTablesTool(
                       (c === 'u' || c === 'U') &&
                       cleanedSql.substring(i, i + 5).toUpperCase() === 'USING' &&
                       i > 0 && /\s/.test(cleanedSql[i - 1] ?? "") &&
-                      (i + 5 === cleanedSql.length || /\s/.test(cleanedSql[i + 5] ?? ""))
+                      (i + 5 === cleanedSql.length || /[\s"'`[]/.test(cleanedSql[i + 5] ?? ""))
                     ) {
                       usingIndex = i;
                       break;
