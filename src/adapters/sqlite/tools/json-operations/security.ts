@@ -291,6 +291,13 @@ export function createJsonSecurityScanTool(
 
         const issues = [...issueMap.values()];
 
+        const hasCriticalIssue = issues.some(
+          (i) =>
+            i.type === "sql_injection_pattern" ||
+            i.type === "cmd_injection_pattern" ||
+            i.type === "xss_pattern",
+        );
+
         const response: {
           success: boolean;
           scannedRows: number;
@@ -300,7 +307,11 @@ export function createJsonSecurityScanTool(
           success: true,
           scannedRows: rows.length,
           riskLevel:
-            issues.length === 0 ? "low" : issues.length < 3 ? "medium" : "high",
+            issues.length === 0
+              ? "low"
+              : hasCriticalIssue || issues.length >= 3
+                ? "high"
+                : "medium",
         };
         if (issues.length > 0) response.issues = issues;
 
