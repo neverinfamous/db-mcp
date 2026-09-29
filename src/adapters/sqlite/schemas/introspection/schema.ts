@@ -137,9 +137,9 @@ export const SchemaSnapshotSchema = z
       z
         .boolean()
         .optional()
-        .default(true)
+        .default(false)
         .describe(
-          "Omit column details from tables section for reduced payload (default: true)",
+          "Omit column details from tables section for reduced payload (default: false)",
         )
     ),
     excludeSystemTables: z.preprocess(
