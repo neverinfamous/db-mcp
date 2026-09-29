@@ -105,10 +105,14 @@ export function createDropVirtualTableTool(
               `${baseTableName}_ai`,
               `${baseTableName}_ad`,
               `${baseTableName}_au`,
+              `${baseTableName}_bi`,
+              `${baseTableName}_bd`,
+              `${baseTableName}_bu`,
             ];
 
+            const placeholders = triggerNamesToSearch.map(() => 'name COLLATE NOCASE = ?').join(' OR ');
             const triggersResult = await adapter.executeReadQuery(
-              `SELECT name FROM ${safeSchemaPrefix}sqlite_master WHERE type='trigger' AND (name COLLATE NOCASE = ? OR name COLLATE NOCASE = ? OR name COLLATE NOCASE = ?)`,
+              `SELECT name FROM ${safeSchemaPrefix}sqlite_master WHERE type='trigger' AND (${placeholders})`,
               [...triggerNamesToSearch],
             );
 
