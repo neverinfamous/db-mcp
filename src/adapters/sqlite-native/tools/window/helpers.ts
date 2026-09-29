@@ -242,7 +242,9 @@ export async function resolveSelectColumns(
     "blob",
     "doc",
     "json",
-    "jsonb"
+    "jsonb",
+    "embedding",
+    "vector"
   ];
 
   const excluded: string[] = [];

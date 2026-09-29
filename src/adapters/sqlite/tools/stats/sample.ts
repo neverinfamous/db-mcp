@@ -80,7 +80,9 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
             "blob",
             "doc",
             "json",
-            "jsonb"
+            "jsonb",
+            "embedding",
+            "vector"
           ];
           const cols = tableInfo.columns ?? [];
           const excluded: string[] = [];
