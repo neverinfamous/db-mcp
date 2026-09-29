@@ -406,7 +406,15 @@ export function createTextSplitTool(adapter: SqliteAdapter): ToolDefinition {
             isRowidError = true;
           }
           if (isRowidError) {
-            const fallbackSql = sql.replace("rowid as __rowid, ", "");
+            const tableInfo = await adapter.executeReadQuery(`PRAGMA table_info(${table})`);
+            const pkCol = tableInfo.rows?.find((r) => "pk" in r && Number(r.pk) > 0);
+            let fallbackSql;
+            if (pkCol?.["name"] !== undefined && typeof pkCol["name"] === "string") {
+              const pkName = quoteIdentifier(pkCol["name"]);
+              fallbackSql = sql.replace("rowid as id, ", `${pkName} as id, `).replace("rowid as __rowid, ", `${pkName} as __rowid, `);
+            } else {
+              fallbackSql = sql.replace("rowid as id, ", "").replace("rowid as __rowid, ", "");
+            }
             result = await adapter.executeReadQuery(fallbackSql, queryParams);
           } else {
             throw error;
