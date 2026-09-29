@@ -112,9 +112,16 @@ export function createAnalyzeCsvSchemaTool(
           options.push(`delimiter='${input.delimiter.replace(/'/g, "''")}'`);
         }
 
-        await adapter.executeWriteQuery(
-          `CREATE VIRTUAL TABLE temp."${tempName}" USING csv(${options.join(", ")})`,
-        );
+        try {
+          await adapter.executeWriteQuery(
+            `CREATE VIRTUAL TABLE temp."${tempName}" USING csv(${options.join(", ")})`,
+          );
+        } catch (error: unknown) {
+          if (error instanceof Error && error.message.includes("vtable constructor failed")) {
+            throw new ValidationError("Virtual table construction failed. The CSV file is likely completely empty or severely malformed.", "VTABLE_CREATION_FAILED", { cause: error });
+          }
+          throw error;
+        }
 
         const colResult = await adapter.executeWriteQuery(
           `PRAGMA temp.table_info("${tempName}")`,
