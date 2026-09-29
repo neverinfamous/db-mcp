@@ -105,7 +105,7 @@ export function createDependencyGraphTool(
           if (finalNodes.length === 0) {
             return {
               success: false,
-              error: `Table '${input.table}' is excluded from results (likely because it is a system table). Pass excludeSystemTables: false to include it.`,
+              error: `Table '${input.table}' is excluded from results (likely because it is a system table). SQLite internal tables are always excluded. For SpatiaLite tables, pass excludeSystemTables: false to include them.`,
               code: "VALIDATION_ERROR",
               category: "validation",
               recoverable: false,
