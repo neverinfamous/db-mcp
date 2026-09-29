@@ -245,14 +245,7 @@ export const WindowRankSchema = z.object({
   selectColumns: z.array(z.string()).optional().describe("Columns to include in result (default: all non-blob columns)"),
 });
 
-export const StatsWindowRankOutputSchema = z
-  .object({
-    success: z.boolean(),
-    rows: z.array(StatsRowRecordSchema).optional(),
-    totalRows: z.number().optional(),
-    truncated: z.boolean().optional(),
-  })
-  .extend(ErrorFieldsMixin.shape);
+
 
 export const WindowLagLeadSchema = z.object({
   table: z.string().trim().min(1).describe("Table name"),
@@ -265,14 +258,7 @@ export const WindowLagLeadSchema = z.object({
   selectColumns: z.array(z.string()).optional().describe("Columns to include in result (default: all non-blob columns)"),
 });
 
-export const StatsWindowLagLeadOutputSchema = z
-  .object({
-    success: z.boolean(),
-    rows: z.array(StatsRowRecordSchema).optional(),
-    totalRows: z.number().optional(),
-    truncated: z.boolean().optional(),
-  })
-  .extend(ErrorFieldsMixin.shape);
+
 
 export const WindowNtileSchema = z.object({
   table: z.string().trim().min(1).describe("Table name"),
@@ -282,14 +268,7 @@ export const WindowNtileSchema = z.object({
   selectColumns: z.array(z.string()).optional().describe("Columns to include in result (default: all non-blob columns)"),
 });
 
-export const StatsWindowNtileOutputSchema = z
-  .object({
-    success: z.boolean(),
-    rows: z.array(StatsRowRecordSchema).optional(),
-    totalRows: z.number().optional(),
-    truncated: z.boolean().optional(),
-  })
-  .extend(ErrorFieldsMixin.shape);
+
 
 export type WindowRankInput = z.infer<typeof WindowRankSchema>;
 export type WindowLagLeadInput = z.infer<typeof WindowLagLeadSchema>;

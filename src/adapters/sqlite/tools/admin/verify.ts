@@ -232,9 +232,6 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
         sql += " ORDER BY tbl_name, name";
 
         const result = await adapter.executeReadQuery(sql, queryParams);
-        if (result.rows?.length === 0) {
-          throw new Error(`DEBUG_EMPTY: sql=${sql}, params=${JSON.stringify(queryParams)}, schema=${schema}, tableNameStr=${tableNameStr}`);
-        }
 
         const indexes: {
           name: string;
@@ -256,10 +253,6 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
             continue;
           }
           validIndexes.push(row);
-        }
-
-        if (validIndexes.length === 0) {
-          throw new Error(`DEBUG_EMPTY_VALID: rawIndexes length=${rawIndexes.length}, first=${JSON.stringify(rawIndexes[0])}`);
         }
 
         for (let i = 0; i < validIndexes.length; i += BATCH_SIZE) {

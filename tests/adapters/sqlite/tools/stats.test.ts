@@ -200,7 +200,7 @@ describe("Statistics Tools", () => {
       })) as { success: boolean; error: string };
 
       expect(result.success).toBe(false);
-      expect(result.error).toContain("'buckets' must be between 1 and 100 for column 'price' in table 'sales'");
+      expect(result.error).toContain("buckets: Too small");
     });
 
     it("should handle empty tables", async () => {

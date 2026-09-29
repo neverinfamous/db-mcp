@@ -216,7 +216,7 @@ describe("createIndexStatsTool", () => {
   it("should filter by table", async () => {
     const adapter = createMockAdapter();
     adapter.executeReadQuery.mockImplementation((sql: string) => {
-      if (sql.includes("pragma_table_list")) return Promise.resolve({ rows: [{ "1": 1 }] });
+      if (sql.includes("pragma_table_list")) return Promise.resolve({ rows: [{ schema: "main", name: "users" }] });
       if (sql.includes("SELECT 1 FROM sqlite_master")) return Promise.resolve({ rows: [{ "1": 1 }] });
       if (sql.includes("sqlite_master")) return Promise.resolve({ rows: [] });
       return Promise.resolve({ rows: [] });

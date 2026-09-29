@@ -288,7 +288,6 @@ describe("Tool Output Schema Invariants (Native)", () => {
       ["sqlite_window_running_total", "WindowRunningTotalOutputSchema"],
       ["sqlite_window_moving_avg", "WindowMovingAvgOutputSchema"],
       ["sqlite_window_ntile", "WindowNtileOutputSchema"],
-      ["sqlite.stats.windowNtile", "StatsWindowNtileOutputSchema"],
 
       // Transaction tools
       ["sqlite_transaction_begin", "TransactionBeginOutputSchema"],
