@@ -41,20 +41,6 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
         });
         const input = HistogramSchema.parse(aliasedParams);
         const queryParams1: unknown[] = [];
-        if (input.buckets < 1 || input.buckets > 100) {
-          throw new ValidationError(
-            `'buckets' must be between 1 and 100 for column '${input.column}' in table '${input.table}'`,
-            "INVALID_INPUT",
-            {
-              details: {
-                resourceType: "column",
-                resourceName: input.column,
-                tableName: input.table,
-              },
-            },
-          );
-        }
-
         await validateColumnExists(adapter, input.table, input.column);
         await validateNumericColumn(adapter, input.table, input.column);
 
