@@ -128,6 +128,7 @@ export const MigrationRecordSchema = z.object({
   description: z
     .string()
     .max(1024, "Description must be 1024 characters or less")
+    .nullable()
     .optional()
     .describe("Human-readable description of the migration"),
   migrationSql: z
@@ -138,19 +139,22 @@ export const MigrationRecordSchema = z.object({
     .string()
     .optional()
     .describe("The DDL/SQL statements applied (alias for migrationSql). Note: Either sql or migrationSql MUST be provided."),
-  rollbackSql: z.string().optional().describe("SQL to reverse this migration"),
+  rollbackSql: z.string().nullable().optional().describe("SQL to reverse this migration"),
   sourceSystem: z
     .string()
     .max(50, "Source system must be 50 characters or less")
+    .nullable()
     .optional()
     .describe("Origin system (e.g., 'manual', 'agent', 'prisma')"),
   appliedBy: z
     .string()
     .max(100, "Applied by must be 100 characters or less")
+    .nullable()
     .optional()
     .describe("Who/what applied this migration (e.g., agent name, user)"),
   appliedAt: z
     .string()
+    .nullable()
     .optional()
     .describe("ISO 8601 timestamp of when it was applied (defaults to now). MUST be a valid timestamp string."),
 }).strict();
