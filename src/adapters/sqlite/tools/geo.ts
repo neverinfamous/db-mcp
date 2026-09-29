@@ -424,43 +424,62 @@ function createGeoClusterTool(adapter: SqliteAdapter): ToolDefinition {
           // validateWhereClause() removed
         }
 
-        // Use ROUND to create grid cells. Cast to REAL to prevent integer division bugs.
-        // We shift longitudes > 180 - (gridSize/2) by -360 degrees to seamlessly wrap across the dateline.
-        const sql = `SELECT
-                  ROUND(CAST(${latColumn} AS REAL) / ?) * ? as grid_lat,
-                  CASE 
-                    WHEN ROUND(CAST(${lonColumn} AS REAL) / ?) * ? = 180 THEN -180
-                    ELSE ROUND(CAST(${lonColumn} AS REAL) / ?) * ?
-                  END as grid_lon,
-                  COUNT(*) as point_count,
-                  AVG(CAST(${latColumn} AS REAL)) as center_lat,
-                  AVG(
-                    CASE 
-                      WHEN (CASE 
-                              WHEN ROUND(CAST(${lonColumn} AS REAL) / ?) * ? = 180 THEN -180
-                              ELSE ROUND(CAST(${lonColumn} AS REAL) / ?) * ?
-                            END) = -180 AND CAST(${lonColumn} AS REAL) > 0 
-                      THEN CAST(${lonColumn} AS REAL) - 360
-                      ELSE CAST(${lonColumn} AS REAL)
-                    END
-                  ) as center_lon
-              FROM ${table}
-              ${(() => {
-                const { sql: wSql, params: wParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
-                const notNullCond = `${latColumn} IS NOT NULL AND ${lonColumn} IS NOT NULL`;
-                if (wSql) {
-                  queryParams.push(...wParams);
-                  return `WHERE ${notNullCond} AND (${wSql})`;
-                }
-                return `WHERE ${notNullCond}`;
-              })()}
-              GROUP BY grid_lat, grid_lon
-              ORDER BY point_count DESC
-              LIMIT ?`;
+        // Use a CTE to robustly handle dateline wrapping and grid generation.
+        // We shift all longitudes to [0, 360) space for consistent grid clustering,
+        // then shift the resulting grid centers back to [-180, 180).
+        const whereSection = (() => {
+          const { sql: wSql, params: wParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
+          const notNullCond = `${latColumn} IS NOT NULL AND ${lonColumn} IS NOT NULL`;
+          if (wSql) {
+            queryParams.push(...wParams);
+            return `WHERE ${notNullCond} AND (${wSql})`;
+          }
+          return `WHERE ${notNullCond}`;
+        })();
+
+        const sql = `
+WITH normalized_points AS (
+  SELECT 
+    *,
+    CASE WHEN CAST(${lonColumn} AS REAL) < 0 THEN CAST(${lonColumn} AS REAL) + 360 ELSE CAST(${lonColumn} AS REAL) END as lon_360
+  FROM ${table}
+  ${whereSection}
+),
+gridded_points AS (
+  SELECT
+    *,
+    ROUND(CAST(${latColumn} AS REAL) / ?) * ? as grid_lat,
+    CASE 
+      WHEN ROUND(lon_360 / ?) * ? >= 360 THEN ROUND(lon_360 / ?) * ? - 360 
+      ELSE ROUND(lon_360 / ?) * ? 
+    END as grid_lon_360
+  FROM normalized_points
+),
+final_grid AS (
+  SELECT
+    *,
+    CASE WHEN grid_lon_360 > 180 THEN grid_lon_360 - 360 ELSE grid_lon_360 END as grid_lon
+  FROM gridded_points
+)
+SELECT 
+  grid_lat,
+  grid_lon,
+  COUNT(*) as point_count,
+  AVG(CAST(${latColumn} AS REAL)) as center_lat,
+  AVG(
+    CASE 
+      WHEN grid_lon > 90 AND CAST(${lonColumn} AS REAL) < 0 THEN CAST(${lonColumn} AS REAL) + 360
+      WHEN grid_lon < -90 AND CAST(${lonColumn} AS REAL) > 0 THEN CAST(${lonColumn} AS REAL) - 360
+      ELSE CAST(${lonColumn} AS REAL)
+    END
+  ) as center_lon
+FROM final_grid
+GROUP BY grid_lat, grid_lon
+ORDER BY point_count DESC
+LIMIT ?`;
 
         const finalQueryParams = [
             input.gridSize, input.gridSize,
-            input.gridSize, input.gridSize, input.gridSize, input.gridSize,
             input.gridSize, input.gridSize, input.gridSize, input.gridSize,
             ...queryParams,
             input.limit
