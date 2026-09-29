@@ -191,8 +191,8 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
             ) {
               baseSql = baseSql.replace(/^SELECT\s+rowid,/i, "SELECT NULL as rowid,");
               const orderClause = pkColumns.length > 0 ? ` ORDER BY ${pkColumns.map(pk => quoteIdentifier(pk) + " ASC").join(", ")}` : (hasIdColumn ? ' ORDER BY "id" ASC' : '');
-              baseSql = baseSql.replace(/\s+ORDER BY rowid ASC/i, orderClause);
-              const fallbackSql = baseSql + ` LIMIT ${batchSize} OFFSET ${offset}`;
+              baseSql = baseSql.replace(/\s+ORDER BY rowid ASC$/i, orderClause);
+              const fallbackSql = baseSql + ` LIMIT ${batchSize} OFFSET ${offset};`
               result = await adapter.executeReadQuery(fallbackSql, queryParams);
             } else {
               throw error;
