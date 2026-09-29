@@ -83,7 +83,7 @@ export function createTextNormalizeTool(
           }
           if (isRowidError) {
             const tableInfo = await adapter.executeReadQuery(`PRAGMA table_info(${table})`);
-            const pkCol = tableInfo.rows?.find((r) => "pk" in r && Number(r.pk) > 0);
+            const pkCol = tableInfo.rows?.find((r) => "pk" in r && Number(r['pk']) > 0);
             let fallbackSql;
             if (pkCol?.["name"] !== undefined && typeof pkCol["name"] === "string") {
               const pkName = quoteIdentifier(pkCol["name"]);
@@ -260,7 +260,7 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
           }
           if (isRowidError) {
             const tableInfo = await adapter.executeReadQuery(`PRAGMA table_info(${table})`);
-            const pkCol = tableInfo.rows?.find((r) => "pk" in r && Number(r.pk) > 0);
+            const pkCol = tableInfo.rows?.find((r) => "pk" in r && Number(r['pk']) > 0);
             let fallbackSql;
             if (pkCol?.["name"] !== undefined && typeof pkCol["name"] === "string") {
               const pkName = quoteIdentifier(pkCol["name"]);
