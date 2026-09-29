@@ -263,6 +263,8 @@ if (!skipVerify) {
         "vector_layers_field_infos", "vector_layers_statistics",
         "test_articles_fts", "test_articles_fts_config", "test_articles_fts_content",
         "test_articles_fts_data", "test_articles_fts_docsize", "test_articles_fts_idx",
+        "test_embeddings_fts", "test_embeddings_fts_config", "test_embeddings_fts_content",
+        "test_embeddings_fts_data", "test_embeddings_fts_docsize", "test_embeddings_fts_idx",
         "_mcp_migrations"
     ];
 
