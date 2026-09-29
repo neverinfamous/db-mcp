@@ -5,7 +5,8 @@
 ```javascript
 sqlite_integrity_check({ maxErrors: 10 }); // check for corruption
 sqlite_optimize({ analyze: true, reindex: true }); // optimize performance
-sqlite_vacuum(); // reclaim space in main DB
+sqlite_vacuum(); // reclaim space in main DB and run ANALYZE
+sqlite_vacuum({ analyze: false }); // reclaim space in main DB without running ANALYZE
 sqlite_vacuum({ schema: "archive" }); // reclaim space in attached DB
 sqlite_analyze({ table: "orders" }); // update statistics for query planner
 sqlite_dbstat(); // storage stats (⚠️ summarize native-only; WASM returns counts only)
@@ -81,7 +82,9 @@ sqlite_drop_view({ viewName: "active_orders" });
 ## Virtual Tables
 
 ```javascript
-sqlite_list_virtual_tables(); // list FTS5, R-Tree, CSV tables
+sqlite_list_virtual_tables(); // list all FTS5, R-Tree, CSV tables
+sqlite_list_virtual_tables({ pattern: "fts_%" }); // list virtual tables matching LIKE pattern
+
 sqlite_virtual_table_info({ tableName: "articles_fts" }); // module and column info
 sqlite_drop_virtual_table({ tableName: "old_fts", ifExists: true });
 ```
