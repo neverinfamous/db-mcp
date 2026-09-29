@@ -61,6 +61,7 @@ export const RegexExtractSchema = z.object({
     coerceNumber,
     z.number().int().min(0).optional().describe("Offset for pagination"),
   ),
+  includeRowData: z.boolean().optional().default(true).describe("If true, returns the entire row. If false, returns only the matched value to save bandwidth."),
 });
 
 export const RegexMatchSchema = z.object({
@@ -94,6 +95,7 @@ export const RegexMatchSchema = z.object({
     coerceNumber,
     z.number().int().min(0).optional().describe("Offset for pagination"),
   ),
+  includeRowData: z.boolean().optional().default(true).describe("If true, returns the entire row. If false, returns only the matched value to save bandwidth."),
 });
 
 export type RegexExtractInput = z.infer<typeof RegexExtractSchema>;

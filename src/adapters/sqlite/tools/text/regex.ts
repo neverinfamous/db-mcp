@@ -134,7 +134,28 @@ export function createRegexExtractTool(adapter: SqliteAdapter): ToolDefinition {
         const table = quoteIdentifier(input.table);
         await validateColumnExists(adapter, input.table, input.column);
 
-        let sql = `SELECT * FROM ${table}`;
+        const quotedCol = quoteIdentifier(input.column);
+        const selectCols = input.includeRowData ? "*" : quotedCol;
+        let sql = `SELECT rowid as __mcp_rowid__, ${selectCols} FROM ${table}`;
+        
+        try {
+          await adapter.executeReadQuery(`SELECT rowid FROM ${table} LIMIT 1`);
+        } catch (err: unknown) {
+          const isRowidError = err instanceof Error && (err.message.includes("no such column: rowid") || err.message.includes("Column 'rowid' not found"));
+          if (isRowidError) {
+            const tableInfo = await adapter.executeReadQuery(`PRAGMA table_info(${table})`);
+            const pkCol = tableInfo.rows?.find(r => Number(r["pk"]) > 0);
+            if (pkCol?.["name"] !== undefined && typeof pkCol["name"] === "string") {
+              const pkName = quoteIdentifier(pkCol["name"]);
+              sql = `SELECT ${pkName} as __mcp_rowid__, ${selectCols} FROM ${table}`;
+            } else {
+              sql = `SELECT ${selectCols} FROM ${table}`;
+            }
+          } else {
+            throw err;
+          }
+        }
+
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
           if (whereSql !== "") {
@@ -190,7 +211,14 @@ export function createRegexExtractTool(adapter: SqliteAdapter): ToolDefinition {
             if (extracted !== undefined && row) {
               matchesFound++;
               if (matchesFound > targetOffset) {
-                extracts.push({ ...row, extracted });
+                const cleanRow = { ...row };
+                if (!input.includeRowData && cleanRow["__mcp_rowid__"] !== undefined) {
+                  cleanRow["rowid"] = cleanRow["__mcp_rowid__"];
+                  delete cleanRow["__mcp_rowid__"];
+                } else if (cleanRow["__mcp_rowid__"] !== undefined) {
+                  delete cleanRow["__mcp_rowid__"];
+                }
+                extracts.push({ ...cleanRow, extracted });
               }
             }
           }
@@ -232,7 +260,28 @@ export function createRegexMatchTool(adapter: SqliteAdapter): ToolDefinition {
         const table = quoteIdentifier(input.table);
         await validateColumnExists(adapter, input.table, input.column);
 
-        let sql = `SELECT * FROM ${table}`;
+        const quotedCol = quoteIdentifier(input.column);
+        const selectCols = input.includeRowData ? "*" : quotedCol;
+        let sql = `SELECT rowid as __mcp_rowid__, ${selectCols} FROM ${table}`;
+        
+        try {
+          await adapter.executeReadQuery(`SELECT rowid FROM ${table} LIMIT 1`);
+        } catch (err: unknown) {
+          const isRowidError = err instanceof Error && (err.message.includes("no such column: rowid") || err.message.includes("Column 'rowid' not found"));
+          if (isRowidError) {
+            const tableInfo = await adapter.executeReadQuery(`PRAGMA table_info(${table})`);
+            const pkCol = tableInfo.rows?.find(r => Number(r["pk"]) > 0);
+            if (pkCol?.["name"] !== undefined && typeof pkCol["name"] === "string") {
+              const pkName = quoteIdentifier(pkCol["name"]);
+              sql = `SELECT ${pkName} as __mcp_rowid__, ${selectCols} FROM ${table}`;
+            } else {
+              sql = `SELECT ${selectCols} FROM ${table}`;
+            }
+          } else {
+            throw err;
+          }
+        }
+
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
           if (whereSql !== "") {
@@ -287,7 +336,14 @@ export function createRegexMatchTool(adapter: SqliteAdapter): ToolDefinition {
             if (matchResults[i] && row) {
               matchesFound++;
               if (matchesFound > targetOffset) {
-                matches.push({ ...row });
+                const cleanRow = { ...row };
+                if (!input.includeRowData && cleanRow["__mcp_rowid__"] !== undefined) {
+                  cleanRow["rowid"] = cleanRow["__mcp_rowid__"];
+                  delete cleanRow["__mcp_rowid__"];
+                } else if (cleanRow["__mcp_rowid__"] !== undefined) {
+                  delete cleanRow["__mcp_rowid__"];
+                }
+                matches.push(cleanRow);
               }
             }
           }
