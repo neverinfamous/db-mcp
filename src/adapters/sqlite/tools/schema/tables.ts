@@ -503,9 +503,9 @@ export function createDescribeTableTool(
               const baseName = parsed.schema ? parsed.table : input.table;
               const safeLiteral = `'${baseName.replace(/'/g, "''")}'`;
               
-              let ddlQuery = `SELECT sql FROM sqlite_master WHERE type IN ('table', 'view') AND name = ${safeLiteral}`;
+              let ddlQuery = `SELECT sql FROM sqlite_master WHERE type IN ('table', 'view') AND name = ${safeLiteral} COLLATE NOCASE`;
               if (schemaName) {
-                ddlQuery = `SELECT sql FROM ${quoteSingleIdentifier(schemaName)}.sqlite_master WHERE type IN ('table', 'view') AND name = ${safeLiteral}`;
+                ddlQuery = `SELECT sql FROM ${quoteSingleIdentifier(schemaName)}.sqlite_master WHERE type IN ('table', 'view') AND name = ${safeLiteral} COLLATE NOCASE`;
               }
               const ddlResult = await adapter.executeReadQuery(ddlQuery);
               const ddl = (ddlResult.rows?.[0]?.["sql"] as string) ?? "";
