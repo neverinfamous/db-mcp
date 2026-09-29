@@ -145,6 +145,17 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
               sourcePath: input.sourcePath,
             };
           }
+          if (!fs.statSync(resolvedPath).isFile()) {
+            return {
+              ...formatHandlerError(
+                new ValidationError(
+                  `Source path must be a file, not a directory: ${input.sourcePath}`,
+                  "FILE_NOT_FOUND",
+                ),
+              ),
+              sourcePath: input.sourcePath,
+            };
+          }
           escapedPath = resolvedPath.replace(/'/g, "''");
         } catch (error: unknown) {
           return {
@@ -191,6 +202,18 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
               new ValidationError(
                 `Source file not found: ${input.sourcePath}`,
                 "FILE_NOT_FOUND"
+              ),
+            ),
+            sourcePath: input.sourcePath,
+          };
+        }
+
+        if (!fs.statSync(resolvedPath).isFile()) {
+          return {
+            ...formatHandlerError(
+              new ValidationError(
+                `Source path must be a file, not a directory: ${input.sourcePath}`,
+                "FILE_NOT_FOUND",
               ),
             ),
             sourcePath: input.sourcePath,

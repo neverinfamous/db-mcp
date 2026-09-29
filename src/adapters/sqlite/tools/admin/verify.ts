@@ -83,6 +83,17 @@ export function createVerifyBackupTool(adapter: SqliteAdapter): ToolDefinition {
                 backupPath: input.backupPath,
               };
             }
+            if (!fs.statSync(resolvedPath).isFile()) {
+              return {
+                ...formatHandlerError(
+                  new ValidationError(
+                    `Backup path must be a file, not a directory: ${input.backupPath}`,
+                    "FILE_NOT_FOUND",
+                  ),
+                ),
+                backupPath: input.backupPath,
+              };
+            }
             escapedPath = resolvedPath.replace(/'/g, "''");
           } catch (error: unknown) {
             return {
@@ -116,6 +127,18 @@ export function createVerifyBackupTool(adapter: SqliteAdapter): ToolDefinition {
               ...formatHandlerError(
                 new ValidationError(
                   `Backup file not found: ${input.backupPath}`,
+                  "FILE_NOT_FOUND",
+                ),
+              ),
+              backupPath: input.backupPath,
+            };
+          }
+
+          if (!fs.statSync(resolvedPath).isFile()) {
+            return {
+              ...formatHandlerError(
+                new ValidationError(
+                  `Backup path must be a file, not a directory: ${input.backupPath}`,
                   "FILE_NOT_FOUND",
                 ),
               ),
