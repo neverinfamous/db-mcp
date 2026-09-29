@@ -71,13 +71,14 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
         // Use contentTable if specified, otherwise use sourceTable
         const effectiveContentTable = input.contentTable ?? input.sourceTable;
 
-        if (targetTableName === effectiveContentTable) {
+        if (targetTableName.toLowerCase() === effectiveContentTable.toLowerCase()) {
           throw new ValidationError(
             "FTS table name cannot be the same as the source table or content table",
           );
         }
 
-        if (new Set(input.columns).size !== input.columns.length) {
+        const lowerColumns = input.columns.map(c => c.toLowerCase());
+        if (new Set(lowerColumns).size !== input.columns.length) {
           throw new ValidationError(
             "Duplicate column names are not allowed in 'columns'",
           );
