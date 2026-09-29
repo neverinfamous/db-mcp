@@ -103,10 +103,10 @@ export const StatsSummaryOutputSchema = z
   .extend(ErrorFieldsMixin.shape);
 
 export const BasicStatsSchema = z.object({
-  table: z.string().describe("Table name"),
-  tableName: z.string().optional().describe("Alias for table name"),
-  column: z.string().describe("Numeric column for statistics"),
-  columnName: z.string().optional().describe("Alias for column name"),
+  table: z.string().trim().min(1).describe("Table name"),
+  tableName: z.string().trim().min(1).optional().describe("Alias for table name"),
+  column: z.string().trim().min(1).describe("Numeric column for statistics"),
+  columnName: z.string().trim().min(1).optional().describe("Alias for column name"),
   conditions: z
     .array(WhereConditionSchema)
     .optional()
@@ -118,10 +118,10 @@ export const BasicStatsSchema = z.object({
 });
 
 export const StatsCountSchema = z.object({
-  table: z.string().describe("Table name"),
-  tableName: z.string().optional().describe("Alias for table name"),
-  column: z.string().optional().describe("Column to count (default: *)"),
-  columnName: z.string().optional().describe("Alias for column name"),
+  table: z.string().trim().min(1).describe("Table name"),
+  tableName: z.string().trim().min(1).optional().describe("Alias for table name"),
+  column: z.string().trim().min(1).optional().describe("Column to count (default: *)"),
+  columnName: z.string().trim().min(1).optional().describe("Alias for column name"),
   distinct: z.preprocess(coerceBoolean, z.boolean().optional().default(false).describe("Whether to count only distinct values")),
   conditions: z
     .array(WhereConditionSchema)
@@ -134,12 +134,12 @@ export const StatsCountSchema = z.object({
 });
 
 export const GroupByStatsSchema = z.object({
-  table: z.string().optional().describe("Table name"),
-  tableName: z.string().optional().describe("Alias for table name"),
-  valueColumn: z.string().optional().describe("Column for statistical value"),
-  column: z.string().optional().describe("Alias for valueColumn"),
-  groupByColumn: z.string().optional().describe("Column to group by"),
-  groupBy: z.string().optional().describe("Alias for groupByColumn"),
+  table: z.string().trim().min(1).optional().describe("Table name"),
+  tableName: z.string().trim().min(1).optional().describe("Alias for table name"),
+  valueColumn: z.string().trim().min(1).optional().describe("Column for statistical value"),
+  column: z.string().trim().min(1).optional().describe("Alias for valueColumn"),
+  groupByColumn: z.string().trim().min(1).optional().describe("Column to group by"),
+  groupBy: z.string().trim().min(1).optional().describe("Alias for groupByColumn"),
   stat: z
     .string()
     .optional()
@@ -165,8 +165,8 @@ export const GroupByStatsSchema = z.object({
 });
 
 export const TopNSchema = z.object({
-  table: z.string().describe("Table name"),
-  column: z.string().describe("Column to rank"),
+  table: z.string().trim().min(1).describe("Table name"),
+  column: z.string().trim().min(1).describe("Column to rank"),
   n: z.preprocess(
     coerceNumber,
     z.number().int().min(1).max(1000).optional().default(10).describe("Number of top values"),
@@ -195,8 +195,8 @@ export const TopNSchema = z.object({
 });
 
 export const DistinctValuesSchema = z.object({
-  table: z.string().describe("Table name"),
-  column: z.string().describe("Column to get distinct values"),
+  table: z.string().trim().min(1).describe("Table name"),
+  column: z.string().trim().min(1).describe("Column to get distinct values"),
   limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(100).describe("Maximum number of distinct values to return")),
   conditions: z
     .array(WhereConditionSchema)
@@ -209,8 +209,8 @@ export const DistinctValuesSchema = z.object({
 });
 
 export const SummaryStatsSchema = z.object({
-  table: z.string().describe("Table name"),
-  tableName: z.string().optional().describe("Alias for table name"),
+  table: z.string().trim().min(1).describe("Table name"),
+  tableName: z.string().trim().min(1).optional().describe("Alias for table name"),
   columns: z
     .array(z.string())
     .max(100)

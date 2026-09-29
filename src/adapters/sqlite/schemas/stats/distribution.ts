@@ -67,10 +67,10 @@ export const StatsHistogramOutputSchema = z
   .extend(ErrorFieldsMixin.shape);
 
 export const HistogramSchema = z.object({
-  table: z.string().describe("Table name"),
-  tableName: z.string().optional().describe("Alias for table name"),
-  column: z.string().describe("Numeric column"),
-  columnName: z.string().optional().describe("Alias for column name"),
+  table: z.string().trim().min(1).describe("Table name"),
+  tableName: z.string().trim().min(1).optional().describe("Alias for table name"),
+  column: z.string().trim().min(1).describe("Numeric column"),
+  columnName: z.string().trim().min(1).optional().describe("Alias for column name"),
   buckets: z.preprocess(
     coerceNumber,
     z.number().int().min(1).max(100).optional().default(10).describe("Number of buckets"),
@@ -86,8 +86,8 @@ export const HistogramSchema = z.object({
 });
 
 export const PercentileSchema = z.object({
-  table: z.string().describe("Table name"),
-  column: z.string().describe("Numeric column"),
+  table: z.string().trim().min(1).describe("Table name"),
+  column: z.string().trim().min(1).describe("Numeric column"),
   percentiles: z.array(z.preprocess(coerceNumber, z.number().min(0).max(100))).max(100).describe("Percentiles to compute"),
   conditions: z
     .array(WhereConditionSchema)
@@ -100,10 +100,10 @@ export const PercentileSchema = z.object({
 });
 
 export const FrequencySchema = z.object({
-  table: z.string().describe("Table name"),
-  tableName: z.string().optional().describe("Alias for table name"),
-  column: z.string().describe("Column to count frequency"),
-  columnName: z.string().optional().describe("Alias for column name"),
+  table: z.string().trim().min(1).describe("Table name"),
+  tableName: z.string().trim().min(1).optional().describe("Alias for table name"),
+  column: z.string().trim().min(1).describe("Column to count frequency"),
+  columnName: z.string().trim().min(1).optional().describe("Alias for column name"),
   limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(20).describe("Maximum number of frequency buckets to return")),
   conditions: z
     .array(WhereConditionSchema)
