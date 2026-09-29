@@ -479,9 +479,11 @@ ORDER BY point_count DESC
 LIMIT ?`;
 
         const finalQueryParams = [
-            input.gridSize, input.gridSize,
-            input.gridSize, input.gridSize, input.gridSize, input.gridSize,
             ...queryParams,
+            input.gridSize, input.gridSize,
+            input.gridSize, input.gridSize,
+            input.gridSize, input.gridSize,
+            input.gridSize, input.gridSize,
             input.limit
         ];
         
