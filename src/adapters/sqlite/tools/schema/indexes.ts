@@ -298,9 +298,9 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
           let existsParams: string[];
           if (schemaPrefix) {
             if (schemaPrefix.toLowerCase() === "temp") {
-              existsQuery = `SELECT 1 FROM sqlite_temp_master WHERE type='index' AND name=? COLLATE NOCASE`;
+              existsQuery = `SELECT tbl_name FROM sqlite_temp_master WHERE type='index' AND name=? COLLATE NOCASE`;
             } else {
-              existsQuery = `SELECT 1 FROM ${quoteIdentifier(schemaPrefix)}.sqlite_master WHERE type='index' AND name=? COLLATE NOCASE`;
+              existsQuery = `SELECT tbl_name FROM ${quoteIdentifier(schemaPrefix)}.sqlite_master WHERE type='index' AND name=? COLLATE NOCASE`;
             }
             existsParams = [actualIndexName];
           } else {
@@ -308,16 +308,29 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
             const schemas = (dbsResult.rows ?? []).map((row) => row["name"] as string);
             const queries = schemas.map((schema) => {
               if (schema.toLowerCase() === "temp") {
-                return `SELECT 1 FROM sqlite_temp_master WHERE type='index' AND name=? COLLATE NOCASE`;
+                return `SELECT tbl_name FROM sqlite_temp_master WHERE type='index' AND name=? COLLATE NOCASE`;
               }
-              return `SELECT 1 FROM ${quoteIdentifier(schema)}.sqlite_master WHERE type='index' AND name=? COLLATE NOCASE`;
+              return `SELECT tbl_name FROM ${quoteIdentifier(schema)}.sqlite_master WHERE type='index' AND name=? COLLATE NOCASE`;
             });
             existsQuery = queries.join(" UNION ALL ");
             existsParams = Array.from({ length: schemas.length }, () => actualIndexName);
           }
 
           const existsResult = await adapter.executeReadQuery(existsQuery, existsParams);
-          indexExisted = (existsResult.rows?.length ?? 0) > 0;
+          if (existsResult.rows && existsResult.rows.length > 0) {
+            const firstRow = existsResult.rows[0];
+            if (firstRow) {
+              const existingTable = firstRow["tbl_name"] as string;
+              if (existingTable.toLowerCase() !== actualTableName.toLowerCase()) {
+                return formatHandlerError(
+                  new ValidationError(
+                    `Index '${actualIndexName}' already exists on a different table ('${existingTable}')`,
+                  )
+                );
+              }
+            }
+            indexExisted = true;
+          }
         } catch (error: unknown) {
           return formatHandlerError(error);
         }
