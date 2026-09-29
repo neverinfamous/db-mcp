@@ -73,21 +73,10 @@ export async function captureSchemaSnapshot(
   const stats = { tables: 0, views: 0, indexes: 0, triggers: 0 };
 
   if (sections.includes("tables")) {
-    // Prefer schema manager if available, fallback to raw query
-    const sm: unknown = "schemaManager" in adapter ? (Reflect.get(adapter, "schemaManager") as unknown) : undefined;
-    let tablesList: string[];
-
-    const isSmObj = typeof sm === "object" && sm !== null;
-    const getRawFn = isSmObj ? (Reflect.get(sm, "getRawTableNames") as unknown) : undefined;
-
-    if (isSmObj && typeof getRawFn === "function") {
-      tablesList = await (getRawFn as () => Promise<string[]>).call(sm);
-    } else {
-      const tablesResult = await adapter.executeReadQuery(
-        `SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_mcp_%' ORDER BY name`,
-      );
-      tablesList = (tablesResult.rows ?? []).map((r) => r["name"] as string);
-    }
+    const tablesResult = await adapter.executeReadQuery(
+      `SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_mcp_%' ORDER BY name`,
+    );
+    let tablesList = (tablesResult.rows ?? []).map((r) => r["name"] as string);
 
     const shadowTables = new Set<string>();
     const virtualTableNames = new Set<string>();
