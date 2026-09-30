@@ -59,14 +59,25 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
           };
         }
 
-        // Strip comments first to ensure EXPLAIN matching and validation work correctly
-        const stripped = sql.replace(/--.*$|\/\*[\s\S]*?\*\//gm, "").trim();
-        let safeQuery = stripped;
+        // Strip leading comments to ensure EXPLAIN matching and validation work correctly
+        let safeQuery = sql.trim();
+        while (true) {
+          const prev = safeQuery;
+          safeQuery = safeQuery.replace(/^\/\*[\s\S]*?\*\/\s*/, "");
+          safeQuery = safeQuery.replace(/^--[^\n]*\n?\s*/, "");
+          if (safeQuery === prev) break;
+        }
 
         // Strip EXPLAIN [QUERY PLAN] prefix if user accidentally included it
         const explainMatch = /^EXPLAIN\s+(?:QUERY\s+PLAN\s+)?/i.exec(safeQuery);
         if (explainMatch) {
           safeQuery = safeQuery.substring(explainMatch[0].length).trim();
+          while (true) {
+            const prev = safeQuery;
+            safeQuery = safeQuery.replace(/^\/\*[\s\S]*?\*\/\s*/, "");
+            safeQuery = safeQuery.replace(/^--[^\n]*\n?\s*/, "");
+            if (safeQuery === prev) break;
+          }
         }
 
         // Only allow data statements that can be planned

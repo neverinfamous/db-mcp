@@ -427,12 +427,23 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
             const params = typeof item === "string" ? undefined : item.parameters;
 
             let safeQuery = query.trim();
-            // Strip comments first
-            safeQuery = safeQuery.replace(/--.*$|\/\*[\s\S]*?\*\//gm, "").trim();
+            // Strip leading comments to ensure EXPLAIN matching and validation work correctly
+            while (true) {
+              const prev = safeQuery;
+              safeQuery = safeQuery.replace(/^\/\*[\s\S]*?\*\/\s*/, "");
+              safeQuery = safeQuery.replace(/^--[^\n]*\n?\s*/, "");
+              if (safeQuery === prev) break;
+            }
             
             const explainMatch = /^EXPLAIN\s+(?:QUERY\s+PLAN\s+)?/i.exec(safeQuery);
             if (explainMatch) {
               safeQuery = safeQuery.substring(explainMatch[0].length).trim();
+              while (true) {
+                const prev = safeQuery;
+                safeQuery = safeQuery.replace(/^\/\*[\s\S]*?\*\/\s*/, "");
+                safeQuery = safeQuery.replace(/^--[^\n]*\n?\s*/, "");
+                if (safeQuery === prev) break;
+              }
             }
 
             // Don't run EXPLAIN QUERY PLAN on DDL. SQLite EXPLAIN is safe for DML (SELECT/WITH/UPDATE/DELETE/INSERT/REPLACE/VALUES)
