@@ -136,10 +136,22 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
         // Build query - use single quotes for FTS5 MATCH strings
         const sanitizedQuery = sanitizeFtsQuery(input.query, validColumnsSearch);
         if (!sanitizedQuery) {
+          let emptyFacets: Record<string, number> | undefined;
+          if (input.includeFacets) {
+            emptyFacets = {};
+            for (const col of validColumnsSearch) {
+              if (col !== input.table && col !== "rank") {
+                if (!input.columns || input.columns.length === 0 || input.columns.includes(col)) {
+                  emptyFacets[col] = 0;
+                }
+              }
+            }
+          }
           return {
             success: true,
             rowCount: 0,
             results: [],
+            ...(emptyFacets ? { facets: emptyFacets } : {}),
           };
         }
         const queryEscaped = sanitizedQuery.replace(/'/g, "''");
