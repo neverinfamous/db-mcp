@@ -77,7 +77,10 @@ export function createAnalyzeCsvSchemaTool(
             adapter.getConfiguredPath(),
           );
           if (!validation.valid) {
-            throw new Error(validation.error || "Path validation failed");
+            throw new ValidationError(
+              validation.error || "Security: Path validation failed",
+              "SECURITY_ERROR"
+            );
           }
         }
 

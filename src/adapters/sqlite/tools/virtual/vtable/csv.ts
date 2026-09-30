@@ -77,7 +77,10 @@ export function createCsvTableTool(adapter: SqliteAdapter): ToolDefinition {
             adapter.getConfiguredPath(),
           );
           if (!pathCheck.valid) {
-            throw new Error(pathCheck.error); // Will be caught and formatted, but better to use a specific error type if available. Let's use standard Error which formats to GENERIC_ERROR, or we can use ValidationError. Wait, assertSafeIoPath throws Error.
+            throw new ValidationError(
+              pathCheck.error || "Security: Path validation failed",
+              "SECURITY_ERROR"
+            );
           }
         }
 
