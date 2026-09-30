@@ -4,15 +4,23 @@ export const BackupSchema = z.object({
   targetPath: z.string().trim().min(1, "Target path cannot be empty").max(1024, "Path exceeds maximum allowed length of 1024 characters").describe("Path for backup file"),
 }).strict();
 
+const coerceBoolean = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    if (val.toLowerCase() === "true") return true;
+    if (val.toLowerCase() === "false") return false;
+  }
+  return val;
+};
+
 export const RestoreSchema = z.object({
   sourcePath: z.string().trim().min(1, "Source path cannot be empty").max(1024, "Path exceeds maximum allowed length of 1024 characters").describe("Path to backup file to restore from"),
-  allowTriggers: z
+  allowTriggers: z.preprocess(coerceBoolean, z
     .boolean()
     .optional()
     .default(false)
     .describe(
       "If true, allows triggers in the backup file to be restored. This is a security risk if the backup file is untrusted.",
-    ),
+    )),
 }).strict();
 
 export const VerifyBackupSchema = z.object({
