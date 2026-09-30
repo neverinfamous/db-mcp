@@ -97,9 +97,9 @@ export function serializeJson(data: unknown): string {
           if (Array.isArray(maybeBuffer["data"])) {
             return maybeBuffer["data"] as unknown[];
           }
-          throw new ValidationError("Malformed Buffer representation in JSON", "VALIDATION_ERROR", {
-            suggestion: "Buffer data must be an array of numbers."
-          });
+          // If it's not an array, it's just a normal object that happens to have type="Buffer".
+          // We shouldn't throw, we should just serialize it as a normal object!
+          return value;
         }
       }
       return value;
