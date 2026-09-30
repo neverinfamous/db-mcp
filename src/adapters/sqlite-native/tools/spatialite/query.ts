@@ -26,6 +26,7 @@ import {
 import {
   SpatialiteQueryOutputSchema,
 } from "../../../sqlite/schemas/index.js";
+import { stripSqlComments } from "../../../sqlite-helpers.js";
 
 /**
  * Execute spatial query
@@ -48,12 +49,13 @@ export function createSpatialQueryTool(
 
         ensureSpatialite(adapter);
 
-        let finalQuery = input.query.trim();
+        let finalQuery = stripSqlComments(input.query).trim();
         while (finalQuery.endsWith(";") || finalQuery.endsWith(" ") || finalQuery.endsWith("\n") || finalQuery.endsWith("\r") || finalQuery.endsWith("\t")) {
             finalQuery = finalQuery.replace(/[\s;]+$/, "");
         }
 
         const cleanUpper = finalQuery.toUpperCase();
+          
         const isLimitable =
           cleanUpper.startsWith("SELECT") ||
           cleanUpper.startsWith("WITH") ||
