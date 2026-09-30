@@ -6,6 +6,7 @@ import type {
 import { destructive } from "../../../../../utils/annotations.js";
 import { quoteIdentifier, quoteSingleIdentifier, parseTableReference } from "../../../../../utils/index.js";
 import { formatHandlerError, ValidationError, ResourceNotFoundError } from "../../../../../utils/errors/index.js";
+import { stripSqlComments } from "../../../../sqlite-helpers.js";
 import { DropVirtualTableSchema } from "../../../schemas/virtual.js";
 import { DropVirtualTableOutputSchema } from "../../../schemas/virtual.js";
 
@@ -60,7 +61,7 @@ export function createDropVirtualTableTool(
           tableExists &&
           tableType === "table" &&
           typeof sqlValue === "string" &&
-          /^CREATE\s+(?:(?:--[^\n]*\n|\/\*[\s\S]*?\*\/)\s*)*VIRTUAL\s+(?:(?:--[^\n]*\n|\/\*[\s\S]*?\*\/)\s*)*TABLE/i.test(sqlValue.trim());
+          /^CREATE\s+VIRTUAL\s+TABLE/i.test(stripSqlComments(sqlValue).trim());
 
         if (!tableExists && !input.ifExists) {
           throw new ResourceNotFoundError(

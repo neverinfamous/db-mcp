@@ -6,6 +6,7 @@ import type {
 import { readOnly } from "../../../../../utils/annotations.js";
 import { quoteIdentifier, quoteSingleIdentifier, parseTableReference } from "../../../../../utils/index.js";
 import { formatHandlerError, ResourceNotFoundError, ValidationError } from "../../../../../utils/errors/index.js";
+import { stripSqlComments } from "../../../../sqlite-helpers.js";
 import { VirtualTableInfoSchema } from "../../../schemas/virtual.js";
 import { VirtualTableInfoOutputSchema } from "../../../schemas/virtual.js";
 
@@ -80,7 +81,9 @@ export function createVirtualTableInfoTool(
           );
         }
 
-        if (!/^CREATE\s+(?:(?:--[^\n]*\n|\/\*[\s\S]*?\*\/)\s*)*VIRTUAL\s+(?:(?:--[^\n]*\n|\/\*[\s\S]*?\*\/)\s*)*TABLE/i.test(sqlStr.trim())) {
+        const cleanedSql = stripSqlComments(sqlStr).trim();
+
+        if (!/^CREATE\s+VIRTUAL\s+TABLE/i.test(cleanedSql)) {
           throw new ValidationError(
             `'${input.tableName}' is a regular table, not a virtual table.`,
             "VALIDATION_ERROR",
@@ -88,7 +91,6 @@ export function createVirtualTableInfoTool(
           );
         }
 
-        const cleanedSql = sqlStr.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/--.*$/gm, ' ');
         let moduleName = "unknown";
         const ident = '(?:[a-zA-Z0-9_]+|"(?:[^"]|"")+"|\'(?:[^\']|\'\')+\'|`(?:[^`]|``)+`|\\[[^\\]]+\\])';
         const tableRef = `(?:${ident}\\.)?${ident}`;
