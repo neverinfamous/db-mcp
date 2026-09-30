@@ -259,17 +259,17 @@ function processAdditionalData(
         // leave as is
       } else if (ArrayBuffer.isView(finalValue) || Object.prototype.toString.call(finalValue) === "[object ArrayBuffer]" || Object.prototype.toString.call(finalValue) === "[object Uint8Array]") {
         finalValue = Buffer.from(finalValue as ArrayBuffer);
-      } else if (finalValue !== null && typeof finalValue === "object" && 'type' in finalValue && finalValue['type'] === 'Buffer') {
+      } else if (finalValue !== null && typeof finalValue === "object" && 'type' in finalValue && finalValue.type === 'Buffer') {
         if (!('data' in finalValue)) {
           return { success: false, error: `Invalid buffer data format for column: '${key}': missing data` };
         }
-        if (Array.isArray(finalValue['data'])) {
-          if (!finalValue['data'].every(n => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= 255)) {
+        if (Array.isArray(finalValue.data)) {
+          if (!finalValue.data.every(n => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= 255)) {
             return { success: false, error: `Invalid buffer data format for column: '${key}': data array must contain only bytes (0-255)` };
           }
-          finalValue = Buffer.from(finalValue['data']);
-        } else if (typeof finalValue['data'] === 'string') {
-          const cleanBase64 = finalValue['data'].replace(/\s+/g, '');
+          finalValue = Buffer.from(finalValue.data);
+        } else if (typeof finalValue.data === 'string') {
+          const cleanBase64 = finalValue.data.replace(/\s+/g, '');
           const isBase64 = /^[A-Za-z0-9+/_-]*={0,2}$/.test(cleanBase64) && (cleanBase64.length % 4 === 0 || cleanBase64.length % 4 === 2 || cleanBase64.length % 4 === 3);
           if (!isBase64) {
             return { success: false, error: `Invalid buffer data format for column: '${key}': invalid base64` };
