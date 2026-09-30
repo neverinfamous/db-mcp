@@ -233,7 +233,9 @@ export function createExecuteInTransactionTool(adapter: NativeSqliteAdapter): To
         }
         const message = error instanceof Error ? error.message : String(error);
         const formatted = formatHandlerError(error);
-        let rollbackMessage = `Transaction rolled back: ${message}`;
+        let rollbackMessage = savepointCreated 
+          ? `Savepoint rolled back: ${message}`
+          : `Transaction rolled back: ${message}`;
         if (rollbackFailure) {
           rollbackMessage += ` (rollback error: ${rollbackFailure})`;
         } else if (!transactionStarted && !savepointCreated) {
