@@ -46,7 +46,7 @@ export function createIntegrityCheckTool(
           result = await adapter.executeReadQuery(sql);
           const rows = result.rows ?? [];
           for (const r of rows) {
-            if (r) messages.push(String(r["integrity_check"]));
+            if (r !== null && r !== undefined) messages.push(String(r["integrity_check"]));
           }
         } catch (e: unknown) {
           messages.push(e instanceof Error ? e.message : String(e));

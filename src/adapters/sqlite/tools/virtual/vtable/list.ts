@@ -64,11 +64,16 @@ export function createListVirtualTablesTool(
               
               let moduleName = "unknown";
               
-              // Find the first 'USING' outside of string literals and brackets
+              // Find the 'USING' keyword outside of string literals, brackets, and ensuring it comes after the table name.
+              // To do this reliably, we match from the start: CREATE VIRTUAL TABLE [IF NOT EXISTS] [schema.]table USING module
+              const normalizeQuotes = (str: string): string => str.replace(/^["'\\[]|["'\\]]$/g, "");
+              
               let inString = false;
               let stringChar = '';
               let inBrackets = false;
-              let usingIndex = -1;
+              
+              const tokens: { text: string; start: number }[] = [];
+              let currentToken = "";
               
               for (let i = 0; i < cleanedSql.length; i++) {
                 const c = cleanedSql[i] ?? "";
@@ -76,41 +81,59 @@ export function createListVirtualTablesTool(
                   if (c === "'" || c === '"' || c === "`") {
                     inString = true;
                     stringChar = c;
+                    currentToken += c;
                   } else if (c === '[') {
                     inBrackets = true;
-                  } else {
-                    // Check for " USING " (case-insensitive)
-                    if (
-                      (c === 'u' || c === 'U') &&
-                      cleanedSql.substring(i, i + 5).toUpperCase() === 'USING' &&
-                      i > 0 && /\s/.test(cleanedSql[i - 1] ?? "") &&
-                      (i + 5 === cleanedSql.length || /[\s"'`[]/.test(cleanedSql[i + 5] ?? ""))
-                    ) {
-                      usingIndex = i;
-                      break;
+                    currentToken += c;
+                  } else if (/\s/.test(c)) {
+                    if (currentToken.length > 0) {
+                      tokens.push({ text: currentToken, start: i - currentToken.length });
+                      currentToken = "";
                     }
+                  } else if (c === '(' || c === ')' || c === ',' || c === '.') {
+                    if (currentToken.length > 0) {
+                      tokens.push({ text: currentToken, start: i - currentToken.length });
+                      currentToken = "";
+                    }
+                    tokens.push({ text: c, start: i });
+                  } else {
+                    currentToken += c;
                   }
                 } else if (inString) {
+                  currentToken += c;
                   if (c === stringChar) {
                     if (i + 1 < cleanedSql.length && cleanedSql[i + 1] === stringChar) {
+                      currentToken += stringChar;
                       i++; // Skip escaped quote
                     } else {
                       inString = false;
                     }
                   }
                 } else if (inBrackets) {
+                  currentToken += c;
                   if (c === ']') {
                     inBrackets = false;
                   }
                 }
               }
-
-              if (usingIndex !== -1) {
-                const afterUsing = cleanedSql.substring(usingIndex + 5).trim();
-                const match = /^("[^"]+"|'[^']+'|`[^`]+`|\[[^\]]+\]|[^\s(;]+)/.exec(afterUsing);
-                if (match?.[1]) {
-                  moduleName = match[1].replace(/^["'`[]|["'`\]]$/g, "");
+              if (currentToken.length > 0) {
+                tokens.push({ text: currentToken, start: cleanedSql.length - currentToken.length });
+              }
+              
+              // Find the USING token. We look for the LAST 'USING' before the first '('
+              // In CREATE VIRTUAL TABLE, arguments come after '('
+              let usingIdx = -1;
+              const parenIdx = tokens.findIndex(t => t.text === '(');
+              const limit = parenIdx !== -1 ? parenIdx : tokens.length;
+              
+              for (let i = 0; i < limit; i++) {
+                if (tokens[i]?.text.toUpperCase() === 'USING') {
+                  usingIdx = i;
                 }
+              }
+              
+              if (usingIdx !== -1 && usingIdx + 1 < tokens.length) {
+                moduleName = normalizeQuotes(tokens[usingIdx + 1]?.text ?? "");
               }
               
               virtualTables.push({
