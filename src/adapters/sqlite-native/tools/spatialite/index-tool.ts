@@ -171,6 +171,16 @@ export function createSpatialIndexTool(
                 "SPATIAL_INDEX_DROP_FAILED"
               );
             }
+            
+            // Also drop the underlying virtual table to reclaim space and fully remove the index
+            const virtualTableName = `idx_${input.tableName}_${input.geometryColumn}`;
+            try {
+              // Ignore errors if table doesn't exist or is locked
+              await adapter.executeWriteQuery(`DROP TABLE IF EXISTS "${virtualTableName}"`);
+            } catch {
+              // Silently ignore
+            }
+
             // Invalidate schema cache because DisableSpatialIndex drops triggers and virtual tables (DDL)
             adapter.clearSchemaCache();
             adapter.emit("schemaChanged");
