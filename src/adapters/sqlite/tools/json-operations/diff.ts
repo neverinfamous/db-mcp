@@ -85,8 +85,7 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
         const effectiveLimit = Math.min(input.limit, MAX_LIMIT);
         if (effectiveLimit < 1) {
           throw new ValidationError(
-            "limit must be at least 1",
-            "INVALID_INPUT",
+            "limit must be at least 1"
           );
         }
 
