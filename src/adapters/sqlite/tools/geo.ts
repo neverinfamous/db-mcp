@@ -10,7 +10,7 @@ import { buildWhereClause } from "../../../utils/where-clause.js";
 import type { SqliteAdapter } from "../sqlite-adapter.js";
 import type { ToolDefinition, RequestContext } from "../../../types/index.js";
 import { readOnly } from "../../../utils/annotations.js";
-import { sanitizeIdentifier, createColumnList, unquoteIdentifier } from "../../../utils/index.js";
+import { sanitizeIdentifier, createColumnList, parseTableReference } from "../../../utils/index.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -265,8 +265,8 @@ function createGeoNearbyTool(adapter: SqliteAdapter): ToolDefinition {
         let actualLatKey: string | undefined;
         let actualLonKey: string | undefined;
         if (rows.length > 0) {
-          const lowerLat = unquoteIdentifier(input.latColumn).toLowerCase();
-          const lowerLon = unquoteIdentifier(input.lonColumn).toLowerCase();
+          const lowerLat = parseTableReference(input.latColumn).table.toLowerCase();
+          const lowerLon = parseTableReference(input.lonColumn).table.toLowerCase();
           for (const k in rows[0]) {
             if (k.toLowerCase() === lowerLat) actualLatKey = k;
             if (k.toLowerCase() === lowerLon) actualLonKey = k;
@@ -305,9 +305,9 @@ function createGeoNearbyTool(adapter: SqliteAdapter): ToolDefinition {
         // and user didn't explicitly request them
         let results = limitedNearby;
         if (input.returnColumns && input.returnColumns.length > 0) {
-          const requestedLower = new Set(input.returnColumns.map(c => unquoteIdentifier(c).toLowerCase()));
-          const stripLat = !requestedLower.has(unquoteIdentifier(input.latColumn).toLowerCase());
-          const stripLon = !requestedLower.has(unquoteIdentifier(input.lonColumn).toLowerCase());
+          const requestedLower = new Set(input.returnColumns.map(c => parseTableReference(c).table.toLowerCase()));
+          const stripLat = !requestedLower.has(parseTableReference(input.latColumn).table.toLowerCase());
+          const stripLon = !requestedLower.has(parseTableReference(input.lonColumn).table.toLowerCase());
           if (stripLat || stripLon) results = results.map(row => {
             const stripped: Record<string, unknown> = {};
             for (const k in row) {
