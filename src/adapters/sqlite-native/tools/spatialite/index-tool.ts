@@ -125,6 +125,7 @@ export function createSpatialIndexTool(
                 message: `Spatial index already exists on ${input.tableName}.${input.geometryColumn}`,
                 alreadyExists: true,
                 action: "create",
+                indexed: true,
               };
             }
             // NOTE: CreateSpatialIndex is a SELECT function, must use executeReadQuery
@@ -145,6 +146,7 @@ export function createSpatialIndexTool(
               success: true,
               message: `Spatial index created on ${input.tableName}.${input.geometryColumn}`,
               action: "create",
+              indexed: true,
             };
           }
 
@@ -155,6 +157,7 @@ export function createSpatialIndexTool(
                 message: `No spatial index exists on ${input.tableName}.${input.geometryColumn}`,
                 alreadyDropped: true,
                 action: "drop",
+                indexed: false,
               };
             }
             // NOTE: DisableSpatialIndex is a SELECT function, must use executeReadQuery
@@ -175,6 +178,7 @@ export function createSpatialIndexTool(
               success: true,
               message: `Spatial index dropped from ${input.tableName}.${input.geometryColumn}`,
               action: "drop",
+              indexed: false,
             };
           }
 
