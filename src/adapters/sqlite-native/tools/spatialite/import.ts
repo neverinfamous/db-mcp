@@ -55,10 +55,9 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
 
         // M-1b: Use parameterized queries for all user data (CWE-89 remediation)
         let wkt: string;
-        let columns: string[];
-        let placeholders: string[];
-        let insertParams: unknown[];
         let successMessage: string;
+        let totalRowsAffected = 0;
+
         if (input.format === "geojson") {
           // Parse GeoJSON and convert with SRID
           try {
@@ -67,66 +66,101 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
             if (parsed === null || typeof parsed !== 'object') {
               throw new Error("Must be a JSON object");
             }
-            const obj = parsed as Record<string, unknown>;
             
-            let geomObj = obj;
-            if (obj["type"] === 'Feature') {
-              if (obj["geometry"] === null || typeof obj["geometry"] !== 'object') {
+            const obj = parsed as Record<string, unknown>;
+            const featuresToImport: { geomStr: string, additionalData: Record<string, unknown> }[] = [];
+
+            if (obj.type === 'FeatureCollection') {
+              if (!Array.isArray(obj.features)) {
+                throw new Error("FeatureCollection missing features array");
+              }
+              for (const f of (obj.features as unknown[])) {
+                if (f === null || typeof f !== 'object') {
+                  throw new Error("Invalid feature in FeatureCollection");
+                }
+                const fRec = f as Record<string, unknown>;
+                if (fRec.type !== 'Feature') {
+                  throw new Error("Invalid feature in FeatureCollection");
+                }
+                if (fRec.geometry === null || typeof fRec.geometry !== 'object') {
+                  throw new Error("Feature missing valid geometry");
+                }
+                let featAdditionalData = { ...(input.additionalData ?? {}) };
+                if (fRec.properties !== null && typeof fRec.properties === 'object' && !Array.isArray(fRec.properties)) {
+                  featAdditionalData = { ...featAdditionalData, ...(fRec.properties as Record<string, unknown>) };
+                }
+                featuresToImport.push({ geomStr: JSON.stringify(fRec.geometry), additionalData: featAdditionalData });
+              }
+            } else if (obj.type === 'Feature') {
+              if (obj.geometry === null || typeof obj.geometry !== 'object') {
                 throw new Error("Feature missing valid geometry");
               }
-              geomObj = obj["geometry"] as Record<string, unknown>;
-              
-              // Merge Feature properties into additionalData (with additionalData taking precedence)
-              if (obj["properties"] !== null && typeof obj["properties"] === 'object') {
-                input.additionalData = {
-                  ...(obj["properties"] as Record<string, unknown>),
-                  ...(input.additionalData ?? {})
-                };
+              let featAdditionalData = { ...(input.additionalData ?? {}) };
+              if (obj.properties !== null && typeof obj.properties === 'object' && !Array.isArray(obj.properties)) {
+                featAdditionalData = { ...featAdditionalData, ...(obj.properties as Record<string, unknown>) };
               }
+              featuresToImport.push({ geomStr: JSON.stringify(obj.geometry), additionalData: featAdditionalData });
+            } else {
+              const validTypes = ['Point', 'MultiPoint', 'LineString', 'MultiLineString', 'Polygon', 'MultiPolygon', 'GeometryCollection'];
+              if (typeof obj.type !== 'string' || !validTypes.includes(obj.type)) {
+                throw new Error("Invalid or missing GeoJSON type");
+              }
+              if (obj.type !== 'GeometryCollection' && !Array.isArray(obj.coordinates)) {
+                throw new Error("Missing or invalid coordinates array");
+              }
+              featuresToImport.push({ geomStr: JSON.stringify(obj), additionalData: input.additionalData ?? {} });
+            }
 
-              // Update input.data to just the geometry so SQLite ST_GeomFromGeoJSON can parse it
-              input.data = JSON.stringify(geomObj);
+            adapter.beginTransaction("DEFERRED");
+            try {
+              for (const item of featuresToImport) {
+                // Validate GeoJSON geometry
+                const geojsonCheck = await adapter.executeReadQuery(
+                  `SELECT ST_IsValid(GeomFromGeoJSON(?)) as valid`,
+                  [item.geomStr],
+                );
+                const isValid = geojsonCheck.rows?.[0]?.["valid"];
+                if (isValid !== 1) {
+                  throw new Error("Invalid GeoJSON geometry: could not be parsed by SpatiaLite (must be a valid Geometry object)");
+                }
+
+                const columns = [sanitizeIdentifier(input.geometryColumn)];
+                const placeholders = [`SetSRID(GeomFromGeoJSON(?), CAST(? AS INTEGER))`];
+                const insertParams: unknown[] = [item.geomStr, input.srid];
+
+                if (Object.keys(item.additionalData).length > 0) {
+                  const addResult = processAdditionalData(item.additionalData, input.geometryColumn, columns, placeholders, insertParams);
+                  if (!addResult.success) {
+                     throw new Error(addResult.error);
+                  }
+                }
+
+                const sql = `INSERT INTO ${sanitizeIdentifier(input.tableName)} (${columns.join(", ")}) VALUES (${placeholders.join(", ")})`;
+                const insertResult = await adapter.executeWriteQuery(sql, insertParams);
+                totalRowsAffected += insertResult.rowsAffected ?? 1;
+              }
+              adapter.commitTransaction();
+            } catch (e) {
+              adapter.rollbackTransaction();
+              throw e;
             }
-            
-            const validTypes = ['Point', 'MultiPoint', 'LineString', 'MultiLineString', 'Polygon', 'MultiPolygon', 'GeometryCollection'];
-            if (typeof geomObj["type"] !== 'string' || !validTypes.includes(geomObj["type"])) {
-              throw new Error("Invalid or missing GeoJSON type");
-            }
-            if (geomObj["type"] !== 'GeometryCollection' && !Array.isArray(geomObj["coordinates"])) {
-              throw new Error("Missing or invalid coordinates array");
-            }
+            successMessage = "GeoJSON geometry imported";
           } catch (e) {
+            const errMsg = e instanceof Error ? e.message : String(e);
+            let code = "VALIDATION_ERROR";
+            let category: "validation" | "resource" = "validation";
+            if (errMsg.startsWith("Column '") || errMsg.startsWith("Invalid identifier")) {
+               code = errMsg.startsWith("Column") ? "COLUMN_NOT_FOUND" : "VALIDATION_ERROR";
+               category = errMsg.startsWith("Column") ? "resource" : "validation";
+            }
             return {
               success: false,
-              error: `Invalid GeoJSON: ${e instanceof Error ? e.message : String(e)}`,
-              code: "VALIDATION_ERROR",
-              category: "validation" as const,
+              error: errMsg.startsWith("Invalid GeoJSON") ? errMsg : (errMsg.startsWith("Column") || errMsg.startsWith("Additional") || errMsg.startsWith("Invalid iden") || errMsg.startsWith("Invalid buf") || errMsg.startsWith("Invalid dat") ? errMsg : `Invalid GeoJSON: ${errMsg}`),
+              code: code,
+              category: category,
               recoverable: false,
             };
           }
-
-          // Validate GeoJSON by attempting to parse it in SQLite
-          const geojsonCheck = await adapter.executeReadQuery(
-            `SELECT ST_IsValid(GeomFromGeoJSON(?)) as valid`,
-            [input.data],
-          );
-          const isValid = geojsonCheck.rows?.[0]?.["valid"];
-          if (isValid !== 1) {
-            return {
-              success: false,
-              error: `Invalid GeoJSON geometry: could not be parsed by SpatiaLite (must be a valid Geometry object)`,
-              code: "VALIDATION_ERROR",
-              category: "validation" as const,
-              recoverable: false,
-            };
-          }
-
-          // Build INSERT with parameterized values
-          // Use SetSRID(GeomFromGeoJSON(...), srid) to ensure SRID is set correctly
-          columns = [sanitizeIdentifier(input.geometryColumn)];
-          placeholders = [`SetSRID(GeomFromGeoJSON(?), CAST(? AS INTEGER))`];
-          insertParams = [input.data, input.srid];
-          successMessage = "GeoJSON geometry imported";
         } else {
           wkt = input.data;
           const trimmedData = wkt.trim().toUpperCase();
@@ -165,113 +199,33 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
           }
 
           // Build INSERT with parameterized values
-          columns = [sanitizeIdentifier(input.geometryColumn)];
-          placeholders = [`GeomFromText(?, CAST(? AS INTEGER))`];
-          insertParams = [wkt, input.srid];
+          const columns = [sanitizeIdentifier(input.geometryColumn)];
+          const placeholders = [`GeomFromText(?, CAST(? AS INTEGER))`];
+          const insertParams: unknown[] = [wkt, input.srid];
+
+          if (input.additionalData && Object.keys(input.additionalData).length > 0) {
+            const addResult = processAdditionalData(input.additionalData, input.geometryColumn, columns, placeholders, insertParams);
+            if (!addResult.success) {
+              return {
+                success: false,
+                error: addResult.error,
+                code: "VALIDATION_ERROR",
+                category: "validation" as const,
+                recoverable: false,
+              };
+            }
+          }
+
+          const sql = `INSERT INTO ${sanitizeIdentifier(input.tableName)} (${columns.join(", ")}) VALUES (${placeholders.join(", ")})`;
+          const insertResult = await adapter.executeWriteQuery(sql, insertParams);
+          totalRowsAffected = insertResult.rowsAffected ?? 1;
           successMessage = "WKT geometry imported";
         }
-
-        if (input.additionalData) {
-          for (const [key, value] of Object.entries(input.additionalData)) {
-            if (key.toLowerCase() === input.geometryColumn.toLowerCase()) {
-              return {
-                success: false,
-                error: `Additional data cannot contain the geometry column '${key}'.`,
-                code: "VALIDATION_ERROR",
-                category: "validation" as const,
-                recoverable: false,
-              };
-            }
-            try {
-              validateIdentifier(key);
-            } catch (e) {
-              return {
-                success: false,
-                error: e instanceof Error ? e.message : "Invalid column name",
-                code: "VALIDATION_ERROR",
-                category: "validation" as const,
-                recoverable: false,
-              };
-            }
-            columns.push(sanitizeIdentifier(key));
-            placeholders.push("?");
-            let finalValue = value;
-            if (finalValue !== null && typeof finalValue === "object") {
-              if (Buffer.isBuffer(finalValue)) {
-                // leave as is
-              } else if (ArrayBuffer.isView(finalValue) || Object.prototype.toString.call(finalValue) === "[object ArrayBuffer]" || Object.prototype.toString.call(finalValue) === "[object Uint8Array]") {
-                finalValue = Buffer.from(finalValue as ArrayBuffer);
-              } else if (finalValue !== null && typeof finalValue === "object" && 'type' in finalValue && finalValue.type === 'Buffer') {
-                if (!('data' in finalValue)) {
-                  return {
-                    success: false,
-                    error: `Invalid buffer data format for column: '${key}': missing data`,
-                    code: "VALIDATION_ERROR",
-                    category: "validation" as const,
-                    recoverable: false,
-                  };
-                }
-                if (Array.isArray(finalValue.data)) {
-                  if (!finalValue.data.every(n => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= 255)) {
-                    return {
-                      success: false,
-                      error: `Invalid buffer data format for column: '${key}': data array must contain only bytes (0-255)`,
-                      code: "VALIDATION_ERROR",
-                      category: "validation" as const,
-                      recoverable: false,
-                    };
-                  }
-                  finalValue = Buffer.from(finalValue.data);
-                } else if (typeof finalValue.data === 'string') {
-                  // Validate base64 string
-                  const cleanBase64 = finalValue.data.replace(/\s+/g, '');
-                  const isBase64 = /^[A-Za-z0-9+/_-]*={0,2}$/.test(cleanBase64) && (cleanBase64.length % 4 === 0 || cleanBase64.length % 4 === 2 || cleanBase64.length % 4 === 3);
-                  if (!isBase64) {
-                    return {
-                      success: false,
-                      error: `Invalid buffer data format for column: '${key}': invalid base64`,
-                      code: "VALIDATION_ERROR",
-                      category: "validation" as const,
-                      recoverable: false,
-                    };
-                  }
-                  finalValue = Buffer.from(cleanBase64, 'base64');
-                } else {
-                  return {
-                    success: false,
-                    error: `Invalid buffer data format for column: '${key}'`,
-                    code: "VALIDATION_ERROR",
-                    category: "validation" as const,
-                    recoverable: false,
-                  };
-                }
-              } else if (finalValue instanceof Date || Object.prototype.toString.call(finalValue) === "[object Date]") {
-                const timeValue = finalValue instanceof Date ? finalValue.getTime() : new Date(finalValue as string | number | Date).getTime();
-                if (isNaN(timeValue)) {
-                  return {
-                    success: false,
-                    error: `Invalid date value for column: '${key}'`,
-                    code: "VALIDATION_ERROR",
-                    category: "validation" as const,
-                    recoverable: false,
-                  };
-                }
-                finalValue = new Date(finalValue as string | number | Date).toISOString();
-              } else {
-                finalValue = JSON.stringify(finalValue);
-              }
-            }
-            insertParams.push(finalValue);
-          }
-        }
-
-        const sql = `INSERT INTO ${sanitizeIdentifier(input.tableName)} (${columns.join(", ")}) VALUES (${placeholders.join(", ")})`;
-        const insertResult = await adapter.executeWriteQuery(sql, insertParams);
 
         return {
           success: true,
           message: successMessage,
-          rowsAffected: insertResult.rowsAffected ?? 1,
+          rowsAffected: totalRowsAffected,
         };
       } catch (error: unknown) {
         return formatHandlerError(error);
@@ -279,3 +233,63 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
     },
     };
 }
+
+// Helper to process additional data consistently
+function processAdditionalData(
+  additionalData: Record<string, unknown>,
+  geometryColumn: string,
+  columns: string[],
+  placeholders: string[],
+  insertParams: unknown[]
+): { success: true } | { success: false, error: string } {
+  for (const [key, value] of Object.entries(additionalData)) {
+    if (key.toLowerCase() === geometryColumn.toLowerCase()) {
+      return { success: false, error: `Additional data cannot contain the geometry column '${key}'.` };
+    }
+    try {
+      validateIdentifier(key);
+    } catch (e) {
+      return { success: false, error: e instanceof Error ? e.message : "Invalid column name" };
+    }
+    columns.push(sanitizeIdentifier(key));
+    placeholders.push("?");
+    let finalValue = value;
+    if (finalValue !== null && typeof finalValue === "object") {
+      if (Buffer.isBuffer(finalValue)) {
+        // leave as is
+      } else if (ArrayBuffer.isView(finalValue) || Object.prototype.toString.call(finalValue) === "[object ArrayBuffer]" || Object.prototype.toString.call(finalValue) === "[object Uint8Array]") {
+        finalValue = Buffer.from(finalValue as ArrayBuffer);
+      } else if (finalValue !== null && typeof finalValue === "object" && 'type' in finalValue && finalValue.type === 'Buffer') {
+        if (!('data' in finalValue)) {
+          return { success: false, error: `Invalid buffer data format for column: '${key}': missing data` };
+        }
+        if (Array.isArray(finalValue.data)) {
+          if (!finalValue.data.every(n => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= 255)) {
+            return { success: false, error: `Invalid buffer data format for column: '${key}': data array must contain only bytes (0-255)` };
+          }
+          finalValue = Buffer.from(finalValue.data);
+        } else if (typeof finalValue.data === 'string') {
+          const cleanBase64 = finalValue.data.replace(/\s+/g, '');
+          const isBase64 = /^[A-Za-z0-9+/_-]*={0,2}$/.test(cleanBase64) && (cleanBase64.length % 4 === 0 || cleanBase64.length % 4 === 2 || cleanBase64.length % 4 === 3);
+          if (!isBase64) {
+            return { success: false, error: `Invalid buffer data format for column: '${key}': invalid base64` };
+          }
+          finalValue = Buffer.from(cleanBase64, 'base64');
+        } else {
+          return { success: false, error: `Invalid buffer data format for column: '${key}'` };
+        }
+      } else if (finalValue instanceof Date || Object.prototype.toString.call(finalValue) === "[object Date]") {
+        const timeValue = finalValue instanceof Date ? finalValue.getTime() : new Date(finalValue as string | number | Date).getTime();
+        if (isNaN(timeValue)) {
+          return { success: false, error: `Invalid date value for column: '${key}'` };
+        }
+        finalValue = new Date(finalValue as string | number | Date).toISOString();
+      } else {
+        finalValue = JSON.stringify(finalValue);
+      }
+    }
+    insertParams.push(finalValue);
+  }
+  return { success: true };
+}
+
