@@ -363,7 +363,7 @@ export function createJsonRemoveTool(adapter: SqliteAdapter): ToolDefinition {
           whereParams.push(input.expectedVersion);
         }
 
-        const safeCol = `ifnull(nullif(nullif(${column}, ''), X''), '{}')`;
+        const safeCol = `nullif(nullif(${column}, ''), X'')`;
         const versionUpdate = input.expectedVersion !== undefined ? ", _version = _version + 1" : "";
         let sql: string;
         if (isJsonbSupported()) {
