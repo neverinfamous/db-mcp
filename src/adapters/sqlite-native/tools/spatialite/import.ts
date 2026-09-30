@@ -70,42 +70,42 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
             const obj = parsed as Record<string, unknown>;
             const featuresToImport: { geomStr: string, additionalData: Record<string, unknown> }[] = [];
 
-            if (obj.type === 'FeatureCollection') {
-              if (!Array.isArray(obj.features)) {
+            if (obj['type'] === 'FeatureCollection') {
+              if (!Array.isArray(obj['features'])) {
                 throw new Error("FeatureCollection missing features array");
               }
-              for (const f of (obj.features as unknown[])) {
+              for (const f of (obj['features'] as unknown[])) {
                 if (f === null || typeof f !== 'object') {
                   throw new Error("Invalid feature in FeatureCollection");
                 }
                 const fRec = f as Record<string, unknown>;
-                if (fRec.type !== 'Feature') {
+                if (fRec['type'] !== 'Feature') {
                   throw new Error("Invalid feature in FeatureCollection");
                 }
-                if (fRec.geometry === null || typeof fRec.geometry !== 'object') {
+                if (fRec['geometry'] === null || typeof fRec['geometry'] !== 'object') {
                   throw new Error("Feature missing valid geometry");
                 }
                 let featAdditionalData = { ...(input.additionalData ?? {}) };
-                if (fRec.properties !== null && typeof fRec.properties === 'object' && !Array.isArray(fRec.properties)) {
-                  featAdditionalData = { ...featAdditionalData, ...(fRec.properties as Record<string, unknown>) };
+                if (fRec['properties'] !== null && typeof fRec['properties'] === 'object' && !Array.isArray(fRec['properties'])) {
+                  featAdditionalData = { ...featAdditionalData, ...(fRec['properties'] as Record<string, unknown>) };
                 }
-                featuresToImport.push({ geomStr: JSON.stringify(fRec.geometry), additionalData: featAdditionalData });
+                featuresToImport.push({ geomStr: JSON.stringify(fRec['geometry']), additionalData: featAdditionalData });
               }
-            } else if (obj.type === 'Feature') {
-              if (obj.geometry === null || typeof obj.geometry !== 'object') {
+            } else if (obj['type'] === 'Feature') {
+              if (obj['geometry'] === null || typeof obj['geometry'] !== 'object') {
                 throw new Error("Feature missing valid geometry");
               }
               let featAdditionalData = { ...(input.additionalData ?? {}) };
-              if (obj.properties !== null && typeof obj.properties === 'object' && !Array.isArray(obj.properties)) {
-                featAdditionalData = { ...featAdditionalData, ...(obj.properties as Record<string, unknown>) };
+              if (obj['properties'] !== null && typeof obj['properties'] === 'object' && !Array.isArray(obj['properties'])) {
+                featAdditionalData = { ...featAdditionalData, ...(obj['properties'] as Record<string, unknown>) };
               }
-              featuresToImport.push({ geomStr: JSON.stringify(obj.geometry), additionalData: featAdditionalData });
+              featuresToImport.push({ geomStr: JSON.stringify(obj['geometry']), additionalData: featAdditionalData });
             } else {
               const validTypes = ['Point', 'MultiPoint', 'LineString', 'MultiLineString', 'Polygon', 'MultiPolygon', 'GeometryCollection'];
-              if (typeof obj.type !== 'string' || !validTypes.includes(obj.type)) {
+              if (typeof obj['type'] !== 'string' || !validTypes.includes(obj['type'])) {
                 throw new Error("Invalid or missing GeoJSON type");
               }
-              if (obj.type !== 'GeometryCollection' && !Array.isArray(obj.coordinates)) {
+              if (obj['type'] !== 'GeometryCollection' && !Array.isArray(obj['coordinates'])) {
                 throw new Error("Missing or invalid coordinates array");
               }
               featuresToImport.push({ geomStr: JSON.stringify(obj), additionalData: input.additionalData ?? {} });
@@ -259,17 +259,17 @@ function processAdditionalData(
         // leave as is
       } else if (ArrayBuffer.isView(finalValue) || Object.prototype.toString.call(finalValue) === "[object ArrayBuffer]" || Object.prototype.toString.call(finalValue) === "[object Uint8Array]") {
         finalValue = Buffer.from(finalValue as ArrayBuffer);
-      } else if (finalValue !== null && typeof finalValue === "object" && 'type' in finalValue && finalValue.type === 'Buffer') {
+      } else if (finalValue !== null && typeof finalValue === "object" && 'type' in finalValue && finalValue['type'] === 'Buffer') {
         if (!('data' in finalValue)) {
           return { success: false, error: `Invalid buffer data format for column: '${key}': missing data` };
         }
-        if (Array.isArray(finalValue.data)) {
-          if (!finalValue.data.every(n => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= 255)) {
+        if (Array.isArray(finalValue['data'])) {
+          if (!finalValue['data'].every(n => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= 255)) {
             return { success: false, error: `Invalid buffer data format for column: '${key}': data array must contain only bytes (0-255)` };
           }
-          finalValue = Buffer.from(finalValue.data);
-        } else if (typeof finalValue.data === 'string') {
-          const cleanBase64 = finalValue.data.replace(/\s+/g, '');
+          finalValue = Buffer.from(finalValue['data']);
+        } else if (typeof finalValue['data'] === 'string') {
+          const cleanBase64 = finalValue['data'].replace(/\s+/g, '');
           const isBase64 = /^[A-Za-z0-9+/_-]*={0,2}$/.test(cleanBase64) && (cleanBase64.length % 4 === 0 || cleanBase64.length % 4 === 2 || cleanBase64.length % 4 === 3);
           if (!isBase64) {
             return { success: false, error: `Invalid buffer data format for column: '${key}': invalid base64` };
