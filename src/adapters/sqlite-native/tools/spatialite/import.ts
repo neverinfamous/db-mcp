@@ -1,6 +1,6 @@
 import type { RequestContext, ToolDefinition } from "../../../../types/index.js";
 import { writeFs } from "../../../../utils/annotations.js";
-import { formatHandlerError } from "../../../../utils/errors/index.js";
+import { formatHandlerError, ValidationError } from "../../../../utils/errors/index.js";
 import { sanitizeIdentifier, validateIdentifier } from "../../../../utils/index.js";
 import { SpatialiteImportOutputSchema } from "../../../sqlite/schemas/index.js";
 import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
@@ -141,25 +141,27 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
               }
               adapter.commitTransaction();
             } catch (e) {
-              adapter.rollbackTransaction();
+              try {
+                adapter.rollbackTransaction();
+              } catch {
+                // Transaction may have already been rolled back by a SpatiaLite RAISE(ROLLBACK) trigger
+              }
               throw e;
             }
             successMessage = "GeoJSON geometry imported";
           } catch (e) {
+            if (e !== null && typeof e === "object" && "code" in e && "category" in e) {
+              throw e; // Pass through DbMcpError instances (like QueryError for constraints)
+            }
             const errMsg = e instanceof Error ? e.message : String(e);
             let code = "VALIDATION_ERROR";
-            let category: "validation" | "resource" = "validation";
             if (errMsg.startsWith("Column '") || errMsg.startsWith("Invalid identifier")) {
                code = errMsg.startsWith("Column") ? "COLUMN_NOT_FOUND" : "VALIDATION_ERROR";
-               category = errMsg.startsWith("Column") ? "resource" : "validation";
             }
-            return {
-              success: false,
-              error: errMsg.startsWith("Invalid GeoJSON") ? errMsg : (errMsg.startsWith("Column") || errMsg.startsWith("Additional") || errMsg.startsWith("Invalid iden") || errMsg.startsWith("Invalid buf") || errMsg.startsWith("Invalid dat") ? errMsg : `Invalid GeoJSON: ${errMsg}`),
-              code: code,
-              category: category,
-              recoverable: false,
-            };
+            
+            const finalMsg = errMsg.startsWith("Invalid GeoJSON") ? errMsg : (errMsg.startsWith("Column") || errMsg.startsWith("Additional") || errMsg.startsWith("Invalid iden") || errMsg.startsWith("Invalid buf") || errMsg.startsWith("Invalid dat") ? errMsg : `Invalid GeoJSON: ${errMsg}`);
+            
+            throw new ValidationError(finalMsg, code);
           }
         } else {
           wkt = input.data;
