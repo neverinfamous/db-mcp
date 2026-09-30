@@ -191,6 +191,22 @@ export function createSpatialTableTool(
                 };
               }
               
+              // Verify the geometry column ACTUALLY exists on the table
+              // (If a table was dropped manually without DiscardGeometryColumn, metadata is orphaned)
+              const pragmaCheck = await adapter.executeReadQuery(
+                `SELECT name FROM pragma_table_info(?) WHERE name = ?`,
+                [input.tableName, input.geometryColumn]
+              );
+              if (!pragmaCheck.rows || pragmaCheck.rows.length === 0) {
+                return {
+                  success: false,
+                  error: `Table '${input.tableName}' exists and has orphaned spatial metadata for '${input.geometryColumn}'. Please clean up geometry_columns first.`,
+                  code: "VALIDATION_ERROR",
+                  category: "validation" as const,
+                  recoverable: false,
+                };
+              }
+
               return {
                 success: true,
                 message: `Spatial table '${input.tableName}' already exists`,
