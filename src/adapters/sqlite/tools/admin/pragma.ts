@@ -190,6 +190,7 @@ export function createPragmaSettingsTool(
           "busy_timeout",
           "cache_size",
           "wal_autocheckpoint",
+          "foreign_keys",
         ]);
 
         if (
