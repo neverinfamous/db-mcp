@@ -225,7 +225,8 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
 
-        if (!/\b_version\b/i.test(queryWithoutStrings)) {
+        const whereIndex = queryWithoutStrings.toUpperCase().lastIndexOf("WHERE");
+        if (whereIndex === -1 || !/\b_version\b/i.test(queryWithoutStrings.slice(whereIndex))) {
           return {
             ...formatHandlerError(
               new ValidationError(
