@@ -117,7 +117,7 @@ export const GeoDistanceSchema = z.object({
   ),
   unit: z.preprocess(
     coerceUnit,
-    z.enum(["km", "miles", "meters"]).optional().default("km"),
+    z.enum(["km", "miles", "meters"]).optional().default("km").describe("Unit of distance (km, miles, or meters)"),
   ),
 });
 export type GeoDistanceInput = z.infer<typeof GeoDistanceSchema>;
@@ -137,10 +137,10 @@ export const GeoNearbySchema = z.object({
   radius: z.preprocess(coerceNumber, z.number().nonnegative().describe("Radius")),
   unit: z.preprocess(
     coerceUnit,
-    z.enum(["km", "miles", "meters"]).optional().default("km"),
+    z.enum(["km", "miles", "meters"]).optional().default("km").describe("Unit of distance (km, miles, or meters)"),
   ),
-  limit: z.preprocess(coerceNumber, z.number().int().nonnegative().optional().default(100)),
-  returnColumns: z.array(z.string()).optional(),
+  limit: z.preprocess(coerceNumber, z.number().int().nonnegative().optional().default(100).describe("Maximum number of results to return")),
+  returnColumns: z.array(z.string()).optional().describe("Optional list of columns to return"),
 });
 export type GeoNearbyInput = z.infer<typeof GeoNearbySchema>;
 
@@ -148,12 +148,12 @@ export const GeoBoundingBoxSchema = z.object({
   table: z.string().describe("Table name"),
   latColumn: z.string().describe("Latitude column"),
   lonColumn: z.string().describe("Longitude column"),
-  minLat: z.preprocess(coerceNumber, z.number().min(-90).max(90)),
-  maxLat: z.preprocess(coerceNumber, z.number().min(-90).max(90)),
-  minLon: z.preprocess(coerceNumber, z.number().min(-180).max(180)),
-  maxLon: z.preprocess(coerceNumber, z.number().min(-180).max(180)),
-  limit: z.preprocess(coerceNumber, z.number().int().nonnegative().optional().default(100)),
-  returnColumns: z.array(z.string()).optional(),
+  minLat: z.preprocess(coerceNumber, z.number().min(-90).max(90).describe("Minimum latitude (must be <= maxLat)")),
+  maxLat: z.preprocess(coerceNumber, z.number().min(-90).max(90).describe("Maximum latitude (must be >= minLat)")),
+  minLon: z.preprocess(coerceNumber, z.number().min(-180).max(180).describe("Minimum longitude (can be > maxLon to cross antimeridian)")),
+  maxLon: z.preprocess(coerceNumber, z.number().min(-180).max(180).describe("Maximum longitude")),
+  limit: z.preprocess(coerceNumber, z.number().int().nonnegative().optional().default(100).describe("Maximum number of results to return")),
+  returnColumns: z.array(z.string()).optional().describe("Optional list of columns to return"),
 }).refine(data => data.minLat <= data.maxLat, {
   message: "minLat must be less than or equal to maxLat",
   path: ["minLat"],
@@ -176,6 +176,6 @@ export const GeoClusterSchema = z.object({
     .string()
     .optional()
     .describe("Deprecated: Use conditions instead"),
-  limit: z.preprocess(coerceNumber, z.number().int().nonnegative().optional().default(100)),
+  limit: z.preprocess(coerceNumber, z.number().int().nonnegative().optional().default(100).describe("Maximum number of results to return")),
 });
 export type GeoClusterInput = z.infer<typeof GeoClusterSchema>;
