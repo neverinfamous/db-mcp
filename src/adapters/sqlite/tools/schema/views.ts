@@ -329,7 +329,7 @@ export function createListViewsTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
 
-        let sql = `SELECT schema_name, name, sql FROM (\n  ${unionParts.join("\n  UNION ALL\n  ")}\n) ORDER BY schema_name, name`;
+        const sql = `SELECT schema_name, name, sql FROM (\n  ${unionParts.join("\n  UNION ALL\n  ")}\n) ORDER BY schema_name, name`;
         
         const result = await adapter.executeReadQuery(sql, queryParams);
 
