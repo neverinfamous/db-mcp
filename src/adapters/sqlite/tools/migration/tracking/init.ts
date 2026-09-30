@@ -9,7 +9,7 @@ import {
   MigrationInitSchema,
   MigrationInitOutputSchema,
 } from "../../../schemas/migration.js";
-import { MIGRATIONS_TABLE, isMigrationTableInitialized } from "../helpers.js";
+import { MIGRATIONS_TABLE, isMigrationTableInitialized, migrationMutex } from "../helpers.js";
 
 export function createMigrationInitTool(
   adapter: SqliteAdapter,
@@ -24,6 +24,7 @@ export function createMigrationInitTool(
     requiredScopes: ["write"],
     annotations: idempotent("Migration Init"),
     handler: async (params: unknown, _context: RequestContext) => {
+      const releaseLock = await migrationMutex.acquire();
       try {
         MigrationInitSchema.parse(params);
         const exists = await isMigrationTableInitialized(adapter);
@@ -68,6 +69,8 @@ export function createMigrationInitTool(
         };
       } catch (error: unknown) {
         return formatHandlerError(error);
+      } finally {
+        releaseLock();
       }
     },
   };
