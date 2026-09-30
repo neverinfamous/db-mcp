@@ -41,12 +41,11 @@ export function createIntegrityCheckTool(
         }
         
         let result;
-        let messages: string[] = [];
+        const messages: string[] = [];
         try {
           result = await adapter.executeReadQuery(sql);
           const rows = result.rows ?? [];
-          for (let i = 0; i < rows.length; i++) {
-            const r = rows[i];
+          for (const r of rows) {
             if (r) messages.push(String(r["integrity_check"]));
           }
         } catch (e: unknown) {
