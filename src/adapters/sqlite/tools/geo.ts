@@ -498,8 +498,8 @@ LIMIT ?`;
           if (row) {
             let centerLon = Number(row["center_lon"]) || 0;
             // Normalize longitude back to [-180, 180] if it was shifted
-            if (centerLon <= -180) {
-              centerLon += 360;
+            if (centerLon > 180) {
+              centerLon -= 360;
             }
 
             clusters.push({
