@@ -329,14 +329,8 @@ export function createListViewsTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
 
-        let sql = `SELECT schema_name, name, sql FROM (\n  ${unionParts.join("\n  UNION ALL\n  ")}\n)`;
+        let sql = `SELECT schema_name, name, sql FROM (\n  ${unionParts.join("\n  UNION ALL\n  ")}\n) ORDER BY schema_name, name`;
         
-        if (input.pattern !== undefined) {
-          sql += ` WHERE (CASE WHEN schema_name = 'main' THEN name ELSE schema_name || '.' || name END) LIKE ?`;
-          queryParams.push(input.pattern);
-        }
-        sql += ` ORDER BY schema_name, name`;
-
         const result = await adapter.executeReadQuery(sql, queryParams);
 
         const rows = result.rows ?? [];
@@ -361,6 +355,20 @@ export function createListViewsTool(adapter: SqliteAdapter): ToolDefinition {
         // Filter out SpatiaLite system views if requested (default: true)
         if (input.excludeSystemViews) {
           views = views.filter((v) => !isSpatialiteSystemView(v.name));
+        }
+
+        if (input.pattern) {
+          if (input.pattern.includes("%") || input.pattern.includes("_")) {
+            const regexStr = "^" + input.pattern
+              .replace(/[.+?^${}()|[\]\\]/g, '\\$&')
+              .replace(/%/g, '.*')
+              .replace(/_/g, '.') + "$";
+            const regex = new RegExp(regexStr, "i");
+            views = views.filter((v) => regex.test(v.name));
+          } else {
+            const term = input.pattern.toLowerCase();
+            views = views.filter((v) => v.name.toLowerCase().includes(term));
+          }
         }
 
         return {
