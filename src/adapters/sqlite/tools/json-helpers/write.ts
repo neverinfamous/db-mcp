@@ -432,7 +432,6 @@ export function createJsonCollectionTool(
     requiredScopes: ["write"],
     annotations: write("Create JSON Collection"),
     handler: async (params: unknown, _context: RequestContext) => {
-      const queryParams: unknown[] = [];
       let input: CreateJsonCollectionInput;
       try {
         input = CreateJsonCollectionSchema.parse(params);
@@ -491,10 +490,7 @@ export function createJsonCollectionTool(
         const createSql = `CREATE TABLE IF NOT EXISTS ${safeTableName} (\n  ${columns.join(",\n  ")}\n)`;
         sqls.push(createSql);
 
-        // Execute CREATE TABLE
-        await adapter.executeWriteQuery(createSql, queryParams);
-
-        // Create indexes (all paths already validated above)
+        // Pre-compute index statements to validate names
         let indexCount = 0;
         if (input.indexes) {
           const seenIndexes = new Set<string>();
@@ -505,8 +501,6 @@ export function createJsonCollectionTool(
               
             if (seenIndexes.has(indexName)) {
               if (idx.name) {
-                // Rollback table creation on index failure
-                await adapter.executeWriteQuery(`DROP TABLE IF EXISTS ${safeTableName}`);
                 throw new QueryError(
                   `Duplicate explicit index name provided: '${idx.name}'`,
                   "INDEX_CREATION_FAILED",
@@ -523,28 +517,34 @@ export function createJsonCollectionTool(
             }
             seenIndexes.add(indexName);
             
-            try {
-              const safeIndexName = quoteSingleIdentifier(indexName);
-              const safePath = idx.path.replace(/'/g, "''");
-              const safeSchema = parsed.schema ? `"${parsed.schema.replace(/"/g, '""')}".` : "";
-              const safeTableUnqualified = `"${parsed.table.replace(/"/g, '""')}"`;
-              const indexSql = `CREATE INDEX ${safeSchema}${safeIndexName} ON ${safeTableUnqualified}(json_extract(${quoteSingleIdentifier(dataCol)}, '${safePath}'))`;
-              sqls.push(indexSql);
-              await adapter.executeWriteQuery(indexSql, queryParams);
-              indexCount++;
-            } catch (err) {
-              // Rollback table creation on index failure
-              await adapter.executeWriteQuery(`DROP TABLE IF EXISTS ${safeTableName}`);
-              throw new QueryError(
-                `Failed to create index for path '${idx.path}': ${(err as Error).message}. Table creation rolled back.`,
-                "INDEX_CREATION_FAILED",
-                {
-                  suggestion: "Check your JSON paths and index names.",
-                  details: { path: idx.path, error: (err as Error).message }
-                }
-              );
-            }
+            const safeIndexName = quoteSingleIdentifier(indexName);
+            const safePath = idx.path.replace(/'/g, "''");
+            const safeSchema = parsed.schema ? `"${parsed.schema.replace(/"/g, '""')}".` : "";
+            const safeTableUnqualified = `"${parsed.table.replace(/"/g, '""')}"`;
+            const indexSql = `CREATE INDEX ${safeSchema}${safeIndexName} ON ${safeTableUnqualified}(json_extract(${quoteSingleIdentifier(dataCol)}, '${safePath}'))`;
+            sqls.push(indexSql);
+            indexCount++;
           }
+        }
+
+        // Execute all statements transactionally
+        const script = `BEGIN;\n${sqls.join(";\n")};\nCOMMIT;`;
+        try {
+          await adapter.executeScript(script);
+        } catch (err) {
+          try {
+            await adapter.executeScript("ROLLBACK");
+          } catch {
+            // Ignore rollback errors
+          }
+          throw new QueryError(
+            `Failed to create collection: ${(err as Error).message}`,
+            "COLLECTION_CREATION_FAILED",
+            {
+              suggestion: "Check your JSON paths and index names.",
+              details: { error: (err as Error).message }
+            }
+          );
         }
 
         return {
