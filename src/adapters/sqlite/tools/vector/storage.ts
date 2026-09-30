@@ -70,7 +70,7 @@ export function createVectorCreateTableTool(
         );
         const tableExists = tableCheck.rows && tableCheck.rows.length > 0;
 
-        const { expectedDims } = await validateDimensions(adapter, input.tableName, tableName);
+        const { expectedDims, hasDimsColumn } = await validateDimensions(adapter, input.tableName, tableName);
         
         if (tableExists) {
           const objType = tableCheck.rows?.[0]?.['type'] as string;
@@ -89,6 +89,11 @@ export function createVectorCreateTableTool(
             if (!cols.includes('id') || !cols.includes('vector')) {
               throw new ValidationError(
                 `Table '${input.tableName}' already exists but is not a valid vector table (missing 'id' or 'vector' columns)`
+              );
+            }
+            if (!hasDimsColumn) {
+              throw new ValidationError(
+                `Table '${input.tableName}' already exists but is missing the 'dimensions' column. Cannot ensure requested dimensions.`
               );
             }
           }
