@@ -37,21 +37,47 @@ export function createVirtualTableInfoTool(
         let schemaName = schemaPart ? schemaPart + "." : "";
         let safeSchemaPrefix = schemaPart ? quoteSingleIdentifier(schemaPart) + "." : "";
 
-        let sqlResult = await adapter.executeReadQuery(
-          `SELECT name, sql, type FROM ${safeSchemaPrefix}sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
-          [actualTableName],
-        );
+        let targetSchemas: string[] = [];
+        if (schemaPart) {
+          targetSchemas.push(schemaPart);
+        } else {
+          const dbsResult = await adapter.executeReadQuery("PRAGMA database_list");
+          if (dbsResult.rows) {
+            const dbNames = dbsResult.rows.map((row: any) => row.name as string);
+            // SQLite resolves unqualified names in this order: temp, main, then attached databases
+            if (dbNames.includes("temp")) targetSchemas.push("temp");
+            if (dbNames.includes("main")) targetSchemas.push("main");
+            for (const name of dbNames) {
+              if (name !== "temp" && name !== "main") {
+                targetSchemas.push(name);
+              }
+            }
+          }
+        }
 
-        if ((!sqlResult.rows || sqlResult.rows.length === 0) && !schemaPart) {
+        let sqlResult: any = { rows: [] };
+        let foundSchema = "";
+
+        for (const schema of targetSchemas) {
+          const prefix = quoteSingleIdentifier(schema) + ".";
+          // In temp schema, the table is usually sqlite_temp_master in older SQLite, but schema.sqlite_master always works for any attached db including temp in modern SQLite.
+          // Wait, actually `temp.sqlite_master` is valid in all supported versions.
+          const tableNameForMaster = schema === "temp" ? "sqlite_temp_master" : "sqlite_master";
+          
           sqlResult = await adapter.executeReadQuery(
-            `SELECT name, sql, type FROM sqlite_temp_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
+            `SELECT name, sql, type FROM ${prefix}${tableNameForMaster} WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
             [actualTableName],
           );
           if (sqlResult.rows && sqlResult.rows.length > 0) {
-            schemaPart = "temp";
-            safeSchemaPrefix = '"temp".';
-            schemaName = "temp.";
+            foundSchema = schema;
+            break;
           }
+        }
+
+        if (!schemaPart && foundSchema) {
+          schemaPart = foundSchema;
+          safeSchemaPrefix = quoteSingleIdentifier(foundSchema) + ".";
+          schemaName = foundSchema + ".";
         }
 
         if (!sqlResult.rows || sqlResult.rows.length === 0) {

@@ -36,20 +36,44 @@ export function createDropVirtualTableTool(
 
         let safeSchemaPrefix = schemaPart ? quoteSingleIdentifier(schemaPart) + "." : "";
 
-        let existsResult = await adapter.executeReadQuery(
-          `SELECT name, sql, type FROM ${safeSchemaPrefix}sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
-          [actualTableName],
-        );
+        let targetSchemas: string[] = [];
+        if (schemaPart) {
+          targetSchemas.push(schemaPart);
+        } else {
+          const dbsResult = await adapter.executeReadQuery("PRAGMA database_list");
+          if (dbsResult.rows) {
+            const dbNames = dbsResult.rows.map((row: any) => row.name as string);
+            // SQLite resolves unqualified names in this order: temp, main, then attached databases
+            if (dbNames.includes("temp")) targetSchemas.push("temp");
+            if (dbNames.includes("main")) targetSchemas.push("main");
+            for (const name of dbNames) {
+              if (name !== "temp" && name !== "main") {
+                targetSchemas.push(name);
+              }
+            }
+          }
+        }
 
-        if ((!existsResult.rows || existsResult.rows.length === 0) && !schemaPart) {
+        let existsResult: any = { rows: [] };
+        let foundSchema = "";
+
+        for (const schema of targetSchemas) {
+          const prefix = quoteSingleIdentifier(schema) + ".";
+          const tableNameForMaster = schema === "temp" ? "sqlite_temp_master" : "sqlite_master";
+          
           existsResult = await adapter.executeReadQuery(
-            `SELECT name, sql, type FROM sqlite_temp_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
+            `SELECT name, sql, type FROM ${prefix}${tableNameForMaster} WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
             [actualTableName],
           );
           if (existsResult.rows && existsResult.rows.length > 0) {
-            schemaPart = "temp";
-            safeSchemaPrefix = '"temp".';
+            foundSchema = schema;
+            break;
           }
+        }
+
+        if (!schemaPart && foundSchema) {
+          schemaPart = foundSchema;
+          safeSchemaPrefix = quoteSingleIdentifier(foundSchema) + ".";
         }
 
         const tableExists =
