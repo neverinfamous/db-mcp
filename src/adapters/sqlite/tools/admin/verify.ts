@@ -182,14 +182,20 @@ export function createVerifyBackupTool(adapter: SqliteAdapter): ToolDefinition {
           const pageSize =
             (pageSizeResult.rows?.[0]?.["page_size"] as number) ?? 0;
 
-          const integrityResult = await adapter.executeReadQuery(
-            `PRAGMA ${alias}.integrity_check(10)`,
-          );
-
-          const messages = (integrityResult.rows ?? []).map(
-            (r) => r["integrity_check"],
-          ) as string[];
-          const isOk = messages.length === 1 && messages[0] === "ok";
+          let isOk = false;
+          let messages: string[] = [];
+          try {
+            const integrityResult = await adapter.executeReadQuery(
+              `PRAGMA ${alias}.integrity_check(10)`,
+            );
+            messages = (integrityResult.rows ?? []).map(
+              (r) => r["integrity_check"],
+            ) as string[];
+            isOk = messages.length === 1 && messages[0] === "ok";
+          } catch (e: unknown) {
+            messages = [e instanceof Error ? e.message : String(e)];
+            isOk = false;
+          }
 
           return {
             success: true,

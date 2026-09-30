@@ -245,8 +245,13 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       try {
-        const integrityResult = await adapter.executeReadQuery(`PRAGMA ${alias}.integrity_check(1)`);
-        const messages = (integrityResult.rows ?? []).map((r) => r["integrity_check"] as string);
+        let messages: string[] = [];
+        try {
+          const integrityResult = await adapter.executeReadQuery(`PRAGMA ${alias}.integrity_check(1)`);
+          messages = (integrityResult.rows ?? []).map((r) => r["integrity_check"] as string);
+        } catch (e: unknown) {
+          messages = [e instanceof Error ? e.message : String(e)];
+        }
         if (messages.length === 0 || messages[0] !== "ok") {
           return {
             ...formatHandlerError(
