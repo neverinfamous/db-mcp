@@ -522,11 +522,11 @@ describe("Admin Tools", () => {
 
     it("should reject setting unsafe pragma", async () => {
       const result = (await tools.get("sqlite_pragma_settings")?.({
-        pragma: "foreign_keys",
+        pragma: "writable_schema",
         value: 1
       })) as { success: boolean; error: string };
       expect(result.success).toBe(false);
-      expect(result.error).toContain("Mutating PRAGMA 'foreign_keys' is not permitted");
+      expect(result.error).toContain("Mutating PRAGMA 'writable_schema' is not permitted");
     });
 
     it("should write allowed pragma safely", async () => {

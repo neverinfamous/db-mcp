@@ -159,6 +159,16 @@ describe("createSpatialTableTool", () => {
           ],
         };
       }
+      if (query.toLowerCase().includes("pragma_table_info")) {
+        return {
+          rows: [
+            {
+              name: "geom",
+              type: "POINT"
+            }
+          ]
+        };
+      }
       return { rows: [] };
     });
     const tool = createSpatialTableTool(adapter);

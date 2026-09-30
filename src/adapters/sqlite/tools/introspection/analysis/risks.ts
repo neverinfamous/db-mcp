@@ -421,6 +421,14 @@ export function createMigrationRisksTool(
 
             // ALTER TABLE limitations
             if (/^ALTER\s+TABLE/i.test(analyzedPart)) {
+              if (/\b(?:ALTER|MODIFY|CHANGE)\s+COLUMN\b/i.test(analyzedPart)) {
+                addRisk(
+                  "critical",
+                  "alter_limitation",
+                  "SQLite does not support ALTER COLUMN, MODIFY COLUMN, or CHANGE COLUMN.",
+                  "Use the copy-table strategy: create new table, copy data, drop old, rename.",
+                );
+              }
               if (/\bDROP\s+COLUMN\b/i.test(analyzedPart)) {
                 addRisk(
                   "high",

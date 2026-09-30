@@ -442,23 +442,23 @@ DROP TABLE IF EXISTS _mcp_migrations;
 -- =============================================================================
 -- STRESS: Cyclic Dependencies
 -- =============================================================================
-DROP TABLE IF EXISTS stress_cycle_a;
-DROP TABLE IF EXISTS stress_cycle_b;
+DROP TABLE IF EXISTS test_cycle_a;
+DROP TABLE IF EXISTS test_cycle_b;
 
-CREATE TABLE IF NOT EXISTS stress_cycle_b (
+CREATE TABLE IF NOT EXISTS test_cycle_b (
     id INTEGER PRIMARY KEY,
     a_id INTEGER
 );
-CREATE TABLE IF NOT EXISTS stress_cycle_a (
+CREATE TABLE IF NOT EXISTS test_cycle_a (
     id INTEGER PRIMARY KEY,
-    b_id INTEGER REFERENCES stress_cycle_b(id)
+    b_id INTEGER REFERENCES test_cycle_b(id) ON DELETE CASCADE
 );
 -- Since sqlite doesn't allow ALTER TABLE ADD FOREIGN KEY easily, we don't fully cycle it here 
--- But wait, I CAN just redefine stress_cycle_b using a temp table!
-DROP TABLE IF EXISTS stress_cycle_b;
-CREATE TABLE stress_cycle_b (
+-- But wait, I CAN just redefine test_cycle_b using a temp table!
+DROP TABLE IF EXISTS test_cycle_b;
+CREATE TABLE test_cycle_b (
     id INTEGER PRIMARY KEY,
-    a_id INTEGER REFERENCES stress_cycle_a(id)
+    a_id INTEGER REFERENCES test_cycle_a(id) ON DELETE CASCADE
 );
 
 CREATE INDEX idx_orders_expr ON test_orders(status, CAST(quantity AS INTEGER));
