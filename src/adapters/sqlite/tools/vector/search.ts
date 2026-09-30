@@ -183,10 +183,12 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
             // Build filtered result with only requested columns
             const filtered: Record<string, unknown> = {};
             for (const col of input.returnColumns) {
-              const colKey = Object.keys(rowData).find(k => k.toLowerCase() === col.toLowerCase());
+              const expectedCol = col.includes(".") ? (col.split(".").pop() || col) : col;
+              const colKey = Object.keys(rowData).find(k => k.toLowerCase() === expectedCol.toLowerCase());
               if (colKey) {
                 // If this is the vector column, return the parsed array instead of the raw string
-                if (col.toLowerCase() === input.vectorColumn.toLowerCase() && rowData[vectorAlias] !== undefined) {
+                const expectedVectorCol = input.vectorColumn.includes(".") ? (input.vectorColumn.split(".").pop() || input.vectorColumn) : input.vectorColumn;
+                if (expectedCol.toLowerCase() === expectedVectorCol.toLowerCase() && rowData[vectorAlias] !== undefined) {
                   filtered[colKey] = parseVector(rowData[vectorAlias]);
                 } else {
                   filtered[colKey] = rowData[colKey];
@@ -200,7 +202,8 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
           const cleanRow = { ...rowData };
           // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
           delete cleanRow[vectorAlias];
-          const vectorKey = Object.keys(cleanRow).find(k => k.toLowerCase() === input.vectorColumn.toLowerCase());
+          const expectedVectorCol = input.vectorColumn.includes(".") ? (input.vectorColumn.split(".").pop() || input.vectorColumn) : input.vectorColumn;
+          const vectorKey = Object.keys(cleanRow).find(k => k.toLowerCase() === expectedVectorCol.toLowerCase());
           // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
           if (vectorKey) delete cleanRow[vectorKey];
           return cleanRow;
@@ -275,7 +278,8 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
         const metadata = { ...row };
         // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
         delete metadata[vectorAlias];
-        const vectorKey = Object.keys(metadata).find(k => k.toLowerCase() === input.vectorColumn.toLowerCase());
+        const expectedVectorCol = input.vectorColumn.includes(".") ? (input.vectorColumn.split(".").pop() || input.vectorColumn) : input.vectorColumn;
+        const vectorKey = Object.keys(metadata).find(k => k.toLowerCase() === expectedVectorCol.toLowerCase());
         // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
         if (vectorKey) delete metadata[vectorKey];
 

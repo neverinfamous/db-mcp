@@ -90,7 +90,8 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
         }[] = [];
 
         for (const row of result.rows ?? []) {
-          const colKey = Object.keys(row).find((k) => k.toLowerCase() === input.column.toLowerCase()) || input.column;
+          const expectedCol = input.column.includes(".") ? (input.column.split(".").pop() || input.column) : input.column;
+          const colKey = Object.keys(row).find((k) => k.toLowerCase() === expectedCol.toLowerCase()) || expectedCol;
           const rawValue = row[colKey];
           
           const rawRowid = row["__mcp_rowid__"];
@@ -289,7 +290,8 @@ export function createPhoneticMatchTool(
           }[] = [];
 
           for (const row of result.rows ?? []) {
-            const colKey = Object.keys(row).find((k) => k.toLowerCase() === input.column.toLowerCase()) || input.column;
+            const expectedCol = input.column.includes(".") ? (input.column.split(".").pop() || input.column) : input.column;
+            const colKey = Object.keys(row).find((k) => k.toLowerCase() === expectedCol.toLowerCase()) || expectedCol;
             const rawValue = row[colKey];
             
             const rawRowid = row["__mcp_rowid__"];
@@ -364,7 +366,8 @@ export function createPhoneticMatchTool(
           }[] = [];
 
           for (const row of result.rows ?? []) {
-            const colKey = Object.keys(row).find((k) => k.toLowerCase() === input.column.toLowerCase()) || input.column;
+            const expectedCol = input.column.includes(".") ? (input.column.split(".").pop() || input.column) : input.column;
+            const colKey = Object.keys(row).find((k) => k.toLowerCase() === expectedCol.toLowerCase()) || expectedCol;
             const rawValue = row[colKey];
             
             const rawRowid = row["__mcp_rowid__"];

@@ -179,7 +179,8 @@ export function createRegexExtractTool(adapter: SqliteAdapter): ToolDefinition {
           if (rawRows.length === 0) break;
 
           const values = rawRows.map(row => {
-            const colKey = Object.keys(row).find(k => k.toLowerCase() === input.column.toLowerCase()) || input.column;
+            const expectedCol = input.column.includes(".") ? (input.column.split(".").pop() || input.column) : input.column;
+            const colKey = Object.keys(row).find(k => k.toLowerCase() === expectedCol.toLowerCase()) || expectedCol;
             const rawValue = row[colKey];
             let value: string | null;
             if (rawValue === null || rawValue === undefined) {
@@ -305,7 +306,8 @@ export function createRegexMatchTool(adapter: SqliteAdapter): ToolDefinition {
           if (rawRows.length === 0) break;
 
           const values = rawRows.map(row => {
-            const colKey = Object.keys(row).find(k => k.toLowerCase() === input.column.toLowerCase()) || input.column;
+            const expectedCol = input.column.includes(".") ? (input.column.split(".").pop() || input.column) : input.column;
+            const colKey = Object.keys(row).find(k => k.toLowerCase() === expectedCol.toLowerCase()) || expectedCol;
             const rawValue = row[colKey];
             let value: string | null;
             if (rawValue === null || rawValue === undefined) {
@@ -438,7 +440,8 @@ export function createTextSplitTool(adapter: SqliteAdapter): ToolDefinition {
                   : typeof rawRowid === "string"
                     ? (!Number.isNaN(parseInt(rawRowid, 10)) ? parseInt(rawRowid, 10) : i)
                     : i;
-            const colKey = Object.keys(row).find(k => k.toLowerCase() === input.column.toLowerCase()) || input.column;
+            const expectedCol = input.column.includes(".") ? (input.column.split(".").pop() || input.column) : input.column;
+            const colKey = Object.keys(row).find(k => k.toLowerCase() === expectedCol.toLowerCase()) || expectedCol;
             const rawValue = row[colKey];
             let original: string;
             let parts: string[];
