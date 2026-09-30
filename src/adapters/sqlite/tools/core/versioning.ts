@@ -383,7 +383,7 @@ function normalizeValue(v: unknown): unknown {
   if (v instanceof Uint8Array || Object.prototype.toString.call(v) === '[object Uint8Array]') return Buffer.from(v as unknown as Uint8Array);
   if (ArrayBuffer.isView(v)) return Buffer.from(v.buffer, v.byteOffset, v.byteLength);
   if (typeof v === 'object' && v !== null && 'buffer' in v && 'byteLength' in v && 'byteOffset' in v) {
-    const view = v as { buffer: unknown; byteOffset: unknown; byteLength: unknown };
+    const view = v;
     if (view.buffer instanceof ArrayBuffer || Object.prototype.toString.call(view.buffer) === '[object ArrayBuffer]') {
       return Buffer.from(view.buffer as ArrayBuffer, Number(view.byteOffset), Number(view.byteLength));
     }
