@@ -26,7 +26,10 @@ import {
   ExistsSchema,
   TruncateSchema,
 } from "../../schemas/core.js";
-import { validateConvenienceTableExists } from "./convenience-schemas.js";
+import {
+  validateConvenienceTableExists,
+  preprocessTableParams,
+} from "./convenience-schemas.js";
 import { validateColumnExists } from "../column-validation.js";
 
 import { quoteIdentifier, parseTableReference } from "../../../../utils/identifiers.js";
@@ -212,7 +215,7 @@ export function createTruncateTool(adapter: SqliteAdapter): ToolDefinition {
       const queryParams: unknown[] = [];
       let input;
       try {
-        const aliasedParams = resolveAliases(params, { tableName: "table" });
+        const aliasedParams = preprocessTableParams(params);
         input = TruncateSchema.parse(aliasedParams);
       } catch (error: unknown) {
         return { ...formatHandlerError(error), rowsAffected: 0 };
