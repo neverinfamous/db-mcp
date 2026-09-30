@@ -211,6 +211,19 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
                 sql: "",
               };
             }
+            try {
+              validateIdentifier(input.column);
+            } catch {
+              const truncatedCol = input.column.length > 50 ? input.column.substring(0, 50) + "..." : input.column;
+              return {
+                ...formatHandlerError(
+                  new ValidationError(
+                    `Invalid column name '${truncatedCol}': must be a non-empty string starting with a letter or underscore`,
+                  ),
+                ),
+                sql: "",
+              };
+            }
             if (!input.type) {
               return {
                 ...formatHandlerError(
@@ -335,6 +348,19 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
                 ...formatHandlerError(
                   new ValidationError(
                     "'newName' is required for rename_column operation",
+                  ),
+                ),
+                sql: "",
+              };
+            }
+            try {
+              validateIdentifier(input.newName);
+            } catch {
+              const truncatedNewName = input.newName.length > 50 ? input.newName.substring(0, 50) + "..." : input.newName;
+              return {
+                ...formatHandlerError(
+                  new ValidationError(
+                    `Invalid new column name '${truncatedNewName}': must be a non-empty string starting with a letter or underscore`,
                   ),
                 ),
                 sql: "",
