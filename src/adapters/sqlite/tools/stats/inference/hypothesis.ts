@@ -88,7 +88,16 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
 
           const n = Number(statsResult.rows?.[0]?.["n"] ?? 0);
           const mean = Number(statsResult.rows?.[0]?.["mean"] ?? 0);
-          const sumSqDiff = Number(statsResult.rows?.[0]?.["sum_sq_diff"] ?? 0);
+          const sumSqDiffVal = statsResult.rows?.[0]?.["sum_sq_diff"];
+          if (n > 0 && sumSqDiffVal === null) {
+            throw new DbMcpError(
+              `Cannot compute t-statistic: stdDev is infinite (variance overflow). ` +
+                `This indicates the data contains extreme values that overflow standard floating-point calculations.`,
+              "STATS_COMPUTATION_FAILED",
+              ErrorCategory.VALIDATION,
+            );
+          }
+          const sumSqDiff = Number(sumSqDiffVal ?? 0);
           const variance = n > 1 ? sumSqDiff / (n - 1) : 0;
           const stdDev = Math.sqrt(variance);
           const df = n - 1;
@@ -174,8 +183,20 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
           const n2 = Number(statsResult.rows?.[0]?.["n2"] ?? 0);
           const mean1 = Number(statsResult.rows?.[0]?.["mean1"] ?? 0);
           const mean2 = Number(statsResult.rows?.[0]?.["mean2"] ?? 0);
-          const sumSqDiff1 = Number(statsResult.rows?.[0]?.["sum_sq_diff1"] ?? 0);
-          const sumSqDiff2 = Number(statsResult.rows?.[0]?.["sum_sq_diff2"] ?? 0);
+          const sumSqDiff1Val = statsResult.rows?.[0]?.["sum_sq_diff1"];
+          const sumSqDiff2Val = statsResult.rows?.[0]?.["sum_sq_diff2"];
+          
+          if ((n1 > 0 && sumSqDiff1Val === null) || (n2 > 0 && sumSqDiff2Val === null)) {
+            throw new DbMcpError(
+              `Cannot compute t-statistic: variance is infinite (variance overflow). ` +
+                `This indicates the data contains extreme values that overflow standard floating-point calculations.`,
+              "STATS_COMPUTATION_FAILED",
+              ErrorCategory.VALIDATION,
+            );
+          }
+
+          const sumSqDiff1 = Number(sumSqDiff1Val ?? 0);
+          const sumSqDiff2 = Number(sumSqDiff2Val ?? 0);
           
           const var1 = n1 > 1 ? sumSqDiff1 / (n1 - 1) : 0;
           const var2 = n2 > 1 ? sumSqDiff2 / (n2 - 1) : 0;
