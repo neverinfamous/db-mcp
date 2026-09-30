@@ -525,11 +525,16 @@ export function createConditionalUpdateTool(
         // Append version guard for the WHERE clause
         queryParams.push(input.expectedVersion);
 
+        // Append params for the NOT EXISTS check to prevent partial updates
+        queryParams.push(...normalizedWhereParams);
+        queryParams.push(input.expectedVersion);
+
         // By explicitly updating the version column, we guarantee atomic increments even if the trigger is missing,
         // and because NEW._version != OLD._version (expectedVersion+1 != expectedVersion), the trigger's WHEN clause
         // evaluates to false, gracefully bypassing double-increments.
         // And RETURNING * will naturally return the updated version.
-        const updateSql = `UPDATE ${safeTable} SET ${setClauses} WHERE (${whereSql}) AND ${quoteIdentifier(versionColName)} = ? RETURNING *`;
+        // The NOT EXISTS clause ensures ALL rows matching the condition have the expected version, preventing partial updates.
+        const updateSql = `UPDATE ${safeTable} SET ${setClauses} WHERE (${whereSql}) AND ${quoteIdentifier(versionColName)} = ? AND NOT EXISTS (SELECT 1 FROM ${safeTable} WHERE (${whereSql}) AND ${quoteIdentifier(versionColName)} != ?) RETURNING *`;
         const result = await adapter.executeWriteQuery(updateSql, queryParams);
 
         if (result.rowsAffected === 0) {
