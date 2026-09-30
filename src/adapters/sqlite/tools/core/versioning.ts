@@ -91,7 +91,7 @@ export function createEnableVersioningTool(
         
         if (hasVersionColumn) {
           const colType = String(versionCol["type"]).toUpperCase();
-          if (colType !== "INTEGER" && colType !== "INT" && colType !== "NUMERIC") {
+          if (!colType.includes("INT") && colType !== "NUMERIC") {
             return formatHandlerError(
               new ValidationError(
                 `Table '${input.table}' already has a '_version' column, but its type is '${colType}' instead of 'INTEGER'. OCC requires an integer version column.`
@@ -497,7 +497,7 @@ export function createConditionalUpdateTool(
         }
 
         const colType = versionColObj.type.toUpperCase();
-        if (colType !== "INTEGER" && colType !== "INT" && colType !== "NUMERIC") {
+        if (!colType.includes("INT") && colType !== "NUMERIC") {
           return formatHandlerError(
             new ValidationError(
               `Table '${input.table}' has a corrupted _version column (type is '${colType}', expected 'INTEGER').`
@@ -549,10 +549,17 @@ export function createConditionalUpdateTool(
           const checkRow = checkResult.rows[0];
           const checkVersionKey = checkRow ? Object.keys(checkRow).find(k => k.toLowerCase() === "_version") : undefined;
           const currentVersionRaw = checkVersionKey && checkRow ? checkRow[checkVersionKey] : undefined;
-          if (currentVersionRaw === undefined || currentVersionRaw === null) {
+          if (currentVersionRaw === undefined) {
             return formatHandlerError(
               new ValidationError(
                 `Table '${input.table}' does not appear to have versioning enabled (missing _version column).`,
+              ),
+            );
+          }
+          if (currentVersionRaw === null) {
+            return formatHandlerError(
+              new ValidationError(
+                `Table '${input.table}' has a corrupted _version column (value is NULL).`,
               ),
             );
           }
