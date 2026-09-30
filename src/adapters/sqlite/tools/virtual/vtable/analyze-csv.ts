@@ -105,14 +105,14 @@ export function createAnalyzeCsvSchemaTool(
           });
         }
 
-        const options = [`filename='${input.filePath.replace(/'/g, "''")}'`];
+        const options = [`filename="${input.filePath.replace(/"/g, '""')}"`];
         if (input.header) {
           options.push(`header=yes`);
         } else {
           options.push(`header=no`);
         }
         if (input.delimiter !== ",") {
-          options.push(`delimiter='${input.delimiter.replace(/'/g, "''")}'`);
+          options.push(`delimiter="${input.delimiter.replace(/"/g, '""')}"`);
         }
 
         try {
