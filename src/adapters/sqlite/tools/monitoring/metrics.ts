@@ -22,7 +22,7 @@ function resolveDbPath(path: string): string {
       return resolvedPath.split("?")[0] || "";
     }
   }
-  return path.split("?")[0] || path;
+  return path;
 }
 
 /**
@@ -116,9 +116,17 @@ export function createMemoryUsageTool(adapter: SqliteAdapter): ToolDefinition {
         const pageSizeResult = await adapter.executeReadQuery("PRAGMA page_size");
         const cacheSizeResult = await adapter.executeReadQuery("PRAGMA cache_size");
 
-        const pageCount = Number(pageCountResult.rows?.[0]?.["page_count"]) || 0;
-        const pageSize = Number(pageSizeResult.rows?.[0]?.["page_size"]) || 0;
-        const cacheSize = Number(cacheSizeResult.rows?.[0]?.["cache_size"]) || 0;
+        const pageCountRow = pageCountResult.rows?.[0];
+        const pageCountRaw = pageCountRow?.["page_count"] ?? (pageCountRow ? Object.values(pageCountRow)[0] : 0);
+        const pageCount = Number(pageCountRaw) || 0;
+
+        const pageSizeRow = pageSizeResult.rows?.[0];
+        const pageSizeRaw = pageSizeRow?.["page_size"] ?? (pageSizeRow ? Object.values(pageSizeRow)[0] : 0);
+        const pageSize = Number(pageSizeRaw) || 0;
+
+        const cacheSizeRow = cacheSizeResult.rows?.[0];
+        const cacheSizeRaw = cacheSizeRow?.["cache_size"] ?? (cacheSizeRow ? Object.values(cacheSizeRow)[0] : 0);
+        const cacheSize = Number(cacheSizeRaw) || 0;
 
         // If cache_size is negative, it represents kilobytes.
         // If positive, it represents pages.
@@ -228,8 +236,12 @@ export function createDatabaseStatsTool(adapter: SqliteAdapter): ToolDefinition 
           try {
             const pageCountResult = await adapter.executeReadQuery("PRAGMA page_count");
             const pageSizeResult = await adapter.executeReadQuery("PRAGMA page_size");
-            const pageCount = Number(pageCountResult.rows?.[0]?.["page_count"]) || 0;
-            const pageSize = Number(pageSizeResult.rows?.[0]?.["page_size"]) || 0;
+            const pageCountRow = pageCountResult.rows?.[0];
+            const pageCountRaw = pageCountRow?.["page_count"] ?? (pageCountRow ? Object.values(pageCountRow)[0] : 0);
+            const pageCount = Number(pageCountRaw) || 0;
+            const pageSizeRow = pageSizeResult.rows?.[0];
+            const pageSizeRaw = pageSizeRow?.["page_size"] ?? (pageSizeRow ? Object.values(pageSizeRow)[0] : 0);
+            const pageSize = Number(pageSizeRaw) || 0;
             dbSizeBytes = pageCount * pageSize;
           } catch {
             // Ignore
@@ -237,20 +249,27 @@ export function createDatabaseStatsTool(adapter: SqliteAdapter): ToolDefinition 
         }
 
         const result = await adapter.executeReadQuery("SELECT sqlite_version() as version");
-        const versionRaw = result.rows?.[0]?.["version"];
+        const versionRow = result.rows?.[0];
+        const versionRaw = versionRow?.["version"] ?? (versionRow ? Object.values(versionRow)[0] : undefined);
         const version = typeof versionRaw === "string" ? versionRaw : "unknown";
 
         const pragmaResult = await adapter.executeReadQuery("PRAGMA journal_mode");
-        const journalModeRaw = pragmaResult.rows?.[0]?.["journal_mode"];
+        const journalModeRow = pragmaResult.rows?.[0];
+        const journalModeRaw = journalModeRow?.["journal_mode"] ?? (journalModeRow ? Object.values(journalModeRow)[0] : undefined);
         const journalMode = typeof journalModeRaw === "string" ? journalModeRaw : "unknown";
 
         let compileOptions: string[] = [];
         try {
           const compileOptionsResult = await adapter.executeReadQuery("PRAGMA compile_options");
-          compileOptions = (compileOptionsResult.rows ?? []).map(r => {
-            const val = r["compile_option"] ?? r["compile_options"] ?? Object.values(r)[0];
-            return String(val);
-          });
+          compileOptions = (compileOptionsResult.rows ?? [])
+            .map(r => {
+              const val = r["compile_option"] ?? r["compile_options"] ?? Object.values(r)[0];
+              if (typeof val === "string" || typeof val === "number" || typeof val === "boolean") {
+                return String(val);
+              }
+              return "";
+            })
+            .filter(v => v !== "");
         } catch {
           // Ignore
         }
