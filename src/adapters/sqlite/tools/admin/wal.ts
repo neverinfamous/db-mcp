@@ -31,8 +31,9 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
 
         switch (input.action) {
           case "status": {
+            const prefix = input.schema ? `${input.schema}.` : "";
             const result = await adapter.executeReadQuery(
-              "PRAGMA journal_mode",
+              `PRAGMA ${prefix}journal_mode`,
             );
             const journalMode =
               (result.rows?.[0]?.["journal_mode"] as string) ?? "unknown";
@@ -47,8 +48,9 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
 
           case "enable": {
             // Get current mode first
+            const prefix = input.schema ? `${input.schema}.` : "";
             const currentResult = await adapter.executeReadQuery(
-              "PRAGMA journal_mode",
+              `PRAGMA ${prefix}journal_mode`,
             );
             const previousMode =
               (currentResult.rows?.[0]?.["journal_mode"] as string) ??
@@ -66,7 +68,7 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
 
             // Enable WAL
             const enableResult = await adapter.rawQuery(
-              "PRAGMA journal_mode=WAL",
+              `PRAGMA ${prefix}journal_mode=WAL`,
             );
             const newMode =
               (enableResult.rows?.[0]?.["journal_mode"] as string) ?? "wal";
@@ -90,8 +92,9 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
 
           case "disable": {
             // Get current mode first
+            const prefix = input.schema ? `${input.schema}.` : "";
             const currentResult = await adapter.executeReadQuery(
-              "PRAGMA journal_mode",
+              `PRAGMA ${prefix}journal_mode`,
             );
             const previousMode =
               (currentResult.rows?.[0]?.["journal_mode"] as string) ??
@@ -109,7 +112,7 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
 
             // Switch to DELETE mode
             const disableResult = await adapter.rawQuery(
-              "PRAGMA journal_mode=DELETE",
+              `PRAGMA ${prefix}journal_mode=DELETE`,
             );
             const newMode =
               (disableResult.rows?.[0]?.["journal_mode"] as string) ?? "delete";
@@ -133,8 +136,9 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
 
           case "checkpoint": {
             // Get current journal mode first
+            const prefix = input.schema ? `${input.schema}.` : "";
             const modeResult = await adapter.executeReadQuery(
-              "PRAGMA journal_mode",
+              `PRAGMA ${prefix}journal_mode`,
             );
             const currentMode =
               (modeResult.rows?.[0]?.["journal_mode"] as string) ?? "unknown";
@@ -150,7 +154,7 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
             let checkpointResult;
             try {
               checkpointResult = await adapter.rawQuery(
-                `PRAGMA wal_checkpoint(${input.checkpointMode})`,
+                `PRAGMA ${prefix}wal_checkpoint(${input.checkpointMode})`,
               );
             } catch (err: unknown) {
               if (

@@ -117,6 +117,7 @@ export const ReindexOutputSchema = z
   .extend(ErrorResponseFields.shape);
 
 export const WalSchema = z.object({
+  schema: z.string().trim().min(1, "Schema cannot be empty").max(100, "Schema name exceeds maximum allowed length of 100 characters").optional().describe("Specific schema to manage WAL for (e.g., 'main' or an attached database name). Defaults to all attached databases for checkpoint, and 'main' for others."),
   action: z.preprocess(
     (val) => (typeof val === "string" ? val.toLowerCase() : val),
     z.enum(["status", "enable", "disable", "checkpoint"])
