@@ -134,8 +134,10 @@ export function validateMigrationSql(sql: string): void {
   }
 
   const upperSql = cleanSql.toUpperCase();
+  // Remove CASE ... END blocks so they don't interfere with BEGIN ... END trigger matching
+  const sqlWithoutCase = upperSql.replace(/\bCASE\b[\s\S]+?\bEND\b/g, "");
   // Temporarily strip CREATE TRIGGER blocks for transaction keyword validation to avoid false positives on BEGIN/END
-  const sqlWithoutTriggers = upperSql.replace(/\bCREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TRIGGER\b[\s\S]+?\bEND\s*;/g, "");
+  const sqlWithoutTriggers = sqlWithoutCase.replace(/\bCREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TRIGGER\b[\s\S]+?\bEND\s*(?:;|$)/g, "");
 
   if (
     /(?:^|;)\s*ATTACH\b/.test(upperSql) ||
@@ -154,7 +156,8 @@ export function validateMigrationSql(sql: string): void {
     );
   }
 
-  if (upperSql.includes(MIGRATIONS_TABLE.toUpperCase())) {
+  const tableRegex = new RegExp(`\\b${MIGRATIONS_TABLE.toUpperCase()}\\b`);
+  if (tableRegex.test(upperSql)) {
     throw new ValidationError(
       `Migration validation failed: migration SQL cannot reference the tracking table '${MIGRATIONS_TABLE}'`,
     );
