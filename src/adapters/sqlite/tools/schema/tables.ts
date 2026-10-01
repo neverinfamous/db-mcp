@@ -288,11 +288,11 @@ export function createListTablesTool(adapter: SqliteAdapter): ToolDefinition {
       }
       
       if (input.search) {
-        if (input.search.includes("%") || input.search.includes("_")) {
+        if (input.search.includes("%") || input.search.includes("*")) {
           const regexStr = "^" + input.search
             .replace(/[.+?^${}()|[\]\\]/g, '\\$&')
             .replace(/%/g, '.*')
-            .replace(/_/g, '.') + "$";
+            .replace(/\*/g, '.*') + "$";
           const regex = new RegExp(regexStr, "i");
           tables = tables.filter((t) => regex.test(t.name));
         } else {
