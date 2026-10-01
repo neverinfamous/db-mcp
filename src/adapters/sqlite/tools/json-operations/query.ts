@@ -363,13 +363,15 @@ export function createJsonGroupObjectTool(
             }
 
             subquery = `SELECT ${groupByCol} as group_key, ${keyCol} as agg_key, ${input.aggregateFunction} as agg_value FROM ${table}`;
+            const whereConditions = [`${keyCol} IS NOT NULL`];
             if (input.conditions || input.whereClause) {
               const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
               if (whereSql !== "") {
-                subquery += ` WHERE ${whereSql}`;
+                whereConditions.push(`(${whereSql})`);
                 queryParams.push(...whereParams);
               }
             }
+            subquery += ` WHERE ${whereConditions.join(" AND ")}`;
             subquery += ` GROUP BY ${groupByCol}, ${keyCol}`;
             subquery += ` LIMIT ${input.limit}`;
 
@@ -377,13 +379,15 @@ export function createJsonGroupObjectTool(
             outerGroupBy = ` GROUP BY group_key`;
           } else {
             subquery = `SELECT ${keyCol} as agg_key, ${input.aggregateFunction} as agg_value FROM ${table}`;
+            const whereConditions = [`${keyCol} IS NOT NULL`];
             if (input.conditions || input.whereClause) {
               const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
               if (whereSql !== "") {
-                subquery += ` WHERE ${whereSql}`;
+                whereConditions.push(`(${whereSql})`);
                 queryParams.push(...whereParams);
               }
             }
+            subquery += ` WHERE ${whereConditions.join(" AND ")}`;
             subquery += ` GROUP BY ${keyCol}`;
             subquery += ` LIMIT ${input.limit}`;
 
@@ -439,13 +443,16 @@ export function createJsonGroupObjectTool(
           : sanitizeIdentifier(input.valueColumn);
 
         let innerSql = `SELECT rowid, * FROM ${table}`;
+        const whereConditions = [`${keyColumn} IS NOT NULL`];
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
           if (whereSql !== "") {
-            innerSql += ` WHERE ${whereSql}`;
+            whereConditions.push(`(${whereSql})`);
             queryParams.push(...whereParams);
           }
         }
+        
+        innerSql += ` WHERE ${whereConditions.join(" AND ")}`;
         
         innerSql += ` LIMIT ${input.limit}`;
 
@@ -476,10 +483,12 @@ export function createJsonGroupObjectTool(
               );
             }
             let fallbackInnerSql = `SELECT * FROM ${table}`;
+            const fbWhereConditions = [`${keyColumn} IS NOT NULL`];
             if (input.conditions || input.whereClause) {
               const { sql: whereSql } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
-              if (whereSql !== "") fallbackInnerSql += ` WHERE ${whereSql}`;
+              if (whereSql !== "") fbWhereConditions.push(`(${whereSql})`);
             }
+            fallbackInnerSql += ` WHERE ${fbWhereConditions.join(" AND ")}`;
             fallbackInnerSql += ` LIMIT ${input.limit}`;
             let fallbackSql = `SELECT json_group_object(${keyColumn}, ${valueColumn}) as object_result FROM (${fallbackInnerSql}) AS ${table}`;
             if (input.groupByColumn) {
