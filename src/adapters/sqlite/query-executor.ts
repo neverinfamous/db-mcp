@@ -73,6 +73,20 @@ export function translateSqliteError(
     );
   }
 
+  if (match?.category === ErrorCategory.RESOURCE) {
+    throw new ResourceNotFoundError(
+      improvedMessage,
+      match?.code ?? "RESOURCE_NOT_FOUND",
+      {
+        resourceType: "resource",
+        resourceName: "unknown",
+        details,
+        suggestion: match.suggestion,
+        cause: error instanceof Error ? error : undefined,
+      },
+    );
+  }
+
   const loggerToUse = overrideLog ?? log;
   loggerToUse.error(`${operation} failed: ${message}`, {
     code: ERROR_CODES.DB.QUERY_FAILED.full,
