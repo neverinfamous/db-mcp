@@ -557,7 +557,7 @@ export function createConditionalUpdateTool(
           if (checkResult.rows.length > 1) {
             const conflictingRow = checkResult.rows.find((r: Record<string, unknown>) => {
               const vk = Object.keys(r).find(k => k.toLowerCase() === "_version");
-              return vk && Number(r[vk]) !== input.expectedVersion;
+              return vk !== undefined && Number(r[vk]) !== input.expectedVersion;
             });
             if (conflictingRow) {
               checkRow = conflictingRow;

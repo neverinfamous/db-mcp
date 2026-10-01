@@ -112,14 +112,15 @@ function splitSqlStatements(sql: string): string[] {
           stmtStart = i + 1;
         }
       } else {
-        if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r") {
+        const isNonWord = /[^a-zA-Z0-9_]/.test(ch);
+        if (isNonWord) {
           const last6 = sql.substring(Math.max(stmtStart, i - 6), i + 1).toUpperCase();
-          if (/\bBEGIN\s$/.test(last6) || /\bCASE\s$/.test(last6)) {
+          if (/\bBEGIN[^A-Z0-9_]$/.test(last6) || /\bCASE[^A-Z0-9_]$/.test(last6)) {
             const currentStmt = sql.substring(stmtStart, i + 1);
             if (/^\s*(?:--[^\n]*\n|\/\*[\s\S]*?\*\/\s*)*CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TRIGGER/i.test(currentStmt)) {
               triggerDepth++;
             }
-          } else if (/\bEND\s$/.test(last6) && triggerDepth > 0) {
+          } else if (/\bEND[^A-Z0-9_]$/.test(last6) && triggerDepth > 0) {
             triggerDepth--;
           }
         }
