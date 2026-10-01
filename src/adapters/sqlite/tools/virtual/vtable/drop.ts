@@ -36,13 +36,13 @@ export function createDropVirtualTableTool(
 
         let safeSchemaPrefix = schemaPart ? quoteSingleIdentifier(schemaPart) + "." : "";
 
-        let targetSchemas: string[] = [];
+        const targetSchemas: string[] = [];
         if (schemaPart) {
           targetSchemas.push(schemaPart);
         } else {
           const dbsResult = await adapter.executeReadQuery("PRAGMA database_list");
           if (dbsResult.rows) {
-            const dbNames = dbsResult.rows.map((row: any) => row.name as string);
+            const dbNames = dbsResult.rows.map((row: { name?: unknown }) => row.name as string);
             // SQLite resolves unqualified names in this order: temp, main, then attached databases
             if (dbNames.includes("temp")) targetSchemas.push("temp");
             if (dbNames.includes("main")) targetSchemas.push("main");
@@ -54,7 +54,7 @@ export function createDropVirtualTableTool(
           }
         }
 
-        let existsResult: any = { rows: [] };
+        let existsResult: { rows?: Record<string, unknown>[] } = { rows: [] };
         let foundSchema = "";
 
         for (const schema of targetSchemas) {
@@ -78,9 +78,9 @@ export function createDropVirtualTableTool(
 
         const tableExists =
           existsResult.rows !== undefined && existsResult.rows.length > 0;
-        const matchedRow = existsResult.rows?.[0];
-        const sqlValue = matchedRow?.["sql"];
-        const tableType = matchedRow?.["type"];
+        const matchedRow = existsResult.rows?.[0] as { name?: unknown; sql?: unknown; type?: unknown; } | undefined;
+        const sqlValue = matchedRow?.sql;
+        const tableType = matchedRow?.type;
         const isVirtualTable =
           tableExists &&
           tableType === "table" &&
@@ -112,7 +112,7 @@ export function createDropVirtualTableTool(
         }
 
         if (tableExists) {
-          const resolvedTableName = typeof matchedRow?.["name"] === "string" ? matchedRow["name"] : actualTableName;
+          const resolvedTableName = typeof matchedRow?.name === "string" ? matchedRow.name : actualTableName;
           const safeActualName = schemaPart
             ? `${quoteSingleIdentifier(schemaPart)}.${quoteSingleIdentifier(resolvedTableName)}`
             : quoteSingleIdentifier(resolvedTableName);
@@ -122,8 +122,8 @@ export function createDropVirtualTableTool(
           // Clean up potential FTS5 sync triggers if they exist
           try {
             const baseTableName =
-              typeof matchedRow?.["name"] === "string"
-                ? matchedRow["name"]
+              typeof matchedRow?.name === "string"
+                ? matchedRow.name
                 : actualTableName;
 
             const triggerNamesToSearch = [

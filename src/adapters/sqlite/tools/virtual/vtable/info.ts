@@ -37,13 +37,13 @@ export function createVirtualTableInfoTool(
         let schemaName = schemaPart ? schemaPart + "." : "";
         let safeSchemaPrefix = schemaPart ? quoteSingleIdentifier(schemaPart) + "." : "";
 
-        let targetSchemas: string[] = [];
+        const targetSchemas: string[] = [];
         if (schemaPart) {
           targetSchemas.push(schemaPart);
         } else {
           const dbsResult = await adapter.executeReadQuery("PRAGMA database_list");
           if (dbsResult.rows) {
-            const dbNames = dbsResult.rows.map((row: any) => row.name as string);
+            const dbNames = dbsResult.rows.map((row: { name?: unknown }) => row.name as string);
             // SQLite resolves unqualified names in this order: temp, main, then attached databases
             if (dbNames.includes("temp")) targetSchemas.push("temp");
             if (dbNames.includes("main")) targetSchemas.push("main");
@@ -55,7 +55,7 @@ export function createVirtualTableInfoTool(
           }
         }
 
-        let sqlResult: any = { rows: [] };
+        let sqlResult: { rows?: Record<string, unknown>[] } = { rows: [] };
         let foundSchema = "";
 
         for (const schema of targetSchemas) {
@@ -88,16 +88,16 @@ export function createVirtualTableInfoTool(
           );
         }
 
-        const matchedRow = sqlResult.rows[0];
+        const matchedRow = sqlResult.rows[0] as { name?: unknown; sql?: unknown; type?: unknown; } | undefined;
         const actualName =
-          typeof matchedRow?.["name"] === "string"
-            ? schemaName + matchedRow["name"]
+          typeof matchedRow?.name === "string"
+            ? schemaName + matchedRow.name
             : input.tableName;
         const sqlStr =
-          typeof matchedRow?.["sql"] === "string"
-            ? matchedRow["sql"]
+          typeof matchedRow?.sql === "string"
+            ? matchedRow.sql
             : "";
-        const tableType = matchedRow?.["type"];
+        const tableType = matchedRow?.type;
             
         if (tableType === "view") {
           throw new ValidationError(
@@ -127,16 +127,19 @@ export function createVirtualTableInfoTool(
         }
 
         try {
-          const baseTableName = typeof matchedRow?.["name"] === "string" ? matchedRow["name"] : actualTableName;
+          const baseTableName = typeof matchedRow?.name === "string" ? matchedRow.name : actualTableName;
           const safeBaseName = quoteSingleIdentifier(baseTableName);
           const colResult = await adapter.executeReadQuery(
             `PRAGMA ${safeSchemaPrefix}table_info(${safeBaseName})`,
           );
 
-          const columns = (colResult.rows ?? []).map((row) => ({
-            name: typeof row["name"] === "string" ? row["name"] : "",
-            type: typeof row["type"] === "string" ? row["type"] : "TEXT",
-          }));
+          const columns = (colResult.rows ?? []).map((row) => {
+            const typedRow = row as { name?: unknown; type?: unknown; };
+            return {
+              name: typeof typedRow.name === "string" ? typedRow.name : "",
+              type: typeof typedRow.type === "string" ? typedRow.type : "TEXT",
+            };
+          });
 
           return {
             success: true,
