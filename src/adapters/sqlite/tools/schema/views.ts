@@ -348,7 +348,7 @@ export function createListViewsTool(adapter: SqliteAdapter): ToolDefinition {
 
         const rows = result.rows ?? [];
         const n = rows.length;
-        let views: { name: string; sql: string | null; _raw: string }[] = [];
+        let views: { name: string; sql: string | null; _raw: string; _bareName: string }[] = [];
         for (let i = 0; i < n; i++) {
           const row = rows[i];
           if (row) {
@@ -363,7 +363,7 @@ export function createListViewsTool(adapter: SqliteAdapter): ToolDefinition {
               sql: typeof row["sql"] === "string" ? row["sql"] : null,
               _raw: schemaName === "main" ? rawName : `${schemaName}.${rawName}`,
               _bareName: rawName,
-            } as any);
+            });
           }
         }
 
@@ -379,17 +379,17 @@ export function createListViewsTool(adapter: SqliteAdapter): ToolDefinition {
               .replace(/%/g, '.*')
               .replace(/_/g, '.') + "$";
             const regex = new RegExp(regexStr, "i");
-            views = views.filter((v: any) => regex.test(v.name) || regex.test(v._raw) || regex.test(v._bareName));
+            views = views.filter((v) => regex.test(v.name) || regex.test(v._raw) || regex.test(v._bareName));
           } else {
             const term = input.pattern.toLowerCase();
-            views = views.filter((v: any) => v.name.toLowerCase().includes(term) || v._raw.toLowerCase().includes(term) || v._bareName.toLowerCase().includes(term));
+            views = views.filter((v) => v.name.toLowerCase().includes(term) || v._raw.toLowerCase().includes(term) || v._bareName.toLowerCase().includes(term));
           }
         }
 
         return {
           success: true,
           count: views.length,
-          views: views.map(({ _raw, _bareName, ...rest }: any) => rest),
+          views: views.map(({ _raw, _bareName, ...rest }) => rest),
         };
       } catch (error: unknown) {
         return {
