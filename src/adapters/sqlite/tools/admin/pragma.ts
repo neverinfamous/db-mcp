@@ -128,7 +128,7 @@ export function createPragmaOptimizeTool(
           input.mask !== undefined
             ? `PRAGMA optimize(${Math.trunc(input.mask)})`
             : "PRAGMA optimize";
-        const result = await adapter.executeQuery(sql);
+        const result = await adapter.executeWriteQuery(sql);
 
         const duration = Date.now() - start;
         
