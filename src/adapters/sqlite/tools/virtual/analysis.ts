@@ -398,7 +398,8 @@ export function createVacuumTool(adapter: SqliteAdapter): ToolDefinition {
         await adapter.executeQuery(sql);
         
         if (input.analyze) {
-          const analyzeSql = escapedSchema ? `ANALYZE "${escapedSchema}"` : "ANALYZE";
+          const targetForAnalyze = escapedSchema || "main";
+          const analyzeSql = `ANALYZE "${targetForAnalyze}"`;
           await adapter.executeQuery(analyzeSql);
         }
         
