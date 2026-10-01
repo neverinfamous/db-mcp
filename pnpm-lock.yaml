@@ -71,6 +71,9 @@ importers:
       zod:
         specifier: ^4.6.5
         version: 4.6.5
+      zod-to-json-schema:
+        specifier: ^3.25.2
+        version: 3.25.2(zod@4.6.5)
     devDependencies:
       '@eslint/js':
         specifier: ^10.0.1

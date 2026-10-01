@@ -1,0 +1,2 @@
+import { z } from "zod"; import { zodToJsonSchema } from "zod-to-json-schema";
+const DescribeTableSchema = z.object({ table: z.string().optional(), tableName: z.string().optional() }).transform(val => { const table = val.table || val.tableName; if (!table) throw new z.ZodError([]); return { ...val, table }; }); console.log(JSON.stringify(zodToJsonSchema(DescribeTableSchema), null, 2));
