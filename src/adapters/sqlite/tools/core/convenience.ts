@@ -80,7 +80,7 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
       const validationError = await validateConvenienceTableExists(adapter, input.table);
       if (validationError) return validationError;
 
-      if (input.column && input.column !== "*") {
+      if (input.column && input.column !== "*" && input.column !== "1") {
         try {
           await validateColumnExists(adapter, input.table, input.column);
         } catch (error: unknown) {
@@ -91,9 +91,9 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         const safeTable = quoteIdentifier(input.table);
         const column =
-          input.column && input.column !== "*"
+          input.column && input.column !== "*" && input.column !== "1"
             ? quoteIdentifier(input.column)
-            : "*";
+            : input.column && input.column === "1" ? "1" : "*";
             
         if (input.distinct && column === "*") {
           throw new ValidationError(
