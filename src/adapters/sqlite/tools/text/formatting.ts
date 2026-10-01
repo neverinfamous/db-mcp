@@ -425,8 +425,8 @@ export function levenshtein(
   b: string,
   maxDistance?: number,
 ): number {
-  const aLower = a.toLowerCase();
-  const bLower = b.toLowerCase();
+  let aLower = a.toLowerCase();
+  let bLower = b.toLowerCase();
 
   // Handle edge cases
   if (aLower === bLower) return 0;
@@ -443,9 +443,8 @@ export function levenshtein(
 
   // Guard against massive strings to prevent OOM / CPU exhaustion
   // Cap at 255 characters (similar to phonetic matching) for reasonable performance
-  if (aLower.length > 255 || bLower.length > 255) {
-    return Math.max(aLower.length, bLower.length);
-  }
+  if (aLower.length > 255) aLower = aLower.substring(0, 255);
+  if (bLower.length > 255) bLower = bLower.substring(0, 255);
 
   let prevRow = new Int32Array(aLower.length + 1);
   let currRow = new Int32Array(aLower.length + 1);
