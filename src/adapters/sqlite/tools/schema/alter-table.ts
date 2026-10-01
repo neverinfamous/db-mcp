@@ -557,7 +557,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
             formatted.suggestion = undefined;
           }
         } else if (/error in (trigger|view) ([\w_]+): (.*)/i.test(originalMsg) || /error in (trigger|view) ([\w_]+): (.*)/i.test(formatted.error)) {
-          const match = /error in (trigger|view) ([\w_]+): (.*)/i.exec(originalMsg) || /error in (trigger|view) ([\w_]+): (.*)/i.exec(formatted.error);
+          const match = /error in (trigger|view) ([\w_]+): (.*)/i.exec(originalMsg) ?? /error in (trigger|view) ([\w_]+): (.*)/i.exec(formatted.error);
           if (match) {
             const type = match[1]?.toLowerCase();
             const name = match[2];

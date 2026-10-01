@@ -335,7 +335,7 @@ export function createListViewsTool(adapter: SqliteAdapter): ToolDefinition {
 
         const rows = result.rows ?? [];
         const n = rows.length;
-        let views: { name: string; sql: string | null }[] = [];
+        let views: { name: string; sql: string | null; _raw: string }[] = [];
         for (let i = 0; i < n; i++) {
           const row = rows[i];
           if (row) {
@@ -348,6 +348,7 @@ export function createListViewsTool(adapter: SqliteAdapter): ToolDefinition {
             views.push({
               name: schemaName === "main" ? formattedName : `${formattedSchema}.${formattedName}`,
               sql: typeof row["sql"] === "string" ? row["sql"] : null,
+              _raw: schemaName === "main" ? rawName : `${schemaName}.${rawName}`,
             });
           }
         }
@@ -364,17 +365,17 @@ export function createListViewsTool(adapter: SqliteAdapter): ToolDefinition {
               .replace(/%/g, '.*')
               .replace(/_/g, '.') + "$";
             const regex = new RegExp(regexStr, "i");
-            views = views.filter((v) => regex.test(v.name));
+            views = views.filter((v) => regex.test(v.name) || regex.test(v._raw));
           } else {
             const term = input.pattern.toLowerCase();
-            views = views.filter((v) => v.name.toLowerCase().includes(term));
+            views = views.filter((v) => v.name.toLowerCase().includes(term) || v._raw.toLowerCase().includes(term));
           }
         }
 
         return {
           success: true,
           count: views.length,
-          views,
+          views: views.map(({ _raw, ...rest }) => rest),
         };
       } catch (error: unknown) {
         return {
