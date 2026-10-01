@@ -270,6 +270,27 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
         await validateTableExists(adapter, input.table);
         await verifyFts5Table(adapter, input.table);
 
+        // Fetch valid columns for sanitizeFtsQuery
+        let pragmaQueryValidCols = `PRAGMA table_info(${safeTableBaseName})`;
+        const parsedValidCols = parseTableReference(input.table);
+        if (parsedValidCols.schema) pragmaQueryValidCols = `PRAGMA ${quoteIdentifier(parsedValidCols.schema)}.table_info(${safeTableBaseName})`;
+        const colResultValidCols = await adapter.executeReadQuery(pragmaQueryValidCols, []);
+        const validColumnsSearch = (colResultValidCols.rows ?? []).map((r) => String(r["name"]));
+
+        // Validate bm25Weights early
+        if (input.bm25Weights && input.bm25Weights.length > 0) {
+          if (input.format !== "bm25") {
+            throw new ValidationError(
+              "bm25Weights can only be used when format is 'bm25'"
+            );
+          }
+          if (input.bm25Weights.length !== validColumnsSearch.length) {
+            throw new ValidationError(
+              `bm25Weights length (${input.bm25Weights.length}) does not match FTS table columns count (${validColumnsSearch.length})`
+            );
+          }
+        }
+
         const rankAlias = input.format === "bm25" ? "bm25" : "rank";
 
         // Handle wildcard/list-all query - skip MATCH and return all rows with 0 score
@@ -283,13 +304,6 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
             results: result.rows,
           };
         }
-
-        // Fetch valid columns for sanitizeFtsQuery
-        let pragmaQueryValidCols = `PRAGMA table_info(${safeTableBaseName})`;
-        const parsedValidCols = parseTableReference(input.table);
-        if (parsedValidCols.schema) pragmaQueryValidCols = `PRAGMA ${quoteIdentifier(parsedValidCols.schema)}.table_info(${safeTableBaseName})`;
-        const colResultValidCols = await adapter.executeReadQuery(pragmaQueryValidCols, []);
-        const validColumnsSearch = (colResultValidCols.rows ?? []).map((r) => String(r["name"]));
 
         // Use single quotes for FTS5 MATCH strings
         const sanitizedQuery = sanitizeFtsQuery(input.query, validColumnsSearch);
@@ -305,12 +319,6 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
         let rankExpr: string;
         if (input.format === "bm25") {
           if (input.bm25Weights && input.bm25Weights.length > 0) {
-            // Validate that we have the exact number of weights as columns
-            if (input.bm25Weights.length !== validColumnsSearch.length) {
-              throw new ValidationError(
-                `bm25Weights length (${input.bm25Weights.length}) does not match FTS table columns count (${validColumnsSearch.length})`
-              );
-            }
             rankExpr = `bm25(${safeTableBaseName}, ${input.bm25Weights.join(", ")})`;
           } else {
             rankExpr = `bm25(${safeTableBaseName})`;
