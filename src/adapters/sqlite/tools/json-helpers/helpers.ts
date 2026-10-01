@@ -82,24 +82,14 @@ export function serializeJson(data: unknown): string {
         });
       }
 
-      if (value !== null && typeof value === "object") {
+      if (originalValue !== null && typeof originalValue === "object") {
         // Handle raw ArrayBuffer
-        if (value instanceof ArrayBuffer || Object.prototype.toString.call(value) === '[object ArrayBuffer]') {
-          return Array.from(new Uint8Array(value as ArrayBuffer));
+        if (originalValue instanceof ArrayBuffer || Object.prototype.toString.call(originalValue) === '[object ArrayBuffer]') {
+          return Array.from(new Uint8Array(originalValue as ArrayBuffer));
         }
-        // Handle TypedArrays (Float32Array, Uint8Array, etc.)
-        if (ArrayBuffer.isView(value)) {
-          return Array.from(value as unknown as ArrayLike<unknown>);
-        }
-        // Handle Node.js Buffer JSON representation
-        const maybeBuffer = value as Record<string, unknown>;
-        if (maybeBuffer["type"] === "Buffer") {
-          if (Array.isArray(maybeBuffer["data"])) {
-            return maybeBuffer["data"] as unknown[];
-          }
-          // If it's not an array, it's just a normal object that happens to have type="Buffer".
-          // We shouldn't throw, we should just serialize it as a normal object!
-          return value;
+        // Handle TypedArrays (Float32Array, Uint8Array, etc.) and Node.js Buffers
+        if (ArrayBuffer.isView(originalValue)) {
+          return Array.from(originalValue as unknown as ArrayLike<unknown>);
         }
       }
       return value;
