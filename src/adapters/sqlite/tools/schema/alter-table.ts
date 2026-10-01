@@ -540,6 +540,15 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
         };
       } catch (error: unknown) {
         const formatted = formatHandlerError(error);
+        
+        let originalMsg = "";
+        if (error instanceof Error) {
+          originalMsg = error.message;
+          if ("cause" in error && error.cause instanceof Error) {
+            originalMsg = error.cause.message;
+          }
+        }
+
         if (formatted.code === "TABLE_NOT_FOUND" && typeof formatted.details?.['resourceName'] === "string") {
           const missingTable = formatted.details['resourceName'].replace(/^main\./, "");
           if (missingTable.toLowerCase() !== actualTableName.toLowerCase()) {
@@ -547,8 +556,8 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
             formatted.code = "SCHEMA_CORRUPTION";
             formatted.suggestion = undefined;
           }
-        } else if (/error in (trigger|view) ([\w_]+): (.*)/i.test(formatted.error)) {
-          const match = /error in (trigger|view) ([\w_]+): (.*)/i.exec(formatted.error);
+        } else if (/error in (trigger|view) ([\w_]+): (.*)/i.test(originalMsg) || /error in (trigger|view) ([\w_]+): (.*)/i.test(formatted.error)) {
+          const match = /error in (trigger|view) ([\w_]+): (.*)/i.exec(originalMsg) || /error in (trigger|view) ([\w_]+): (.*)/i.exec(formatted.error);
           if (match) {
             const type = match[1]?.toLowerCase();
             const name = match[2];
