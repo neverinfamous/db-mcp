@@ -26,7 +26,6 @@ import {
   ValidationError,
   ResourceNotFoundError,
 } from "../../../../utils/errors/index.js";
-import { resolveAliases } from "../../types.js";
 import { validateSafeExpression } from "../../../../utils/validate-json-path.js";
 import {
   GetIndexesOutputSchema,
@@ -51,9 +50,7 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       let input;
       try {
-        input = GetIndexesSchema.parse(
-          resolveAliases(params, { tableName: "table" }),
-        );
+        input = GetIndexesSchema.parse(params);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
@@ -193,9 +190,7 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       let input;
       try {
-        input = CreateIndexSchema.parse(
-          resolveAliases(params, { tableName: "table", name: "indexName", where: "condition" }),
-        );
+        input = CreateIndexSchema.parse(params);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
@@ -370,9 +365,7 @@ export function createDropIndexTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       let input;
       try {
-        input = DropIndexSchema.parse(
-          resolveAliases(params, { name: "indexName" }),
-        );
+        input = DropIndexSchema.parse(params);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }

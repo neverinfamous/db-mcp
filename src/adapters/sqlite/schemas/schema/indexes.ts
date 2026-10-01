@@ -69,14 +69,17 @@ export const CreateIndexSchema = z.preprocess(
   })
 );
 
-export const GetIndexesSchema = z.object({
-  table: z.string().min(1).optional().describe("Filter indexes by table name"),
-  tableName: z.string().optional().describe("Alias for table"),
-  excludeSystemIndexes: z.preprocess(coerceBoolean, z.boolean().optional().default(true))
-    .describe(
-      "Exclude SpatiaLite system indexes (idx_spatial_ref_sys, idx_srid_geocols, etc.)",
-    ),
-});
+export const GetIndexesSchema = z.preprocess(
+  (val) => resolveAliases(val, { tableName: "table" }),
+  z.object({
+    table: z.string().min(1).optional().describe("Filter indexes by table name"),
+    tableName: z.string().optional().describe("Alias for table"),
+    excludeSystemIndexes: z.preprocess(coerceBoolean, z.boolean().optional().default(true))
+      .describe(
+        "Exclude SpatiaLite system indexes (idx_spatial_ref_sys, idx_srid_geocols, etc.)",
+      ),
+  })
+);
 
 export const DropIndexSchema = z.preprocess(
   (val) => resolveAliases(val, { name: "indexName", index: "indexName" }),
