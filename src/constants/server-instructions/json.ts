@@ -12,9 +12,9 @@ export const JSON_HELP = `# db-mcp Help — JSON Operations (25 tools)
 ## Collection & CRUD
 
 - \`sqlite_create_json_collection({ tableName, indexes: [{ path: "$.type" }, { path: "$.author" }] })\` — creates table with JSON indexes
-- \`sqlite_json_insert({ table, column, data: { type: "article", title: "Hello", tags: ["news"] } })\` — insert JSON document
+- \`sqlite_json_insert({ table, column, data: { type: "article", title: "Hello", tags: ["news"] } })\` — insert a new row with a JSON document (creates new table row)
 - \`sqlite_json_select({ table, column, paths? })\` — select rows, optionally extract specific JSON paths
-- \`sqlite_json_update({ table, column, path, value, conditions })\` — update value at JSON path
+- \`sqlite_json_update({ table, column, path, value, conditions })\` — update value at JSON path (only if path already exists)
 - \`sqlite_json_query({ table, column, filterPaths: { "$.type": "article" }, selectPaths: ["$.title"] })\` — query with path-based filters and projections
 
 ## Path Operations
