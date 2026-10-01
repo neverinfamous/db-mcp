@@ -125,6 +125,9 @@ describe("createVirtualTableInfoTool", () => {
   it("should return table info", async () => {
     const adapter = createMockAdapter();
     adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("PRAGMA database_list")) {
+        return Promise.resolve({ rows: [{ name: "main" }] });
+      }
       if (sql.includes("sqlite_master")) {
         return Promise.resolve({
           rows: [
@@ -134,7 +137,7 @@ describe("createVirtualTableInfoTool", () => {
           ],
         });
       }
-      if (sql.includes("PRAGMA table_info")) {
+      if (sql.includes("table_info")) {
         return Promise.resolve({
           rows: [
             { name: "content", type: "TEXT" },
@@ -166,6 +169,9 @@ describe("createVirtualTableInfoTool", () => {
   it("should handle module not available", async () => {
     const adapter = createMockAdapter();
     adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("PRAGMA database_list")) {
+        return Promise.resolve({ rows: [{ name: "main" }] });
+      }
       if (sql.includes("sqlite_master")) {
         return Promise.resolve({
           rows: [
@@ -175,7 +181,7 @@ describe("createVirtualTableInfoTool", () => {
           ],
         });
       }
-      if (sql.includes("PRAGMA table_info")) {
+      if (sql.includes("table_info")) {
         throw new Error("no such module: csv");
       }
       return Promise.resolve({ rows: [] });

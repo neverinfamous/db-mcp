@@ -280,7 +280,7 @@ test.describe("Errors: Stats", () => {
         column: "name",
       });
       expectHandlerError(p);
-      expect(p.code).toBe("INVALID_INPUT");
+      expect(p.code).toBe("VALIDATION_ERROR");
     } finally {
       await client.close();
     }

@@ -132,7 +132,7 @@ test.describe("Structured Error Responses", () => {
       expect(Array.isArray(response.content)).toBe(true);
       const parsed = JSON.parse(((response.content as any)[0] as { text: string }).text.replace(/[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/, '$1'));
       expect(parsed.success).toBe(false);
-      expect(parsed.code).toBe("INVALID_INPUT");
+      expect(parsed.code).toBe("VALIDATION_ERROR");
     } finally {
       await client.close();
     }

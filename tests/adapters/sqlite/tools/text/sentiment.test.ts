@@ -292,7 +292,7 @@ describe("Text Sentiment Tool", () => {
 
       expect(result.success).toBe(false);
       expect(result.error).toContain(
-        "Must provide either 'text' or both 'table' and 'column'",
+        "Must provide EITHER 'text' OR both 'table' and 'column', but not both",
       );
     });
 

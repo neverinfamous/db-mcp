@@ -275,7 +275,7 @@ test.describe("Payload Contracts: Admin Lifecycle", () => {
       // If WASM, table doesn't exist so it may error
       expect(typeof payload.success).toBe("boolean");
       if (payload.success) {
-        expect(payload.name).toBe("_e2e_rtree_test");
+        expect(payload.name).toBe("main._e2e_rtree_test");
         expect(typeof payload.module).toBe("string");
       }
     } finally {
