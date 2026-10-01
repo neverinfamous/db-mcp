@@ -362,7 +362,8 @@ export function createListViewsTool(adapter: SqliteAdapter): ToolDefinition {
               name: schemaName === "main" ? formattedName : `${formattedSchema}.${formattedName}`,
               sql: typeof row["sql"] === "string" ? row["sql"] : null,
               _raw: schemaName === "main" ? rawName : `${schemaName}.${rawName}`,
-            });
+              _bareName: rawName,
+            } as any);
           }
         }
 
@@ -378,17 +379,17 @@ export function createListViewsTool(adapter: SqliteAdapter): ToolDefinition {
               .replace(/%/g, '.*')
               .replace(/_/g, '.') + "$";
             const regex = new RegExp(regexStr, "i");
-            views = views.filter((v) => regex.test(v.name) || regex.test(v._raw));
+            views = views.filter((v: any) => regex.test(v.name) || regex.test(v._raw) || regex.test(v._bareName));
           } else {
             const term = input.pattern.toLowerCase();
-            views = views.filter((v) => v.name.toLowerCase().includes(term) || v._raw.toLowerCase().includes(term));
+            views = views.filter((v: any) => v.name.toLowerCase().includes(term) || v._raw.toLowerCase().includes(term) || v._bareName.toLowerCase().includes(term));
           }
         }
 
         return {
           success: true,
           count: views.length,
-          views: views.map(({ _raw, ...rest }) => rest),
+          views: views.map(({ _raw, _bareName, ...rest }: any) => rest),
         };
       } catch (error: unknown) {
         return {
