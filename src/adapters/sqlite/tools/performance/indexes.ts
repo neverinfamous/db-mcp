@@ -32,7 +32,7 @@ export function createIndexHitRateTool(adapter: SqliteAdapter): ToolDefinition {
           // sqlite_stat1 stores table names without schema prefix
           const { table: actualTable, schema } = parseTableReference(targetTable);
           if (schema) {
-            statTable = `"${schema}".sqlite_stat1`;
+            statTable = `"${schema.replace(/"/g, '""')}".sqlite_stat1`;
           }
           
           extraWhere = ` WHERE tbl COLLATE NOCASE = ?`;
