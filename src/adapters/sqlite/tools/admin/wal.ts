@@ -12,6 +12,7 @@ import type {
 } from "../../../../types/index.js";
 import { admin } from "../../../../utils/annotations.js";
 import { formatHandlerError, ValidationError } from "../../../../utils/errors/index.js";
+import { quoteIdentifier } from "../../../../utils/index.js";
 import { WalSchema, WalOutputSchema } from "../../schemas/admin.js";
 
 export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
@@ -28,10 +29,11 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         const start = Date.now();
         const input = WalSchema.parse(params);
+        
+        const prefix = input.schema ? `${quoteIdentifier(input.schema)}.` : "";
 
         switch (input.action) {
           case "status": {
-            const prefix = input.schema ? `${input.schema}.` : "";
             const result = await adapter.executeReadQuery(
               `PRAGMA ${prefix}journal_mode`,
             );
@@ -48,7 +50,6 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
 
           case "enable": {
             // Get current mode first
-            const prefix = input.schema ? `${input.schema}.` : "";
             const currentResult = await adapter.executeReadQuery(
               `PRAGMA ${prefix}journal_mode`,
             );
@@ -92,7 +93,6 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
 
           case "disable": {
             // Get current mode first
-            const prefix = input.schema ? `${input.schema}.` : "";
             const currentResult = await adapter.executeReadQuery(
               `PRAGMA ${prefix}journal_mode`,
             );
@@ -136,7 +136,6 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
 
           case "checkpoint": {
             // Get current journal mode first
-            const prefix = input.schema ? `${input.schema}.` : "";
             const modeResult = await adapter.executeReadQuery(
               `PRAGMA ${prefix}journal_mode`,
             );
