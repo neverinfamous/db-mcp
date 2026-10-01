@@ -623,7 +623,8 @@ export function createJsonArrayAppendTool(
         }
 
         const versionUpdate = input.expectedVersion !== undefined ? ", _version = _version + 1" : "";
-        const finalWhere = whereSql ? ` WHERE (${whereSql}) AND ${isValidExpr}` : ` WHERE ${isValidExpr}`;
+        const finalWhere = whereSql ? ` WHERE (${whereSql})` : ``;
+
         
         const arrayPath = path === '$' ? '$[#]' : `${path}[#]`;
         
