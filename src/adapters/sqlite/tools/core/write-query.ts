@@ -225,8 +225,22 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
 
-        const whereIndex = queryWithoutStrings.toUpperCase().lastIndexOf("WHERE");
-        if (whereIndex === -1 || !/\b_version\b/i.test(queryWithoutStrings.slice(whereIndex))) {
+        const queryUpper = queryWithoutStrings.toUpperCase();
+        const whereIndex = queryUpper.lastIndexOf("WHERE");
+        
+        let validWhere = false;
+        if (whereIndex !== -1) {
+          const returningIndex = queryUpper.indexOf("RETURNING", whereIndex);
+          const whereClauseStr = returningIndex !== -1 
+            ? queryWithoutStrings.slice(whereIndex, returningIndex) 
+            : queryWithoutStrings.slice(whereIndex);
+            
+          if (/\b_version\b/i.test(whereClauseStr)) {
+            validWhere = true;
+          }
+        }
+
+        if (!validWhere) {
           return {
             ...formatHandlerError(
               new ValidationError(
