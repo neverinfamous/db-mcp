@@ -314,7 +314,9 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
             if (input.defaultValue !== undefined) {
               if (typeof input.defaultValue === "string") {
                 const normalized = input.defaultValue.toUpperCase().trim();
-                if (normalized.includes("NOW") && !/^(CURRENT_TIMESTAMP|CURRENT_DATE|CURRENT_TIME)$/.test(normalized)) {
+                const isSpecialDate = /^(CURRENT_TIMESTAMP|CURRENT_DATE|CURRENT_TIME)$/.test(normalized);
+                const isExpr = normalized.startsWith("(") && normalized.endsWith(")");
+                if (!isSpecialDate && (isExpr || normalized.includes("NOW"))) {
                   return {
                     ...formatHandlerError(
                       new ValidationError(

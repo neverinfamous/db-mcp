@@ -386,6 +386,10 @@ FROM (
 -- temp_* leftovers from ad-hoc testing
 DROP TABLE IF EXISTS temp_text_test;
 DROP TABLE IF EXISTS temp_series_test;
+DROP TABLE IF EXISTS test_adv_schema2;
+DROP TABLE IF EXISTS test_alter_target;
+DROP TABLE IF EXISTS test_alter_target_new;
+DROP TABLE IF EXISTS test_alter2;
 DROP TABLE IF EXISTS "";
 
 -- stress_* leftovers from advanced stress tests
