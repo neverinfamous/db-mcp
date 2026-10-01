@@ -142,9 +142,11 @@ export function createMemoryUsageTool(adapter: SqliteAdapter): ToolDefinition {
           const dbListResult = await adapter.executeReadQuery("PRAGMA database_list");
           if (dbListResult.rows !== undefined && dbListResult.rows.length > 0) {
             const mainDb = dbListResult.rows.find((r) => r["name"] === "main");
-            const fileVal = mainDb?.["file"];
-            if (fileVal === "" || fileVal === undefined) {
-              isMemoryDb = true;
+            if (mainDb) {
+              const fileVal = mainDb["file"];
+              if (fileVal === "" || fileVal === undefined) {
+                isMemoryDb = true;
+              }
             }
           }
         } catch {
