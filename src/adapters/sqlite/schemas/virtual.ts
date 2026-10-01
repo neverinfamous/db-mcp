@@ -198,8 +198,8 @@ export const CreateCsvTableSchema = z.object({
     .string()
     .length(1, "Delimiter must be exactly one character")
     .regex(
-      /^[\t\x20-\x26\x28-\x7E]$/,
-      "Delimiter must be a printable ASCII character or tab (excluding single quote)",
+      /^[\t\x20\x21\x23-\x26\x28-\x7E]$/,
+      "Delimiter must be a printable ASCII character or tab (excluding single and double quotes)",
     )
     .optional()
     .default(",")
@@ -217,8 +217,8 @@ export const AnalyzeCsvSchemaSchema = z.object({
     .string()
     .length(1, "Delimiter must be exactly one character")
     .regex(
-      /^[\t\x20-\x26\x28-\x7E]$/,
-      "Delimiter must be a printable ASCII character or tab (excluding single quote)",
+      /^[\t\x20\x21\x23-\x26\x28-\x7E]$/,
+      "Delimiter must be a printable ASCII character or tab (excluding single and double quotes)",
     )
     .optional()
     .default(",")
