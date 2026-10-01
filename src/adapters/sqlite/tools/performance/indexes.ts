@@ -25,11 +25,15 @@ export function createIndexHitRateTool(adapter: SqliteAdapter): ToolDefinition {
         const targetTable = input.table ?? input.tableName;
         let extraWhere = "";
         const queryParams: unknown[] = [];
+        let statTable = "sqlite_stat1";
         if (targetTable !== undefined) {
           await validateTableExists(adapter, targetTable);
           
           // sqlite_stat1 stores table names without schema prefix
-          const { table: actualTable } = parseTableReference(targetTable);
+          const { table: actualTable, schema } = parseTableReference(targetTable);
+          if (schema) {
+            statTable = `"${schema}".sqlite_stat1`;
+          }
           
           extraWhere = ` WHERE tbl COLLATE NOCASE = ?`;
           queryParams.push(actualTable);
@@ -40,7 +44,7 @@ export function createIndexHitRateTool(adapter: SqliteAdapter): ToolDefinition {
         
         try {
           // Attempt to read from sqlite_stat1 if ANALYZE has been run
-          const result = await adapter.executeReadQuery(`SELECT tbl as table_name, idx as index_name, stat FROM sqlite_stat1${extraWhere}`, queryParams);
+          const result = await adapter.executeReadQuery(`SELECT tbl as table_name, idx as index_name, stat FROM ${statTable}${extraWhere}`, queryParams);
           if (result.rows && result.rows.length > 0) {
             hitRates = result.rows.map((r: Record<string, unknown>) => ({
               table: r["table_name"],
