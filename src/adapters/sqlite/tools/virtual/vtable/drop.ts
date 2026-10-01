@@ -40,7 +40,7 @@ export function createDropVirtualTableTool(
         if (schemaPart) {
           targetSchemas.push(schemaPart);
         } else {
-          const dbsResult = await adapter.executeReadQuery("PRAGMA database_list");
+          const dbsResult = await adapter.executeQuery("PRAGMA database_list");
           if (dbsResult.rows) {
             const dbNames = dbsResult.rows.map((row: { name?: unknown }) => row.name as string);
             // SQLite resolves unqualified names in this order: temp, main, then attached databases
@@ -61,7 +61,7 @@ export function createDropVirtualTableTool(
           const prefix = quoteSingleIdentifier(schema) + ".";
           const tableNameForMaster = schema === "temp" ? "sqlite_temp_master" : "sqlite_master";
           
-          existsResult = await adapter.executeReadQuery(
+          existsResult = await adapter.executeQuery(
             `SELECT name, sql, type FROM ${prefix}${tableNameForMaster} WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
             [actualTableName],
           );
@@ -136,7 +136,7 @@ export function createDropVirtualTableTool(
             ];
 
             const placeholders = triggerNamesToSearch.map(() => 'name COLLATE NOCASE = ?').join(' OR ');
-            const triggersResult = await adapter.executeReadQuery(
+            const triggersResult = await adapter.executeQuery(
               `SELECT name FROM ${safeSchemaPrefix}sqlite_master WHERE type='trigger' AND (${placeholders})`,
               [...triggerNamesToSearch],
             );
