@@ -146,7 +146,7 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
         if (input.distinct && (input.column === undefined || input.column === null || input.column === "*")) {
           throw new ValidationError(
             "Distinct count requires a specific column name to be specified (cannot use *)",
-            "INVALID_INPUT",
+            "VALIDATION_ERROR",
             { suggestion: "Provide a specific column name when distinct is true" }
           );
         }
@@ -241,7 +241,7 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
           if (valueCol === "*") {
             throw new ValidationError(
               `Statistic '${statType}' requires a specific valueColumn to be specified (cannot use *)`,
-              "INVALID_INPUT",
+              "VALIDATION_ERROR",
               { suggestion: "Provide a specific numeric column name when using statistics other than 'count'" }
             );
           }

@@ -86,7 +86,7 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
         if (!Number.isFinite(range)) {
           throw new ValidationError(
             `Data range is too large to calculate buckets for column '${input.column}' in table '${input.table}'`,
-            "INVALID_INPUT",
+            "VALIDATION_ERROR",
             {
               details: {
                 resourceType: "column",

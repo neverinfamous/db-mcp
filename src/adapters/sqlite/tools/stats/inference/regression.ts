@@ -46,7 +46,7 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
         if (input.degree < 1 || input.degree > 3) {
           throw new ValidationError(
             `'degree' must be between 1 and 3 (got ${input.degree})`,
-            "INVALID_INPUT"
+            "VALIDATION_ERROR"
           );
         }
 

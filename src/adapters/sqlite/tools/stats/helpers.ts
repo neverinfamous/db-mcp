@@ -72,7 +72,7 @@ export async function validateNumericColumn(
   if (!isNumericType(colType)) {
     throw new ValidationError(
       `Column '${columnName}' in table '${tableName}' is not numeric (type: ${colType || "unknown"}). This operation requires a numeric column.`,
-      "INVALID_INPUT",
+      "VALIDATION_ERROR",
       {
         suggestion:
           "Use numeric columns (INTEGER, REAL, FLOAT, etc.) for statistical analysis.",

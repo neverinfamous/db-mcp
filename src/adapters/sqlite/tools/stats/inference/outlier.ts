@@ -40,7 +40,7 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
         ) {
           throw new ValidationError(
             `'maxOutliers' must be between 1 and 500 (got ${input.maxOutliers})`,
-            "INVALID_INPUT"
+            "VALIDATION_ERROR"
           );
         }
 

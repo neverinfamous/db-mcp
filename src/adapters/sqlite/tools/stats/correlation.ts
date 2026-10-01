@@ -57,7 +57,7 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
             : input.column2;
           throw new ValidationError(
             `Column '${nonNumeric}' in table '${input.table}' is not numeric (type: ${columnMap.get(nonNumeric.toLowerCase()) ?? "unknown"}). Correlation requires numeric columns.`,
-            "INVALID_INPUT",
+            "VALIDATION_ERROR",
             {
               suggestion:
                 "Use numeric columns (INTEGER, REAL, FLOAT, etc.) for correlation analysis.",
