@@ -42,11 +42,29 @@ export function createExecuteInTransactionTool(adapter: NativeSqliteAdapter): To
         }
 
         // Validate that no transaction control statements are used
-        const txControlRegex = /^\s*(?:(?:--.*(?:\r?\n|$)|(?:\/\*[\s\S]*?\*\/))\s*)*(?:BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE|END)\b/i;
+        // We use a safe, non-backtracking approach instead of a complex regex to avoid ReDoS
+        const txControlRegex = /^(?:BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE|END)\b/i;
         let stmtIdx = 0;
         for (const stmt of input.statements) {
-          if (stmt && txControlRegex.test(stmt)) {
-            throw new ValidationError(`Transaction control statement found at index ${stmtIdx}. The sqlite_transaction_execute tool automatically manages the transaction. For manual control, use the sqlite_transaction_begin, commit, and rollback tools instead.`);
+          if (stmt) {
+            // Strip leading whitespace and comments manually to avoid ReDoS
+            let cleanedStmt = stmt.trimStart();
+            let changed = true;
+            while (changed) {
+              changed = false;
+              if (cleanedStmt.startsWith('--')) {
+                const newlineIdx = cleanedStmt.indexOf('\n');
+                cleanedStmt = newlineIdx !== -1 ? cleanedStmt.substring(newlineIdx + 1).trimStart() : '';
+                changed = true;
+              } else if (cleanedStmt.startsWith('/*')) {
+                const closeIdx = cleanedStmt.indexOf('*/');
+                cleanedStmt = closeIdx !== -1 ? cleanedStmt.substring(closeIdx + 2).trimStart() : '';
+                changed = true;
+              }
+            }
+            if (txControlRegex.test(cleanedStmt)) {
+              throw new ValidationError(`Transaction control statement found at index ${stmtIdx}. The sqlite_transaction_execute tool automatically manages the transaction. For manual control, use the sqlite_transaction_begin, commit, and rollback tools instead.`);
+            }
           }
           stmtIdx++;
         }
