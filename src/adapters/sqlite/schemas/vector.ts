@@ -130,7 +130,7 @@ export const VectorGetOutputSchema = z
     success: z.boolean(),
     id: z.union([z.string(), z.number()]).optional(),
     dimensions: z.number().optional(),
-    vector: z.array(z.number()).optional(),
+    vector: z.array(z.number().finite()).optional(),
     metadata: z.record(z.string(), z.unknown()).optional(),
   })
   .extend(ErrorFieldsMixin.shape);
@@ -218,8 +218,8 @@ export const VectorDimensionsOutputSchema = z
 export const VectorNormalizeOutputSchema = z
   .object({
     success: z.boolean(),
-    original: z.array(z.number()).optional(),
-    normalized: z.array(z.number()).optional(),
+    original: z.array(z.number().finite()).optional(),
+    normalized: z.array(z.number().finite()).optional(),
     originalMagnitude: z.number().optional(),
   })
   .extend(ErrorFieldsMixin.shape);
@@ -248,7 +248,7 @@ export const VectorStoreSchema = z.preprocess(
     id: z.union([z.string(), z.number()]).describe("Row identifier"),
     vector: z.preprocess(
       coerceNumberArray,
-      z.array(z.number()).min(1).describe("Vector data as array of numbers"),
+      z.array(z.number().finite()).min(1).describe("Vector data as array of numbers"),
     ),
     metadata: z.record(z.string(), z.unknown()).optional().describe("Additional columns to store"),
   }),
@@ -261,7 +261,7 @@ export const VectorSearchSchema = z.preprocess(
     vectorColumn: z.string().describe("Vector column name"),
     queryVector: z.preprocess(
       coerceNumberArray,
-      z.array(z.number()).min(1).describe("Query vector"),
+      z.array(z.number().finite()).min(1).describe("Query vector"),
     ),
     metric: z.preprocess(
       (val) => {
@@ -321,7 +321,7 @@ export const VectorNormalizeSchema = z.preprocess(
   z.object({
     vector: z.preprocess(
       coerceNumberArray,
-      z.array(z.number()).min(1).describe("Vector to normalize"),
+      z.array(z.number().finite()).min(1).describe("Vector to normalize"),
     ),
   }),
 );
@@ -347,11 +347,11 @@ export const VectorDistanceSchema = z.preprocess(
   z.object({
     vector1: z.preprocess(
       coerceNumberArray,
-      z.array(z.number()).min(1).describe("First vector"),
+      z.array(z.number().finite()).min(1).describe("First vector"),
     ),
     vector2: z.preprocess(
       coerceNumberArray,
-      z.array(z.number()).min(1).describe("Second vector"),
+      z.array(z.number().finite()).min(1).describe("Second vector"),
     ),
     metric: z.preprocess(
       (val) => {
@@ -379,7 +379,7 @@ export const VectorBatchStoreSchema = z.preprocess(
       z.array(
         z.object({
           id: z.union([z.string(), z.number()]),
-          vector: z.preprocess(coerceNumberArray, z.array(z.number()).min(1)),
+          vector: z.preprocess(coerceNumberArray, z.array(z.number().finite()).min(1)),
           metadata: z.record(z.string(), z.unknown()).optional(),
         }),
       ),
