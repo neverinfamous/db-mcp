@@ -100,7 +100,11 @@ export function sanitizeFtsQuery(query: string, validColumns?: string[]): string
     });
   }
 
-  // 7. Wrap words containing special chars in double quotes if not already quoted.
+  // 7. Prevent FTS5 syntax errors from bare commas.
+  // A comma is only valid syntax when used as the distance parameter in NEAR(..., N).
+  clean = clean.replace(/,(?!\s*\d+\s*\))/g, " ");
+
+  // 8. Wrap words containing special chars in double quotes if not already quoted.
   // This prevents FTS5 syntax errors (e.g. from dangling single quotes).
   // Also wrap reserved operators (AND/OR/NOT) if used as search terms (e.g. title:AND or AND*)
   clean = clean.replace(/(^|\s|:)(?!")([^\s":]+?)(?!")(\*?)(?=\s|$)/g, (match: string, prefix: string, word: string, ast: string) => {
