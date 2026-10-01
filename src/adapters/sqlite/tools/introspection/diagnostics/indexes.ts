@@ -469,12 +469,18 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
                 for (const row of planRows) {
                   const detailVal = row["detail"];
                   const detail = typeof detailVal === "string" ? detailVal : "";
-                  if (
-                    detail.startsWith("SCAN TABLE") ||
-                    detail.startsWith("SCAN ")
-                  ) {
-                    const match = /SCAN\s+(?:TABLE\s+)?(.*?)(?:\s+USING\s+|\s*\(|$)/i.exec(detail);
-                    const tableName = match ? match[1] : "unknown";
+                  const isScan = detail.startsWith("SCAN TABLE") || detail.startsWith("SCAN ");
+                  const isSearchWithoutCovering = detail.startsWith("SEARCH TABLE") || detail.startsWith("SEARCH ");
+                  const hasCovering = detail.toUpperCase().includes("COVERING INDEX");
+                  
+                  if (isScan || (isSearchWithoutCovering && !hasCovering)) {
+                    const match = /(?:SCAN|SEARCH)\s+(?:TABLE\s+)?(.*?)(?:\s+USING\s+|\s*\(|$)/i.exec(detail);
+                    let tableName = match?.[1] ?? "unknown";
+                    
+                    if (tableName.toUpperCase().startsWith("ON TABLE ")) {
+                      tableName = tableName.substring(9).split(/\s+/)[0] ?? "unknown";
+                    }
+
                     if (
                       tableName &&
                       tableName !== "unknown" &&
@@ -489,7 +495,7 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
                         type: "missing_composite_index",
                         severity: "warning",
                         table: tableName,
-                        suggestion: `Query resulted in SCAN TABLE "${tableName}". Consider analyzing WHERE/JOIN clauses to add a composite index.`,
+                        suggestion: `Query resulted in ${isScan ? "SCAN" : "SEARCH"} TABLE "${tableName}". Consider analyzing WHERE/JOIN clauses to add a composite or covering index.`,
                       });
                     }
                   }

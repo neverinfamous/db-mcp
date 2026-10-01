@@ -153,8 +153,12 @@ export function createConstraintAnalysisTool(
               const tName = row["tableName"] as string;
               const cName = row["columnName"] as string | null;
               if (cName) {
-                if (!leadingIndexedCols.has(tName)) leadingIndexedCols.set(tName, new Set());
-                leadingIndexedCols.get(tName)!.add(cName.toLowerCase());
+                let cols = leadingIndexedCols.get(tName);
+                if (!cols) {
+                  cols = new Set();
+                  leadingIndexedCols.set(tName, cols);
+                }
+                cols.add(cName.toLowerCase());
               }
             }
           } catch {
