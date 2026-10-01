@@ -198,56 +198,18 @@ export function createDatabaseStatsTool(adapter: SqliteAdapter): ToolDefinition 
       try {
         DatabaseStatsSchema.parse(_params);
         let dbSizeBytes = 0;
-        let dbPath: string | null = null;
-
         try {
-          const dbListResult = await adapter.executeReadQuery("PRAGMA database_list");
-          if (dbListResult.rows !== undefined && dbListResult.rows.length > 0) {
-            const mainDb = dbListResult.rows.find((r) => r["name"] === "main");
-            const fileVal = mainDb?.["file"];
-            if (typeof fileVal === "string") {
-              dbPath = fileVal;
-            }
-          }
+          const pageCountResult = await adapter.executeReadQuery("PRAGMA page_count");
+          const pageSizeResult = await adapter.executeReadQuery("PRAGMA page_size");
+          const pageCountRow = pageCountResult.rows?.[0];
+          const pageCountRaw = pageCountRow?.["page_count"] ?? (pageCountRow ? Object.values(pageCountRow)[0] : 0);
+          const pageCount = Number(pageCountRaw) || 0;
+          const pageSizeRow = pageSizeResult.rows?.[0];
+          const pageSizeRaw = pageSizeRow?.["page_size"] ?? (pageSizeRow ? Object.values(pageSizeRow)[0] : 0);
+          const pageSize = Number(pageSizeRaw) || 0;
+          dbSizeBytes = pageCount * pageSize;
         } catch {
-          // ignore
-        }
-
-        if (dbPath === null) {
-          const configuredPath = adapter.getConfiguredPath();
-          if (configuredPath !== ":memory:") {
-            if (configuredPath.startsWith("file:")) {
-              dbPath = configuredPath.split("?")[0] || "";
-            } else {
-              dbPath = configuredPath;
-            }
-          }
-        }
-
-        if (dbPath !== null && dbPath !== ":memory:" && dbPath !== "") {
-          try {
-            const resolvedPath = resolveDbPath(dbPath);
-            const stats = await fs.promises.stat(resolvedPath);
-            dbSizeBytes = stats.size;
-          } catch {
-            // Ignore
-          }
-        }
-
-        if (dbSizeBytes === 0) {
-          try {
-            const pageCountResult = await adapter.executeReadQuery("PRAGMA page_count");
-            const pageSizeResult = await adapter.executeReadQuery("PRAGMA page_size");
-            const pageCountRow = pageCountResult.rows?.[0];
-            const pageCountRaw = pageCountRow?.["page_count"] ?? (pageCountRow ? Object.values(pageCountRow)[0] : 0);
-            const pageCount = Number(pageCountRaw) || 0;
-            const pageSizeRow = pageSizeResult.rows?.[0];
-            const pageSizeRaw = pageSizeRow?.["page_size"] ?? (pageSizeRow ? Object.values(pageSizeRow)[0] : 0);
-            const pageSize = Number(pageSizeRaw) || 0;
-            dbSizeBytes = pageCount * pageSize;
-          } catch {
-            // Ignore
-          }
+          // Ignore
         }
 
         const result = await adapter.executeReadQuery("SELECT sqlite_version() as version");

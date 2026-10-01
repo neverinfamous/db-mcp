@@ -1,4 +1,3 @@
-import { isJsonbSupported } from "../../json-utils.js";
 import { buildWhereClause } from "../../../../utils/where-clause.js";
 import { parseJsonValue } from "../../json-utils.js";
 /**
