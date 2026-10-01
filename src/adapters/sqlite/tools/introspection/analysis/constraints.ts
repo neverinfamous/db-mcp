@@ -139,6 +139,29 @@ export function createConstraintAnalysisTool(
           }
         }
 
+        // Fetch all indexed columns (including auto-indexes for UNIQUE constraints)
+        const leadingIndexedCols = new Map<string, Set<string>>();
+        if (checksToRun.includes("unindexed_fk")) {
+          try {
+            const idxColsResult = await adapter.executeReadQuery(
+              `SELECT m.tbl_name as tableName, p.name as columnName 
+               FROM sqlite_master m
+               JOIN pragma_index_info(m.name) p
+               WHERE m.type = 'index' AND m.tbl_name NOT LIKE 'sqlite_%' AND p.seqno = 0`
+            );
+            for (const row of idxColsResult.rows ?? []) {
+              const tName = row["tableName"] as string;
+              const cName = row["columnName"] as string | null;
+              if (cName) {
+                if (!leadingIndexedCols.has(tName)) leadingIndexedCols.set(tName, new Set());
+                leadingIndexedCols.get(tName)!.add(cName.toLowerCase());
+              }
+            }
+          } catch {
+            // Ignore
+          }
+        }
+
         for (const tableName of tables) {
           const tableInfo = schema.tables.find((t) => t.name === tableName);
           if (!tableInfo?.columns || tableInfo.columns.length === 0) continue;
@@ -194,12 +217,12 @@ export function createConstraintAnalysisTool(
             const fks = fkMap.get(tableName) ?? [];
 
             if (fks.length > 0) {
-              const tableIndexes = schema.indexes?.filter(idx => idx.tableName === tableName) ?? [];
               const indexedColumns = new Set<string>();
               
-              for (const idx of tableIndexes) {
-                if (idx.columns.length > 0 && idx.columns[0] !== undefined) {
-                  indexedColumns.add(idx.columns[0].toLowerCase()); // Only the first column of an index can satisfy an FK check
+              const tableIdxCols = leadingIndexedCols.get(tableName);
+              if (tableIdxCols) {
+                for (const col of tableIdxCols) {
+                  indexedColumns.add(col);
                 }
               }
 
