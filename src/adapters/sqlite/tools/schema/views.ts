@@ -223,6 +223,7 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
             originalSql = sqlToRestore;
 
             // Backup triggers since DROP VIEW will cascade delete them
+            // Triggers can be in the target database
             const triggerQuery = `SELECT sql FROM ${targetMaster} WHERE type='trigger' AND tbl_name=? COLLATE NOCASE`;
             const triggerParams = [actualViewName];
 
@@ -231,6 +232,18 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
               originalTriggers = triggerRes.rows
                 .map((r) => r["sql"])
                 .filter((s): s is string => typeof s === "string" && s.trim().length > 0);
+            }
+
+            // If the target is not temp, we must also backup temp triggers that belong to this view
+            if (targetDb !== "temp") {
+              const tempTriggerQuery = `SELECT sql FROM sqlite_temp_master WHERE type='trigger' AND tbl_name=? COLLATE NOCASE`;
+              const tempTriggerRes = await adapter.executeReadQuery(tempTriggerQuery, triggerParams);
+              if (tempTriggerRes.rows) {
+                const tempTriggers = tempTriggerRes.rows
+                  .map((r) => r["sql"])
+                  .filter((s): s is string => typeof s === "string" && s.trim().length > 0);
+                originalTriggers.push(...tempTriggers);
+              }
             }
 
             const dropTarget = schemaPrefix ? viewName : (input.temporary ? `"temp".${viewName}` : `"main".${viewName}`);
