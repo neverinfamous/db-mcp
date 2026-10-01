@@ -553,7 +553,17 @@ export function createConditionalUpdateTool(
             );
           }
 
-          const checkRow = checkResult.rows[0];
+          let checkRow = checkResult.rows[0];
+          if (checkResult.rows.length > 1) {
+            const conflictingRow = checkResult.rows.find((r: Record<string, unknown>) => {
+              const vk = Object.keys(r).find(k => k.toLowerCase() === "_version");
+              return vk && Number(r[vk]) !== input.expectedVersion;
+            });
+            if (conflictingRow) {
+              checkRow = conflictingRow;
+            }
+          }
+          
           const checkVersionKey = checkRow ? Object.keys(checkRow).find(k => k.toLowerCase() === "_version") : undefined;
           const currentVersionRaw = checkVersionKey && checkRow ? checkRow[checkVersionKey] : undefined;
           if (currentVersionRaw === undefined) {
