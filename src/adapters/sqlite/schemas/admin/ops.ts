@@ -101,6 +101,7 @@ export const ReindexSchema = z.object({
     .string()
     .trim()
     .min(1, "Target cannot be empty")
+    .max(100, "Target name exceeds maximum allowed length of 100 characters")
     .optional()
     .describe(
       "Index name, table name, or collation name to reindex. Omit to reindex the entire database.",

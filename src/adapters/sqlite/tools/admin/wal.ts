@@ -72,7 +72,7 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
               `PRAGMA ${prefix}journal_mode=WAL`,
             );
             const newMode =
-              (enableResult.rows?.[0]?.["journal_mode"] as string) ?? "wal";
+              (enableResult.rows?.[0]?.["journal_mode"] as string) ?? "unknown";
 
             if (newMode !== "wal") {
               throw new ValidationError(
@@ -115,7 +115,7 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
               `PRAGMA ${prefix}journal_mode=DELETE`,
             );
             const newMode =
-              (disableResult.rows?.[0]?.["journal_mode"] as string) ?? "delete";
+              (disableResult.rows?.[0]?.["journal_mode"] as string) ?? "unknown";
 
             if (newMode !== "delete") {
               throw new ValidationError(
