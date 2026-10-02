@@ -221,11 +221,12 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
           }
           // Custom pattern is passed directly; user is expected to handle JSON escaping correctly
           const normalizedPattern = input.customPattern;
+          flagsStr = input.customFlags ?? "";
           try {
-            new RegExp(normalizedPattern);
+            new RegExp(normalizedPattern, flagsStr);
           } catch {
             throw new ValidationError(
-              `Invalid regex pattern: ${input.customPattern} (normalized to: ${normalizedPattern})`,
+              `Invalid regex pattern or flags: ${input.customPattern} (flags: ${flagsStr})`,
             );
           }
           patternStr = normalizedPattern;

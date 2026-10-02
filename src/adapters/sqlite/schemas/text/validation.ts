@@ -41,6 +41,12 @@ export const TextValidateSchema = z.object({
     .max(200)
     .optional()
     .describe("Custom regex (required if pattern=custom)"),
+  customFlags: z
+    .string()
+    .max(10)
+    .regex(/^[gimsuy]*$/, { message: "Invalid flags. Only g, i, m, s, u, y are allowed." })
+    .optional()
+    .describe("Regex flags for custom pattern (e.g., 'i')"),
   conditions: z
     .array(WhereConditionSchema)
     .optional()
