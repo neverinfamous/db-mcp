@@ -61,17 +61,14 @@ export function createJsonPrettyTool(): ToolDefinition {
         const parsed: unknown = JSON.parse(
           input.json,
           (_key: string, value: unknown, context?: { source?: string }) => {
-            if (context?.source && /^-?\d+$/.test(context.source)) {
-              const num = Number(context.source);
-              if (!Number.isSafeInteger(num)) {
-                return `${marker}${context.source}__`;
-              }
+            if (context?.source && /^-?\d+(\.\d+)?([eE][+-]?\d+)?$/.test(context.source)) {
+              return `${marker}${context.source}__`;
             }
             return value;
           }
         );
         let pretty = JSON.stringify(parsed, null, 2);
-        const regex = new RegExp(`"${marker}(-?\\d+)__"`, "g");
+        const regex = new RegExp(`"${marker}(-?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?)__"`, "g");
         pretty = pretty.replace(regex, "$1");
         return Promise.resolve({
           success: true,

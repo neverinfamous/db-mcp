@@ -1,1 +1,0 @@
-{"code": "const db = await sqlite.admin.attachDatabase({ filepath: \"/mnt/c/Users/chris/Desktop/db-mcp/data/test-attach.db\", alias: \"my_archive\" }); return db;"}
