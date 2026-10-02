@@ -39,7 +39,8 @@ export function createWalSizeTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("WAL Size"),
     handler: async (_params: unknown, _context: RequestContext) => {
       try {
-        WalSizeSchema.parse(_params);
+        const parsed = WalSizeSchema.parse(_params);
+        const targetDbName = parsed.database || "main";
         let walSizeBytes = 0;
 
         try {
@@ -51,20 +52,24 @@ export function createWalSizeTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         let dbPath: string | null = null;
+        let dbFound = false;
         try {
           const dbListResult = await adapter.executeReadQuery("PRAGMA database_list");
           if (dbListResult.rows !== undefined && dbListResult.rows.length > 0) {
-            const mainDb = dbListResult.rows.find((r) => r["name"] === "main");
-            const fileVal = mainDb?.["file"];
-            if (typeof fileVal === "string") {
-              dbPath = fileVal;
+            const targetDb = dbListResult.rows.find((r) => r["name"] === targetDbName);
+            if (targetDb) {
+              dbFound = true;
+              const fileVal = targetDb["file"];
+              if (typeof fileVal === "string") {
+                dbPath = fileVal;
+              }
             }
           }
         } catch {
           // ignore
         }
 
-        if (dbPath === null) {
+        if (dbPath === null && (!dbFound && targetDbName === "main")) {
           const configuredPath = adapter.getConfiguredPath();
           if (configuredPath !== ":memory:") {
             if (configuredPath.startsWith("file:")) {
