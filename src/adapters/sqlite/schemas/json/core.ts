@@ -90,6 +90,10 @@ export const JsonSelectSchema = z.object({
     .string()
     .optional()
     .describe("Optional SQL WHERE clause for complex conditions (e.g. using json_extract)"),
+  offset: z.preprocess(
+    coerceNumber,
+    z.number().int().min(0).optional().default(0),
+  ),
   limit: z.preprocess(
     coerceNumber,
     z.number().int().min(1).max(10000).optional().default(100),
@@ -127,6 +131,10 @@ export const JsonQuerySchema = z.object({
     .string()
     .optional()
     .describe("Optional SQL WHERE clause for complex conditions (e.g. using json_extract)"),
+  offset: z.preprocess(
+    coerceNumber,
+    z.number().int().min(0).optional().default(0),
+  ),
   limit: z.preprocess(
     coerceNumber,
     z.number().int().min(1).max(10000).optional().default(100),

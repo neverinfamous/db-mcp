@@ -95,7 +95,7 @@ export function createJsonSelectTool(adapter: SqliteAdapter): ToolDefinition {
             queryParams.push(...whereParams);
           }
         }
-        sql += ` LIMIT ${input.limit ?? 100}`;
+        sql += ` LIMIT ${input.limit ?? 100} OFFSET ${input.offset ?? 0}`;
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 
@@ -267,7 +267,7 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
         if (conditions.length > 0) {
           sql += ` WHERE (${conditions.join(") AND (")})`;
         }
-        sql += ` LIMIT ${input.limit ?? 100}`;
+        sql += ` LIMIT ${input.limit ?? 100} OFFSET ${input.offset ?? 0}`;
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 
