@@ -41,7 +41,7 @@ export function createVirtualTableInfoTool(
         if (schemaPart) {
           targetSchemas.push(schemaPart);
         } else {
-          const dbsResult = await adapter.executeQuery("PRAGMA database_list");
+          const dbsResult = await adapter.executeReadQuery("PRAGMA database_list");
           if (dbsResult.rows) {
             const dbNames = dbsResult.rows.map((row: { name?: unknown }) => row.name as string);
             // SQLite resolves unqualified names in this order: temp, main, then attached databases
@@ -63,8 +63,7 @@ export function createVirtualTableInfoTool(
           // In temp schema, the table is usually sqlite_temp_master in older SQLite, but schema.sqlite_master always works for any attached db including temp in modern SQLite.
           // Wait, actually `temp.sqlite_master` is valid in all supported versions.
           const tableNameForMaster = schema === "temp" ? "sqlite_temp_master" : "sqlite_master";
-          
-          sqlResult = await adapter.executeQuery(
+          sqlResult = await adapter.executeReadQuery(
             `SELECT name, sql, type FROM ${prefix}${tableNameForMaster} WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
             [actualTableName],
           );
@@ -129,7 +128,7 @@ export function createVirtualTableInfoTool(
         try {
           const baseTableName = typeof matchedRow?.name === "string" ? matchedRow.name : actualTableName;
           const safeBaseName = quoteSingleIdentifier(baseTableName);
-          const colResult = await adapter.executeQuery(
+          const colResult = await adapter.executeReadQuery(
             `PRAGMA ${safeSchemaPrefix}table_info(${safeBaseName})`,
           );
 

@@ -28,7 +28,6 @@ describe("createJsonDiffTool", () => {
       (3, '{"a": 3, "b": 4}'),
       (4, '{"a": {"nested": {"deep": [1,2,3]}}, "b": {"nested": {"deep": [1,2,3]}}}'),
       (5, '{"a": {"nested": {"deep": [1,2,3]}}, "b": {"nested": {"deep": [1,2,4]}}}'),
-      (6, 'malformed'),
       (7, NULL),
       (8, '{"a": null, "b": null}'),
       (9, '{"a": 1, "b": "1"}');
@@ -202,13 +201,30 @@ describe("createJsonDiffTool", () => {
     const r9 = result.diffs.find((d: any) => d.rowid === 9);
     expect(r9.identical).toBe(false); // 1 vs "1"
     
-    // Check that malformed and NULL rows are handled
-    const r6 = result.diffs.find((d: any) => d.rowid === 6);
-    expect(r6).toBeUndefined(); // Malformed is skipped
-
+    // Check that NULL rows are handled
     const r7 = result.diffs.find((d: any) => d.rowid === 7);
     expect(r7).toBeDefined(); // NULL data is included
     expect(r7.identical).toBe(true);
     expect(r7.path1Value).toBeUndefined();
+  });
+
+  it("should fail gracefully on malformed JSON", async () => {
+    await adapter.executeWriteQuery(`
+      INSERT INTO test_json (id, data) VALUES (10, 'malformed_json_here');
+    `);
+    const tool = createJsonDiffTool(adapter as unknown as SqliteAdapter);
+    const result = (await tool.handler(
+      {
+        table: "test_json",
+        column: "data",
+        path1: "$.a",
+        path2: "$.b",
+        limit: 10,
+      },
+      context,
+    )) as any;
+
+    expect(result.success).toBe(false);
+    expect(result.code).toBe("MALFORMED_JSON");
   });
 });

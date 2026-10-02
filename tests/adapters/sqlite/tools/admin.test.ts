@@ -561,12 +561,12 @@ describe("Admin Tools", () => {
     });
 
     it("should handle error in sqlite_pragma_optimize", async () => {
-      const originalExecute = adapter.executeQuery;
-      adapter.executeQuery = () => Promise.reject(new Error("simulated error opt"));
+      const originalExecute = adapter.executeWriteQuery;
+      adapter.executeWriteQuery = () => Promise.reject(new Error("simulated error opt"));
       const result = (await tools.get("sqlite_pragma_optimize")?.({})) as { success: boolean; error: string };
       expect(result.success).toBe(false);
       expect(result.error).toBe("simulated error opt");
-      adapter.executeQuery = originalExecute;
+      adapter.executeWriteQuery = originalExecute;
     });
 
     it("should handle error in pragma schema invalid format", async () => {
