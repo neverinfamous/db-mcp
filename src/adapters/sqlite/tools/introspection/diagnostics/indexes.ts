@@ -84,6 +84,7 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
           columns: string[];
           unique: boolean;
           isImplicit: boolean;
+          isPartial: boolean;
         }
 
         // Get columns via PRAGMA index_info - batched approach first
@@ -111,6 +112,7 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
                 columns: [],
                 unique: !sqlDef || sqlDef.toUpperCase().includes("UNIQUE"),
                 isImplicit: !sqlDef,
+                isPartial: !!sqlDef && /\bWHERE\b/i.test(sqlDef),
               };
             }
             if (typeof row["colName"] === "string") {
@@ -157,6 +159,7 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
                   columns: colsByIdx.get(idxName) ?? [],
                   unique: !sqlDef || sqlDef.toUpperCase().includes("UNIQUE"),
                   isImplicit: !sqlDef,
+                  isPartial: !!sqlDef && /\bWHERE\b/i.test(sqlDef),
                 });
               }
             } catch {
@@ -179,6 +182,7 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
                     columns,
                     unique: !sqlDef || sqlDef.toUpperCase().includes("UNIQUE"),
                     isImplicit: !sqlDef,
+                    isPartial: !!sqlDef && /\bWHERE\b/i.test(sqlDef),
                   });
                 } catch {
                   // Ignore
@@ -227,6 +231,9 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
                 shorter.columns.length <= longer.columns.length &&
                 shorter.columns.every((col, k) => col !== "<expression>" && col === longer.columns[k])
               ) {
+                // Partial indexes are structurally different and cannot be safely dropped
+                if (shorter.isPartial || longer.isPartial) continue;
+
                 // For exact duplicates, ensure we only flag one of them
                 if (shorter.columns.length === longer.columns.length && shorter.name <= longer.name) {
                   continue;
