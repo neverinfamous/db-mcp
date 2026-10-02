@@ -196,7 +196,7 @@ describe("createJsonEachTool", () => {
     // Should use a base table subquery to isolate the WHERE clause and avoid ambiguity with json_each output columns
     expect(adapter.executeReadQuery).toHaveBeenCalledWith(
       expect.stringContaining(
-        'FROM (SELECT rowid, * FROM "users" WHERE "id" = ?) AS t',
+        'FROM (SELECT rowid, * FROM "users" WHERE ("id" = ?) AND json_valid("data")) AS t',
       ),
       [1, "$"],
     );

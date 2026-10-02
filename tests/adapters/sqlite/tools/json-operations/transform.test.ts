@@ -117,8 +117,15 @@ describe("createJsonStorageInfoTool", () => {
         return Promise.resolve({ rows: [{ 1: 1 }] });
       }
       return Promise.resolve({
-      rows: [{ val: '{"a":1}', is_valid: 1 }, { val: '{"b":2}', is_valid: 1 }, { val: null }],
-    });
+        rows: [{
+          total: 3,
+          textCount: 2,
+          jsonbCount: 0,
+          nullCount: 1,
+          unknownCount: 0,
+          invalidCount: 0
+        }],
+      });
     });
     const tool = createJsonStorageInfoTool(adapter);
     const result = (await tool.handler(
@@ -155,8 +162,15 @@ describe("createJsonStorageInfoTool", () => {
         return Promise.resolve({ rows: [{ 1: 1 }] });
       }
       return Promise.resolve({
-      rows: [{ val: Buffer.from([0x01, 0x02]), is_valid: 8 }],
-    });
+        rows: [{
+          total: 1,
+          textCount: 0,
+          jsonbCount: 1,
+          nullCount: 0,
+          unknownCount: 0,
+          invalidCount: 0
+        }],
+      });
     });
     const tool = createJsonStorageInfoTool(adapter);
     const result = (await tool.handler(
