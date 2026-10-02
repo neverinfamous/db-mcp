@@ -189,35 +189,15 @@ export function createStorageAnalysisTool(
               }
             }
             
+            const fallbackTables = [...safeTables, ...virtualTables];
+            const tablesToAnalyze = fallbackTables.length > 1000 ? fallbackTables.slice(0, 1000) : fallbackTables;
+            
             const fallbackCounts = new Map<string, number>();
             const FALLBACK_BATCH = 50;
             
-            // Process safe tables in batches
-            for (let i = 0; i < safeTables.length; i += FALLBACK_BATCH) {
-               const batch = safeTables.slice(i, i + FALLBACK_BATCH);
-               const queryParts = batch.map(t => `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as cnt FROM ${quoteIdentifier(t)}`);
-               const query = queryParts.join(" UNION ALL ");
-               try {
-                 const countResult = await adapter.executeReadQuery(query);
-                 for (const row of countResult.rows ?? []) {
-                   fallbackCounts.set(row["tableName"] as string, Number(row["cnt"] ?? 0));
-                 }
-               } catch {
-                 for (const t of batch) {
-                   try {
-                     const res = await adapter.executeReadQuery(`SELECT COUNT(*) as cnt FROM ${quoteIdentifier(t)}`);
-                     fallbackCounts.set(t, Number(res.rows?.[0]?.["cnt"] ?? 0));
-                   } catch {
-                     fallbackCounts.set(t, 0);
-                   }
-                 }
-               }
-            }
-            
-            // Process virtual tables in small batches
-            const V_BATCH_SIZE = 10;
-            for (let i = 0; i < virtualTables.length; i += V_BATCH_SIZE) {
-               const batch = virtualTables.slice(i, i + V_BATCH_SIZE);
+            // Process tables in batches
+            for (let i = 0; i < tablesToAnalyze.length; i += FALLBACK_BATCH) {
+               const batch = tablesToAnalyze.slice(i, i + FALLBACK_BATCH);
                const queryParts = batch.map(t => `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as cnt FROM ${quoteIdentifier(t)}`);
                const query = queryParts.join(" UNION ALL ");
                try {
@@ -237,8 +217,7 @@ export function createStorageAnalysisTool(
                }
             }
 
-            const fallbackTables = [...safeTables, ...virtualTables];
-            for (const tableName of fallbackTables) {
+            for (const tableName of tablesToAnalyze) {
               const rowCount = fallbackCounts.get(tableName) ?? 0;
 
               // Rough estimate: ~100 bytes per row average
