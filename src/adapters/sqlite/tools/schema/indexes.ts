@@ -127,11 +127,18 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
       const rows = result.rows ?? [];
       const n = rows.length;
       let indexes: { name: string; table: string; unique: boolean; partial?: boolean; sql: string }[] = [];
+      const seen = new Set<string>();
+      
       for (let i = 0; i < n; i++) {
         const row = rows[i];
         if (row) {
           const sql = row["sql"] as string | null | undefined;
           const name = row["name"] as string;
+          const table = row["tbl_name"] as string;
+          
+          const key = `${name}|${table}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
           
           let partial = false;
           let unique = name.startsWith("sqlite_autoindex_");
@@ -151,8 +158,8 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
           }
 
           indexes.push({
-            name: row["name"] as string,
-            table: row["tbl_name"] as string,
+            name,
+            table,
             unique,
             partial,
             sql: sql ?? "",
