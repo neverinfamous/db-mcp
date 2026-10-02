@@ -12,6 +12,7 @@ import {
 } from "../../schemas/monitoring.js";
 import * as fs from "node:fs";
 import { fileURLToPath } from "node:url";
+import { ValidationError } from "../../../../utils/errors/index.js";
 
 function resolveDbPath(path: string): string {
   if (path.startsWith("file:")) {
@@ -23,6 +24,16 @@ function resolveDbPath(path: string): string {
     }
   }
   return path;
+}
+
+async function validateDbExists(adapter: SqliteAdapter, targetDbName: string): Promise<void> {
+  const dbListResult = await adapter.executeReadQuery("PRAGMA database_list");
+  if (dbListResult.rows !== undefined) {
+    const targetDb = dbListResult.rows.find((r) => r["name"] === targetDbName);
+    if (!targetDb && targetDbName !== "main") {
+      throw new ValidationError(`Database '${targetDbName}' is not attached.`);
+    }
+  }
 }
 
 /**
@@ -41,6 +52,7 @@ export function createWalSizeTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         const parsed = WalSizeSchema.parse(_params);
         const targetDbName = parsed.database || "main";
+        await validateDbExists(adapter, targetDbName);
         let walSizeBytes = 0;
 
         try {
@@ -118,6 +130,7 @@ export function createMemoryUsageTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         const parsed = MemoryUsageSchema.parse(_params);
         const targetDbName = parsed.database || "main";
+        await validateDbExists(adapter, targetDbName);
 
         // Query pragmas specifically for the target database
         // Need to escape targetDbName safely, though schema restricts to 100 chars
@@ -209,6 +222,7 @@ export function createDatabaseStatsTool(adapter: SqliteAdapter): ToolDefinition 
       try {
         const parsed = DatabaseStatsSchema.parse(_params);
         const targetDbName = parsed.database || "main";
+        await validateDbExists(adapter, targetDbName);
         const safeDbName = targetDbName.replace(/"/g, '""');
 
         let dbSizeBytes = 0;
