@@ -156,8 +156,9 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
         if (input.onlyDifferences) {
           // Use SQLite's string-based IS NOT as a bloom filter.
           // We check both value and type to correctly distinguish explicit null from missing paths.
-          baseSql += ` AND (${safeExtract1} IS NOT ${safeExtract2} OR ${safeType1} IS NOT ${safeType2})`;
-          queryParams.push(input.path1, input.path2, input.path1, input.path2);
+          // We also include rows with malformed JSON so they correctly throw an error rather than being silently filtered.
+          baseSql += ` AND (${safeExtract1} IS NOT ${safeExtract2} OR ${safeType1} IS NOT ${safeType2} OR ${safeType1} = 'invalid' OR ${safeType2} = 'invalid')`;
+          queryParams.push(input.path1, input.path2, input.path1, input.path2, input.path1, input.path2);
         }
 
         // Add deterministic ordering for reliable pagination
