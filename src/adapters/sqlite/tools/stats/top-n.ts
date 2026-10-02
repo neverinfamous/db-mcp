@@ -10,6 +10,7 @@ import type {
   ToolDefinition,
   RequestContext,
 } from "../../../../types/index.js";
+import { resolveAliases } from "../../types.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import { quoteIdentifier } from "../../../../utils/index.js";
 import {
@@ -35,19 +36,29 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Top N Values"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = TopNSchema.parse(params);
+        const aliasedParams = resolveAliases(params, {
+          tableName: "table",
+          columnName: "column",
+        });
+        const input = TopNSchema.parse(aliasedParams);
         const queryParams: unknown[] = [];
 
-        await validateColumnExists(adapter, input.table, input.column);
+        const tableName = input.table ?? input.tableName;
+        const columnName = input.column ?? input.columnName;
+
+        if (tableName === undefined || tableName === null) throw new ValidationError("table is required");
+        if (columnName === undefined || columnName === null) throw new ValidationError("column is required");
+
+        await validateColumnExists(adapter, tableName, columnName);
         if (input.selectColumns && input.selectColumns.length > 0) {
           const colsToValidate = input.selectColumns.filter(c => c !== "*");
           if (colsToValidate.length > 0) {
-            await validateColumnsExist(adapter, input.table, colsToValidate);
+            await validateColumnsExist(adapter, tableName, colsToValidate);
           }
         }
 
-        const table = quoteIdentifier(input.table);
-        const column = quoteIdentifier(input.column);
+        const table = quoteIdentifier(tableName);
+        const column = quoteIdentifier(columnName);
         const order = (input.direction ?? input.orderDirection).toUpperCase();
 
         let columnList: string;
@@ -60,7 +71,7 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
             .join(", ");
         } else {
           // Auto-limit: exclude TEXT/BLOB columns likely to hold long content
-          const tableInfo = await adapter.describeTable(input.table);
+          const tableInfo = await adapter.describeTable(tableName);
           const TEXT_TYPES = new Set([
             "text",
             "blob",
@@ -106,7 +117,7 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
             const isText = [...TEXT_TYPES].some(
               (t) => typeLower === t || typeLower.startsWith(t),
             );
-            const isRankCol = nameLower === input.column.toLowerCase();
+            const isRankCol = nameLower === columnName.toLowerCase();
             const isLongContent = LONG_CONTENT_PATTERNS.some(
               (p) =>
                 nameLower === p ||
@@ -123,7 +134,7 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
 
           if (included.length > 10) {
             throw new ValidationError(
-              `Table '${input.table}' has too many columns (${included.length} remaining after text filtering). You must explicitly provide 'selectColumns' to prevent context window bloat.`,
+              `Table '${tableName}' has too many columns (${included.length} remaining after text filtering). You must explicitly provide 'selectColumns' to prevent context window bloat.`,
               "VALIDATION_ERROR",
             );
           }
@@ -131,7 +142,7 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
           if (excluded.length > 0) {
             if (included.length === 0) {
               throw new ValidationError(
-                `All columns in table '${input.table}' were filtered out as long-content text/blob. You must explicitly provide 'selectColumns' to retrieve data.`,
+                `All columns in table '${tableName}' were filtered out as long-content text/blob. You must explicitly provide 'selectColumns' to retrieve data.`,
                 "VALIDATION_ERROR"
               );
             }
@@ -158,7 +169,7 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
 
         const response: Record<string, unknown> = {
           success: true,
-          column: input.column,
+          column: columnName,
           direction: input.direction ?? input.orderDirection,
           count: result.rows?.length ?? 0,
           rows: result.rows?.map(row => {

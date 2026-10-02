@@ -22,6 +22,7 @@ import { quoteIdentifier } from "../../../../utils/index.js";
 import {
   formatHandlerError,
   ResourceNotFoundError,
+  ValidationError,
 } from "../../../../utils/errors/index.js";
 import {
   StatsDistinctOutputSchema,
@@ -53,13 +54,23 @@ export function createDistinctValuesTool(
     annotations: readOnly("Distinct Values"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = DistinctValuesSchema.parse(params);
+        const aliasedParams = resolveAliases(params, {
+          tableName: "table",
+          columnName: "column",
+        });
+        const input = DistinctValuesSchema.parse(aliasedParams);
         const queryParams: unknown[] = [];
 
-        await validateColumnExists(adapter, input.table, input.column);
+        const tableName = input.table ?? input.tableName;
+        const columnName = input.column ?? input.columnName;
 
-        const table = quoteIdentifier(input.table);
-        const column = quoteIdentifier(input.column);
+        if (tableName === undefined || tableName === null) throw new ValidationError("table is required");
+        if (columnName === undefined || columnName === null) throw new ValidationError("column is required");
+
+        await validateColumnExists(adapter, tableName, columnName);
+
+        const table = quoteIdentifier(tableName);
+        const column = quoteIdentifier(columnName);
 
         let sql = `SELECT DISTINCT ${column} as value FROM ${table}`;
         let whereSqlStr = "";
@@ -83,7 +94,7 @@ export function createDistinctValuesTool(
 
         return {
           success: true,
-          column: input.column,
+          column: columnName,
           distinctCount: distinctCount,
           values: rawValues,
         };

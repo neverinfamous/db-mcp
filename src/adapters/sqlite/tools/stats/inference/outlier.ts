@@ -129,15 +129,16 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
 
           let outlierRows: Record<string, unknown>[] = [];
           let actualTotalOutliers = 0;
-          try {
-            const countResult = await adapter.executeReadQuery(
-              `SELECT COUNT(*) as c FROM ${safeTable}
-               WHERE ${safeColumn} IS NOT NULL${conditions}
-                 AND (${safeColumn} < ? OR ${safeColumn} > ?)`,
-              [...whereParams, lowerBound, upperBound]
-            );
-            actualTotalOutliers = Number(countResult.rows?.[0]?.["c"] ?? 0);
+          
+          const countResult = await adapter.executeReadQuery(
+            `SELECT COUNT(*) as c FROM ${safeTable}
+             WHERE ${safeColumn} IS NOT NULL${conditions}
+               AND (${safeColumn} < ? OR ${safeColumn} > ?)`,
+            [...whereParams, lowerBound, upperBound]
+          );
+          actualTotalOutliers = Number(countResult.rows?.[0]?.["c"] ?? 0);
 
+          try {
             const outlierResult = await adapter.executeReadQuery(
               `SELECT rowid, ${safeColumn} as value FROM ${safeTable}
                WHERE ${safeColumn} IS NOT NULL${conditions}
@@ -147,14 +148,6 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
             );
             outlierRows = outlierResult.rows ?? [];
           } catch {
-            const countResult = await adapter.executeReadQuery(
-              `SELECT COUNT(*) as c FROM ${safeTable}
-               WHERE ${safeColumn} IS NOT NULL${conditions}
-                 AND (${safeColumn} < ? OR ${safeColumn} > ?)`,
-              [...whereParams, lowerBound, upperBound]
-            );
-            actualTotalOutliers = Number(countResult.rows?.[0]?.["c"] ?? 0);
-
             const outlierResult = await adapter.executeReadQuery(
               `SELECT ${safeColumn} as value FROM ${safeTable}
                WHERE ${safeColumn} IS NOT NULL${conditions}
@@ -250,15 +243,16 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
 
           let outlierRows: Record<string, unknown>[] = [];
           let actualTotalOutliers = 0;
-          try {
-            const countResult = await adapter.executeReadQuery(
-              `SELECT COUNT(*) as c FROM ${safeTable}
-               WHERE ${safeColumn} IS NOT NULL${conditions}
-                 AND (${safeColumn} < ? OR ${safeColumn} > ?)`,
-              [...whereParams, lowerBound, upperBound]
-            );
-            actualTotalOutliers = Number(countResult.rows?.[0]?.["c"] ?? 0);
+          
+          const countResultOuter = await adapter.executeReadQuery(
+            `SELECT COUNT(*) as c FROM ${safeTable}
+             WHERE ${safeColumn} IS NOT NULL${conditions}
+               AND (${safeColumn} < ? OR ${safeColumn} > ?)`,
+            [...whereParams, lowerBound, upperBound]
+          );
+          actualTotalOutliers = Number(countResultOuter.rows?.[0]?.["c"] ?? 0);
 
+          try {
             const outlierResult = await adapter.executeReadQuery(
               `SELECT rowid, ${safeColumn} as value FROM ${safeTable}
                WHERE ${safeColumn} IS NOT NULL${conditions}
@@ -268,14 +262,6 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
             );
             outlierRows = outlierResult.rows ?? [];
           } catch {
-            const countResult = await adapter.executeReadQuery(
-              `SELECT COUNT(*) as c FROM ${safeTable}
-               WHERE ${safeColumn} IS NOT NULL${conditions}
-                 AND (${safeColumn} < ? OR ${safeColumn} > ?)`,
-              [...whereParams, lowerBound, upperBound]
-            );
-            actualTotalOutliers = Number(countResult.rows?.[0]?.["c"] ?? 0);
-
             const outlierResult = await adapter.executeReadQuery(
               `SELECT ${safeColumn} as value FROM ${safeTable}
                WHERE ${safeColumn} IS NOT NULL${conditions}

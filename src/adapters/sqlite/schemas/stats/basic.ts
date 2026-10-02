@@ -166,7 +166,9 @@ export const GroupByStatsSchema = z.object({
 
 export const TopNSchema = z.object({
   table: z.string().trim().min(1).describe("Table name"),
+  tableName: z.string().trim().min(1).optional().describe("Alias for table name"),
   column: z.string().trim().min(1).describe("Column to rank"),
+  columnName: z.string().trim().min(1).optional().describe("Alias for column name"),
   n: z.preprocess(
     coerceNumber,
     z.number().int().min(1).max(1000).optional().default(10).describe("Number of top values"),
@@ -196,7 +198,9 @@ export const TopNSchema = z.object({
 
 export const DistinctValuesSchema = z.object({
   table: z.string().trim().min(1).describe("Table name"),
+  tableName: z.string().trim().min(1).optional().describe("Alias for table name"),
   column: z.string().trim().min(1).describe("Column to get distinct values"),
+  columnName: z.string().trim().min(1).optional().describe("Alias for column name"),
   limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(100).describe("Maximum number of distinct values to return")),
   conditions: z
     .array(WhereConditionSchema)
