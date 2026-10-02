@@ -606,17 +606,23 @@ export function createJsonArrayAppendTool(
           whereParams.push(input.expectedVersion);
         }
 
-        const defaultObj = path === '$' ? '[]' : '{}';
+        let cleanPath = path;
+        if (path.endsWith('[#]')) {
+          cleanPath = path.slice(0, -3);
+          if (cleanPath === '') cleanPath = '$';
+        }
+
+        const defaultObj = cleanPath === '$' ? '[]' : '{}';
         const safeCol = `ifnull(nullif(nullif(${column}, ''), X''), '${defaultObj}')`;
         const isValidExpr = isJsonbSupported() ? `json_error_position(${safeCol}) = 0` : `json_valid(${safeCol}) = 1`;
         const checkSql = `SELECT count(*) as count FROM ${table} WHERE ${isValidExpr} AND json_type(${safeCol}, ?) NOT IN ('array') AND json_type(${safeCol}, ?) IS NOT NULL${whereSql ? " AND (" + whereSql + ")" : ""}`;
-        const checkParams = [path, path, ...whereParams];
+        const checkParams = [cleanPath, cleanPath, ...whereParams];
         const checkResult = await adapter.executeReadQuery(checkSql, checkParams);
         const row = checkResult.rows?.[0];
         
         if (row && typeof row === "object" && "count" in row && typeof (row as { count?: unknown }).count === "number" && (row as { count: number }).count > 0) {
           throw new ValidationError(
-            `Target path ${path} is not an array in one or more matching rows`,
+            `Target path ${cleanPath} is not an array in one or more matching rows`,
             "VALIDATION_ERROR",
             { suggestion: "Ensure the path points to a JSON array or does not exist." }
           );
@@ -626,7 +632,7 @@ export function createJsonArrayAppendTool(
         const finalWhere = whereSql ? ` WHERE (${whereSql})` : ``;
 
         
-        const arrayPath = path === '$' ? '$[#]' : `${path}[#]`;
+        const arrayPath = cleanPath === '$' ? '$[#]' : `${cleanPath}[#]`;
         
         let sql: string;
         if (isJsonbSupported()) {
