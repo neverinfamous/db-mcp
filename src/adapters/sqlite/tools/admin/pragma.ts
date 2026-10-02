@@ -65,7 +65,7 @@ export function createPragmaDatabaseListTool(
           if (!r) continue;
           let fileName = "";
           if (typeof r["file"] === "string") {
-            fileName = r["file"].split(/[\\/]/).pop() ?? "";
+            fileName = r["file"];
           }
           databases.push({
             seq: r["seq"] as number,
@@ -500,7 +500,7 @@ export function createAttachDatabaseTool(
           success: true,
           message: `Database attached as '${input.alias}'`,
           alias: input.alias,
-          filepath: finalResolvedPath.split(/[\\/]/).pop() ?? "",
+          filepath: finalResolvedPath,
         };
       } catch (error: unknown) {
         return formatHandlerError(error);
