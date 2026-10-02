@@ -312,11 +312,26 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
             ];
             if (!input.nullable) parts.push("NOT NULL");
             if (input.defaultValue !== undefined) {
+              const formattedDefault = await formatDefaultValue(input.defaultValue, adapter);
               if (typeof input.defaultValue === "string") {
                 const normalized = input.defaultValue.toUpperCase().trim();
                 const isSpecialDate = /^(CURRENT_TIMESTAMP|CURRENT_DATE|CURRENT_TIME)$/.test(normalized);
-                const isExpr = normalized.startsWith("(") && normalized.endsWith(")");
-                if (!isSpecialDate && (isExpr || normalized.includes("NOW"))) {
+                
+                // If it's formatted as an expression (not wrapped in quotes) and not a special date
+                if (!isSpecialDate && formattedDefault.startsWith("(") && formattedDefault.endsWith(")") && !formattedDefault.startsWith("'")) {
+                  return {
+                    ...formatHandlerError(
+                      new ValidationError(
+                        "Cannot add a column with a non-constant default value expression using ALTER TABLE in SQLite.",
+                        "SQLITE_LIMITATION",
+                      ),
+                    ),
+                    sql: "",
+                  };
+                }
+                
+                if (!isSpecialDate && !formattedDefault.startsWith("(") && normalized.includes("NOW") && !formattedDefault.startsWith("'")) {
+                  // If NOW is used unquoted but not as an expression or special date, block it
                   return {
                     ...formatHandlerError(
                       new ValidationError(
@@ -328,7 +343,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
                   };
                 }
               }
-              parts.push(`DEFAULT ${await formatDefaultValue(input.defaultValue, adapter)}`);
+              parts.push(`DEFAULT ${formattedDefault}`);
             }
             sql = parts.join(" ");
             break;
