@@ -17,3 +17,4 @@ Tools for managing database schema and structure safely.
 2. **Migrations**: For complex multi-step schema changes, prefer using the `migration` group tools if tracking is enabled.
 3. **Indexes**: When adding indexes, verify usage using `performance` group tools (`sqlite_index_hit_rate`).
 4. **Views**: Use views to encapsulate complex queries rather than hardcoding them into application code.
+5. **Triggers**: Use triggers for audit logging (e.g., tracking `updated_at` or creating history tables) and complex validation. Note that `INSTEAD OF` triggers are only valid on views.
