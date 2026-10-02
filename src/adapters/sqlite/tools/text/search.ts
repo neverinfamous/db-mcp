@@ -324,6 +324,7 @@ export function createPhoneticMatchTool(
                 }
               }
             }
+            if (value.length > 32768) value = value.substring(0, 32768);
             const words = value.split(/\s+/).filter((w) => w.length > 0).slice(0, 500);
 
             for (const word of words) {
@@ -400,6 +401,7 @@ export function createPhoneticMatchTool(
                 }
               }
             }
+            if (value.length > 32768) value = value.substring(0, 32768);
             const words = value.split(/\s+/).filter((w) => w.length > 0).slice(0, 500);
 
             for (const word of words) {
