@@ -109,11 +109,11 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
         const isValidExpr = isJsonbSupported() ? `json_error_position(${column}) = 0` : `json_valid(${column}) = 1`;
         
         // Build query comparing two JSON paths within each row
-        // Filter out malformed JSON to prevent the query from throwing MALFORMED_JSON errors
+        // Do NOT silently filter out malformed JSON. Return 'invalid' type so we can throw an error.
         const safeExtract1 = `CASE WHEN (${isValidExpr} OR ${column} IS NULL) THEN json_extract(${column}, ?) ELSE NULL END`;
         const safeExtract2 = `CASE WHEN (${isValidExpr} OR ${column} IS NULL) THEN json_extract(${column}, ?) ELSE NULL END`;
-        const safeType1 = `CASE WHEN (${isValidExpr} OR ${column} IS NULL) THEN json_type(${column}, ?) ELSE NULL END`;
-        const safeType2 = `CASE WHEN (${isValidExpr} OR ${column} IS NULL) THEN json_type(${column}, ?) ELSE NULL END`;
+        const safeType1 = `CASE WHEN (${isValidExpr} OR ${column} IS NULL) THEN json_type(${column}, ?) ELSE 'invalid' END`;
+        const safeType2 = `CASE WHEN (${isValidExpr} OR ${column} IS NULL) THEN json_type(${column}, ?) ELSE 'invalid' END`;
 
         const pragmaResult = await adapter.executeReadQuery(`PRAGMA table_info(${table})`);
         const columns = (pragmaResult.rows ?? []).map(r => String(r["name"]));
@@ -136,8 +136,7 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
           ${safeType1} as path1_type,
           ${safeExtract2} as path2_value,
           ${safeType2} as path2_type
-        FROM ${table}
-        WHERE (${isValidExpr} OR ${column} IS NULL)`;
+        FROM ${table}`;
 
         const queryParams: unknown[] = [
           input.path1,
@@ -208,6 +207,16 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
             if (diffs.length >= effectiveLimit) break;
             if (row !== null && row !== undefined) {
               const p1Type = row["path1_type"];
+              const p2Type = row["path2_type"];
+              if (p1Type === "invalid" || p2Type === "invalid") {
+                let rowidForErr = "unknown";
+                const rId = row["rowid"];
+                const iId = row["id"];
+                if (typeof rId === "string" || typeof rId === "number") rowidForErr = String(rId);
+                else if (typeof iId === "string" || typeof iId === "number") rowidForErr = String(iId);
+                throw new ValidationError(`Malformed JSON found in rowid/id ${rowidForErr}`, "MALFORMED_JSON", { suggestion: "Fix or remove the malformed JSON data before diffing." });
+              }
+
               let p1Val = row["path1_value"];
               if (p1Type === null) p1Val = undefined;
               else if (p1Type === "null") p1Val = null;
@@ -221,7 +230,6 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
                 }
               }
 
-              const p2Type = row["path2_type"];
               let p2Val = row["path2_value"];
               if (p2Type === null) p2Val = undefined;
               else if (p2Type === "null") p2Val = null;
