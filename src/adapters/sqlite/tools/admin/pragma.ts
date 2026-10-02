@@ -340,7 +340,6 @@ export function createPragmaTableInfoTool(
     handler: async (_params: unknown, _context: RequestContext) => {
       try {
         const input = PragmaTableInfoSchema.parse(_params);
-        quoteIdentifier(input.table);
 
         const parsed = parseTableReference(input.table);
 
