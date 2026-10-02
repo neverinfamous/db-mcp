@@ -134,7 +134,7 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
             if (!col.primaryKey) {
               throw new ValidationError(`AUTOINCREMENT requires PRIMARY KEY for column '${col.name}'`);
             }
-            if (safeType.toUpperCase() !== "INTEGER") {
+            if (safeType.trim().toUpperCase() !== "INTEGER") {
               throw new ValidationError(`AUTOINCREMENT requires INTEGER type for column '${col.name}'`);
             }
           }
