@@ -48,6 +48,7 @@ export function createIntegrityCheckTool(
         }
 
         const isOk = messages.length === 1 && messages[0] === "ok";
+        const trueErrorCount = isOk ? 0 : messages.length;
 
         if (!isOk && input.tableName && messages.length > input.maxErrors) {
           messages.length = input.maxErrors;
@@ -56,7 +57,7 @@ export function createIntegrityCheckTool(
         return {
           success: true,
           integrity: isOk ? "ok" : "errors_found",
-          errorCount: isOk ? 0 : messages.length,
+          errorCount: trueErrorCount,
           messages: isOk ? undefined : messages,
         };
       } catch (error: unknown) {
