@@ -159,7 +159,7 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
                code = errMsg.startsWith("Column") ? "COLUMN_NOT_FOUND" : "VALIDATION_ERROR";
             }
             
-            const finalMsg = errMsg.startsWith("Invalid GeoJSON") ? errMsg : (errMsg.startsWith("Column") || errMsg.startsWith("Additional") || errMsg.startsWith("Invalid iden") || errMsg.startsWith("Invalid buf") || errMsg.startsWith("Invalid dat") ? errMsg : `Invalid GeoJSON: ${errMsg}`);
+            const finalMsg = errMsg.startsWith("Invalid GeoJSON") ? errMsg : (errMsg.startsWith("Column") || errMsg.startsWith("Additional") || errMsg.startsWith("Invalid iden") || errMsg.startsWith("Invalid buf") || errMsg.startsWith("Invalid dat") || errMsg.startsWith("Invalid JSON") ? errMsg : `Invalid GeoJSON: ${errMsg}`);
             
             throw new ValidationError(finalMsg, code);
           }
@@ -287,7 +287,11 @@ function processAdditionalData(
         }
         finalValue = new Date(finalValue as string | number | Date).toISOString();
       } else {
-        finalValue = JSON.stringify(finalValue);
+        try {
+          finalValue = JSON.stringify(finalValue);
+        } catch (e) {
+          return { success: false, error: `Invalid JSON for column '${key}': ${e instanceof Error ? e.message : String(e)}` };
+        }
       }
     }
     insertParams.push(finalValue);
