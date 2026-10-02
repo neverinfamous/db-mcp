@@ -16,7 +16,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly, write } from "../../../../utils/annotations.js";
-import { sanitizeIdentifier, parseTableReference } from "../../../../utils/identifiers.js";
+import { quoteIdentifier, parseTableReference } from "../../../../utils/identifiers.js";
 import { validateColumnExists } from "../column-validation.js";
 import {
   formatHandlerError,
@@ -131,8 +131,8 @@ export function createJsonbConvertTool(adapter: SqliteAdapter): ToolDefinition {
 
       try {
         // Validate and quote identifiers
-        const table = sanitizeIdentifier(input.table);
-        const column = sanitizeIdentifier(input.column);
+        const table = quoteIdentifier(input.table);
+        const column = quoteIdentifier(input.column);
         await validateColumnExists(adapter, input.table, input.column);
 
         // Check JSONB support
@@ -242,10 +242,10 @@ export function createJsonStorageInfoTool(
 
       try {
         // Validate identifiers
-        const table = sanitizeIdentifier(input.table);
+        const table = quoteIdentifier(input.table);
 
         // Sample rows to detect format
-        const col = sanitizeIdentifier(input.column);
+        const col = quoteIdentifier(input.column);
         await validateColumnExists(adapter, input.table, input.column);
         const isValidExpr = isJsonbSupported() ? `json_valid(${col}, 15)` : `json_valid(${col})`;
         const sql = `SELECT ${col} as val, ${isValidExpr} as is_valid FROM ${table} LIMIT ${input.sampleSize}`;
@@ -360,8 +360,8 @@ export function createJsonNormalizeColumnTool(
         }
 
         // Validate and quote identifiers
-        const table = sanitizeIdentifier(input.table);
-        const column = sanitizeIdentifier(input.column);
+        const table = quoteIdentifier(input.table);
+        const column = quoteIdentifier(input.column);
         await validateColumnExists(adapter, input.table, input.column);
 
         // Check if the table is a view
@@ -398,7 +398,7 @@ export function createJsonNormalizeColumnTool(
           .map((r) => String(r["name"]));
           
         const useRowId = pkColumns.length === 0;
-        const idColumns = useRowId ? ["_rowid_"] : pkColumns.map(c => sanitizeIdentifier(c));
+        const idColumns = useRowId ? ["_rowid_"] : pkColumns.map(c => quoteIdentifier(c));
         const selectCols = idColumns.map((c, i) => `${c} AS _id_${i}_`).join(", ");
 
         let selectSql = `SELECT ${selectCols}, ${column} as raw_data, CASE WHEN ${isValidExpr} != 0 THEN json(${column}) ELSE NULL END as json_data, CASE WHEN ${isValidExpr} != 0 THEN 1 ELSE 0 END as is_valid FROM ${table}`;
