@@ -382,7 +382,7 @@ export function createListViewsTool(adapter: SqliteAdapter): ToolDefinition {
             views = views.filter((v) => regex.test(v.name) || regex.test(v._raw) || regex.test(v._bareName));
           } else {
             const term = input.pattern.toLowerCase();
-            views = views.filter((v) => v.name.toLowerCase().includes(term) || v._raw.toLowerCase().includes(term) || v._bareName.toLowerCase().includes(term));
+            views = views.filter((v) => v.name.toLowerCase() === term || v._raw.toLowerCase() === term || v._bareName.toLowerCase() === term);
           }
         }
 

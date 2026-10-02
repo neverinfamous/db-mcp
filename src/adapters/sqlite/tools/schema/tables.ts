@@ -300,7 +300,7 @@ export function createListTablesTool(adapter: SqliteAdapter): ToolDefinition {
           tables = tables.filter((t) => regex.test(t.name));
         } else {
           const term = input.search.toLowerCase();
-          tables = tables.filter((t) => t.name.toLowerCase().includes(term));
+          tables = tables.filter((t) => t.name.toLowerCase() === term);
         }
       }
       
