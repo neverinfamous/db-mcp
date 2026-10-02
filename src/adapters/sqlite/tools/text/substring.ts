@@ -44,10 +44,13 @@ export function createTextSubstringTool(
 
         let substrExpr = "";
         if (input.length !== undefined) {
+          let safeLength = input.length;
+          if (safeLength > 10000) safeLength = 10000;
+          if (safeLength < -10000) safeLength = -10000;
           substrExpr = `substr(${column}, ?, ?)`;
-          queryParams.push(input.start, input.length);
+          queryParams.push(input.start, safeLength);
         } else {
-          substrExpr = `substr(${column}, ?)`;
+          substrExpr = `substr(${column}, ?, 10000)`;
           queryParams.push(input.start);
         }
 

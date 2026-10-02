@@ -318,7 +318,7 @@ export function createTextCaseTool(adapter: SqliteAdapter): ToolDefinition {
         const column = quoteIdentifier(input.column);
         await validateColumnExists(adapter, input.table, input.column);
 
-        let sql = `SELECT rowid as __rowid, ${column} as transformed FROM ${table}`;
+        let sql = `SELECT rowid as __rowid, substr(${column}, 1, 10000) as transformed FROM ${table}`;
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
           if (whereSql !== "") {
