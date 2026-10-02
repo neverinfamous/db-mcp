@@ -248,42 +248,27 @@ export function createJsonStorageInfoTool(
         const col = quoteIdentifier(input.column);
         await validateColumnExists(adapter, input.table, input.column);
         const isValidExpr = isJsonbSupported() ? `json_valid(${col}, 15)` : `json_valid(${col})`;
-        const sql = `SELECT ${col} as val, ${isValidExpr} as is_valid FROM ${table} LIMIT ${input.sampleSize}`;
+        
+        // Push aggregation into SQLite to avoid OOM on large JSON payloads
+        const sql = `
+          SELECT 
+            COUNT(*) as total,
+            SUM(CASE WHEN typeof(${col}) = 'text' AND ${isValidExpr} != 0 THEN 1 ELSE 0 END) as textCount,
+            SUM(CASE WHEN typeof(${col}) = 'blob' AND ${isValidExpr} != 0 THEN 1 ELSE 0 END) as jsonbCount,
+            SUM(CASE WHEN ${col} IS NULL THEN 1 ELSE 0 END) as nullCount,
+            SUM(CASE WHEN typeof(${col}) NOT IN ('text', 'blob', 'null') THEN 1 ELSE 0 END) as unknownCount,
+            SUM(CASE WHEN ${isValidExpr} = 0 AND ${col} IS NOT NULL THEN 1 ELSE 0 END) as invalidCount
+          FROM (SELECT ${col} FROM ${table} LIMIT ${input.sampleSize})
+        `;
         const result = await adapter.executeReadQuery(sql, queryParams);
 
-        let textCount = 0;
-        let jsonbCount = 0;
-        let nullCount = 0;
-        let invalidCount = 0;
-        let unknownCount = 0;
-
-        for (const row of result.rows ?? []) {
-          const value = row["val"];
-          const isValid = row["is_valid"];
-          
-          if (value === null || value === undefined) {
-            nullCount++;
-          } else {
-            const format = detectJsonStorageFormat(value);
-            if (format === "text") {
-              if (isValid === 0) {
-                invalidCount++;
-              } else {
-                textCount++;
-              }
-            }
-            else if (format === "jsonb") {
-              if (isValid === 0) {
-                invalidCount++;
-              } else {
-                jsonbCount++;
-              }
-            }
-            else unknownCount++;
-          }
-        }
-
-        const total = result.rows?.length ?? 0;
+        const row = result.rows?.[0] ?? {};
+        const textCount = Number(row["textCount"] ?? 0);
+        const jsonbCount = Number(row["jsonbCount"] ?? 0);
+        const nullCount = Number(row["nullCount"] ?? 0);
+        const unknownCount = Number(row["unknownCount"] ?? 0);
+        const invalidCount = Number(row["invalidCount"] ?? 0);
+        const total = Number(row["total"] ?? 0);
 
         let recommendation = "";
         if (textCount > 0 && jsonbCount > 0) {
