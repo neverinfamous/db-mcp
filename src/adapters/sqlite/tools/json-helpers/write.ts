@@ -469,8 +469,17 @@ export function createJsonCollectionTool(
 
         // Validate all index paths upfront before creating anything
         if (input.indexes) {
+          const seenPaths = new Set<string>();
           for (const idx of input.indexes) {
             validateJsonPath(idx.path);
+            if (seenPaths.has(idx.path)) {
+              throw new ValidationError(
+                `Duplicate index path provided: '${idx.path}'`,
+                "VALIDATION_ERROR",
+                { suggestion: "Remove duplicate index paths from your request." }
+              );
+            }
+            seenPaths.add(idx.path);
           }
         }
 
