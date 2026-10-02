@@ -375,16 +375,21 @@ export class SchemaManager {
     if (!result.rows || result.rows.length === 0) {
       const tablesResult = await this.executor.executeReadQuery("SELECT name FROM sqlite_master WHERE type IN ('table', 'view')");
       const allTables = (tablesResult.rows ?? []).map(r => r["name"] as string);
-      const suggestion = suggestTableName(tableName, allTables);
-      throw new DbMcpError(
-        `Table '${tableName}' does not exist`,
-        "TABLE_NOT_FOUND",
-        ErrorCategory.RESOURCE,
-        {
-          suggestion,
-          details: { resourceType: "table", resourceName: tableName }
-        }
-      );
+      
+      const parsedTableName = parseTableReference(tableName).table;
+      
+      if (!allTables.includes(parsedTableName) && !allTables.includes(tableName)) {
+        const suggestion = suggestTableName(tableName, allTables);
+        throw new DbMcpError(
+          `Table '${tableName}' does not exist`,
+          "TABLE_NOT_FOUND",
+          ErrorCategory.RESOURCE,
+          {
+            suggestion,
+            details: { resourceType: "table", resourceName: tableName }
+          }
+        );
+      }
     }
 
     const rows = result.rows ?? [];

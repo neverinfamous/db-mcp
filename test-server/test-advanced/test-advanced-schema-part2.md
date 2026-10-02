@@ -90,8 +90,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite.schema.describeTable
-- [ ] Ensure full coverage for sqlite.schema.dropTable
+- [x] Ensure full coverage for sqlite.schema.describeTable
+- [x] Ensure full coverage for sqlite.schema.dropTable
 
 
 ---
