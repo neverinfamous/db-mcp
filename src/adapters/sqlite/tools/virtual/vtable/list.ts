@@ -79,10 +79,18 @@ export function createListVirtualTablesTool(
                 const c = cleanedSql[i] ?? "";
                 if (!inString && !inBrackets) {
                   if (c === "'" || c === '"' || c === "`") {
+                    if (currentToken.length > 0) {
+                      tokens.push({ text: currentToken, start: i - currentToken.length });
+                      currentToken = "";
+                    }
                     inString = true;
                     stringChar = c;
                     currentToken += c;
                   } else if (c === '[') {
+                    if (currentToken.length > 0) {
+                      tokens.push({ text: currentToken, start: i - currentToken.length });
+                      currentToken = "";
+                    }
                     inBrackets = true;
                     currentToken += c;
                   } else if (/\s/.test(c)) {
@@ -107,12 +115,16 @@ export function createListVirtualTablesTool(
                       i++; // Skip escaped quote
                     } else {
                       inString = false;
+                      tokens.push({ text: currentToken, start: i - currentToken.length + 1 });
+                      currentToken = "";
                     }
                   }
                 } else if (inBrackets) {
                   currentToken += c;
                   if (c === ']') {
                     inBrackets = false;
+                    tokens.push({ text: currentToken, start: i - currentToken.length + 1 });
+                    currentToken = "";
                   }
                 }
               }
