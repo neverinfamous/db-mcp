@@ -17,9 +17,25 @@ export const WalSizeSchema = z.object({
     ),
 }).strict();
 
-export const MemoryUsageSchema = z.object({}).strict();
+export const MemoryUsageSchema = z.object({
+  database: z
+    .string()
+    .max(100)
+    .optional()
+    .describe(
+      "Optional database name to check (e.g., 'main', 'temp', or an attached database). Defaults to 'main'."
+    ),
+}).strict();
 
-export const DatabaseStatsSchema = z.object({}).strict();
+export const DatabaseStatsSchema = z.object({
+  database: z
+    .string()
+    .max(100)
+    .optional()
+    .describe(
+      "Optional database name to check (e.g., 'main', 'temp', or an attached database). Defaults to 'main'."
+    ),
+}).strict();
 
 export const PragmaCompileOptionsSchema = z.object({
   filter: z

@@ -116,10 +116,16 @@ export function createMemoryUsageTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Memory Usage"),
     handler: async (_params: unknown, _context: RequestContext) => {
       try {
-        MemoryUsageSchema.parse(_params);
-        const pageCountResult = await adapter.executeReadQuery("PRAGMA page_count");
-        const pageSizeResult = await adapter.executeReadQuery("PRAGMA page_size");
-        const cacheSizeResult = await adapter.executeReadQuery("PRAGMA cache_size");
+        const parsed = MemoryUsageSchema.parse(_params);
+        const targetDbName = parsed.database || "main";
+
+        // Query pragmas specifically for the target database
+        // Need to escape targetDbName safely, though schema restricts to 100 chars
+        const safeDbName = targetDbName.replace(/"/g, '""');
+
+        const pageCountResult = await adapter.executeReadQuery(`PRAGMA "${safeDbName}".page_count`);
+        const pageSizeResult = await adapter.executeReadQuery(`PRAGMA "${safeDbName}".page_size`);
+        const cacheSizeResult = await adapter.executeReadQuery(`PRAGMA "${safeDbName}".cache_size`);
 
         const pageCountRow = pageCountResult.rows?.[0];
         const pageCountRaw = pageCountRow?.["page_count"] ?? (pageCountRow ? Object.values(pageCountRow)[0] : 0);
@@ -146,7 +152,7 @@ export function createMemoryUsageTool(adapter: SqliteAdapter): ToolDefinition {
         try {
           const dbListResult = await adapter.executeReadQuery("PRAGMA database_list");
           if (dbListResult.rows !== undefined && dbListResult.rows.length > 0) {
-            const mainDb = dbListResult.rows.find((r) => r["name"] === "main");
+            const mainDb = dbListResult.rows.find((r) => r["name"] === targetDbName);
             if (mainDb) {
               const fileVal = mainDb["file"];
               if (fileVal === "" || fileVal === undefined) {
@@ -201,11 +207,14 @@ export function createDatabaseStatsTool(adapter: SqliteAdapter): ToolDefinition 
     annotations: readOnly("Database Stats"),
     handler: async (_params: unknown, _context: RequestContext) => {
       try {
-        DatabaseStatsSchema.parse(_params);
+        const parsed = DatabaseStatsSchema.parse(_params);
+        const targetDbName = parsed.database || "main";
+        const safeDbName = targetDbName.replace(/"/g, '""');
+
         let dbSizeBytes = 0;
         try {
-          const pageCountResult = await adapter.executeReadQuery("PRAGMA page_count");
-          const pageSizeResult = await adapter.executeReadQuery("PRAGMA page_size");
+          const pageCountResult = await adapter.executeReadQuery(`PRAGMA "${safeDbName}".page_count`);
+          const pageSizeResult = await adapter.executeReadQuery(`PRAGMA "${safeDbName}".page_size`);
           const pageCountRow = pageCountResult.rows?.[0];
           const pageCountRaw = pageCountRow?.["page_count"] ?? (pageCountRow ? Object.values(pageCountRow)[0] : 0);
           const pageCount = Number(pageCountRaw) || 0;
@@ -222,7 +231,7 @@ export function createDatabaseStatsTool(adapter: SqliteAdapter): ToolDefinition 
         const versionRaw = versionRow?.["version"] ?? (versionRow ? Object.values(versionRow)[0] : undefined);
         const version = typeof versionRaw === "string" ? versionRaw : "unknown";
 
-        const pragmaResult = await adapter.executeReadQuery("PRAGMA journal_mode");
+        const pragmaResult = await adapter.executeReadQuery(`PRAGMA "${safeDbName}".journal_mode`);
         const journalModeRow = pragmaResult.rows?.[0];
         const journalModeRaw = journalModeRow?.["journal_mode"] ?? (journalModeRow ? Object.values(journalModeRow)[0] : undefined);
         const journalMode = typeof journalModeRaw === "string" ? journalModeRaw : "unknown";
