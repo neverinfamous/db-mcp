@@ -134,6 +134,7 @@ export function createDropVirtualTableTool(
               `${baseTableName}_bu`,
             ];
 
+            const placeholders = triggerNamesToSearch.map(() => 'name COLLATE NOCASE = ?').join(' OR ');
             const triggersResult = await adapter.executeReadQuery(
               `SELECT name FROM ${safeSchemaPrefix}sqlite_master WHERE type='trigger' AND (${placeholders})`,
               [...triggerNamesToSearch],
