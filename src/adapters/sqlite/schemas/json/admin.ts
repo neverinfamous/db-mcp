@@ -11,6 +11,13 @@ const coerceNumber = (val: unknown): unknown => {
   return val;
 };
 
+const coerceBoolean = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    return val.toLowerCase() === "true" || val === "1";
+  }
+  return val;
+};
+
 export interface JsonPropertySchemaType {
   type: string;
   nullable: boolean;
@@ -153,11 +160,10 @@ export const CreateJsonCollectionSchema = z.object({
     .optional()
     .default("data")
     .describe("JSON data column name"),
-  timestamps: z
-    .boolean()
-    .optional()
-    .default(true)
-    .describe("Add created_at/updated_at columns"),
+  timestamps: z.preprocess(
+    coerceBoolean,
+    z.boolean().optional().default(true)
+  ).describe("Add created_at/updated_at columns"),
   indexes: z
     .array(
       z.object({
