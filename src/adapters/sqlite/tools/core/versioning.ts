@@ -211,6 +211,12 @@ export function createDisableVersioningTool(
           (col: Record<string, unknown>) => String(col["name"]).toLowerCase() === "_version",
         );
 
+        if (!hasVersionColumn && !input.ifExists) {
+          return formatHandlerError(
+            new ValidationError(`Table '${input.table}' does not appear to have versioning enabled (missing _version column).`)
+          );
+        }
+
         const safeTriggerName = schema ? `${quoteIdentifier(schema)}.${triggerName}` : triggerName;
 
         await adapter.executeWriteQuery(`DROP TRIGGER IF EXISTS ${safeTriggerName};`);
