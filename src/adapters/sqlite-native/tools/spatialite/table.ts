@@ -122,20 +122,20 @@ export function createSpatialTableTool(
         const alreadyExists =
           existsCheck.rows != null && existsCheck.rows.length > 0;
 
+        // Check spatial metadata
+        const spatialCheck = await adapter.executeReadQuery(
+          `SELECT f_table_name, f_geometry_column, geometry_type, srid FROM geometry_columns WHERE LOWER(f_table_name)=LOWER(?)`,
+          [input.tableName],
+        );
+        const spatialRows = spatialCheck.rows;
+
         if (alreadyExists) {
-          // Check if it's actually a spatial table
-          const spatialCheck = await adapter.executeReadQuery(
-            `SELECT f_table_name, f_geometry_column, geometry_type, srid FROM geometry_columns WHERE LOWER(f_table_name)=LOWER(?)`,
-            [input.tableName],
-          );
-          
-          const rows = spatialCheck.rows;
-          if (rows && rows.length > 0) {
+          if (spatialRows && spatialRows.length > 0) {
             let matchedRow = null;
             const existingGeomCols = [];
             
             // Search for the requested geometry column among all geometry columns
-            for (const row of rows) {
+            for (const row of spatialRows) {
               const geomCol = row["f_geometry_column"] as string;
               existingGeomCols.push(geomCol);
               if (geomCol.toLowerCase() === input.geometryColumn.toLowerCase()) {
@@ -192,7 +192,7 @@ export function createSpatialTableTool(
               }
               
               // Verify the geometry column ACTUALLY exists on the table
-              // (If a table was dropped manually without DiscardGeometryColumn, metadata is orphaned)
+              // (If a column was dropped manually without DiscardGeometryColumn, metadata is orphaned)
               const pragmaCheck = await adapter.executeReadQuery(
                 `SELECT name FROM pragma_table_info(?) WHERE name = ?`,
                 [input.tableName, input.geometryColumn]
@@ -200,7 +200,7 @@ export function createSpatialTableTool(
               if (!pragmaCheck.rows || pragmaCheck.rows.length === 0) {
                 return {
                   success: false,
-                  error: `Table '${input.tableName}' exists and has orphaned spatial metadata for '${input.geometryColumn}'. Please clean up geometry_columns first.`,
+                  error: `Table '${input.tableName}' exists and has orphaned spatial metadata for column '${input.geometryColumn}'. Please clean up geometry_columns first.`,
                   code: "VALIDATION_ERROR",
                   category: "validation" as const,
                   recoverable: false,
@@ -233,6 +233,14 @@ export function createSpatialTableTool(
               recoverable: false,
             };
           }
+        } else if (spatialRows && spatialRows.length > 0) {
+          return {
+            success: false,
+            error: `Table '${input.tableName}' does not exist, but orphaned spatial metadata was found in geometry_columns. Please clean up geometry_columns first.`,
+            code: "VALIDATION_ERROR",
+            category: "validation" as const,
+            recoverable: false,
+          };
         }
 
         // Build column definitions
