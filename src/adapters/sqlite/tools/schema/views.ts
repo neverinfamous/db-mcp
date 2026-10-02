@@ -376,8 +376,8 @@ export function createListViewsTool(adapter: SqliteAdapter): ToolDefinition {
           if (input.pattern.includes("%") || input.pattern.includes("_")) {
             const regexStr = "^" + input.pattern
               .replace(/[.+?^${}()|[\]\\]/g, '\\$&')
-              .replace(/%/g, '.*')
-              .replace(/_/g, '.') + "$";
+              .replace(/%/g, '[\\s\\S]*')
+              .replace(/_/g, '[\\s\\S]') + "$";
             const regex = new RegExp(regexStr, "i");
             views = views.filter((v) => regex.test(v.name) || regex.test(v._raw) || regex.test(v._bareName));
           } else {
