@@ -254,7 +254,15 @@ export function createDetectSchemaRisksTool(
           
           // Get foreign keys and check if their columns are indexed
           const foreignKeys = fkMap.get(tableName) ?? [];
-          const foreignKeyCount = foreignKeys.length;
+          let foreignKeyCount = 0;
+          const seenFkIds = new Set<number>();
+          for (const fk of foreignKeys) {
+            const fkId = fk["fkId"] as number;
+            if (!seenFkIds.has(fkId)) {
+              seenFkIds.add(fkId);
+              foreignKeyCount++;
+            }
+          }
           const unindexedFkSet = new Set<string>();
 
           for (const fk of foreignKeys) {
