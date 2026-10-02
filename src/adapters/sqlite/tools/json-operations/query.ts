@@ -1,5 +1,5 @@
 import { buildWhereClause } from "../../../../utils/where-clause.js";
-import { parseJsonValue } from "../../json-utils.js";
+import { parseJsonValue, isJsonbSupported } from "../../json-utils.js";
 /**
  * JSON Query and Aggregation Tools
  *
@@ -65,21 +65,23 @@ export function createJsonKeysTool(adapter: SqliteAdapter): ToolDefinition {
         const path = input.path ?? "$";
         validateJsonPath(path);
 
+        const isValidExpr = isJsonbSupported() ? `json_valid(${column}, 15)` : `json_valid(${column})`;
+
         // Use subquery to avoid ambiguous column when table has a 'key' or 'id' column
         // We allow SQLite to throw 'malformed JSON' if invalid data is encountered.
         let sql: string;
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
           if (whereSql !== "") {
-            sql = `SELECT DISTINCT json_each.key FROM (SELECT * FROM ${table} WHERE (${whereSql}) AND json_valid(${column})) AS t CROSS JOIN json_each(t.${column}, ?) WHERE typeof(json_each.key) IN ('text', 'integer')`;
+            sql = `SELECT DISTINCT json_each.key FROM (SELECT * FROM ${table} WHERE (${whereSql}) AND ${isValidExpr}) AS t CROSS JOIN json_each(t.${column}, ?) WHERE typeof(json_each.key) IN ('text', 'integer')`;
             queryParams.push(...whereParams, path);
           } else {
-            sql = `SELECT DISTINCT json_each.key FROM (SELECT * FROM ${table} WHERE json_valid(${column})) AS t CROSS JOIN json_each(t.${column}, ?) WHERE typeof(json_each.key) IN ('text', 'integer')`;
+            sql = `SELECT DISTINCT json_each.key FROM (SELECT * FROM ${table} WHERE ${isValidExpr}) AS t CROSS JOIN json_each(t.${column}, ?) WHERE typeof(json_each.key) IN ('text', 'integer')`;
             queryParams.push(path);
           }
         } else {
           // Without WHERE, simpler query avoids 'key' column ambiguity
-          sql = `SELECT DISTINCT json_each.key FROM (SELECT * FROM ${table} WHERE json_valid(${column})) AS t CROSS JOIN json_each(t.${column}, ?) WHERE typeof(json_each.key) IN ('text', 'integer')`;
+          sql = `SELECT DISTINCT json_each.key FROM (SELECT * FROM ${table} WHERE ${isValidExpr}) AS t CROSS JOIN json_each(t.${column}, ?) WHERE typeof(json_each.key) IN ('text', 'integer')`;
           queryParams.push(path);
         }
 
@@ -131,6 +133,8 @@ export function createJsonEachTool(adapter: SqliteAdapter): ToolDefinition {
         const path = input.path ?? "$";
         validateJsonPath(path);
 
+        const isValidExpr = isJsonbSupported() ? `json_valid(${column}, 15)` : `json_valid(${column})`;
+
         // We allow the SQLite engine to natively throw 'malformed JSON' errors 
         // if the target column contains invalid JSON, so it correctly bubbles up as MALFORMED_JSON.
         
@@ -143,14 +147,14 @@ export function createJsonEachTool(adapter: SqliteAdapter): ToolDefinition {
           if (whereSql !== "") {
             // Apply the WHERE clause in a subquery on the base table to completely avoid
             // column ambiguity when joining against json_each
-            sql = `SELECT t.rowid as row_id, je.key, je.value, je.type FROM (SELECT rowid, * FROM ${table} WHERE (${whereSql}) AND json_valid(${column})) AS t CROSS JOIN json_each(t.${column}, ?) AS je`;
+            sql = `SELECT t.rowid as row_id, je.key, je.value, je.type FROM (SELECT rowid, * FROM ${table} WHERE (${whereSql}) AND ${isValidExpr}) AS t CROSS JOIN json_each(t.${column}, ?) AS je`;
             queryParams.push(...whereParams, path);
           } else {
-            sql = `SELECT t.rowid as row_id, je.key, je.value, je.type FROM (SELECT rowid, * FROM ${table} WHERE json_valid(${column})) AS t CROSS JOIN json_each(t.${column}, ?) AS je`;
+            sql = `SELECT t.rowid as row_id, je.key, je.value, je.type FROM (SELECT rowid, * FROM ${table} WHERE ${isValidExpr}) AS t CROSS JOIN json_each(t.${column}, ?) AS je`;
             queryParams.push(path);
           }
         } else {
-          sql = `SELECT t.rowid as row_id, je.key, je.value, je.type FROM (SELECT rowid, * FROM ${table} WHERE json_valid(${column})) AS t CROSS JOIN json_each(t.${column}, ?) AS je`;
+          sql = `SELECT t.rowid as row_id, je.key, je.value, je.type FROM (SELECT rowid, * FROM ${table} WHERE ${isValidExpr}) AS t CROSS JOIN json_each(t.${column}, ?) AS je`;
           queryParams.push(path);
         }
         sql += ` LIMIT ${input.limit}`;
@@ -165,12 +169,12 @@ export function createJsonEachTool(adapter: SqliteAdapter): ToolDefinition {
             if (input.conditions || input.whereClause) {
               const { sql: whereSql } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
               if (whereSql !== "") {
-                fallbackSql = `SELECT null as row_id, je.key, je.value, je.type FROM (SELECT * FROM ${table} WHERE (${whereSql}) AND json_valid(${column})) AS t CROSS JOIN json_each(t.${column}, ?) AS je LIMIT ${input.limit}`;
+                fallbackSql = `SELECT null as row_id, je.key, je.value, je.type FROM (SELECT * FROM ${table} WHERE (${whereSql}) AND ${isValidExpr}) AS t CROSS JOIN json_each(t.${column}, ?) AS je LIMIT ${input.limit}`;
               } else {
-                fallbackSql = `SELECT null as row_id, je.key, je.value, je.type FROM (SELECT * FROM ${table} WHERE json_valid(${column})) AS t CROSS JOIN json_each(t.${column}, ?) AS je LIMIT ${input.limit}`;
+                fallbackSql = `SELECT null as row_id, je.key, je.value, je.type FROM (SELECT * FROM ${table} WHERE ${isValidExpr}) AS t CROSS JOIN json_each(t.${column}, ?) AS je LIMIT ${input.limit}`;
               }
             } else {
-              fallbackSql = `SELECT null as row_id, je.key, je.value, je.type FROM (SELECT * FROM ${table} WHERE json_valid(${column})) AS t CROSS JOIN json_each(t.${column}, ?) AS je LIMIT ${input.limit}`;
+              fallbackSql = `SELECT null as row_id, je.key, je.value, je.type FROM (SELECT * FROM ${table} WHERE ${isValidExpr}) AS t CROSS JOIN json_each(t.${column}, ?) AS je LIMIT ${input.limit}`;
             }
             result = await adapter.executeReadQuery(fallbackSql, queryParams);
           } else {
