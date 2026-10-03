@@ -30,7 +30,7 @@ async function validateDbExists(adapter: SqliteAdapter, targetDbName: string): P
   const dbListResult = await adapter.executeReadQuery("PRAGMA database_list");
   if (dbListResult.rows !== undefined) {
     const targetDb = dbListResult.rows.find((r) => r["name"] === targetDbName);
-    if (!targetDb && targetDbName !== "main") {
+    if (!targetDb && targetDbName !== "main" && targetDbName !== "temp") {
       throw new ValidationError(`Database '${targetDbName}' is not attached.`);
     }
   }
