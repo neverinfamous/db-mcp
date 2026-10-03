@@ -98,7 +98,9 @@ export const RunningTotalSchema = z.object({
   column: z.string().trim().min(1).describe("Column to sum"),
   orderBy: z.string().trim().min(1).describe("Column(s) to order by"),
   partitionBy: z
-    .string().min(1)
+    .string()
+    .trim()
+    .min(1)
     .optional()
     .describe("Reset running total for each partition"),
   selectColumns: z
