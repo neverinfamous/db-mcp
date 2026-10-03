@@ -637,7 +637,7 @@ export function createMigrationRisksTool(
           }
 
           // PRAGMA writable_schema
-          if (/^PRAGMA\s+writable_schema\s*=\s*(?:1|ON|TRUE)/i.test(analyzedPart)) {
+          if (/^PRAGMA\s+['"`[]?writable_schema['"`\]]?\s*=\s*['"`]?(?:1|ON|TRUE)['"`]?(?:\s|$|;)/i.test(cleanedPart)) {
             addRisk(
               "critical",
               "corruption",
@@ -647,7 +647,7 @@ export function createMigrationRisksTool(
           }
 
           // sqlite_master direct modification
-          if (/^(?:UPDATE|DELETE|INSERT)\s+(?:INTO\s+)?sqlite_master\b/i.test(analyzedPart)) {
+          if (/^(?:UPDATE|DELETE|INSERT)\s+(?:INTO\s+)?['"`[]?(?:sqlite_master|sqlite_schema)['"`\]]?(?:\s|$)/i.test(cleanedPart)) {
             addRisk(
               "critical",
               "corruption",
