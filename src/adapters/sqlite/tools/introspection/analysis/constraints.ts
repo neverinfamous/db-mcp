@@ -268,7 +268,7 @@ export function createConstraintAnalysisTool(
                 !fkColumns.has(colName.toLowerCase()) &&
                 (col.pk) === 0
               ) {
-                let inferredTable = colName.replace(/_id$/i, "");
+                let inferredTable = colName.replace(/_id$/i, "").trim();
                 if (inferredTable === "") {
                   inferredTable = "parent_table";
                 }
