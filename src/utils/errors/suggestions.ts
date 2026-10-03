@@ -378,6 +378,13 @@ const ERROR_SUGGESTIONS: {
     code: "VIEW_MODIFICATION_FAILED",
   },
   {
+    pattern: /table .* may not be modified/i,
+    suggestion:
+      "Cannot modify system tables directly.",
+    category: ErrorCategory.VALIDATION,
+    code: "SYSTEM_TABLE_MODIFICATION_FAILED",
+  },
+  {
     pattern: /FOREIGN KEY constraint failed/i,
     suggestion:
       "Foreign key constraint failed. For INSERT/UPDATE, ensure the parent record exists. For DELETE, ensure no child records reference this row.",

@@ -156,6 +156,13 @@ export function createJsonbConvertTool(adapter: SqliteAdapter): ToolDefinition {
           pragmaParams.push(schema);
         }
         const tableTypeInfo = await adapter.executeReadQuery(pragmaQuery, pragmaParams);
+        if (tableName.toLowerCase().startsWith("sqlite_")) {
+          throw new ValidationError(
+            `Cannot modify system tables`,
+            "VALIDATION_ERROR"
+          );
+        }
+        
         const isView = tableTypeInfo.rows?.[0]?.["type"] === "view";
         if (isView) {
           throw new ValidationError(
@@ -358,6 +365,13 @@ export function createJsonNormalizeColumnTool(
           pragmaParams.push(schema);
         }
         const tableTypeInfo = await adapter.executeReadQuery(pragmaQuery, pragmaParams);
+        if (tableName.toLowerCase().startsWith("sqlite_")) {
+          throw new ValidationError(
+            `Cannot modify system tables`,
+            "VALIDATION_ERROR"
+          );
+        }
+        
         const isView = tableTypeInfo.rows?.[0]?.["type"] === "view";
         if (isView) {
           throw new ValidationError(
