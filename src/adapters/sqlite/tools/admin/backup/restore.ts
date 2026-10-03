@@ -431,7 +431,19 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
 
             if (validColumns.length > 0) {
               const cols = validColumns.join(", ");
-              tablesScript += `INSERT INTO main.${quotedName} (${cols}) SELECT ${cols} FROM ${alias}.${quotedName};\n`;
+              const hasWithoutRowid = /\bWITHOUT\s+ROWID\b/i.test(createSql);
+              if (hasWithoutRowid) {
+                tablesScript += `INSERT INTO main.${quotedName} (${cols}) SELECT ${cols} FROM ${alias}.${quotedName};\n`;
+              } else {
+                tablesScript += `INSERT INTO main.${quotedName} (rowid, ${cols}) SELECT rowid, ${cols} FROM ${alias}.${quotedName};\n`;
+              }
+            } else {
+              const hasWithoutRowid = /\bWITHOUT\s+ROWID\b/i.test(createSql);
+              if (hasWithoutRowid) {
+                tablesScript += `INSERT INTO main.${quotedName} SELECT * FROM ${alias}.${quotedName};\n`;
+              } else {
+                tablesScript += `INSERT INTO main.${quotedName} (rowid) SELECT rowid FROM ${alias}.${quotedName};\n`;
+              }
             }
           }
 
