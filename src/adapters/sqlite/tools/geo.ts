@@ -193,7 +193,7 @@ function createGeoNearbyTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Build select
         let selectCols = "*";
-        if (input.returnColumns && input.returnColumns.length > 0) {
+        if (input.returnColumns !== undefined) {
           const allCols = [
             ...input.returnColumns,
             input.latColumn,
@@ -304,7 +304,7 @@ function createGeoNearbyTool(adapter: SqliteAdapter): ToolDefinition {
         // Strip internally-added lat/lon columns when returnColumns was specified
         // and user didn't explicitly request them
         let results = limitedNearby;
-        if (input.returnColumns && input.returnColumns.length > 0) {
+        if (input.returnColumns !== undefined) {
           const requestedLower = new Set(input.returnColumns.map(c => parseTableReference(c).table.toLowerCase()));
           const stripLat = !requestedLower.has(parseTableReference(input.latColumn).table.toLowerCase());
           const stripLon = !requestedLower.has(parseTableReference(input.lonColumn).table.toLowerCase());
@@ -500,6 +500,8 @@ LIMIT ?`;
             // Normalize longitude back to [-180, 180] if it was shifted
             if (centerLon > 180) {
               centerLon -= 360;
+            } else if (centerLon < -180) {
+              centerLon += 360;
             }
 
             clusters.push({
