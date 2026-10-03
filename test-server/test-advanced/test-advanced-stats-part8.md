@@ -90,8 +90,8 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite.stats.windowRank
-- [ ] Ensure full coverage for sqlite.stats.windowLagLead
+- [x] Ensure full coverage for sqlite.stats.windowRank
+- [x] Ensure full coverage for sqlite.stats.windowLagLead
 
 
 ---
