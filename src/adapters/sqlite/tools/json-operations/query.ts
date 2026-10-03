@@ -442,7 +442,8 @@ export function createJsonGroupObjectTool(
           ? (validateSafeExpression(input.valueColumn, "valueColumn"), input.valueColumn)
           : sanitizeIdentifier(input.valueColumn);
 
-        let innerSql = `SELECT rowid, * FROM ${table}`;
+        const usesRowid = keyColumn === "rowid" || valueColumn === "rowid" || (input.groupByColumn !== undefined && sanitizeIdentifier(input.groupByColumn) === "rowid");
+        let innerSql = usesRowid ? `SELECT rowid, * FROM ${table}` : `SELECT * FROM ${table}`;
         const whereConditions = [`${keyColumn} IS NOT NULL`];
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
