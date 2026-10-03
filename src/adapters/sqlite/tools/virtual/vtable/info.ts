@@ -112,7 +112,7 @@ export function createVirtualTableInfoTool(
           throw new ValidationError(
             `'${input.tableName}' is a regular table, not a virtual table.`,
             "VALIDATION_ERROR",
-            { suggestion: "Use sqlite.core.describeTable for regular tables" }
+            { suggestion: "Use sqlite_describe_table for regular tables" }
           );
         }
 
