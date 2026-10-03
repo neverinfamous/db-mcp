@@ -373,13 +373,17 @@ export class SchemaManager {
     const safeTable = quoteIdentifier(tableName);
 
     if (!result.rows || result.rows.length === 0) {
-      const tablesResult = await this.executor.executeReadQuery("SELECT name FROM sqlite_master WHERE type IN ('table', 'view')");
+      let checkQuery = "SELECT name FROM sqlite_master WHERE type IN ('table', 'view')";
+      if (parsed.schema) {
+        checkQuery = `SELECT name FROM ${quoteIdentifier(parsed.schema)}.sqlite_master WHERE type IN ('table', 'view')`;
+      }
+      const tablesResult = await this.executor.executeReadQuery(checkQuery);
       const allTables = (tablesResult.rows ?? []).map(r => r["name"] as string);
       
-      const parsedTableName = parseTableReference(tableName).table;
+      const parsedTableName = parsed.table;
       
       if (!allTables.includes(parsedTableName) && !allTables.includes(tableName)) {
-        const suggestion = suggestTableName(tableName, allTables);
+        const suggestion = suggestTableName(parsedTableName, allTables);
         throw new DbMcpError(
           `Table '${tableName}' does not exist`,
           "TABLE_NOT_FOUND",
