@@ -11,6 +11,7 @@ import {
   formatHandlerError,
   ValidationError,
 } from "../../../../utils/errors/index.js";
+import { resolveAliases } from "../../types.js";
 import {
   StatsSampleOutputSchema,
   StatsSampleSchema,
@@ -34,7 +35,8 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Random Sample"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = StatsSampleSchema.parse(params);
+        const aliasedParams = resolveAliases(params, { tableName: "table" });
+        const input = StatsSampleSchema.parse(aliasedParams);
         const queryParams: unknown[] = [];
         const effectiveSize = Math.min(input.sampleSize, MAX_SAMPLE_SIZE);
 
