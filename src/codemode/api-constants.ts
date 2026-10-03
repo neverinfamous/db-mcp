@@ -369,7 +369,9 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
   detectQueryAnomalies: ["table", "column", "threshold", "limit", "conditions"],
 
   // Monitoring
-  // These tools take no arguments, so no positional mapping is needed.
+  walSize: "database",
+  memoryUsage: "database",
+  databaseStats: "database",
 };
 
 // =============================================================================
