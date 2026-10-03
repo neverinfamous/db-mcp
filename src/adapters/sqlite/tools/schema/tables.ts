@@ -103,11 +103,10 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
       if (input.ifNotExists) {
         const parsed = parseTableReference(input.table);
         let checkQuery = `SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name=? COLLATE NOCASE`;
-        let tableNameToCheck = input.table;
+        const tableNameToCheck = parsed.table;
         
         if (parsed.schema) {
           checkQuery = `SELECT 1 FROM ${quoteSingleIdentifier(parsed.schema)}.sqlite_master WHERE type IN ('table', 'view') AND name=? COLLATE NOCASE`;
-          tableNameToCheck = parsed.table;
         }
         
         try {
