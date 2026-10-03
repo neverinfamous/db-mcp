@@ -81,7 +81,7 @@ export function stripSqlComments(sql: string): string {
  * Used to auto-invalidate schema cache on structure changes.
  */
 export function isDDL(sql: string): boolean {
-  const normalized = sql.trim().toUpperCase();
+  const normalized = stripSqlComments(sql).trim().toUpperCase();
   return (
     normalized.startsWith("CREATE") ||
     normalized.startsWith("ALTER") ||
