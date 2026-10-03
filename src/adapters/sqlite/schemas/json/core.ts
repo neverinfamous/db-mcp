@@ -50,6 +50,7 @@ export const JsonInsertSchema = z.object({
   table: z.string().describe("Table name"),
   column: z.string().describe("JSON column name"),
   data: z.unknown().describe("JSON data to insert as a new row"),
+  otherColumns: z.record(z.string(), z.unknown()).optional().describe("Values for other columns in the table"),
 });
 
 export const JsonUpdateSchema = z.object({

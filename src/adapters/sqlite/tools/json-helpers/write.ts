@@ -83,10 +83,29 @@ export function createJsonInsertTool(adapter: SqliteAdapter): ToolDefinition {
 
         const valueJson = serializeJson(input.data);
         const useJsonb = isJsonbSupported();
-        const sql = useJsonb
-          ? `INSERT INTO ${safeTable} (${safeColumn}) VALUES (jsonb(?))`
-          : `INSERT INTO ${safeTable} (${safeColumn}) VALUES (json(?))`;
-        queryParams.push(valueJson);
+        let sql: string;
+
+        if (input.otherColumns && Object.keys(input.otherColumns).length > 0) {
+          const keys = Object.keys(input.otherColumns);
+          const safeKeys = keys.map(quoteIdentifier);
+          const placeholders = keys.map(() => '?');
+          const allCols = [safeColumn, ...safeKeys].join(", ");
+          
+          queryParams.push(valueJson); // first parameter is the json string
+          for (const key of keys) {
+            await validateColumnExists(adapter, input.table, key);
+            queryParams.push(input.otherColumns[key]);
+          }
+          
+          sql = useJsonb
+            ? `INSERT INTO ${safeTable} (${allCols}) VALUES (jsonb(?), ${placeholders.join(", ")})`
+            : `INSERT INTO ${safeTable} (${allCols}) VALUES (json(?), ${placeholders.join(", ")})`;
+        } else {
+          sql = useJsonb
+            ? `INSERT INTO ${safeTable} (${safeColumn}) VALUES (jsonb(?))`
+            : `INSERT INTO ${safeTable} (${safeColumn}) VALUES (json(?))`;
+          queryParams.push(valueJson);
+        }
 
         const result = await adapter.executeWriteQuery(sql, queryParams);
 
