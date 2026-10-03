@@ -265,7 +265,7 @@ if (!skipVerify) {
         "test_articles_fts_data", "test_articles_fts_docsize", "test_articles_fts_idx",
         "test_embeddings_fts", "test_embeddings_fts_config", "test_embeddings_fts_content",
         "test_embeddings_fts_data", "test_embeddings_fts_docsize", "test_embeddings_fts_idx",
-        "_mcp_migrations"
+        "_mcp_migrations", "dot.test"
     ];
 
     try {

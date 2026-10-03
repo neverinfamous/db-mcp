@@ -335,7 +335,7 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
 
           const tableCols = allColumnsByTable.get(table);
           const colsSelectStr = tableCols && tableCols.length > 0 
-            ? tableCols.map(c => quoteIdentifier(c)).join(", ")
+            ? tableCols.map(c => quoteSingleIdentifier(c)).join(", ")
             : "*";
 
           let lastRowid: number | bigint | null = null;
@@ -360,12 +360,12 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
             } else if (pkCols.length > 0) {
               query = `SELECT ${colsSelectStr} FROM ${quotedTable}`;
               if (lastPkVals?.length === pkCols.length) {
-                const cols = pkCols.map(c => quoteIdentifier(c)).join(", ");
+                const cols = pkCols.map(c => quoteSingleIdentifier(c)).join(", ");
                 const qs = pkCols.map(() => "?").join(", ");
                 query += ` WHERE (${cols}) > (${qs})`;
                 params.push(...lastPkVals);
               }
-              const order = pkCols.map(c => `${quoteIdentifier(c)} ASC`).join(", ");
+              const order = pkCols.map(c => `${quoteSingleIdentifier(c)} ASC`).join(", ");
               query += ` ORDER BY ${order} LIMIT ${limit}`;
             } else {
               query = `SELECT ${colsSelectStr} FROM ${quotedTable} LIMIT ${limit} OFFSET ${offset}`;
@@ -410,7 +410,7 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
               if (keys.length === 0) continue;
 
               if (!insertKeys) {
-                insertKeys = keys.map((k) => quoteIdentifier(k)).join(", ");
+                insertKeys = keys.map((k) => quoteSingleIdentifier(k)).join(", ");
               }
 
               if (valuesInBatch === 0) {

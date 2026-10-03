@@ -489,3 +489,5 @@ INSERT INTO test_no_pk_large (val) VALUES ('a'), ('b'), ('c');
 CREATE TABLE IF NOT EXISTS test_fk_parent (id INTEGER PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS test_fk_child1 (id INTEGER PRIMARY KEY, p_id INTEGER, FOREIGN KEY(p_id) REFERENCES test_fk_parent(id));
 CREATE TABLE IF NOT EXISTS test_empty_bloat (id INTEGER PRIMARY KEY);
+CREATE TABLE "dot.test" ("my.col" TEXT);
+CREATE TABLE "stress_dot.test" ("my.col" TEXT);
