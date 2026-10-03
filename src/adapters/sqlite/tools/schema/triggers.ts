@@ -356,6 +356,19 @@ export function createCreateTriggerTool(
         };
       }
 
+      // Cannot create triggers on virtual tables
+      if (targetType === "virtual") {
+        return {
+          ...formatHandlerError(
+            new ValidationError(
+              "Cannot create triggers on virtual tables",
+              "SQLITE_LIMITATION",
+            ),
+          ),
+          sql: "",
+        };
+      }
+
       // Column-specific triggers only valid for UPDATE and columns must exist
       if (input.columns && input.columns.length > 0) {
         if (input.event !== "UPDATE") {
