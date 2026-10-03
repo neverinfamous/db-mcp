@@ -102,8 +102,11 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
               }
             }
           }
-        } catch (err) {
-          if (input.ftsTable) {
+        } catch (err: unknown) {
+          if (input.ftsTable !== undefined && input.ftsTable !== null && input.ftsTable !== "") {
+            throw err;
+          }
+          if (err !== null && err !== undefined && typeof err === "object" && "code" in err && (err as Record<string, unknown>)["code"] === "FTS_SYNTAX_ERROR") {
             throw err;
           }
           // FTS5 might not be available or table is not FTS, we will gracefully fallback to just vector search

@@ -444,6 +444,9 @@ export function levenshtein(
 
   // Guard against massive strings to prevent OOM / CPU exhaustion
   // Cap at 255 characters (similar to phonetic matching) for reasonable performance
+  const origLenA = aLower.length;
+  const origLenB = bLower.length;
+
   if (aLower.length > 255) aLower = aLower.substring(0, 255);
   if (bLower.length > 255) bLower = bLower.substring(0, 255);
 
@@ -468,7 +471,8 @@ export function levenshtein(
     currRow = temp;
   }
 
-  return prevRow[aLower.length] ?? 0;
+  const baseDist = prevRow[aLower.length] ?? 0;
+  return baseDist + Math.max(origLenA - aLower.length, origLenB - bLower.length);
 }
 
 /**
