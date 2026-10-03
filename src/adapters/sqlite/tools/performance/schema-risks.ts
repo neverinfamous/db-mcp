@@ -241,11 +241,11 @@ export function createDetectSchemaRisksTool(
               const pragmaRes = await adapter.executeReadQuery(`PRAGMA table_info(${quoteSingleIdentifier(tableName)})`);
               if (pragmaRes.rows && pragmaRes.rows.length > 0) {
                 const cols = pragmaRes.rows.map((r: Record<string, unknown>) => ({
-                  name: String(r["name"] ?? ""),
-                  type: String(r["type"] ?? ""),
+                  name: typeof r["name"] === "string" ? r["name"] : "",
+                  type: typeof r["type"] === "string" ? r["type"] : "",
                   notNull: r["notnull"] === 1,
                   primaryKey: Number(r["pk"] ?? 0) > 0,
-                  defaultValue: r["dflt_value"] === null ? null : String(r["dflt_value"])
+                  defaultValue: r["dflt_value"] === null ? null : (typeof r["dflt_value"] === "string" ? r["dflt_value"] : String(Number(r["dflt_value"])))
                 }));
                 tableInfo = { name: tableName, type: "table", columns: cols };
               }
