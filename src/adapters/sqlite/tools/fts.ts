@@ -87,7 +87,8 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
         // Quote identifiers to properly support schema.table notation and prevent injection
         const safeTargetTable = quoteIdentifier(targetTableName);
         
-        const safeColumns = input.columns.map(c => quoteSingleIdentifier(c));
+        const parsedColumns = input.columns.map(c => parseTableReference(c).table);
+        const safeColumns = parsedColumns.map(c => quoteSingleIdentifier(c));
 
         const targetParsed = parseTableReference(targetTableName);
         const tSchema = targetParsed.schema ?? null;
@@ -224,9 +225,10 @@ async function createSyncTriggers(
   const safeFtsTableTriggerBody = quoteSingleIdentifier(ftsTableBaseName);
   const safeFtsTableCol = quoteSingleIdentifier(ftsTableBaseName);
   
-  const colList = columns.map((c) => quoteSingleIdentifier(c)).join(", ");
-  const newColList = columns.map((c) => `NEW.${quoteSingleIdentifier(c)}`).join(", ");
-  const oldColList = columns.map((c) => `OLD.${quoteSingleIdentifier(c)}`).join(", ");
+  const parsedColumns = columns.map(c => parseTableReference(c).table);
+  const colList = parsedColumns.map((c) => quoteSingleIdentifier(c)).join(", ");
+  const newColList = parsedColumns.map((c) => `NEW.${quoteSingleIdentifier(c)}`).join(", ");
+  const oldColList = parsedColumns.map((c) => `OLD.${quoteSingleIdentifier(c)}`).join(", ");
 
   // INSERT trigger - add new row to FTS index
   const insertTriggerName = `${schemaPrefix}${ftsTableBaseName}_ai`;
