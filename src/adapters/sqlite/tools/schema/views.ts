@@ -221,6 +221,21 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
 
+        const tempKeyword = input.temporary ? "TEMP " : "";
+        const sql = `CREATE ${tempKeyword}VIEW ${input.ifNotExists && !input.replace ? "IF NOT EXISTS " : ""}${viewName} AS ${input.selectQuery}`;
+
+        // Validate the query to prevent stacked queries (SQL injection) BEFORE executing any side-effects like dropping views
+        const { validateQuery } = await import("../../../query-validation.js");
+        try {
+          validateQuery(sql, false);
+        } catch (error: unknown) {
+          return {
+            ...formatHandlerError(error),
+            message: "",
+            sql: "",
+          };
+        }
+
         let originalSql: string | null = null;
         let originalTriggers: string[] = [];
         let didDrop = false;
@@ -277,14 +292,7 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
             await adapter.executeQuery(`DROP VIEW IF EXISTS ${dropTarget}`);
           }
         }
-        const tempKeyword = input.temporary ? "TEMP " : "";
-        const sql = `CREATE ${tempKeyword}VIEW ${input.ifNotExists && !input.replace ? "IF NOT EXISTS " : ""}${viewName} AS ${input.selectQuery}`;
-
         try {
-          // Validate the query to prevent stacked queries (SQL injection)
-          const { validateQuery } = await import("../../../query-validation.js");
-          validateQuery(sql, false);
-
           await adapter.executeQuery(sql);
           
           // Restore triggers if we dropped them
@@ -389,9 +397,13 @@ export function createListViewsTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
 
-        // Filter out SpatiaLite system views if requested (default: true)
+        // Filter out system views if requested (default: true)
         if (input.excludeSystemViews) {
-          views = views.filter((v) => !isSpatialiteSystemView(v.name));
+          views = views.filter(
+            (v) =>
+              !v.name.toLowerCase().startsWith("sqlite_") &&
+              !isSpatialiteSystemView(v.name),
+          );
         }
 
         if (input.pattern) {

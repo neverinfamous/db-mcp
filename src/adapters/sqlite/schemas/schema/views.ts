@@ -52,7 +52,7 @@ export const ListViewsSchema = z.object({
       .optional()
       .default(true)
       .describe(
-        "Exclude SpatiaLite system views (default: true). Set to false to include all views.",
+        "Exclude SpatiaLite and SQLite system views (default: true). Set to false to include all views.",
       ),
   ),
 });

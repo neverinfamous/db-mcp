@@ -12,7 +12,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { destructive } from "../../../../utils/annotations.js";
-import { validateColumnType, quoteIdentifier, validateIdentifier, parseTableReference, quoteSingleIdentifier } from "../../../../utils/index.js";
+import { validateColumnType, quoteIdentifier, parseTableReference, quoteSingleIdentifier } from "../../../../utils/index.js";
 import {
   formatHandlerError,
   ValidationError,
