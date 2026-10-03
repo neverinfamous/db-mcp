@@ -199,6 +199,28 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
           };
         }
 
+        if (schemaPrefix) {
+          const dbListRes = await adapter.executeReadQuery("PRAGMA database_list");
+          const dbNames = dbListRes.rows?.map((r) => String(r["name"]).toLowerCase()) ?? ["main", "temp"];
+          if (!dbNames.includes(schemaPrefix.toLowerCase())) {
+            return {
+              ...formatHandlerError(
+                new ResourceNotFoundError(
+                  `unknown database "${schemaPrefix}"`,
+                  "DATABASE_NOT_FOUND",
+                  {
+                    resourceType: "database",
+                    resourceName: schemaPrefix,
+                    suggestion: "Database alias not found. Check if the database was attached.",
+                  }
+                )
+              ),
+              message: "",
+              sql: "",
+            };
+          }
+        }
+
         let originalSql: string | null = null;
         let originalTriggers: string[] = [];
         let didDrop = false;
@@ -460,13 +482,28 @@ export function createDropViewTool(adapter: SqliteAdapter): ToolDefinition {
         let checkQuery = "";
         let queryParams: unknown[] = [];
 
+        const dbListRes = await adapter.executeReadQuery("PRAGMA database_list");
+        const dbNames = dbListRes.rows?.map(r => String(r["name"])) ?? ["main", "temp"];
+        const dbNamesLower = dbNames.map(n => n.toLowerCase());
+
+        if (schemaPrefix && !dbNamesLower.includes(schemaPrefix.toLowerCase())) {
+          return formatHandlerError(
+            new ResourceNotFoundError(
+              `unknown database "${schemaPrefix}"`,
+              "DATABASE_NOT_FOUND",
+              {
+                resourceType: "database",
+                resourceName: schemaPrefix,
+                suggestion: "Database alias not found. Check if the database was attached.",
+              }
+            )
+          );
+        }
+
         if (schemaPrefix) {
           checkQuery = `SELECT name FROM ${quoteIdentifier(schemaPrefix)}.sqlite_master WHERE type='view' AND name=? COLLATE NOCASE`;
           queryParams = [actualViewName];
         } else {
-          const dbListRes = await adapter.executeReadQuery("PRAGMA database_list");
-          const dbNames = dbListRes.rows?.map(r => String(r["name"])) ?? ["main", "temp"];
-          
           const unionParts = [];
           for (const dbName of dbNames) {
             if (dbName === "temp") {
