@@ -426,7 +426,7 @@ export function createTextSplitTool(adapter: SqliteAdapter): ToolDefinition {
         // Split in JavaScript - return per-row results for traceability
         const rawRows = result.rows ?? [];
         const n = rawRows.length;
-        const rows: { rowid: number; parts: string[] }[] = [];
+        const rows: { rowid: number | string; parts: string[] }[] = [];
         for (let i = 0; i < n; i++) {
           if (rows.length >= (input.limit ?? 100)) break;
           const row = rawRows[i];
@@ -438,7 +438,7 @@ export function createTextSplitTool(adapter: SqliteAdapter): ToolDefinition {
                 : typeof rawRowid === "bigint"
                   ? Number(rawRowid)
                   : typeof rawRowid === "string"
-                    ? (!Number.isNaN(parseInt(rawRowid, 10)) ? parseInt(rawRowid, 10) : i)
+                    ? rawRowid
                     : i;
             const expectedCol = input.column.includes(".") ? (input.column.split(".").pop() || input.column) : input.column;
             const colKey = Object.keys(row).find(k => k.toLowerCase() === expectedCol.toLowerCase()) || expectedCol;

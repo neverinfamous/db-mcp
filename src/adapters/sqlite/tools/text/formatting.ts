@@ -126,7 +126,7 @@ export function createTextConcatTool(adapter: SqliteAdapter): ToolDefinition {
               : typeof rawRowid === "bigint"
                 ? Number(rawRowid)
                 : typeof rawRowid === "string"
-                  ? (!Number.isNaN(parseInt(rawRowid, 10)) ? parseInt(rawRowid, 10) : i)
+                  ? rawRowid
                   : i;
 
           return { rowid, value: finalVal };
@@ -245,7 +245,7 @@ export function createTextTrimTool(adapter: SqliteAdapter): ToolDefinition {
 
         const rows = result.rows ?? [];
         const n = rows.length;
-        const results: { rowid: number; trimmed: unknown }[] = [];
+        const results: { rowid: number | string; trimmed: unknown }[] = [];
         for (let i = 0; i < n; i++) {
           const row = rows[i];
           if (row) {
@@ -256,7 +256,7 @@ export function createTextTrimTool(adapter: SqliteAdapter): ToolDefinition {
                 : typeof rawRowid === "bigint"
                   ? Number(rawRowid)
                   : typeof rawRowid === "string"
-                    ? (!Number.isNaN(parseInt(rawRowid, 10)) ? parseInt(rawRowid, 10) : i)
+                    ? rawRowid
                     : i;
             let trimmed = row["trimmed"];
             if (trimmed instanceof Uint8Array) {
@@ -357,7 +357,7 @@ export function createTextCaseTool(adapter: SqliteAdapter): ToolDefinition {
 
         const rows = result.rows ?? [];
         const n = rows.length;
-        const results: { rowid: number; transformed: unknown }[] = [];
+        const results: { rowid: number | string; transformed: unknown }[] = [];
         for (let i = 0; i < n; i++) {
           const row = rows[i];
           if (row) {
@@ -368,7 +368,7 @@ export function createTextCaseTool(adapter: SqliteAdapter): ToolDefinition {
                 : typeof rawRowid === "bigint"
                   ? Number(rawRowid)
                   : typeof rawRowid === "string"
-                    ? (!Number.isNaN(parseInt(rawRowid, 10)) ? parseInt(rawRowid, 10) : i)
+                    ? rawRowid
                     : i;
             let transformed = row["transformed"];
             if (transformed !== null && transformed !== undefined) {

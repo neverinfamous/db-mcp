@@ -233,7 +233,7 @@ export function createTextSentimentTool(
 
         const rawRows = result.rows ?? [];
         const n = rawRows.length;
-        const rows: { rowid?: number; sentiment: string; score: number; confidence: string; positiveCount: number; negativeCount: number; matchedPositive?: string[]; matchedNegative?: string[] }[] = [];
+        const rows: { rowid?: number | string; sentiment: string; score: number; confidence: string; positiveCount: number; negativeCount: number; matchedPositive?: string[]; matchedNegative?: string[] }[] = [];
         for (let i = 0; i < n; i++) {
           const row = rawRows[i];
           if (row) {
@@ -255,12 +255,12 @@ export function createTextSentimentTool(
               typeof rawRowid === "number"
                 ? rawRowid
                 : typeof rawRowid === "string"
-                  ? (!Number.isNaN(parseInt(rawRowid, 10)) ? parseInt(rawRowid, 10) : i)
+                  ? rawRowid
                   : typeof rawRowid === "bigint"
                     ? Number(rawRowid)
                     : undefined;
             
-            const obj: { rowid?: number; sentiment: string; score: number; confidence: string; positiveCount: number; negativeCount: number; matchedPositive?: string[]; matchedNegative?: string[] } = {
+            const obj: { rowid?: number | string; sentiment: string; score: number; confidence: string; positiveCount: number; negativeCount: number; matchedPositive?: string[]; matchedNegative?: string[] } = {
               sentiment: res.sentiment,
               score: res.score,
               confidence: res.confidence,

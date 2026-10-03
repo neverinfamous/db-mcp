@@ -92,7 +92,7 @@ export function createTextSubstringTool(
 
         const rows = result.rows ?? [];
         const n = rows.length;
-        const results: { rowid: number; substring: unknown }[] = [];
+        const results: { rowid: number | string; substring: unknown }[] = [];
         for (let i = 0; i < n; i++) {
           const row = rows[i];
           if (row) {
@@ -103,7 +103,7 @@ export function createTextSubstringTool(
                 : typeof rawRowid === "bigint"
                   ? Number(rawRowid)
                   : typeof rawRowid === "string"
-                    ? (!Number.isNaN(parseInt(rawRowid, 10)) ? parseInt(rawRowid, 10) : i)
+                    ? rawRowid
                     : i;
             let substring = row["substring"];
             if (substring instanceof Uint8Array) {
