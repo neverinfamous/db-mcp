@@ -298,7 +298,7 @@ export function createFrequencyTool(adapter: SqliteAdapter): ToolDefinition {
           distinctValues: distinctValues,
           distribution: result.rows?.map((r) => ({
             value: formatCellValue(r["value"]),
-            frequency: r["frequency"]
+            frequency: Number(r["frequency"])
           })),
         };
       } catch (error: unknown) {

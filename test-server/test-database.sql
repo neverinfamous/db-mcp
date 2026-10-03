@@ -498,3 +498,9 @@ CREATE TABLE IF NOT EXISTS test_without_rowid (
   data TEXT
 ) WITHOUT ROWID;
 INSERT OR IGNORE INTO test_without_rowid (id, data) VALUES ('1', '{"a":1, "tags":["x","y"]}');
+
+CREATE TABLE IF NOT EXISTS test_edge_case (
+    id INTEGER PRIMARY KEY,
+    body TEXT
+);
+INSERT INTO test_edge_case (body) VALUES ('a'), ('b');
