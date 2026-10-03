@@ -12,7 +12,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { quoteIdentifier } from "../../../../utils/identifiers.js";
+import { quoteIdentifier, parseTableReference } from "../../../../utils/identifiers.js";
 import { formatHandlerError, isDbMcpError, TimeoutError, ValidationError } from "../../../../utils/errors/index.js";
 import vm from "node:vm";
 import {
@@ -179,7 +179,7 @@ export function createRegexExtractTool(adapter: SqliteAdapter): ToolDefinition {
           if (rawRows.length === 0) break;
 
           const values = rawRows.map(row => {
-            const expectedCol = input.column.includes(".") ? (input.column.split(".").pop() || input.column) : input.column;
+            const expectedCol = parseTableReference(input.column).table;
             const colKey = Object.keys(row).find(k => k.toLowerCase() === expectedCol.toLowerCase()) || expectedCol;
             const rawValue = row[colKey];
             let value: string | null;
@@ -306,7 +306,7 @@ export function createRegexMatchTool(adapter: SqliteAdapter): ToolDefinition {
           if (rawRows.length === 0) break;
 
           const values = rawRows.map(row => {
-            const expectedCol = input.column.includes(".") ? (input.column.split(".").pop() || input.column) : input.column;
+            const expectedCol = parseTableReference(input.column).table;
             const colKey = Object.keys(row).find(k => k.toLowerCase() === expectedCol.toLowerCase()) || expectedCol;
             const rawValue = row[colKey];
             let value: string | null;
@@ -440,7 +440,7 @@ export function createTextSplitTool(adapter: SqliteAdapter): ToolDefinition {
                   : typeof rawRowid === "string"
                     ? rawRowid
                     : i;
-            const expectedCol = input.column.includes(".") ? (input.column.split(".").pop() || input.column) : input.column;
+            const expectedCol = parseTableReference(input.column).table;
             const colKey = Object.keys(row).find(k => k.toLowerCase() === expectedCol.toLowerCase()) || expectedCol;
             const rawValue = row[colKey];
             let original: string;

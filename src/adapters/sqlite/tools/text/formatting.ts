@@ -17,7 +17,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { quoteIdentifier } from "../../../../utils/identifiers.js";
+import { quoteIdentifier, parseTableReference } from "../../../../utils/identifiers.js";
 import {
   formatHandlerError, isDbMcpError,
   ValidationError,
@@ -91,7 +91,7 @@ export function createTextConcatTool(adapter: SqliteAdapter): ToolDefinition {
         const outputRows = rows.map((r, i) => {
           const parts = [];
           for (const col of input.columns) {
-            const expectedCol = col.includes(".") ? (col.split(".").pop() || col) : col;
+            const expectedCol = parseTableReference(col).table;
             const colKey = Object.keys(r).find(k => k.toLowerCase() === expectedCol.toLowerCase()) || expectedCol;
             const val = r[colKey];
             if (val !== null && val !== undefined) {

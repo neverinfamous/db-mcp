@@ -14,7 +14,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { quoteIdentifier } from "../../../../utils/index.js";
+import { quoteIdentifier, parseTableReference } from "../../../../utils/index.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -90,7 +90,7 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
         }[] = [];
 
         for (const row of result.rows ?? []) {
-          const expectedCol = input.column.includes(".") ? (input.column.split(".").pop() || input.column) : input.column;
+          const expectedCol = parseTableReference(input.column).table;
           const colKey = Object.keys(row).find((k) => k.toLowerCase() === expectedCol.toLowerCase()) || expectedCol;
           const rawValue = row[colKey];
           
@@ -290,7 +290,7 @@ export function createPhoneticMatchTool(
           }[] = [];
 
           for (const row of result.rows ?? []) {
-            const expectedCol = input.column.includes(".") ? (input.column.split(".").pop() || input.column) : input.column;
+            const expectedCol = parseTableReference(input.column).table;
             const colKey = Object.keys(row).find((k) => k.toLowerCase() === expectedCol.toLowerCase()) || expectedCol;
             const rawValue = row[colKey];
             
@@ -367,7 +367,7 @@ export function createPhoneticMatchTool(
           }[] = [];
 
           for (const row of result.rows ?? []) {
-            const expectedCol = input.column.includes(".") ? (input.column.split(".").pop() || input.column) : input.column;
+            const expectedCol = parseTableReference(input.column).table;
             const colKey = Object.keys(row).find((k) => k.toLowerCase() === expectedCol.toLowerCase()) || expectedCol;
             const rawValue = row[colKey];
             

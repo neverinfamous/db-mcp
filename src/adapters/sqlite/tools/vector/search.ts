@@ -13,6 +13,7 @@ import { validateDimensions } from "./storage.js";
  */
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
+import { parseTableReference } from "../../../../utils/identifiers.js";
 import type {
   ToolDefinition,
   RequestContext,
@@ -183,11 +184,11 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
             // Build filtered result with only requested columns
             const filtered: Record<string, unknown> = {};
             for (const col of input.returnColumns) {
-              const expectedCol = col.includes(".") ? (col.split(".").pop() || col) : col;
+              const expectedCol = parseTableReference(col).table;
               const colKey = Object.keys(rowData).find(k => k.toLowerCase() === expectedCol.toLowerCase());
               if (colKey) {
                 // If this is the vector column, return the parsed array instead of the raw string
-                const expectedVectorCol = input.vectorColumn.includes(".") ? (input.vectorColumn.split(".").pop() || input.vectorColumn) : input.vectorColumn;
+                const expectedVectorCol = parseTableReference(input.vectorColumn).table;
                 if (expectedCol.toLowerCase() === expectedVectorCol.toLowerCase() && rowData[vectorAlias] !== undefined) {
                   filtered[colKey] = parseVector(rowData[vectorAlias]);
                 } else {
@@ -202,7 +203,7 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
           const cleanRow = { ...rowData };
           // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
           delete cleanRow[vectorAlias];
-          const expectedVectorCol = input.vectorColumn.includes(".") ? (input.vectorColumn.split(".").pop() || input.vectorColumn) : input.vectorColumn;
+          const expectedVectorCol = parseTableReference(input.vectorColumn).table;
           const vectorKey = Object.keys(cleanRow).find(k => k.toLowerCase() === expectedVectorCol.toLowerCase());
           // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
           if (vectorKey) delete cleanRow[vectorKey];
@@ -278,7 +279,7 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
         const metadata = { ...row };
         // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
         delete metadata[vectorAlias];
-        const expectedVectorCol = input.vectorColumn.includes(".") ? (input.vectorColumn.split(".").pop() || input.vectorColumn) : input.vectorColumn;
+        const expectedVectorCol = parseTableReference(input.vectorColumn).table;
         const vectorKey = Object.keys(metadata).find(k => k.toLowerCase() === expectedVectorCol.toLowerCase());
         // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
         if (vectorKey) delete metadata[vectorKey];
