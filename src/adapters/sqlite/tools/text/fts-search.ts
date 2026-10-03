@@ -107,10 +107,11 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
             const parsed = parseTableReference(input.table);
             if (parsed.schema) pragmaQuery = `PRAGMA ${quoteIdentifier(parsed.schema)}.table_info(${safeTableBaseName})`;
             const colResult = await adapter.executeReadQuery(pragmaQuery, []);
+            const lowerInputCols = input.columns ? input.columns.map(c => c.toLowerCase()) : [];
             for (const r of colResult.rows ?? []) {
               const name = String(r["name"]);
               if (name !== input.table && name !== "rank") {
-                if (!input.columns || input.columns.length === 0 || input.columns.includes(name)) {
+                if (!input.columns || input.columns.length === 0 || lowerInputCols.includes(name.toLowerCase())) {
                   emptyFacets[name] = 0;
                 }
               }
@@ -139,9 +140,10 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
           let emptyFacets: Record<string, number> | undefined;
           if (input.includeFacets) {
             emptyFacets = {};
+            const lowerInputCols = input.columns ? input.columns.map(c => c.toLowerCase()) : [];
             for (const col of validColumnsSearch) {
               if (col !== input.table && col !== "rank") {
-                if (!input.columns || input.columns.length === 0 || input.columns.includes(col)) {
+                if (!input.columns || input.columns.length === 0 || lowerInputCols.includes(col.toLowerCase())) {
                   emptyFacets[col] = 0;
                 }
               }
@@ -183,8 +185,9 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
           }));
 
           if (input.columns && input.columns.length > 0) {
+            const lowerInputCols = input.columns.map(c => c.toLowerCase());
             columnsToFacet = allCols.filter((c) =>
-              input.columns?.includes(c.name),
+              lowerInputCols.includes(c.name.toLowerCase()),
             );
           } else {
             columnsToFacet = allCols.filter(
@@ -407,7 +410,7 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
           const colResult = await adapter.executeReadQuery(pragmaQuery, queryParams);
           const colRows = colResult.rows ?? [];
           const found = colRows.findIndex(
-            (r) => String(r["name"]) === input.column,
+            (r) => String(r["name"]).toLowerCase() === input.column?.toLowerCase(),
           );
           if (found >= 0) {
             columnIndex = found;

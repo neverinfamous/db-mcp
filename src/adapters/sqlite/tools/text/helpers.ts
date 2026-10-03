@@ -62,14 +62,26 @@ export function sanitizeFtsQuery(query: string, validColumns?: string[]): string
   }
 
   // 2.5 Balance parentheses
-  const openParenCount = (clean.match(/\(/g) ?? []).length;
-  const closeParenCount = (clean.match(/\)/g) ?? []).length;
-  if (openParenCount !== closeParenCount) {
+  let depth = 0;
+  let balanced = true;
+  for (const char of clean) {
+    if (char === '(') depth++;
+    else if (char === ')') depth--;
+    if (depth < 0) { balanced = false; break; }
+  }
+  if (depth !== 0) balanced = false;
+  if (!balanced) {
     clean = clean.replace(/[()]/g, "").trim();
   }
+  // also strip empty parentheses
+  while (/\(\s*\)/.test(clean)) {
+    clean = clean.replace(/\(\s*\)/g, "").trim();
+  }
 
-  // 3. Strip dangling colons (e.g. `title:`) to prevent FTS syntax errors
-  clean = clean.replace(/:\s*(?=\s|$)/g, "").trim();
+  // 3. Strip dangling colons and leading colons to prevent FTS syntax errors
+  clean = clean.replace(/(^|\s):+(?=\s|$)/g, " ").trim();
+  clean = clean.replace(/(^|[^a-zA-Z0-9_]):+/g, "$1").trim();
+  clean = clean.replace(/:+(?=\s|$)/g, "").trim();
 
   // 4. Remove invalid asterisks (FTS5 only supports * at the end of a token for prefix search)
   // Remove * at the beginning of a string or after a space

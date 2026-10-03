@@ -124,13 +124,19 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
         const columnList = safeColumns.join(", ");
         let options = `tokenize="${input.tokenizer}"`;
 
-        // Pre-validate that the content table and columns exist before mutating
-        await validateColumnsExist(adapter, effectiveContentTable, input.columns);
-
         const contentParsed = parseTableReference(effectiveContentTable);
-        const cSchema = contentParsed.schema ?? null;
+        let resolvedContentTable = effectiveContentTable;
+        if (!contentParsed.schema && tSchema) {
+          resolvedContentTable = `${tSchema}.${contentParsed.table}`;
+        } else if (contentParsed.schema && tSchema && contentParsed.schema.toLowerCase() !== tSchema.toLowerCase()) {
+          throw new ValidationError(`FTS table '${targetTableName}' and content table '${effectiveContentTable}' must be in the same schema.`);
+        }
+        const cSchema = contentParsed.schema ?? tSchema;
         const baseContentName = contentParsed.table;
-        
+
+        // Pre-validate that the content table and columns exist before mutating
+        await validateColumnsExist(adapter, resolvedContentTable, input.columns);
+
         // FTS5 external content tables must be in the same schema as the FTS table, and the content= argument takes just the table name without schema prefix.
         options += `, content=${quoteSingleIdentifier(baseContentName)}`;
 
@@ -177,7 +183,7 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
           triggersCreated = await createSyncTriggers(
             adapter,
             targetTableName,
-            effectiveContentTable,
+            resolvedContentTable,
             input.columns,
           );
         }
