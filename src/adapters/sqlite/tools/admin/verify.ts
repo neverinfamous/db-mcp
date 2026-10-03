@@ -238,27 +238,40 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
         const queryParams: unknown[] = [];
         const input = IndexStatsSchema.parse(params);
 
-        let schema = "main";
+        let schemas = ["main"];
         let tableNameStr: string | undefined = input.table;
 
         if (input.table !== undefined) {
           const resolved = await validateTableExists(adapter, input.table);
-          schema = resolved.schema;
+          schemas = [resolved.schema];
           tableNameStr = resolved.table;
+        } else {
+          const dbsResult = await adapter.executeReadQuery("pragma database_list");
+          schemas = (dbsResult.rows ?? []).map((row) => row["name"] as string);
         }
 
-        // Query for indexes
-        let sql = `
-          SELECT name, tbl_name as "table", sql
-          FROM ${quoteIdentifier(schema)}.sqlite_master
-          WHERE type = 'index'
-        `;
-
+        let sql = "";
         if (tableNameStr !== undefined) {
-          sql += ` AND "tbl_name" = ? COLLATE NOCASE`;
+          const sch = schemas[0]!;
+          const master = sch.toLowerCase() === "temp" ? "sqlite_temp_master" : "sqlite_master";
+          sql = `
+            SELECT '${sch}' as schema, name, tbl_name as "table", sql
+            FROM ${quoteIdentifier(sch)}.${master}
+            WHERE type = 'index' AND "tbl_name" = ? COLLATE NOCASE
+            ORDER BY tbl_name, name
+          `;
           queryParams.push(tableNameStr);
+        } else {
+          const queries = schemas.map((sch) => {
+            const master = sch.toLowerCase() === "temp" ? "sqlite_temp_master" : "sqlite_master";
+            return `SELECT '${sch}' as schema, name, tbl_name as "table", sql FROM ${quoteIdentifier(sch)}.${master} WHERE type = 'index'`;
+          });
+          sql = `
+            SELECT schema, name, "table", sql FROM (
+              ${queries.join("\n              UNION ALL\n              ")}
+            ) ORDER BY "table", name
+          `;
         }
-        sql += " ORDER BY tbl_name, name";
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 
@@ -288,7 +301,8 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
           const batch = validIndexes.slice(i, i + BATCH_SIZE);
           const queryParts = batch.map((row) => {
             const idxName = (row["name"] as string).replace(/'/g, "''");
-            return `SELECT '${idxName}' as idxName, seqno, name as colName FROM ${quoteIdentifier(schema)}.pragma_index_info('${idxName}')`;
+            const idxSchema = row["schema"] as string;
+            return `SELECT '${idxName}' as idxName, seqno, name as colName FROM ${quoteIdentifier(idxSchema)}.pragma_index_info('${idxName}')`;
           });
           
           if (queryParts.length === 0) continue;
@@ -313,9 +327,10 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
             // Fallback to sequential if UNION ALL table-valued functions fail on older SQLite
             for (const row of batch) {
               const idxName = row["name"] as string;
+              const idxSchema = row["schema"] as string;
               try {
                 const infoRes = await adapter.executeReadQuery(
-                  `PRAGMA ${quoteIdentifier(schema)}.index_info(${quoteSingleIdentifier(idxName)})`
+                  `PRAGMA ${quoteIdentifier(idxSchema)}.index_info(${quoteSingleIdentifier(idxName)})`
                 );
                 const cols = (infoRes.rows ?? []).map((col) => {
                   const cName = col["name"];
@@ -332,13 +347,18 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
 
-        const tableNames = [...new Set(validIndexes.map((row) => row["table"] as string))];
+        const tablesMap = new Map<string, string>();
+        for (const row of validIndexes) {
+          tablesMap.set(row["table"] as string, row["schema"] as string);
+        }
+        const tableEntries = Array.from(tablesMap.entries());
+
         const indexMetadata = new Map<string, { unique: boolean; partial: boolean }>();
-        for (let i = 0; i < tableNames.length; i += BATCH_SIZE) {
-          const batch = tableNames.slice(i, i + BATCH_SIZE);
-          const queryParts = batch.map((tableName) => {
+        for (let i = 0; i < tableEntries.length; i += BATCH_SIZE) {
+          const batch = tableEntries.slice(i, i + BATCH_SIZE);
+          const queryParts = batch.map(([tableName, tblSchema]) => {
             const tName = tableName.replace(/'/g, "''");
-            return `SELECT name, "unique", partial FROM ${quoteIdentifier(schema)}.pragma_index_list('${tName}')`;
+            return `SELECT name, "unique", partial FROM ${quoteIdentifier(tblSchema)}.pragma_index_list('${tName}')`;
           });
           
           if (queryParts.length === 0) continue;
@@ -353,9 +373,9 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
             }
           } catch {
             // Fallback to sequential if UNION ALL table-valued functions fail
-            for (const tableName of batch) {
+            for (const [tableName, tblSchema] of batch) {
               try {
-                const res = await adapter.executeReadQuery(`PRAGMA ${quoteIdentifier(schema)}.index_list(${quoteSingleIdentifier(tableName)})`);
+                const res = await adapter.executeReadQuery(`PRAGMA ${quoteIdentifier(tblSchema)}.index_list(${quoteSingleIdentifier(tableName)})`);
                 for (const lRow of res.rows ?? []) {
                   indexMetadata.set(lRow["name"] as string, {
                     unique: Boolean(lRow["unique"]),
