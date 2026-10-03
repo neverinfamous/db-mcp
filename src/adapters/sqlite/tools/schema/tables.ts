@@ -19,7 +19,7 @@ import {
   readOnly,
   idempotent,
 } from "../../../../utils/annotations.js";
-import { validateColumnType, quoteIdentifier, parseTableReference, quoteSingleIdentifier } from "../../../../utils/index.js";
+import { validateColumnType, quoteIdentifier, parseTableReference, quoteSingleIdentifier, needsQuoting } from "../../../../utils/index.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -315,7 +315,7 @@ export function createListTablesTool(adapter: SqliteAdapter): ToolDefinition {
         success: true,
         count: totalCount,
         tables: tables.map((t) => ({
-          name: t.name,
+          name: needsQuoting(t.name) ? quoteSingleIdentifier(t.name) : t.name,
           type: t.type,
           rowCount: t.rowCount,
           columnCount: t.columns?.length ?? 0,
