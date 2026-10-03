@@ -88,7 +88,7 @@
 
 ## Tasks
 
-- [ ] Ensure full coverage for sqlite.geo.spatialiteImport
+- [x] Ensure full coverage for sqlite.geo.spatialiteImport ✅
 
 
 ---
