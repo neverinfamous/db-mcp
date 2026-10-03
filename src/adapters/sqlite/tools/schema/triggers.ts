@@ -588,9 +588,11 @@ export function createDropTriggerTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       try {
-        const quotedName = quoteIdentifier(input.name);
+        const fullTriggerName = schemaPrefix 
+          ? `${quoteIdentifier(schemaPrefix)}.${quoteIdentifier(actualTriggerName)}`
+          : quoteIdentifier(actualTriggerName);
         const ifExistsClause = input.ifExists ? "IF EXISTS " : "";
-        await adapter.executeQuery(`DROP TRIGGER ${ifExistsClause}${quotedName}`);
+        await adapter.executeQuery(`DROP TRIGGER ${ifExistsClause}${fullTriggerName}`);
 
         return {
           success: true,

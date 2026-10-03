@@ -472,7 +472,11 @@ export function createDropIndexTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       try {
-        const sql = `DROP INDEX ${quoteIdentifier(input.indexName)}`;
+        const ifExistsClause = input.ifExists ? "IF EXISTS " : "";
+        const fullIndexName = schemaPrefix 
+          ? `${quoteIdentifier(schemaPrefix)}.${quoteIdentifier(actualIndexName)}`
+          : quoteIdentifier(actualIndexName);
+        const sql = `DROP INDEX ${ifExistsClause}${fullIndexName}`;
         await adapter.executeQuery(sql);
 
         return {
