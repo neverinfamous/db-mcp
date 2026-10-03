@@ -324,7 +324,7 @@ export function createVectorDistanceTool(): ToolDefinition {
             result = 1 - cosineSimilarity(input.vector1, input.vector2);
             if (result < 0 || Object.is(result, -0)) {
               result = 0;
-            } else if (result < Number.EPSILON) {
+            } else if (result <= 1e-14) {
               result = 0;
             }
             break;
