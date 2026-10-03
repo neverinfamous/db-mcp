@@ -32,7 +32,7 @@ import { ValidationError } from "./errors/index.js";
  * (covers common JSON property naming conventions).
  */
 const VALID_JSON_PATH_PATTERN =
-  /^\$(\.[\p{L}\p{N}_$@\-][\p{L}\p{N}_ $@-]*|\."(?:[^"\\]|\\.)*"|\[-?\d+\]|\[\*\]|\[#\]|\[#-\d+\])*$/u;
+  /^\$(\.[\p{L}\p{N}_$@-][\p{L}\p{N}_ $@-]*|\."(?:[^"\\]|\\.)*"|\[-?\d+\]|\[\*\]|\[#\]|\[#-\d+\])*$/u;
 
 
 /**
