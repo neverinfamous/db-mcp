@@ -169,9 +169,29 @@ async function gatherTableBloat(
        GROUP BY m.name ORDER BY size_bytes DESC`,
     );
 
+    const virtualTableNames = new Set<string>();
+    try {
+      const sqlResult = await adapter.executeReadQuery(`SELECT name, sql FROM sqlite_master WHERE type='table'`);
+      for (const row of sqlResult.rows ?? []) {
+        if (/^\s*CREATE\s+VIRTUAL\s+TABLE/i.test((row["sql"] as string) || "")) {
+          const baseName = row["name"] as string;
+          virtualTableNames.add(baseName);
+          virtualTableNames.add(`${baseName}_data`);
+          virtualTableNames.add(`${baseName}_idx`);
+          virtualTableNames.add(`${baseName}_docsize`);
+          virtualTableNames.add(`${baseName}_config`);
+          virtualTableNames.add(`${baseName}_content`);
+          virtualTableNames.add(`${baseName}_stat`);
+        }
+      }
+    } catch {
+      // Ignore
+    }
+
     const targetTables: string[] = [];
     for (const r of dbstatResult.rows ?? []) {
       const name = r["name"] as string;
+      if (virtualTableNames.has(name)) continue;
       if (!(excludeSystem && isSpatialiteSystemTable(name))) {
         targetTables.push(name);
       }
@@ -181,6 +201,7 @@ async function gatherTableBloat(
 
     for (const row of dbstatResult.rows ?? []) {
       const name = row["name"] as string;
+      if (virtualTableNames.has(name)) continue;
       if (excludeSystem && isSpatialiteSystemTable(name)) continue;
       const sizeBytes = toNum(row["size_bytes"]);
       const pc = toNum(row["page_count"]);
@@ -204,11 +225,25 @@ async function gatherTableBloat(
       `SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name`,
     );
     
+    const virtualTableNames = new Set<string>();
+    for (const r of result.rows ?? []) {
+      const sql = (r["sql"] as string) || "";
+      if (/^\s*CREATE\s+VIRTUAL\s+TABLE/i.test(sql)) {
+        const baseName = r["name"] as string;
+        virtualTableNames.add(baseName);
+        virtualTableNames.add(`${baseName}_data`);
+        virtualTableNames.add(`${baseName}_idx`);
+        virtualTableNames.add(`${baseName}_docsize`);
+        virtualTableNames.add(`${baseName}_config`);
+        virtualTableNames.add(`${baseName}_content`);
+        virtualTableNames.add(`${baseName}_stat`);
+      }
+    }
+    
     const fallbackTables: string[] = [];
     for (const r of result.rows ?? []) {
       const name = r["name"] as string;
-      const sql = (r["sql"] as string) || "";
-      if (/^\s*CREATE\s+VIRTUAL\s+TABLE/i.test(sql)) continue;
+      if (virtualTableNames.has(name)) continue;
       if (!(excludeSystem && isSpatialiteSystemTable(name))) {
         fallbackTables.push(name);
       }

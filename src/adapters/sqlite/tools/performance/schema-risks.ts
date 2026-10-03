@@ -112,7 +112,15 @@ export function createDetectSchemaRisksTool(
           const sqlResult = await adapter.executeReadQuery(`SELECT name, sql FROM sqlite_master WHERE type='table'`);
           for (const row of sqlResult.rows ?? []) {
             if (/^\s*CREATE\s+VIRTUAL\s+TABLE/i.test((row["sql"] as string) || "")) {
-              virtualTableNames.add(row["name"] as string);
+              const baseName = row["name"] as string;
+              virtualTableNames.add(baseName);
+              // Exclude SQLite FTS shadow tables
+              virtualTableNames.add(`${baseName}_data`);
+              virtualTableNames.add(`${baseName}_idx`);
+              virtualTableNames.add(`${baseName}_docsize`);
+              virtualTableNames.add(`${baseName}_config`);
+              virtualTableNames.add(`${baseName}_content`);
+              virtualTableNames.add(`${baseName}_stat`);
             }
           }
         } catch {
