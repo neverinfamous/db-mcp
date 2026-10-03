@@ -87,7 +87,9 @@ export const HistogramSchema = z.object({
 
 export const PercentileSchema = z.object({
   table: z.string().trim().min(1).describe("Table name"),
+  tableName: z.string().trim().min(1).optional().describe("Alias for table name"),
   column: z.string().trim().min(1).describe("Numeric column"),
+  columnName: z.string().trim().min(1).optional().describe("Alias for column name"),
   percentiles: z.array(z.preprocess(coerceNumber, z.number().min(0).max(100))).max(100).describe("Percentiles to compute"),
   conditions: z
     .array(WhereConditionSchema)

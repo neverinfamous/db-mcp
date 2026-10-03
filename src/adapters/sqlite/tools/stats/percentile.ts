@@ -9,6 +9,7 @@ import type {
   ToolDefinition,
   RequestContext,
 } from "../../../../types/index.js";
+import { resolveAliases } from "../../types.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import { quoteIdentifier } from "../../../../utils/index.js";
 import {
@@ -34,7 +35,11 @@ export function createPercentileTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Percentile"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = PercentileSchema.parse(params);
+        const aliasedParams = resolveAliases(params, {
+          tableName: "table",
+          columnName: "column",
+        });
+        const input = PercentileSchema.parse(aliasedParams);
         const queryParams: unknown[] = [];
 
         await validateColumnExists(adapter, input.table, input.column);

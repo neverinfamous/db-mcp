@@ -108,7 +108,7 @@ const ERROR_SUGGESTIONS: {
   {
     pattern: /insufficient data/i,
     suggestion:
-      "Not enough data points for the requested analysis. Add more data or reduce the degree.",
+      "Not enough data points for the requested analysis. Add more data (or reduce the polynomial degree).",
     category: ErrorCategory.VALIDATION,
   },
   {
