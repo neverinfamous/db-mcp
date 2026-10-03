@@ -404,7 +404,7 @@ function normalizeValue(v: unknown): unknown {
         const isValid = data.every(n => typeof n === 'number' && n >= 0 && n <= 255 && Number.isInteger(n));
         if (!isValid) throw new ValidationError("Malformed buffer object: 'data' array contains invalid integers (must be 0-255).");
         try {
-          return Buffer.from(data);
+          return new Uint8Array(data);
         } catch {
           throw new ValidationError("Malformed buffer data array provided.");
         }
