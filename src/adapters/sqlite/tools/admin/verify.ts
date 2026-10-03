@@ -252,7 +252,7 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
 
         let sql = "";
         if (tableNameStr !== undefined) {
-          const sch = schemas[0]!;
+          const sch = schemas[0] ?? "";
           const master = sch.toLowerCase() === "temp" ? "sqlite_temp_master" : "sqlite_master";
           sql = `
             SELECT '${sch}' as schema, name, tbl_name as "table", sql
