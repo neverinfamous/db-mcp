@@ -32,7 +32,7 @@ import {
 } from "./convenience-schemas.js";
 import { validateColumnExists } from "../column-validation.js";
 
-import { quoteIdentifier, parseTableReference } from "../../../../utils/identifiers.js";
+import { quoteIdentifier, quoteSingleIdentifier, parseTableReference } from "../../../../utils/identifiers.js";
 
 import {
   WriteQueryOutputSchema,
@@ -233,7 +233,7 @@ export function createTruncateTool(adapter: SqliteAdapter): ToolDefinition {
         if (input.restartIdentity) {
           try {
             const parsed = parseTableReference(input.table);
-            const schemaPrefix = parsed.schema ? `${quoteIdentifier(parsed.schema)}.` : "";
+            const schemaPrefix = parsed.schema ? `${quoteSingleIdentifier(parsed.schema)}.` : "";
             const tableName = parsed.table;
 
             await adapter.executeWriteQuery(
