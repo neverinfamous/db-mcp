@@ -135,18 +135,23 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
           }
 
           case "checkpoint": {
-            // Get current journal mode first
-            const modeResult = await adapter.executeReadQuery(
-              `PRAGMA ${prefix}journal_mode`,
-            );
-            const currentMode =
-              (modeResult.rows?.[0]?.["journal_mode"] as string) ?? "unknown";
-
-            if (currentMode !== "wal") {
-              throw new ValidationError(
-                `Database is not in WAL mode (current mode: ${currentMode})`,
-                "VALIDATION_ERROR"
+            let currentMode = "unknown";
+            
+            // Only validate journal mode if targeting a specific schema
+            if (input.schema) {
+              const modeResult = await adapter.executeReadQuery(
+                `PRAGMA ${prefix}journal_mode`,
               );
+              currentMode = (modeResult.rows?.[0]?.["journal_mode"] as string) ?? "unknown";
+
+              if (currentMode !== "wal") {
+                throw new ValidationError(
+                  `Database '${input.schema}' is not in WAL mode (current mode: ${currentMode})`,
+                  "VALIDATION_ERROR"
+                );
+              }
+            } else {
+              currentMode = "mixed"; // Since we're targeting all databases, we can't be sure
             }
 
             // Run checkpoint with specified mode
