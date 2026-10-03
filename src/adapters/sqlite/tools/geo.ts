@@ -193,7 +193,7 @@ function createGeoNearbyTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Build select
         let selectCols = "*";
-        if (input.returnColumns !== undefined) {
+        if (input.returnColumns && input.returnColumns.length > 0) {
           const allCols = [
             ...input.returnColumns,
             input.latColumn,
@@ -304,7 +304,7 @@ function createGeoNearbyTool(adapter: SqliteAdapter): ToolDefinition {
         // Strip internally-added lat/lon columns when returnColumns was specified
         // and user didn't explicitly request them
         let results = limitedNearby;
-        if (input.returnColumns !== undefined) {
+        if (input.returnColumns && input.returnColumns.length > 0) {
           const requestedLower = new Set(input.returnColumns.map(c => parseTableReference(c).table.toLowerCase()));
           const stripLat = !requestedLower.has(parseTableReference(input.latColumn).table.toLowerCase());
           const stripLon = !requestedLower.has(parseTableReference(input.lonColumn).table.toLowerCase());
