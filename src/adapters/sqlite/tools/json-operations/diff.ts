@@ -256,7 +256,8 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
                 identical,
               };
               if (row["rowid"] !== undefined && row["rowid"] !== null) {
-                obj.rowid = Number(row["rowid"]);
+                const rawRowid = row["rowid"];
+                obj.rowid = typeof rawRowid === "number" ? rawRowid : typeof rawRowid === "bigint" ? (rawRowid > BigInt(Number.MAX_SAFE_INTEGER) || rawRowid < BigInt(Number.MIN_SAFE_INTEGER) ? String(rawRowid) : Number(rawRowid)) : typeof rawRowid === "string" ? rawRowid : Number(rawRowid);
               } else if (pkColumns.length > 0) {
                 if (pkColumns.length === 1) {
                   const pk = pkColumns[0] || "";
