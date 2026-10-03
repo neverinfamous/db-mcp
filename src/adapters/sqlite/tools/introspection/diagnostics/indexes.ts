@@ -372,11 +372,11 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
           
           const tableIdxs = byTable.get(tableName) ?? [];
 
-          // Skip if already has user indexes
-          if (tableIdxs.length > 0) continue;
+          // Skip if already has explicit user indexes
+          if (tableIdxs.some(idx => !idx.isImplicit)) continue;
           unindexedTables.push(tableName);
         }
-
+        
         if (unindexedTables.length > 0) {
           const BATCH_SIZE = 50;
           for (let i = 0; i < unindexedTables.length; i += BATCH_SIZE) {
@@ -481,11 +481,19 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
                   const hasCovering = detail.toUpperCase().includes("COVERING INDEX");
                   
                   if (isScan || (isSearchWithoutCovering && !hasCovering)) {
-                    const match = /(?:SCAN|SEARCH)\s+(?:TABLE\s+)?(.*?)(?:\s+USING\s+|\s*\(|$)/i.exec(detail);
+                    const match = /(?:SCAN|SEARCH)\s+(?:TABLE\s+)?(.*?)(?:\s+USING\s+|$)/i.exec(detail);
                     let tableName = match?.[1] ?? "unknown";
                     
                     if (tableName.toUpperCase().startsWith("ON TABLE ")) {
                       tableName = tableName.substring(9).split(/\s+/)[0] ?? "unknown";
+                    }
+
+                    if (tableName && tableName !== "unknown" && !localSyntheticTables.has(tableName.toUpperCase())) {
+                      const aliasRegex = new RegExp(`\\b([a-zA-Z0-9_]+)\\s+(?:AS\\s+)?${tableName}\\b`, "i");
+                      const aliasMatch = aliasRegex.exec(safeQuery);
+                      if (aliasMatch?.[1] && !["SELECT","FROM","WHERE","JOIN","AND","OR","ON"].includes(aliasMatch[1].toUpperCase())) {
+                        tableName = aliasMatch[1];
+                      }
                     }
 
                     if (

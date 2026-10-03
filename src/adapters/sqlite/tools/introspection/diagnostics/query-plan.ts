@@ -160,8 +160,16 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
 
           if (detailUpper.includes("SCAN")) {
             // Extract table name: "SCAN table_name" or "SCAN TABLE table_name"
-            const scanMatch = /SCAN\s+(?:TABLE\s+)?(.*?)(?:\s+USING\s+|\s*\(|$)/i.exec(detail);
+            const scanMatch = /SCAN\s+(?:TABLE\s+)?(.*?)(?:\s+USING\s+|$)/i.exec(detail);
             table = scanMatch?.[1];
+
+            if (table && !localSyntheticTables.has(table.toUpperCase())) {
+              const aliasRegex = new RegExp(`\\b([a-zA-Z0-9_]+)\\s+(?:AS\\s+)?${table}\\b`, "i");
+              const aliasMatch = aliasRegex.exec(safeQuery);
+              if (aliasMatch?.[1] && !["SELECT","FROM","WHERE","JOIN","AND","OR","ON"].includes(aliasMatch[1].toUpperCase())) {
+                table = aliasMatch[1];
+              }
+            }
 
             const indexMatch =
               /USING\s+(?:COVERING\s+)?INDEX\s+(.*?)(?:\s*\(|$)/i.exec(detail);
@@ -187,11 +195,19 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
             }
           } else if (detailUpper.includes("SEARCH")) {
             scanType = "search";
-            const searchMatch = /SEARCH\s+(?:TABLE\s+)?(.*?)(?:\s+USING\s+|\s*\(|$)/i.exec(detail);
+            const searchMatch = /SEARCH\s+(?:TABLE\s+)?(.*?)(?:\s+USING\s+|$)/i.exec(detail);
             table = searchMatch?.[1];
             
             if (table?.toUpperCase().startsWith("ON TABLE ")) {
               table = table.substring(9).split(/\s+/)[0];
+            }
+
+            if (table && !localSyntheticTables.has(table.toUpperCase())) {
+              const aliasRegex = new RegExp(`\\b([a-zA-Z0-9_]+)\\s+(?:AS\\s+)?${table}\\b`, "i");
+              const aliasMatch = aliasRegex.exec(safeQuery);
+              if (aliasMatch?.[1] && !["SELECT","FROM","WHERE","JOIN","AND","OR","ON"].includes(aliasMatch[1].toUpperCase())) {
+                table = aliasMatch[1];
+              }
             }
 
             const indexMatch =
