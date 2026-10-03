@@ -573,8 +573,8 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
             formatted.code = "SCHEMA_CORRUPTION";
             formatted.suggestion = undefined;
           }
-        } else if (/error in (trigger|view) ([\w_]+): (.*)/i.test(originalMsg) || /error in (trigger|view) ([\w_]+): (.*)/i.test(formatted.error)) {
-          const match = /error in (trigger|view) ([\w_]+): (.*)/i.exec(originalMsg) ?? /error in (trigger|view) ([\w_]+): (.*)/i.exec(formatted.error);
+        } else if (/error in (trigger|view) ([\w_]+)(?: after drop column)?: (.*)/i.test(originalMsg) || /error in (trigger|view) ([\w_]+)(?: after drop column)?: (.*)/i.test(formatted.error)) {
+          const match = /error in (trigger|view) ([\w_]+)(?: after drop column)?: (.*)/i.exec(originalMsg) ?? /error in (trigger|view) ([\w_]+)(?: after drop column)?: (.*)/i.exec(formatted.error);
           if (match) {
             const type = match[1]?.toLowerCase();
             const name = match[2];
