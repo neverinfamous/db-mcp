@@ -582,16 +582,9 @@ export function createVectorDeleteTool(adapter: SqliteAdapter): ToolDefinition {
 
         if (input.ids.length === 0) {
           const table = sanitizeIdentifier(input.table);
-          const checkSql = `SELECT 1 FROM ${table} LIMIT 0`;
-          try {
-            await adapter.executeReadQuery(checkSql, []);
-          } catch {
-             throw new ResourceNotFoundError(
-              `Table '${input.table}' does not exist`,
-              "TABLE_NOT_FOUND",
-              { resourceType: "table", resourceName: input.table }
-            );
-          }
+          const idCol = quoteSingleIdentifier(input.idColumn);
+          const checkSql = `SELECT ${idCol} FROM ${table} LIMIT 0`;
+          await adapter.executeReadQuery(checkSql, []);
           return {
             success: true,
             deleted: 0,
