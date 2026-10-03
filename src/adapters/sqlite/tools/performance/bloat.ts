@@ -162,11 +162,11 @@ async function gatherTableBloat(
 
   try {
     const dbstatResult = await adapter.executeReadQuery(
-      `SELECT d.name, SUM(d.pgsize) as size_bytes, COUNT(*) as page_count
-       FROM dbstat d
-       JOIN sqlite_master m ON d.name = m.name
-       WHERE m.type = 'table' AND d.name NOT LIKE 'sqlite_%'
-       GROUP BY d.name ORDER BY size_bytes DESC`,
+      `SELECT m.name, COALESCE(SUM(d.pgsize), 0) as size_bytes, COALESCE(COUNT(d.name), 0) as page_count
+       FROM sqlite_master m
+       LEFT JOIN dbstat d ON m.name = d.name
+       WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite_%'
+       GROUP BY m.name ORDER BY size_bytes DESC`,
     );
 
     const targetTables: string[] = [];

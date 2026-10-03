@@ -233,7 +233,24 @@ export function createDetectSchemaRisksTool(
         let tables: TableRisk[] = [];
 
         for (const tableName of tablesToAnalyze) {
-          const tableInfo = tableInfoByName.get(tableName);
+          let tableInfo = tableInfoByName.get(tableName);
+          
+          if (!tableInfo?.columns || tableInfo.columns.length === 0) {
+            // Attempt to dynamically fetch if missing from cached schema (e.g., newly created table in same transaction)
+            try {
+              const pragmaRes = await adapter.executeReadQuery(`PRAGMA table_info(${quoteSingleIdentifier(tableName)})`);
+              if (pragmaRes.rows && pragmaRes.rows.length > 0) {
+                const cols = pragmaRes.rows.map((r: any) => ({
+                  name: r.name,
+                  type: r.type,
+                  notNull: r.notnull === 1,
+                  primaryKey: r.pk > 0,
+                  defaultValue: r.dflt_value
+                }));
+                tableInfo = { name: tableName, columns: cols } as any;
+              }
+            } catch {}
+          }
           
           // Skip if we couldn't get column info (e.g., some virtual tables)
           if (!tableInfo?.columns || tableInfo.columns.length === 0) {

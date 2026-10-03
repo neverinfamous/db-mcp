@@ -469,3 +469,23 @@ CREATE INDEX idx_orders_expr ON test_orders(status, CAST(quantity AS INTEGER));
 CREATE UNIQUE INDEX idx_users_email_partial3 ON test_users(email) WHERE email IS NOT NULL;
 CREATE VIRTUAL TABLE IF NOT EXISTS "weird "" fts name" USING fts5(body);
 ANALYZE;
+
+-- PERFORMANCE EDGE CASES
+CREATE TABLE IF NOT EXISTS test_wide_table (
+  id INTEGER PRIMARY KEY,
+  col_0 TEXT, col_1 TEXT, col_2 TEXT, col_3 TEXT, col_4 TEXT,
+  col_5 TEXT, col_6 TEXT, col_7 TEXT, col_8 TEXT, col_9 TEXT,
+  col_10 TEXT, col_11 TEXT, col_12 TEXT, col_13 TEXT, col_14 TEXT,
+  col_15 TEXT, col_16 TEXT, col_17 TEXT, col_18 TEXT, col_19 TEXT,
+  col_20 TEXT, col_21 TEXT, col_22 TEXT, col_23 TEXT, col_24 TEXT,
+  col_25 TEXT, col_26 TEXT, col_27 TEXT, col_28 TEXT, col_29 TEXT,
+  col_30 TEXT, col_31 TEXT, col_32 TEXT, col_33 TEXT, col_34 TEXT,
+  col_35 TEXT, col_36 TEXT, col_37 TEXT, col_38 TEXT, col_39 TEXT,
+  col_40 TEXT, col_41 TEXT, col_42 TEXT, col_43 TEXT, col_44 TEXT,
+  col_45 TEXT, col_46 TEXT, col_47 TEXT, col_48 TEXT, col_49 TEXT
+);
+CREATE TABLE IF NOT EXISTS test_no_pk_large (val TEXT);
+INSERT INTO test_no_pk_large (val) VALUES ('a'), ('b'), ('c');
+CREATE TABLE IF NOT EXISTS test_fk_parent (id INTEGER PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS test_fk_child1 (id INTEGER PRIMARY KEY, p_id INTEGER, FOREIGN KEY(p_id) REFERENCES test_fk_parent(id));
+CREATE TABLE IF NOT EXISTS test_empty_bloat (id INTEGER PRIMARY KEY);
