@@ -276,7 +276,9 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
       let condition: string;
       try {
         columns = input.columns.map((col) => {
-          if (col.includes("(") || col.includes(" ") || col.includes("->")) {
+          const upper = col.toUpperCase();
+          const hasModifier = upper.includes(" COLLATE ") || upper.endsWith(" ASC") || upper.endsWith(" DESC");
+          if (col.includes("(") || col.includes("->") || hasModifier) {
             validateSafeExpression(col, "index column");
             return col;
           }
