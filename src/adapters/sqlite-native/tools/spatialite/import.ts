@@ -171,7 +171,7 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
             'MULTIPOINT', 'MULTILINESTRING', 'MULTIPOLYGON', 
             'GEOMETRYCOLLECTION', 'CIRCULARSTRING', 'COMPOUNDCURVE', 
             'CURVEPOLYGON', 'MULTICURVE', 'MULTISURFACE', 
-            'POLYHEDRALSURFACE', 'TRIANGLE', 'TIN'
+            'POLYHEDRALSURFACE', 'TRIANGLE', 'TIN', 'SRID='
           ];
           if (!validWktTypes.some(t => trimmedData.startsWith(t))) {
             return {
@@ -183,10 +183,14 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
             };
           }
 
+          const isEWKT = trimmedData.startsWith("SRID=");
+          
           // Validate WKT by attempting to parse it
           const wktCheck = await adapter.executeReadQuery(
-            `SELECT ST_IsValid(GeomFromText(?, CAST(? AS INTEGER))) as valid`,
-            [wkt, input.srid],
+            isEWKT 
+              ? `SELECT ST_IsValid(GeomFromEWKT(?)) as valid`
+              : `SELECT ST_IsValid(GeomFromText(?, CAST(? AS INTEGER))) as valid`,
+            isEWKT ? [wkt] : [wkt, input.srid],
           );
           const isValid = wktCheck.rows?.[0]?.["valid"];
           if (isValid !== 1) {
@@ -202,8 +206,8 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
 
           // Build INSERT with parameterized values
           const columns = [sanitizeIdentifier(input.geometryColumn)];
-          const placeholders = [`GeomFromText(?, CAST(? AS INTEGER))`];
-          const insertParams: unknown[] = [wkt, input.srid];
+          const placeholders = [isEWKT ? `GeomFromEWKT(?)` : `GeomFromText(?, CAST(? AS INTEGER))`];
+          const insertParams: unknown[] = isEWKT ? [wkt] : [wkt, input.srid];
 
           if (input.additionalData && Object.keys(input.additionalData).length > 0) {
             const addResult = processAdditionalData(input.additionalData, input.geometryColumn, columns, placeholders, insertParams);
