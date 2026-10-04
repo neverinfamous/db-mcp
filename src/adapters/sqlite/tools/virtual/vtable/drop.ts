@@ -33,23 +33,32 @@ export function createDropVirtualTableTool(
           schemaPart = parsed.schema;
         }
         const actualTableName = parsed.table;
-
         let safeSchemaPrefix = schemaPart ? quoteSingleIdentifier(schemaPart) + "." : "";
+        const dbsResult = await adapter.executeReadQuery("PRAGMA database_list");
+        const dbNames = dbsResult.rows ? dbsResult.rows.map((row: { name?: unknown }) => row.name as string) : [];
 
         const targetSchemas: string[] = [];
         if (schemaPart) {
+          if (!dbNames.includes(schemaPart)) {
+            if (input.ifExists) {
+              return {
+                success: true,
+                message: `Virtual table '${input.tableName}' did not exist (no action taken)`,
+              };
+            }
+            throw new ResourceNotFoundError(
+              `Virtual table '${input.tableName}' not found`,
+              "TABLE_NOT_FOUND",
+              { resourceType: "table", resourceName: input.tableName }
+            );
+          }
           targetSchemas.push(schemaPart);
         } else {
-          const dbsResult = await adapter.executeReadQuery("PRAGMA database_list");
-          if (dbsResult.rows) {
-            const dbNames = dbsResult.rows.map((row: { name?: unknown }) => row.name as string);
-            // SQLite resolves unqualified names in this order: temp, main, then attached databases
-            if (dbNames.includes("temp")) targetSchemas.push("temp");
-            if (dbNames.includes("main")) targetSchemas.push("main");
-            for (const name of dbNames) {
-              if (name !== "temp" && name !== "main") {
-                targetSchemas.push(name);
-              }
+          if (dbNames.includes("temp")) targetSchemas.push("temp");
+          if (dbNames.includes("main")) targetSchemas.push("main");
+          for (const name of dbNames) {
+            if (name !== "temp" && name !== "main") {
+              targetSchemas.push(name);
             }
           }
         }
