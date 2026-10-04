@@ -70,21 +70,21 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
       
       if (schemaPrefix) {
         if (schemaPrefix.toLowerCase() === "temp") {
-          sql = `SELECT name, tbl_name, sql FROM sqlite_temp_master WHERE type = 'index'`;
+          sql = `SELECT 'temp' AS schema_name, name, tbl_name, sql FROM sqlite_temp_master WHERE type = 'index'`;
         } else {
-          sql = `SELECT name, tbl_name, sql FROM ${quoteIdentifier(schemaPrefix)}.sqlite_master WHERE type = 'index'`;
+          sql = `SELECT '${schemaPrefix}' AS schema_name, name, tbl_name, sql FROM ${quoteIdentifier(schemaPrefix)}.sqlite_master WHERE type = 'index'`;
         }
       } else {
         const dbsResult = await adapter.executeReadQuery("pragma database_list");
         const schemas = (dbsResult.rows ?? []).map((row) => row["name"] as string);
         const queries = schemas.map((schema) => {
           if (schema.toLowerCase() === "temp") {
-            return `SELECT name, tbl_name, sql FROM sqlite_temp_master WHERE type = 'index'`;
+            return `SELECT 'temp' AS schema_name, name, tbl_name, sql FROM sqlite_temp_master WHERE type = 'index'`;
           }
-          return `SELECT name, tbl_name, sql FROM ${quoteIdentifier(schema)}.sqlite_master WHERE type = 'index'`;
+          return `SELECT '${schema}' AS schema_name, name, tbl_name, sql FROM ${quoteIdentifier(schema)}.sqlite_master WHERE type = 'index'`;
         });
         sql = `
-          SELECT name, tbl_name, sql FROM (
+          SELECT schema_name, name, tbl_name, sql FROM (
             ${queries.join("\n            UNION ALL\n            ")}
           ) WHERE 1=1
         `;
@@ -106,7 +106,12 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Check table existence when a specific table is requested
         try {
-          await validateTableExists(adapter, input.table);
+          const resolved = await validateTableExists(adapter, input.table);
+          // If no schema was specified, filter by the resolved schema to avoid returning indexes for same-named tables in other schemas
+          if (!schemaPrefix) {
+            sql += ` AND schema_name = ? COLLATE NOCASE`;
+            schemaPrefix = resolved.schema;
+          }
         } catch (error: unknown) {
           return formatHandlerError(error);
         }
@@ -116,9 +121,14 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
 
       let result;
       try {
+        const queryParams = [];
+        if (input.table !== undefined && actualTableName !== undefined) {
+          if (schemaPrefix) queryParams.push(schemaPrefix);
+          queryParams.push(actualTableName);
+        }
         result = await adapter.executeReadQuery(
           sql,
-          input.table !== undefined && actualTableName !== undefined ? [actualTableName] : undefined,
+          queryParams.length > 0 ? queryParams : undefined,
         );
       } catch (error: unknown) {
         return formatHandlerError(error);
@@ -132,11 +142,12 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
       for (let i = 0; i < n; i++) {
         const row = rows[i];
         if (row) {
+          const schema_name = row["schema_name"] as string;
           const sql = row["sql"] as string | null | undefined;
           const name = row["name"] as string;
           const table = row["tbl_name"] as string;
           
-          const key = `${name}|${table}`;
+          const key = `${schema_name}|${name}|${table}`;
           if (seen.has(key)) continue;
           seen.add(key);
           
@@ -233,8 +244,10 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       // Validate table existence
+      let resolvedSchema: string;
       try {
-        await validateTableExists(adapter, input.table);
+        const resolved = await validateTableExists(adapter, input.table);
+        resolvedSchema = resolved.schema;
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
@@ -265,6 +278,9 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
         schemaPrefix = indexSchema;
       }
       const actualIndexName = parsedIndex.table;
+
+      // Use the resolved table schema for checking existence, ensuring index is created in the right DB
+      const targetSchema = schemaPrefix || resolvedSchema;
 
       const fullIndexName = schemaPrefix 
         ? `${quoteIdentifier(schemaPrefix)}.${quoteIdentifier(actualIndexName)}`
@@ -299,28 +315,13 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
       if (input.ifNotExists) {
         try {
           let existsQuery: string;
-          let existsParams: string[];
-          if (schemaPrefix) {
-            if (schemaPrefix.toLowerCase() === "temp") {
-              existsQuery = `SELECT tbl_name FROM sqlite_temp_master WHERE type='index' AND name=? COLLATE NOCASE`;
-            } else {
-              existsQuery = `SELECT tbl_name FROM ${quoteIdentifier(schemaPrefix)}.sqlite_master WHERE type='index' AND name=? COLLATE NOCASE`;
-            }
-            existsParams = [actualIndexName];
+          if (targetSchema.toLowerCase() === "temp") {
+            existsQuery = `SELECT tbl_name FROM sqlite_temp_master WHERE type='index' AND name=? COLLATE NOCASE`;
           } else {
-            const dbsResult = await adapter.executeReadQuery("pragma database_list");
-            const schemas = (dbsResult.rows ?? []).map((row) => row["name"] as string);
-            const queries = schemas.map((schema) => {
-              if (schema.toLowerCase() === "temp") {
-                return `SELECT tbl_name FROM sqlite_temp_master WHERE type='index' AND name=? COLLATE NOCASE`;
-              }
-              return `SELECT tbl_name FROM ${quoteIdentifier(schema)}.sqlite_master WHERE type='index' AND name=? COLLATE NOCASE`;
-            });
-            existsQuery = queries.join(" UNION ALL ");
-            existsParams = Array.from({ length: schemas.length }, () => actualIndexName);
+            existsQuery = `SELECT tbl_name FROM ${quoteIdentifier(targetSchema)}.sqlite_master WHERE type='index' AND name=? COLLATE NOCASE`;
           }
 
-          const existsResult = await adapter.executeReadQuery(existsQuery, existsParams);
+          const existsResult = await adapter.executeReadQuery(existsQuery, [actualIndexName]);
           if (existsResult.rows && existsResult.rows.length > 0) {
             const firstRow = existsResult.rows[0];
             if (firstRow) {
