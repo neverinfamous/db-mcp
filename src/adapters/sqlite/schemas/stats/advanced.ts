@@ -239,26 +239,34 @@ export type StatsSampleInput = z.infer<typeof StatsSampleSchema>;
 
 export const WindowRankSchema = z.object({
   table: z.string().trim().min(1).describe("Table name"),
-  orderBy: z.string().trim().min(1).describe("ORDER BY clause (e.g., 'revenue DESC')"),
-  partitionBy: z.string().trim().min(1).optional().describe("Optional PARTITION BY clause (e.g., 'region')"),
-  rankType: z.enum(["rank", "dense_rank", "row_number", "percent_rank"]).optional().default("rank").describe("Type of rank: rank, dense_rank, row_number, percent_rank"),
-  selectColumns: z.array(z.string()).optional().describe("Columns to include in result (default: all non-blob columns)"),
+  orderBy: z.string().trim().min(1).describe("Column(s) to order by (determines rank)"),
+  partitionBy: z.string().trim().min(1).optional().describe("Column(s) to partition by"),
+  selectColumns: z.array(z.string()).optional().describe("Columns to include in result"),
+  rankType: z.preprocess(
+    coerceEnumValues(["rank", "dense_rank", "percent_rank", "cume_dist"]),
+    z.enum(["rank", "dense_rank", "percent_rank", "cume_dist"]).optional().default("rank").describe("Rank function type")
+  ),
+  conditions: z.array(WhereConditionSchema).optional().describe("Optional WHERE clause conditions"),
+  whereClause: z.string().optional().describe("Deprecated: Use conditions instead"),
+  limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(20).describe("Maximum rows to return")),
 });
-
-
 
 export const WindowLagLeadSchema = z.object({
   table: z.string().trim().min(1).describe("Table name"),
-  column: z.string().trim().min(1).describe("Column to lag/lead"),
-  orderBy: z.string().trim().min(1).describe("ORDER BY clause (e.g., 'date ASC')"),
-  partitionBy: z.string().trim().min(1).optional().describe("Optional PARTITION BY clause"),
-  direction: z.enum(["lag", "lead"]).optional().default("lag").describe("Direction: lag or lead"),
-  offset: z.preprocess(coerceNumber, z.number().int().min(1).optional().default(1).describe("Offset for lag/lead")),
-  defaultValue: z.unknown().optional().describe("Default value if out of bounds"),
-  selectColumns: z.array(z.string()).optional().describe("Columns to include in result (default: all non-blob columns)"),
+  column: z.string().trim().min(1).describe("Column to get lag/lead value from"),
+  orderBy: z.string().trim().min(1).describe("Column(s) to order by"),
+  direction: z.preprocess(
+    (val) => typeof val === "string" ? val.toLowerCase() : val,
+    z.enum(["lag", "lead"]).optional().default("lag").describe("LAG (previous) or LEAD (next) row")
+  ),
+  offset: z.preprocess(coerceNumber, z.number().int().min(0).optional().default(1).describe("Number of rows to look back/ahead")),
+  defaultValue: z.union([z.string(), z.number(), z.boolean(), z.null()]).optional().describe("Default value if no row exists"),
+  partitionBy: z.string().trim().min(1).optional().describe("Column(s) to partition by"),
+  selectColumns: z.array(z.string()).optional().describe("Columns to include in result"),
+  conditions: z.array(WhereConditionSchema).optional().describe("Optional WHERE clause conditions"),
+  whereClause: z.string().optional().describe("Deprecated: Use conditions instead"),
+  limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(20).describe("Maximum rows to return")),
 });
-
-
 
 export const WindowNtileSchema = z.object({
   table: z.string().trim().min(1).describe("Table name"),
@@ -267,8 +275,6 @@ export const WindowNtileSchema = z.object({
   partitionBy: z.string().trim().min(1).optional().describe("Optional PARTITION BY clause"),
   selectColumns: z.array(z.string()).optional().describe("Columns to include in result (default: all non-blob columns)"),
 });
-
-
 
 export type WindowRankInput = z.infer<typeof WindowRankSchema>;
 export type WindowLagLeadInput = z.infer<typeof WindowLagLeadSchema>;
