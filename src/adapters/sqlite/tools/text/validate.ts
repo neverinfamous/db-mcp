@@ -149,8 +149,8 @@ export function createTextNormalizeTool(
             }
             const matches = original === normalized;
             
-            const displayOriginal = original.length > 10000 ? original.substring(0, 10000) + "..." : original;
-            const displayNormalized = normalized.length > 10000 ? normalized.substring(0, 10000) + "..." : normalized;
+            const displayOriginal = original.length > 100 ? original.substring(0, 100) + "..." : original;
+            const displayNormalized = normalized.length > 100 ? normalized.substring(0, 100) + "..." : normalized;
 
             rows.push({
               rowid,
