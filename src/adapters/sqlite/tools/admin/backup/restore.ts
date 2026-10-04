@@ -14,7 +14,7 @@ import {
 import {
   validateSameDirPath,
   assertSafeIoPath,
-  quoteIdentifier,
+  quoteSingleIdentifier,
 } from "../../../../../utils/index.js";
 import {
   buildProgressContext,
@@ -290,7 +290,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
             const type = row["type"] as string;
             const name = row["name"] as string;
             if (type !== 'table') {
-              await adapter.rawQuery(`DROP ${type.toUpperCase()} IF EXISTS main.${quoteIdentifier(name)}`, undefined).catch(() => { /* ignore */ });
+              await adapter.rawQuery(`DROP ${type.toUpperCase()} IF EXISTS main.${quoteSingleIdentifier(name)}`, undefined).catch(() => { /* ignore */ });
             }
           }
 
@@ -298,7 +298,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
             const type = row["type"] as string;
             const name = row["name"] as string;
             if (type === 'table') {
-              await adapter.rawQuery(`DROP TABLE IF EXISTS main.${quoteIdentifier(name)}`, undefined).catch(() => { /* ignore */ });
+              await adapter.rawQuery(`DROP TABLE IF EXISTS main.${quoteSingleIdentifier(name)}`, undefined).catch(() => { /* ignore */ });
             }
           }
 
@@ -354,7 +354,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
             for (const row of backupVirtualTables.rows ?? []) {
               const tableName = row["name"] as string;
               const createSql = row["sql"] as string;
-              const quotedName = quoteIdentifier(tableName);
+              const quotedName = quoteSingleIdentifier(tableName);
 
               try {
                 validateDdl(createSql, "table", tableName);
@@ -371,7 +371,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
                 const xinfoResult = await adapter.executeReadQuery(`PRAGMA ${alias}.table_xinfo('${escapedTableName}')`);
                 const validColumns = (xinfoResult.rows ?? [])
                   .filter((col) => col["hidden"] === 0)
-                  .map((col) => quoteIdentifier(col["name"] as string));
+                  .map((col) => quoteSingleIdentifier(col["name"] as string));
 
                 if (validColumns.length > 0) {
                   // Explicitly include rowid if possible to maintain stable rowids
@@ -407,7 +407,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
           for (const row of tablesResult.rows ?? []) {
             const tableName = row["name"] as string;
             const createSql = row["sql"] as string;
-            const quotedName = quoteIdentifier(tableName);
+            const quotedName = quoteSingleIdentifier(tableName);
 
             if (!createSql) continue;
 
@@ -427,7 +427,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
             const xinfoResult = await adapter.executeReadQuery(`PRAGMA ${alias}.table_xinfo('${escapedTableName}')`);
             const validColumns = (xinfoResult.rows ?? [])
               .filter((col) => col["hidden"] === 0)
-              .map((col) => quoteIdentifier(col["name"] as string));
+              .map((col) => quoteSingleIdentifier(col["name"] as string));
 
             if (validColumns.length > 0) {
               const cols = validColumns.join(", ");
@@ -507,7 +507,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
           const viewName = row["name"] as string;
           const createSql = row["sql"] as string;
           if (!createSql) continue;
-          const quotedViewName = quoteIdentifier(viewName);
+          const quotedViewName = quoteSingleIdentifier(viewName);
           try {
             validateDdl(createSql, "view", viewName);
             await adapter.executeScript(`DROP VIEW IF EXISTS main.${quotedViewName};\n${createSql};`);
@@ -530,7 +530,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
           if (!createSql) continue;
           try {
             validateDdl(createSql, "trigger", name, input.allowTriggers);
-            const quotedTriggerName = quoteIdentifier(name);
+            const quotedTriggerName = quoteSingleIdentifier(name);
             await adapter.executeScript(
               `DROP TRIGGER IF EXISTS main.${quotedTriggerName};\n${createSql};`,
             );

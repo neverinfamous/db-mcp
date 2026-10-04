@@ -74,9 +74,6 @@ export function createRtreeTableTool(adapter: SqliteAdapter): ToolDefinition {
       } catch (error: unknown) {
         return {
           ...formatHandlerError(error),
-          message: "",
-          sql: "",
-          columns: [],
         };
       }
     },
@@ -162,8 +159,6 @@ export function createSeriesTableTool(adapter: SqliteAdapter): ToolDefinition {
       } catch (error: unknown) {
         return {
           ...formatHandlerError(error),
-          message: "",
-          rowCount: 0,
         };
       }
     },
