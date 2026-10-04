@@ -44,9 +44,11 @@ export function createDependencyGraphTool(
         const input = DependencyGraphSchema.parse(params);
 
         if (input.table) {
+          const { parseTableReference } = await import("../../../../../utils/identifiers.js");
+          const parsedName = parseTableReference(input.table).table;
           const tableCheck = await adapter.executeReadQuery(
             `SELECT name FROM sqlite_master WHERE type='table' AND name=? COLLATE NOCASE`,
-            [input.table],
+            [parsedName],
           );
           if ((tableCheck.rows?.length ?? 0) === 0) {
             const tableNameStr = input.table.length > 100 ? input.table.substring(0, 97) + "..." : input.table;
@@ -303,9 +305,11 @@ export function createCascadeSimulatorTool(
         const input = CascadeSimulatorSchema.parse(params);
         const operation = input.operation ?? "DELETE";
         // Verify table exists
+        const { parseTableReference } = await import("../../../../../utils/identifiers.js");
+        const parsedName = parseTableReference(input.table).table;
         const tableCheck = await adapter.executeReadQuery(
           `SELECT name FROM sqlite_master WHERE type='table' AND name=? COLLATE NOCASE`,
-          [input.table],
+          [parsedName],
         );
         if ((tableCheck.rows?.length ?? 0) === 0) {
           const tableNameStr = input.table.length > 100 ? input.table.substring(0, 97) + "..." : input.table;
