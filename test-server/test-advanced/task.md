@@ -1,2 +1,0 @@
-- [x] Ensure full coverage for sqlite.admin.restore
-- [x] Ensure full coverage for sqlite.admin.verifyBackup

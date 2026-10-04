@@ -121,9 +121,7 @@ export function createDependencyGraphTool(
           adjacency.set(node.table, []);
         }
         for (const edge of finalEdges) {
-          if (edge.from !== edge.to) {
-            adjacency.get(edge.from)?.push(edge.to);
-          }
+          adjacency.get(edge.from)?.push(edge.to);
         }
 
         const cycles = detectCycles(
@@ -367,7 +365,7 @@ export function createCascadeSimulatorTool(
           const referencing = reverseAdj.get(current.table) ?? [];
 
           for (const fk of referencing) {
-            const fkId = JSON.stringify([fk.fromTable, fk.fromColumn, fk.toTable, fk.toColumn]);
+            const fkId = JSON.stringify([fk.fromTable, fk.fromColumn, fk.toTable, fk.toColumn, fk.onDelete, fk.onUpdate]);
             if (visited.has(fkId)) continue;
             visited.add(fkId);
 

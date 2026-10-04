@@ -133,6 +133,10 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
           if (synthMatch?.[1]) {
             localSyntheticTables.add(synthMatch[1].toUpperCase());
           }
+          const valuesMatch = /([0-9]+-ROW\s+VALUES\s+CLAUSE)/i.exec(detail);
+          if (valuesMatch?.[1]) {
+            localSyntheticTables.add(valuesMatch[1].toUpperCase());
+          }
         }
 
         for (const row of result.rows ?? []) {
@@ -164,10 +168,13 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
             table = scanMatch?.[1];
 
             if (table && !localSyntheticTables.has(table.toUpperCase())) {
-              const aliasRegex = new RegExp(`\\b([a-zA-Z0-9_]+)\\s+(?:AS\\s+)?${table}\\b`, "i");
-              const aliasMatch = aliasRegex.exec(safeQuery);
-              if (aliasMatch?.[1] && !["SELECT","FROM","WHERE","JOIN","AND","OR","ON"].includes(aliasMatch[1].toUpperCase())) {
-                table = aliasMatch[1];
+              const aliasRegex = new RegExp(`\\b([a-zA-Z0-9_]+)\\s+(?:AS\\s+)?${table}\\b`, "gi");
+              let aliasMatch;
+              while ((aliasMatch = aliasRegex.exec(safeQuery)) !== null) {
+                if (aliasMatch[1] && !["SELECT","FROM","WHERE","JOIN","AND","OR","ON","UPDATE","DELETE","INSERT","INTO","WITH","AS"].includes(aliasMatch[1].toUpperCase())) {
+                  table = aliasMatch[1];
+                  break;
+                }
               }
             }
 
@@ -203,10 +210,13 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
             }
 
             if (table && !localSyntheticTables.has(table.toUpperCase())) {
-              const aliasRegex = new RegExp(`\\b([a-zA-Z0-9_]+)\\s+(?:AS\\s+)?${table}\\b`, "i");
-              const aliasMatch = aliasRegex.exec(safeQuery);
-              if (aliasMatch?.[1] && !["SELECT","FROM","WHERE","JOIN","AND","OR","ON"].includes(aliasMatch[1].toUpperCase())) {
-                table = aliasMatch[1];
+              const aliasRegex = new RegExp(`\\b([a-zA-Z0-9_]+)\\s+(?:AS\\s+)?${table}\\b`, "gi");
+              let aliasMatch;
+              while ((aliasMatch = aliasRegex.exec(safeQuery)) !== null) {
+                if (aliasMatch[1] && !["SELECT","FROM","WHERE","JOIN","AND","OR","ON","UPDATE","DELETE","INSERT","INTO","WITH","AS"].includes(aliasMatch[1].toUpperCase())) {
+                  table = aliasMatch[1];
+                  break;
+                }
               }
             }
 
