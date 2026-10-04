@@ -274,6 +274,9 @@ export const WindowNtileSchema = z.object({
   orderBy: z.string().trim().min(1).describe("ORDER BY clause (e.g., 'revenue DESC')"),
   partitionBy: z.string().trim().min(1).optional().describe("Optional PARTITION BY clause"),
   selectColumns: z.array(z.string()).optional().describe("Columns to include in result (default: all non-blob columns)"),
+  conditions: z.array(WhereConditionSchema).optional().describe("Optional WHERE clause conditions"),
+  whereClause: z.string().optional().describe("Deprecated: Use conditions instead"),
+  limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(20).describe("Maximum rows to return")),
 });
 
 export type WindowRankInput = z.infer<typeof WindowRankSchema>;
