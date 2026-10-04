@@ -101,11 +101,11 @@ export const FtsHeadlineOutputSchema = z
 
 
 export const FtsCreateSchema = z.object({
-  tableName: z.string().optional().describe("Name of the FTS table to create"),
+  tableName: z.string().optional().describe("Name of the FTS table to create. Must provide either tableName or ftsTable."),
   ftsTable: z
     .string()
     .optional()
-    .describe("Name of the FTS table to create (alias)"),
+    .describe("Name of the FTS table to create (alias). Must provide either tableName or ftsTable."),
   sourceTable: z.string().describe("Source table to index"),
   columns: z.array(z.string()).min(1, "Must provide at least one column").describe("Columns to include in the index"),
   contentTable: z

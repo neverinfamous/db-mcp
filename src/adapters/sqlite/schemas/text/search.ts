@@ -233,9 +233,9 @@ export const HybridSearchSchema = z.object({
 });
 
 export const TextSentimentSchema = z.object({
-  table: z.string().optional().describe("Table name"),
-  column: z.string().optional().describe("Column to analyze"),
-  text: z.string().max(10000, "Text is too long for sentiment analysis").optional().describe("Text to analyze"),
+  table: z.string().optional().describe("Table name. Must provide EITHER 'text' OR both 'table' and 'column', but not both."),
+  column: z.string().optional().describe("Column to analyze. Must provide EITHER 'text' OR both 'table' and 'column', but not both."),
+  text: z.string().max(10000, "Text is too long for sentiment analysis").optional().describe("Text to analyze. Must provide EITHER 'text' OR both 'table' and 'column', but not both."),
   returnWords: z.preprocess(
     coerceBoolean,
     z
