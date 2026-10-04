@@ -201,19 +201,13 @@ export function createJsonSetTool(adapter: SqliteAdapter): ToolDefinition {
         const table = sanitizeIdentifier(input.table);
         const column = sanitizeIdentifier(input.column);
         await validateColumnExists(adapter, input.table, input.column);
-        validateJsonPath(input.path);
-
-        if (input.value === undefined) {
-          throw new ValidationError(
-            "Missing required parameter: value",
-            "VALIDATION_ERROR",
-            {
-              suggestion: "Provide a value to set.",
-            },
-          );
+        const sets = input.sets ?? (input.path !== undefined && input.value !== undefined ? [{ path: input.path, value: input.value }] : []);
+        if (sets.length === 0) {
+          throw new ValidationError("Must provide path/value or sets array", "VALIDATION_ERROR");
         }
+        
+        sets.forEach(set => validateJsonPath(set.path));
 
-        const valueJson = serializeJson(input.value);
         const { sql: whereSqlBuilder, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
         let whereSql = whereSqlBuilder;
 
@@ -251,17 +245,26 @@ export function createJsonSetTool(adapter: SqliteAdapter): ToolDefinition {
           whereParams.push(input.expectedVersion);
         }
 
-        const isArrayPath = input.path.startsWith('$[');
+        // We only use the first path to decide the default object type if column is null
+        const firstPath = sets[0]?.path ?? "$";
+        const isArrayPath = firstPath.startsWith('$[');
         const defaultJson = isArrayPath ? '[]' : '{}';
 
         const versionUpdate = input.expectedVersion !== undefined ? ", _version = _version + 1" : "";
         let sql: string;
+        
+        const placeholders = sets.map(() => "?, json(?)").join(", ");
+        
         if (isJsonbSupported()) {
-          sql = `UPDATE ${table} SET ${column} = CASE WHEN typeof(${column}) = 'blob' THEN jsonb_set(ifnull(nullif(nullif(${column}, ''), X''), '${defaultJson}'), ?, json(?)) ELSE json_set(ifnull(nullif(nullif(${column}, ''), X''), '${defaultJson}'), ?, json(?)) END${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
-          queryParams.push(input.path, valueJson, input.path, valueJson, ...whereParams);
+          sql = `UPDATE ${table} SET ${column} = CASE WHEN typeof(${column}) = 'blob' THEN jsonb_set(ifnull(nullif(nullif(${column}, ''), X''), '${defaultJson}'), ${placeholders}) ELSE json_set(ifnull(nullif(nullif(${column}, ''), X''), '${defaultJson}'), ${placeholders}) END${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
+          
+          sets.forEach(s => queryParams.push(s.path, serializeJson(s.value)));
+          sets.forEach(s => queryParams.push(s.path, serializeJson(s.value)));
+          queryParams.push(...whereParams);
         } else {
-          sql = `UPDATE ${table} SET ${column} = json_set(ifnull(nullif(nullif(${column}, ''), X''), '${defaultJson}'), ?, json(?))${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
-          queryParams.push(input.path, valueJson, ...whereParams);
+          sql = `UPDATE ${table} SET ${column} = json_set(ifnull(nullif(nullif(${column}, ''), X''), '${defaultJson}'), ${placeholders})${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
+          sets.forEach(s => queryParams.push(s.path, serializeJson(s.value)));
+          queryParams.push(...whereParams);
         }
 
         const result = await adapter.executeWriteQuery(sql, queryParams);
@@ -323,7 +326,11 @@ export function createJsonRemoveTool(adapter: SqliteAdapter): ToolDefinition {
         const table = sanitizeIdentifier(input.table);
         const column = sanitizeIdentifier(input.column);
         await validateColumnExists(adapter, input.table, input.column);
-        validateJsonPath(input.path);
+        const paths = input.paths ?? (input.path !== undefined ? [input.path] : []);
+        if (paths.length === 0) {
+          throw new ValidationError("Must provide path or paths array", "VALIDATION_ERROR");
+        }
+        paths.forEach(p => validateJsonPath(p));
 
         // validateWhereClause() removed
         const { sql: whereSqlBuilder, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
@@ -366,12 +373,15 @@ export function createJsonRemoveTool(adapter: SqliteAdapter): ToolDefinition {
         const safeCol = `nullif(nullif(${column}, ''), X'')`;
         const versionUpdate = input.expectedVersion !== undefined ? ", _version = _version + 1" : "";
         let sql: string;
+        
+        const placeholders = paths.map(() => "?").join(", ");
+        
         if (isJsonbSupported()) {
-          sql = `UPDATE ${table} SET ${column} = CASE WHEN typeof(${column}) = 'blob' THEN jsonb_remove(${safeCol}, ?) ELSE json_remove(${safeCol}, ?) END${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
-          queryParams.push(input.path, input.path, ...whereParams);
+          sql = `UPDATE ${table} SET ${column} = CASE WHEN typeof(${column}) = 'blob' THEN jsonb_remove(${safeCol}, ${placeholders}) ELSE json_remove(${safeCol}, ${placeholders}) END${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
+          queryParams.push(...paths, ...paths, ...whereParams);
         } else {
-          sql = `UPDATE ${table} SET ${column} = json_remove(${safeCol}, ?)${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
-          queryParams.push(input.path, ...whereParams);
+          sql = `UPDATE ${table} SET ${column} = json_remove(${safeCol}, ${placeholders})${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
+          queryParams.push(...paths, ...whereParams);
         }
 
         const result = await adapter.executeWriteQuery(sql, queryParams);

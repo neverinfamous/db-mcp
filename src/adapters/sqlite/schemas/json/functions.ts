@@ -79,8 +79,9 @@ export const JsonExtractSchema = z.object({
 export const JsonSetSchema = z.object({
   table: z.string().describe("Table name"),
   column: z.string().describe("JSON column name"),
-  path: z.string().describe("JSON path"),
-  value: z.unknown().describe("Value to set"),
+  path: z.string().optional().describe("JSON path (use 'sets' for multiple)"),
+  value: z.unknown().optional().describe("Value to set"),
+  sets: z.array(z.object({ path: z.string(), value: z.unknown() })).optional().describe("Multiple path/value pairs to set"),
   conditions: z
     .array(WhereConditionSchema)
     .optional()
@@ -100,12 +101,18 @@ export const JsonSetSchema = z.object({
     },
     z.number().optional().describe("Expected version for optimistic concurrency control"),
   ),
+}).refine(data => {
+  return (data.path !== undefined && data.value !== undefined) || (data.sets !== undefined && data.sets.length > 0);
+}, {
+  message: "Must provide either path/value or a non-empty sets array",
+  path: ["sets"]
 });
 
 export const JsonRemoveSchema = z.object({
   table: z.string().describe("Table name"),
   column: z.string().describe("JSON column name"),
-  path: z.string().describe("JSON path to remove"),
+  path: z.string().optional().describe("JSON path to remove (use 'paths' for multiple)"),
+  paths: z.array(z.string()).min(1).optional().describe("Multiple JSON paths to remove"),
   conditions: z
     .array(WhereConditionSchema)
     .optional()
@@ -125,6 +132,11 @@ export const JsonRemoveSchema = z.object({
     },
     z.number().optional().describe("Expected version for optimistic concurrency control"),
   ),
+}).refine(data => {
+  return data.path !== undefined || (data.paths !== undefined && data.paths.length > 0);
+}, {
+  message: "Must provide either path or a non-empty paths array",
+  path: ["paths"]
 });
 
 export type JsonExtractInput = z.infer<typeof JsonExtractSchema>;
