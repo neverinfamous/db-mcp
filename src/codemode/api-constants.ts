@@ -319,6 +319,8 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
   "geo.cluster": ["table", "latColumn", "lonColumn", "gridSize", "limit"],
 
   // Admin
+  reindex: "target",
+  wal: ["action", "checkpointMode", "schema"],
   analyze: "table",
   backup: "targetPath",
   restore: "sourcePath",
