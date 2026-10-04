@@ -176,6 +176,9 @@ export const CreateJsonCollectionSchema = z.object({
     )
     .optional()
     .describe("JSON path indexes to create"),
+}).refine(data => data.idColumn !== data.dataColumn, {
+  message: "idColumn and dataColumn cannot have the same name",
+  path: ["dataColumn"],
 });
 
 export const JsonSecurityScanSchema = z.object({
