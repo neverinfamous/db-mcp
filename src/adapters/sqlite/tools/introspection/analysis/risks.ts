@@ -448,7 +448,10 @@ export function createMigrationRisksTool(
               }
               const isAddColumn = /\bADD\s+(?:COLUMN\s+)?/i.test(analyzedPart);
               if (isAddColumn && /\bNOT\s+NULL\b/i.test(analyzedPart)) {
-                if (!/\bDEFAULT\b/i.test(analyzedPart)) {
+                if (
+                  !/\bDEFAULT\b/i.test(analyzedPart) &&
+                  !/\b(?:GENERATED\s+ALWAYS\s+)?AS\s*\(/i.test(analyzedPart)
+                ) {
                   addRisk(
                     "high",
                     "alter_limitation",
