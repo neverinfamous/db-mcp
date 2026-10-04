@@ -38,7 +38,7 @@ export const GOTCHAS_HELP = `# db-mcp Help — Gotchas & Code Mode
 | --------------------- | ----------------------------------------------------------------- |
 | \`sqlite_execute_code\` | Execute JavaScript in a sandboxed environment with \`sqlite.*\` API |
 
-**Usage**: \`sqlite_execute_code({ code: "const tables = await sqlite.core.listTables(); return tables;" })\`
+**Usage**: \`sqlite_execute_code({ code: "const tables = await sqlite.schema.listTables(); return tables;" })\`
 **Discover**: \`sqlite.help()\` for all groups, \`sqlite.<group>.help()\` for methods.
 **Progress**: Use \`await sqlite.reportProgress(current, total, "Message")\` for custom long-running tasks.
 **Groups**: \`sqlite.core\`, \`sqlite.json\`, \`sqlite.text\`, \`sqlite.stats\`, \`sqlite.vector\`, \`sqlite.admin\`, \`sqlite.transactions\` (Native-only), \`sqlite.geo\`, \`sqlite.introspection\`, \`sqlite.schema\`, \`sqlite.migration\` (opt-in), \`sqlite.monitoring\`
