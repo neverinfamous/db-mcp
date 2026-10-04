@@ -119,7 +119,9 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
         } catch (err: unknown) {
           const isColError = typeof err === "object" && err !== null && "code" in err && (err as Record<string, unknown>)["code"] === "COLUMN_NOT_FOUND" && ((err as Record<string, unknown>)["details"] as Record<string, unknown>)?.["resourceName"] === "rowid";
           if (isColError) {
-            const tableInfo = await adapter.executeReadQuery(`PRAGMA table_info(${table})`);
+            const parsedRef = parseTableReference(input.table);
+            const pragmaQuery = parsedRef.schema ? `PRAGMA ${quoteIdentifier(parsedRef.schema)}.table_info(${quoteIdentifier(parsedRef.table)})` : `PRAGMA table_info(${quoteIdentifier(parsedRef.table)})`;
+            const tableInfo = await adapter.executeReadQuery(pragmaQuery);
             const pkCol = tableInfo.rows?.find(r => Number(r["pk"]) > 0);
             if (pkCol?.["name"] !== undefined && typeof pkCol["name"] === "string") {
               const pkName = quoteIdentifier(pkCol["name"]);
