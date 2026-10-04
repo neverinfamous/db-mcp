@@ -174,17 +174,20 @@ describe("createIndexStatsTool", () => {
   it("should return index statistics", async () => {
     const adapter = createMockAdapter();
     adapter.executeReadQuery.mockImplementation((sql: string) => {
-      if (sql.includes("sqlite_master")) {
+      if (sql.includes("pragma database_list")) return Promise.resolve({ rows: [{ name: "main" }] });
+        if (sql.includes("sqlite_master")) {
         return Promise.resolve({
           rows: [
             {
-              name: "idx_name",
-              table: "users",
+              schema: "main",
+                name: "idx_name",
+                table: "users",
               sql: "CREATE INDEX idx_name ON users(name)",
             },
             {
-              name: "idx_email",
-              table: "users",
+              schema: "main",
+                name: "idx_email",
+                table: "users",
               sql: "CREATE UNIQUE INDEX idx_email ON users(email)",
             },
           ],
@@ -208,6 +211,7 @@ describe("createIndexStatsTool", () => {
 
     const tool = createIndexStatsTool(adapter);
     const result = (await tool.handler({}, ctx)) as any;
+      if (!result.success) console.error("TEST FAILED RESULT:", result);
     expect(result.success).toBe(true);
     expect(result.indexes).toHaveLength(2);
     expect(result.indexes[1].unique).toBe(true);
@@ -233,12 +237,14 @@ describe("createIndexStatsTool", () => {
   it("should detect partial indexes", async () => {
     const adapter = createMockAdapter();
     adapter.executeReadQuery.mockImplementation((sql: string) => {
-      if (sql.includes("sqlite_master")) {
+      if (sql.includes("pragma database_list")) return Promise.resolve({ rows: [{ name: "main" }] });
+        if (sql.includes("sqlite_master")) {
         return Promise.resolve({
           rows: [
             {
-              name: "idx_active",
-              table: "users",
+              schema: "main",
+                name: "idx_active",
+                table: "users",
               sql: "CREATE INDEX idx_active ON users(active) WHERE active = 1",
             },
           ],
@@ -259,6 +265,7 @@ describe("createIndexStatsTool", () => {
 
     const tool = createIndexStatsTool(adapter);
     const result = (await tool.handler({}, ctx)) as any;
+      if (!result.success) console.error("TEST FAILED RESULT:", result);
     expect(result.indexes[0].partial).toBe(true);
   });
 });

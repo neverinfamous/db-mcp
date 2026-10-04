@@ -113,8 +113,9 @@ describe("Admin Tools - WAL Management", () => {
 
       const res = (await tools.get("sqlite_wal")?.({
         action: "checkpoint",
-        checkpointMode: "PASSIVE",
-      })) as { success: boolean; walPages: number; checkpointedPages: number };
+          checkpointMode: "PASSIVE",
+          schema: "main",
+        })) as { success: boolean; walPages: number; checkpointedPages: number };
       expect(res.success).toBe(true);
       expect(res.checkpointedPages).toBeGreaterThanOrEqual(0); // Might be 0 if auto-checkpoint happened
     });
@@ -124,8 +125,9 @@ describe("Admin Tools - WAL Management", () => {
 
       const res = (await tools.get("sqlite_wal")?.({
         action: "checkpoint",
-        checkpointMode: "PASSIVE",
-      })) as { success: boolean; error: string; code: string };
+          checkpointMode: "PASSIVE",
+          schema: "main",
+        })) as { success: boolean; error: string; code: string };
       expect(res.success).toBe(false);
       expect(res.code).toBe("VALIDATION_ERROR");
       expect(res.error).toContain("is not in WAL mode");
