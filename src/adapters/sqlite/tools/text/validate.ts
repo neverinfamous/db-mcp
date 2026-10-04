@@ -328,12 +328,7 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
             } else if (typeof rowid === "bigint") {
               invalidRows.push({ value: displayValue, rowid: (rowid > BigInt(Number.MAX_SAFE_INTEGER) || rowid < BigInt(Number.MIN_SAFE_INTEGER) ? rowid.toString() : Number(rowid)) });
             } else if (typeof rowid === "string") {
-              const parsed = parseInt(rowid, 10);
-              if (!Number.isNaN(parsed)) {
-                invalidRows.push({ value: displayValue, rowid: parsed });
-              } else {
-                invalidRows.push({ value: displayValue });
-              }
+              invalidRows.push({ value: displayValue, rowid });
             } else {
               invalidRows.push({ value: displayValue });
             }
