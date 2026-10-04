@@ -249,7 +249,7 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
           const checkQuery = `SELECT '${targetDb.replace(/'/g, "''")}' as db, sql FROM ${targetMaster} WHERE type='view' AND name=? COLLATE NOCASE`;
           const queryParams = [actualViewName];
 
-          const res = await adapter.executeReadQuery(checkQuery, queryParams);
+          const res = await adapter.executeQuery(checkQuery, queryParams);
           if (res.rows && res.rows.length > 0 && typeof res.rows[0]?.["sql"] === "string") {
             const dbName = res.rows[0]["db"];
             let sqlToRestore = res.rows[0]["sql"];
@@ -264,7 +264,7 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
             const triggerQuery = `SELECT sql FROM ${targetMaster} WHERE type='trigger' AND tbl_name=? COLLATE NOCASE`;
             const triggerParams = [actualViewName];
 
-            const triggerRes = await adapter.executeReadQuery(triggerQuery, triggerParams);
+            const triggerRes = await adapter.executeQuery(triggerQuery, triggerParams);
             if (triggerRes.rows) {
               originalTriggers = triggerRes.rows
                 .map((r) => r["sql"])
@@ -274,7 +274,7 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
             // If the target is not temp, we must also backup temp triggers that belong to this view
             if (targetDb !== "temp") {
               const tempTriggerQuery = `SELECT sql FROM sqlite_temp_master WHERE type='trigger' AND tbl_name=? COLLATE NOCASE`;
-              const tempTriggerRes = await adapter.executeReadQuery(tempTriggerQuery, triggerParams);
+              const tempTriggerRes = await adapter.executeQuery(tempTriggerQuery, triggerParams);
               if (tempTriggerRes.rows) {
                 const tempTriggers = tempTriggerRes.rows
                   .map((r) => r["sql"])
@@ -358,8 +358,11 @@ export function createListViewsTool(adapter: SqliteAdapter): ToolDefinition {
         );
         const queryParams: unknown[] = [];
 
-        const dbListRes = await adapter.executeReadQuery("PRAGMA database_list");
+        const dbListRes = await adapter.executeQuery("PRAGMA database_list");
         const dbNames = dbListRes.rows?.map(r => String(r["name"])) ?? ["main", "temp"];
+        if (!dbNames.includes("temp")) {
+          dbNames.push("temp");
+        }
 
         const unionParts = [];
         for (const dbName of dbNames) {
@@ -374,7 +377,7 @@ export function createListViewsTool(adapter: SqliteAdapter): ToolDefinition {
 
         const sql = `SELECT schema_name, name, sql FROM (\n  ${unionParts.join("\n  UNION ALL\n  ")}\n) ORDER BY schema_name, name`;
         
-        const result = await adapter.executeReadQuery(sql, queryParams);
+        const result = await adapter.executeQuery(sql, queryParams);
 
         const rows = result.rows ?? [];
         const n = rows.length;
@@ -494,8 +497,11 @@ export function createDropViewTool(adapter: SqliteAdapter): ToolDefinition {
         let checkQuery = "";
         let queryParams: unknown[] = [];
 
-        const dbListRes = await adapter.executeReadQuery("PRAGMA database_list");
+        const dbListRes = await adapter.executeQuery("PRAGMA database_list");
         const dbNames = dbListRes.rows?.map(r => String(r["name"])) ?? ["main", "temp"];
+        if (!dbNames.includes("temp")) {
+          dbNames.push("temp");
+        }
         const dbNamesLower = dbNames.map(n => n.toLowerCase());
 
         if (schemaPrefix && !dbNamesLower.includes(schemaPrefix.toLowerCase())) {
@@ -530,7 +536,7 @@ export function createDropViewTool(adapter: SqliteAdapter): ToolDefinition {
           checkQuery = unionParts.join(" UNION ALL ");
         }
 
-        const existsResult = await adapter.executeReadQuery(checkQuery, queryParams);
+        const existsResult = await adapter.executeQuery(checkQuery, queryParams);
         const viewExists = (existsResult.rows?.length ?? 0) > 0;
 
         if (!viewExists) {
