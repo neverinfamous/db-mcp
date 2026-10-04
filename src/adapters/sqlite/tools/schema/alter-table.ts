@@ -317,12 +317,13 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
                 const normalized = input.defaultValue.toUpperCase().trim();
                 const isSpecialDate = /^(CURRENT_TIMESTAMP|CURRENT_DATE|CURRENT_TIME)$/.test(normalized);
                 
-                // If it's formatted as an expression (not wrapped in quotes) and not a special date
-                if (!isSpecialDate && formattedDefault.startsWith("(") && formattedDefault.endsWith(")") && !formattedDefault.startsWith("'")) {
+                // SQLite prohibits adding a column with CURRENT_TIMESTAMP, CURRENT_DATE, or CURRENT_TIME
+                // as well as any other non-constant expression.
+                if (isSpecialDate || (formattedDefault.startsWith("(") && formattedDefault.endsWith(")") && !formattedDefault.startsWith("'"))) {
                   return {
                     ...formatHandlerError(
                       new ValidationError(
-                        "Cannot add a column with a non-constant default value expression using ALTER TABLE in SQLite.",
+                        "Cannot add a column with a non-constant default value expression (including CURRENT_TIMESTAMP) using ALTER TABLE in SQLite.",
                         "SQLITE_LIMITATION",
                       ),
                     ),
