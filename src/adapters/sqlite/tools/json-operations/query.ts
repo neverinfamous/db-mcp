@@ -250,7 +250,8 @@ export function createJsonGroupArrayTool(
           ? (validateSafeExpression(input.valueColumn, "valueColumn"), input.valueColumn)
           : sanitizeIdentifier(input.valueColumn);
 
-        let innerSql = `SELECT * FROM ${table}`;
+        const usesRowid = /\browid\b/i.test(input.valueColumn) || (input.groupByColumn !== undefined && /\browid\b/i.test(input.groupByColumn));
+        let innerSql = usesRowid ? `SELECT rowid, * FROM ${table}` : `SELECT * FROM ${table}`;
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
           if (whereSql !== "") {
@@ -442,7 +443,7 @@ export function createJsonGroupObjectTool(
           ? (validateSafeExpression(input.valueColumn, "valueColumn"), input.valueColumn)
           : sanitizeIdentifier(input.valueColumn);
 
-        const usesRowid = keyColumn === "rowid" || valueColumn === "rowid" || (input.groupByColumn !== undefined && sanitizeIdentifier(input.groupByColumn) === "rowid");
+        const usesRowid = /\browid\b/i.test(keyColumn) || /\browid\b/i.test(valueColumn) || (input.groupByColumn !== undefined && /\browid\b/i.test(input.groupByColumn));
         let innerSql = usesRowid ? `SELECT rowid, * FROM ${table}` : `SELECT * FROM ${table}`;
         const whereConditions = [`${keyColumn} IS NOT NULL`];
         if (input.conditions || input.whereClause) {
