@@ -98,7 +98,7 @@ export function createListVirtualTablesTool(
                       tokens.push({ text: currentToken, start: i - currentToken.length });
                       currentToken = "";
                     }
-                  } else if (c === '(' || c === ')' || c === ',' || c === '.') {
+                  } else if (c === '(' || c === ')' || c === ',' || c === '.' || c === ';') {
                     if (currentToken.length > 0) {
                       tokens.push({ text: currentToken, start: i - currentToken.length });
                       currentToken = "";
