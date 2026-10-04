@@ -284,7 +284,7 @@ export function createJsonSetTool(adapter: SqliteAdapter): ToolDefinition {
 
         return {
           success: true,
-          message: `Set value at ${input.path} in ${table}.${column}`,
+          message: `Set value(s) at ${sets.map(s => s.path).join(", ")} in ${table}.${column}`,
           rowsAffected: result.rowsAffected,
           ...(result.rowsAffected === 0
             ? {
@@ -401,7 +401,7 @@ export function createJsonRemoveTool(adapter: SqliteAdapter): ToolDefinition {
 
         return {
           success: true,
-          message: `Removed value at ${input.path} from ${table}.${column}`,
+          message: `Removed value(s) at ${paths.join(", ")} from ${table}.${column}`,
           rowsAffected: result.rowsAffected,
           ...(result.rowsAffected === 0
             ? {
