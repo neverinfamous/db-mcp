@@ -13,7 +13,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { sanitizeIdentifier, quoteSingleIdentifier } from "../../../../utils/index.js";
+import { quoteIdentifier, quoteSingleIdentifier } from "../../../../utils/index.js";
 import { formatHandlerError, ValidationError } from "../../../../utils/errors/index.js";
 import {
   VectorCountOutputSchema,
@@ -48,7 +48,7 @@ export function createVectorCountTool(adapter: SqliteAdapter): ToolDefinition {
         const input = VectorCountSchema.parse(params);
 
         // Validate and quote table name
-        const table = sanitizeIdentifier(input.table);
+        const table = quoteIdentifier(input.table);
 
         let sql = `SELECT COUNT(*) as count FROM ${table}`;
         if (input.dimensions !== undefined) {
@@ -101,7 +101,7 @@ export function createVectorStatsTool(adapter: SqliteAdapter): ToolDefinition {
         const queryParams: unknown[] = [];
 
         // Validate and quote identifiers
-        const table = sanitizeIdentifier(input.table);
+        const table = quoteIdentifier(input.table);
         const vectorColumn = quoteSingleIdentifier(input.vectorColumn);
         const condition = `CASE WHEN json_valid(${vectorColumn}, 9) THEN json_array_length(${vectorColumn}) > 0 AND NOT EXISTS (SELECT 1 FROM json_each(${vectorColumn}) WHERE type NOT IN ('integer', 'real')) WHEN typeof(${vectorColumn}) = 'blob' THEN length(${vectorColumn}) % 4 = 0 AND length(${vectorColumn}) > 0 ELSE 0 END`;
 
@@ -206,7 +206,7 @@ export function createVectorDimensionsTool(
         const input = VectorDimensionsSchema.parse(params);
 
         // Validate table and column exist before returning inferred dimensions
-        const quotedTable = sanitizeIdentifier(input.table);
+        const quotedTable = quoteIdentifier(input.table);
         const quotedCol = quoteSingleIdentifier(input.vectorColumn);
         await adapter.executeReadQuery(`SELECT ${quotedCol} FROM ${quotedTable} LIMIT 0`);
 
@@ -214,7 +214,7 @@ export function createVectorDimensionsTool(
         const { expectedDims, uniform } = await validateDimensions(
           adapter,
           input.table,
-          sanitizeIdentifier(input.table),
+          quoteIdentifier(input.table),
           input.vectorColumn,
         );
 
