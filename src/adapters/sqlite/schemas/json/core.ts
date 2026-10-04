@@ -105,22 +105,16 @@ export const JsonQuerySchema = z.object({
   table: z.string().describe("Table name"),
   column: z.string().describe("JSON column name"),
   filterPaths: z
-    .union([
-      z.string().transform((val, ctx) => {
+    .preprocess((val) => {
+      if (typeof val === "string") {
         try {
-          const parsed = JSON.parse(val) as unknown;
-          if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-            ctx.addIssue({ code: "custom", message: "filterPaths string must parse to a JSON object" });
-            return z.NEVER;
-          }
-          return parsed as Record<string, unknown>;
+          return JSON.parse(val) as unknown;
         } catch {
-          ctx.addIssue({ code: "custom", message: "Invalid JSON string for filterPaths" });
-          return z.NEVER;
+          return val;
         }
-      }),
-      z.record(z.string(), z.unknown()),
-    ])
+      }
+      return val;
+    }, z.record(z.string(), z.unknown(), { message: "filterPaths must be a JSON object" }))
     .optional()
     .describe("Path-value filters"),
   selectPaths: z.array(z.string()).max(100).optional().describe("Paths to select"),
