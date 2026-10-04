@@ -72,9 +72,9 @@ export function createSpatialQueryTool(
           rowCount: result.rows?.length ?? 0,
           rows: result.rows,
         };
-      } catch (error: unknown) {
+      } catch (error: any) {
         const msg = error instanceof Error ? error.message : String(error);
-        if (msg.includes("does not return data")) {
+        if (msg.includes("does not return data") || error?.code === "DB_READ_ONLY_VIOLATION" || msg.includes("Read-only mode")) {
           return {
             success: false,
             error:
