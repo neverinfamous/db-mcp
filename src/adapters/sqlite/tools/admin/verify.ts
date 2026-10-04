@@ -302,7 +302,7 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
           const queryParts = batch.map((row) => {
             const idxName = (row["name"] as string).replace(/'/g, "''");
             const idxSchema = row["schema"] as string;
-            return `SELECT '${idxName}' as idxName, seqno, name as colName FROM ${quoteIdentifier(idxSchema)}.pragma_index_info('${idxName}')`;
+            return `SELECT '${idxSchema}' as schemaName, '${idxName}' as idxName, seqno, name as colName FROM ${quoteIdentifier(idxSchema)}.pragma_index_info('${idxName}')`;
           });
           
           if (queryParts.length === 0) continue;
@@ -311,10 +311,12 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
             const colResult = await adapter.executeReadQuery(queryParts.join(" UNION ALL "));
             for (const cRow of colResult.rows ?? []) {
               const idxName = cRow["idxName"] as string;
-              let cols = columnsByIndex.get(idxName);
+              const schemaName = cRow["schemaName"] as string;
+              const key = `${schemaName}.${idxName}`;
+              let cols = columnsByIndex.get(key);
               if (!cols) {
                 cols = [];
-                columnsByIndex.set(idxName, cols);
+                columnsByIndex.set(key, cols);
               }
               const colName = cRow["colName"];
               const finalColName = (typeof colName === "string" && colName !== "") ? colName : "<expression>";
@@ -332,6 +334,7 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
                 const infoRes = await adapter.executeReadQuery(
                   `PRAGMA ${quoteIdentifier(idxSchema)}.index_info(${quoteSingleIdentifier(idxName)})`
                 );
+                const key = `${idxSchema}.${idxName}`;
                 const cols = (infoRes.rows ?? []).map((col) => {
                   const cName = col["name"];
                   return {
@@ -339,7 +342,7 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
                     seqno: Number(col["seqno"] ?? 0),
                   };
                 });
-                columnsByIndex.set(idxName, cols);
+                columnsByIndex.set(key, cols);
               } catch {
                 // Ignore errors for individual indexes
               }
@@ -349,16 +352,17 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
 
         const tablesMap = new Map<string, string>();
         for (const row of validIndexes) {
-          tablesMap.set(row["table"] as string, row["schema"] as string);
+          tablesMap.set(`${row["schema"] as string}.${row["table"] as string}`, row["schema"] as string);
         }
         const tableEntries = Array.from(tablesMap.entries());
 
         const indexMetadata = new Map<string, { unique: boolean; partial: boolean }>();
         for (let i = 0; i < tableEntries.length; i += BATCH_SIZE) {
           const batch = tableEntries.slice(i, i + BATCH_SIZE);
-          const queryParts = batch.map(([tableName, tblSchema]) => {
+          const queryParts = batch.map(([schemaTable, tblSchema]) => {
+            const tableName = schemaTable.substring(tblSchema.length + 1);
             const tName = tableName.replace(/'/g, "''");
-            return `SELECT name, "unique", partial FROM ${quoteIdentifier(tblSchema)}.pragma_index_list('${tName}')`;
+            return `SELECT '${tblSchema}' as schemaName, name, "unique", partial FROM ${quoteIdentifier(tblSchema)}.pragma_index_list('${tName}')`;
           });
           
           if (queryParts.length === 0) continue;
@@ -366,18 +370,22 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
           try {
             const listResult = await adapter.executeReadQuery(queryParts.join(" UNION ALL "));
             for (const lRow of listResult.rows ?? []) {
-              indexMetadata.set(lRow["name"] as string, {
+              const schemaName = lRow["schemaName"] as string;
+              const key = `${schemaName}.${lRow["name"] as string}`;
+              indexMetadata.set(key, {
                 unique: Boolean(lRow["unique"]),
                 partial: Boolean(lRow["partial"])
               });
             }
           } catch {
             // Fallback to sequential if UNION ALL table-valued functions fail
-            for (const [tableName, tblSchema] of batch) {
+            for (const [schemaTable, tblSchema] of batch) {
+              const tableName = schemaTable.substring(tblSchema.length + 1);
               try {
                 const res = await adapter.executeReadQuery(`PRAGMA ${quoteIdentifier(tblSchema)}.index_list(${quoteSingleIdentifier(tableName)})`);
                 for (const lRow of res.rows ?? []) {
-                  indexMetadata.set(lRow["name"] as string, {
+                  const key = `${tblSchema}.${lRow["name"] as string}`;
+                  indexMetadata.set(key, {
                     unique: Boolean(lRow["unique"]),
                     partial: Boolean(lRow["partial"])
                   });
@@ -392,15 +400,17 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
         for (const row of validIndexes) {
           const indexName = row["name"] as string;
           const tableName = row["table"] as string;
+          const schemaName = row["schema"] as string;
+          const key = `${schemaName}.${indexName}`;
           
-          const meta = indexMetadata.get(indexName) ?? { unique: false, partial: false };
+          const meta = indexMetadata.get(key) ?? { unique: false, partial: false };
 
           indexes.push({
             name: indexName,
             table: tableName,
             unique: meta.unique,
             partial: meta.partial,
-            columns: (columnsByIndex.get(indexName) ?? []).sort((a, b) => a.seqno - b.seqno),
+            columns: (columnsByIndex.get(key) ?? []).sort((a, b) => a.seqno - b.seqno),
           });
         }
 
