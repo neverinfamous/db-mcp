@@ -87,6 +87,15 @@ export function createJsonInsertTool(adapter: SqliteAdapter): ToolDefinition {
 
         if (input.otherColumns && Object.keys(input.otherColumns).length > 0) {
           const keys = Object.keys(input.otherColumns);
+          
+          if (keys.includes(input.column)) {
+            throw new ValidationError(
+              `otherColumns cannot contain the primary JSON column '${input.column}'`,
+              "VALIDATION_ERROR",
+              { suggestion: "Remove the primary JSON column from otherColumns." }
+            );
+          }
+          
           const safeKeys = keys.map(quoteIdentifier);
           const placeholders = keys.map(() => '?');
           const allCols = [safeColumn, ...safeKeys].join(", ");
