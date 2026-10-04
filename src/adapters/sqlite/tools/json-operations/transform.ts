@@ -387,7 +387,13 @@ export function createJsonNormalizeColumnTool(
         const isValidExpr = isJsonbSupported() ? `json_valid(${column}, 15)` : `json_valid(${column})`;
         
         // Fetch table info to check for primary keys
-        const tableInfo = await adapter.executeReadQuery(`PRAGMA table_info(${table})`);
+        let tableInfoSql = "SELECT * FROM pragma_table_info(?)";
+        const tableInfoParams: unknown[] = [tableName];
+        if (schema) {
+          tableInfoSql = "SELECT * FROM pragma_table_info(?, ?)";
+          tableInfoParams.push(schema);
+        }
+        const tableInfo = await adapter.executeReadQuery(tableInfoSql, tableInfoParams);
         const pkColumns = (tableInfo.rows ?? [])
           .filter((r) => Number(r["pk"]) > 0)
           .sort((a, b) => Number(a["pk"]) - Number(b["pk"]))

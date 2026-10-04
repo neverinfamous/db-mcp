@@ -20,7 +20,7 @@ import type {
 } from "../../../../types/index.js";
 import { readOnly, write } from "../../../../utils/annotations.js";
 import {
-  sanitizeIdentifier,
+  quoteIdentifier,
   validateJsonPath,
 } from "../../../../utils/index.js";
 import { validateColumnExists } from "../column-validation.js";
@@ -121,8 +121,8 @@ export function createJsonExtractTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         validateJsonPath(input.path);
         // Validate and quote identifiers
-        const table = sanitizeIdentifier(input.table);
-        const column = sanitizeIdentifier(input.column);
+        const table = quoteIdentifier(input.table);
+        const column = quoteIdentifier(input.column);
         await validateColumnExists(adapter, input.table, input.column);
 
         const isValidExpr = isJsonbSupported() ? `json_error_position(${column}) = 0` : `json_valid(${column}) = 1`;
@@ -198,8 +198,8 @@ export function createJsonSetTool(adapter: SqliteAdapter): ToolDefinition {
 
       try {
         // Validate and quote identifiers
-        const table = sanitizeIdentifier(input.table);
-        const column = sanitizeIdentifier(input.column);
+        const table = quoteIdentifier(input.table);
+        const column = quoteIdentifier(input.column);
         await validateColumnExists(adapter, input.table, input.column);
         const sets = input.sets ?? (input.path !== undefined && input.value !== undefined ? [{ path: input.path, value: input.value }] : []);
         if (sets.length === 0) {
@@ -323,8 +323,8 @@ export function createJsonRemoveTool(adapter: SqliteAdapter): ToolDefinition {
 
       try {
         // Validate and quote identifiers
-        const table = sanitizeIdentifier(input.table);
-        const column = sanitizeIdentifier(input.column);
+        const table = quoteIdentifier(input.table);
+        const column = quoteIdentifier(input.column);
         await validateColumnExists(adapter, input.table, input.column);
         const paths = input.paths ?? (input.path !== undefined ? [input.path] : []);
         if (paths.length === 0) {
@@ -441,8 +441,8 @@ export function createJsonTypeTool(adapter: SqliteAdapter): ToolDefinition {
 
       try {
         // Validate and quote identifiers
-        const table = sanitizeIdentifier(input.table);
-        const column = sanitizeIdentifier(input.column);
+        const table = quoteIdentifier(input.table);
+        const column = quoteIdentifier(input.column);
         await validateColumnExists(adapter, input.table, input.column);
 
         const path = input.path ?? "$";
@@ -501,8 +501,8 @@ export function createJsonArrayLengthTool(
 
       try {
         // Validate and quote identifiers
-        const table = sanitizeIdentifier(input.table);
-        const column = sanitizeIdentifier(input.column);
+        const table = quoteIdentifier(input.table);
+        const column = quoteIdentifier(input.column);
         await validateColumnExists(adapter, input.table, input.column);
 
         const path = input.path ?? "$";
@@ -561,8 +561,8 @@ export function createJsonArrayAppendTool(
 
       try {
         // Validate and quote identifiers
-        const table = sanitizeIdentifier(input.table);
-        const column = sanitizeIdentifier(input.column);
+        const table = quoteIdentifier(input.table);
+        const column = quoteIdentifier(input.column);
         await validateColumnExists(adapter, input.table, input.column);
         const path = input.path ?? "$";
         validateJsonPath(path);
