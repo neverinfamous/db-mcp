@@ -5,6 +5,15 @@ import { formatHandlerError, ValidationError } from "../../../utils/errors/index
 import { TransactionExecuteOutputSchema } from "../../sqlite/schemas/index.js";
 import type { NativeSqliteAdapter } from "../native-sqlite-adapter.js";
 
+const coerceBoolean = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    const lower = val.toLowerCase();
+    if (lower === "true" || lower === "1") return true;
+    if (lower === "false" || lower === "0") return false;
+  }
+  return val;
+};
+
 const ExecuteInTransactionSchema = z.object({
       statements: z
         .preprocess(
@@ -13,9 +22,10 @@ const ExecuteInTransactionSchema = z.object({
         )
         .describe("Array of SQL statements to execute in order"),
       rollbackOnError: z
-        .boolean()
-        .optional()
-        .default(true)
+        .preprocess(
+          coerceBoolean,
+          z.boolean().optional().default(true)
+        )
         .describe("If true, rollback all changes when any statement fails"),
     }).strict();
 
