@@ -73,7 +73,10 @@ export function createTextConcatTool(adapter: SqliteAdapter): ToolDefinition {
             isRowidError = true;
           }
           if (isRowidError) {
-            const tableInfo = await adapter.executeReadQuery(`PRAGMA table_info(${table})`);
+            const parsedRef = parseTableReference(input.table);
+            const pragmaTable = quoteIdentifier(parsedRef.table);
+            const pragmaSchema = parsedRef.schema ? quoteIdentifier(parsedRef.schema) + "." : "";
+            const tableInfo = await adapter.executeReadQuery(`PRAGMA ${pragmaSchema}table_info(${pragmaTable})`);
             const pkCol = tableInfo.rows?.find((r) => "pk" in r && Number(r['pk']) > 0);
             let fallbackSql;
             if (pkCol?.["name"] !== undefined && typeof pkCol["name"] === "string") {
@@ -228,7 +231,10 @@ export function createTextTrimTool(adapter: SqliteAdapter): ToolDefinition {
             isRowidError = true;
           }
           if (isRowidError) {
-            const tableInfo = await adapter.executeReadQuery(`PRAGMA table_info(${table})`);
+            const parsedRef = parseTableReference(tableStr);
+            const pragmaTable = quoteIdentifier(parsedRef.table);
+            const pragmaSchema = parsedRef.schema ? quoteIdentifier(parsedRef.schema) + "." : "";
+            const tableInfo = await adapter.executeReadQuery(`PRAGMA ${pragmaSchema}table_info(${pragmaTable})`);
             const pkCol = tableInfo.rows?.find((r) => "pk" in r && Number(r['pk']) > 0);
             let fallbackSql;
             if (pkCol?.["name"] !== undefined && typeof pkCol["name"] === "string") {
@@ -340,7 +346,10 @@ export function createTextCaseTool(adapter: SqliteAdapter): ToolDefinition {
             isRowidError = true;
           }
           if (isRowidError) {
-            const tableInfo = await adapter.executeReadQuery(`PRAGMA table_info(${table})`);
+            const parsedRef = parseTableReference(input.table);
+            const pragmaTable = quoteIdentifier(parsedRef.table);
+            const pragmaSchema = parsedRef.schema ? quoteIdentifier(parsedRef.schema) + "." : "";
+            const tableInfo = await adapter.executeReadQuery(`PRAGMA ${pragmaSchema}table_info(${pragmaTable})`);
             const pkCol = tableInfo.rows?.find((r) => "pk" in r && Number(r['pk']) > 0);
             let fallbackSql;
             if (pkCol?.["name"] !== undefined && typeof pkCol["name"] === "string") {

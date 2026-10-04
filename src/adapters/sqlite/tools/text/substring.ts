@@ -7,7 +7,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { quoteIdentifier } from "../../../../utils/index.js";
+import { quoteIdentifier, parseTableReference } from "../../../../utils/identifiers.js";
 import {
   formatHandlerError, isDbMcpError,
 } from "../../../../utils/errors/index.js";
@@ -75,7 +75,10 @@ export function createTextSubstringTool(
             isRowidError = true;
           }
           if (isRowidError) {
-            const tableInfo = await adapter.executeReadQuery(`PRAGMA table_info(${table})`);
+            const parsedRef = parseTableReference(input.table);
+            const pragmaTable = quoteIdentifier(parsedRef.table);
+            const pragmaSchema = parsedRef.schema ? quoteIdentifier(parsedRef.schema) + "." : "";
+            const tableInfo = await adapter.executeReadQuery(`PRAGMA ${pragmaSchema}table_info(${pragmaTable})`);
             const pkCol = tableInfo.rows?.find((r) => "pk" in r && Number(r['pk']) > 0);
             let fallbackSql;
             if (pkCol?.["name"] !== undefined && typeof pkCol["name"] === "string") {
