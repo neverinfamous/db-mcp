@@ -366,7 +366,7 @@ export const VectorDistanceSchema = z.preprocess(
         return val;
       },
       z.enum(["cosine", "euclidean", "dot"]).optional().default("cosine"),
-    ),
+    ).describe("Distance metric"),
   }),
 );
 
@@ -380,12 +380,12 @@ export const VectorBatchStoreSchema = z.preprocess(
       coerceArray,
       z.array(
         z.object({
-          id: z.union([z.string(), z.number()]),
-          vector: z.preprocess(coerceNumberArray, z.array(z.number()).min(1)),
-          metadata: z.record(z.string(), z.unknown()).optional(),
+          id: z.union([z.string(), z.number()]).describe("Row identifier"),
+          vector: z.preprocess(coerceNumberArray, z.array(z.number()).min(1).describe("Vector data as array of numbers")).describe("Vector data"),
+          metadata: z.record(z.string(), z.unknown()).optional().describe("Additional columns to store"),
         }),
       ),
-    ),
+    ).describe("Array of items to store"),
   }),
 );
 
@@ -428,7 +428,7 @@ export const VectorStatsSchema = z.preprocess(
   z.object({
     table: z.string().describe("Table name"),
     vectorColumn: z.string().describe("Vector column name"),
-    sampleSize: z.preprocess(coerceNumber, z.number().int().min(1).max(100000).optional().default(100)),
+    sampleSize: z.preprocess(coerceNumber, z.number().int().min(1).max(100000).optional().default(100)).describe("Sample size for stats calculation"),
   }),
 );
 
