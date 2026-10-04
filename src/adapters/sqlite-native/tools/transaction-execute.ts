@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { RequestContext, ToolDefinition } from "../../../types/index.js";
 import { write } from "../../../utils/annotations.js";
-import { formatHandlerError, ValidationError } from "../../../utils/errors/index.js";
+import { formatHandlerError, ValidationError, TransactionError } from "../../../utils/errors/index.js";
 import { TransactionExecuteOutputSchema } from "../../sqlite/schemas/index.js";
 import type { NativeSqliteAdapter } from "../native-sqlite-adapter.js";
 
@@ -148,7 +148,7 @@ export function createExecuteInTransactionTool(adapter: NativeSqliteAdapter): To
                   statement: "ABORTED",
                   error: "Transaction was dropped. Halting further execution.",
                 });
-                throw new Error("Transaction dropped");
+                throw new TransactionError("Transaction dropped", "TRANSACTION_ABORTED");
               }
             }
           } catch (error: unknown) {
@@ -171,7 +171,7 @@ export function createExecuteInTransactionTool(adapter: NativeSqliteAdapter): To
                   statement: "ABORTED",
                   error: "Transaction was automatically aborted by SQLite. Halting further execution.",
                 });
-                throw new Error("Transaction aborted by SQLite", { cause: error });
+                throw new TransactionError("Transaction aborted by SQLite", "TRANSACTION_ABORTED", { cause: error instanceof Error ? error : new Error(String(error)) });
               }
             }
             
