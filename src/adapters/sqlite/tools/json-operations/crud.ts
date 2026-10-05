@@ -634,7 +634,8 @@ export function createJsonArrayAppendTool(
           if (cleanPath === '') cleanPath = '$';
         }
 
-        const defaultObj = cleanPath === '$' ? '[]' : '{}';
+        const isArrayPath = cleanPath.startsWith('$[') || cleanPath === '$';
+        const defaultObj = isArrayPath ? '[]' : '{}';
         const safeCol = `ifnull(nullif(nullif(${column}, ''), X''), '${defaultObj}')`;
         const isValidExpr = isJsonbSupported() ? `json_error_position(${safeCol}) = 0` : `json_valid(${safeCol}) = 1`;
         const checkSql = `SELECT count(*) as count FROM ${table} WHERE ${isValidExpr} AND json_type(${safeCol}, ?) NOT IN ('array') AND json_type(${safeCol}, ?) IS NOT NULL${whereSql ? " AND (" + whereSql + ")" : ""}`;
