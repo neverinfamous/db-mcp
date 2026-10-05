@@ -103,7 +103,7 @@ export function createSpatialTableTool(
 
         // Validate dimension
         const validDimensions = ["XY", "XYZ", "XYM", "XYZM", "2D", "3D"];
-        const dimension = input.dimension.trim().toUpperCase();
+        let dimension = input.dimension.trim().toUpperCase();
         if (!validDimensions.includes(dimension)) {
           return {
             success: false,
@@ -113,6 +113,10 @@ export function createSpatialTableTool(
             recoverable: false,
           };
         }
+        
+        // Normalize 2D/3D to XY/XYZ because AddGeometryColumn only accepts XY/XYZ/XYM/XYZM
+        if (dimension === "2D") dimension = "XY";
+        if (dimension === "3D") dimension = "XYZ";
 
         // Check if table already exists (case-insensitive to match SQLite behavior)
         const existsCheck = await adapter.executeReadQuery(
