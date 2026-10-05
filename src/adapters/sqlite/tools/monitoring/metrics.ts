@@ -177,7 +177,7 @@ export function createMemoryUsageTool(adapter: SqliteAdapter): ToolDefinition {
           // ignore
         }
 
-        if (!isMemoryDb) {
+        if (!isMemoryDb && targetDbName === "main") {
           const configuredPath = adapter.getConfiguredPath();
           if (
             configuredPath === ":memory:" ||
