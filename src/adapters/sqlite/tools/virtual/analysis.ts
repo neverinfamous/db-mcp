@@ -172,10 +172,14 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
             let exists = isSys;
             if (!exists) {
               const schemaPrefix = dbName === "main" ? "" : `${quoteIdentifier(dbName)}.`;
-              const tableCheck = await adapter.executeQuery(
-                `SELECT name FROM ${schemaPrefix}sqlite_master WHERE type IN ('table', 'index') AND name='${tableName.replace(/'/g, "''")}'`
-              );
-              exists = !!(tableCheck.rows && tableCheck.rows.length > 0);
+              try {
+                const tableCheck = await adapter.executeQuery(
+                  `SELECT name FROM ${schemaPrefix}sqlite_master WHERE type IN ('table', 'index') AND name='${tableName.replace(/'/g, "''")}'`
+                );
+                exists = !!(tableCheck.rows && tableCheck.rows.length > 0);
+              } catch {
+                exists = false;
+              }
             }
             if (!exists) {
               throw new ResourceNotFoundError(
@@ -221,10 +225,14 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
           let exists = isSys;
           if (!exists) {
             const schemaPrefix = dbName === "main" ? "" : `${quoteIdentifier(dbName)}.`;
-            const tableCheck = await adapter.executeQuery(
-              `SELECT name FROM ${schemaPrefix}sqlite_master WHERE type IN ('table', 'index') AND name='${tableName.replace(/'/g, "''")}'`
-            );
-            exists = !!(tableCheck.rows && tableCheck.rows.length > 0);
+            try {
+              const tableCheck = await adapter.executeQuery(
+                `SELECT name FROM ${schemaPrefix}sqlite_master WHERE type IN ('table', 'index') AND name='${tableName.replace(/'/g, "''")}'`
+              );
+              exists = !!(tableCheck.rows && tableCheck.rows.length > 0);
+            } catch {
+              exists = false;
+            }
           }
           if (!exists) {
             throw new ResourceNotFoundError(
@@ -275,12 +283,16 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
           // Check if table exists
           const isSys = escapedTable === 'sqlite_master' || escapedTable === 'sqlite_schema' || escapedTable === 'sqlite_temp_master' || escapedTable === 'sqlite_temp_schema';
           let exists = isSys;
-          let tableCheck: { rows?: Record<string, unknown>[] };
+          let tableCheck: { rows?: Record<string, unknown>[] } = {};
           if (!exists) {
-            tableCheck = await adapter.executeReadQuery(
-              `SELECT name, type FROM ${schemaPrefix}sqlite_master WHERE type IN ('table', 'index') AND name='${escapedTable}'`,
-            );
-            exists = !!(tableCheck.rows && tableCheck.rows.length > 0);
+            try {
+              tableCheck = await adapter.executeReadQuery(
+                `SELECT name, type FROM ${schemaPrefix}sqlite_master WHERE type IN ('table', 'index') AND name='${escapedTable}'`,
+              );
+              exists = !!(tableCheck.rows && tableCheck.rows.length > 0);
+            } catch {
+              exists = false;
+            }
           } else {
             tableCheck = { rows: [{ type: 'table' }] };
           }
