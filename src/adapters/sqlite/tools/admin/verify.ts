@@ -312,7 +312,7 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
             for (const cRow of colResult.rows ?? []) {
               const idxName = cRow["idxName"] as string;
               const schemaName = cRow["schemaName"] as string;
-              const key = `${schemaName}.${idxName}`;
+              const key = JSON.stringify([schemaName, idxName]);
               let cols = columnsByIndex.get(key);
               if (!cols) {
                 cols = [];
@@ -334,7 +334,7 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
                 const infoRes = await adapter.executeReadQuery(
                   `PRAGMA ${quoteIdentifier(idxSchema)}.index_info(${quoteSingleIdentifier(idxName)})`
                 );
-                const key = `${idxSchema}.${idxName}`;
+                const key = JSON.stringify([idxSchema, idxName]);
                 const cols = (infoRes.rows ?? []).map((col) => {
                   const cName = col["name"];
                   return {
@@ -350,17 +350,16 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
 
-        const tablesMap = new Map<string, string>();
+        const tablesSet = new Set<string>();
         for (const row of validIndexes) {
-          tablesMap.set(`${row["schema"] as string}.${row["table"] as string}`, row["schema"] as string);
+          tablesSet.add(JSON.stringify([row["schema"], row["table"]]));
         }
-        const tableEntries = Array.from(tablesMap.entries());
+        const tableEntries = Array.from(tablesSet).map(s => JSON.parse(s) as [string, string]);
 
         const indexMetadata = new Map<string, { unique: boolean; partial: boolean }>();
         for (let i = 0; i < tableEntries.length; i += BATCH_SIZE) {
           const batch = tableEntries.slice(i, i + BATCH_SIZE);
-          const queryParts = batch.map(([schemaTable, tblSchema]) => {
-            const tableName = schemaTable.substring(tblSchema.length + 1);
+          const queryParts = batch.map(([tblSchema, tableName]) => {
             const tName = tableName.replace(/'/g, "''");
             return `SELECT '${tblSchema}' as schemaName, name, "unique", partial FROM ${quoteIdentifier(tblSchema)}.pragma_index_list('${tName}')`;
           });
@@ -371,7 +370,7 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
             const listResult = await adapter.executeReadQuery(queryParts.join(" UNION ALL "));
             for (const lRow of listResult.rows ?? []) {
               const schemaName = lRow["schemaName"] as string;
-              const key = `${schemaName}.${lRow["name"] as string}`;
+              const key = JSON.stringify([schemaName, lRow["name"]]);
               indexMetadata.set(key, {
                 unique: Boolean(lRow["unique"]),
                 partial: Boolean(lRow["partial"])
@@ -379,12 +378,11 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
             }
           } catch {
             // Fallback to sequential if UNION ALL table-valued functions fail
-            for (const [schemaTable, tblSchema] of batch) {
-              const tableName = schemaTable.substring(tblSchema.length + 1);
+            for (const [tblSchema, tableName] of batch) {
               try {
                 const res = await adapter.executeReadQuery(`PRAGMA ${quoteIdentifier(tblSchema)}.index_list(${quoteSingleIdentifier(tableName)})`);
                 for (const lRow of res.rows ?? []) {
-                  const key = `${tblSchema}.${lRow["name"] as string}`;
+                  const key = JSON.stringify([tblSchema, lRow["name"]]);
                   indexMetadata.set(key, {
                     unique: Boolean(lRow["unique"]),
                     partial: Boolean(lRow["partial"])
@@ -401,7 +399,7 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
           const indexName = row["name"] as string;
           const tableName = row["table"] as string;
           const schemaName = row["schema"] as string;
-          const key = `${schemaName}.${indexName}`;
+          const key = JSON.stringify([schemaName, indexName]);
           
           const meta = indexMetadata.get(key) ?? { unique: false, partial: false };
 
