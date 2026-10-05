@@ -90,6 +90,7 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
         `;
       }
 
+      let addedSchemaParam = false;
       if (input.table !== undefined) {
         // Validate table name (validate the original input to ensure it's a safe identifier pattern)
         try {
@@ -111,6 +112,7 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
           if (!schemaPrefix) {
             sql += ` AND schema_name = ? COLLATE NOCASE`;
             schemaPrefix = resolved.schema;
+            addedSchemaParam = true;
           }
         } catch (error: unknown) {
           return formatHandlerError(error);
@@ -123,7 +125,7 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         const queryParams = [];
         if (input.table !== undefined && actualTableName !== undefined) {
-          if (schemaPrefix) queryParams.push(schemaPrefix);
+          if (addedSchemaParam && schemaPrefix) queryParams.push(schemaPrefix);
           queryParams.push(actualTableName);
         }
         result = await adapter.executeReadQuery(
