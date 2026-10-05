@@ -181,11 +181,11 @@ export const TextSubstringSchema = z.object({
   column: z.string().describe("Column to extract from"),
   start: z.preprocess(
     coerceNumber,
-    z.number().describe("Start position (1-indexed)"),
+    z.number().int().describe("Start position (1-indexed)"),
   ),
   length: z.preprocess(
     coerceNumber,
-    z.number().optional().describe("Number of characters"),
+    z.number().int().optional().describe("Number of characters"),
   ),
   conditions: z
     .array(WhereConditionSchema)
