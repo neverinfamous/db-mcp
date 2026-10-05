@@ -126,11 +126,18 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
 
         const contentParsed = parseTableReference(effectiveContentTable);
         let resolvedContentTable = effectiveContentTable;
-        if (!contentParsed.schema && tSchema) {
-          resolvedContentTable = `${tSchema}.${contentParsed.table}`;
-        } else if (contentParsed.schema && tSchema && contentParsed.schema.toLowerCase() !== tSchema.toLowerCase()) {
+        
+        const effectiveTSchema = tSchema || "main";
+        const effectiveCSchema = contentParsed.schema || "main";
+        
+        if (effectiveCSchema.toLowerCase() !== effectiveTSchema.toLowerCase()) {
           throw new ValidationError(`FTS table '${targetTableName}' and content table '${effectiveContentTable}' must be in the same schema.`);
         }
+        
+        if (!contentParsed.schema && tSchema) {
+          resolvedContentTable = `${tSchema}.${contentParsed.table}`;
+        }
+        
         const cSchema = contentParsed.schema ?? tSchema;
         const baseContentName = contentParsed.table;
 
