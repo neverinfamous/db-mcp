@@ -105,12 +105,12 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
       let quotedTable: string;
       try {
         quotedTable = quoteIdentifier(input.table);
-      } catch {
+      } catch (error: unknown) {
         const truncatedTable = input.table.length > 50 ? input.table.substring(0, 50) + "..." : input.table;
         return {
           ...formatHandlerError(
             new ValidationError(
-              `Invalid table name '${truncatedTable}': must be a non-empty string`,
+              `Invalid table name '${truncatedTable}': ${error instanceof Error ? error.message : "invalid identifier"}`,
             ),
           ),
           sql: "",
@@ -213,12 +213,12 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
             }
             try {
               quoteIdentifier(input.column);
-            } catch {
+            } catch (error: unknown) {
               const truncatedCol = input.column.length > 50 ? input.column.substring(0, 50) + "..." : input.column;
               return {
                 ...formatHandlerError(
                   new ValidationError(
-                    `Invalid column name '${truncatedCol}': contains null bytes or exceeds max length`,
+                    `Invalid column name '${truncatedCol}': ${error instanceof Error ? error.message : "invalid identifier"}`,
                   ),
                 ),
                 sql: "",
@@ -373,12 +373,12 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
             }
             try {
               quoteIdentifier(input.newName);
-            } catch {
+            } catch (error: unknown) {
               const truncatedNewName = input.newName.length > 50 ? input.newName.substring(0, 50) + "..." : input.newName;
               return {
                 ...formatHandlerError(
                   new ValidationError(
-                    `Invalid new column name '${truncatedNewName}': contains null bytes or exceeds max length`,
+                    `Invalid new column name '${truncatedNewName}': ${error instanceof Error ? error.message : "invalid identifier"}`,
                   ),
                 ),
                 sql: "",
@@ -503,12 +503,12 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
             try {
               validateIdentifier(input.newName);
               quoteIdentifier(input.newName);
-            } catch {
+            } catch (error: unknown) {
               const truncatedNewName = input.newName.length > 50 ? input.newName.substring(0, 50) + "..." : input.newName;
               return {
                 ...formatHandlerError(
                   new ValidationError(
-                    `Invalid new table name '${truncatedNewName}': contains null bytes or exceeds max length`,
+                    `Invalid new table name '${truncatedNewName}': ${error instanceof Error ? error.message : "invalid identifier"}`,
                   ),
                 ),
                 sql: "",
