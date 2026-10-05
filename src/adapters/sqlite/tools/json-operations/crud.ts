@@ -201,7 +201,13 @@ export function createJsonSetTool(adapter: SqliteAdapter): ToolDefinition {
         const table = quoteIdentifier(input.table);
         const column = quoteIdentifier(input.column);
         await validateColumnExists(adapter, input.table, input.column);
-        const sets = input.sets ?? (input.path !== undefined && input.value !== undefined ? [{ path: input.path, value: input.value }] : []);
+        const sets: { path: string; value: unknown }[] = [];
+        if (input.path !== undefined && input.value !== undefined) {
+          sets.push({ path: input.path, value: input.value });
+        }
+        if (input.sets && input.sets.length > 0) {
+          sets.push(...input.sets);
+        }
         if (sets.length === 0) {
           throw new ValidationError("Must provide path/value or sets array", "VALIDATION_ERROR");
         }
@@ -326,7 +332,13 @@ export function createJsonRemoveTool(adapter: SqliteAdapter): ToolDefinition {
         const table = quoteIdentifier(input.table);
         const column = quoteIdentifier(input.column);
         await validateColumnExists(adapter, input.table, input.column);
-        const paths = input.paths ?? (input.path !== undefined ? [input.path] : []);
+        const paths: string[] = [];
+        if (input.path !== undefined) {
+          paths.push(input.path);
+        }
+        if (input.paths && input.paths.length > 0) {
+          paths.push(...input.paths);
+        }
         if (paths.length === 0) {
           throw new ValidationError("Must provide path or paths array", "VALIDATION_ERROR");
         }
