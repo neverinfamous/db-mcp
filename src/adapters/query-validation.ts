@@ -193,7 +193,7 @@ export function validateQuery(sql: string, isReadOnly: boolean): void {
     const isMutatingPragma = /^\s*(?:WITH\s+[\s\S]+?)?PRAGMA\s+[^=]+\s*(?:=|\()/i.test(rootStmt);
     
     // Exception for read-only PRAGMAs that take arguments like PRAGMA schema.table_info('table')
-    const isReadOnlyPragmaFn = /^\s*(?:WITH\s+[\s\S]+?)?PRAGMA\s+(?:(?:[\w_"]+)\.)?(?:table_info|table_xinfo|index_list|index_info|index_xinfo|foreign_key_list)\s*\(/i.test(rootStmt);
+    const isReadOnlyPragmaFn = /^\s*(?:WITH\s+[\s\S]+?)?PRAGMA\s+(?:(?:[\w_"]+)\.)?(?:table_info|table_xinfo|index_list|index_info|index_xinfo|foreign_key_list|integrity_check|quick_check)\s*\(/i.test(rootStmt);
 
     if (isMutatingPragma && !isReadOnlyPragmaFn) {
       throw new ValidationError(
