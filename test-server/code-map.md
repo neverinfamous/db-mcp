@@ -431,3 +431,4 @@ catch (error) {
 | `stateless.spec.ts`                            | Stateless mode tests                                                                                                                                       |
 | `tools.spec.ts`                                | Core tool listing and invocation                                                                                                                           |
 | `native.spec.ts`, `wasm.spec.ts`               | Backend-specific tests                                                                                                                                     |
+\n- \src/adapters/sqlite/tools/json-operations/query.ts\: Fixed hardcoded 'group_val' logic bug in groupArray/groupObject validation.

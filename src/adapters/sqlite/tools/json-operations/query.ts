@@ -281,14 +281,22 @@ export function createJsonGroupArrayTool(
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 
+        const computeGroupAliasKey = () => {
+          if (!input.groupByColumn) return undefined;
+          if (input.allowExpressions) return "group_val";
+          const sanitized = sanitizeIdentifier(input.groupByColumn);
+          const alias = sanitized === '"object_result"' || sanitized === '"array_result"' ? '"group_val"' : sanitized;
+          return alias.replace(/^"|"$/g, '');
+        };
+        const groupAliasKey = computeGroupAliasKey();
         const parsedRows =
           result.rows?.map((row) => {
             const parsedRow: Record<string, unknown> = { ...row };
             if (Object.prototype.hasOwnProperty.call(parsedRow, "array_result")) {
               parsedRow["array_result"] = parseJsonValue(parsedRow["array_result"]);
             }
-            if (Object.prototype.hasOwnProperty.call(parsedRow, "group_val")) {
-              const gv = parsedRow["group_val"];
+            if (groupAliasKey && Object.prototype.hasOwnProperty.call(parsedRow, groupAliasKey)) {
+              const gv = parsedRow[groupAliasKey];
               if (gv instanceof Buffer || gv instanceof Uint8Array) {
                 throw new ValidationError(
                   "JSONB blob cannot be parsed directly. Use json() in SQL query.",
@@ -422,14 +430,22 @@ export function createJsonGroupObjectTool(
             throw error;
           }
 
-          const parsedRows =
+          const computeGroupAliasKey = () => {
+          if (!input.groupByColumn) return undefined;
+          if (input.allowExpressions) return "group_val";
+          const sanitized = sanitizeIdentifier(input.groupByColumn);
+          const alias = sanitized === '"object_result"' || sanitized === '"array_result"' ? '"group_val"' : sanitized;
+          return alias.replace(/^"|"$/g, '');
+        };
+        const groupAliasKey = computeGroupAliasKey();
+        const parsedRows =
             result.rows?.map((row) => {
               const parsedRow: Record<string, unknown> = { ...row };
               if (Object.prototype.hasOwnProperty.call(parsedRow, "object_result")) {
                 parsedRow["object_result"] = parseJsonValue(parsedRow["object_result"]);
               }
-              if (Object.prototype.hasOwnProperty.call(parsedRow, "group_val")) {
-                const gv = parsedRow["group_val"];
+              if (groupAliasKey && Object.prototype.hasOwnProperty.call(parsedRow, groupAliasKey)) {
+                const gv = parsedRow[groupAliasKey];
                 if (gv instanceof Buffer || gv instanceof Uint8Array) {
                   throw new DbMcpError(
                     "JSONB blob cannot be parsed directly. Use json() in SQL query.",
@@ -531,14 +547,22 @@ export function createJsonGroupObjectTool(
           }
         }
 
+        const computeGroupAliasKey = () => {
+          if (!input.groupByColumn) return undefined;
+          if (input.allowExpressions) return "group_val";
+          const sanitized = sanitizeIdentifier(input.groupByColumn);
+          const alias = sanitized === '"object_result"' || sanitized === '"array_result"' ? '"group_val"' : sanitized;
+          return alias.replace(/^"|"$/g, '');
+        };
+        const groupAliasKey = computeGroupAliasKey();
         const parsedRows =
           result.rows?.map((row) => {
             const parsedRow: Record<string, unknown> = { ...row };
             if (Object.prototype.hasOwnProperty.call(parsedRow, "object_result")) {
               parsedRow["object_result"] = parseJsonValue(parsedRow["object_result"]);
             }
-            if (Object.prototype.hasOwnProperty.call(parsedRow, "group_val")) {
-              const gv = parsedRow["group_val"];
+            if (groupAliasKey && Object.prototype.hasOwnProperty.call(parsedRow, groupAliasKey)) {
+              const gv = parsedRow[groupAliasKey];
               if (gv instanceof Buffer || gv instanceof Uint8Array) {
                 throw new DbMcpError(
                   "JSONB blob cannot be parsed directly. Use json() in SQL query.",
