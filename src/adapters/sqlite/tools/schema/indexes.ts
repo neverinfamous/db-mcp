@@ -330,6 +330,8 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
                 return formatHandlerError(
                   new ValidationError(
                     `Index '${actualIndexName}' already exists on a different table ('${existingTable}')`,
+                    "INDEX_EXISTS_ON_DIFFERENT_TABLE",
+                    { suggestion: "Choose a different index name, or drop the existing index first." }
                   )
                 );
               }
