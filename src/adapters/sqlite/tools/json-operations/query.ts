@@ -22,6 +22,8 @@ import { validateColumnExists } from "../column-validation.js";
 import {
   formatHandlerError,
   ValidationError,
+  DbMcpError,
+  ErrorCategory,
 } from "../../../../utils/errors/index.js";
 import {
   JsonKeysOutputSchema,
@@ -285,6 +287,15 @@ export function createJsonGroupArrayTool(
             if (Object.prototype.hasOwnProperty.call(parsedRow, "array_result")) {
               parsedRow["array_result"] = parseJsonValue(parsedRow["array_result"]);
             }
+            if (Object.prototype.hasOwnProperty.call(parsedRow, "group_val")) {
+              const gv = parsedRow["group_val"];
+              if (gv instanceof Buffer || gv instanceof Uint8Array) {
+                throw new ValidationError(
+                  "JSONB blob cannot be parsed directly. Use json() in SQL query.",
+                  "JSON_PARSE_ERROR"
+                );
+              }
+            }
             return parsedRow;
           }) ?? [];
 
@@ -417,6 +428,16 @@ export function createJsonGroupObjectTool(
               if (Object.prototype.hasOwnProperty.call(parsedRow, "object_result")) {
                 parsedRow["object_result"] = parseJsonValue(parsedRow["object_result"]);
               }
+              if (Object.prototype.hasOwnProperty.call(parsedRow, "group_val")) {
+                const gv = parsedRow["group_val"];
+                if (gv instanceof Buffer || gv instanceof Uint8Array) {
+                  throw new DbMcpError(
+                    "JSONB blob cannot be parsed directly. Use json() in SQL query.",
+                    "JSON_PARSE_ERROR",
+                    ErrorCategory.VALIDATION,
+                  );
+                }
+              }
               return parsedRow;
             }) ?? [];
 
@@ -515,6 +536,16 @@ export function createJsonGroupObjectTool(
             const parsedRow: Record<string, unknown> = { ...row };
             if (Object.prototype.hasOwnProperty.call(parsedRow, "object_result")) {
               parsedRow["object_result"] = parseJsonValue(parsedRow["object_result"]);
+            }
+            if (Object.prototype.hasOwnProperty.call(parsedRow, "group_val")) {
+              const gv = parsedRow["group_val"];
+              if (gv instanceof Buffer || gv instanceof Uint8Array) {
+                throw new DbMcpError(
+                  "JSONB blob cannot be parsed directly. Use json() in SQL query.",
+                  "JSON_PARSE_ERROR",
+                  ErrorCategory.VALIDATION,
+                );
+              }
             }
             return parsedRow;
           }) ?? [];
