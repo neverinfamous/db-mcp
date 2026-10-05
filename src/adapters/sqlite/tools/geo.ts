@@ -441,6 +441,8 @@ function createGeoClusterTool(adapter: SqliteAdapter): ToolDefinition {
 WITH normalized_points AS (
   SELECT 
     *,
+    CAST(${latColumn} AS REAL) as _geo_lat,
+    CAST(${lonColumn} AS REAL) as _geo_lon,
     CASE WHEN CAST(${lonColumn} AS REAL) < 0 THEN CAST(${lonColumn} AS REAL) + 360 ELSE CAST(${lonColumn} AS REAL) END as lon_360
   FROM ${table}
   ${whereSection}
@@ -448,7 +450,7 @@ WITH normalized_points AS (
 gridded_points AS (
   SELECT
     *,
-    ROUND(CAST(${latColumn} AS REAL) / ?) * ? as grid_lat,
+    ROUND(_geo_lat / ?) * ? as grid_lat,
     CASE 
       WHEN ROUND(lon_360 / ?) * ? >= 360 THEN ROUND(lon_360 / ?) * ? - 360 
       ELSE ROUND(lon_360 / ?) * ? 
@@ -465,12 +467,12 @@ SELECT
   grid_lat,
   grid_lon,
   COUNT(*) as point_count,
-  AVG(CAST(${latColumn} AS REAL)) as center_lat,
+  AVG(_geo_lat) as center_lat,
   AVG(
     CASE 
-      WHEN grid_lon > 90 AND CAST(${lonColumn} AS REAL) < 0 THEN CAST(${lonColumn} AS REAL) + 360
-      WHEN grid_lon < -90 AND CAST(${lonColumn} AS REAL) > 0 THEN CAST(${lonColumn} AS REAL) - 360
-      ELSE CAST(${lonColumn} AS REAL)
+      WHEN grid_lon > 90 AND _geo_lon < 0 THEN _geo_lon + 360
+      WHEN grid_lon < -90 AND _geo_lon > 0 THEN _geo_lon - 360
+      ELSE _geo_lon
     END
   ) as center_lon
 FROM final_grid
