@@ -256,8 +256,7 @@ export function createTextSentimentTool(
                 ? rawRowid
                 : typeof rawRowid === "string"
                   ? rawRowid
-                  : typeof rawRowid === "bigint"
-                    ? Number(rawRowid)
+                  : typeof rawRowid === "bigint" ? (rawRowid > BigInt(Number.MAX_SAFE_INTEGER) || rawRowid < BigInt(Number.MIN_SAFE_INTEGER) ? rawRowid.toString() : Number(rawRowid))
                     : undefined;
             
             const obj: { rowid?: number | string; sentiment: string; score: number; confidence: string; positiveCount: number; negativeCount: number; matchedPositive?: string[]; matchedNegative?: string[] } = {

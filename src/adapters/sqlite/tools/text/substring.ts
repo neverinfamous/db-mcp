@@ -103,8 +103,7 @@ export function createTextSubstringTool(
             const rowid =
               typeof rawRowid === "number"
                 ? rawRowid
-                : typeof rawRowid === "bigint"
-                  ? Number(rawRowid)
+                : typeof rawRowid === "bigint" ? (rawRowid > BigInt(Number.MAX_SAFE_INTEGER) || rawRowid < BigInt(Number.MIN_SAFE_INTEGER) ? rawRowid.toString() : Number(rawRowid))
                   : typeof rawRowid === "string"
                     ? rawRowid
                     : i;
