@@ -229,7 +229,7 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Include system tables that contain user/schema state data
         const systemTablesResult = await adapter.executeReadQuery(
-          `SELECT name FROM sqlite_master WHERE type = 'table' AND (name = 'sqlite_sequence' OR name = 'sqlite_stat1') ORDER BY name`
+          `SELECT name FROM sqlite_master WHERE type = 'table' AND (name = 'sqlite_sequence' OR name LIKE 'sqlite_stat%') ORDER BY name`
         );
         for (const r of systemTablesResult.rows ?? []) {
           tables.push({
