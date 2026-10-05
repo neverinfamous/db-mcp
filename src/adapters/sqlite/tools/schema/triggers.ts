@@ -148,7 +148,10 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
           }
           
           try {
-            await validateTableExists(adapter, input.table);
+            const resolved = await validateTableExists(adapter, input.table);
+            if (!schemaPrefix) {
+              schemaPrefix = resolved.schema;
+            }
           } catch (error: unknown) {
              return formatHandlerError(error);
           }
