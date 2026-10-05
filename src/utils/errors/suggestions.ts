@@ -433,9 +433,9 @@ const ERROR_SUGGESTIONS: {
     category: ErrorCategory.QUERY,
   },
   {
-    pattern: /too few parameter/i,
+    pattern: /too (few|many) parameter/i,
     suggestion:
-      "Not enough parameter values provided for the prepared statement placeholders (?). Ensure params array matches the number of ? placeholders in the query.",
+      "Incorrect number of parameter values provided for the prepared statement placeholders (?). Ensure params array length matches the number of ? placeholders in the query.",
     category: ErrorCategory.QUERY,
     code: "PARAMETER_MISMATCH",
   },
