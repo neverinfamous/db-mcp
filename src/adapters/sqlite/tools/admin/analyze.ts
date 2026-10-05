@@ -1,14 +1,14 @@
-import type { SqliteAdapter } from "../../../sqlite-adapter.js";
+import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
   ToolDefinition,
   RequestContext,
-} from "../../../../../types/index.js";
-import { admin } from "../../../../../utils/annotations.js";
-import { formatHandlerError } from "../../../../../utils/errors/index.js";
-import { quoteSingleIdentifier } from "../../../../../utils/index.js";
-import { AnalyzeOutputSchema } from "../../../schemas/admin.js";
-import { AnalyzeSchema } from "../../../schemas/admin.js";
-import { parseTableReference } from "../../../../../utils/identifiers.js";
+} from "../../../../types/index.js";
+import { admin } from "../../../../utils/annotations.js";
+import { formatHandlerError } from "../../../../utils/errors/index.js";
+import { quoteSingleIdentifier } from "../../../../utils/index.js";
+import { AnalyzeOutputSchema } from "../../schemas/admin.js";
+import { AnalyzeSchema } from "../../schemas/admin.js";
+import { parseTableReference } from "../../../../utils/identifiers.js";
 
 /**
  * Analyze tables for query optimization

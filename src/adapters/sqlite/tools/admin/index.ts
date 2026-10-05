@@ -6,13 +6,13 @@ import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type { ToolDefinition } from "../../../../types/index.js";
 import {
   createBackupTool,
-  createAnalyzeTool,
-  createIntegrityCheckTool,
-  createOptimizeTool,
   createRestoreTool,
   createVacuumIntoTool,
   createDumpTool,
 } from "./backup/index.js";
+import { createAnalyzeTool } from "./analyze.js";
+import { createIntegrityCheckTool } from "./integrity.js";
+import { createOptimizeTool } from "./optimize.js";
 import { createVerifyBackupTool, createIndexStatsTool } from "./verify.js";
 import {
   createPragmaDatabaseListTool,

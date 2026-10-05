@@ -1,18 +1,18 @@
-import type { SqliteAdapter } from "../../../sqlite-adapter.js";
+import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
   ToolDefinition,
   RequestContext,
-} from "../../../../../types/index.js";
-import { admin } from "../../../../../utils/annotations.js";
-import { quoteSingleIdentifier } from "../../../../../utils/index.js";
+} from "../../../../types/index.js";
+import { admin } from "../../../../utils/annotations.js";
+import { quoteSingleIdentifier } from "../../../../utils/index.js";
 import {
   buildProgressContext,
   sendProgress,
-} from "../../../../../utils/progress-utils.js";
-import { formatHandlerError } from "../../../../../utils/errors/index.js";
-import { OptimizeOutputSchema } from "../../../schemas/admin.js";
-import { OptimizeSchema } from "../../../schemas/admin.js";
-import { parseTableReference } from "../../../../../utils/identifiers.js";
+} from "../../../../utils/progress-utils.js";
+import { formatHandlerError } from "../../../../utils/errors/index.js";
+import { OptimizeOutputSchema } from "../../schemas/admin.js";
+import { OptimizeSchema } from "../../schemas/admin.js";
+import { parseTableReference } from "../../../../utils/identifiers.js";
 
 
 /**
