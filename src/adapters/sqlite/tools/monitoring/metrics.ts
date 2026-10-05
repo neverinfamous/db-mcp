@@ -51,7 +51,7 @@ export function createWalSizeTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (_params: unknown, _context: RequestContext) => {
       try {
         const parsed = WalSizeSchema.parse(_params);
-        const targetDbName = parsed.database || "main";
+        const targetDbName = parsed.database ?? "main";
         await validateDbExists(adapter, targetDbName);
         let walSizeBytes = 0;
 
@@ -129,7 +129,7 @@ export function createMemoryUsageTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (_params: unknown, _context: RequestContext) => {
       try {
         const parsed = MemoryUsageSchema.parse(_params);
-        const targetDbName = parsed.database || "main";
+        const targetDbName = parsed.database ?? "main";
         await validateDbExists(adapter, targetDbName);
 
         // Query pragmas specifically for the target database
@@ -221,7 +221,7 @@ export function createDatabaseStatsTool(adapter: SqliteAdapter): ToolDefinition 
     handler: async (_params: unknown, _context: RequestContext) => {
       try {
         const parsed = DatabaseStatsSchema.parse(_params);
-        const targetDbName = parsed.database || "main";
+        const targetDbName = parsed.database ?? "main";
         await validateDbExists(adapter, targetDbName);
         const safeDbName = targetDbName.replace(/"/g, '""');
 
