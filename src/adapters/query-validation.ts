@@ -188,6 +188,16 @@ export function validateQuery(sql: string, isReadOnly: boolean): void {
         "DB_READ_ONLY_VIOLATION",
       );
     }
+    
+    // Block any PRAGMA that assigns a value (contains '=') or calls a function (contains '(')
+    const isMutatingPragma = /^\s*(?:WITH\s+[\s\S]+?)?PRAGMA\s+[^=]+\s*(?:=|\()/i.test(rootStmt);
+    if (isMutatingPragma) {
+      throw new ValidationError(
+        `Read-only mode: mutating PRAGMA statements are not allowed`,
+        "DB_READ_ONLY_VIOLATION",
+      );
+    }
+
     if (!isSafeRead) {
       throw new ValidationError(
         `Read-only mode violation: statement contains disallowed keywords`,

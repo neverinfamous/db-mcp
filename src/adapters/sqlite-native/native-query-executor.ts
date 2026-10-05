@@ -10,6 +10,7 @@ import type { QueryResult } from "../../types/index.js";
 import type { ModuleLogger } from "../../utils/logger/index.js";
 import { normalizeSqliteParams } from "../sqlite-helpers.js";
 import { translateSqliteError } from "../sqlite/query-executor.js";
+import { ValidationError } from "../../utils/errors/index.js";
 
 /**
  * Execute a read query against a better-sqlite3 Database.
@@ -28,20 +29,12 @@ export function nativeExecuteRead(
     const stmt = db.prepare(sql);
     const normalizedParams = normalizeSqliteParams(params);
     
-    // Some PRAGMAs might not return data (reader is false), calling .all() on them throws
+    // Some PRAGMAs might not return data (reader is false). Executing them in a read context is a violation.
     if (!stmt.reader) {
-      if (Array.isArray(normalizedParams)) {
-        stmt.run(...normalizedParams);
-      } else if (normalizedParams) {
-        stmt.run(normalizedParams);
-      } else {
-        stmt.run();
-      }
-      return Promise.resolve({
-        rows: [],
-        columns: [],
-        executionTimeMs: Date.now() - start,
-      });
+      throw new ValidationError(
+        "Read-only mode: Statement does not return data",
+        "DB_READ_ONLY_VIOLATION"
+      );
     }
 
     let rows;
