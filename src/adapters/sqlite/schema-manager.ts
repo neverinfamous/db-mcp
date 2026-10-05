@@ -185,8 +185,9 @@ export class SchemaManager {
       if (ftsTables.has(name) || isShadowTable) continue;
 
       const strict = /\\bSTRICT\\b/i.test(sql);
+      const withoutRowid = /\\bWITHOUT\\s+ROWID\\b/i.test(sql);
 
-      tableMap.set(name, { name, type, strict, columns: [] });
+      tableMap.set(name, { name, type, strict, withoutRowid, columns: [] });
 
       if (isVirtual) {
         virtualTables.push(name);
