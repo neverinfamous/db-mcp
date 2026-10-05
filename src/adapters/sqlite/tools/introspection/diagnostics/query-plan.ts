@@ -168,7 +168,8 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
             table = scanMatch?.[1];
 
             if (table && !localSyntheticTables.has(table.toUpperCase())) {
-              const aliasRegex = new RegExp(`\\b([a-zA-Z0-9_]+)\\s+(?:AS\\s+)?${table}\\b`, "gi");
+              const escapedTable = table.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&');
+              const aliasRegex = new RegExp(`\\\\b([a-zA-Z0-9_]+)\\\\s+(?:AS\\\\s+)?${escapedTable}\\\\b`, "gi");
               let aliasMatch;
               while ((aliasMatch = aliasRegex.exec(safeQuery)) !== null) {
                 if (aliasMatch[1] && !["SELECT","FROM","WHERE","JOIN","AND","OR","ON","UPDATE","DELETE","INSERT","INTO","WITH","AS"].includes(aliasMatch[1].toUpperCase())) {
@@ -210,7 +211,8 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
             }
 
             if (table && !localSyntheticTables.has(table.toUpperCase())) {
-              const aliasRegex = new RegExp(`\\b([a-zA-Z0-9_]+)\\s+(?:AS\\s+)?${table}\\b`, "gi");
+              const escapedTable = table.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&');
+              const aliasRegex = new RegExp(`\\\\b([a-zA-Z0-9_]+)\\\\s+(?:AS\\\\s+)?${escapedTable}\\\\b`, "gi");
               let aliasMatch;
               while ((aliasMatch = aliasRegex.exec(safeQuery)) !== null) {
                 if (aliasMatch[1] && !["SELECT","FROM","WHERE","JOIN","AND","OR","ON","UPDATE","DELETE","INSERT","INTO","WITH","AS"].includes(aliasMatch[1].toUpperCase())) {
