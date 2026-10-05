@@ -22,7 +22,7 @@ import {
   idempotent,
   destructive,
 } from "../../../../utils/annotations.js";
-import { sanitizeIdentifier, quoteSingleIdentifier, validateColumnType, parseTableReference } from "../../../../utils/index.js";
+import { sanitizeIdentifier, quoteSingleIdentifier, validateColumnType, parseTableReference, quoteIdentifier } from "../../../../utils/index.js";
 import { formatHandlerError, ValidationError, ResourceNotFoundError } from "../../../../utils/errors/index.js";
 import {
   VectorStoreOutputSchema,
@@ -84,8 +84,10 @@ export function createVectorCreateTableTool(
               `Vector table '${input.tableName}' already exists with ${expectedDims} dimensions (requested ${input.dimensions})`
             );
           } else if (expectedDims === undefined) {
-            const pragma = await adapter.executeReadQuery(`PRAGMA table_info(${tableName})`);
-            const cols = (pragma.rows ?? []).map((r: Record<string, unknown>) => typeof r['name'] === 'string' ? r['name'].toLowerCase() : '');
+            const parsedRef = parseTableReference(input.tableName);
+            const pragmaQuery = parsedRef.schema ? `PRAGMA ${quoteIdentifier(parsedRef.schema)}.table_info(${quoteIdentifier(parsedRef.table)})` : `PRAGMA table_info(${quoteIdentifier(parsedRef.table)})`;
+            const pragma = await adapter.executeReadQuery(pragmaQuery);
+            const cols = Array.isArray(pragma.rows) ? pragma.rows.map(r => typeof r['name'] === 'string' ? r['name'].toLowerCase() : '') : [];
             if (!cols.includes('id') || !cols.includes('vector')) {
               throw new ValidationError(
                 `Table '${input.tableName}' already exists but is not a valid vector table (missing 'id' or 'vector' columns)`

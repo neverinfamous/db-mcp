@@ -10,7 +10,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { quoteIdentifier } from "../../../../utils/index.js";
+import { quoteIdentifier, parseTableReference } from "../../../../utils/index.js";
 import {
   formatHandlerError,
   isDbMcpError,
@@ -82,12 +82,16 @@ export function createTextNormalizeTool(
             isRowidError = true;
           }
           if (isRowidError) {
-            const tableInfo = await adapter.executeReadQuery(`PRAGMA table_info(${table})`);
-            const pkCol = tableInfo.rows?.find((r) => "pk" in r && Number(r['pk']) > 0);
+            const parsedRef = parseTableReference(input.table);
+            const pragmaQuery = parsedRef.schema ? `PRAGMA ${quoteIdentifier(parsedRef.schema)}.table_info(${quoteIdentifier(parsedRef.table)})` : `PRAGMA table_info(${quoteIdentifier(parsedRef.table)})`;
+            const tableInfo = await adapter.executeReadQuery(pragmaQuery);
+            const pkCols = tableInfo.rows?.filter(r => "pk" in r && Number(r["pk"]) > 0).sort((a, b) => Number(a["pk"]) - Number(b["pk"])) ?? [];
             let fallbackSql;
-            if (pkCol?.["name"] !== undefined && typeof pkCol["name"] === "string") {
-              const pkName = quoteIdentifier(pkCol["name"]);
-              fallbackSql = sql.replace("rowid as id, ", `${pkName} as id, `).replace("rowid as __rowid, ", `${pkName} as __rowid, `);
+            if (pkCols.length > 0) {
+              const pkExpr = pkCols.length === 1 
+                ? quoteIdentifier(typeof pkCols[0]?.["name"] === "string" ? pkCols[0]["name"] : "")
+                : `json_array(${pkCols.map(c => quoteIdentifier(typeof c["name"] === "string" ? c["name"] : "")).join(", ")})`;
+              fallbackSql = sql.replace("rowid as id, ", `${pkExpr} as id, `).replace("rowid as __rowid, ", `${pkExpr} as __rowid, `);
             } else {
               fallbackSql = sql.replace("rowid as id, ", "").replace("rowid as __rowid, ", "");
             }
@@ -260,12 +264,16 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
             isRowidError = true;
           }
           if (isRowidError) {
-            const tableInfo = await adapter.executeReadQuery(`PRAGMA table_info(${table})`);
-            const pkCol = tableInfo.rows?.find((r) => "pk" in r && Number(r['pk']) > 0);
+            const parsedRef = parseTableReference(input.table);
+            const pragmaQuery = parsedRef.schema ? `PRAGMA ${quoteIdentifier(parsedRef.schema)}.table_info(${quoteIdentifier(parsedRef.table)})` : `PRAGMA table_info(${quoteIdentifier(parsedRef.table)})`;
+            const tableInfo = await adapter.executeReadQuery(pragmaQuery);
+            const pkCols = tableInfo.rows?.filter(r => "pk" in r && Number(r["pk"]) > 0).sort((a, b) => Number(a["pk"]) - Number(b["pk"])) ?? [];
             let fallbackSql;
-            if (pkCol?.["name"] !== undefined && typeof pkCol["name"] === "string") {
-              const pkName = quoteIdentifier(pkCol["name"]);
-              fallbackSql = sql.replace("rowid as id, ", `${pkName} as id, `).replace("rowid as __rowid, ", `${pkName} as __rowid, `);
+            if (pkCols.length > 0) {
+              const pkExpr = pkCols.length === 1 
+                ? quoteIdentifier(typeof pkCols[0]?.["name"] === "string" ? pkCols[0]["name"] : "")
+                : `json_array(${pkCols.map(c => quoteIdentifier(typeof c["name"] === "string" ? c["name"] : "")).join(", ")})`;
+              fallbackSql = sql.replace("rowid as id, ", `${pkExpr} as id, `).replace("rowid as __rowid, ", `${pkExpr} as __rowid, `);
             } else {
               fallbackSql = sql.replace("rowid as id, ", "").replace("rowid as __rowid, ", "");
             }

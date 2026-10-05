@@ -17,7 +17,7 @@ import {
   formatHandlerError,
   ValidationError,
 } from "../../../../utils/errors/index.js";
-import { quoteIdentifier } from "../../../../utils/index.js";
+import { quoteIdentifier, parseTableReference } from "../../../../utils/index.js";
 import { validateColumnExists } from "../column-validation.js";
 import { isJsonbSupported } from "../../json-utils.js";
 
@@ -115,7 +115,9 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
         const safeType1 = `CASE WHEN (${isValidExpr} OR ${column} IS NULL) THEN json_type(${column}, ?) ELSE 'invalid' END`;
         const safeType2 = `CASE WHEN (${isValidExpr} OR ${column} IS NULL) THEN json_type(${column}, ?) ELSE 'invalid' END`;
 
-        const pragmaResult = await adapter.executeReadQuery(`PRAGMA table_info(${table})`);
+        const parsedRef = parseTableReference(input.table);
+        const pragmaQuery = parsedRef.schema ? `PRAGMA ${quoteIdentifier(parsedRef.schema)}.table_info(${quoteIdentifier(parsedRef.table)})` : `PRAGMA table_info(${quoteIdentifier(parsedRef.table)})`;
+        const pragmaResult = await adapter.executeReadQuery(pragmaQuery);
         const columns = (pragmaResult.rows ?? []).map(r => String(r["name"]));
         const pkColumns = (pragmaResult.rows ?? [])
           .filter(r => Number(r["pk"]) > 0)
