@@ -10,7 +10,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { idempotent } from "../../../../utils/annotations.js";
-import { sanitizeIdentifier } from "../../../../utils/index.js";
+import { quoteIdentifier } from "../../../../utils/index.js";
 import {
   formatHandlerError,
   ExtensionNotAvailableError,
@@ -41,8 +41,8 @@ export function createRtreeTableTool(adapter: SqliteAdapter): ToolDefinition {
         const input = CreateRtreeTableSchema.parse(params);
 
         // Validate and sanitize identifiers
-        const tableName = sanitizeIdentifier(input.tableName);
-        const idColumn = sanitizeIdentifier(input.idColumn);
+        const tableName = quoteIdentifier(input.tableName);
+        const idColumn = quoteIdentifier(input.idColumn);
 
         // Check if rtree module is available
         const rtreeAvailable = await isModuleAvailable(adapter, "rtree");
@@ -98,8 +98,8 @@ export function createSeriesTableTool(adapter: SqliteAdapter): ToolDefinition {
         const input = CreateSeriesTableSchema.parse(params);
 
         // Validate and quote identifiers
-        const tableName = sanitizeIdentifier(input.tableName);
-        const columnName = sanitizeIdentifier(input.columnName);
+        const tableName = quoteIdentifier(input.tableName);
+        const columnName = quoteIdentifier(input.columnName);
 
         const MAX_SERIES_LENGTH = 100000;
         const estimatedLength = Math.max(
