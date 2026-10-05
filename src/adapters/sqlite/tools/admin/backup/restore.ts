@@ -33,7 +33,11 @@ function validateDdl(
   name: string,
   allowTriggers = false,
 ): void {
-  const cleanSql = sql.replace(/\/\*[\s\S]*?\*\//g, "").replace(/--.*$/gm, "");
+  // Remove block comments, line comments, and string literals
+  const cleanSql = sql
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/--.*$/gm, "")
+    .replace(/'[^']*'/g, "''");
 
   if (type === "trigger") {
     if (!allowTriggers) {

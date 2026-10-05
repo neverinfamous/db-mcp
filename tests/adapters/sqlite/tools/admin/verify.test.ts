@@ -174,6 +174,9 @@ describe("createIndexStatsTool", () => {
   it("should return index statistics", async () => {
     const adapter = createMockAdapter();
     adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("pragma_index_info") || sql.includes("pragma_index_list")) {
+        return Promise.reject(new Error("Table-valued functions not supported in mock"));
+      }
       if (sql.includes("pragma database_list")) return Promise.resolve({ rows: [{ name: "main" }] });
         if (sql.includes("sqlite_master")) {
         return Promise.resolve({
@@ -193,12 +196,12 @@ describe("createIndexStatsTool", () => {
           ],
         });
       }
-      if (sql.includes("PRAGMA index_info") || sql.includes("pragma_index_info")) {
+      if (sql.includes("index_info")) {
         return Promise.resolve({
           rows: [{ name: "name", seqno: 0 }, { name: "email", seqno: 0 }],
         });
       }
-      if (sql.includes("PRAGMA index_list") || sql.includes("pragma_index_list")) {
+      if (sql.includes("index_list")) {
         return Promise.resolve({
           rows: [
             { name: "idx_email", unique: 1, partial: 0 },
@@ -211,7 +214,6 @@ describe("createIndexStatsTool", () => {
 
     const tool = createIndexStatsTool(adapter);
     const result = (await tool.handler({}, ctx)) as any;
-      if (!result.success) console.error("TEST FAILED RESULT:", result);
     expect(result.success).toBe(true);
     expect(result.indexes).toHaveLength(2);
     expect(result.indexes[1].unique).toBe(true);
@@ -237,6 +239,7 @@ describe("createIndexStatsTool", () => {
   it("should detect partial indexes", async () => {
     const adapter = createMockAdapter();
     adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("pragma_index_info") || sql.includes("pragma_index_list")) return Promise.reject(new Error("Table-valued functions not supported in mock"));
       if (sql.includes("pragma database_list")) return Promise.resolve({ rows: [{ name: "main" }] });
         if (sql.includes("sqlite_master")) {
         return Promise.resolve({
@@ -250,10 +253,10 @@ describe("createIndexStatsTool", () => {
           ],
         });
       }
-      if (sql.includes("PRAGMA index_info") || sql.includes("pragma_index_info")) {
+      if (sql.includes("index_info")) {
         return Promise.resolve({ rows: [{ name: "active", seqno: 0 }] });
       }
-      if (sql.includes("PRAGMA index_list") || sql.includes("pragma_index_list")) {
+      if (sql.includes("index_list")) {
         return Promise.resolve({
           rows: [
             { name: "idx_active", unique: 0, partial: 1 }
