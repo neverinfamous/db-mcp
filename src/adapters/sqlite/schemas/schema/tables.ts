@@ -85,8 +85,8 @@ const coerceBoolean = (val: unknown): unknown => {
 };
 
 export const CreateTableSchema = z.object({
-  table: z.string().optional().describe("Name of the table to create"),
-  tableName: z.string().optional().describe("Alias for table"),
+  table: z.string().min(1, "Table name cannot be empty").optional().describe("Name of the table to create"),
+  tableName: z.string().min(1, "Table name cannot be empty").optional().describe("Alias for table"),
   columns: z
     .array(
       z.object({
@@ -97,8 +97,8 @@ export const CreateTableSchema = z.object({
         autoIncrement: z.preprocess(coerceBoolean, z.boolean().optional().default(false)),
         unique: z.preprocess(coerceBoolean, z.boolean().optional().default(false)),
         defaultValue: z.unknown().optional(),
-        check: z.string().optional().describe("Column-level CHECK constraint (e.g., 'length(name) > 0')"),
-        generatedAs: z.string().optional().describe("Expression for generated column (e.g. 'price * quantity')"),
+        check: z.string().min(1, "Check constraint cannot be empty").optional().describe("Column-level CHECK constraint (e.g., 'length(name) > 0')"),
+        generatedAs: z.string().min(1, "Generated expression cannot be empty").optional().describe("Expression for generated column (e.g. 'price * quantity')"),
         generatedType: z.enum(["VIRTUAL", "STORED"]).optional().describe("Type of generated column (defaults to VIRTUAL)"),
       }),
     )
@@ -108,10 +108,11 @@ export const CreateTableSchema = z.object({
   foreignKeys: z
     .array(
       z.object({
-        column: z.string().describe("Local column name"),
-        targetTable: z.string().describe("Target table name"),
+        column: z.string().min(1).describe("Local column name"),
+        targetTable: z.string().min(1).describe("Target table name"),
         targetColumn: z
           .string()
+          .min(1)
           .optional()
           .describe("Target column name (defaults to primary key)"),
         onDelete: z
@@ -125,7 +126,7 @@ export const CreateTableSchema = z.object({
     .optional()
     .describe("Foreign key constraints"),
   checkConstraints: z
-    .array(z.string())
+    .array(z.string().min(1, "Check constraint cannot be empty"))
     .optional()
     .describe("CHECK constraints (e.g., 'price > 0')"),
   ifNotExists: z.preprocess(coerceBoolean, z.boolean().optional().default(true).describe("Add IF NOT EXISTS clause")),
@@ -134,13 +135,13 @@ export const CreateTableSchema = z.object({
 });
 
 export const DescribeTableSchema = z.object({
-  table: z.string().optional().describe("Name of the table to describe"),
-  tableName: z.string().optional().describe("Alias for table"),
+  table: z.string().min(1, "Table name cannot be empty").optional().describe("Name of the table to describe"),
+  tableName: z.string().min(1, "Table name cannot be empty").optional().describe("Alias for table"),
 });
 
 export const DropTableSchema = z.object({
-  table: z.string().optional().describe("Name of the table to drop"),
-  tableName: z.string().optional().describe("Alias for table"),
+  table: z.string().min(1, "Table name cannot be empty").optional().describe("Name of the table to drop"),
+  tableName: z.string().min(1, "Table name cannot be empty").optional().describe("Alias for table"),
   ifExists: z.preprocess(coerceBoolean, z.boolean().optional().default(false).describe("Add IF EXISTS clause")),
 });
 

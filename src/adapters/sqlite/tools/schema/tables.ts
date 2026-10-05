@@ -146,6 +146,9 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
           if (col.generatedAs && col.defaultValue !== undefined) {
             throw new ValidationError(`Column '${col.name}' cannot have both generatedAs and defaultValue`);
           }
+          if (col.generatedType && !col.generatedAs) {
+            throw new ValidationError(`Column '${col.name}' cannot have generatedType without generatedAs`);
+          }
           
           if (col.generatedAs) {
             const type = col.generatedType === "STORED" ? "STORED" : "VIRTUAL";
