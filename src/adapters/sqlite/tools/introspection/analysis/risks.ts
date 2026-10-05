@@ -603,6 +603,16 @@ export function createMigrationRisksTool(
             );
           }
 
+          // UPDATE without WHERE
+          if (/^UPDATE\b/i.test(analyzedPart) && !/\bWHERE\b/i.test(analyzedPart)) {
+            addRisk(
+              "critical",
+              "data_loss",
+              "UPDATE without WHERE clause will modify all rows in the table.",
+              "Add a WHERE clause to target specific rows.",
+            );
+          }
+
           // VACUUM considerations
           if (/^VACUUM\b/i.test(analyzedPart)) {
             addRisk(
