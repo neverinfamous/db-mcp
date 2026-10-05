@@ -12,7 +12,7 @@ import type {
 } from "../../../../types/index.js";
 import { admin } from "../../../../utils/annotations.js";
 import { formatHandlerError, ValidationError } from "../../../../utils/errors/index.js";
-import { quoteIdentifier } from "../../../../utils/index.js";
+import { quoteSingleIdentifier } from "../../../../utils/index.js";
 import { WalSchema, WalOutputSchema } from "../../schemas/admin.js";
 
 export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
@@ -30,7 +30,7 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
         const start = Date.now();
         const input = WalSchema.parse(params);
         
-        const prefix = input.schema ? `${quoteIdentifier(input.schema)}.` : "";
+        const prefix = input.schema ? `${quoteSingleIdentifier(input.schema)}.` : "";
 
         switch (input.action) {
           case "status": {
