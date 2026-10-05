@@ -69,10 +69,12 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
             const parsedRef = parseTableReference(input.table);
             const pragmaQuery = parsedRef.schema ? `PRAGMA ${quoteIdentifier(parsedRef.schema)}.table_info(${quoteIdentifier(parsedRef.table)})` : `PRAGMA table_info(${quoteIdentifier(parsedRef.table)})`;
             const tableInfo = await adapter.executeReadQuery(pragmaQuery);
-            const pkCol = tableInfo.rows?.find(r => Number(r["pk"]) > 0);
-            if (pkCol?.["name"] !== undefined && typeof pkCol["name"] === "string") {
-              const pkName = quoteIdentifier(pkCol["name"]);
-              query = `SELECT ${pkName} as __mcp_rowid__, ${column} FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
+            const pkCols = tableInfo.rows?.filter(r => Number(r["pk"]) > 0).sort((a, b) => Number(a["pk"]) - Number(b["pk"])) ?? [];
+            if (pkCols.length > 0) {
+              const pkExpr = pkCols.length === 1 
+                ? quoteIdentifier(String(pkCols[0]["name"]))
+                : `json_array(${pkCols.map(c => quoteIdentifier(String(c["name"]))).join(", ")})`;
+              query = `SELECT ${pkExpr} as __mcp_rowid__, ${column} FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
               result = await adapter.executeReadQuery(query, queryParams);
             } else {
               query = `SELECT ${column} FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
@@ -271,10 +273,12 @@ export function createPhoneticMatchTool(
             const parsedRef = parseTableReference(input.table);
             const pragmaQuery = parsedRef.schema ? `PRAGMA ${quoteIdentifier(parsedRef.schema)}.table_info(${quoteIdentifier(parsedRef.table)})` : `PRAGMA table_info(${quoteIdentifier(parsedRef.table)})`;
             const tableInfo = await adapter.executeReadQuery(pragmaQuery);
-            const pkCol = tableInfo.rows?.find(r => Number(r["pk"]) > 0);
-            if (pkCol?.["name"] !== undefined && typeof pkCol["name"] === "string") {
-              const pkName = quoteIdentifier(pkCol["name"]);
-              query = `SELECT ${pkName} as __mcp_rowid__, ${selectCols} FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
+            const pkCols = tableInfo.rows?.filter(r => Number(r["pk"]) > 0).sort((a, b) => Number(a["pk"]) - Number(b["pk"])) ?? [];
+            if (pkCols.length > 0) {
+              const pkExpr = pkCols.length === 1 
+                ? quoteIdentifier(String(pkCols[0]["name"]))
+                : `json_array(${pkCols.map(c => quoteIdentifier(String(c["name"]))).join(", ")})`;
+              query = `SELECT ${pkExpr} as __mcp_rowid__, ${selectCols} FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
               result = await adapter.executeReadQuery(query, queryParams);
             } else {
               query = `SELECT ${selectCols} FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
