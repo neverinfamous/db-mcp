@@ -281,7 +281,7 @@ export function createJsonGroupArrayTool(
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 
-        const computeGroupAliasKey = () => {
+        const computeGroupAliasKey = (): string | undefined => {
           if (!input.groupByColumn) return undefined;
           if (input.allowExpressions) return "group_val";
           const sanitized = sanitizeIdentifier(input.groupByColumn);
@@ -430,7 +430,7 @@ export function createJsonGroupObjectTool(
             throw error;
           }
 
-          const computeGroupAliasKey = () => {
+          const computeGroupAliasKey = (): string | undefined => {
           if (!input.groupByColumn) return undefined;
           if (input.allowExpressions) return "group_val";
           const sanitized = sanitizeIdentifier(input.groupByColumn);
@@ -547,7 +547,7 @@ export function createJsonGroupObjectTool(
           }
         }
 
-        const computeGroupAliasKey = () => {
+        const computeGroupAliasKey = (): string | undefined => {
           if (!input.groupByColumn) return undefined;
           if (input.allowExpressions) return "group_val";
           const sanitized = sanitizeIdentifier(input.groupByColumn);

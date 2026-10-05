@@ -176,7 +176,7 @@ export const MigrationRecordValidationSchema =
         message: "Either sql or migrationSql must be provided",
       });
     }
-    if (data.appliedAt) {
+    if (data.appliedAt !== undefined && data.appliedAt !== null) {
       const d = new Date(data.appliedAt);
       if (isNaN(d.getTime())) {
         ctx.addIssue({
