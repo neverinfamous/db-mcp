@@ -293,8 +293,7 @@ export function createListTablesTool(adapter: SqliteAdapter): ToolDefinition {
         if (input.search.includes("%") || input.search.includes("*")) {
           const regexStr = "^" + input.search
             .replace(/[.+?^${}()|[\]\\]/g, '\\$&')
-            .replace(/%/g, '[\\s\\S]*')
-            .replace(/\*/g, '[\\s\\S]*') + "$";
+            .replace(/[%*]/g, '[\\s\\S]*') + "$";
           const regex = new RegExp(regexStr, "i");
           tables = tables.filter((t) => regex.test(t.name));
         } else {
