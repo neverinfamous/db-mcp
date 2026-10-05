@@ -19,6 +19,7 @@ import {
 import { HypothesisSchema } from "../../../schemas/stats.js";
 import { StatsHypothesisOutputSchema } from "../../../schemas/stats.js";
 import { tDistPValue, chiSquarePValue } from "../math-helpers.js";
+import { resolveAliases } from "../../../types.js";
 
 /**
  * Hypothesis testing (t-test, chi-square)
@@ -35,7 +36,11 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Hypothesis Testing"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = HypothesisSchema.parse(params);
+        const aliasedParams = resolveAliases(params, {
+          tableName: "table",
+          columnName: "column",
+        });
+        const input = HypothesisSchema.parse(aliasedParams);
 
 
         const colsToValidate = [input.column];
