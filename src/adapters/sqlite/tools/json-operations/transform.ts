@@ -253,12 +253,16 @@ export function createJsonStorageInfoTool(
         await validateColumnExists(adapter, input.table, input.column);
         const isValidExpr = isJsonbSupported() ? `json_valid(${col}, 15)` : `json_valid(${col})`;
         
+        const jsonbCheck = isJsonbSupported() ? `json_valid(${col}, 12) != 0` : `${isValidExpr} != 0`;
+        const blobTextCheck = isJsonbSupported() ? `json_valid(${col}, 3) != 0` : `0`;
+        
         // Push aggregation into SQLite to avoid OOM on large JSON payloads
         const sql = `
           SELECT 
             COUNT(*) as total,
-            SUM(CASE WHEN typeof(${col}) = 'text' AND ${isValidExpr} != 0 THEN 1 ELSE 0 END) as textCount,
-            SUM(CASE WHEN typeof(${col}) = 'blob' AND ${isValidExpr} != 0 THEN 1 ELSE 0 END) as jsonbCount,
+            SUM(CASE WHEN typeof(${col}) = 'text' AND ${isValidExpr} != 0 THEN 1 
+                     WHEN typeof(${col}) = 'blob' AND ${blobTextCheck} THEN 1 ELSE 0 END) as textCount,
+            SUM(CASE WHEN typeof(${col}) = 'blob' AND ${jsonbCheck} THEN 1 ELSE 0 END) as jsonbCount,
             SUM(CASE WHEN ${col} IS NULL THEN 1 ELSE 0 END) as nullCount,
             SUM(CASE WHEN typeof(${col}) NOT IN ('text', 'blob', 'null') THEN 1 ELSE 0 END) as unknownCount,
             SUM(CASE WHEN ${isValidExpr} = 0 AND ${col} IS NOT NULL THEN 1 ELSE 0 END) as invalidCount
