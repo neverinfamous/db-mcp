@@ -148,7 +148,10 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
           }
           
           try {
-            await validateTableExists(adapter, input.table);
+            const resolved = await validateTableExists(adapter, input.table);
+            if (!schemaPrefix) {
+              schemaPrefix = resolved.schema;
+            }
           } catch (error: unknown) {
              return formatHandlerError(error);
           }
@@ -545,9 +548,9 @@ export function createDropTriggerTool(adapter: SqliteAdapter): ToolDefinition {
 
       if (schemaPrefix) {
         if (schemaPrefix.toLowerCase() === "temp") {
-          checkQuery = `SELECT 1 FROM sqlite_temp_master WHERE type='trigger' AND name=? COLLATE NOCASE`;
+          checkQuery = `SELECT 'temp' as schema_name FROM sqlite_temp_master WHERE type='trigger' AND name=? COLLATE NOCASE`;
         } else {
-          checkQuery = `SELECT 1 FROM ${quoteIdentifier(schemaPrefix)}.sqlite_master WHERE type='trigger' AND name=? COLLATE NOCASE`;
+          checkQuery = `SELECT '${schemaPrefix}' as schema_name FROM ${quoteIdentifier(schemaPrefix)}.sqlite_master WHERE type='trigger' AND name=? COLLATE NOCASE`;
         }
         queryParams = [actualTriggerName];
       } else {
@@ -555,9 +558,9 @@ export function createDropTriggerTool(adapter: SqliteAdapter): ToolDefinition {
         const schemas = (dbsResult.rows ?? []).map((row) => row["name"] as string);
         const queries = schemas.map((schema) => {
           if (schema.toLowerCase() === "temp") {
-            return `SELECT 1 FROM sqlite_temp_master WHERE type='trigger' AND name=? COLLATE NOCASE`;
+            return `SELECT 'temp' as schema_name FROM sqlite_temp_master WHERE type='trigger' AND name=? COLLATE NOCASE`;
           }
-          return `SELECT 1 FROM ${quoteIdentifier(schema)}.sqlite_master WHERE type='trigger' AND name=? COLLATE NOCASE`;
+          return `SELECT '${schema}' as schema_name FROM ${quoteIdentifier(schema)}.sqlite_master WHERE type='trigger' AND name=? COLLATE NOCASE`;
         });
         checkQuery = queries.join(" UNION ALL ");
         queryParams = Array.from({ length: schemas.length }, () => actualTriggerName);
@@ -565,6 +568,14 @@ export function createDropTriggerTool(adapter: SqliteAdapter): ToolDefinition {
 
       const triggerCheck = await adapter.executeReadQuery(checkQuery, queryParams);
       const triggerExists = (triggerCheck.rows?.length ?? 0) > 0;
+      
+      let resolvedSchema = schemaPrefix;
+      if (triggerExists && resolvedSchema === null) {
+          const firstRow = triggerCheck.rows !== undefined ? triggerCheck.rows[0] : undefined;
+          if (firstRow !== undefined) {
+             resolvedSchema = firstRow["schema_name"] as string;
+          }
+      }
 
       if (!triggerExists) {
         if (input.ifExists) {
@@ -588,8 +599,8 @@ export function createDropTriggerTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       try {
-        const fullTriggerName = schemaPrefix 
-          ? `${quoteIdentifier(schemaPrefix)}.${quoteIdentifier(actualTriggerName)}`
+        const fullTriggerName = resolvedSchema !== null && resolvedSchema !== undefined
+          ? `${quoteIdentifier(resolvedSchema)}.${quoteIdentifier(actualTriggerName)}`
           : quoteIdentifier(actualTriggerName);
         const ifExistsClause = input.ifExists ? "IF EXISTS " : "";
         await adapter.executeQuery(`DROP TRIGGER ${ifExistsClause}${fullTriggerName}`);
