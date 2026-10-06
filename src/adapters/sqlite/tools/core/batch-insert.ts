@@ -126,7 +126,7 @@ export function createBatchInsertTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         rowCols.sort();
-        const signature = rowCols.join("|");
+        const signature = JSON.stringify(rowCols);
         
         if (!rowGroups.has(signature)) {
           rowGroups.set(signature, { columns: rowCols, rows: [] });

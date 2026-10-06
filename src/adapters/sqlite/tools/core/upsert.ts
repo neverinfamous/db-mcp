@@ -121,9 +121,10 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
           : [input.updateColumns]
         : undefined;
 
+      const conflictColsLower = input.conflictColumns.map((c: string) => c.toLowerCase());
       const colsToUpdate =
         explicitUpdateCols ??
-        columns.filter((c) => !input.conflictColumns.includes(c));
+        columns.filter((c) => !conflictColsLower.includes(c.toLowerCase()));
 
       const isDoNothing = input.conflictColumns.length > 0 && colsToUpdate.length === 0;
 
@@ -290,6 +291,8 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
               safeReturning.push(`"_version"`);
             }
             sql += ` RETURNING ${safeReturning.join(", ")}`;
+          } else if (input.expectedVersion !== undefined && savepointName) {
+            sql += ` RETURNING _version`;
           }
         } else if (input.expectedVersion !== undefined && savepointName) {
           sql += ` RETURNING _version`;
