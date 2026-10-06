@@ -14,6 +14,7 @@ import type {
 import { readOnly } from "../../../../utils/annotations.js";
 import {
   sanitizeIdentifier,
+  quoteIdentifier,
   validateJsonPath,
   validateAggregateFunction,
   validateSafeExpression,
@@ -60,8 +61,8 @@ export function createJsonKeysTool(adapter: SqliteAdapter): ToolDefinition {
 
       try {
         // Validate and quote identifiers
-        const table = sanitizeIdentifier(input.table);
-        const column = sanitizeIdentifier(input.column);
+        const table = quoteIdentifier(input.table);
+        const column = quoteIdentifier(input.column);
         await validateColumnExists(adapter, input.table, input.column);
 
         const path = input.path ?? "$";
@@ -126,8 +127,8 @@ export function createJsonEachTool(adapter: SqliteAdapter): ToolDefinition {
 
       try {
         // Validate and quote identifiers
-        const table = sanitizeIdentifier(input.table);
-        const column = sanitizeIdentifier(input.column);
+        const table = quoteIdentifier(input.table);
+        const column = quoteIdentifier(input.column);
         await validateColumnExists(adapter, input.table, input.column);
 
         const path = input.path ?? "$";
@@ -244,7 +245,7 @@ export function createJsonGroupArrayTool(
 
       try {
         // Validate table name (always required)
-        const table = sanitizeIdentifier(input.table);
+        const table = quoteIdentifier(input.table);
 
         // Validate as identifier unless allowExpressions is true
         // Build inner query to apply limit BEFORE aggregation to prevent massive payloads/OOM
@@ -345,7 +346,7 @@ export function createJsonGroupObjectTool(
 
       try {
         // Validate table name (always required)
-        const table = sanitizeIdentifier(input.table);
+        const table = quoteIdentifier(input.table);
 
         // Handle aggregate function mode - uses subquery pattern
         // This enables COUNT(*), SUM(x), AVG(x), etc. as values
