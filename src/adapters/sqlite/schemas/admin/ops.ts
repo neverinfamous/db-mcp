@@ -18,12 +18,13 @@ export const AnalyzeSchema = z.object({
     .string()
     .trim()
     .min(1, "Table name cannot be empty")
+    .max(100, "Table name exceeds maximum allowed length of 100 characters")
     .optional()
     .describe("Specific table to analyze (default: all)"),
 }).strict();
 
 export const OptimizeSchema = z.object({
-  table: z.string().trim().min(1, "Table name cannot be empty").optional().describe("Specific table to optimize"),
+  table: z.string().trim().min(1, "Table name cannot be empty").max(100, "Table name exceeds maximum allowed length of 100 characters").optional().describe("Specific table to optimize"),
   reindex: z.preprocess(coerceBoolean, z.boolean().optional().default(false)).describe("Whether to reindex the database or table"),
   analyze: z.preprocess(coerceBoolean, z.boolean().optional().default(true)).describe("Whether to run ANALYZE"),
 }).strict();
