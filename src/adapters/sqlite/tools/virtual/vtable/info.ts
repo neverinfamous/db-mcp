@@ -42,14 +42,16 @@ export function createVirtualTableInfoTool(
 
         const targetSchemas: string[] = [];
         if (schemaPart) {
-          if (!dbNames.includes(schemaPart)) {
+          const lowerSchema = schemaPart.toLowerCase();
+          const matchedDbName = dbNames.find(n => n.toLowerCase() === lowerSchema);
+          if (!matchedDbName) {
             throw new ResourceNotFoundError(
               `Virtual table '${input.tableName}' not found`,
               "TABLE_NOT_FOUND",
               { resourceType: "table", resourceName: input.tableName }
             );
           }
-          targetSchemas.push(schemaPart);
+          targetSchemas.push(matchedDbName);
         } else {
           if (dbNames.includes("temp")) targetSchemas.push("temp");
           if (dbNames.includes("main")) targetSchemas.push("main");

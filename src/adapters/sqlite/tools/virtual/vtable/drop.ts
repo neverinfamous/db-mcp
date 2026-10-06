@@ -39,7 +39,9 @@ export function createDropVirtualTableTool(
 
         const targetSchemas: string[] = [];
         if (schemaPart) {
-          if (!dbNames.includes(schemaPart)) {
+          const lowerSchema = schemaPart.toLowerCase();
+          const matchedDbName = dbNames.find(n => n.toLowerCase() === lowerSchema);
+          if (!matchedDbName) {
             if (input.ifExists) {
               return {
                 success: true,
@@ -52,7 +54,7 @@ export function createDropVirtualTableTool(
               { resourceType: "table", resourceName: input.tableName }
             );
           }
-          targetSchemas.push(schemaPart);
+          targetSchemas.push(matchedDbName);
         } else {
           if (dbNames.includes("temp")) targetSchemas.push("temp");
           if (dbNames.includes("main")) targetSchemas.push("main");
