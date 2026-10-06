@@ -41,12 +41,15 @@ export async function validateWindowTableExists(
   adapter: NativeSqliteAdapter,
   table: string,
 ): Promise<void> {
+  const { parseTableReference } = await import("../../../../utils/identifiers.js");
+  const { schema, table: tableName } = parseTableReference(table);
   // Use quoteIdentifier to validate length and basic safety
-  quoteIdentifier(table);
+  quoteIdentifier(tableName);
+  if (schema) quoteIdentifier(schema);
 
   const result = await adapter.executeReadQuery(
-    `SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
-    [table]
+    `SELECT 1 FROM pragma_table_info(?, ?) LIMIT 1`,
+    [tableName, schema ?? null]
   );
   if (!result.rows || result.rows.length === 0) {
     throw new ResourceNotFoundError(
@@ -70,12 +73,14 @@ export async function validateColumnInTable(
   table: string,
   column: string,
 ): Promise<void> {
+  const { parseTableReference } = await import("../../../../utils/identifiers.js");
+  const { schema, table: tableName } = parseTableReference(table);
   // Use quoteIdentifier to validate length and basic safety
   quoteIdentifier(column);
 
   const tableInfo = await adapter.executeReadQuery(
-    `SELECT name FROM pragma_table_info(?) WHERE name COLLATE NOCASE = ?`,
-    [table, column]
+    `SELECT name FROM pragma_table_info(?, ?) WHERE name COLLATE NOCASE = ?`,
+    [tableName, schema ?? null, column]
   );
   if (!tableInfo.rows || tableInfo.rows.length === 0) {
     throw new ResourceNotFoundError(
@@ -205,11 +210,14 @@ export async function resolveSelectColumns(
     };
   }
 
+  const { parseTableReference } = await import("../../../../utils/identifiers.js");
+  const { schema, table: tableName } = parseTableReference(table);
+
   // PRAGMA arguments need string values, not double-quoted identifiers
   // validateIdentifier already confirmed table is safe
   const tableInfo = await adapter.executeReadQuery(
-    `SELECT * FROM pragma_table_info(?)`,
-    [table]
+    `SELECT * FROM pragma_table_info(?, ?)`,
+    [tableName, schema ?? null]
   );
 
   const TEXT_TYPES = new Set([
@@ -423,12 +431,15 @@ export function isNumericType(typeStr: string): boolean {
  */
 export async function validateNumericColumn(
   adapter: NativeSqliteAdapter,
-  tableName: string,
+  tableNameRef: string,
   columnName: string,
 ): Promise<void> {
+  const { parseTableReference } = await import("../../../../utils/identifiers.js");
+  const { schema, table: tableName } = parseTableReference(tableNameRef);
+
   const tableInfo = await adapter.executeReadQuery(
-    `SELECT * FROM pragma_table_info(?)`,
-    [tableName]
+    `SELECT * FROM pragma_table_info(?, ?)`,
+    [tableName, schema ?? null]
   );
   const columnMap = new Map(
     (tableInfo.rows ?? []).map((c) => [
@@ -440,7 +451,7 @@ export async function validateNumericColumn(
 
   if (!isNumericType(colType)) {
     throw new ValidationError(
-      `Column '${columnName}' in table '${tableName}' is not numeric (type: ${colType || 'unknown'}). This operation requires a numeric column.`,
+      `Column '${columnName}' in table '${tableNameRef}' is not numeric (type: ${colType || 'unknown'}). This operation requires a numeric column.`,
       'INVALID_INPUT',
       {
         suggestion:
