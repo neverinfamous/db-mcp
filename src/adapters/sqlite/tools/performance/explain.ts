@@ -110,6 +110,10 @@ export function createQueryCostTool(adapter: SqliteAdapter): ToolDefinition {
               cost += 1;
             } else if (detail.includes("virtual table index")) {
               cost += 20; // Virtual table index scans (e.g. FTS) are relatively fast
+            } else if (detail.includes("using covering index")) {
+              cost += 100;
+            } else if (detail.includes("using index")) {
+              cost += 250;
             } else {
               cost += 1000;
             }
