@@ -8,6 +8,7 @@ import {
   formatHandlerError,
   ValidationError,
   ConflictError,
+  ConfigurationError,
 } from "../../../../utils/errors/index.js";
 import { resolveAliases } from "../../types.js";
 
@@ -151,7 +152,7 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
           if (!isVersioned && input.expectedVersion !== undefined) {
             return {
               ...formatHandlerError(
-                new ValidationError(
+                new ConfigurationError(
                   `Table '${input.table}' does not appear to have versioning enabled (missing _version column).`
                 )
               ),

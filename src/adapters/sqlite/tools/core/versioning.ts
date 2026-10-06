@@ -9,6 +9,7 @@ import {
   ValidationError,
   ConflictError,
   ResourceNotFoundError,
+  ConfigurationError,
 } from "../../../../utils/errors/index.js";
 import { quoteIdentifier, quoteSingleIdentifier, parseTableReference } from "../../../../utils/identifiers.js";
 import { buildWhereClause } from "../../../../utils/where-clause.js";
@@ -62,7 +63,7 @@ export function createEnableVersioningTool(
         if (tableType === "view" || tableType === "virtual" || tableType === "shadow") {
           return {
             ...formatHandlerError(
-              new ValidationError(`Cannot enable versioning on a ${tableType} ('${input.table}'). Versioning is only supported on standard tables.`),
+              new ConfigurationError(`Cannot enable versioning on a ${tableType} ('${input.table}'). Versioning is only supported on standard tables.`),
             ),
             sql: "",
           };
@@ -93,7 +94,7 @@ export function createEnableVersioningTool(
           const colType = String(versionCol["type"]).toUpperCase();
           if (!colType.includes("INT") && colType !== "NUMERIC") {
             return formatHandlerError(
-              new ValidationError(
+              new ConfigurationError(
                 `Table '${input.table}' already has a '_version' column, but its type is '${colType}' instead of 'INTEGER'. OCC requires an integer version column.`
               )
             );
@@ -197,7 +198,7 @@ export function createDisableVersioningTool(
         if (tableType === "view" || tableType === "virtual" || tableType === "shadow") {
           return {
             ...formatHandlerError(
-              new ValidationError(`Cannot disable versioning on a ${tableType} ('${input.table}'). Versioning is only supported on standard tables.`),
+              new ConfigurationError(`Cannot disable versioning on a ${tableType} ('${input.table}'). Versioning is only supported on standard tables.`),
             ),
             sql: "",
           };
@@ -213,7 +214,7 @@ export function createDisableVersioningTool(
 
         if (!hasVersionColumn && !input.ifExists) {
           return formatHandlerError(
-            new ValidationError(`Table '${input.table}' does not appear to have versioning enabled (missing _version column).`)
+            new ConfigurationError(`Table '${input.table}' does not appear to have versioning enabled (missing _version column).`)
           );
         }
 
@@ -277,7 +278,7 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
         const tableType = tableCheck.rows[0]?.["type"];
         if (tableType === "view" || tableType === "virtual" || tableType === "shadow") {
           return formatHandlerError(
-            new ValidationError(`Cannot check version on a ${tableType} ('${input.table}'). Versioning is only supported on standard tables.`),
+            new ConfigurationError(`Cannot check version on a ${tableType} ('${input.table}'). Versioning is only supported on standard tables.`),
           );
         }
       }
@@ -293,7 +294,7 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
         
         if (!hasVersionCol) {
           return formatHandlerError(
-            new ValidationError(
+            new ConfigurationError(
               `Table '${input.table}' does not appear to have versioning enabled (missing _version column).`,
             ),
           );
@@ -364,7 +365,7 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
           return { success: true, version: row[versionKey], row };
         } else {
           return formatHandlerError(
-            new ValidationError(
+            new ConfigurationError(
               `Table '${input.table}' has a corrupted _version column (expected number).`,
             )
           );
@@ -462,7 +463,7 @@ export function createConditionalUpdateTool(
         const tableType = tableCheck.rows[0]?.["type"];
         if (tableType === "view" || tableType === "virtual" || tableType === "shadow") {
           return formatHandlerError(
-            new ValidationError(`Cannot conditionally update a ${tableType} ('${input.table}'). Versioning is only supported on standard tables.`),
+            new ConfigurationError(`Cannot conditionally update a ${tableType} ('${input.table}'). Versioning is only supported on standard tables.`),
           );
         }
       }
@@ -498,7 +499,7 @@ export function createConditionalUpdateTool(
         
         if (!versionColObj) {
           return formatHandlerError(
-            new ValidationError(
+            new ConfigurationError(
               `Table '${input.table}' does not appear to have versioning enabled (missing _version column).`,
             ),
           );
@@ -507,7 +508,7 @@ export function createConditionalUpdateTool(
         const colType = versionColObj.type.toUpperCase();
         if (!colType.includes("INT") && colType !== "NUMERIC") {
           return formatHandlerError(
-            new ValidationError(
+            new ConfigurationError(
               `Table '${input.table}' has a corrupted _version column (type is '${colType}', expected 'INTEGER').`
             )
           );
@@ -574,14 +575,14 @@ export function createConditionalUpdateTool(
           const currentVersionRaw = checkVersionKey && checkRow ? checkRow[checkVersionKey] : undefined;
           if (currentVersionRaw === undefined) {
             return formatHandlerError(
-              new ValidationError(
+              new ConfigurationError(
                 `Table '${input.table}' does not appear to have versioning enabled (missing _version column).`,
               ),
             );
           }
           if (currentVersionRaw === null) {
             return formatHandlerError(
-              new ValidationError(
+              new ConfigurationError(
                 `Table '${input.table}' has a corrupted _version column (value is NULL).`,
               ),
             );
