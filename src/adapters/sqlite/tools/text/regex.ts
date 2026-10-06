@@ -467,8 +467,8 @@ export function createTextSplitTool(adapter: SqliteAdapter): ToolDefinition {
               } else {
                 original = "" + (rawValue as string | number | boolean);
               }
-              if (original.length > 10000) {
-                original = original.substring(0, 10000);
+              if (original.length > 500000) {
+                original = original.substring(0, 500000);
               }
               parts = input.delimiter === "" 
                 ? Array.from(original) 
@@ -476,6 +476,7 @@ export function createTextSplitTool(adapter: SqliteAdapter): ToolDefinition {
               if (parts.length > 1000) {
                 parts = parts.slice(0, 1000);
               }
+              parts = parts.map(p => p.length > 10000 ? p.substring(0, 10000) : p);
             }
             rows.push({
               rowid,
