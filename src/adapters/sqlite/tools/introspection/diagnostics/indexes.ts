@@ -342,13 +342,14 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
 
               if (!hasIndex) {
                 const colStr = cols.join(", ");
+                const quotedCols = cols.map((c) => `"${c.replace(/"/g, '""')}"`).join(", ");
                 const idxName = cols.length === 1 ? `idx_${tableName}_${cols[0]}` : `idx_${tableName}_fk_${fkId}`;
                 findings.push({
                   type: "missing_fk_index",
                   severity: "warning",
                   table: tableName,
                   column: cols.length === 1 ? (cols[0] ?? "") : colStr,
-                  suggestion: `CREATE INDEX "${idxName}" ON "${tableName}"("${colStr}")`,
+                  suggestion: `CREATE INDEX "${idxName}" ON "${tableName}"(${quotedCols})`,
                 });
               }
             }
@@ -490,7 +491,7 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
 
                     if (tableName && tableName !== "unknown" && !localSyntheticTables.has(tableName.toUpperCase())) {
                       const escapedTable = tableName.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&');
-                      const aliasRegex = new RegExp(`\\\\b([a-zA-Z0-9_]+)\\\\s+(?:AS\\\\s+)?${escapedTable}\\\\b`, "i");
+                      const aliasRegex = new RegExp(`\\b([a-zA-Z0-9_]+)\\s+(?:AS\\s+)?${escapedTable}\\b`, "i");
                       const aliasMatch = aliasRegex.exec(safeQuery);
                       if (aliasMatch?.[1] && !["SELECT","FROM","WHERE","JOIN","AND","OR","ON"].includes(aliasMatch[1].toUpperCase())) {
                         tableName = aliasMatch[1];
