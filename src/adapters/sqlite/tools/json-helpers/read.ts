@@ -248,7 +248,7 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
               queryParams.push(path, path, value);
             } else {
               const jsonStr = serializeJson(value);
-              conditions.push(`${isValidExpr} AND json_extract(${safeColumn}, ?) = json(?)`);
+              conditions.push(`${isValidExpr} AND json(json_extract(${safeColumn}, ?)) = json(?)`);
               queryParams.push(path, jsonStr);
             }
           }
