@@ -48,7 +48,11 @@ export function createDateAddTool(adapter: SqliteAdapter): ToolDefinition {
       const { table, column, amount, unit, limit, selectColumns } = input;
 
       const isLiteral = (val: string): boolean => {
-        if (val.startsWith("'") && val.endsWith("'")) return true;
+        if (val.startsWith("'") && val.endsWith("'")) {
+          const inner = val.slice(1, -1);
+          const withoutPairs = inner.replace(/''/g, "");
+          if (!withoutPairs.includes("'")) return true;
+        }
         const upper = val.toUpperCase();
         if (upper === "CURRENT_TIMESTAMP" || upper === "CURRENT_DATE" || upper === "CURRENT_TIME") return true;
         return false;
@@ -161,7 +165,11 @@ export function createDateDiffTool(adapter: SqliteAdapter): ToolDefinition {
       const { table, column1, column2, unit, limit, selectColumns } = input;
 
       const isLiteral = (val: string): boolean => {
-        if (val.startsWith("'") && val.endsWith("'")) return true;
+        if (val.startsWith("'") && val.endsWith("'")) {
+          const inner = val.slice(1, -1);
+          const withoutPairs = inner.replace(/''/g, "");
+          if (!withoutPairs.includes("'")) return true;
+        }
         const upper = val.toUpperCase();
         if (upper === "CURRENT_TIMESTAMP" || upper === "CURRENT_DATE" || upper === "CURRENT_TIME") return true;
         return false;
