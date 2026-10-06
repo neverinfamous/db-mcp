@@ -149,7 +149,7 @@ export function createJsonbConvertTool(adapter: SqliteAdapter): ToolDefinition {
         const schema = parsed.schema;
         const tableName = parsed.table;
         
-        let pragmaQuery = "SELECT type FROM pragma_table_list WHERE LOWER(name) = LOWER(?)";
+        let pragmaQuery = "SELECT type, schema FROM pragma_table_list WHERE LOWER(name) = LOWER(?)";
         const pragmaParams: unknown[] = [tableName];
         if (schema) {
           pragmaQuery += " AND LOWER(schema) = LOWER(?)";
@@ -163,7 +163,14 @@ export function createJsonbConvertTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
         
-        const isView = tableTypeInfo.rows?.[0]?.["type"] === "view";
+        let resolvedRow = tableTypeInfo.rows?.[0];
+        if (tableTypeInfo.rows && tableTypeInfo.rows.length > 1) {
+          const tempRow = tableTypeInfo.rows.find((r) => String(r["schema"]).toLowerCase() === "temp");
+          const mainRow = tableTypeInfo.rows.find((r) => String(r["schema"]).toLowerCase() === "main");
+          resolvedRow = tempRow ?? mainRow ?? tableTypeInfo.rows[0];
+        }
+        
+        const isView = resolvedRow?.["type"] === "view";
         if (isView) {
           throw new ValidationError(
             `Cannot convert columns in a view`,
@@ -362,7 +369,7 @@ export function createJsonNormalizeColumnTool(
         const schema = parsed.schema;
         const tableName = parsed.table;
         
-        let pragmaQuery = "SELECT type FROM pragma_table_list WHERE LOWER(name) = LOWER(?)";
+        let pragmaQuery = "SELECT type, schema FROM pragma_table_list WHERE LOWER(name) = LOWER(?)";
         const pragmaParams: unknown[] = [tableName];
         if (schema) {
           pragmaQuery += " AND LOWER(schema) = LOWER(?)";
@@ -376,7 +383,14 @@ export function createJsonNormalizeColumnTool(
           );
         }
         
-        const isView = tableTypeInfo.rows?.[0]?.["type"] === "view";
+        let resolvedRow = tableTypeInfo.rows?.[0];
+        if (tableTypeInfo.rows && tableTypeInfo.rows.length > 1) {
+          const tempRow = tableTypeInfo.rows.find((r) => String(r["schema"]).toLowerCase() === "temp");
+          const mainRow = tableTypeInfo.rows.find((r) => String(r["schema"]).toLowerCase() === "main");
+          resolvedRow = tempRow ?? mainRow ?? tableTypeInfo.rows[0];
+        }
+
+        const isView = resolvedRow?.["type"] === "view";
         if (isView) {
           throw new ValidationError(
             `Cannot normalize columns in a view`,
