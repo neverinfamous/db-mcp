@@ -19,7 +19,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { sanitizeIdentifier } from "../../../../utils/index.js";
+import { quoteIdentifier } from "../../../../utils/identifiers.js";
 import { validateColumnExists } from "../column-validation.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
 
@@ -96,8 +96,8 @@ export function createJsonSecurityScanTool(
       }
 
       try {
-        const table = sanitizeIdentifier(input.table);
-        const column = sanitizeIdentifier(input.column);
+        const table = quoteIdentifier(input.table);
+        const column = quoteIdentifier(input.column);
         await validateColumnExists(adapter, input.table, input.column);
 
         // Build query — wrap column with json() to handle both text and JSONB
