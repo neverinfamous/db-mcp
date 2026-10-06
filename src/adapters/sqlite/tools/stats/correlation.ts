@@ -1,6 +1,5 @@
 import { buildWhereClause } from "../../../../utils/where-clause.js";
 import {
-
   validateColumnsExist,
   isNumericType,
 } from "./helpers.js";
@@ -10,6 +9,7 @@ import type {
   ToolDefinition,
   RequestContext,
 } from "../../../../types/index.js";
+import { resolveAliases } from "../../types.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import { quoteIdentifier } from "../../../../utils/index.js";
 import {
@@ -37,7 +37,10 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       const queryParams: unknown[] = [];
       try {
-        const input = CorrelationSchema.parse(params);
+        const aliasedParams = resolveAliases(params, {
+          tableName: "table",
+        });
+        const input = CorrelationSchema.parse(aliasedParams);
 
         await validateColumnsExist(adapter, input.table, [input.column1, input.column2]);
 
