@@ -19,9 +19,23 @@ export function createActiveLocksTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (_params: unknown, _context: RequestContext) => {
       try {
         ActiveLocksSchema.parse(_params);
-        const result = await adapter.executeReadQuery("PRAGMA lock_status");
+        let rows: Record<string, unknown>[] = [];
+        try {
+          const result = await adapter.executeReadQuery("PRAGMA lock_status");
+          rows = result.rows ?? [];
+        } catch (e: unknown) {
+          const isDbReadOnly = typeof e === "object" && e !== null && 
+            (("code" in e && e.code === "DB_READ_ONLY_VIOLATION") || 
+             ("name" in e && e.name === "ValidationError"));
+          if (isDbReadOnly) {
+            // better-sqlite3 sets stmt.reader to false for PRAGMA lock_status when SQLITE_DEBUG is off,
+            // which causes executeReadQuery to throw a read-only violation.
+            rows = [];
+          } else {
+            throw e;
+          }
+        }
         
-        const rows = result.rows ?? [];
         const n = rows.length;
         const locks: { database: string; status: string }[] = [];
         for (let i = 0; i < n; i++) {
