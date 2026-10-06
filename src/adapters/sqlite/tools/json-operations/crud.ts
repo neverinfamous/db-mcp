@@ -513,8 +513,8 @@ export function createJsonArrayLengthTool(
         validateJsonPath(path);
 
         const isValidExpr = isJsonbSupported() ? `json_error_position(${column}) = 0` : `json_valid(${column}) = 1`;
-        let sql = `SELECT CASE WHEN ${isValidExpr} THEN json_array_length(${column}, ?) ELSE NULL END as length FROM ${table}`;
-        queryParams.push(path);
+        let sql = `SELECT CASE WHEN ${isValidExpr} THEN CASE WHEN json_type(${column}, ?) = 'array' THEN json_array_length(${column}, ?) ELSE NULL END ELSE NULL END as length FROM ${table}`;
+        queryParams.push(path, path);
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
           if (whereSql !== "") {
