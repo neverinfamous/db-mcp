@@ -56,8 +56,7 @@ export function createDateAddTool(adapter: SqliteAdapter): ToolDefinition {
 
       const formatOperand = (val: string): string => {
         if (val.startsWith("'") && val.endsWith("'")) {
-          const inner = val.slice(1, -1);
-          return `'${inner.replace(/'/g, "''")}'`;
+          return val;
         }
         const upper = val.toUpperCase();
         if (upper === "CURRENT_TIMESTAMP" || upper === "CURRENT_DATE" || upper === "CURRENT_TIME") {
@@ -185,8 +184,9 @@ export function createDateDiffTool(adapter: SqliteAdapter): ToolDefinition {
 
       const formatOperand = (val: string): string => {
         if (val.startsWith("'") && val.endsWith("'")) {
-          const inner = val.slice(1, -1);
-          return `'${inner.replace(/'/g, "''")}'`;
+          // It's already a string literal, return it as-is
+          // SQLite literals are expected to have internal quotes properly escaped (as '') by the caller
+          return val;
         }
         const upper = val.toUpperCase();
         if (upper === "CURRENT_TIMESTAMP" || upper === "CURRENT_DATE" || upper === "CURRENT_TIME") {
