@@ -139,7 +139,7 @@ const ERROR_SUGGESTIONS: {
     suggestion:
       "Object not found for reindexing. Verify the table, index, or collation exists.",
     category: ErrorCategory.RESOURCE,
-    code: "OBJECT_NOT_FOUND",
+    code: "RESOURCE_NOT_FOUND",
   },
   {
     pattern: /no such function/i,
