@@ -253,11 +253,9 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
         if (tables.length > 0) {
           for (const t of tables) {
             try {
-              console.log("Getting xinfo for table:", t.name);
               const xinfo = await adapter.executeReadQuery(
                 `PRAGMA table_xinfo(${quoteSingleIdentifier(t.name)})`
               );
-              console.log("Got xinfo for table:", t.name);
               const rows = xinfo.rows ?? [];
               const cols: string[] = [];
               const pks: { name: string; pk: number }[] = [];
@@ -382,12 +380,10 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
             
             if ("getDatabase" in adapter && typeof adapter.getDatabase === "function") {
               const db = adapter.getDatabase() as unknown as BetterSqliteDb;
-              console.log("Preparing query for table:", table);
               const stmt = db.prepare(query);
               stmt.safeIntegers(true);
               tableRows = (params !== undefined && params.length > 0 ? stmt.all(...params) : stmt.all()) as Record<string, unknown>[];
             } else {
-              console.log("Executing read query for table:", table);
               const tableResult = await adapter.executeReadQuery(query, params);
               tableRows = tableResult.rows ?? [];
             }
