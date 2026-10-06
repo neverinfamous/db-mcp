@@ -18,7 +18,7 @@ import {
   quoteSingleIdentifier,
   parseTableReference,
 } from "../../../../utils/index.js";
-import { formatHandlerError, ValidationError, ResourceNotFoundError } from "../../../../utils/errors/index.js";
+import { formatHandlerError, ValidationError, ResourceNotFoundError, PermissionError } from "../../../../utils/errors/index.js";
 
 import {
   PragmaDatabaseListOutputSchema,
@@ -197,7 +197,7 @@ export function createPragmaSettingsTool(
           input.value !== undefined &&
           !ALLOWED_WRITE_PRAGMAS.has(basePragmaName)
         ) {
-          throw new ValidationError(
+          throw new PermissionError(
             `Mutating PRAGMA '${input.pragma}' is not permitted for security reasons`,
             "SECURITY_ERROR",
             { suggestion: "Only a specific allowlist of PRAGMAs can be modified" }
