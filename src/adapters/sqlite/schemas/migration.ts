@@ -1,6 +1,13 @@
 import { z } from "zod";
 import { ErrorFieldsMixin } from "./error-mixin.js";
 
+const coerceEnumValues =
+  (allowed: readonly string[]) =>
+  (val: unknown): unknown =>
+    typeof val === "string"
+      ? allowed.includes(val.toLowerCase()) ? val.toLowerCase() : val
+      : val;
+
 const coerceNumber = (val: unknown): unknown => {
   if (typeof val === "string") {
     if (val.trim() === "") return undefined;
@@ -238,10 +245,10 @@ export const MigrationRollbackValidationSchema =
 
 export const MigrationHistorySchema = z
   .object({
-    status: z
-      .enum(["applied", "recorded", "rolled_back", "failed"])
-      .optional()
-      .describe("Filter by status"),
+    status: z.preprocess(
+      coerceEnumValues(["applied", "recorded", "rolled_back", "failed"]),
+      z.enum(["applied", "recorded", "rolled_back", "failed"]).optional()
+    ).describe("Filter by status"),
     sourceSystem: z.string().max(50, "Source system filter must be 50 characters or less").optional().describe("Filter by source system"),
     limit: z.preprocess(
       coerceNumber,
