@@ -586,17 +586,18 @@ export function createAnalyzeJsonSchemaTool(
                 } else if (Array.isArray(value)) {
                   const arrValue = value as unknown[];
                   const objectsInArray: Record<string, unknown>[] = [];
-                  const collectObjects = (arr: unknown[]): void => {
+                  const collectObjects = (arr: unknown[], currentDepth: number): void => {
+                    if (currentDepth > 10) return; // relative depth from here
                     const l = Math.min(arr.length, 100);
                     for (let i = 0; i < l; i++) {
                       if (Array.isArray(arr[i])) {
-                        collectObjects(arr[i] as unknown[]);
+                        collectObjects(arr[i] as unknown[], currentDepth + 1);
                       } else if (typeof arr[i] === "object" && arr[i] !== null) {
                         objectsInArray.push(arr[i] as Record<string, unknown>);
                       }
                     }
                   };
-                  collectObjects(arrValue);
+                  collectObjects(arrValue, 1);
                   for (const item of objectsInArray) {
                     targetProps[key].properties ??= {};
                     analyzeObject(item, targetProps[key].properties, depth + 1);
@@ -614,17 +615,18 @@ export function createAnalyzeJsonSchemaTool(
             } else if (Array.isArray(parsed)) {
               const arrParsed = parsed as unknown[];
               const objectsInArray: Record<string, unknown>[] = [];
-              const collectObjects = (arr: unknown[]): void => {
+              const collectObjects = (arr: unknown[], currentDepth: number): void => {
+                if (currentDepth > MAX_DEPTH) return;
                 const l = Math.min(arr.length, 100);
                 for (let i = 0; i < l; i++) {
                   if (Array.isArray(arr[i])) {
-                    collectObjects(arr[i] as unknown[]);
+                    collectObjects(arr[i] as unknown[], currentDepth + 1);
                   } else if (typeof arr[i] === "object" && arr[i] !== null) {
                     objectsInArray.push(arr[i] as Record<string, unknown>);
                   }
                 }
               };
-              collectObjects(arrParsed);
+              collectObjects(arrParsed, 1);
               for (const item of objectsInArray) {
                 analyzeObject(item, properties, 1);
               }
