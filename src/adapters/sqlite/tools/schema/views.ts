@@ -412,7 +412,7 @@ export function createListViewsTool(adapter: SqliteAdapter): ToolDefinition {
         if (input.pattern) {
           if (input.pattern.includes("%") || input.pattern.includes("_")) {
             const regexStr = "^" + input.pattern
-              .replace(/[.+?^${}()|[\]\\]/g, '\\$&')
+              .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
               .replace(/%/g, '[\\s\\S]*')
               .replace(/_/g, '[\\s\\S]') + "$";
             const regex = new RegExp(regexStr, "i");
