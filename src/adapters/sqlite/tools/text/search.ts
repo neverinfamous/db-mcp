@@ -126,8 +126,8 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
           if (input.tokenize) {
             // Token-based matching: split into words and find best match
             // Limit tokens to prevent CPU exhaustion on very large text
-            const searchTokens = input.search.split(/\s+/).filter((t) => t.length > 0).slice(0, 50);
-            const valueTokens = value.split(/\s+/).filter((t) => t.length > 0).slice(0, 200);
+            const searchTokens = input.search.split(/[\s\p{P}]+/u).filter((t) => t.length > 0).slice(0, 50);
+            const valueTokens = value.split(/[\s\p{P}]+/u).filter((t) => t.length > 0).slice(0, 200);
             
             // First check full string distance in case it's a direct match
             let bestDistance = levenshtein(input.search, value, input.maxDistance);
@@ -240,7 +240,7 @@ export function createPhoneticMatchTool(
         const column = quoteIdentifier(input.column);
         await validateColumnExists(adapter, input.table, input.column);
 
-        const searchWords = input.search.split(/\s+/).filter(w => w.length > 0);
+        const searchWords = input.search.split(/[\s\p{P}]+/u).filter(w => w.length > 0);
         const searchCodes = Array.from(new Set(searchWords.map(w => 
           algorithm === "metaphone" ? metaphone(w) : soundex(w)
         ))).filter(code => code !== "0000" && code !== "");
@@ -333,7 +333,7 @@ export function createPhoneticMatchTool(
               }
             }
             if (value.length > 32768) value = value.substring(0, 32768);
-            const words = value.split(/\s+/).filter((w) => w.length > 0).slice(0, 500);
+            const words = value.split(/[\s\p{P}]+/u).filter((w) => w.length > 0).slice(0, 500);
 
             for (const word of words) {
               const code = soundex(word);
@@ -410,7 +410,7 @@ export function createPhoneticMatchTool(
               }
             }
             if (value.length > 32768) value = value.substring(0, 32768);
-            const words = value.split(/\s+/).filter((w) => w.length > 0).slice(0, 500);
+            const words = value.split(/[\s\p{P}]+/u).filter((w) => w.length > 0).slice(0, 500);
 
             for (const word of words) {
               const code = metaphone(word);
