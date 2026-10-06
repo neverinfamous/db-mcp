@@ -82,28 +82,43 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
                 if (fRec['type'] !== 'Feature') {
                   throw new Error("Invalid feature in FeatureCollection");
                 }
-                if (fRec['geometry'] === null || typeof fRec['geometry'] !== 'object') {
-                  throw new Error("Feature missing valid geometry");
+                if (fRec['geometry'] === undefined) {
+                  throw new Error("Feature missing geometry member");
+                }
+                if (fRec['geometry'] !== null && typeof fRec['geometry'] !== 'object') {
+                  throw new Error("Feature geometry must be an object or null");
                 }
                 let featAdditionalData = { ...(input.additionalData ?? {}) };
                 if (fRec['properties'] !== null && typeof fRec['properties'] === 'object' && !Array.isArray(fRec['properties'])) {
                   featAdditionalData = { ...featAdditionalData, ...(fRec['properties'] as Record<string, unknown>) };
                 }
-                featuresToImport.push({ geomStr: JSON.stringify(fRec['geometry']), additionalData: featAdditionalData });
+                featuresToImport.push({ 
+                  geomStr: fRec['geometry'] === null ? "null" : JSON.stringify(fRec['geometry']), 
+                  additionalData: featAdditionalData 
+                });
               }
             } else if (obj['type'] === 'Feature') {
-              if (obj['geometry'] === null || typeof obj['geometry'] !== 'object') {
-                throw new Error("Feature missing valid geometry");
+              if (obj['geometry'] === undefined) {
+                throw new Error("Feature missing geometry member");
+              }
+              if (obj['geometry'] !== null && typeof obj['geometry'] !== 'object') {
+                throw new Error("Feature geometry must be an object or null");
               }
               let featAdditionalData = { ...(input.additionalData ?? {}) };
               if (obj['properties'] !== null && typeof obj['properties'] === 'object' && !Array.isArray(obj['properties'])) {
                 featAdditionalData = { ...featAdditionalData, ...(obj['properties'] as Record<string, unknown>) };
               }
-              featuresToImport.push({ geomStr: JSON.stringify(obj['geometry']), additionalData: featAdditionalData });
+              featuresToImport.push({ 
+                geomStr: obj['geometry'] === null ? "null" : JSON.stringify(obj['geometry']), 
+                additionalData: featAdditionalData 
+              });
             } else {
               const validTypes = ['Point', 'MultiPoint', 'LineString', 'MultiLineString', 'Polygon', 'MultiPolygon', 'GeometryCollection'];
               if (typeof obj['type'] !== 'string' || !validTypes.includes(obj['type'])) {
                 throw new Error("Invalid or missing GeoJSON type");
+              }
+              if (obj['type'] === 'GeometryCollection' && !Array.isArray(obj['geometries'])) {
+                throw new Error("Missing or invalid geometries array");
               }
               if (obj['type'] !== 'GeometryCollection' && !Array.isArray(obj['coordinates'])) {
                 throw new Error("Missing or invalid coordinates array");
@@ -114,19 +129,22 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
             adapter.beginTransaction("DEFERRED");
             try {
               for (const item of featuresToImport) {
-                // Validate GeoJSON geometry
-                const geojsonCheck = await adapter.executeReadQuery(
-                  `SELECT ST_IsValid(GeomFromGeoJSON(?)) as valid`,
-                  [item.geomStr],
-                );
-                const isValid = geojsonCheck.rows?.[0]?.["valid"];
-                if (isValid !== 1) {
-                  throw new Error("Invalid GeoJSON geometry: could not be parsed by SpatiaLite (must be a valid Geometry object)");
+                const isNullGeom = item.geomStr === "null";
+                if (!isNullGeom) {
+                  // Validate GeoJSON geometry
+                  const geojsonCheck = await adapter.executeReadQuery(
+                    `SELECT ST_IsValid(GeomFromGeoJSON(?)) as valid`,
+                    [item.geomStr],
+                  );
+                  const isValid = geojsonCheck.rows?.[0]?.["valid"];
+                  if (isValid !== 1) {
+                    throw new Error("Invalid GeoJSON geometry: could not be parsed by SpatiaLite (must be a valid Geometry object)");
+                  }
                 }
 
                 const columns = [sanitizeIdentifier(input.geometryColumn)];
-                const placeholders = [`SetSRID(GeomFromGeoJSON(?), CAST(? AS INTEGER))`];
-                const insertParams: unknown[] = [item.geomStr, input.srid];
+                const placeholders = [isNullGeom ? `?` : `SetSRID(GeomFromGeoJSON(?), CAST(? AS INTEGER))`];
+                const insertParams: unknown[] = isNullGeom ? [null] : [item.geomStr, input.srid];
 
                 if (Object.keys(item.additionalData).length > 0) {
                   const addResult = processAdditionalData(item.additionalData, input.geometryColumn, columns, placeholders, insertParams);
