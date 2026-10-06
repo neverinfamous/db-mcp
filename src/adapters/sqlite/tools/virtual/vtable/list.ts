@@ -66,7 +66,7 @@ export function createListVirtualTablesTool(
               
               // Find the 'USING' keyword outside of string literals, brackets, and ensuring it comes after the table name.
               // To do this reliably, we match from the start: CREATE VIRTUAL TABLE [IF NOT EXISTS] [schema.]table USING module
-              const normalizeQuotes = (str: string): string => str.replace(/^["'`\\[]|["'`\\]]$/g, "");
+              const normalizeQuotes = (str: string): string => str.replace(/^["'`[]|["'`\]]$/g, "");
               
               let inString = false;
               let stringChar = '';
