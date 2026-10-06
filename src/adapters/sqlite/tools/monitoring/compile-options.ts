@@ -46,7 +46,7 @@ export function createPragmaCompileOptionsTool(
         }
 
         // Apply filter if provided
-        if (input.filter) {
+        if (input.filter !== undefined && input.filter !== "") {
           const filterLower = input.filter.toLowerCase();
           options = options.filter((opt) =>
             typeof opt === "string" && opt.toLowerCase().includes(filterLower),
