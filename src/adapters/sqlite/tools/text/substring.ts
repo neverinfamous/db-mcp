@@ -79,11 +79,13 @@ export function createTextSubstringTool(
             const pragmaTable = quoteIdentifier(parsedRef.table);
             const pragmaSchema = parsedRef.schema ? quoteIdentifier(parsedRef.schema) + "." : "";
             const tableInfo = await adapter.executeReadQuery(`PRAGMA ${pragmaSchema}table_info(${pragmaTable})`);
-            const pkCol = tableInfo.rows?.find((r) => "pk" in r && Number(r['pk']) > 0);
+            const pkCols = tableInfo.rows?.filter((r) => "pk" in r && Number(r['pk']) > 0).sort((a, b) => Number(a['pk']) - Number(b['pk'])) ?? [];
             let fallbackSql;
-            if (pkCol?.["name"] !== undefined && typeof pkCol["name"] === "string") {
-              const pkName = quoteIdentifier(pkCol["name"]);
-              fallbackSql = sql.replace("rowid as id, ", `${pkName} as id, `).replace("rowid as __rowid, ", `${pkName} as __rowid, `);
+            if (pkCols.length > 0) {
+              const pkExpr = pkCols.length === 1
+                ? quoteIdentifier(typeof pkCols[0]?.["name"] === "string" ? pkCols[0]["name"] : "")
+                : `json_array(${pkCols.map(c => quoteIdentifier(typeof c["name"] === "string" ? c["name"] : "")).join(", ")})`;
+              fallbackSql = sql.replace("rowid as id, ", `${pkExpr} as id, `).replace("rowid as __rowid, ", `${pkExpr} as __rowid, `);
             } else {
               fallbackSql = sql.replace("rowid as id, ", "").replace("rowid as __rowid, ", "");
             }
