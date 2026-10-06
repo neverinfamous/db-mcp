@@ -455,8 +455,8 @@ export function createDropIndexTool(adapter: SqliteAdapter): ToolDefinition {
       }
       const indexExists = (checkResult.rows !== undefined && checkResult.rows.length > 0);
       let resolvedSchema = schemaPrefix;
-      if (indexExists && !resolvedSchema) {
-          const firstRow = checkResult.rows![0];
+      if (indexExists && resolvedSchema === null) {
+          const firstRow = checkResult.rows !== undefined ? checkResult.rows[0] : undefined;
           if (firstRow !== undefined) {
              resolvedSchema = firstRow["schema_name"] as string;
           }
