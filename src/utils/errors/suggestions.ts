@@ -33,6 +33,13 @@ const ERROR_SUGGESTIONS: {
     code: "VIEW_ALREADY_EXISTS",
   },
   {
+    pattern: /missing datatype for/i,
+    suggestion:
+      "A datatype must be specified for all columns when creating a STRICT table.",
+    category: ErrorCategory.VALIDATION,
+    code: "MISSING_DATATYPE",
+  },
+  {
     pattern: /unknown datatype/i,
     suggestion:
       "The specified data type is not recognized. If using STRICT mode, only INT, INTEGER, REAL, TEXT, BLOB, or ANY are allowed.",

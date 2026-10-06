@@ -186,8 +186,24 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
               defaultVal = String(col.defaultValue);
             } else if (col.defaultValue === null) {
               defaultVal = "NULL";
-            } else if (col.defaultValue instanceof Uint8Array || (typeof Buffer !== 'undefined' && Buffer.isBuffer(col.defaultValue))) {
-              const hex = Buffer.from(col.defaultValue as Uint8Array).toString("hex").toUpperCase();
+            } else if (
+              col.defaultValue instanceof Uint8Array || 
+              col.defaultValue instanceof ArrayBuffer || 
+              ArrayBuffer.isView(col.defaultValue) || 
+              (typeof Buffer !== 'undefined' && Buffer.isBuffer(col.defaultValue)) ||
+              Object.prototype.toString.call(col.defaultValue) === "[object ArrayBuffer]" ||
+              Object.prototype.toString.call(col.defaultValue) === "[object Uint8Array]"
+            ) {
+              let buf: Buffer;
+              if (typeof Buffer !== "undefined" && Buffer.isBuffer(col.defaultValue)) {
+                buf = col.defaultValue;
+              } else if (col.defaultValue !== undefined && col.defaultValue !== null && typeof col.defaultValue === "object" && "buffer" in col.defaultValue) {
+                const typedObj = col.defaultValue as { buffer: ArrayBuffer; byteOffset: number; byteLength: number };
+                buf = Buffer.from(typedObj.buffer, typedObj.byteOffset, typedObj.byteLength);
+              } else {
+                buf = Buffer.from(col.defaultValue as ArrayBuffer);
+              }
+              const hex = buf.toString("hex").toUpperCase();
               defaultVal = `X'${hex}'`;
             } else if (col.defaultValue instanceof Date) {
               if (isNaN(col.defaultValue.getTime())) {
