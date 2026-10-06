@@ -40,6 +40,7 @@ export const IntegrityCheckSchema = z.object({
     .string()
     .trim()
     .min(1, "Table name cannot be empty")
+    .max(100, "Table name exceeds maximum allowed length of 100 characters")
     .optional()
     .describe("Specific table to check (default: all tables)"),
   maxErrors: z.preprocess(
@@ -57,7 +58,9 @@ export const IntegrityCheckSchema = z.object({
 export const IndexStatsSchema = z.object({
   table: z
     .string()
+    .trim()
     .min(1, "Table name cannot be empty")
+    .max(100, "Table name exceeds maximum allowed length of 100 characters")
     .optional()
     .describe("Filter indexes by table name (default: all tables)"),
   excludeSystemIndexes: z.preprocess(
