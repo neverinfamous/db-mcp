@@ -21,12 +21,8 @@ import {
   SchemaSnapshotOutputSchema,
   SchemaSnapshotSchema,
 } from "../../../schemas/introspection.js";
-import {
-  isSpatialiteSystemTable,
-  isSpatialiteSystemView,
-  isSpatialiteSystemIndex,
-} from "../../schema/tables.js";
-import { quoteIdentifier } from "../../../../../utils/index.js";
+import { isSpatialiteSystemTable, isSpatialiteSystemView, isSpatialiteSystemIndex } from "../../schema/tables.js";
+import { quoteSingleIdentifier } from "../../../../../utils/index.js";
 
 // =============================================================================
 // Types
@@ -190,7 +186,7 @@ export async function captureSchemaSnapshot(
           for (const tableName of batch) {
             try {
               const colResult = await adapter.executeReadQuery(
-                `PRAGMA table_info(${quoteIdentifier(tableName)})`,
+                `PRAGMA table_info(${quoteSingleIdentifier(tableName)})`,
               );
               columnsByTable.set(tableName, colResult.rows ?? []);
             } catch {
