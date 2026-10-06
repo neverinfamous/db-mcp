@@ -226,9 +226,34 @@ export function createTopologicalSortTool(
         }[] = [];
         let level = 0;
 
-        while (queue.length > 0) {
+        // Extract nodes map for fast lookup
+        const remainingNodes = new Set(nodes.map(n => n.table));
+
+        while (queue.length > 0 || remainingNodes.size > 0) {
+          if (queue.length === 0) {
+            // Cycle detected. To proceed and still topologically sort any non-cyclic
+            // downstream nodes, we artificially break the cycle by picking a node
+            // with the minimum non-zero in-degree.
+            let bestNode: string | null = null;
+            let minDegree = Infinity;
+            for (const node of remainingNodes) {
+              const deg = inDegree.get(node) ?? 0;
+              if (deg > 0 && deg < minDegree) {
+                minDegree = deg;
+                bestNode = node;
+              }
+            }
+            if (bestNode) {
+              inDegree.set(bestNode, 0);
+              queue.push(bestNode);
+            } else {
+              break; // Failsafe
+            }
+          }
+
           const nextQueue: string[] = [];
           for (const table of queue) {
+            remainingNodes.delete(table);
             sorted.push({
               table,
               level,
@@ -245,25 +270,11 @@ export function createTopologicalSortTool(
           level++;
         }
 
-        const hasCycles = sorted.length < nodes.length;
-        const cycles = hasCycles
-          ? detectCycles(
-              adjacency,
-              nodes.map((n) => n.table),
-            )
-          : [];
-
-        if (hasCycles) {
-          const sortedTables = new Set(sorted.map((s) => s.table));
-          const remaining = nodes.filter((n) => !sortedTables.has(n.table));
-          for (const r of remaining) {
-            sorted.push({
-              table: r.table,
-              level, // Place remaining cyclic nodes at the final level
-              dependencies: deps.get(r.table) ?? [],
-            });
-          }
-        }
+        const cycles = detectCycles(
+          adjacency,
+          nodes.map((n) => n.table),
+        );
+        const hasCycles = cycles.length > 0;
 
         const result = direction === "drop" ? [...sorted].reverse() : sorted;
 
