@@ -26,9 +26,9 @@ export function createActiveLocksTool(adapter: SqliteAdapter): ToolDefinition {
         } catch (e: unknown) {
           const isDbReadOnly = typeof e === "object" && e !== null && 
             (
-              ("code" in e && (e as any).code === "DB_READ_ONLY_VIOLATION") || 
-              ("name" in e && (e as any).name === "ValidationError") ||
-              ("code" in e && (e as any).code === "DB_QUERY_FAILED" && typeof (e as any).message === "string" && (e as any).message.includes("Statement does not return data"))
+              ("code" in e && e.code === "DB_READ_ONLY_VIOLATION") || 
+              ("name" in e && e.name === "ValidationError") ||
+              ("code" in e && e.code === "DB_QUERY_FAILED" && "message" in e && typeof e.message === "string" && e.message.includes("Statement does not return data"))
             );
           if (isDbReadOnly) {
             // better-sqlite3 sets stmt.reader to false for PRAGMA lock_status when SQLITE_DEBUG is off,
