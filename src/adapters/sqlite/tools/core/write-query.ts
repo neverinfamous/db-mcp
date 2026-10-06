@@ -226,12 +226,33 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const queryUpper = queryWithoutStrings.toUpperCase();
-        const whereIndex = queryUpper.lastIndexOf("WHERE");
+        
+        // Find top-level WHERE by tracking parenthesis depth
+        let depth = 0;
+        let whereIndex = -1;
+        let returningIndex = -1;
+        for (let i = 0; i < queryUpper.length; i++) {
+          if (queryUpper[i] === '(') depth++;
+          else if (queryUpper[i] === ')') depth--;
+          else if (depth === 0) {
+            if (queryUpper.startsWith("WHERE", i)) {
+              // Ensure word boundary
+              if ((i === 0 || /\s/.test(queryUpper[i - 1] ?? "")) &&
+                  (i + 5 === queryUpper.length || /[\s(]/.test(queryUpper[i + 5] ?? ""))) {
+                whereIndex = i;
+              }
+            } else if (queryUpper.startsWith("RETURNING", i)) {
+              if ((i === 0 || /\s/.test(queryUpper[i - 1] ?? "")) &&
+                  (i + 9 === queryUpper.length || /[\s(]/.test(queryUpper[i + 9] ?? ""))) {
+                returningIndex = i;
+              }
+            }
+          }
+        }
         
         let validWhere = false;
         if (whereIndex !== -1) {
-          const returningIndex = queryUpper.indexOf("RETURNING", whereIndex);
-          const whereClauseStr = returningIndex !== -1 
+          const whereClauseStr = returningIndex > whereIndex 
             ? queryWithoutStrings.slice(whereIndex, returningIndex) 
             : queryWithoutStrings.slice(whereIndex);
             
