@@ -85,7 +85,7 @@ const coerceBoolean = (val: unknown): unknown => {
 };
 
 export const CreateTableSchema = z.object({
-  table: z.string().min(1, "Table name cannot be empty").optional().describe("Name of the table to create"),
+  table: z.string().min(1, "Table name cannot be empty").describe("Name of the table to create"),
   tableName: z.string().min(1, "Table name cannot be empty").optional().describe("Alias for table"),
   columns: z
     .array(
@@ -135,12 +135,12 @@ export const CreateTableSchema = z.object({
 });
 
 export const DescribeTableSchema = z.object({
-  table: z.string().min(1, "Table name cannot be empty").optional().describe("Name of the table to describe"),
+  table: z.string().min(1, "Table name cannot be empty").describe("Name of the table to describe"),
   tableName: z.string().min(1, "Table name cannot be empty").optional().describe("Alias for table"),
 });
 
 export const DropTableSchema = z.object({
-  table: z.string().min(1, "Table name cannot be empty").optional().describe("Name of the table to drop"),
+  table: z.string().min(1, "Table name cannot be empty").describe("Name of the table to drop"),
   tableName: z.string().min(1, "Table name cannot be empty").optional().describe("Alias for table"),
   ifExists: z.preprocess(coerceBoolean, z.boolean().optional().default(false).describe("Add IF EXISTS clause")),
 });
