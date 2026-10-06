@@ -91,10 +91,12 @@ export function createAdvancedSearchTool(
             const parsedRef = parseTableReference(input.table);
             const pragmaQuery = parsedRef.schema ? `PRAGMA ${quoteIdentifier(parsedRef.schema)}.table_info(${quoteIdentifier(parsedRef.table)})` : `PRAGMA table_info(${quoteIdentifier(parsedRef.table)})`;
             const tableInfo = await adapter.executeReadQuery(pragmaQuery);
-            const pkCol = tableInfo.rows?.find(r => Number(r["pk"]) > 0);
-            if (pkCol?.["name"] !== undefined && typeof pkCol["name"] === "string") {
-              const pkName = quoteIdentifier(pkCol["name"]);
-              query = `SELECT ${pkName} as __mcp_rowid__, ${column} AS value FROM ${table} WHERE ${column} IS NOT NULL${conditions} LIMIT 10000`;
+            const pkCols = tableInfo.rows?.filter((r) => "pk" in r && Number(r['pk']) > 0).sort((a, b) => Number(a['pk']) - Number(b['pk'])) ?? [];
+            if (pkCols.length > 0) {
+              const pkExpr = pkCols.length === 1
+                ? quoteIdentifier(typeof pkCols[0]?.["name"] === "string" ? pkCols[0]["name"] : "")
+                : `json_array(${pkCols.map(c => quoteIdentifier(typeof c["name"] === "string" ? c["name"] : "")).join(", ")})`;
+              query = `SELECT ${pkExpr} as __mcp_rowid__, ${column} AS value FROM ${table} WHERE ${column} IS NOT NULL${conditions} LIMIT 10000`;
               result = await adapter.executeReadQuery(query, queryParams);
             } else {
               query = `SELECT row_number() OVER () as __mcp_rowid__, ${column} AS value FROM ${table} WHERE ${column} IS NOT NULL${conditions} LIMIT 10000`;
@@ -143,7 +145,7 @@ export function createAdvancedSearchTool(
           } else if (typeof rawValue === "number" || typeof rawValue === "boolean" || typeof rawValue === "bigint") {
             text = String(rawValue);
           } else if (rawValue !== null && rawValue !== undefined) {
-            if (Buffer.isBuffer(rawValue) || rawValue instanceof Uint8Array) {
+            if ((typeof Buffer !== "undefined" && Buffer.isBuffer(rawValue)) || rawValue instanceof Uint8Array) {
               try {
                 text = new TextDecoder().decode(rawValue);
               } catch {

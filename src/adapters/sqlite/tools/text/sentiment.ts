@@ -243,7 +243,7 @@ export function createTextSentimentTool(
                 ? rawOriginal
                 : rawOriginal === null || rawOriginal === undefined
                   ? ""
-                  : typeof rawOriginal === "object" && (rawOriginal instanceof Uint8Array || Buffer.isBuffer(rawOriginal))
+                  : typeof rawOriginal === "object" && (rawOriginal instanceof Uint8Array || (typeof Buffer !== "undefined" && Buffer.isBuffer(rawOriginal)))
                     ? ""
                     : typeof rawOriginal === "bigint"
                       ? rawOriginal.toString()

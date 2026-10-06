@@ -122,10 +122,12 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
             const parsedRef = parseTableReference(input.table);
             const pragmaQuery = parsedRef.schema ? `PRAGMA ${quoteIdentifier(parsedRef.schema)}.table_info(${quoteIdentifier(parsedRef.table)})` : `PRAGMA table_info(${quoteIdentifier(parsedRef.table)})`;
             const tableInfo = await adapter.executeReadQuery(pragmaQuery);
-            const pkCol = tableInfo.rows?.find(r => Number(r["pk"]) > 0);
-            if (pkCol?.["name"] !== undefined && typeof pkCol["name"] === "string") {
-              const pkName = quoteIdentifier(pkCol["name"]);
-              vecSql = `SELECT ${pkName} as id, CASE WHEN json_valid(${vectorColumn}, 9) THEN json(${vectorColumn}) ELSE ${vectorColumn} END as vec FROM ${table} WHERE ${vectorColumn} IS NOT NULL LIMIT 10000`;
+            const pkCols = tableInfo.rows?.filter((r) => "pk" in r && Number(r['pk']) > 0).sort((a, b) => Number(a['pk']) - Number(b['pk'])) ?? [];
+            if (pkCols.length > 0) {
+              const pkExpr = pkCols.length === 1
+                ? quoteIdentifier(typeof pkCols[0]?.["name"] === "string" ? pkCols[0]["name"] : "")
+                : `json_array(${pkCols.map(c => quoteIdentifier(typeof c["name"] === "string" ? c["name"] : "")).join(", ")})`;
+              vecSql = `SELECT ${pkExpr} as id, CASE WHEN json_valid(${vectorColumn}, 9) THEN json(${vectorColumn}) ELSE ${vectorColumn} END as vec FROM ${table} WHERE ${vectorColumn} IS NOT NULL LIMIT 10000`;
               vecResult = await adapter.executeReadQuery(vecSql, []);
             } else {
               vecSql = `SELECT row_number() OVER () as id, CASE WHEN json_valid(${vectorColumn}, 9) THEN json(${vectorColumn}) ELSE ${vectorColumn} END as vec FROM ${table} WHERE ${vectorColumn} IS NOT NULL LIMIT 10000`;
