@@ -182,6 +182,8 @@ async function gatherTableBloat(
           virtualTableNames.add(`${baseName}_config`);
           virtualTableNames.add(`${baseName}_content`);
           virtualTableNames.add(`${baseName}_stat`);
+          virtualTableNames.add(`${baseName}_segments`);
+          virtualTableNames.add(`${baseName}_segdir`);
         }
       }
     } catch {
@@ -237,6 +239,8 @@ async function gatherTableBloat(
         virtualTableNames.add(`${baseName}_config`);
         virtualTableNames.add(`${baseName}_content`);
         virtualTableNames.add(`${baseName}_stat`);
+        virtualTableNames.add(`${baseName}_segments`);
+        virtualTableNames.add(`${baseName}_segdir`);
       }
     }
     

@@ -59,6 +59,7 @@ export const DetectSchemaRisksSchema = z
       coerceNumber,
       z
         .number()
+        .int()
         .min(1)
         .max(500)
         .optional()
@@ -108,6 +109,7 @@ export const DetectAnomaliesSchema = z.object({
     coerceNumber,
     z
       .number()
+      .int()
       .min(1)
       .max(500)
       .optional()
@@ -131,6 +133,7 @@ export const DetectBloatSchema = z
       coerceNumber,
       z
         .number()
+        .int()
         .min(1)
         .max(500)
         .optional()
