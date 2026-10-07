@@ -29,8 +29,9 @@ function resolveDbPath(path: string): string {
 async function validateDbExists(adapter: SqliteAdapter, targetDbName: string): Promise<void> {
   const dbListResult = await adapter.executeReadQuery("PRAGMA database_list");
   if (dbListResult.rows !== undefined) {
-    const targetDb = dbListResult.rows.find((r) => r["name"] === targetDbName);
-    if (!targetDb && targetDbName !== "main" && targetDbName !== "temp") {
+    const targetDbNameLower = targetDbName.toLowerCase();
+    const targetDb = dbListResult.rows.find((r) => typeof r["name"] === "string" && r["name"].toLowerCase() === targetDbNameLower);
+    if (!targetDb && targetDbNameLower !== "main" && targetDbNameLower !== "temp") {
       throw new ValidationError(`Database '${targetDbName}' is not attached.`);
     }
   }
@@ -68,7 +69,8 @@ export function createWalSizeTool(adapter: SqliteAdapter): ToolDefinition {
         try {
           const dbListResult = await adapter.executeReadQuery("PRAGMA database_list");
           if (dbListResult.rows !== undefined && dbListResult.rows.length > 0) {
-            const targetDb = dbListResult.rows.find((r) => r["name"] === targetDbName);
+            const targetDbNameLower = targetDbName.toLowerCase();
+            const targetDb = dbListResult.rows.find((r) => typeof r["name"] === "string" && r["name"].toLowerCase() === targetDbNameLower);
             if (targetDb) {
               dbFound = true;
               const fileVal = targetDb["file"];
@@ -81,7 +83,7 @@ export function createWalSizeTool(adapter: SqliteAdapter): ToolDefinition {
           // ignore
         }
 
-        if (dbPath === null && (!dbFound && targetDbName === "main")) {
+        if (dbPath === null && (!dbFound && targetDbName.toLowerCase() === "main")) {
           const configuredPath = adapter.getConfiguredPath();
           if (configuredPath !== ":memory:") {
             if (configuredPath.startsWith("file:")) {
@@ -165,7 +167,8 @@ export function createMemoryUsageTool(adapter: SqliteAdapter): ToolDefinition {
         try {
           const dbListResult = await adapter.executeReadQuery("PRAGMA database_list");
           if (dbListResult.rows !== undefined && dbListResult.rows.length > 0) {
-            const mainDb = dbListResult.rows.find((r) => r["name"] === targetDbName);
+            const targetDbNameLower = targetDbName.toLowerCase();
+            const mainDb = dbListResult.rows.find((r) => typeof r["name"] === "string" && r["name"].toLowerCase() === targetDbNameLower);
             if (mainDb) {
               const fileVal = mainDb["file"];
               if (fileVal === "" || fileVal === undefined) {
@@ -177,7 +180,7 @@ export function createMemoryUsageTool(adapter: SqliteAdapter): ToolDefinition {
           // ignore
         }
 
-        if (!isMemoryDb && targetDbName === "main") {
+        if (!isMemoryDb && targetDbName.toLowerCase() === "main") {
           const configuredPath = adapter.getConfiguredPath();
           if (
             configuredPath === ":memory:" ||
