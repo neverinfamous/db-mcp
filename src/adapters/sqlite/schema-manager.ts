@@ -436,10 +436,10 @@ export class SchemaManager {
         }
         const ddlResult = await this.executor.executeReadQuery(masterQuery, masterArgs);
         const ddl = (ddlResult.rows?.[0]?.["sql"] as string) ?? "";
-        if (/\)\s*STRICT/i.test(ddl)) {
+        if (/\bSTRICT\b/i.test(ddl)) {
           strict = true;
         }
-        if (/\)\s*WITHOUT\s+ROWID/i.test(ddl)) {
+        if (/\bWITHOUT\s+ROWID\b/i.test(ddl)) {
           withoutRowid = true;
         }
       } catch {
