@@ -167,9 +167,10 @@ export function createGeometryTransformTool(adapter: NativeSqliteAdapter): ToolD
           const g2Invalid = binaryOps.includes(input.operation) && validityCheck.rows?.[0]?.["g2_invalid"] === 1;
 
           if (g1Invalid || g2Invalid) {
+            const g1Trunc = input.geometry1.length > 50 ? input.geometry1.substring(0, 50) + "..." : input.geometry1;
             const errorMsg = binaryOps.includes(input.operation)
-              ? `Invalid geometry: Could not parse '${input.geometry1}' or '${input.geometry2}' as WKT`
-              : `Invalid geometry: '${input.geometry1}' could not be parsed as WKT`;
+              ? `Invalid geometry: Could not parse '${g1Trunc}' or '${input.geometry2 && input.geometry2.length > 50 ? input.geometry2.substring(0, 50) + "..." : input.geometry2}' as WKT`
+              : `Invalid geometry: '${g1Trunc}' could not be parsed as WKT`;
 
             throw new ValidationError(
               errorMsg,
