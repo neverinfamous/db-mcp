@@ -278,9 +278,10 @@ export function createSpatialTableTool(
           }
           
           const colTypeRaw = col.type.trim().toUpperCase();
-          const typeMatch = colTypeRaw.match(/^([A-Z]+)(?:\(\s*\d+(?:\s*,\s*\d+)?\s*\))?$/);
+          const typeMatch = /^([A-Z]+)(?:\(\s*\d+(?:\s*,\s*\d+)?\s*\))?$/.exec(colTypeRaw);
+          const baseType = typeMatch?.[1] ?? "";
           
-          if (!typeMatch || !(VALID_COLUMN_TYPES as readonly string[]).includes(typeMatch[1] as string)) {
+          if (!typeMatch || !(VALID_COLUMN_TYPES as readonly string[]).includes(baseType)) {
             return {
               success: false,
               error: `Invalid column type: '${col.type.substring(0, 50)}'. Must be a valid type (e.g., ${VALID_COLUMN_TYPES.join(", ")}) optionally with size/precision.`,
