@@ -5,7 +5,6 @@ import { quoteIdentifier } from "../../../utils/index.js";
 import type { ColumnInfo } from "../../../types/index.js";
 import {
   SQLITE_PRAGMA_NULLABLE,
-  SQLITE_PRAGMA_IS_PK,
 } from "../../../constants/sqlite-pragmas.js";
 
 export async function fallBackGetSchema(
@@ -59,7 +58,8 @@ export async function fallBackListTables(
           name: columnName,
           type: (row["dataType"] as string) || "UNKNOWN",
           nullable: row["notnull"] === SQLITE_PRAGMA_NULLABLE,
-          primaryKey: row["pk"] === SQLITE_PRAGMA_IS_PK,
+          primaryKey: (row["pk"] as number) > 0,
+          pkIndex: row["pk"] as number,
           defaultValue: row["dflt_value"],
         });
       }
@@ -112,7 +112,8 @@ export async function fallBackDescribeTable(
         name: row["name"] as string,
         type: row["type"] as string,
         nullable: row["notnull"] === SQLITE_PRAGMA_NULLABLE,
-        primaryKey: row["pk"] === SQLITE_PRAGMA_IS_PK,
+        primaryKey: (row["pk"] as number) > 0,
+        pkIndex: row["pk"] as number,
         defaultValue: row["dflt_value"],
       });
     }
