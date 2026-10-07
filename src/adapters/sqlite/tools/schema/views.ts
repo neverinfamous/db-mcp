@@ -251,11 +251,13 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
 
           const res = await adapter.executeQuery(checkQuery, queryParams);
           if (res.rows && res.rows.length > 0 && typeof res.rows[0]?.["sql"] === "string") {
-            const dbName = res.rows[0]["db"];
+            const dbName = String(res.rows[0]["db"]);
             let sqlToRestore = res.rows[0]["sql"];
             
             if (dbName === 'temp' && !/CREATE\s+TEMP(?:ORARY)?\s+VIEW/i.test(sqlToRestore)) {
               sqlToRestore = sqlToRestore.replace(/CREATE\s+VIEW/i, 'CREATE TEMP VIEW');
+            } else if (dbName !== 'main' && dbName !== 'temp') {
+              sqlToRestore = sqlToRestore.replace(/CREATE\s+VIEW/i, `CREATE VIEW ${quoteIdentifier(dbName)}.`);
             }
             originalSql = sqlToRestore;
 
@@ -268,7 +270,8 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
             if (triggerRes.rows) {
               originalTriggers = triggerRes.rows
                 .map((r) => r["sql"])
-                .filter((s): s is string => typeof s === "string" && s.trim().length > 0);
+                .filter((s): s is string => typeof s === "string" && s.trim().length > 0)
+                .map((s) => dbName !== 'main' && dbName !== 'temp' ? s.replace(/CREATE\s+TRIGGER/i, `CREATE TRIGGER ${quoteIdentifier(dbName)}.`) : s);
             }
 
             // If the target is not temp, we must also backup temp triggers that belong to this view
@@ -278,7 +281,8 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
               if (tempTriggerRes.rows) {
                 const tempTriggers = tempTriggerRes.rows
                   .map((r) => r["sql"])
-                  .filter((s): s is string => typeof s === "string" && s.trim().length > 0);
+                  .filter((s): s is string => typeof s === "string" && s.trim().length > 0)
+                  .map((s) => !/CREATE\s+TEMP(?:ORARY)?\s+TRIGGER/i.test(s) ? s.replace(/CREATE\s+TRIGGER/i, `CREATE TEMP TRIGGER`) : s);
                 originalTriggers.push(...tempTriggers);
               }
             }
@@ -404,7 +408,7 @@ export function createListViewsTool(adapter: SqliteAdapter): ToolDefinition {
         if (input.excludeSystemViews) {
           views = views.filter(
             (v) =>
-              !v.name.toLowerCase().startsWith("sqlite_") &&
+              !v._bareName.toLowerCase().startsWith("sqlite_") &&
               !isSpatialiteSystemView(v.name),
           );
         }
