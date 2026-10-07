@@ -271,7 +271,7 @@ describe("Core Tools - Alter Table", () => {
         const res = (await tools.get("sqlite_alter_table")?.({
           table: "test_rename_tbl",
           operation: "rename_table",
-          newName: "123invalid",
+          newName: "invalid\x00table",
         })) as { success: boolean; error: string };
         expect(res.success).toBe(false);
         expect(res.error).toContain("Invalid new table name");

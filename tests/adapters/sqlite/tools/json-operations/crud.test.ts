@@ -23,14 +23,17 @@ setJsonbSupported(true);
 
 function createMockAdapter() {
   return {
-    executeReadQuery: vi.fn().mockImplementation((sql: string) => {
+    executeReadQuery: vi.fn().mockImplementation((sql: string, params?: unknown[]) => {
       // Version check logic
-      if (sql.includes("_version")) {
-        return Promise.resolve({ rows: [] });
-      }
-      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info") || sql.includes("pragma_table_xinfo")) {
-        // Return a dummy column to pass validateColumnExists
+      if (sql.includes("pragma_table_xinfo") || sql.includes("pragma_table_info")) {
+        const colName = params?.[params.length - 1] as string | undefined;
+        if (colName === "_version") {
+          return Promise.resolve({ rows: [] }); // Simulate _version column missing
+        }
         return Promise.resolve({ rows: [{ name: "data" }, { name: "c" }] });
+      }
+      if (sql.includes("pragma_table_list")) {
+        return Promise.resolve({ rows: [{ name: "users", schema: "main" }] });
       }
       return Promise.resolve({ rows: [] });
     }),
