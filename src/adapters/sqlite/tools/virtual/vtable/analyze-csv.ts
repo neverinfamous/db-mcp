@@ -9,7 +9,6 @@ import { adminFs } from "../../../../../utils/annotations.js";
 import {
   formatHandlerError,
   ExtensionNotAvailableError,
-  QueryError,
   ResourceNotFoundError,
   ValidationError,
 } from "../../../../../utils/errors/index.js";
@@ -143,7 +142,7 @@ export function createAnalyzeCsvSchemaTool(
           );
         } catch (error: unknown) {
           if (error instanceof Error && (error.message.includes("SQL logic error") || error.message.includes("CSV error") || error.message.includes("invalid UTF8"))) {
-            throw new QueryError("Failed to parse CSV file: the file may be malformed or use an inconsistent number of columns.", "CSV_PARSE_FAILED", { cause: error });
+            throw new ValidationError("Failed to parse CSV file: the file may be malformed or use an inconsistent number of columns.", "CSV_PARSE_FAILED", { cause: error });
           }
           throw error;
         }
@@ -186,7 +185,7 @@ export function createAnalyzeCsvSchemaTool(
           );
         } catch (error: unknown) {
           if (error instanceof Error && (error.message.includes("SQL logic error") || error.message.includes("CSV error") || error.message.includes("invalid UTF8"))) {
-            throw new QueryError("Failed to parse CSV file: the file may be malformed or use an inconsistent number of columns.", "CSV_PARSE_FAILED", { cause: error });
+            throw new ValidationError("Failed to parse CSV file: the file may be malformed or use an inconsistent number of columns.", "CSV_PARSE_FAILED", { cause: error });
           }
           throw error;
         }
