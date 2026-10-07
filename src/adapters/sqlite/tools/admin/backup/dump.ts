@@ -207,18 +207,22 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
             const type = row["type"] as string;
             stream.write(`${sqlStr};\n`);
             if (type === "table") {
-              const isVirtual = sqlStr.toUpperCase().includes("VIRTUAL TABLE");
+              let cleanSql = sqlStr;
+              cleanSql = cleanSql.replace(/'(?:[^']|'')*'/g, '');
+              cleanSql = cleanSql.replace(/"(?:[^"]|"")*"/g, '');
+              cleanSql = cleanSql.replace(/\[[^\]]*\]/g, '');
+              cleanSql = cleanSql.replace(/`(?:[^`]|``)*`/g, '');
+              
+              const isVirtual = /^\s*CREATE\s+VIRTUAL\s+TABLE/i.test(cleanSql);
               let shouldDumpData = !isVirtual;
               
               if (isVirtual) {
-                let cleanSql = sqlStr;
-                cleanSql = cleanSql.replace(/'(?:[^']|'')*'/g, '');
-                cleanSql = cleanSql.replace(/"(?:[^"]|"")*"/g, '');
-                cleanSql = cleanSql.replace(/\[[^\]]*\]/g, '');
-                cleanSql = cleanSql.replace(/`(?:[^`]|``)*`/g, '');
                 const upperSql = cleanSql.toUpperCase();
                 if (/USING\s+(FTS|RTREE|GEOPOLY)/.test(upperSql)) {
                   shouldDumpData = true;
+                  if (/USING\s+FTS5/i.test(sqlStr) && /CONTENT\s*=\s*(?:''|"")/i.test(sqlStr)) {
+                    shouldDumpData = false;
+                  }
                 }
               }
 
