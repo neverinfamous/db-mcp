@@ -113,7 +113,15 @@ export function matrixInverse(A: number[][]): number[][] {
     if (!pivotRow) continue;
 
     const pivot = pivotRow[col] ?? 0;
-    if (Math.abs(pivot) < 1e-10) {
+    
+    // Find max absolute value in the column for relative tolerance
+    let colMax = 0;
+    for (let row = 0; row < n; row++) {
+      const val = Math.abs(aug[row]?.[col] ?? 0);
+      if (val > colMax) colMax = val;
+    }
+
+    if (colMax === 0 || Math.abs(pivot) / colMax < 1e-12) {
       throw new DbMcpError(
         "Matrix is singular, cannot compute inverse",
         "MATH_SINGULAR",
