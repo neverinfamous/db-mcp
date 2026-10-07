@@ -45,7 +45,7 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         const input = FuzzyMatchSchema.parse(params);
 
-        if (input.search.trim().length === 0) {
+        if (input.search.length === 0) {
           return {
             success: true,
             matchCount: 0,
