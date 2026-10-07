@@ -113,11 +113,11 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
           }
           // Clean up existing FTS table and its sync triggers before recreating
           const dropParsed = parseTableReference(targetTableName);
-          const dropSchemaPrefix = dropParsed.schema ? `${dropParsed.schema}.` : "";
+          const dropSchemaStr = dropParsed.schema ? `${quoteSingleIdentifier(dropParsed.schema)}.` : "";
           const dropBaseName = dropParsed.table;
-          await adapter.executeQuery(`DROP TRIGGER IF EXISTS ${quoteIdentifier(`${dropSchemaPrefix}${dropBaseName}_ai`)}`);
-          await adapter.executeQuery(`DROP TRIGGER IF EXISTS ${quoteIdentifier(`${dropSchemaPrefix}${dropBaseName}_ad`)}`);
-          await adapter.executeQuery(`DROP TRIGGER IF EXISTS ${quoteIdentifier(`${dropSchemaPrefix}${dropBaseName}_au`)}`);
+          await adapter.executeQuery(`DROP TRIGGER IF EXISTS ${dropSchemaStr}${quoteSingleIdentifier(`${dropBaseName}_ai`)}`);
+          await adapter.executeQuery(`DROP TRIGGER IF EXISTS ${dropSchemaStr}${quoteSingleIdentifier(`${dropBaseName}_ad`)}`);
+          await adapter.executeQuery(`DROP TRIGGER IF EXISTS ${dropSchemaStr}${quoteSingleIdentifier(`${dropBaseName}_au`)}`);
           await adapter.executeQuery(`DROP TABLE ${safeTargetTable}`);
         }
 
@@ -235,6 +235,7 @@ async function createSyncTriggers(
   const ftsParsed = parseTableReference(ftsTable);
   const ftsTableBaseName = ftsParsed.table;
   const schemaPrefix = ftsParsed.schema ? `${ftsParsed.schema}.` : "";
+  const safeSchemaPrefix = ftsParsed.schema ? `${quoteSingleIdentifier(ftsParsed.schema)}.` : "";
   const safeFtsTableTriggerBody = quoteSingleIdentifier(ftsTableBaseName);
   const safeFtsTableCol = quoteSingleIdentifier(ftsTableBaseName);
   
@@ -245,8 +246,9 @@ async function createSyncTriggers(
 
   // INSERT trigger - add new row to FTS index
   const insertTriggerName = `${schemaPrefix}${ftsTableBaseName}_ai`;
+  const safeInsertTriggerName = `${safeSchemaPrefix}${quoteSingleIdentifier(`${ftsTableBaseName}_ai`)}`;
   const insertTrigger = `
-    CREATE TRIGGER IF NOT EXISTS ${quoteIdentifier(insertTriggerName)} AFTER INSERT ON ${safeContentTable} BEGIN
+    CREATE TRIGGER IF NOT EXISTS ${safeInsertTriggerName} AFTER INSERT ON ${safeContentTable} BEGIN
       INSERT INTO ${safeFtsTableTriggerBody}(rowid, ${colList}) VALUES (NEW.rowid, ${newColList});
     END;
   `;
@@ -255,8 +257,9 @@ async function createSyncTriggers(
 
   // DELETE trigger - remove row from FTS index
   const deleteTriggerName = `${schemaPrefix}${ftsTableBaseName}_ad`;
+  const safeDeleteTriggerName = `${safeSchemaPrefix}${quoteSingleIdentifier(`${ftsTableBaseName}_ad`)}`;
   const deleteTrigger = `
-    CREATE TRIGGER IF NOT EXISTS ${quoteIdentifier(deleteTriggerName)} AFTER DELETE ON ${safeContentTable} BEGIN
+    CREATE TRIGGER IF NOT EXISTS ${safeDeleteTriggerName} AFTER DELETE ON ${safeContentTable} BEGIN
       INSERT INTO ${safeFtsTableTriggerBody}(${safeFtsTableCol}, rowid, ${colList}) VALUES('delete', OLD.rowid, ${oldColList});
     END;
   `;
@@ -265,8 +268,9 @@ async function createSyncTriggers(
 
   // UPDATE trigger - delete old entry and insert new one
   const updateTriggerName = `${schemaPrefix}${ftsTableBaseName}_au`;
+  const safeUpdateTriggerName = `${safeSchemaPrefix}${quoteSingleIdentifier(`${ftsTableBaseName}_au`)}`;
   const updateTrigger = `
-    CREATE TRIGGER IF NOT EXISTS ${quoteIdentifier(updateTriggerName)} AFTER UPDATE ON ${safeContentTable} BEGIN
+    CREATE TRIGGER IF NOT EXISTS ${safeUpdateTriggerName} AFTER UPDATE ON ${safeContentTable} BEGIN
       INSERT INTO ${safeFtsTableTriggerBody}(${safeFtsTableCol}, rowid, ${colList}) VALUES('delete', OLD.rowid, ${oldColList});
       INSERT INTO ${safeFtsTableTriggerBody}(rowid, ${colList}) VALUES (NEW.rowid, ${newColList});
     END;
