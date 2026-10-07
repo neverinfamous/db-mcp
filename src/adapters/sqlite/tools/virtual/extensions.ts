@@ -138,7 +138,11 @@ export function createSeriesTableTool(adapter: SqliteAdapter): ToolDefinition {
           );
         } catch (error) {
           // If insertion fails, drop the table we just created to rollback
-          await adapter.executeWriteQuery(`DROP TABLE IF EXISTS ${tableName}`);
+          try {
+            await adapter.executeWriteQuery(`DROP TABLE IF EXISTS ${tableName}`);
+          } catch {
+            // Ignore rollback errors to ensure we throw the original insertion error
+          }
           throw error;
         }
 
