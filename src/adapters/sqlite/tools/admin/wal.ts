@@ -187,10 +187,15 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
             const checkpointedPages = (row?.["checkpointed"] as number) ?? 0;
 
             const statusText = busy ? "partially completed (blocked by concurrent operations)" : "completed";
+            let formattedMessage = `WAL checkpoint ${statusText} (${input.checkpointMode}): ${checkpointedPages}/${walPages} pages checkpointed`;
+            
+            if (walPages === -1 && checkpointedPages === -1) {
+              formattedMessage = "WAL checkpoint skipped: no databases are in WAL mode";
+            }
 
             return {
               success: true,
-              message: `WAL checkpoint ${statusText} (${input.checkpointMode}): ${checkpointedPages}/${walPages} pages checkpointed`,
+              message: formattedMessage,
               journalMode: currentMode,
               walPages,
               checkpointedPages,
