@@ -198,7 +198,7 @@ export function createSpatialTableTool(
               // Verify the geometry column ACTUALLY exists on the table
               // (If a column was dropped manually without DiscardGeometryColumn, metadata is orphaned)
               const pragmaCheck = await adapter.executeReadQuery(
-                `SELECT name FROM pragma_table_info(?) WHERE name = ?`,
+                `SELECT name FROM pragma_table_info(?) WHERE LOWER(name) = LOWER(?)`,
                 [input.tableName, input.geometryColumn]
               );
               if (!pragmaCheck.rows || pragmaCheck.rows.length === 0) {
