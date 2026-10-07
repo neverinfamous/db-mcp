@@ -102,6 +102,16 @@ export function serializeJson(data: unknown): string {
     if (error instanceof ValidationError) {
       throw error;
     }
+    if (error instanceof TypeError && error.message.includes('BigInt')) {
+      throw new ValidationError("BigInt values cannot be serialized to JSON", "VALIDATION_ERROR", {
+        suggestion: "Convert BigInt values to string or number before serialization."
+      });
+    }
+    if (error instanceof TypeError && error.message.includes('circular')) {
+      throw new ValidationError("Circular reference detected in JSON structure", "VALIDATION_ERROR", {
+        suggestion: "Remove circular references before serialization."
+      });
+    }
     if (error instanceof Error && error.message.includes('Maximum call stack size exceeded')) {
       throw new ValidationError("JSON structure is too deeply nested to serialize", "VALIDATION_ERROR", {
         suggestion: "Reduce the nesting depth of the JSON structure."
