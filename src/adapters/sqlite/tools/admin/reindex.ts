@@ -66,7 +66,7 @@ export function createReindexTool(adapter: SqliteAdapter): ToolDefinition {
           ? (params as Record<string, unknown>)["target"] 
           : undefined;
           
-        if (response.code === "RESOURCE_NOT_FOUND" && target !== undefined) {
+        if (response.category === "resource" && target !== undefined) {
           response.details = {
             ...response.details,
             resourceName: target
