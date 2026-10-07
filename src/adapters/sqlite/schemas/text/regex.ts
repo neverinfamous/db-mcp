@@ -11,6 +11,14 @@ const coerceNumber = (val: unknown): unknown => {
   }
   return val;
 };
+const coerceBoolean = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    if (val.toLowerCase() === "true") return true;
+    if (val.toLowerCase() === "false") return false;
+  }
+  return val;
+};
+
 export const RegexMatchOutputSchema = z
   .object({
     success: z.boolean(),
@@ -61,7 +69,10 @@ export const RegexExtractSchema = z.object({
     coerceNumber,
     z.number().int().min(0).optional().describe("Offset for pagination"),
   ),
-  includeRowData: z.boolean().optional().default(true).describe("If true, returns the entire row. If false, returns only the matched value to save bandwidth."),
+  includeRowData: z.preprocess(
+    coerceBoolean,
+    z.boolean().optional().default(true).describe("If true, returns the entire row. If false, returns only the matched value to save bandwidth.")
+  ),
 });
 
 export const RegexMatchSchema = z.object({
@@ -95,7 +106,10 @@ export const RegexMatchSchema = z.object({
     coerceNumber,
     z.number().int().min(0).optional().describe("Offset for pagination"),
   ),
-  includeRowData: z.boolean().optional().default(true).describe("If true, returns the entire row. If false, returns only the matched value to save bandwidth."),
+  includeRowData: z.preprocess(
+    coerceBoolean,
+    z.boolean().optional().default(true).describe("If true, returns the entire row. If false, returns only the matched value to save bandwidth.")
+  ),
 });
 
 export type RegexExtractInput = z.infer<typeof RegexExtractSchema>;
