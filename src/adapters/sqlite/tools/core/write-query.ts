@@ -150,9 +150,32 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
 
       const safeQuery = stripSqlComments(input.query).trim();
 
+      // Strip string literals to ensure we only match actual SQL keywords/identifiers
+      let queryWithoutStrings = "";
+      let inString = false;
+      for (let i = 0; i < safeQuery.length; i++) {
+        const c = safeQuery[i];
+        if (inString) {
+          if (c === "'") {
+            if (safeQuery[i + 1] === "'") {
+              i++; // escaped quote
+              queryWithoutStrings += "''"; // keep structure or just skip? We just need keywords/identifiers.
+            } else {
+              inString = false;
+            }
+          }
+        } else {
+          if (c === "'") {
+            inString = true;
+          } else {
+            queryWithoutStrings += c;
+          }
+        }
+      }
+
       if (input.expectedVersion === undefined) {
         // Strict Enforcement: Check if any modified table is versioned
-        const cleanQuery = safeQuery;
+        const cleanQuery = queryWithoutStrings;
         const tables: string[] = [];
         // Match table name, allowing for optional schema prefix and quoting.
         // Group 1 matches the table name with or without quotes.
@@ -203,28 +226,6 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
       } else {
-        // Strip string literals to ensure _version is actually an identifier, not data
-        let queryWithoutStrings = "";
-        let inString = false;
-        for (let i = 0; i < safeQuery.length; i++) {
-          const c = safeQuery[i];
-          if (inString) {
-            if (c === "'") {
-              if (safeQuery[i + 1] === "'") {
-                i++; // escaped quote
-              } else {
-                inString = false;
-              }
-            }
-          } else {
-            if (c === "'") {
-              inString = true;
-            } else {
-              queryWithoutStrings += c;
-            }
-          }
-        }
-
         const queryUpper = queryWithoutStrings.toUpperCase();
         
         // Find top-level WHERE by tracking parenthesis depth
