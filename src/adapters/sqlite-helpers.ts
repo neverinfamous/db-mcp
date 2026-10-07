@@ -51,9 +51,9 @@ export function stripSqlComments(sql: string): string {
       continue;
     }
 
-    if (c === "'" || c === '"' || c === "`") {
+    if (c === "'" || c === '"' || c === "`" || c === "[") {
       inString = true;
-      stringChar = c;
+      stringChar = c === "[" ? "]" : c;
       result += c;
       continue;
     }
