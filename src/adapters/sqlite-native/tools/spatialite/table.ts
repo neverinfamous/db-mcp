@@ -277,18 +277,20 @@ export function createSpatialTableTool(
             };
           }
           
-          const colType = col.type.trim().toUpperCase();
-          if (!(VALID_COLUMN_TYPES as readonly string[]).includes(colType)) {
+          const colTypeRaw = col.type.trim().toUpperCase();
+          const typeMatch = colTypeRaw.match(/^([A-Z]+)(?:\(\s*\d+(?:\s*,\s*\d+)?\s*\))?$/);
+          
+          if (!typeMatch || !(VALID_COLUMN_TYPES as readonly string[]).includes(typeMatch[1] as string)) {
             return {
               success: false,
-              error: `Invalid column type: '${col.type.substring(0, 50)}'. Must be one of: ${VALID_COLUMN_TYPES.join(", ")}`,
+              error: `Invalid column type: '${col.type.substring(0, 50)}'. Must be a valid type (e.g., ${VALID_COLUMN_TYPES.join(", ")}) optionally with size/precision.`,
               code: "VALIDATION_ERROR",
               category: "validation" as const,
               recoverable: false,
             };
           }
           
-          columns.push(`${sanitizeIdentifier(col.name)} ${colType}`);
+          columns.push(`${sanitizeIdentifier(col.name)} ${colTypeRaw}`);
         }
 
         // Ensure atomicity
