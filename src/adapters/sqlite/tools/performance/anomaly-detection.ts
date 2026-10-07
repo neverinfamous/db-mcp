@@ -156,7 +156,7 @@ async function analyzeColumns(
   let extraWhere = "";
   let whereParams: unknown[] = [];
   if (conditions && conditions.length > 0) {
-    const { sql, params } = buildWhereClause(conditions);
+    const { sql, params } = buildWhereClause(conditions, whereClause);
     if (sql !== "") {
       extraWhere = ` AND ${sql}`;
       whereParams = params;
