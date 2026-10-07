@@ -229,7 +229,7 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
               if (shouldDumpData) {
                 tables.push({
                   name,
-                  isWithoutRowid: sqlStr.toUpperCase().includes("WITHOUT ROWID"),
+                  isWithoutRowid: cleanSql.toUpperCase().includes("WITHOUT ROWID"),
                 });
               }
             }
