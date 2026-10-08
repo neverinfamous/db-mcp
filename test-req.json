@@ -1,1 +1,0 @@
-{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"sqlite_execute_code","arguments":{"code":"\n    const res = await sqlite.stats.windowRowNumber({ table: \"test_measurements\", orderBy: \"measured_at ASC\" });\n    return res;\n  "}}}
