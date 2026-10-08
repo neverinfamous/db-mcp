@@ -200,7 +200,7 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         if (schemaPrefix) {
-          const dbListRes = await adapter.executeReadQuery("PRAGMA database_list");
+          const dbListRes = await adapter.executeQuery("PRAGMA database_list");
           const dbNames = dbListRes.rows?.map((r) => String(r["name"]).toLowerCase()) ?? ["main", "temp"];
           if (!dbNames.includes(schemaPrefix.toLowerCase())) {
             return {
