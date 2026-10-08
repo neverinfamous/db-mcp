@@ -85,13 +85,13 @@ const coerceBoolean = (val: unknown): unknown => {
 };
 
 export const CreateTableSchema = z.object({
-  table: z.string().min(1, "Table name cannot be empty").optional().describe("Name of the table to create"),
-  tableName: z.string().min(1, "Table name cannot be empty").optional().describe("Alias for table"),
+  table: z.string().min(1, "Table name cannot be empty").regex(/^[a-zA-Z_][a-zA-Z0-9_]*$/, "Invalid table name format").optional().describe("Name of the table to create"),
+  tableName: z.string().min(1, "Table name cannot be empty").regex(/^[a-zA-Z_][a-zA-Z0-9_]*$/, "Invalid table name format").optional().describe("Alias for table"),
   columns: z
     .array(
       z.object({
-        name: z.string(),
-        type: z.string(),
+        name: z.string().regex(/^[a-zA-Z_][a-zA-Z0-9_]*$/, "Invalid column name format"),
+        type: z.string().regex(/^[a-zA-Z0-9_]+(\([0-9]+\))?$/, "Invalid data type format"),
         nullable: z.preprocess(coerceBoolean, z.boolean().optional().default(true)),
         primaryKey: z.preprocess(coerceBoolean, z.boolean().optional().default(false)),
         autoIncrement: z.preprocess(coerceBoolean, z.boolean().optional().default(false)),
@@ -132,6 +132,12 @@ export const CreateTableSchema = z.object({
   ifNotExists: z.preprocess(coerceBoolean, z.boolean().optional().default(true).describe("Add IF NOT EXISTS clause")),
   strict: z.preprocess(coerceBoolean, z.boolean().optional().default(false).describe("Create a STRICT table (SQLite 3.37+). Enforces column type checking instead of dynamic typing.")),
   withoutRowid: z.preprocess(coerceBoolean, z.boolean().optional().default(false).describe("Create a WITHOUT ROWID table")),
+}).refine(data => {
+  const pkColumns = data.columns.filter(c => c.primaryKey);
+  return pkColumns.length <= 1;
+}, {
+  message: "Multiple primary keys cannot be defined at the column level. Use table-level constraints for composite primary keys.",
+  path: ["columns"]
 });
 
 export const DescribeTableSchema = z.object({
