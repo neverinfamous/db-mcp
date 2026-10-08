@@ -210,7 +210,7 @@ export const PerformanceDetectAnomaliesOutputSchema = z
           totalRows: z.number(),
           topDeviations: z.array(
             z.object({
-              rowid: z.number(),
+              rowid: z.union([z.number(), z.string(), z.null()]).optional(),
               value: z.number(),
               zScore: z.number(),
             }),

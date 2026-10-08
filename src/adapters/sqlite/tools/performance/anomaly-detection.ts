@@ -145,7 +145,7 @@ async function analyzeColumns(
     stddev: number;
     anomalyCount: number;
     totalRows: number;
-    topDeviations: { rowid: number; value: number; zScore: number }[];
+    topDeviations: { rowid: number | string | null; value: number; zScore: number }[];
   }
 
   const anomalies: ColumnAnomaly[] = [];
@@ -267,11 +267,14 @@ async function analyzeColumns(
     try {
       await adapter.executeReadQuery(`SELECT rowid FROM ${qt} LIMIT 0`);
     } catch {
-      try {
-        await adapter.executeReadQuery(`SELECT row_number() OVER () FROM ${qt} LIMIT 0`);
-        rowidExpr = "row_number() OVER ()";
-      } catch {
-        rowidExpr = "0";
+      const tInfo = await adapter.describeTable(table);
+      const pkCols = (tInfo.columns ?? []).filter((c) => c.primaryKey).map((c) => c.name);
+      if (pkCols.length === 1 && pkCols[0] !== undefined) {
+        rowidExpr = quoteSingleIdentifier(pkCols[0]);
+      } else if (pkCols.length > 1) {
+        rowidExpr = pkCols.map(c => c ? `CAST(${quoteSingleIdentifier(c)} AS TEXT)` : "NULL").join(" || '-' || ");
+      } else {
+        rowidExpr = "NULL";
       }
     }
 
@@ -332,10 +335,12 @@ async function analyzeColumns(
         deviations = devResult.rows ?? [];
       }
       
-      const topDeviations: { rowid: number; value: number; zScore: number }[] = [];
+      const topDeviations: { rowid: number | string | null; value: number; zScore: number }[] = [];
       for (const r of deviations.slice(0, limit)) {
+        const rawRowid = r["rowid"];
+        const rowid = typeof rawRowid === "number" || typeof rawRowid === "string" ? rawRowid : (rawRowid === null || rawRowid === undefined ? null : toNum(rawRowid));
         topDeviations.push({
-          rowid: toNum(r["rowid"]),
+          rowid,
           value: toNum(r["value"]),
           zScore: Math.round(toNum(r["z_score"]) * 100) / 100,
         });
