@@ -126,7 +126,7 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
             if (pkCols.length > 0) {
               const pkExpr = pkCols.length === 1
                 ? quoteIdentifier(typeof pkCols[0]?.["name"] === "string" ? pkCols[0]["name"] : "")
-                : `json_array(${pkCols.map(c => quoteIdentifier(typeof c["name"] === "string" ? c["name"] : "")).join(", ")})`;
+                : `json_array(${pkCols.map(c => `quote(${quoteIdentifier(typeof c["name"] === "string" ? c["name"] : "")})`).join(", ")})`;
               vecSql = `SELECT ${pkExpr} as id, CASE WHEN json_valid(${vectorColumn}, 9) THEN json(${vectorColumn}) ELSE ${vectorColumn} END as vec FROM ${table} WHERE ${vectorColumn} IS NOT NULL LIMIT 10000`;
               vecResult = await adapter.executeReadQuery(vecSql, []);
             } else {

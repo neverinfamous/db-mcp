@@ -90,7 +90,7 @@ export function createTextNormalizeTool(
             if (pkCols.length > 0) {
               const pkExpr = pkCols.length === 1 
                 ? quoteIdentifier(typeof pkCols[0]?.["name"] === "string" ? pkCols[0]["name"] : "")
-                : `json_array(${pkCols.map(c => quoteIdentifier(typeof c["name"] === "string" ? c["name"] : "")).join(", ")})`;
+                : `json_array(${pkCols.map(c => `quote(${quoteIdentifier(typeof c["name"] === "string" ? c["name"] : "")})`).join(", ")})`;
               fallbackSql = sql.replace("rowid as id, ", `${pkExpr} as id, `).replace("rowid as __rowid, ", `${pkExpr} as __rowid, `);
             } else {
               fallbackSql = sql.replace("rowid as id, ", "").replace("rowid as __rowid, ", "");
@@ -272,7 +272,7 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
             if (pkCols.length > 0) {
               const pkExpr = pkCols.length === 1 
                 ? quoteIdentifier(typeof pkCols[0]?.["name"] === "string" ? pkCols[0]["name"] : "")
-                : `json_array(${pkCols.map(c => quoteIdentifier(typeof c["name"] === "string" ? c["name"] : "")).join(", ")})`;
+                : `json_array(${pkCols.map(c => `quote(${quoteIdentifier(typeof c["name"] === "string" ? c["name"] : "")})`).join(", ")})`;
               fallbackSql = sql.replace("rowid as id, ", `${pkExpr} as id, `).replace("rowid as __rowid, ", `${pkExpr} as __rowid, `);
             } else {
               fallbackSql = sql.replace("rowid as id, ", "").replace("rowid as __rowid, ", "");

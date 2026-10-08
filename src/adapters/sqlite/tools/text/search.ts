@@ -73,7 +73,7 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
             if (pkCols.length > 0) {
               const pkExpr = pkCols.length === 1 
                 ? quoteIdentifier(typeof pkCols[0]?.["name"] === "string" ? pkCols[0]["name"] : "")
-                : `json_array(${pkCols.map(c => quoteIdentifier(typeof c["name"] === "string" ? c["name"] : "")).join(", ")})`;
+                : `json_array(${pkCols.map(c => `quote(${quoteIdentifier(typeof c["name"] === "string" ? c["name"] : "")})`).join(", ")})`;
               query = `SELECT ${pkExpr} as __mcp_rowid__, ${column} FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
               result = await adapter.executeReadQuery(query, queryParams);
             } else {
@@ -277,7 +277,7 @@ export function createPhoneticMatchTool(
             if (pkCols.length > 0) {
               const pkExpr = pkCols.length === 1 
                 ? quoteIdentifier(typeof pkCols[0]?.["name"] === "string" ? pkCols[0]["name"] : "")
-                : `json_array(${pkCols.map(c => quoteIdentifier(typeof c["name"] === "string" ? c["name"] : "")).join(", ")})`;
+                : `json_array(${pkCols.map(c => `quote(${quoteIdentifier(typeof c["name"] === "string" ? c["name"] : "")})`).join(", ")})`;
               query = `SELECT ${pkExpr} as __mcp_rowid__, ${selectCols} FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
               result = await adapter.executeReadQuery(query, queryParams);
             } else {

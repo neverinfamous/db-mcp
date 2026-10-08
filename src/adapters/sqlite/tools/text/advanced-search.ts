@@ -95,7 +95,7 @@ export function createAdvancedSearchTool(
             if (pkCols.length > 0) {
               const pkExpr = pkCols.length === 1
                 ? quoteIdentifier(typeof pkCols[0]?.["name"] === "string" ? pkCols[0]["name"] : "")
-                : `json_array(${pkCols.map(c => quoteIdentifier(typeof c["name"] === "string" ? c["name"] : "")).join(", ")})`;
+                : `json_array(${pkCols.map(c => `quote(${quoteIdentifier(typeof c["name"] === "string" ? c["name"] : "")})`).join(", ")})`;
               query = `SELECT ${pkExpr} as __mcp_rowid__, ${column} AS value FROM ${table} WHERE ${column} IS NOT NULL${conditions} LIMIT 10000`;
               result = await adapter.executeReadQuery(query, queryParams);
             } else {
