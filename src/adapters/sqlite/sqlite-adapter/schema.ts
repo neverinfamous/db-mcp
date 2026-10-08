@@ -46,7 +46,8 @@ export async function fallBackListTables(
       tableMap.set(name, {
         name,
         type,
-        strict: /\\bSTRICT\\b/i.test(sqlDef),
+        strict: /\bSTRICT\b/i.test(sqlDef),
+        withoutRowid: /\bWITHOUT\s+ROWID\b/i.test(sqlDef),
         columns: [],
       });
     }

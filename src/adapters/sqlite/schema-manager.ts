@@ -184,8 +184,8 @@ export class SchemaManager {
       // Hide FTS tables and their shadow tables
       if (ftsTables.has(name) || isShadowTable) continue;
 
-      const strict = /\\bSTRICT\\b/i.test(sql);
-      const withoutRowid = /\\bWITHOUT\\s+ROWID\\b/i.test(sql);
+      const strict = /\bSTRICT\b/i.test(sql);
+      const withoutRowid = /\bWITHOUT\s+ROWID\b/i.test(sql);
 
       tableMap.set(name, { name, type, strict, withoutRowid, columns: [] });
 
