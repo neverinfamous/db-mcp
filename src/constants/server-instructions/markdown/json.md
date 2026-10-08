@@ -11,9 +11,9 @@
 ## Path Operations
 
 - `sqlite_json_extract({ table, column, path: "$.title", limit?: 100 })` — extract value at path. Returns null if path doesn't exist. Use `limit` for large tables (default: 100).
-- `sqlite_json_set({ table, column, path: "$.views", value: 100, conditions: [{ column: "id", operator: "=", value: 1 }] })` — set value at path (creates if missing)
+- `sqlite_json_set({ table, column, path: "$.views", value: 100, conditions: [{ column: "id", operator: "=", value: 1 }] })` — set value at path (creates if missing). Use `sets: [{path, value}]` for multiple paths.
 - `sqlite_json_merge({ table, column, mergeData: { featured: true }, conditions: [{ column: "id", operator: "=", value: 1 }] })` — merge object into existing JSON
-- `sqlite_json_remove({ table, column, path, conditions })` — remove key at path
+- `sqlite_json_remove({ table, column, path, conditions })` — remove key at path. Use `paths: ["$.a", "$.b"]` for multiple paths.
 - `sqlite_json_validate_path({ path: "$.store.books[0].title" })` — validate JSON path syntax without executing a query
 - `sqlite_json_type({ table, column, path?, limit?: 100 })` — get JSON type (null, true, false, integer, real, text, array, object)
 
