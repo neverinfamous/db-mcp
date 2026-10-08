@@ -162,7 +162,7 @@ export function createJsonEachTool(adapter: SqliteAdapter): ToolDefinition {
         try {
           result = await adapter.executeReadQuery(sql, queryParams);
         } catch (error: unknown) {
-          if (error !== null && typeof error === "object" && "code" in error && error.code === "COLUMN_NOT_FOUND" && "details" in error && error.details !== undefined && error.details !== null && typeof error.details === "object" && "resourceName" in error.details && (error.details as Record<string, unknown>)["resourceName"] === "rowid") {
+          if (error !== null && typeof error === "object" && "code" in error && error.code === "COLUMN_NOT_FOUND" && ("message" in error && typeof error.message === "string" && error.message.includes("rowid"))) {
             // Fallback for views or WITHOUT ROWID tables
             let fallbackSql: string;
             if (input.conditions || input.whereClause) {
@@ -420,7 +420,7 @@ export function createJsonGroupObjectTool(
           try {
             result = await adapter.executeReadQuery(sql, queryParams);
           } catch (error: unknown) {
-            if (error !== null && typeof error === "object" && "code" in error && error.code === "COLUMN_NOT_FOUND" && "details" in error && error.details !== undefined && error.details !== null && typeof error.details === "object" && "resourceName" in error.details && (error.details as Record<string, unknown>)["resourceName"] === "rowid") {
+            if (error !== null && typeof error === "object" && "code" in error && error.code === "COLUMN_NOT_FOUND" && ("message" in error && typeof error.message === "string" && error.message.includes("rowid"))) {
               if (!input.keyColumn) {
                 throw new ValidationError(
                   "keyColumn is required for views and WITHOUT ROWID tables",
@@ -515,7 +515,7 @@ export function createJsonGroupObjectTool(
         try {
           result = await adapter.executeReadQuery(sql, queryParams);
         } catch (error: unknown) {
-          if (error !== null && typeof error === "object" && "code" in error && error.code === "COLUMN_NOT_FOUND" && "details" in error && error.details !== undefined && error.details !== null && typeof error.details === "object" && "resourceName" in error.details && (error.details as Record<string, unknown>)["resourceName"] === "rowid") {
+          if (error !== null && typeof error === "object" && "code" in error && error.code === "COLUMN_NOT_FOUND" && ("message" in error && typeof error.message === "string" && error.message.includes("rowid"))) {
             if (!input.keyColumn) {
               throw new ValidationError(
                 "keyColumn is required for views and WITHOUT ROWID tables",
