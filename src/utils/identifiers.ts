@@ -25,9 +25,9 @@ const MAX_IDENTIFIER_LENGTH = 255;
 
 /**
  * Regex pattern for valid SQLite column types
- * Allows letters, digits, spaces, underscores, parentheses, brackets, and commas
+ * SQLite type-names can be identifiers with optional (size) or (size, precision)
  */
-const COLUMN_TYPE_PATTERN = /^[a-zA-Z0-9_\s()[\]{},]+$/;
+const COLUMN_TYPE_PATTERN = /^[a-zA-Z_][a-zA-Z0-9_\s]*(\(\s*-?[0-9]+(\s*,\s*-?[0-9]+)?\s*\))?$/;
 
 // A list of SQLite reserved keywords that MUST be quoted if used as identifiers
 const RESERVED_KEYWORDS = new Set([
@@ -218,7 +218,7 @@ export function validateColumnType(type: string): string {
   if (!COLUMN_TYPE_PATTERN.test(type)) {
     throw new InvalidIdentifierError(
       type,
-      "Column type contains invalid characters. Only letters, digits, spaces, underscores, parentheses, brackets, and commas are allowed",
+      "Column type contains invalid characters or syntax. Only letters, numbers, spaces, and optional numeric bounds like (10) or (10, 2) are allowed.",
     );
   }
   return type;
