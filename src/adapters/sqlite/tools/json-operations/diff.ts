@@ -112,8 +112,8 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
         // Do NOT silently filter out malformed JSON. Return 'invalid' type so we can throw an error.
         const safeExtract1 = `CASE WHEN (${isValidExpr} OR ${column} IS NULL) THEN json_extract(${column}, ?) ELSE NULL END`;
         const safeExtract2 = `CASE WHEN (${isValidExpr} OR ${column} IS NULL) THEN json_extract(${column}, ?) ELSE NULL END`;
-        const safeType1 = `CASE WHEN ${column} IS NULL THEN NULL ELSE json_type(${column}, ?) END`;
-        const safeType2 = `CASE WHEN ${column} IS NULL THEN NULL ELSE json_type(${column}, ?) END`;
+        const safeType1 = `CASE WHEN ${column} IS NULL THEN NULL WHEN NOT (${isValidExpr}) THEN 'invalid' ELSE json_type(${column}, ?) END`;
+        const safeType2 = `CASE WHEN ${column} IS NULL THEN NULL WHEN NOT (${isValidExpr}) THEN 'invalid' ELSE json_type(${column}, ?) END`;
 
         const parsedRef = parseTableReference(input.table);
         const pragmaQuery = parsedRef.schema ? `PRAGMA ${quoteIdentifier(parsedRef.schema)}.table_info(${quoteIdentifier(parsedRef.table)})` : `PRAGMA table_info(${quoteIdentifier(parsedRef.table)})`;
