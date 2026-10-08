@@ -43,7 +43,7 @@ const PhoneticMatchResultSchema = z.object({
 });
 
 const SentimentResultItemSchema = z.object({
-  rowid: z.number().optional(),
+  rowid: z.union([z.number(), z.string()]).optional(),
   sentiment: z.string(),
   score: z.number(),
   confidence: z.string(),

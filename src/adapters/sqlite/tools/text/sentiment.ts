@@ -187,49 +187,47 @@ export function createTextSentimentTool(
         const column = quoteIdentifier(parsed.column);
         await validateColumnExists(adapter, parsed.table, parsed.column);
 
-        const tableParsed = parseTableReference(parsed.table);
-        const tSchema = tableParsed.schema ?? null;
-        const tableBaseName = tableParsed.table;
-        
-        let pragmaQuery = "SELECT type, wr FROM pragma_table_list WHERE LOWER(name) = LOWER(?)";
-        const pragmaParams: unknown[] = [tableBaseName];
-        if (tSchema) {
-           pragmaQuery = "SELECT type, wr FROM pragma_table_list WHERE LOWER(schema) = LOWER(?) AND LOWER(name) = LOWER(?)";
-           pragmaParams.length = 0;
-           pragmaParams.push(tSchema, tableBaseName);
-        }
-
-        const isViewOrWithoutRowidQuery = await adapter.executeReadQuery(
-          pragmaQuery,
-          pragmaParams
-        );
-        let hasRowid = true;
-        if (isViewOrWithoutRowidQuery.rows && isViewOrWithoutRowidQuery.rows.length > 0) {
-           const firstRow = isViewOrWithoutRowidQuery.rows[0];
-           const type = firstRow ? firstRow["type"] : "";
-           const wr = firstRow ? firstRow["wr"] : 0;
-           if (type === "view" || wr === 1) {
-             hasRowid = false;
-           }
-        }
-
+        const baseQuery = `SUBSTR(CAST(${column} AS TEXT), 1, 10000) as value FROM ${table}`;
+        let conditionsSql = "";
         const queryParams: unknown[] = [];
-        let sql = hasRowid 
-          ? `SELECT rowid as id, SUBSTR(CAST(${column} AS TEXT), 1, 10000) as value FROM ${table}`
-          : `SELECT SUBSTR(CAST(${column} AS TEXT), 1, 10000) as value FROM ${table}`;
+        
         if (parsed.conditions !== undefined || parsed.whereClause !== undefined) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(
             parsed.conditions,
             parsed.whereClause,
           );
           if (whereSql !== "") {
-            sql += ` WHERE ${whereSql}`;
+            conditionsSql = ` WHERE ${whereSql}`;
             queryParams.push(...whereParams);
           }
         }
-        sql += ` LIMIT ${parsed.limit}`;
-
-        const result = await adapter.executeReadQuery(sql, queryParams);
+        
+        let sql = `SELECT rowid as __mcp_rowid__, ${baseQuery}${conditionsSql} LIMIT ${parsed.limit}`;
+        let result;
+        
+        try {
+          result = await adapter.executeReadQuery(sql, queryParams);
+        } catch (err: unknown) {
+          const isColError = typeof err === "object" && err !== null && "code" in err && (err as Record<string, unknown>)["code"] === "COLUMN_NOT_FOUND" && ((err as Record<string, unknown>)["details"] as Record<string, unknown>)?.["resourceName"] === "rowid";
+          if (isColError) {
+            const parsedRef = parseTableReference(parsed.table);
+            const pragmaQuery = parsedRef.schema ? `PRAGMA ${quoteIdentifier(parsedRef.schema)}.table_info(${quoteIdentifier(parsedRef.table)})` : `PRAGMA table_info(${quoteIdentifier(parsedRef.table)})`;
+            const tableInfo = await adapter.executeReadQuery(pragmaQuery);
+            const pkCols = tableInfo.rows?.filter((r) => "pk" in r && Number(r['pk']) > 0).sort((a, b) => Number(a['pk']) - Number(b['pk'])) ?? [];
+            if (pkCols.length > 0) {
+              const pkExpr = pkCols.length === 1
+                ? quoteIdentifier(typeof pkCols[0]?.["name"] === "string" ? pkCols[0]["name"] : "")
+                : `json_array(${pkCols.map(c => `quote(${quoteIdentifier(typeof c["name"] === "string" ? c["name"] : "")})`).join(", ")})`;
+              sql = `SELECT ${pkExpr} as __mcp_rowid__, ${baseQuery}${conditionsSql} LIMIT ${parsed.limit}`;
+              result = await adapter.executeReadQuery(sql, queryParams);
+            } else {
+              sql = `SELECT row_number() OVER () as __mcp_rowid__, ${baseQuery}${conditionsSql} LIMIT ${parsed.limit}`;
+              result = await adapter.executeReadQuery(sql, queryParams);
+            }
+          } else {
+            throw err;
+          }
+        }
 
         const rawRows = result.rows ?? [];
         const n = rawRows.length;
@@ -250,7 +248,7 @@ export function createTextSentimentTool(
                       : JSON.stringify(rawOriginal);
 
             const res = analyzeText(original);
-            const rawRowid = row["id"];
+            const rawRowid = row["__mcp_rowid__"];
             const rowid =
               typeof rawRowid === "number"
                 ? rawRowid
