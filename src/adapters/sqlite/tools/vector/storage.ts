@@ -22,7 +22,7 @@ import {
   idempotent,
   destructive,
 } from "../../../../utils/annotations.js";
-import { quoteSingleIdentifier, validateColumnType, parseTableReference, quoteIdentifier } from "../../../../utils/index.js";
+import { quoteSingleIdentifier, validateColumnType, parseTableReference, quoteIdentifier, sanitizeIdentifier } from "../../../../utils/index.js";
 import { formatHandlerError, ValidationError, ResourceNotFoundError } from "../../../../utils/errors/index.js";
 import {
   VectorStoreOutputSchema,
@@ -59,8 +59,8 @@ export function createVectorCreateTableTool(
           throw new ValidationError("Dimensions must be at least 1");
         }
 
-        // Validate and quote table name
-        const tableName = quoteIdentifier(input.tableName);
+        // Validate and sanitize table name (explicitly rejects injection payloads)
+        const tableName = sanitizeIdentifier(input.tableName);
 
         // Check if table already exists
         const unqualifiedName = getUnqualifiedTableName(input.tableName);
