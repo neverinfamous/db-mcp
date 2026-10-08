@@ -492,6 +492,12 @@ export function createAnalyzeJsonSchemaTool(
               }
             } else {
               currentRootType = typeof parsed;
+              if (currentRootType === "string") {
+                const isoDateTimeRegex = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})?$/;
+                const isoDateRegex = /^\d{4}-\d{2}-\d{2}$/;
+                if (isoDateTimeRegex.test(parsed as string)) currentRootType = "datetime";
+                else if (isoDateRegex.test(parsed as string)) currentRootType = "date";
+              }
             }
 
             if (rootType === "unknown" || rootType === "null") {
