@@ -205,7 +205,14 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
       } catch (error: unknown) {
-        return formatHandlerError(error);
+        const response = formatHandlerError(error);
+        if (response.category === "resource" && typeof params === 'object' && params !== null && 'schema' in params && typeof (params as Record<string, unknown>)["schema"] === 'string') {
+          response.details = {
+            ...response.details,
+            resourceName: (params as Record<string, unknown>)["schema"] as string
+          };
+        }
+        return response;
       }
     },
   };
