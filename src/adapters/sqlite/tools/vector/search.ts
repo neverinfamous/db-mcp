@@ -19,7 +19,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { sanitizeIdentifier, quoteSingleIdentifier } from "../../../../utils/index.js";
+import { quoteIdentifier, quoteSingleIdentifier } from "../../../../utils/index.js";
 import { formatHandlerError, ValidationError, ResourceNotFoundError } from "../../../../utils/errors/index.js";
 import {
   VectorSearchOutputSchema,
@@ -52,7 +52,7 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Validate and quote identifiers
-        const table = sanitizeIdentifier(input.table);
+        const table = quoteIdentifier(input.table);
         const vectorColumn = quoteSingleIdentifier(input.vectorColumn);
 
         // Validate dimensions against table schema
@@ -249,7 +249,7 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
         //       const queryParams: unknown[] = [];
 
         // Validate and quote identifiers
-        const table = sanitizeIdentifier(input.table);
+        const table = quoteIdentifier(input.table);
         const idColumn = quoteSingleIdentifier(input.idColumn);
         const vectorColumn = quoteSingleIdentifier(input.vectorColumn);
 

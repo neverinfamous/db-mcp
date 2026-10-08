@@ -22,7 +22,7 @@ import {
   idempotent,
   destructive,
 } from "../../../../utils/annotations.js";
-import { sanitizeIdentifier, quoteSingleIdentifier, validateColumnType, parseTableReference, quoteIdentifier } from "../../../../utils/index.js";
+import { quoteSingleIdentifier, validateColumnType, parseTableReference, quoteIdentifier } from "../../../../utils/index.js";
 import { formatHandlerError, ValidationError, ResourceNotFoundError } from "../../../../utils/errors/index.js";
 import {
   VectorStoreOutputSchema,
@@ -60,7 +60,7 @@ export function createVectorCreateTableTool(
         }
 
         // Validate and quote table name
-        const tableName = sanitizeIdentifier(input.tableName);
+        const tableName = quoteIdentifier(input.tableName);
 
         // Check if table already exists
         const unqualifiedName = getUnqualifiedTableName(input.tableName);
@@ -300,7 +300,7 @@ export function createVectorStoreTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Validate and quote identifiers
-        const table = sanitizeIdentifier(input.table);
+        const table = quoteIdentifier(input.table);
         const idColumn = quoteSingleIdentifier(input.idColumn);
         const vectorColumn = quoteSingleIdentifier(input.vectorColumn);
 
@@ -406,7 +406,7 @@ export function createVectorBatchStoreTool(
         const input = VectorBatchStoreSchema.parse(params);
 
         // Validate table exists before early-returning for empty items
-        const table = sanitizeIdentifier(input.table);
+        const table = quoteIdentifier(input.table);
         if (input.items.length === 0) {
           const checkSql = `SELECT 1 FROM ${table} LIMIT 0`;
           try {
@@ -583,7 +583,7 @@ export function createVectorDeleteTool(adapter: SqliteAdapter): ToolDefinition {
         const input = VectorDeleteSchema.parse(params);
 
         if (input.ids.length === 0) {
-          const table = sanitizeIdentifier(input.table);
+          const table = quoteIdentifier(input.table);
           const idCol = quoteSingleIdentifier(input.idColumn);
           const checkSql = `SELECT ${idCol} FROM ${table} LIMIT 0`;
           await adapter.executeReadQuery(checkSql, []);
@@ -594,7 +594,7 @@ export function createVectorDeleteTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Validate and quote identifiers
-        const table = sanitizeIdentifier(input.table);
+        const table = quoteIdentifier(input.table);
         const idColumn = quoteSingleIdentifier(input.idColumn);
 
         // Parameterized to prevent SQL injection, using json_each to bypass variables limit
