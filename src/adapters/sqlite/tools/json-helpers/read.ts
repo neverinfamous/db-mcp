@@ -229,9 +229,23 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
               try {
                 // Try to parse it as JSON first, in case it's a buffer containing JSON
                 const jsonStr = bufferVal.toString('utf8');
-                JSON.parse(jsonStr); // Validate it's proper JSON
-                conditions.push(`CASE WHEN ${isValidExpr} AND json_type(${safeColumn}, ?) IN ('object', 'array') THEN json(json_extract(${safeColumn}, ?)) ELSE NULL END = json(?)`);
-                queryParams.push(path, path, jsonStr);
+                const parsed = JSON.parse(jsonStr) as unknown; // Validate it's proper JSON
+                if (parsed === null) {
+                  conditions.push(`CASE WHEN ${isValidExpr} THEN json_type(${safeColumn}, ?) ELSE NULL END = 'null'`);
+                  queryParams.push(path);
+                } else if (typeof parsed === "string") {
+                  conditions.push(`CASE WHEN ${isValidExpr} THEN json_type(${safeColumn}, ?) ELSE NULL END = 'text' AND CASE WHEN ${isValidExpr} THEN json_extract(${safeColumn}, ?) ELSE NULL END = ?`);
+                  queryParams.push(path, path, parsed);
+                } else if (typeof parsed === "boolean") {
+                  conditions.push(`CASE WHEN ${isValidExpr} THEN json_type(${safeColumn}, ?) ELSE NULL END = ?`);
+                  queryParams.push(path, parsed ? "true" : "false");
+                } else if (typeof parsed === "number") {
+                  conditions.push(`CASE WHEN ${isValidExpr} THEN json_type(${safeColumn}, ?) ELSE NULL END IN ('integer', 'real') AND CASE WHEN ${isValidExpr} THEN json_extract(${safeColumn}, ?) ELSE NULL END = ?`);
+                  queryParams.push(path, path, parsed);
+                } else {
+                  conditions.push(`CASE WHEN ${isValidExpr} AND json_type(${safeColumn}, ?) IN ('object', 'array') THEN json(json_extract(${safeColumn}, ?)) ELSE NULL END = json(?)`);
+                  queryParams.push(path, path, jsonStr);
+                }
               } catch {
                 // If it's malformed or not JSON, treat it as a string
                 conditions.push(`CASE WHEN ${isValidExpr} THEN json_extract(${safeColumn}, ?) ELSE NULL END = ?`);
