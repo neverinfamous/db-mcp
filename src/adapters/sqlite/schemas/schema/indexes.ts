@@ -57,9 +57,9 @@ export const DropIndexOutputSchema = z
 export const CreateIndexSchema = z.preprocess(
   (val) => resolveAliases(val, { tableName: "table", name: "indexName", index: "indexName", where: "condition" }),
   z.object({
-    indexName: z.string().min(1).describe("Name of the index"),
+    indexName: z.string().describe("Name of the index"),
     name: z.string().optional().describe("Alias for indexName"),
-    table: z.string().min(1).describe("Table to create index on"),
+    table: z.string().describe("Table to create index on"),
     tableName: z.string().optional().describe("Alias for table"),
     columns: z.array(z.string()).describe("Columns to index"),
     unique: z.preprocess(coerceBoolean, z.boolean().optional().default(false)).describe("Create unique index"),
@@ -72,7 +72,7 @@ export const CreateIndexSchema = z.preprocess(
 export const GetIndexesSchema = z.preprocess(
   (val) => resolveAliases(val, { tableName: "table" }),
   z.object({
-    table: z.string().min(1).optional().describe("Filter indexes by table name"),
+    table: z.string().optional().describe("Filter indexes by table name"),
     tableName: z.string().optional().describe("Alias for table"),
     excludeSystemIndexes: z.preprocess(coerceBoolean, z.boolean().optional().default(true))
       .describe(
@@ -84,7 +84,7 @@ export const GetIndexesSchema = z.preprocess(
 export const DropIndexSchema = z.preprocess(
   (val) => resolveAliases(val, { name: "indexName", index: "indexName" }),
   z.object({
-    indexName: z.string().min(1).describe("Name of the index to drop"),
+    indexName: z.string().describe("Name of the index to drop"),
     name: z.string().optional().describe("Alias for indexName"),
     ifExists: z.preprocess(coerceBoolean, z.boolean().optional().default(false))
       .describe("Add IF EXISTS clause"),

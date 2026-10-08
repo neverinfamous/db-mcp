@@ -19,7 +19,6 @@ export const ListTriggersSchema = z.preprocess(
   z.object({
     table: z
       .string()
-      .min(1)
       .optional()
       .describe("Filter triggers by associated table name"),
     tableName: z.string().optional().describe("Alias for table"),
@@ -55,9 +54,9 @@ export const ListTriggersOutputSchema = z
 export const CreateTriggerSchema = z.preprocess(
   (val) => resolveAliases(val, { triggerName: "name", trigger: "name", tableName: "table" }),
   z.object({
-    name: z.string().min(1).describe("Trigger name"),
+    name: z.string().describe("Trigger name"),
     triggerName: z.string().optional().describe("Alias for name"),
-    table: z.string().min(1).describe("Table the trigger is attached to"),
+    table: z.string().describe("Table the trigger is attached to"),
     tableName: z.string().optional().describe("Alias for table"),
     timing: z
       .preprocess(
@@ -75,7 +74,6 @@ export const CreateTriggerSchema = z.preprocess(
       .describe("DML event that activates the trigger"),
     body: z
       .string()
-      .min(1)
       .describe(
         "SQL statements to execute (e.g. \"INSERT INTO log(msg) VALUES ('row changed')\")",
       ),
@@ -87,7 +85,6 @@ export const CreateTriggerSchema = z.preprocess(
       ),
     whenClause: z
       .string()
-      .min(1)
       .optional()
       .describe('Optional WHEN condition (e.g. "NEW.status != OLD.status")'),
     forEachRow: z.preprocess(
@@ -116,7 +113,7 @@ export const CreateTriggerOutputSchema = z
 export const DropTriggerSchema = z.preprocess(
   (val) => resolveAliases(val, { triggerName: "name", trigger: "name" }),
   z.object({
-    name: z.string().min(1).describe("Trigger name to drop"),
+    name: z.string().describe("Trigger name to drop"),
     triggerName: z.string().optional().describe("Alias for name"),
     ifExists: z.preprocess(
       coerceBoolean,
