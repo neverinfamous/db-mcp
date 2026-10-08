@@ -384,7 +384,7 @@ export function createCascadeSimulatorTool(
             maxDepth = Math.max(maxDepth, depth);
 
             let action: string;
-            const onAction = fk.onDelete;
+            const onAction = operation === "UPDATE" ? fk.onUpdate : fk.onDelete;
             if (operation === "DROP") {
               action = "BLOCKED (Schema dependency)";
               blockingActions++;

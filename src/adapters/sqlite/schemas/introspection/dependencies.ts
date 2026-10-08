@@ -164,7 +164,7 @@ export const CascadeSimulatorSchema = z
     operation: z
       .preprocess(
         (val) => (typeof val === "string" ? val.toUpperCase() : val),
-        z.enum(["DELETE", "DROP", "TRUNCATE"])
+        z.enum(["DELETE", "DROP", "TRUNCATE", "UPDATE"])
       )
       .optional()
       .describe("Operation to simulate (default: DELETE)"),
