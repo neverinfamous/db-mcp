@@ -300,11 +300,25 @@ export function createListTablesTool(adapter: SqliteAdapter): ToolDefinition {
 
       let tables = await adapter.listTables();
 
-      // Filter out SpatiaLite system tables and internal db-mcp tables
+      // Filter out SpatiaLite system tables, internal db-mcp tables, and SQLite shadow tables
       if (input.excludeSystemTables) {
         tables = tables.filter(
-          (t) =>
-            !isSpatialiteSystemTable(t.name) && !t.name.startsWith("_mcp_"),
+          (t) => {
+            if (isSpatialiteSystemTable(t.name) || t.name.startsWith("_mcp_")) {
+              return false;
+            }
+            // Exclude SQLite shadow tables for FTS and R-Tree
+            const shadowSuffixes = ["_node", "_parent", "_rowid", "_data", "_idx", "_content", "_docsize", "_config"];
+            for (const suffix of shadowSuffixes) {
+              if (t.name.endsWith(suffix)) {
+                const base = t.name.slice(0, -suffix.length);
+                if (tables.some(baseTable => baseTable.name === base || baseTable.name === t.name.substring(0, t.name.lastIndexOf("_")))) {
+                  return false;
+                }
+              }
+            }
+            return true;
+          }
         );
       }
       
