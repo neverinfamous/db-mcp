@@ -62,7 +62,6 @@ export function createJsonSelectTool(adapter: SqliteAdapter): ToolDefinition {
         const safeColumn = quoteIdentifier(input.column);
         await validateColumnExists(adapter, input.table, input.column);
 
-        const isValidExpr = isJsonbSupported() ? `json_error_position(${safeColumn}) = 0` : `json_valid(${safeColumn}) = 1`;
         let selectClause: string;
         let typeAliases: string[] = [];
         if (input.paths && input.paths.length > 0) {
@@ -78,13 +77,13 @@ export function createJsonSelectTool(adapter: SqliteAdapter): ToolDefinition {
           const extracts = input.paths.map((path, i) => {
             validateJsonPath(path);
             queryParams.push(path, path);
-            return `CASE WHEN ${isValidExpr} THEN json_extract(${safeColumn}, ?) ELSE NULL END as "${columnNames[i]}", CASE WHEN ${isValidExpr} THEN json_type(${safeColumn}, ?) ELSE NULL END as "${typeAliases[i]}"`;
+            return `json_extract(${safeColumn}, ?) as "${columnNames[i]}", json_type(${safeColumn}, ?) as "${typeAliases[i]}"`;
           });
           selectClause = extracts.join(", ");
         } else {
           // Wrap with json() to ensure JSONB binary data is returned as readable text
           // This handles both text JSON (no-op) and JSONB (converts to text)
-          selectClause = `CASE WHEN ${isValidExpr} THEN json(${safeColumn}) ELSE NULL END as ${safeColumn}`;
+          selectClause = `json(${safeColumn}) as ${safeColumn}`;
         }
 
         let sql = `SELECT ${selectClause} FROM ${safeTable}`;
@@ -173,7 +172,6 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
         const safeColumn = quoteIdentifier(input.column);
         await validateColumnExists(adapter, input.table, input.column);
 
-        const isValidExpr = isJsonbSupported() ? `json_error_position(${safeColumn}) = 0` : `json_valid(${safeColumn}) = 1`;
         
         // Build select clause with meaningful column names
         let selectClause: string;
@@ -190,12 +188,12 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
           const extracts = input.selectPaths.map((path, i) => {
             validateJsonPath(path);
             queryParams.push(path, path);
-            return `CASE WHEN ${isValidExpr} THEN json_extract(${safeColumn}, ?) ELSE NULL END as "${columnNames[i]}", CASE WHEN ${isValidExpr} THEN json_type(${safeColumn}, ?) ELSE NULL END as "${typeAliases[i]}"`;
+            return `json_extract(${safeColumn}, ?) as "${columnNames[i]}", json_type(${safeColumn}, ?) as "${typeAliases[i]}"`;
           });
           selectClause = extracts.join(", ");
         } else {
           // Wrap with json() to ensure JSONB binary data is returned as text
-          selectClause = `CASE WHEN ${isValidExpr} THEN json(${safeColumn}) ELSE NULL END as ${safeColumn}`;
+          selectClause = `json(${safeColumn}) as ${safeColumn}`;
         }
 
         // Build where clause from filters
@@ -214,7 +212,7 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
             if (value === undefined) continue;
             validateJsonPath(path);
             if (value === null) {
-              conditions.push(`CASE WHEN ${isValidExpr} THEN json_type(${safeColumn}, ?) ELSE NULL END = 'null'`);
+              conditions.push(`json_type(${safeColumn}, ?) = 'null'`);
               queryParams.push(path);
             } else if (value instanceof Date) {
               if (isNaN(value.getTime())) {
@@ -222,7 +220,7 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
                   suggestion: "Ensure all Date objects are valid."
                 });
               }
-              conditions.push(`CASE WHEN ${isValidExpr} THEN json_extract(${safeColumn}, ?) ELSE NULL END = ?`);
+              conditions.push(`json_extract(${safeColumn}, ?) = ?`);
               queryParams.push(path, value.toISOString());
             } else if (Buffer.isBuffer(value) || value instanceof Uint8Array) {
               const bufferVal = Buffer.isBuffer(value) ? value : Buffer.from(value);
@@ -231,38 +229,38 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
                 const jsonStr = bufferVal.toString('utf8');
                 const parsed = JSON.parse(jsonStr) as unknown; // Validate it's proper JSON
                 if (parsed === null) {
-                  conditions.push(`CASE WHEN ${isValidExpr} THEN json_type(${safeColumn}, ?) ELSE NULL END = 'null'`);
+                  conditions.push(`json_type(${safeColumn}, ?) = 'null'`);
                   queryParams.push(path);
                 } else if (typeof parsed === "string") {
-                  conditions.push(`CASE WHEN ${isValidExpr} THEN json_type(${safeColumn}, ?) ELSE NULL END = 'text' AND CASE WHEN ${isValidExpr} THEN json_extract(${safeColumn}, ?) ELSE NULL END = ?`);
+                  conditions.push(`json_type(${safeColumn}, ?) = 'text' AND json_extract(${safeColumn}, ?) = ?`);
                   queryParams.push(path, path, parsed);
                 } else if (typeof parsed === "boolean") {
-                  conditions.push(`CASE WHEN ${isValidExpr} THEN json_type(${safeColumn}, ?) ELSE NULL END = ?`);
+                  conditions.push(`json_type(${safeColumn}, ?) = ?`);
                   queryParams.push(path, parsed ? "true" : "false");
                 } else if (typeof parsed === "number") {
-                  conditions.push(`CASE WHEN ${isValidExpr} THEN json_type(${safeColumn}, ?) ELSE NULL END IN ('integer', 'real') AND CASE WHEN ${isValidExpr} THEN json_extract(${safeColumn}, ?) ELSE NULL END = ?`);
+                  conditions.push(`json_type(${safeColumn}, ?) IN ('integer', 'real') AND json_extract(${safeColumn}, ?) = ?`);
                   queryParams.push(path, path, parsed);
                 } else {
-                  conditions.push(`CASE WHEN ${isValidExpr} AND json_type(${safeColumn}, ?) IN ('object', 'array') THEN json(json_extract(${safeColumn}, ?)) ELSE NULL END = json(?)`);
+                  conditions.push(`CASE WHEN json_type(${safeColumn}, ?) IN ('object', 'array') THEN json(json_extract(${safeColumn}, ?)) ELSE NULL END = json(?)`);
                   queryParams.push(path, path, jsonStr);
                 }
               } catch {
                 // If it's malformed or not JSON, treat it as a string
-                conditions.push(`CASE WHEN ${isValidExpr} THEN json_extract(${safeColumn}, ?) ELSE NULL END = ?`);
+                conditions.push(`json_extract(${safeColumn}, ?) = ?`);
                 queryParams.push(path, bufferVal.toString('utf8'));
               }
             } else if (typeof value === "string") {
-              conditions.push(`CASE WHEN ${isValidExpr} THEN json_type(${safeColumn}, ?) ELSE NULL END = 'text' AND CASE WHEN ${isValidExpr} THEN json_extract(${safeColumn}, ?) ELSE NULL END = ?`);
+              conditions.push(`json_type(${safeColumn}, ?) = 'text' AND json_extract(${safeColumn}, ?) = ?`);
               queryParams.push(path, path, value);
             } else if (typeof value === "boolean") {
-              conditions.push(`CASE WHEN ${isValidExpr} THEN json_type(${safeColumn}, ?) ELSE NULL END = ?`);
+              conditions.push(`json_type(${safeColumn}, ?) = ?`);
               queryParams.push(path, value ? "true" : "false");
             } else if (typeof value === "number") {
-              conditions.push(`CASE WHEN ${isValidExpr} THEN json_type(${safeColumn}, ?) ELSE NULL END IN ('integer', 'real') AND CASE WHEN ${isValidExpr} THEN json_extract(${safeColumn}, ?) ELSE NULL END = ?`);
+              conditions.push(`json_type(${safeColumn}, ?) IN ('integer', 'real') AND json_extract(${safeColumn}, ?) = ?`);
               queryParams.push(path, path, value);
             } else {
               const jsonStr = serializeJson(value);
-              conditions.push(`CASE WHEN ${isValidExpr} AND json_type(${safeColumn}, ?) IN ('object', 'array') THEN json(json_extract(${safeColumn}, ?)) ELSE NULL END = json(?)`);
+              conditions.push(`CASE WHEN json_type(${safeColumn}, ?) IN ('object', 'array') THEN json(json_extract(${safeColumn}, ?)) ELSE NULL END = json(?)`);
               queryParams.push(path, path, jsonStr);
             }
           }

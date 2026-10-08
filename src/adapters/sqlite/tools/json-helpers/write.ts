@@ -219,9 +219,8 @@ export function createJsonUpdateTool(adapter: SqliteAdapter): ToolDefinition {
           whereParams.push(input.expectedVersion);
         }
 
-        const isValidExpr = isJsonbSupported() ? `json_error_position(${safeColumn}) = 0` : `json_valid(${safeColumn}) = 1`;
         const pathExistsExpr = `json_type(${safeColumn}, ?) IS NOT NULL`;
-        const baseCondition = `(${isValidExpr} AND ${pathExistsExpr})`;
+        const baseCondition = `(${pathExistsExpr})`;
         let sql: string;
         const versionUpdate = input.expectedVersion !== undefined ? ", _version = _version + 1" : "";
         
@@ -343,8 +342,7 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
           whereParams.push(input.expectedVersion);
         }
         
-        const isValidExpr = isJsonbSupported() ? `json_error_position(${safeColumn}) = 0` : `json_valid(${safeColumn}) = 1`;
-        const baseCondition = `(${isValidExpr} OR ${safeColumn} IS NULL)`;
+        const baseCondition = `1=1`;
         let sql: string;
         const versionUpdate = input.expectedVersion !== undefined ? ", _version = _version + 1" : "";
         

@@ -125,8 +125,8 @@ export function createJsonExtractTool(adapter: SqliteAdapter): ToolDefinition {
         const column = quoteIdentifier(input.column);
         await validateColumnExists(adapter, input.table, input.column);
 
-        const isValidExpr = isJsonbSupported() ? `json_error_position(${column}) = 0` : `json_valid(${column}) = 1`;
-        let sql = `SELECT CASE WHEN ${isValidExpr} THEN json_extract(${column}, ?) ELSE NULL END as value, CASE WHEN ${column} IS NULL THEN NULL WHEN ${isValidExpr} THEN json_type(${column}, ?) ELSE 'invalid' END as type FROM ${table}`;
+
+        let sql = `SELECT json_extract(${column}, ?) as value, CASE WHEN ${column} IS NULL THEN NULL ELSE json_type(${column}, ?) END as type FROM ${table}`;
         queryParams.push(input.path, input.path);
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
@@ -452,8 +452,8 @@ export function createJsonTypeTool(adapter: SqliteAdapter): ToolDefinition {
         const path = input.path ?? "$";
         validateJsonPath(path);
 
-        const isValidExpr = isJsonbSupported() ? `json_error_position(${column}) = 0` : `json_valid(${column}) = 1`;
-        let sql = `SELECT CASE WHEN ${column} IS NULL THEN NULL WHEN ${isValidExpr} THEN json_type(${column}, ?) ELSE 'invalid' END as type FROM ${table}`;
+
+        let sql = `SELECT CASE WHEN ${column} IS NULL THEN NULL ELSE json_type(${column}, ?) END as type FROM ${table}`;
         queryParams.push(path);
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
@@ -512,8 +512,8 @@ export function createJsonArrayLengthTool(
         const path = input.path ?? "$";
         validateJsonPath(path);
 
-        const isValidExpr = isJsonbSupported() ? `json_error_position(${column}) = 0` : `json_valid(${column}) = 1`;
-        let sql = `SELECT CASE WHEN ${isValidExpr} THEN CASE WHEN json_type(${column}, ?) = 'array' THEN json_array_length(${column}, ?) ELSE NULL END ELSE NULL END as length FROM ${table}`;
+
+        let sql = `SELECT CASE WHEN json_type(${column}, ?) = 'array' THEN json_array_length(${column}, ?) ELSE NULL END as length FROM ${table}`;
         queryParams.push(path, path);
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
@@ -625,8 +625,7 @@ export function createJsonArrayAppendTool(
         const isArrayPath = cleanPath.startsWith('$[') || cleanPath === '$';
         const defaultObj = isArrayPath ? '[]' : '{}';
         const safeCol = `ifnull(nullif(nullif(${column}, ''), X''), '${defaultObj}')`;
-        const isValidExpr = isJsonbSupported() ? `json_error_position(${safeCol}) = 0` : `json_valid(${safeCol}) = 1`;
-        const checkSql = `SELECT count(*) as count FROM ${table} WHERE ${isValidExpr} AND json_type(${safeCol}, ?) NOT IN ('array') AND json_type(${safeCol}, ?) IS NOT NULL${whereSql ? " AND (" + whereSql + ")" : ""}`;
+        const checkSql = `SELECT count(*) as count FROM ${table} WHERE json_type(${safeCol}, ?) NOT IN ('array') AND json_type(${safeCol}, ?) IS NOT NULL${whereSql ? " AND (" + whereSql + ")" : ""}`;
         const checkParams = [cleanPath, cleanPath, ...whereParams];
         const checkResult = await adapter.executeReadQuery(checkSql, checkParams);
         const row = checkResult.rows?.[0];
