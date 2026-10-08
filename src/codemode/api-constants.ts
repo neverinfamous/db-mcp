@@ -345,7 +345,7 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
   pragmaTableInfo: "table",
   pragmaCompileOptions: "filter",
   generateSeries: ["start", "stop", "step", "limit"],
-  createView: ["viewName", "selectQuery", "replace", "ifNotExists"],
+  createView: ["viewName", "selectQuery", "replace", "ifNotExists", "temporary"],
   dropView: ["viewName", "ifExists"],
   listViews: ["pattern", "excludeSystemViews"],
   createSeriesTable: ["tableName", "start", "stop", "step"],

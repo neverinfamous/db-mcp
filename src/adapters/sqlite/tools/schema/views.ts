@@ -114,6 +114,7 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
             query: "selectQuery",
             sql: "selectQuery",
             select: "selectQuery",
+            temp: "temporary",
           }),
         );
         //       const queryParams: unknown[] = [];
