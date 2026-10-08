@@ -179,6 +179,13 @@ export const CreateJsonCollectionSchema = z.object({
 }).refine(data => data.idColumn !== data.dataColumn, {
   message: "idColumn and dataColumn cannot have the same name",
   path: ["dataColumn"],
+}).refine(data => {
+  if (!data.timestamps) return true;
+  const reserved = ["created_at", "updated_at"];
+  return !reserved.includes(data.idColumn.toLowerCase()) && !reserved.includes(data.dataColumn.toLowerCase());
+}, {
+  message: "idColumn and dataColumn cannot be named 'created_at' or 'updated_at' when timestamps are enabled",
+  path: ["idColumn"],
 });
 
 export const JsonSecurityScanSchema = z.object({
