@@ -278,6 +278,9 @@ function processAdditionalData(
     columns.push(sanitizeIdentifier(key));
     placeholders.push("?");
     let finalValue = value;
+    if (finalValue === undefined) {
+      finalValue = null;
+    }
     if (finalValue !== null && typeof finalValue === "object") {
       if (Buffer.isBuffer(finalValue)) {
         // leave as is
