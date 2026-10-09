@@ -44,7 +44,7 @@ export function createMigrationApplyTool(
           return {
             success: false,
             error:
-              "Migration tracking not initialized. Run sqlite_migration_init first.",
+              "Migration tracking not initialized. Run sqlite_migration_init (or sqlite.migration.migrationInit) first.",
             code: "MIGRATION_NOT_INITIALIZED",
           category: "domain",
           recoverable: false,

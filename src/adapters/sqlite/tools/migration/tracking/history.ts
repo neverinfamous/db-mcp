@@ -34,9 +34,9 @@ export function createMigrationHistoryTool(
         if (!(await isMigrationTableInitialized(adapter))) {
           return formatHandlerError(
             new ConfigurationError(
-              "Migration tracking not initialized. Run sqlite_migration_init first.",
+              "Migration tracking not initialized. Run sqlite_migration_init (or sqlite.migration.migrationInit) first.",
               "MIGRATION_NOT_INITIALIZED",
-              { suggestion: "Run sqlite_migration_init first." }
+              { suggestion: "Run sqlite_migration_init (or sqlite.migration.migrationInit) first." }
             )
           );
         }
