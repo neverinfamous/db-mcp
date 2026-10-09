@@ -96,12 +96,10 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
         try {
           if (schemaPrefix) quoteIdentifier(schemaPrefix);
           if (actualTableName) quoteIdentifier(actualTableName);
-        } catch {
-          const truncatedTable = input.table.length > 50 ? input.table.substring(0, 50) + "..." : input.table;
+        } catch (err: unknown) {
+          const errorMsg = err instanceof Error ? err.message : `Invalid table name '${input.table.length > 50 ? input.table.substring(0, 50) + "..." : input.table}': must be a non-empty string without null bytes`;
           return formatHandlerError(
-            new ValidationError(
-              `Invalid table name '${truncatedTable}': must be a non-empty string without null bytes`,
-            ),
+            new ValidationError(errorMsg)
           );
         }
 
@@ -237,11 +235,10 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
             quoteIdentifier(col);
           }
         }
-      } catch {
+      } catch (err: unknown) {
+        const errorMsg = err instanceof Error ? err.message : "Invalid identifier: index, table, and column names must be non-empty strings without null bytes (expressions and modifiers allowed in columns)";
         return formatHandlerError(
-          new ValidationError(
-            `Invalid identifier: index, table, and column names must be non-empty strings without null bytes (expressions and modifiers allowed in columns)`,
-          ),
+          new ValidationError(errorMsg)
         );
       }
 
@@ -394,7 +391,7 @@ export function createDropIndexTool(adapter: SqliteAdapter): ToolDefinition {
 
       try {
         quoteIdentifier(input.indexName);
-      } catch {
+      } catch (err: unknown) {
         if (input.indexName === "") {
           return formatHandlerError(
             new ValidationError(
@@ -402,11 +399,9 @@ export function createDropIndexTool(adapter: SqliteAdapter): ToolDefinition {
             ),
           );
         }
-        const truncatedName = input.indexName.length > 50 ? input.indexName.substring(0, 50) + "..." : input.indexName;
+        const errorMsg = err instanceof Error ? err.message : `Invalid index name '${input.indexName.length > 50 ? input.indexName.substring(0, 50) + "..." : input.indexName}': must be a valid identifier`;
         return formatHandlerError(
-          new ValidationError(
-            `Invalid index name '${truncatedName}': must be a valid identifier`,
-          ),
+          new ValidationError(errorMsg)
         );
       }
 
