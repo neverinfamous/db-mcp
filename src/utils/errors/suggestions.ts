@@ -211,7 +211,7 @@ const ERROR_SUGGESTIONS: {
     code: "TABLE_ALREADY_EXISTS",
   },
   {
-    pattern: /already another table or index with this name/i,
+    pattern: /already another table or index with this name|there is already a table named/i,
     suggestion:
       "A table or index with this name already exists. SQLite table names are case-insensitive.",
     category: ErrorCategory.RESOURCE,
