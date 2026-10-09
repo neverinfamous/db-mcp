@@ -149,6 +149,18 @@ export function createVerifyBackupTool(adapter: SqliteAdapter): ToolDefinition {
           escapedPath = resolvedPath.replace(/'/g, "''");
         }
 
+        const configuredPath = nodePath.resolve(adapter.getConfiguredPath());
+        const isSamePath = process.platform === "win32" 
+          ? resolvedPath.toLowerCase() === configuredPath.toLowerCase()
+          : resolvedPath === configuredPath;
+        
+        if (isSamePath) {
+          return {
+            ...formatHandlerError(new ValidationError("Cannot verify the currently active database file as a backup. Use sqlite_integrity_check instead.", "INVALID_SOURCE")),
+            backupPath: input.backupPath,
+          };
+        }
+
         const alias = `backup_verify_${crypto.randomUUID().replace(/-/g, "")}`;
         
         // Attach backup database temporarily
