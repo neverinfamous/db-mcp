@@ -284,7 +284,8 @@ export function createReadQueryTool(adapter: SqliteAdapter): ToolDefinition {
             const mainStmt = cleanUpper.slice(i).trim();
             if (
               !mainStmt.startsWith("SELECT") &&
-              !mainStmt.startsWith("EXPLAIN")
+              !mainStmt.startsWith("EXPLAIN") &&
+              !mainStmt.startsWith("VALUES")
             ) {
               isAllowed = false;
             }

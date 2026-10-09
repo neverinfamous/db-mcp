@@ -265,10 +265,10 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
         let validWhere = false;
         if (whereIndex !== -1) {
           const whereClauseStr = returningIndex > whereIndex 
-            ? safeQuery.slice(whereIndex, returningIndex) 
-            : safeQuery.slice(whereIndex);
+            ? queryForStructure.slice(whereIndex, returningIndex) 
+            : queryForStructure.slice(whereIndex);
             
-          if (/\b_version\b/i.test(whereClauseStr)) {
+          if (/\b_VERSION\b/i.test(whereClauseStr)) {
             validWhere = true;
           }
         }
