@@ -348,6 +348,7 @@ export function createMigrationRisksTool(
               .trim();
             if (cleanedPart.length === 0) continue;
 
+            const noCommentsPart = cleanedPart.replace(/--[^\n]*(?:\n|$)/g, ' ').replace(/\/\*[\s\S]*?\*\//g, ' ');
             const analyzedPart = stripCommentsAndLiterals(cleanedPart);
             const upper = analyzedPart.toUpperCase();
 
@@ -355,7 +356,7 @@ export function createMigrationRisksTool(
             if (/^CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TABLE/i.test(analyzedPart)) {
               const createTableRegex =
                 /CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:(?:\w+|"(?:[^"]|"")+"|'(?:[^']|'')+'|`(?:[^`]|``)+`|\[[^\]]+\])\.)?(?:"((?:[^"]|"")+)"|'((?:[^']|'')*)'|`((?:[^`]|``)+)`|\[([^\]]+)\]|(\w+))/i;
-              const match = createTableRegex.exec(cleanedPart);
+              const match = createTableRegex.exec(noCommentsPart);
               let tableName = match?.[1] ?? match?.[2] ?? match?.[3] ?? match?.[4] ?? match?.[5];
               if (tableName) {
                 if (match?.[1]) tableName = tableName.replace(/""/g, '"');
@@ -487,7 +488,7 @@ export function createMigrationRisksTool(
                 );
               }
 
-              const renameTableMatch = /ALTER\s+TABLE\s+(?:(?:\w+|"(?:[^"]|"")+"|'(?:[^']|'')+'|`(?:[^`]|``)+`|\[[^\]]+\])\.)?(?:"((?:[^"]|"")+)"|'((?:[^']|'')*)'|`((?:[^`]|``)+)`|\[([^\]]+)\]|(\w+))\s+RENAME\s+TO\s+(?:"((?:[^"]|"")+)"|'((?:[^']|'')*)'|`((?:[^`]|``)+)`|\[([^\]]+)\]|(\w+))/i.exec(cleanedPart);
+              const renameTableMatch = /ALTER\s+TABLE\s+(?:(?:\w+|"(?:[^"]|"")+"|'(?:[^']|'')+'|`(?:[^`]|``)+`|\[[^\]]+\])\.)?(?:"((?:[^"]|"")+)"|'((?:[^']|'')*)'|`((?:[^`]|``)+)`|\[([^\]]+)\]|(\w+))\s+RENAME\s+TO\s+(?:"((?:[^"]|"")+)"|'((?:[^']|'')*)'|`((?:[^`]|``)+)`|\[([^\]]+)\]|(\w+))/i.exec(noCommentsPart);
               if (renameTableMatch) {
                 let oldTableName = renameTableMatch[1] ?? renameTableMatch[2] ?? renameTableMatch[3] ?? renameTableMatch[4] ?? renameTableMatch[5];
                 let newTableName = renameTableMatch[6] ?? renameTableMatch[7] ?? renameTableMatch[8] ?? renameTableMatch[9] ?? renameTableMatch[10];
@@ -519,7 +520,7 @@ export function createMigrationRisksTool(
             if (/^DROP\s+TABLE/i.test(analyzedPart)) {
               const dropTableRegex =
                 /DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:(?:\w+|"(?:[^"]|"")+"|'(?:[^']|'')+'|`(?:[^`]|``)+`|\[[^\]]+\])\.)?(?:"((?:[^"]|"")+)"|'((?:[^']|'')*)'|`((?:[^`]|``)+)`|\[([^\]]+)\]|(\w+))/i;
-              const tableMatch = dropTableRegex.exec(cleanedPart);
+              const tableMatch = dropTableRegex.exec(noCommentsPart);
               let tableName =
                 tableMatch?.[1] ??
                 tableMatch?.[2] ??

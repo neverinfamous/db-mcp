@@ -228,8 +228,8 @@ export const IndexAuditSchema = z
         z.union([
           z.string(),
           z.object({
-            sql: z.string(),
-            parameters: z.union([z.array(z.unknown()), z.record(z.string(), z.unknown())]).optional(),
+            sql: z.string().describe("The SQL query string to analyze"),
+            parameters: z.union([z.array(z.unknown()), z.record(z.string(), z.unknown())]).optional().describe("Optional parameters to bind to the query"),
           }),
         ])
       )
