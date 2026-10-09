@@ -110,7 +110,7 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
             const lowerInputCols = input.columns ? input.columns.map(c => c.toLowerCase()) : [];
             for (const r of colResult.rows ?? []) {
               const name = String(r["name"]);
-              if (name !== input.table && name !== "rank") {
+              if (name !== parseTableReference(input.table).table && name !== "rank") {
                 if (!input.columns || input.columns.length === 0 || lowerInputCols.includes(name.toLowerCase())) {
                   emptyFacets[name] = 0;
                 }
@@ -142,7 +142,7 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
             emptyFacets = {};
             const lowerInputCols = input.columns ? input.columns.map(c => c.toLowerCase()) : [];
             for (const col of validColumnsSearch) {
-              if (col !== input.table && col !== "rank") {
+              if (col !== parseTableReference(input.table).table && col !== "rank") {
                 if (!input.columns || input.columns.length === 0 || lowerInputCols.includes(col.toLowerCase())) {
                   emptyFacets[col] = 0;
                 }
@@ -191,7 +191,7 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
             );
           } else {
             columnsToFacet = allCols.filter(
-              (c) => c.name !== input.table && c.name !== "rank",
+              (c) => c.name !== parseTableReference(input.table).table && c.name !== "rank",
             );
           }
 
