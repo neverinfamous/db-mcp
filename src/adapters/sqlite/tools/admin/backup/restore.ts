@@ -433,21 +433,18 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
               .filter((col) => col["hidden"] === 0)
               .map((col) => quoteSingleIdentifier(col["name"] as string));
 
+            const cleanSql = createSql ? createSql.replace(/\/\*[\s\S]*?\*\//g, "").replace(/--.*$/gm, "").replace(/'[^']*'/g, "''") : "";
+            const hasWithoutRowid = /\bWITHOUT\s+ROWID\b/i.test(cleanSql);
+
             if (validColumns.length > 0) {
               const cols = validColumns.join(", ");
-              const hasWithoutRowid = /\bWITHOUT\s+ROWID\b/i.test(createSql);
               if (hasWithoutRowid) {
                 tablesScript += `INSERT INTO main.${quotedName} (${cols}) SELECT ${cols} FROM ${alias}.${quotedName};\n`;
               } else {
                 tablesScript += `INSERT INTO main.${quotedName} (rowid, ${cols}) SELECT rowid, ${cols} FROM ${alias}.${quotedName};\n`;
               }
             } else {
-              const hasWithoutRowid = /\bWITHOUT\s+ROWID\b/i.test(createSql);
-              if (hasWithoutRowid) {
-                tablesScript += `INSERT INTO main.${quotedName} SELECT * FROM ${alias}.${quotedName};\n`;
-              } else {
-                tablesScript += `INSERT INTO main.${quotedName} (rowid) SELECT rowid FROM ${alias}.${quotedName};\n`;
-              }
+              tablesScript += `INSERT INTO main.${quotedName} SELECT * FROM ${alias}.${quotedName};\n`;
             }
           }
 
