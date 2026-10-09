@@ -158,7 +158,7 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
                 distance: bestDistance,
               };
               if (bestToken) {
-                matchObj.matchedToken = bestToken;
+                matchObj.matchedToken = bestToken.length > 255 ? bestToken.substring(0, 252) + "..." : bestToken;
               }
               if (rowid !== undefined) {
                 matchObj.rowid = rowid;
