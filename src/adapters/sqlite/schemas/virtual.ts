@@ -226,23 +226,23 @@ export const AnalyzeCsvSchemaSchema = z.object({
 }).strict();
 
 export const CreateRtreeTableSchema = z.object({
-  tableName: z.string().trim().min(1, "Table name cannot be empty").describe("Name for the R-Tree table"),
+  tableName: z.string().trim().min(1, "Table name cannot be empty").max(100, "Table name exceeds maximum allowed length of 100 characters").describe("Name for the R-Tree table"),
   dimensions: z.preprocess(
     coerceNumber,
     z.number().int().min(1, "Dimensions must be at least 1").max(5, "Dimensions cannot exceed 5").optional().default(2).describe("Number of dimensions (1-5)"),
   ),
-  idColumn: z.string().trim().min(1, "Column name cannot be empty").optional().default("id").describe("ID column name"),
+  idColumn: z.string().trim().min(1, "Column name cannot be empty").max(100, "Column name exceeds maximum allowed length of 100 characters").optional().default("id").describe("ID column name"),
 }).strict();
 
 export const CreateSeriesTableSchema = z.object({
-  tableName: z.string().trim().min(1, "Table name cannot be empty").describe("Name for the series table"),
+  tableName: z.string().trim().min(1, "Table name cannot be empty").max(100, "Table name exceeds maximum allowed length of 100 characters").describe("Name for the series table"),
   start: z.preprocess(coerceNumber, z.number().int().describe("Start value")),
   stop: z.preprocess(coerceNumber, z.number().int().describe("Stop value")),
   step: z.preprocess(
     coerceNumber,
     z.number().int().refine(val => val !== 0, { message: "Step cannot be zero" }).optional().default(1).describe("Step value"),
   ),
-  columnName: z.string().trim().min(1, "Column name cannot be empty").optional().default("value").describe("Column name"),
+  columnName: z.string().trim().min(1, "Column name cannot be empty").max(100, "Column name exceeds maximum allowed length of 100 characters").optional().default("value").describe("Column name"),
 }).strict();
 
 // =============================================================================
