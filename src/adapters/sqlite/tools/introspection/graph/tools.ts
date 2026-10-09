@@ -238,9 +238,11 @@ export function createTopologicalSortTool(
             let minDegree = Infinity;
             for (const node of remainingNodes) {
               const deg = inDegree.get(node) ?? 0;
-              if (deg > 0 && deg < minDegree) {
-                minDegree = deg;
-                bestNode = node;
+              if (deg > 0) {
+                if (deg < minDegree || (deg === minDegree && (bestNode === null || node < bestNode))) {
+                  minDegree = deg;
+                  bestNode = node;
+                }
               }
             }
             if (bestNode) {
