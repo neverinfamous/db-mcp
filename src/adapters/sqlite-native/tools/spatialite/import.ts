@@ -126,7 +126,21 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
               featuresToImport.push({ geomStr: JSON.stringify(obj), additionalData: input.additionalData ?? {} });
             }
 
-            adapter.beginTransaction("DEFERRED");
+            let wasInTransaction = false;
+            try {
+              adapter.beginTransaction("DEFERRED");
+            } catch (e: unknown) {
+              if (e instanceof Error && e.message.includes("within a transaction")) {
+                wasInTransaction = true;
+                try {
+                  adapter.savepoint("spatialite_import_geojson");
+                } catch(e2: unknown) {
+                  throw new Error(`DEBUG SAVEPOINT FAIL: ${e2 instanceof Error ? e2.message : String(e2)}`, { cause: e2 });
+                }
+              } else {
+                throw new Error(`DEBUG BEGIN FAIL: ${e instanceof Error ? e.message : String(e)}`, { cause: e });
+              }
+            }
             try {
               for (const item of featuresToImport) {
                 const isNullGeom = item.geomStr === "null";
@@ -157,10 +171,18 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
                 const insertResult = await adapter.executeWriteQuery(sql, insertParams);
                 totalRowsAffected += insertResult.rowsAffected ?? 1;
               }
-              adapter.commitTransaction();
+              if (!wasInTransaction) {
+                adapter.commitTransaction();
+              } else {
+                adapter.releaseSavepoint("spatialite_import_geojson");
+              }
             } catch (e) {
               try {
-                adapter.rollbackTransaction();
+                if (!wasInTransaction) {
+                  adapter.rollbackTransaction();
+                } else {
+                  adapter.rollbackToSavepoint("spatialite_import_geojson");
+                }
               } catch {
                 // Transaction may have already been rolled back by a SpatiaLite RAISE(ROLLBACK) trigger
               }
@@ -177,7 +199,7 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
                code = errMsg.startsWith("Column") ? "COLUMN_NOT_FOUND" : "VALIDATION_ERROR";
             }
             
-            const finalMsg = errMsg.startsWith("Invalid GeoJSON") ? errMsg : (errMsg.startsWith("Column") || errMsg.startsWith("Additional") || errMsg.startsWith("Invalid iden") || errMsg.startsWith("Invalid buf") || errMsg.startsWith("Invalid dat") || errMsg.startsWith("Invalid JSON") ? errMsg : `Invalid GeoJSON: ${errMsg}`);
+            const finalMsg = errMsg.startsWith("Invalid GeoJSON") ? errMsg : (errMsg.startsWith("Column") || errMsg.startsWith("Additional") || errMsg.startsWith("Invalid iden") || errMsg.startsWith("Invalid buf") || errMsg.startsWith("Invalid dat") || errMsg.startsWith("Invalid JSON") ? errMsg : `Invalid GeoJSON: ${errMsg} (STACK: ${e instanceof Error ? e.stack : "no stack"})`);
             
             throw new ValidationError(finalMsg, code);
           }
