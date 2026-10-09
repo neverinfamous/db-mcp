@@ -36,9 +36,9 @@ const coerceBoolean = (val: unknown): unknown => {
 export const CreateViewSchema = z.object({
   viewName: z.string().describe("Name of the view"),
   selectQuery: z.string().describe("SELECT query for view definition"),
-  replace: z.preprocess(coerceBoolean, z.boolean().optional().default(false)),
-  ifNotExists: z.preprocess(coerceBoolean, z.boolean().optional().default(false)),
-  temporary: z.preprocess(coerceBoolean, z.boolean().optional().default(false)),
+  replace: z.preprocess(coerceBoolean, z.boolean().optional().default(false)).describe("Whether to replace the view if it already exists"),
+  ifNotExists: z.preprocess(coerceBoolean, z.boolean().optional().default(false)).describe("Whether to use IF NOT EXISTS when creating the view"),
+  temporary: z.preprocess(coerceBoolean, z.boolean().optional().default(false)).describe("Whether to create a temporary view"),
 });
 
 export const ListViewsSchema = z.object({
@@ -59,7 +59,7 @@ export const ListViewsSchema = z.object({
 
 export const DropViewSchema = z.object({
   viewName: z.string().describe("Name of the view to drop"),
-  ifExists: z.preprocess(coerceBoolean, z.boolean().optional().default(false)),
+  ifExists: z.preprocess(coerceBoolean, z.boolean().optional().default(false)).describe("Whether to use IF EXISTS to silently ignore missing views"),
 });
 
 export type CreateViewInput = z.infer<typeof CreateViewSchema>;
