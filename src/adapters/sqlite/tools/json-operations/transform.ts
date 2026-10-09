@@ -263,6 +263,18 @@ export function createJsonStorageInfoTool(
         const jsonbCheck = isJsonbSupported() ? `json_valid(${col}, 12) != 0` : `${isValidExpr} != 0`;
         const blobTextCheck = isJsonbSupported() ? `json_valid(${col}, 3) != 0` : `0`;
         
+        let baseWhere = "";
+        if ("conditions" in input || "whereClause" in input) {
+          const { sql: whereSql, params: whereParams } = buildWhereClause(
+            input.conditions,
+            input.whereClause
+          );
+          if (whereSql !== "") {
+            baseWhere = `WHERE ${whereSql}`;
+            queryParams.push(...whereParams);
+          }
+        }
+        
         // Push aggregation into SQLite to avoid OOM on large JSON payloads
         const sql = `
           SELECT 
@@ -273,7 +285,7 @@ export function createJsonStorageInfoTool(
             SUM(CASE WHEN ${col} IS NULL THEN 1 ELSE 0 END) as nullCount,
             SUM(CASE WHEN typeof(${col}) NOT IN ('text', 'blob', 'null') THEN 1 ELSE 0 END) as unknownCount,
             SUM(CASE WHEN ${isValidExpr} = 0 AND ${col} IS NOT NULL THEN 1 ELSE 0 END) as invalidCount
-          FROM (SELECT ${col} FROM ${table} LIMIT ${input.sampleSize})
+          FROM (SELECT ${col} FROM ${table} ${baseWhere} LIMIT ${input.sampleSize})
         `;
         const result = await adapter.executeReadQuery(sql, queryParams);
 

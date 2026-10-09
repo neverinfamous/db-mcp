@@ -71,6 +71,6 @@ sqlite_json_group_object({
 
 ## JSONB Optimization (SQLite 3.45+)
 
-- `sqlite_json_storage_info({ table, column, sampleSize? })` — check text vs JSONB format. Default sample size is 100.
+- `sqlite_json_storage_info({ table, column, sampleSize?, conditions? })` — check text vs JSONB format. Default sample size is 100. Use conditions to filter rows.
 - `sqlite_jsonb_convert({ table, column, conditions? })` — convert to JSONB for faster queries. Use conditions to filter rows.
 - `sqlite_json_normalize_column({ table, column, outputFormat? })` — normalize JSON (sort keys, compact). ⚠️ Defaults to `"preserve"` (maintains original format); use `outputFormat: "text"` to force text output

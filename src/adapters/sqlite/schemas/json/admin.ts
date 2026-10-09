@@ -238,5 +238,13 @@ export const JsonStorageInfoSchema = z.object({
       .default(100)
       .describe("Number of rows to sample"),
   ),
+  conditions: z
+    .array(WhereConditionSchema)
+    .optional()
+    .describe("Optional WHERE conditions"),
+  whereClause: z
+    .string()
+    .optional()
+    .describe("Deprecated: Use conditions instead"),
 });
 
