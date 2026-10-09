@@ -159,13 +159,13 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
             if (isFts) {
               const names = [dbstatName, `${dbstatName}_content`, `${dbstatName}_segments`, `${dbstatName}_segdir`, `${dbstatName}_docsize`, `${dbstatName}_stat`, `${dbstatName}_data`, `${dbstatName}_idx`, `${dbstatName}_config`, `${dbstatName}_vocab`];
               const inClause = names.map(n => `'${n.replace(/'/g, "''")}'`).join(", ");
-              sql += ` WHERE name IN (${inClause})`;
+              sql += ` WHERE name IN (${inClause}) GROUP BY 1`;
             } else if (isRtree) {
               const names = [dbstatName, `${dbstatName}_node`, `${dbstatName}_rowid`, `${dbstatName}_parent`];
               const inClause = names.map(n => `'${n.replace(/'/g, "''")}'`).join(", ");
-              sql += ` WHERE name IN (${inClause})`;
+              sql += ` WHERE name IN (${inClause}) GROUP BY 1`;
             } else {
-              sql += ` WHERE name = '${dbstatName.replace(/'/g, "''")}'`;
+              sql += ` WHERE name = '${dbstatName.replace(/'/g, "''")}' GROUP BY 1`;
             }
           } else if (input.excludeSystemTables) {
             sql += allowedTablesSql;
@@ -218,6 +218,15 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
                   resourceName: input.table ?? "unknown",
                 }
               );
+            } else {
+              tables.push({
+                name: tableName,
+                pageCount: 0,
+                totalPayload: 0,
+                totalUnused: 0,
+                totalCells: 0,
+                maxPayload: 0,
+              });
             }
           }
 
