@@ -66,12 +66,13 @@ export function createVerifyBackupTool(adapter: SqliteAdapter): ToolDefinition {
 
 
         let escapedPath: string;
+        let resolvedPath: string;
         const allowedIoRoots = adapter.getAllowedIoRoots();
 
         if (allowedIoRoots !== undefined) {
           try {
             assertSafeIoPath(input.backupPath, allowedIoRoots);
-            const resolvedPath = nodePath.resolve(input.backupPath);
+            resolvedPath = nodePath.resolve(input.backupPath);
             if (!fs.existsSync(resolvedPath)) {
               return {
                 ...formatHandlerError(
@@ -108,7 +109,7 @@ export function createVerifyBackupTool(adapter: SqliteAdapter): ToolDefinition {
           }
         } else {
           // Pre-validate file exists (ATTACH silently creates empty DB for nonexistent files)
-          const resolvedPath = nodePath.resolve(input.backupPath);
+          resolvedPath = nodePath.resolve(input.backupPath);
 
           // Security: validate backupPath is within the same directory as the primary DB
           const pathCheck = validateSameDirPath(
