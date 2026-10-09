@@ -655,8 +655,9 @@ export function createAnalyzeJsonSchemaTool(
         }
 
         const sampleSize = result.rows?.length ?? 0;
+        const validJsonCount = sampleSize - nullCount - errorCount;
 
-        if (sampleSize > 0 && errorCount === sampleSize) {
+        if (sampleSize > 0 && validJsonCount === 0 && errorCount > 0) {
           throw new ValidationError(
             `Column '${input.column}' does not contain any valid JSON in the sampled rows`,
             "MALFORMED_JSON",
