@@ -254,7 +254,7 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
       if (input.strict) tableOptions.push("STRICT");
       const optionsSuffix = tableOptions.length > 0 ? ` ${tableOptions.join(", ")}` : "";
 
-      const sql = `CREATE TABLE ${ifNotExists}${safeTable} (${allDefs.join(", ")})${optionsSuffix}`;
+      const sql = `CREATE TABLE ${ifNotExists}${safeTable} (\n  ${allDefs.join(",\n  ")}\n)${optionsSuffix}`;
 
       try {
         await adapter.executeQuery(sql);
