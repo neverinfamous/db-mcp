@@ -211,7 +211,6 @@ function createSavepointTool(adapter: NativeSqliteAdapter): ToolDefinition {
     handler: (params: unknown, _context: RequestContext) => {
       try {
         const input = SavepointSchema.parse(params);
-        //       const queryParams: unknown[] = [];
 
         adapter.savepoint(input.name);
 
@@ -245,7 +244,6 @@ function createReleaseSavepointTool(
     handler: (params: unknown, _context: RequestContext) => {
       try {
         const input = SavepointSchema.parse(params);
-        //       const queryParams: unknown[] = [];
 
         adapter.releaseSavepoint(input.name);
 
@@ -279,7 +277,6 @@ function createRollbackToSavepointTool(
     handler: (params: unknown, _context: RequestContext) => {
       try {
         const input = SavepointSchema.parse(params);
-        //       const queryParams: unknown[] = [];
 
         adapter.rollbackToSavepoint(input.name);
 
