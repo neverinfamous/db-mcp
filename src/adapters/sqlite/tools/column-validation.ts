@@ -31,7 +31,7 @@ export async function validateTableExists(
     params.push(schema);
   }
 
-  const tableCheck = await adapter.executeReadQuery(pragmaQuery, params);
+  const tableCheck = await adapter.executeQuery(pragmaQuery, params);
 
   if (!tableCheck.rows || tableCheck.rows.length === 0) {
     throw new ResourceNotFoundError(
@@ -111,7 +111,7 @@ export async function validateColumnExists(
     params.push(table, schema, colNameToCheck);
   }
 
-  const result = await adapter.executeReadQuery(pragmaQuery, params);
+  const result = await adapter.executeQuery(pragmaQuery, params);
   if (!result.rows || result.rows.length === 0) {
     throw new ResourceNotFoundError(
       `Column '${colNameToCheck}' not found in table '${tableName}'`,
@@ -151,7 +151,7 @@ export async function validateColumnsExist(
     params.push(table, schema);
   }
 
-  const pragmaResult = await adapter.executeReadQuery(pragmaQuery, params);
+  const pragmaResult = await adapter.executeQuery(pragmaQuery, params);
   const existingColumns = new Set<string>();
   for (const row of pragmaResult.rows ?? []) {
     if (typeof row["name"] === "string") {

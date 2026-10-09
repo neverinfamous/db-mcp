@@ -34,7 +34,7 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
 
         switch (input.action) {
           case "status": {
-            const result = await adapter.executeReadQuery(
+            const result = await adapter.executeQuery(
               `PRAGMA ${prefix}journal_mode`,
             );
             const journalMode =
@@ -50,7 +50,7 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
 
           case "enable": {
             // Get current mode first
-            const currentResult = await adapter.executeReadQuery(
+            const currentResult = await adapter.executeQuery(
               `PRAGMA ${prefix}journal_mode`,
             );
             const previousMode =
@@ -93,7 +93,7 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
 
           case "disable": {
             // Get current mode first
-            const currentResult = await adapter.executeReadQuery(
+            const currentResult = await adapter.executeQuery(
               `PRAGMA ${prefix}journal_mode`,
             );
             const previousMode =
@@ -139,7 +139,7 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
             
             // Only validate journal mode if targeting a specific schema
             if (input.schema) {
-              const modeResult = await adapter.executeReadQuery(
+              const modeResult = await adapter.executeQuery(
                 `PRAGMA ${prefix}journal_mode`,
               );
               currentMode = (modeResult.rows?.[0]?.["journal_mode"] as string) ?? "unknown";

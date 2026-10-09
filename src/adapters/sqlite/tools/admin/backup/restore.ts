@@ -251,7 +251,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         let messages: string[] = [];
         try {
-          const integrityResult = await adapter.executeReadQuery(`PRAGMA ${alias}.integrity_check(1)`);
+          const integrityResult = await adapter.executeQuery(`PRAGMA ${alias}.integrity_check(1)`);
           messages = (integrityResult.rows ?? []).map((r) => r["integrity_check"] as string);
         } catch (e: unknown) {
           messages = [e instanceof Error ? e.message : String(e)];
@@ -284,7 +284,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
           await adapter.rawQuery("BEGIN TRANSACTION", undefined);
           transactionActive = true;
 
-          const allMainObjects = await adapter.executeReadQuery(
+          const allMainObjects = await adapter.executeQuery(
             `SELECT type, name FROM sqlite_master
              WHERE type IN ('table', 'view', 'index', 'trigger')
              AND name NOT LIKE 'sqlite_%'`
@@ -308,7 +308,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
 
           await sendProgress(progress, 4, 5, "Restoring tables from backup...");
 
-          allBackupTables = (await adapter.executeReadQuery(
+          allBackupTables = (await adapter.executeQuery(
             `SELECT name, sql FROM ${alias}.sqlite_master
              WHERE type='table'
              AND name NOT LIKE 'sqlite_%'
@@ -372,7 +372,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
                 
                 // Copy data directly into the virtual table
                 const escapedTableName = tableName.replace(/'/g, "''");
-                const xinfoResult = await adapter.executeReadQuery(`PRAGMA ${alias}.table_xinfo('${escapedTableName}')`);
+                const xinfoResult = await adapter.executeQuery(`PRAGMA ${alias}.table_xinfo('${escapedTableName}')`);
                 const validColumns = (xinfoResult.rows ?? [])
                   .filter((col) => col["hidden"] === 0)
                   .map((col) => quoteSingleIdentifier(col["name"] as string));
@@ -428,7 +428,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
             tablesScript += `${createSql};\n`;
             
             const escapedTableName = tableName.replace(/'/g, "''");
-            const xinfoResult = await adapter.executeReadQuery(`PRAGMA ${alias}.table_xinfo('${escapedTableName}')`);
+            const xinfoResult = await adapter.executeQuery(`PRAGMA ${alias}.table_xinfo('${escapedTableName}')`);
             const validColumns = (xinfoResult.rows ?? [])
               .filter((col) => col["hidden"] === 0)
               .map((col) => quoteSingleIdentifier(col["name"] as string));
@@ -453,7 +453,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
           }
 
         // Restore system tables manually if they exist (they were filtered out by name NOT LIKE 'sqlite_%')
-        const systemTablesResult = await adapter.executeReadQuery(
+        const systemTablesResult = await adapter.executeQuery(
           `SELECT name, sql FROM ${alias}.sqlite_master 
            WHERE type='table' 
            AND name IN ('sqlite_sequence', 'sqlite_stat1', 'sqlite_stat4')`
@@ -476,7 +476,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Restore user-created indexes
-        const indexesResult = await adapter.executeReadQuery(
+        const indexesResult = await adapter.executeQuery(
           `SELECT name, sql FROM ${alias}.sqlite_master
            WHERE type='index'
            AND sql IS NOT NULL
@@ -497,7 +497,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Restore views
-        const viewsResult = await adapter.executeReadQuery(
+        const viewsResult = await adapter.executeQuery(
           `SELECT name, sql FROM ${alias}.sqlite_master
            WHERE type='view'
            AND name NOT LIKE 'sqlite_%'
@@ -518,7 +518,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Restore triggers
-        const triggersResult = await adapter.executeReadQuery(
+        const triggersResult = await adapter.executeQuery(
           `SELECT name, sql FROM ${alias}.sqlite_master
            WHERE type='trigger'
            AND name NOT LIKE 'sqlite_%'

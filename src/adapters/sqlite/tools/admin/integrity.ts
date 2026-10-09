@@ -41,7 +41,7 @@ export function createIntegrityCheckTool(
         }
         
         const messages: string[] = [];
-        const result = await adapter.executeReadQuery(sql);
+        const result = await adapter.executeQuery(sql);
         const rows = result.rows ?? [];
         for (const r of rows) {
           if (r !== null && r !== undefined) messages.push(String(r["integrity_check"]));
