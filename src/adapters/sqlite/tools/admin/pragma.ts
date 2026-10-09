@@ -132,14 +132,16 @@ export function createPragmaOptimizeTool(
 
         const duration = Date.now() - start;
         
+        const isAnalysis = input.mask !== undefined && (Math.trunc(input.mask) & 0x01) !== 0;
         let queries: string[] | undefined;
-        if (input.mask !== undefined && (Math.trunc(input.mask) & 0x01) !== 0 && result.rows) {
+        
+        if (isAnalysis && result.rows) {
           queries = result.rows.map(r => String(Object.values(r)[0]));
         }
 
         return {
           success: true,
-          message: queries && queries.length > 0 ? "Optimization analysis complete" : "Database optimized",
+          message: isAnalysis ? "Optimization analysis complete" : "Database optimized",
           durationMs: duration,
           queries,
         };
@@ -242,7 +244,7 @@ export function createPragmaSettingsTool(
             return rows.map((r) => r[key]);
           }
 
-          return rows.length === 1 ? rows[0] : rows;
+          return rows;
         };
 
         if (input.value !== undefined) {
