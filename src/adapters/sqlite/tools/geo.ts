@@ -181,9 +181,12 @@ function createGeoNearbyTool(adapter: SqliteAdapter): ToolDefinition {
           180,
         );
 
+        // Filter out computed columns like 'distance' from columns to select and validate
+        const validReturnCols = input.returnColumns ? input.returnColumns.filter(c => c.toLowerCase() !== 'distance') : undefined;
+
         // Validate columns exist
         const colsToValidate = [input.latColumn, input.lonColumn];
-        if (input.returnColumns) colsToValidate.push(...input.returnColumns);
+        if (validReturnCols && validReturnCols.length > 0) colsToValidate.push(...validReturnCols);
         await validateColumnsExist(adapter, input.table, colsToValidate);
 
         // Validate and quote identifiers
@@ -193,13 +196,16 @@ function createGeoNearbyTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Build select
         let selectCols = "*";
-        if (input.returnColumns && input.returnColumns.length > 0) {
+        if (validReturnCols && validReturnCols.length > 0) {
           const allCols = [
-            ...input.returnColumns,
+            ...validReturnCols,
             input.latColumn,
             input.lonColumn,
           ];
-          selectCols = createColumnList(allCols);
+          selectCols = createColumnList(Array.from(new Set(allCols)));
+        } else if (input.returnColumns && input.returnColumns.length > 0 && validReturnCols?.length === 0) {
+           // User ONLY requested 'distance'. We still need to fetch lat/lon to compute it.
+           selectCols = createColumnList([input.latColumn, input.lonColumn]);
         }
 
         // Calculate rough bounding box for pre-filtering
