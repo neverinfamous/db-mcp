@@ -218,7 +218,7 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
               
               if (isVirtual) {
                 const upperSql = cleanSql.toUpperCase();
-                if (/USING\s+(FTS|RTREE|GEOPOLY)/.test(upperSql)) {
+                if (/USING\s+(FTS|RTREE|GEOPOLY|VEC0)/.test(upperSql)) {
                   shouldDumpData = true;
                   if (/USING\s+FTS5/i.test(sqlStr) && /CONTENT\s*=\s*(?:''|"")/i.test(sqlStr)) {
                     shouldDumpData = false;
@@ -468,6 +468,10 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
                   valStr += escapeString(val);
                 } else if (typeof val === "object") {
                   if (val instanceof Uint8Array || Buffer.isBuffer(val)) {
+                    valStr += `x'${Buffer.from(val).toString("hex")}'`;
+                  } else if (ArrayBuffer.isView(val)) {
+                    valStr += `x'${Buffer.from(val.buffer, val.byteOffset, val.byteLength).toString("hex")}'`;
+                  } else if (val instanceof ArrayBuffer) {
                     valStr += `x'${Buffer.from(val).toString("hex")}'`;
                   } else {
                     valStr += escapeString(JSON.stringify(val));
