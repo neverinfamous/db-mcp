@@ -67,6 +67,8 @@ const SPATIALITE_SYSTEM_VIEWS = [
   "vector_layers_auth",
   "vector_layers_field_infos",
   "vector_layers_statistics",
+  "views_geometry_columns",
+  "virts_geometry_columns",
 ];
 
 /**
