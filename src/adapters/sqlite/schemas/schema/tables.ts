@@ -91,7 +91,7 @@ export const CreateTableSchema = z.object({
     .array(
       z.object({
         name: z.string().regex(/^[a-zA-Z_][a-zA-Z0-9_]*$/, "Invalid column name format"),
-        type: z.string().regex(/^[a-zA-Z0-9_]+(\([0-9]+\))?$/, "Invalid data type format"),
+        type: z.string().regex(/^[a-zA-Z0-9_]+(?:[ \t]+[a-zA-Z0-9_]+)*(?:\s*(?:\(|\[)\s*[0-9]+(?:\s*,\s*[0-9]+)?\s*(?:\)|\]))?$/, "Invalid data type format"),
         nullable: z.preprocess(coerceBoolean, z.boolean().optional().default(true)),
         primaryKey: z.preprocess(coerceBoolean, z.boolean().optional().default(false)),
         autoIncrement: z.preprocess(coerceBoolean, z.boolean().optional().default(false)),
