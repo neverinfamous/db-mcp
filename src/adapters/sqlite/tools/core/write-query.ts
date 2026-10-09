@@ -150,47 +150,58 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
 
       const safeQuery = stripSqlComments(input.query).trim();
 
-      // Strip string literals to ensure we only match actual SQL keywords/identifiers
-      let queryWithoutStrings = "";
+      // Strip string literals and identifiers to ensure we only match actual SQL keywords
+      // We blank out the contents with spaces to preserve string length and indices.
+      let queryForStructure = "";
       let inString = false;
+      let stringChar = "";
       for (let i = 0; i < safeQuery.length; i++) {
         const c = safeQuery[i];
         if (inString) {
-          if (c === "'") {
-            if (safeQuery[i + 1] === "'") {
+          if (c === stringChar) {
+            if ((stringChar === "'" || stringChar === '"') && safeQuery[i + 1] === stringChar) {
               i++; // escaped quote
-              queryWithoutStrings += "''"; // keep structure or just skip? We just need keywords/identifiers.
+              queryForStructure += "  ";
             } else {
               inString = false;
+              queryForStructure += " ";
             }
+          } else {
+            queryForStructure += " ";
           }
         } else {
-          if (c === "'") {
+          if (c === "'" || c === '"' || c === "`") {
             inString = true;
+            stringChar = c;
+            queryForStructure += " ";
+          } else if (c === "[") {
+            inString = true;
+            stringChar = "]";
+            queryForStructure += " ";
           } else {
-            queryWithoutStrings += c;
+            queryForStructure += c;
           }
         }
       }
 
       if (input.expectedVersion === undefined) {
         // Strict Enforcement: Check if any modified table is versioned
-        const cleanQuery = queryWithoutStrings;
         const tables: string[] = [];
         // Match table name, allowing for optional schema prefix and quoting.
         // Group 1 matches the table name with or without quotes.
+        // We use safeQuery here because queryForStructure has stripped the table names if they were quoted!
         const tableRegex =
           /\b(?:UPDATE(?:\s+OR\s+(?:ROLLBACK|ABORT|REPLACE|FAIL|IGNORE))?|DELETE\s+FROM|REPLACE\s+INTO)\s+(?:(?:[a-zA-Z_][a-zA-Z0-9_]*|["'`[][^"'`\]]+["'`\]])\.)?([a-zA-Z_][a-zA-Z0-9_]*|["'`[][^"'`\]]+["'`\]])/gi;
         let match;
-        while ((match = tableRegex.exec(cleanQuery)) !== null) {
+        while ((match = tableRegex.exec(safeQuery)) !== null) {
           if (match[1]) {
             // Strip quotes if present
             tables.push(match[1].replace(/^["'`[]|["'`\]]$/g, ""));
           }
         }
 
-        if (/\bON\s+CONFLICT\b/i.test(cleanQuery) && /\bDO\s+UPDATE\b/i.test(cleanQuery)) {
-          const insertMatch = /\bINSERT\s+(?:OR\s+(?:ROLLBACK|ABORT|REPLACE|FAIL|IGNORE)\s+)?INTO\s+(?:(?:[a-zA-Z_][a-zA-Z0-9_]*|["'`[][^"'`\]]+["'`\]])\.)?([a-zA-Z_][a-zA-Z0-9_]*|["'`[][^"'`\]]+["'`\]])/i.exec(cleanQuery);
+        if (/\bON\s+CONFLICT\b/i.test(queryForStructure) && /\bDO\s+UPDATE\b/i.test(queryForStructure)) {
+          const insertMatch = /\bINSERT\s+(?:OR\s+(?:ROLLBACK|ABORT|REPLACE|FAIL|IGNORE)\s+)?INTO\s+(?:(?:[a-zA-Z_][a-zA-Z0-9_]*|["'`[][^"'`\]]+["'`\]])\.)?([a-zA-Z_][a-zA-Z0-9_]*|["'`[][^"'`\]]+["'`\]])/i.exec(safeQuery);
           if (insertMatch?.[1]) {
             tables.push(insertMatch[1].replace(/^["'`[]|["'`\]]$/g, ""));
           }
@@ -226,7 +237,7 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
       } else {
-        const queryUpper = queryWithoutStrings.toUpperCase();
+        const queryUpper = queryForStructure.toUpperCase();
         
         // Find top-level WHERE by tracking parenthesis depth
         let depth = 0;
@@ -254,8 +265,8 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
         let validWhere = false;
         if (whereIndex !== -1) {
           const whereClauseStr = returningIndex > whereIndex 
-            ? queryWithoutStrings.slice(whereIndex, returningIndex) 
-            : queryWithoutStrings.slice(whereIndex);
+            ? safeQuery.slice(whereIndex, returningIndex) 
+            : safeQuery.slice(whereIndex);
             
           if (/\b_version\b/i.test(whereClauseStr)) {
             validWhere = true;

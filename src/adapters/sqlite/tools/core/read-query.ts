@@ -122,6 +122,25 @@ export function createReadQueryTool(adapter: SqliteAdapter): ToolDefinition {
             "compile_options",
             "integrity_check",
             "quick_check",
+            "page_count",
+            "page_size",
+            "schema_version",
+            "user_version",
+            "freelist_count",
+            "max_page_count",
+            "journal_mode",
+            "synchronous",
+            "locking_mode",
+            "encoding",
+            "application_id",
+            "auto_vacuum",
+            "cache_size",
+            "foreign_keys",
+            "wal_autocheckpoint",
+            "secure_delete",
+            "busy_timeout",
+            "mmap_size",
+            "temp_store"
           ]);
           if (!readOnlyPragmas.has(pragmaName)) {
             return {
