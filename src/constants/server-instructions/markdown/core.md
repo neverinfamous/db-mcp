@@ -34,11 +34,11 @@
 
 - `sqlite_upsert({ table: "users", data: { id: 1, name: "Alice" }, conflictColumns: ["id"], updateColumns: ["name"], returning: true })` — insert or update a row using `ON CONFLICT` (or `REPLACE` fallback). Supports `returning: true` or array of columns, and `expectedVersion` for OCC.
 - `sqlite_batch_insert({ table: "users", rows: [{ id: 1, name: "Alice" }, { id: 2, name: "Bob" }], returning: true })` — insert multiple rows in a single batch. Supports `returning: true` or array of columns.
-- `sqlite_count({ table: "users", where?: "status = 'active'" })` — count rows in a table (faster than a full query)
-- `sqlite_exists({ table: "users", where: "email = 'test@example.com'" })` — check if a row exists (stops at first match)
+- `sqlite_count({ table: "users", conditions: [{ column: "status", operator: "=", value: "active" }] })` — count rows in a table (faster than a full query)
+- `sqlite_exists({ table: "users", conditions: [{ column: "email", operator: "=", value: "test@example.com" }] })` — check if a row exists (stops at first match)
 - `sqlite_truncate({ table: "users", restartIdentity?: true })` — quickly delete all rows from a table (executes `DELETE FROM table`). Use `restartIdentity` to also clear `sqlite_sequence` for the table.
-- `sqlite_date_add({ table: "users", column: "created_at", amount: 7, unit: "days", whereClause: "id = 1" })` — add or subtract time intervals from a date column. By default returns only the computed column; use `selectColumns` to return additional context.
-- `sqlite_date_diff({ table: "users", column1: "ended_at", column2: "started_at", unit: "days", whereClause: "id = 1" })` — calculate the difference between two date columns. By default returns only the computed column; use `selectColumns` to return additional context.
+- `sqlite_date_add({ table: "users", column: "created_at", amount: 7, unit: "days", conditions: [{ column: "id", operator: "=", value: 1 }] })` — add or subtract time intervals from a date column. By default returns only the computed column; use `selectColumns` to return additional context.
+- `sqlite_date_diff({ table: "users", column1: "ended_at", column2: "started_at", unit: "days", conditions: [{ column: "id", operator: "=", value: 1 }] })` — calculate the difference between two date columns. By default returns only the computed column; use `selectColumns` to return additional context.
 
 ## ⚠️ Core Gotchas
 
