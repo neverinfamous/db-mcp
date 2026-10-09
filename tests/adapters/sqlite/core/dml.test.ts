@@ -138,7 +138,7 @@ describe("Core Tools - DML", () => {
 
       expect(result.success).toBe(false);
       expect(result.error).toContain("page_size");
-      expect(result.error).toContain("not allowed");
+      expect(result.error).toContain("blocked");
     });
 
     it("should allow read-only PRAGMA function-call: table_info", async () => {

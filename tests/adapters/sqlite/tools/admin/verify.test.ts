@@ -28,10 +28,11 @@ import {
 const ctx = { timestamp: new Date(), requestId: "test" };
 
 function createMockAdapter(isNative = true) {
+  const executeReadQuery = vi.fn();
   return {
-    executeReadQuery: vi.fn(),
+    executeReadQuery,
     executeWriteQuery: vi.fn(),
-    executeQuery: vi.fn(),
+    executeQuery: executeReadQuery,
     rawQuery: vi.fn(),
     isNativeBackend: vi.fn().mockReturnValue(isNative),
     getConfiguredPath: vi.fn().mockReturnValue("/tmp/test.db"),

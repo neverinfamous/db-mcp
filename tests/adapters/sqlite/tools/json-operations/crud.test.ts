@@ -22,22 +22,25 @@ const ctx = { timestamp: new Date(), requestId: "test" };
 setJsonbSupported(true);
 
 function createMockAdapter() {
+  const executeReadQuery = vi.fn().mockImplementation((sql: string, params?: unknown[]) => {
+    // Version check logic
+    if (sql.includes("pragma_table_xinfo") || sql.includes("pragma_table_info")) {
+      const colName = params?.[params.length - 1] as string | undefined;
+      if (colName === "_version") {
+        return Promise.resolve({ rows: [] }); // Simulate _version column missing
+      }
+      return Promise.resolve({ rows: [{ name: "data" }, { name: "c" }] });
+    }
+    if (sql.includes("pragma_table_list")) {
+      return Promise.resolve({ rows: [{ name: "users", schema: "main" }] });
+    }
+    return Promise.resolve({ rows: [] });
+  });
+
   return {
-    executeReadQuery: vi.fn().mockImplementation((sql: string, params?: unknown[]) => {
-      // Version check logic
-      if (sql.includes("pragma_table_xinfo") || sql.includes("pragma_table_info")) {
-        const colName = params?.[params.length - 1] as string | undefined;
-        if (colName === "_version") {
-          return Promise.resolve({ rows: [] }); // Simulate _version column missing
-        }
-        return Promise.resolve({ rows: [{ name: "data" }, { name: "c" }] });
-      }
-      if (sql.includes("pragma_table_list")) {
-        return Promise.resolve({ rows: [{ name: "users", schema: "main" }] });
-      }
-      return Promise.resolve({ rows: [] });
-    }),
+    executeReadQuery,
     executeWriteQuery: vi.fn(),
+    executeQuery: executeReadQuery,
   } as any;
 }
 

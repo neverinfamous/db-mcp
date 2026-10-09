@@ -18,14 +18,16 @@ const ctx = { timestamp: new Date(), requestId: "test" };
 setJsonbSupported(true);
 
 function createMockAdapter() {
-  return {
-    executeReadQuery: vi.fn().mockImplementation((sql: string) => {
+  const executeReadQuery = vi.fn().mockImplementation((sql: string) => {
       if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info") || sql.includes("pragma_table_xinfo")) {
         return Promise.resolve({ rows: [{ 1: 1 }] });
       }
       return Promise.resolve({ rows: [] });
-    }),
+    });
+  return {
+    executeReadQuery,
     executeWriteQuery: vi.fn(),
+    executeQuery: executeReadQuery,
   } as any;
 }
 

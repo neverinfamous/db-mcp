@@ -25,11 +25,12 @@ import { createRestoreTool } from "../../../../../../src/adapters/sqlite/tools/a
 const ctx = { timestamp: new Date(), requestId: "test" };
 
 function createMockAdapter(isNative = true) {
+  const executeReadQuery = vi.fn().mockResolvedValue({ rows: [] });
   return {
-    executeReadQuery: vi.fn().mockResolvedValue({ rows: [] }),
+    executeReadQuery,
     executeWriteQuery: vi.fn().mockResolvedValue({ rows: [] }),
     rawQuery: vi.fn().mockResolvedValue({ rows: [] }),
-    executeQuery: vi.fn().mockResolvedValue({ rows: [] }),
+    executeQuery: executeReadQuery,
     executeScript: vi.fn().mockResolvedValue(undefined),
     isNativeBackend: vi.fn().mockReturnValue(isNative),
     getConfiguredPath: vi.fn().mockReturnValue("/tmp/test.db"),

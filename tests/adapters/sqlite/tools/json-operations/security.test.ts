@@ -13,13 +13,16 @@ const ctx = { timestamp: new Date(), requestId: "test" };
 setJsonbSupported(true);
 
 function createMockAdapter() {
+  const executeReadQuery = vi.fn().mockImplementation((sql: string) => {
+    if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info") || sql.includes("pragma_table_xinfo")) {
+      return Promise.resolve({ rows: [{ 1: 1 }] });
+    }
+    return Promise.resolve({ rows: [] });
+  });
+
   return {
-    executeReadQuery: vi.fn().mockImplementation((sql: string) => {
-      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info") || sql.includes("pragma_table_xinfo")) {
-        return Promise.resolve({ rows: [{ 1: 1 }] });
-      }
-      return Promise.resolve({ rows: [] });
-    }),
+    executeReadQuery,
+    executeQuery: executeReadQuery,
   } as any;
 }
 
@@ -48,7 +51,7 @@ describe("createJsonSecurityScanTool", () => {
       { table: "users", column: "data" },
       ctx,
     )) as any;
-    expect(result.success).toBe(true);
+    if (!result.success) console.error(result.error); expect(result.success).toBe(true);
     expect(result.riskLevel).toBe("low");
     expect(result.scannedRows).toBe(2);
     expect(result.issues).toBeUndefined();
@@ -72,7 +75,7 @@ describe("createJsonSecurityScanTool", () => {
       { table: "users", column: "data" },
       ctx,
     )) as any;
-    expect(result.success).toBe(true);
+    if (!result.success) console.error(result.error); expect(result.success).toBe(true);
     expect(result.riskLevel).not.toBe("low");
     expect(result.issues).toBeDefined();
 
@@ -104,7 +107,7 @@ describe("createJsonSecurityScanTool", () => {
       { table: "users", column: "data" },
       ctx,
     )) as any;
-    expect(result.success).toBe(true);
+    if (!result.success) console.error(result.error); expect(result.success).toBe(true);
     expect(result.issues).toBeDefined();
     expect(result.issues.length).toBeGreaterThanOrEqual(2);
 
@@ -139,7 +142,7 @@ describe("createJsonSecurityScanTool", () => {
       { table: "data", column: "payload" },
       ctx,
     )) as any;
-    expect(result.success).toBe(true);
+    if (!result.success) console.error(result.error); expect(result.success).toBe(true);
     expect(result.issues).toBeDefined();
 
     const sqlIssue = result.issues.find(
@@ -168,7 +171,7 @@ describe("createJsonSecurityScanTool", () => {
       { table: "profiles", column: "data" },
       ctx,
     )) as any;
-    expect(result.success).toBe(true);
+    if (!result.success) console.error(result.error); expect(result.success).toBe(true);
     expect(result.issues).toBeDefined();
 
     const xssIssue = result.issues.find((i: any) => i.type === "xss_pattern");
@@ -201,7 +204,7 @@ describe("createJsonSecurityScanTool", () => {
       { table: "data", column: "doc" },
       ctx,
     )) as any;
-    expect(result.success).toBe(true);
+    if (!result.success) console.error(result.error); expect(result.success).toBe(true);
     expect(result.riskLevel).toBe("high");
     expect(result.issues.length).toBeGreaterThanOrEqual(3);
   });
@@ -221,7 +224,7 @@ describe("createJsonSecurityScanTool", () => {
       { table: "users", column: "data" },
       ctx,
     )) as any;
-    expect(result.success).toBe(true);
+    if (!result.success) console.error(result.error); expect(result.success).toBe(true);
     expect(result.riskLevel).toBe("medium");
   });
 
@@ -238,7 +241,7 @@ describe("createJsonSecurityScanTool", () => {
       { table: "empty_table", column: "data" },
       ctx,
     )) as any;
-    expect(result.success).toBe(true);
+    if (!result.success) console.error(result.error); expect(result.success).toBe(true);
     expect(result.scannedRows).toBe(0);
     expect(result.riskLevel).toBe("low");
     expect(result.issues).toBeUndefined();
@@ -259,7 +262,7 @@ describe("createJsonSecurityScanTool", () => {
       { table: "data", column: "doc" },
       ctx,
     )) as any;
-    expect(result.success).toBe(true);
+    if (!result.success) console.error(result.error); expect(result.success).toBe(true);
     expect(result.scannedRows).toBe(2);
     expect(result.riskLevel).toBe("low");
   });
@@ -282,7 +285,7 @@ describe("createJsonSecurityScanTool", () => {
       { table: "data", column: "doc" },
       ctx,
     )) as any;
-    expect(result.success).toBe(true);
+    if (!result.success) console.error(result.error); expect(result.success).toBe(true);
     // Should not crash — unparseable rows are logged as malformed_json issues
     expect(result.riskLevel).toBe("medium");
     expect(result.issues).toBeDefined();
@@ -308,7 +311,7 @@ describe("createJsonSecurityScanTool", () => {
       { table: "data", column: "doc" },
       ctx,
     )) as any;
-    expect(result.success).toBe(true);
+    if (!result.success) console.error(result.error); expect(result.success).toBe(true);
     // Arrays/primitives have no key-value pairs to scan
     expect(result.riskLevel).toBe("low");
   });
@@ -383,7 +386,7 @@ describe("createJsonSecurityScanTool", () => {
       { table: "data", column: "doc" },
       ctx,
     )) as any;
-    expect(result.success).toBe(true);
+    if (!result.success) console.error(result.error); expect(result.success).toBe(true);
     expect(result.riskLevel).toBe("low");
   });
 
@@ -410,7 +413,7 @@ describe("createJsonSecurityScanTool", () => {
       { table: "data", column: "doc" },
       ctx,
     )) as any;
-    expect(result.success).toBe(true);
+    if (!result.success) console.error(result.error); expect(result.success).toBe(true);
     expect(result.riskLevel).toBe("high");
 
     const types = result.issues.map((i: any) => i.type);

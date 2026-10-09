@@ -19,11 +19,13 @@ import { createHypothesisTool } from "../../../../../src/adapters/sqlite/tools/s
 function createMockAdapter(columns: Array<{ name: string; type: string }>) {
   const adapter = {
     executeReadQuery: vi.fn(),
+    executeQuery: vi.fn(),
     describeTable: vi.fn().mockResolvedValue({
       name: "test",
       columns,
     }),
   } as any;
+  adapter.executeQuery = adapter.executeReadQuery;
 
   adapter.executeReadQuery.mockImplementation(
     (sql: string, params?: unknown[]) => {
