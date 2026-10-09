@@ -394,7 +394,7 @@ const ERROR_SUGGESTIONS: {
   {
     pattern: /FOREIGN KEY constraint failed/i,
     suggestion:
-      "Foreign key constraint failed. For INSERT/UPDATE, ensure the parent record exists. For DELETE, ensure no child records reference this row.",
+      "Foreign key constraint failed. For INSERT/UPDATE, ensure the parent record exists. For DELETE/DROP TABLE, ensure no child records reference this row/table.",
     category: ErrorCategory.QUERY,
     code: "CONSTRAINT_VIOLATION",
   },

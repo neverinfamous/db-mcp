@@ -537,7 +537,7 @@ export function createDescribeTableTool(
               // Parse DDL to extract generated column expressions
               const parsed = parseTableReference(input.table);
               const schemaName = parsed.schema ? parsed.schema : null;
-              const baseName = parsed.schema ? parsed.table : input.table;
+              const baseName = parsed.table;
               const safeLiteral = `'${baseName.replace(/'/g, "''")}'`;
               
               let ddlQuery = `SELECT sql FROM sqlite_master WHERE type IN ('table', 'view') AND name = ${safeLiteral} COLLATE NOCASE`;
