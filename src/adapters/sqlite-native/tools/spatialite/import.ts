@@ -199,7 +199,7 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
                code = errMsg.startsWith("Column") ? "COLUMN_NOT_FOUND" : "VALIDATION_ERROR";
             }
             
-            const finalMsg = errMsg.startsWith("Invalid GeoJSON") ? errMsg : (errMsg.startsWith("Column") || errMsg.startsWith("Additional") || errMsg.startsWith("Invalid iden") || errMsg.startsWith("Invalid buf") || errMsg.startsWith("Invalid dat") || errMsg.startsWith("Invalid JSON") ? errMsg : `Invalid GeoJSON: ${errMsg} (STACK: ${e instanceof Error ? e.stack : "no stack"})`);
+            const finalMsg = errMsg.startsWith("Invalid GeoJSON") ? errMsg : (errMsg.startsWith("Column") || errMsg.startsWith("Additional") || errMsg.startsWith("Invalid iden") || errMsg.startsWith("Invalid buf") || errMsg.startsWith("Invalid dat") || errMsg.startsWith("Invalid JSON") ? errMsg : `Invalid GeoJSON: ${errMsg}`);
             
             throw new ValidationError(finalMsg, code);
           }
