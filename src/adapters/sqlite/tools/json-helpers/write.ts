@@ -538,7 +538,7 @@ export function createJsonCollectionTool(
               
             if (seenIndexes.has(indexName)) {
               if (idx.name) {
-                throw new QueryError(
+                throw new ValidationError(
                   `Duplicate explicit index name provided: '${idx.name}'`,
                   "INDEX_CREATION_FAILED",
                   { suggestion: "Ensure all explicit index names are unique." }
