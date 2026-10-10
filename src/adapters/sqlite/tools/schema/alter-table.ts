@@ -212,7 +212,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
               };
             }
             try {
-              quoteIdentifier(input.column);
+              quoteSingleIdentifier(input.column);
             } catch (error: unknown) {
               const truncatedCol = input.column.length > 50 ? input.column.substring(0, 50) + "..." : input.column;
               return {
@@ -306,7 +306,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
               };
             }
 
-            const quotedCol = quoteIdentifier(input.column);
+            const quotedCol = quoteSingleIdentifier(input.column);
             const parts = [
               `ALTER TABLE ${quotedTable} ADD COLUMN ${quotedCol} ${safeType}`,
             ];
@@ -372,7 +372,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
               };
             }
             try {
-              quoteIdentifier(input.newName);
+              quoteSingleIdentifier(input.newName);
             } catch (error: unknown) {
               const truncatedNewName = input.newName.length > 50 ? input.newName.substring(0, 50) + "..." : input.newName;
               return {
@@ -425,8 +425,8 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
               };
             }
 
-            const oldCol = quoteIdentifier(sourceCol);
-            const newCol = quoteIdentifier(input.newName);
+            const oldCol = quoteSingleIdentifier(sourceCol);
+            const newCol = quoteSingleIdentifier(input.newName);
             sql = `ALTER TABLE ${quotedTable} RENAME COLUMN ${oldCol} TO ${newCol}`;
             break;
           }
@@ -482,7 +482,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
               };
             }
 
-            const dropCol = quoteIdentifier(dropColTarget);
+            const dropCol = quoteSingleIdentifier(dropColTarget);
             sql = `ALTER TABLE ${quotedTable} DROP COLUMN ${dropCol}`;
             break;
           }
@@ -501,7 +501,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
 
             // Validate new table name
             try {
-              quoteIdentifier(input.newName);
+              quoteSingleIdentifier(input.newName);
             } catch (error: unknown) {
               const truncatedNewName = input.newName.length > 50 ? input.newName.substring(0, 50) + "..." : input.newName;
               return {
@@ -533,7 +533,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
               };
             }
 
-            const newTable = quoteIdentifier(newTableNameStr);
+            const newTable = quoteSingleIdentifier(newTableNameStr);
             sql = `ALTER TABLE ${quotedTable} RENAME TO ${newTable}`;
             break;
           }
