@@ -74,7 +74,8 @@ export function createValidateJsonTool(adapter: SqliteAdapter): ToolDefinition {
           : `SELECT json_valid(?) as valid`;
         const queryParams = useJsonb ? [input.json, input.json] : [input.json];
         const result = await adapter.executeReadQuery(sql, queryParams);
-        const isValid = result.rows?.[0]?.["valid"] === 1;
+        const validVal = result.rows?.[0]?.["valid"];
+        const isValid = typeof validVal === "number" && validVal !== 0;
         
         let message = isValid ? "Valid JSON" : "Invalid JSON";
         if (!isValid && useJsonb) {
@@ -126,8 +127,8 @@ export function createJsonExtractTool(adapter: SqliteAdapter): ToolDefinition {
         await validateColumnExists(adapter, input.table, input.column);
 
 
-        let sql = `SELECT json_extract(${column}, ?) as value, CASE WHEN ${column} IS NULL THEN NULL ELSE json_type(${column}, ?) END as type FROM ${table}`;
-        queryParams.push(input.path, input.path);
+        let sql = `SELECT CASE WHEN typeof(json_extract(${column}, ?)) = 'blob' THEN json(json_extract(${column}, ?)) ELSE json_extract(${column}, ?) END as value, CASE WHEN ${column} IS NULL THEN NULL ELSE json_type(${column}, ?) END as type FROM ${table}`;
+        queryParams.push(input.path, input.path, input.path, input.path);
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
           if (whereSql !== "") {

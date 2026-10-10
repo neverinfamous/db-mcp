@@ -76,8 +76,8 @@ export function createJsonSelectTool(adapter: SqliteAdapter): ToolDefinition {
           });
           const extracts = input.paths.map((path, i) => {
             validateJsonPath(path);
-            queryParams.push(path, path);
-            return `json_extract(${safeColumn}, ?) as "${columnNames[i]}", json_type(${safeColumn}, ?) as "${typeAliases[i]}"`;
+            queryParams.push(path, path, path, path);
+            return `CASE WHEN typeof(json_extract(${safeColumn}, ?)) = 'blob' THEN json(json_extract(${safeColumn}, ?)) ELSE json_extract(${safeColumn}, ?) END as "${columnNames[i]}", json_type(${safeColumn}, ?) as "${typeAliases[i]}"`;
           });
           selectClause = extracts.join(", ");
         } else {
@@ -187,8 +187,8 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
           });
           const extracts = input.selectPaths.map((path, i) => {
             validateJsonPath(path);
-            queryParams.push(path, path);
-            return `json_extract(${safeColumn}, ?) as "${columnNames[i]}", json_type(${safeColumn}, ?) as "${typeAliases[i]}"`;
+            queryParams.push(path, path, path, path);
+            return `CASE WHEN typeof(json_extract(${safeColumn}, ?)) = 'blob' THEN json(json_extract(${safeColumn}, ?)) ELSE json_extract(${safeColumn}, ?) END as "${columnNames[i]}", json_type(${safeColumn}, ?) as "${typeAliases[i]}"`;
           });
           selectClause = extracts.join(", ");
         } else {
