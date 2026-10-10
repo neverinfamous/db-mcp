@@ -26,7 +26,10 @@ import {
   createRegressionTool,
   createHypothesisTool,
 } from "./inference/index.js";
-
+import {
+  createWindowRankTool,
+  createWindowLagLeadTool,
+} from "./window.js";
 
 /**
  * Get all statistics tools
@@ -49,5 +52,8 @@ export function getStatsTools(adapter: SqliteAdapter): ToolDefinition[] {
     createHypothesisTool(adapter),
     // Sampling
     createSampleTool(adapter),
+    // Window functions
+    createWindowRankTool(adapter),
+    createWindowLagLeadTool(adapter),
   ];
 }
