@@ -370,20 +370,26 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
 
                 await adapter.rawQuery(createSql, undefined);
                 
-                // Copy data directly into the virtual table
-                const escapedTableName = tableName.replace(/'/g, "''");
-                const xinfoResult = await adapter.executeQuery(`PRAGMA ${alias}.table_xinfo('${escapedTableName}')`);
-                const validColumns = (xinfoResult.rows ?? [])
-                  .filter((col) => col["hidden"] === 0)
-                  .map((col) => quoteSingleIdentifier(col["name"] as string));
+                const moduleMatch = /USING\s+(\w+)/i.exec(createSql);
+                const moduleName = moduleMatch?.[1]?.toLowerCase() ?? "unknown";
 
-                if (validColumns.length > 0) {
-                  // Explicitly include rowid if possible to maintain stable rowids
-                  const cols = validColumns.join(", ");
-                  await adapter.rawQuery(`INSERT INTO main.${quotedName} (rowid, ${cols}) SELECT rowid, ${cols} FROM ${alias}.${quotedName}`);
-                } else {
-                  // Fallback if table_xinfo fails or returns no columns
-                  await adapter.rawQuery(`INSERT INTO main.${quotedName} SELECT * FROM ${alias}.${quotedName}`);
+                // Read-only virtual tables (like csv) do not support or need data insertion
+                if (moduleName !== "csv") {
+                  // Copy data directly into the virtual table
+                  const escapedTableName = tableName.replace(/'/g, "''");
+                  const xinfoResult = await adapter.executeQuery(`PRAGMA ${alias}.table_xinfo('${escapedTableName}')`);
+                  const validColumns = (xinfoResult.rows ?? [])
+                    .filter((col) => col["hidden"] === 0)
+                    .map((col) => quoteSingleIdentifier(col["name"] as string));
+
+                  if (validColumns.length > 0) {
+                    // Explicitly include rowid if possible to maintain stable rowids
+                    const cols = validColumns.join(", ");
+                    await adapter.rawQuery(`INSERT INTO main.${quotedName} (rowid, ${cols}) SELECT rowid, ${cols} FROM ${alias}.${quotedName}`);
+                  } else {
+                    // Fallback if table_xinfo fails or returns no columns
+                    await adapter.rawQuery(`INSERT INTO main.${quotedName} SELECT * FROM ${alias}.${quotedName}`);
+                  }
                 }
               } catch (error: unknown) {
                 const moduleMatch = /USING\s+(\w+)/i.exec(createSql);
