@@ -214,7 +214,7 @@ export const AdvancedSearchSchema = z.object({
 
 export const HybridSearchSchema = z.object({
   table: z.string().describe("Table name"),
-  query: z.string().min(1, "Query cannot be empty").max(1000, "Query is too long").describe("Text search query (FTS5)"),
+  query: z.string().max(1000, "Query is too long").optional().default("").describe("Text search query (FTS5)"),
   vectorColumn: z.string().describe("Vector column to search"),
   queryVector: z.array(z.number()).min(1).describe("Vector embedding of the query"),
   limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(100)),

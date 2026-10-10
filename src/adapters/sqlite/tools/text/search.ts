@@ -59,7 +59,7 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
         const column = quoteIdentifier(input.column);
         await validateColumnExists(adapter, input.table, input.column);
 
-        let query = `SELECT rowid as __mcp_rowid__, ${column} FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
+        let query = `SELECT rowid as __mcp_rowid__, CASE WHEN json_valid(${column}, 9) THEN json(${column}) ELSE ${column} END AS ${column} FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
         let result;
         try {
           result = await adapter.executeReadQuery(query, queryParams);
@@ -74,10 +74,10 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
               const pkExpr = pkCols.length === 1 
                 ? quoteIdentifier(typeof pkCols[0]?.["name"] === "string" ? pkCols[0]["name"] : "")
                 : `json_array(${pkCols.map(c => `quote(${quoteIdentifier(typeof c["name"] === "string" ? c["name"] : "")})`).join(", ")})`;
-              query = `SELECT ${pkExpr} as __mcp_rowid__, ${column} FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
+              query = `SELECT ${pkExpr} as __mcp_rowid__, CASE WHEN json_valid(${column}, 9) THEN json(${column}) ELSE ${column} END AS ${column} FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
               result = await adapter.executeReadQuery(query, queryParams);
             } else {
-              query = `SELECT ${column} FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
+              query = `SELECT CASE WHEN json_valid(${column}, 9) THEN json(${column}) ELSE ${column} END AS ${column} FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
               result = await adapter.executeReadQuery(query, queryParams);
             }
           } else {
@@ -263,7 +263,7 @@ export function createPhoneticMatchTool(
         // against individual words (consistent with advanced_search behavior).
         // SQLite's native soundex() computes on the full string, which doesn't
         // support per-word matching.
-        const selectCols = input.includeRowData ? "*" : column;
+        const selectCols = input.includeRowData ? `*, CASE WHEN json_valid(${column}, 9) THEN json(${column}) ELSE ${column} END AS __mcp_phonetic_value__` : `CASE WHEN json_valid(${column}, 9) THEN json(${column}) ELSE ${column} END AS __mcp_phonetic_value__`;
         let query = `SELECT rowid as __mcp_rowid__, ${selectCols} FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
         let result;
         try {
@@ -299,16 +299,14 @@ export function createPhoneticMatchTool(
           }[] = [];
 
           for (const row of result.rows ?? []) {
-            const expectedCol = parseTableReference(input.column).table;
-            const colKey = Object.keys(row).find((k) => k.toLowerCase() === expectedCol.toLowerCase()) || expectedCol;
-            const rawValue = row[colKey];
+            const rawValue = row["__mcp_phonetic_value__"];
             
             const rawRowid = row["__mcp_rowid__"];
             const rowid = typeof rawRowid === "number" ? rawRowid : typeof rawRowid === "bigint" ? (rawRowid > BigInt(Number.MAX_SAFE_INTEGER) || rawRowid < BigInt(Number.MIN_SAFE_INTEGER) ? rawRowid.toString() : Number(rawRowid)) : typeof rawRowid === "string" ? rawRowid : undefined;
             // clean up row so we don't leak __mcp_rowid__ if includeRowData is true
             const cleanRow: Record<string, unknown> = {};
             for (const [k, v] of Object.entries(row)) {
-              if (k !== "__mcp_rowid__") {
+              if (k !== "__mcp_rowid__" && k !== "__mcp_phonetic_value__") {
                 cleanRow[k] = typeof v === "bigint" ? v.toString() : v;
               }
             }
@@ -377,16 +375,14 @@ export function createPhoneticMatchTool(
           }[] = [];
 
           for (const row of result.rows ?? []) {
-            const expectedCol = parseTableReference(input.column).table;
-            const colKey = Object.keys(row).find((k) => k.toLowerCase() === expectedCol.toLowerCase()) || expectedCol;
-            const rawValue = row[colKey];
+            const rawValue = row["__mcp_phonetic_value__"];
             
             const rawRowid = row["__mcp_rowid__"];
             const rowid = typeof rawRowid === "number" ? rawRowid : typeof rawRowid === "bigint" ? (rawRowid > BigInt(Number.MAX_SAFE_INTEGER) || rawRowid < BigInt(Number.MIN_SAFE_INTEGER) ? rawRowid.toString() : Number(rawRowid)) : typeof rawRowid === "string" ? rawRowid : undefined;
             // clean up row so we don't leak __mcp_rowid__ if includeRowData is true
             const cleanRow: Record<string, unknown> = {};
             for (const [k, v] of Object.entries(row)) {
-              if (k !== "__mcp_rowid__") {
+              if (k !== "__mcp_rowid__" && k !== "__mcp_phonetic_value__") {
                 cleanRow[k] = typeof v === "bigint" ? v.toString() : v;
               }
             }

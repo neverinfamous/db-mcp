@@ -81,7 +81,7 @@ export function createAdvancedSearchTool(
             queryParams.push(...whereResult.params);
           }
         }
-        let query = `SELECT rowid as __mcp_rowid__, ${column} AS value FROM ${table} WHERE ${column} IS NOT NULL${conditions} LIMIT 10000`;
+        let query = `SELECT rowid as __mcp_rowid__, CASE WHEN json_valid(${column}, 9) THEN json(${column}) ELSE ${column} END AS value FROM ${table} WHERE ${column} IS NOT NULL${conditions} LIMIT 10000`;
         let result;
         try {
           result = await adapter.executeReadQuery(query, queryParams);
@@ -96,10 +96,10 @@ export function createAdvancedSearchTool(
               const pkExpr = pkCols.length === 1
                 ? quoteIdentifier(typeof pkCols[0]?.["name"] === "string" ? pkCols[0]["name"] : "")
                 : `json_array(${pkCols.map(c => `quote(${quoteIdentifier(typeof c["name"] === "string" ? c["name"] : "")})`).join(", ")})`;
-              query = `SELECT ${pkExpr} as __mcp_rowid__, ${column} AS value FROM ${table} WHERE ${column} IS NOT NULL${conditions} LIMIT 10000`;
+              query = `SELECT ${pkExpr} as __mcp_rowid__, CASE WHEN json_valid(${column}, 9) THEN json(${column}) ELSE ${column} END AS value FROM ${table} WHERE ${column} IS NOT NULL${conditions} LIMIT 10000`;
               result = await adapter.executeReadQuery(query, queryParams);
             } else {
-              query = `SELECT row_number() OVER () as __mcp_rowid__, ${column} AS value FROM ${table} WHERE ${column} IS NOT NULL${conditions} LIMIT 10000`;
+              query = `SELECT row_number() OVER () as __mcp_rowid__, CASE WHEN json_valid(${column}, 9) THEN json(${column}) ELSE ${column} END AS value FROM ${table} WHERE ${column} IS NOT NULL${conditions} LIMIT 10000`;
               result = await adapter.executeReadQuery(query, queryParams);
             }
           } else {
