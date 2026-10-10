@@ -212,6 +212,8 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
               cleanSql = cleanSql.replace(/"(?:[^"]|"")*"/g, '');
               cleanSql = cleanSql.replace(/\[[^\]]*\]/g, '');
               cleanSql = cleanSql.replace(/`(?:[^`]|``)*`/g, '');
+              cleanSql = cleanSql.replace(/--[^\n]*\n/g, '\n');
+              cleanSql = cleanSql.replace(/\/\*[\s\S]*?\*\//g, '');
               
               const isVirtual = /^\s*CREATE\s+VIRTUAL\s+TABLE/i.test(cleanSql);
               let shouldDumpData = !isVirtual;
