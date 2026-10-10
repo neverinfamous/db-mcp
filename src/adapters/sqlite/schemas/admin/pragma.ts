@@ -48,7 +48,7 @@ export const PragmaSettingsSchema = z.object({
 }).strict();
 
 export const PragmaTableInfoSchema = z.object({
-  table: z.string().trim().min(1, "Table name cannot be empty").describe("Table name to get column information for"),
+  table: z.string().trim().min(1, "Table name cannot be empty").max(100, "Table name exceeds maximum allowed length of 100 characters").describe("Table name to get column information for"),
 }).strict();
 
 export const PragmaDatabaseListSchema = z.object({}).strict();

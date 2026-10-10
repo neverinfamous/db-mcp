@@ -142,7 +142,7 @@ export const CreateSeriesTableOutputSchema = z
 
 
 export const DbStatSchema = z.object({
-  table: z.string().trim().min(1, "Table name cannot be empty").optional().describe("Optional table name to filter"),
+  table: z.string().trim().min(1, "Table name cannot be empty").max(100, "Table name exceeds maximum allowed length of 100 characters").optional().describe("Optional table name to filter"),
   summarize: z.preprocess(
     coerceBoolean,
     z.boolean()
