@@ -40,6 +40,7 @@ const VALID_GEOMETRY_TYPES = [
   "MULTILINESTRING",
   "MULTIPOLYGON",
   "GEOMETRY",
+  "GEOMETRYCOLLECTION",
 ] as const;
 const VALID_ANALYSIS_TYPES = [
   "nearest_neighbor",

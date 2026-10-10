@@ -278,7 +278,7 @@ export function createSpatialTableTool(
           }
           
           const colTypeRaw = col.type.trim().toUpperCase();
-          const typeMatch = /^([A-Z]+)(?:\(\s*\d+(?:\s*,\s*\d+)?\s*\))?$/.exec(colTypeRaw);
+          const typeMatch = /^([A-Z]+)\s*(?:\(\s*\d+(?:\s*,\s*\d+)?\s*\))?$/.exec(colTypeRaw);
           const baseType = typeMatch?.[1] ?? "";
           
           if (!typeMatch || !(VALID_COLUMN_TYPES as readonly string[]).includes(baseType)) {
