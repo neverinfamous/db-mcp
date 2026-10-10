@@ -327,6 +327,8 @@ export function createMigrationRisksTool(
           // ignore if pragma fails
         }
 
+        let totalParsedStatements = 0;
+
         for (let i = 0; i < input.statements.length; i++) {
           const rawStmt = input.statements[i];
           if (rawStmt === undefined || rawStmt.length === 0) continue;
@@ -340,13 +342,17 @@ export function createMigrationRisksTool(
 
           // Split statements using quote-aware splitter to handle multiple statements in a single string
           const parts = splitSqlStatements(cleanedStmt);
+          totalParsedStatements += parts.length;
 
           for (const stmtPart of parts) {
             // Strip any leading comments from each statement part
             const cleanedPart = stmtPart
               .replace(/^(--[^\n]*(?:\r?\n|$)|\/\*[\s\S]*?\*\/|\s)+/g, "")
               .trim();
-            if (cleanedPart.length === 0) continue;
+            if (cleanedPart.length === 0) {
+              totalParsedStatements--; // Decrement if we skip this part
+              continue;
+            }
 
             const noCommentsPart = cleanedPart.replace(/--[^\n]*(?:\n|$)/g, ' ').replace(/\/\*[\s\S]*?\*\//g, ' ');
             const analyzedPart = stripCommentsAndLiterals(cleanedPart);
@@ -678,7 +684,7 @@ export function createMigrationRisksTool(
           success: true,
           risks,
           summary: {
-            totalStatements: input.statements.length,
+            totalStatements: totalParsedStatements,
             totalRisks: risks.length,
             highestRisk,
           },
