@@ -435,9 +435,14 @@ export function createListViewsTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
 
+        const totalCount = views.length;
+        const offset = input.offset ?? 0;
+        const limit = input.limit ?? 100;
+        views = views.slice(offset, offset + limit);
+
         return {
           success: true,
-          count: views.length,
+          count: totalCount,
           views: views.map(({ _raw, _bareName, ...rest }) => rest),
         };
       } catch (error: unknown) {

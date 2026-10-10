@@ -55,6 +55,8 @@ export const ListViewsSchema = z.object({
         "Exclude SpatiaLite and SQLite system views (default: true). Set to false to include all views.",
       ),
   ),
+  limit: z.number().int().min(1).max(1000).optional().default(100).describe("Maximum number of views to return"),
+  offset: z.number().int().min(0).optional().default(0).describe("Offset for pagination"),
 });
 
 export const DropViewSchema = z.object({
