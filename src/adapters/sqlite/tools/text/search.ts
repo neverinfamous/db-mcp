@@ -109,7 +109,8 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
           } else if (rawValue !== null && rawValue !== undefined) {
             if ((typeof Buffer !== "undefined" && Buffer.isBuffer(rawValue)) || rawValue instanceof Uint8Array) {
               try {
-                value = new TextDecoder().decode(rawValue);
+                const slice = rawValue.length > 300000 ? rawValue.subarray(0, 300000) : rawValue;
+                value = new TextDecoder().decode(slice);
               } catch {
                 value = "";
               }
@@ -320,7 +321,8 @@ export function createPhoneticMatchTool(
             } else if (rawValue !== null && rawValue !== undefined) {
               if ((typeof Buffer !== "undefined" && Buffer.isBuffer(rawValue)) || rawValue instanceof Uint8Array) {
                 try {
-                  value = new TextDecoder().decode(rawValue);
+                  const slice = rawValue.length > 300000 ? rawValue.subarray(0, 300000) : rawValue;
+                  value = new TextDecoder().decode(slice);
                 } catch {
                   value = "";
                 }
@@ -397,7 +399,8 @@ export function createPhoneticMatchTool(
             } else if (rawValue !== null && rawValue !== undefined) {
               if ((typeof Buffer !== "undefined" && Buffer.isBuffer(rawValue)) || rawValue instanceof Uint8Array) {
                 try {
-                  value = new TextDecoder().decode(rawValue);
+                  const slice = rawValue.length > 300000 ? rawValue.subarray(0, 300000) : rawValue;
+                  value = new TextDecoder().decode(slice);
                 } catch {
                   value = "";
                 }
