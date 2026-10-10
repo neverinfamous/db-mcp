@@ -13,7 +13,7 @@ import type {
   RequestContext,
 } from "../../../../../types/index.js";
 import { readOnly } from "../../../../../utils/annotations.js";
-import { formatHandlerError } from "../../../../../utils/errors/index.js";
+import { formatHandlerError, ValidationError } from "../../../../../utils/errors/index.js";
 import type { SchemaSnapshotShape } from "../../../schemas/introspection.js";
 import {
   SchemaDiffSchema,
@@ -204,13 +204,7 @@ export function createSchemaDiffTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         const input = SchemaDiffSchema.parse(params);
         if (input.baseline === undefined || input.target === undefined) {
-          return {
-            success: false,
-            error: "Validation error: 'baseline' and 'target' are required",
-            code: "VALIDATION_ERROR",
-            category: "validation",
-            recoverable: false,
-          };
+          throw new ValidationError("'baseline' and 'target' are required");
         }
         const sections: DiffSection[] = input.sections ?? [
           "tables",

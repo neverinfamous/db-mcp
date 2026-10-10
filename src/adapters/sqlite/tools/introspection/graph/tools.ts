@@ -62,8 +62,17 @@ export function createDependencyGraphTool(
               recoverable: false,
             };
           }
-          
-          const entityType = entityCheck.rows![0]!["type"] as string;
+          const firstRow = entityCheck.rows?.[0];
+          if (!firstRow) {
+            return {
+              success: false,
+              error: "Unexpected missing row from entity check",
+              code: "INTERNAL_ERROR",
+              category: "internal",
+              recoverable: false,
+            };
+          }
+          const entityType = firstRow["type"] as string;
           if (entityType !== "table") {
             return {
               success: false,
@@ -73,7 +82,7 @@ export function createDependencyGraphTool(
               recoverable: false,
             };
           }
-          const canonicalName = entityCheck.rows![0]!["name"] as string;
+          const canonicalName = firstRow["name"] as string;
           input.table = canonicalName;
         }
 
@@ -345,8 +354,18 @@ export function createCascadeSimulatorTool(
             recoverable: false,
           };
         }
+        const firstRow = entityCheck.rows?.[0];
+        if (!firstRow) {
+          return {
+            success: false,
+            error: "Unexpected missing row from entity check",
+            code: "INTERNAL_ERROR",
+            category: "internal",
+            recoverable: false,
+          };
+        }
         
-        const entityType = entityCheck.rows![0]!["type"] as string;
+        const entityType = firstRow["type"] as string;
         if (entityType !== "table") {
           return {
             success: false,
@@ -356,7 +375,7 @@ export function createCascadeSimulatorTool(
             recoverable: false,
           };
         }
-        const canonicalName = entityCheck.rows![0]!["name"] as string;
+        const canonicalName = firstRow["name"] as string;
         input.table = canonicalName;
 
         const { nodes, fkInfo } = await buildForeignKeyGraph(adapter, {

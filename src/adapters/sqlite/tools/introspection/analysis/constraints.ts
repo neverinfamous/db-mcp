@@ -11,7 +11,7 @@ import type {
   RequestContext,
 } from "../../../../../types/index.js";
 import { readOnly } from "../../../../../utils/annotations.js";
-import { formatHandlerError } from "../../../../../utils/errors/index.js";
+import { formatHandlerError, ResourceNotFoundError } from "../../../../../utils/errors/index.js";
 import {
   ConstraintAnalysisOutputSchema,
   ConstraintAnalysisSchema,
@@ -93,15 +93,7 @@ export function createConstraintAnalysisTool(
         }
 
         if (input.table !== undefined && tables.length === 0) {
-          return {
-            success: false,
-            error: `Table '${input.table}' does not exist`,
-            code: "TABLE_NOT_FOUND",
-            category: "resource",
-            suggestion:
-              "Table not found. Run sqlite_list_tables to see available tables.",
-            recoverable: false,
-          };
+          throw new ResourceNotFoundError("Table", input.table);
         }
 
         interface Finding {
