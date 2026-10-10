@@ -66,21 +66,21 @@
   "packageManager": "pnpm@11.9.0",
   "dependencies": {
     "@clack/prompts": "^1.8.1",
-    "@modelcontextprotocol/sdk": "1.30.0",
+    "@modelcontextprotocol/sdk": "1.32.1",
     "@opentelemetry/api": "^1.9.1",
-    "acorn": "^8.18.0",
+    "acorn": "^8.19.0",
     "better-sqlite3": "^13.0.3",
     "commander": "^15.0.0",
     "cors": "2.8.6",
     "cosmiconfig": "^10.0.1",
-    "dotenv": "^18.0.1",
+    "dotenv": "^18.0.6",
     "express": "5.2.1",
-    "express-rate-limit": "^8.7.0",
+    "express-rate-limit": "^8.7.1",
     "isolated-vm": "^7.0.1",
     "jose": "^6.2.12",
     "picocolors": "^1.1.1",
     "rate-limit-redis": "^6.0.1",
-    "redis": "^6.2.1",
+    "redis": "^6.3.0",
     "sql.js": "^1.14.2",
     "sqlite-parser": "^1.0.1",
     "yaml": "^2.9.1",
@@ -89,22 +89,22 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@playwright/test": "^1.63.0",
+    "@playwright/test": "^1.64.0",
     "@types/better-sqlite3": "^9.6.0",
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
-    "@types/node": "^26.6.2",
+    "@types/node": "^26.6.4",
     "@types/sql.js": "^1.4.11",
-    "@vitest/coverage-v8": "^5.0.1",
-    "eslint": "^10.11.0",
-    "globals": "^17.12.0",
+    "@vitest/coverage-v8": "^5.0.3",
+    "eslint": "^10.12.0",
+    "globals": "^17.13.0",
     "node-addon-api": "^8.9.2",
     "ts-pattern": "^5.9.0",
     "tsup": "^8.5.1",
     "tsx": "^4.23.15",
     "typescript": "^6.0.3",
-    "typescript-eslint": "^8.70.0",
-    "vitest": "^5.0.1"
+    "typescript-eslint": "^8.71.1",
+    "vitest": "^5.0.3"
   },
   "optionalDependencies": {
     "better-sqlite3-multiple-ciphers": "^13.0.3"
@@ -123,7 +123,9 @@
     "fast-uri": ">=3.1.2",
     "@vitest/mocker": ">=5.0.1"
   },
-  "workspaces": ["."],
+  "workspaces": [
+    "."
+  ],
   "overrides": {
     "esbuild": "0.28.2",
     "diff": "9.0.0",
