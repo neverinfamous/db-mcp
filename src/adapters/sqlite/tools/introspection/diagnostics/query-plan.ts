@@ -168,7 +168,7 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
             table = scanMatch?.[1];
 
             if (table && !localSyntheticTables.has(table.toUpperCase())) {
-              const escapedTable = table.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&');
+              const escapedTable = table.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
               const aliasRegex = new RegExp(`\\b([a-zA-Z0-9_]+)\\s+(?:AS\\s+)?${escapedTable}\\b`, "gi");
               let aliasMatch;
               while ((aliasMatch = aliasRegex.exec(safeQuery)) !== null) {
@@ -211,7 +211,7 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
             }
 
             if (table && !localSyntheticTables.has(table.toUpperCase())) {
-              const escapedTable = table.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&');
+              const escapedTable = table.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
               const aliasRegex = new RegExp(`\\b([a-zA-Z0-9_]+)\\s+(?:AS\\s+)?${escapedTable}\\b`, "gi");
               let aliasMatch;
               while ((aliasMatch = aliasRegex.exec(safeQuery)) !== null) {

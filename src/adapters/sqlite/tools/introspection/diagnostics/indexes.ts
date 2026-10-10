@@ -490,7 +490,7 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
                     }
 
                     if (tableName && tableName !== "unknown" && !localSyntheticTables.has(tableName.toUpperCase())) {
-                      const escapedTable = tableName.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&');
+                      const escapedTable = tableName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
                       const aliasRegex = new RegExp(`\\b([a-zA-Z0-9_]+)\\s+(?:AS\\s+)?${escapedTable}\\b`, "i");
                       const aliasMatch = aliasRegex.exec(safeQuery);
                       if (aliasMatch?.[1] && !["SELECT","FROM","WHERE","JOIN","AND","OR","ON"].includes(aliasMatch[1].toUpperCase())) {
