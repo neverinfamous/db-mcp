@@ -47,7 +47,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
       let tableName = input.table;
       
       if (typeof input.table === "string") {
-        const exactCheck = await adapter.executeReadQuery(
+        const exactCheck = await adapter.executeQuery(
           `SELECT name FROM sqlite_master WHERE type IN ('table', 'index') AND name='${input.table.replace(/'/g, "''")}'`
         );
         if (exactCheck.rows && exactCheck.rows.length > 0) {
@@ -151,7 +151,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
             FROM dbstat('${dbNameEscaped}')`;
             
             const schemaPrefix = dbName === "main" ? "" : `${quoteIdentifier(dbName)}.`;
-            const vtCheck = await adapter.executeReadQuery(`SELECT sql FROM ${schemaPrefix}sqlite_master WHERE type='table' AND name='${dbstatName.replace(/'/g, "''")}'`);
+            const vtCheck = await adapter.executeQuery(`SELECT sql FROM ${schemaPrefix}sqlite_master WHERE type='table' AND name='${dbstatName.replace(/'/g, "''")}'`);
             const vtSql = vtCheck.rows?.[0]?.["sql"] as string | undefined;
             const isFts = vtSql?.toUpperCase().includes("FTS") ?? false;
             const isRtree = (vtSql?.toUpperCase().includes("RTREE") ?? false) || (vtSql?.toUpperCase().includes("GEOPOLY") ?? false);
@@ -302,7 +302,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
         // dbstat may not be available
         // Fallback to basic stats with optional table-specific estimates
         const pageCountResult =
-          await adapter.executeReadQuery(dbName === "main" ? "PRAGMA page_count" : `PRAGMA ${quoteIdentifier(dbName)}.page_count`);
+          await adapter.executeQuery(dbName === "main" ? "PRAGMA page_count" : `PRAGMA ${quoteIdentifier(dbName)}.page_count`);
         const totalPageCount =
           pageCountResult.rows?.[0]?.["page_count"] ??
           pageCountResult.rows?.[0]?.[0];
@@ -322,7 +322,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
           let tableCheck: { rows?: Record<string, unknown>[] } = {};
           if (!exists) {
             try {
-              tableCheck = await adapter.executeReadQuery(
+              tableCheck = await adapter.executeQuery(
                 `SELECT name, type FROM ${schemaPrefix}sqlite_master WHERE type IN ('table', 'index') AND name='${escapedTable}'`,
               );
               exists = !!(tableCheck.rows && tableCheck.rows.length > 0);
@@ -348,7 +348,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
           let rowCount = 0;
           if (objType === "table") {
             // Get row count for the specific table
-            const countResult = await adapter.executeReadQuery(
+            const countResult = await adapter.executeQuery(
               `SELECT COUNT(*) as count FROM ${schemaPrefix}${quoteIdentifier(tableName)}`,
             );
             rowCount = Number(countResult.rows?.[0]?.["count"] ?? 0);
@@ -369,7 +369,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Get table count for additional context
         const countSchemaPrefix = dbName === "main" ? "" : `${quoteIdentifier(dbName)}.`;
-        const tableCountResult = await adapter.executeReadQuery(
+        const tableCountResult = await adapter.executeQuery(
           `SELECT COUNT(*) as cnt FROM ${countSchemaPrefix}sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'`,
         );
         const tableCount = Number(tableCountResult.rows?.[0]?.["cnt"] ?? 0);
