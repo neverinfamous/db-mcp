@@ -48,6 +48,7 @@ export function createDateAddTool(adapter: SqliteAdapter): ToolDefinition {
       const { table, column, amount, unit, limit, selectColumns } = input;
 
       const isLiteral = (val: string): boolean => {
+        if (!val || val.trim() === "") return false;
         if (val.startsWith("'") && val.endsWith("'")) {
           const inner = val.slice(1, -1);
           const withoutPairs = inner.replace(/''/g, "");
@@ -60,6 +61,7 @@ export function createDateAddTool(adapter: SqliteAdapter): ToolDefinition {
       };
 
       const formatOperand = (val: string): string => {
+        if (!val || val.trim() === "") return quoteIdentifier(val);
         if (val.startsWith("'") && val.endsWith("'")) {
           return val;
         }
@@ -167,6 +169,7 @@ export function createDateDiffTool(adapter: SqliteAdapter): ToolDefinition {
       const { table, column1, column2, unit, limit, selectColumns } = input;
 
       const isLiteral = (val: string): boolean => {
+        if (!val || val.trim() === "") return false;
         if (val.startsWith("'") && val.endsWith("'")) {
           const inner = val.slice(1, -1);
           const withoutPairs = inner.replace(/''/g, "");
@@ -194,6 +197,7 @@ export function createDateDiffTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       const formatOperand = (val: string): string => {
+        if (!val || val.trim() === "") return quoteIdentifier(val);
         if (val.startsWith("'") && val.endsWith("'")) {
           // It's already a string literal, return it as-is
           // SQLite literals are expected to have internal quotes properly escaped (as '') by the caller
