@@ -358,20 +358,6 @@ export function createMigrationRisksTool(
             const analyzedPart = stripCommentsAndLiterals(cleanedPart);
             const upper = analyzedPart.toUpperCase();
 
-            // Track table creations in this batch to prevent false alarms on DROP
-            if (/^CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TABLE/i.test(analyzedPart)) {
-              const createTableRegex =
-                /CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:(?:\w+|"(?:[^"]|"")+"|'(?:[^']|'')+'|`(?:[^`]|``)+`|\[[^\]]+\])\.)?(?:"((?:[^"]|"")+)"|'((?:[^']|'')*)'|`((?:[^`]|``)+)`|\[([^\]]+)\]|(\w+))/i;
-              const match = createTableRegex.exec(noCommentsPart);
-              let tableName = match?.[1] ?? match?.[2] ?? match?.[3] ?? match?.[4] ?? match?.[5];
-              if (tableName) {
-                if (match?.[1]) tableName = tableName.replace(/""/g, '"');
-                else if (match?.[2]) tableName = tableName.replace(/''/g, "'");
-                else if (match?.[3]) tableName = tableName.replace(/``/g, "`");
-                createdInBatch.add(tableName.toLowerCase());
-              }
-            }
-
             const addRisk = (
               riskLevel: Risk["riskLevel"],
               category: string,
@@ -392,6 +378,33 @@ export function createMigrationRisksTool(
                 highestRisk = riskLevel;
               }
             };
+
+            // Track table creations in this batch to prevent false alarms on DROP
+            if (/^CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TABLE/i.test(analyzedPart)) {
+              const createTableRegex =
+                /CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:(?:\w+|"(?:[^"]|"")+"|'(?:[^']|'')+'|`(?:[^`]|``)+`|\[[^\]]+\])\.)?(?:"((?:[^"]|"")+)"|'((?:[^']|'')*)'|`((?:[^`]|``)+)`|\[([^\]]+)\]|(\w+))/i;
+              const match = createTableRegex.exec(noCommentsPart);
+              let tableName = match?.[1] ?? match?.[2] ?? match?.[3] ?? match?.[4] ?? match?.[5];
+              if (tableName) {
+                if (match?.[1]) tableName = tableName.replace(/""/g, '"');
+                else if (match?.[2]) tableName = tableName.replace(/''/g, "'");
+                else if (match?.[3]) tableName = tableName.replace(/``/g, "`");
+                
+                const lowerName = tableName.toLowerCase();
+                const hasIfNotExists = /\bIF\s+NOT\s+EXISTS\b/i.test(analyzedPart);
+                
+                if (!hasIfNotExists && (existingTables.has(lowerName) || createdInBatch.has(lowerName))) {
+                  addRisk(
+                    "high",
+                    "syntax",
+                    `Table '${tableName}' already exists. CREATE TABLE will fail unless IF NOT EXISTS is used.`,
+                    "Add IF NOT EXISTS or verify the table name.",
+                  );
+                }
+                
+                createdInBatch.add(lowerName);
+              }
+            }
 
             const validKeywords = [
               "CREATE",
@@ -510,6 +523,15 @@ export function createMigrationRisksTool(
                   const oldLower = oldTableName.toLowerCase();
                   const newLower = newTableName.toLowerCase();
 
+                  if (existingTables.has(newLower) || createdInBatch.has(newLower)) {
+                    addRisk(
+                      "high",
+                      "syntax",
+                      `Target table '${newTableName}' already exists. RENAME TO will fail.`,
+                      "Ensure target table name is unique or drop it first.",
+                    );
+                  }
+
                   if (existingTables.has(oldLower)) {
                     existingTables.add(newLower);
                     existingTables.delete(oldLower);
@@ -583,12 +605,18 @@ export function createMigrationRisksTool(
                   );
                 }
               } else {
-                addRisk(
+                  addRisk(
                   "high",
                   "destructive",
                   "DROP TABLE will permanently delete the table and all its data.",
                   "Back up data first.",
                 );
+              }
+              
+              if (tableName) {
+                const lowerName = tableName.toLowerCase();
+                existingTables.delete(lowerName);
+                createdInBatch.delete(lowerName);
               }
             }
 
