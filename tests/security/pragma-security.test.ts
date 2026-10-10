@@ -225,7 +225,7 @@ describe("Security: PRAGMA Operations", () => {
         pragma: "",
       })) as { success: boolean; error: string };
       expect(result.success).toBe(false);
-      expect(result.error).toBe("Invalid PRAGMA name");
+      expect(result.error).toBe("pragma: PRAGMA name cannot be empty");
     });
 
     it("should handle PRAGMA value injection attempt", async () => {
