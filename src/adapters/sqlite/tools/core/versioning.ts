@@ -559,7 +559,7 @@ export function createConditionalUpdateTool(
                 "RESOURCE_NOT_FOUND",
                 {
                   resourceType: "row",
-                  resourceName: input.conditions.map(c => `${c.column}${c.operator}${c.value}`).join(' AND ')
+                  resourceName: input.conditions.map(c => `${c.column}${c.operator}${String(c.value)}`).join(' AND ')
                 }
               ),
             );
