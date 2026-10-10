@@ -46,11 +46,11 @@ export function createDependencyGraphTool(
         if (input.table) {
           const { parseTableReference } = await import("../../../../../utils/identifiers.js");
           const parsedName = parseTableReference(input.table).table;
-          const tableCheck = await adapter.executeReadQuery(
-            `SELECT name FROM sqlite_master WHERE type='table' AND name=? COLLATE NOCASE`,
+          const entityCheck = await adapter.executeReadQuery(
+            `SELECT name, type FROM sqlite_master WHERE name=? COLLATE NOCASE`,
             [parsedName],
           );
-          if ((tableCheck.rows?.length ?? 0) === 0) {
+          if ((entityCheck.rows?.length ?? 0) === 0) {
             const tableNameStr = input.table.length > 100 ? input.table.substring(0, 97) + "..." : input.table;
             return {
               success: false,
@@ -62,7 +62,18 @@ export function createDependencyGraphTool(
               recoverable: false,
             };
           }
-          const canonicalName = (tableCheck.rows ?? [])[0]?.["name"] as string;
+          
+          const entityType = entityCheck.rows![0]!["type"] as string;
+          if (entityType !== "table") {
+            return {
+              success: false,
+              error: `Entity '${input.table}' is a ${entityType}. Dependency graph only supports tables.`,
+              code: "VALIDATION_ERROR",
+              category: "validation",
+              recoverable: false,
+            };
+          }
+          const canonicalName = entityCheck.rows![0]!["name"] as string;
           input.table = canonicalName;
         }
 
@@ -318,11 +329,11 @@ export function createCascadeSimulatorTool(
         // Verify table exists
         const { parseTableReference } = await import("../../../../../utils/identifiers.js");
         const parsedName = parseTableReference(input.table).table;
-        const tableCheck = await adapter.executeReadQuery(
-          `SELECT name FROM sqlite_master WHERE type='table' AND name=? COLLATE NOCASE`,
+        const entityCheck = await adapter.executeReadQuery(
+          `SELECT name, type FROM sqlite_master WHERE name=? COLLATE NOCASE`,
           [parsedName],
         );
-        if ((tableCheck.rows?.length ?? 0) === 0) {
+        if ((entityCheck.rows?.length ?? 0) === 0) {
           const tableNameStr = input.table.length > 100 ? input.table.substring(0, 97) + "..." : input.table;
           return {
             success: false,
@@ -334,7 +345,18 @@ export function createCascadeSimulatorTool(
             recoverable: false,
           };
         }
-        const canonicalName = (tableCheck.rows ?? [])[0]?.["name"] as string;
+        
+        const entityType = entityCheck.rows![0]!["type"] as string;
+        if (entityType !== "table") {
+          return {
+            success: false,
+            error: `Entity '${input.table}' is a ${entityType}. Cascade simulation only supports tables.`,
+            code: "VALIDATION_ERROR",
+            category: "validation",
+            recoverable: false,
+          };
+        }
+        const canonicalName = entityCheck.rows![0]!["name"] as string;
         input.table = canonicalName;
 
         const { nodes, fkInfo } = await buildForeignKeyGraph(adapter, {
