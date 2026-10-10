@@ -260,8 +260,8 @@ export function createJsonStorageInfoTool(
         await validateColumnExists(adapter, input.table, input.column);
         const isValidExpr = isJsonbSupported() ? `json_valid(${col}, 15)` : `json_valid(${col})`;
         
-        const jsonbCheck = isJsonbSupported() ? `json_valid(${col}, 12) != 0` : `${isValidExpr} != 0`;
-        const blobTextCheck = isJsonbSupported() ? `json_valid(${col}, 3) != 0` : `0`;
+        const jsonbCheck = isJsonbSupported() ? `json_valid(${col}, 12) != 0` : `0`;
+        const blobTextCheck = isJsonbSupported() ? `json_valid(${col}, 3) != 0` : `${isValidExpr} != 0`;
         
         let baseWhere = "";
         if ("conditions" in input || "whereClause" in input) {
