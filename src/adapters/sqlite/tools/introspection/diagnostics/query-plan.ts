@@ -93,7 +93,7 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
           };
         }
 
-        const result = await adapter.executeReadQuery(
+        const result = await adapter.executeQuery(
           `EXPLAIN QUERY PLAN ${safeQuery}`,
           input.parameters
         );

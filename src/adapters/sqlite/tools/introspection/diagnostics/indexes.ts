@@ -12,7 +12,7 @@ import type {
 } from "../../../../../types/index.js";
 import { readOnly } from "../../../../../utils/annotations.js";
 import { formatHandlerError } from "../../../../../utils/errors/index.js";
-import { quoteIdentifier } from "../../../../../utils/index.js";
+import { quoteIdentifier, parseTableReference } from "../../../../../utils/index.js";
 import {
   IndexAuditOutputSchema,
   IndexAuditSchema,
@@ -42,9 +42,11 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
         const input = IndexAuditSchema.parse(params);
 
         const excludeSystem = input.excludeSystemTables !== false;
-        // Get all user-created and implicit indexes
-        let indexQuery = `SELECT name, tbl_name, sql FROM sqlite_master
-                          WHERE type = 'index'`;
+        
+        let schemaPrefix = "";
+        let schemaParam = "main";
+        
+        let indexQuery = `SELECT name, tbl_name, sql FROM sqlite_master WHERE type = 'index'`;
         if (input.table !== undefined) {
           const trimmedTable = input.table.trim();
           if (trimmedTable === "") {
@@ -57,12 +59,15 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
             };
           }
 
-          const escaped = trimmedTable.replace(/'/g, "''");
-          indexQuery += ` AND tbl_name = '${escaped}'`;
+          const { schema = "main", table } = parseTableReference(trimmedTable);
+          schemaParam = schema;
+          schemaPrefix = schema === "main" ? "" : `${quoteIdentifier(schema)}.`;
+          const escaped = table.replace(/'/g, "''");
+          indexQuery = `SELECT name, tbl_name, sql FROM ${schemaPrefix}sqlite_master WHERE type = 'index' AND tbl_name = '${escaped}'`;
 
           // Verify table exists before proceeding
-          const tableCheck = await adapter.executeReadQuery(
-            `SELECT name FROM sqlite_master WHERE type IN ('table', 'view') AND name = '${escaped}'`,
+          const tableCheck = await adapter.executeQuery(
+            `SELECT name FROM ${schemaPrefix}sqlite_master WHERE type IN ('table', 'view') AND name = '${escaped}'`,
           );
           if ((tableCheck.rows?.length ?? 0) === 0) {
             return {
@@ -90,14 +95,15 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
         // Get columns via PRAGMA index_info - batched approach first
         const indexes: IndexEntry[] = [];
         try {
+          const schemaParamEscaped = schemaParam.replace(/'/g, "''");
           const batchedIndexQuery = `
             WITH indexes AS (${indexQuery})
             SELECT idx.name as indexName, idx.tbl_name as tableName, idx.sql as sqlDef, i.name as colName
             FROM indexes idx
-            JOIN pragma_index_info(idx.name) i
+            JOIN pragma_index_info(idx.name, '${schemaParamEscaped}') i
             ORDER BY idx.name, i.seqno
           `;
-          const batchedResult = await adapter.executeReadQuery(batchedIndexQuery);
+          const batchedResult = await adapter.executeQuery(batchedIndexQuery);
           
           let currentIndex: IndexEntry | null = null;
           for (const row of batchedResult.rows ?? []) {
@@ -126,18 +132,18 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
           if (currentIndex !== null) indexes.push(currentIndex);
         } catch {
           // Fallback if table-valued function isn't supported
-          const indexResult = await adapter.executeReadQuery(indexQuery);
+          const indexResult = await adapter.executeQuery(indexQuery);
           const fallbackIndexes = indexResult.rows ?? [];
           const BATCH_SIZE = 50;
           for (let i = 0; i < fallbackIndexes.length; i += BATCH_SIZE) {
             const batch = fallbackIndexes.slice(i, i + BATCH_SIZE);
             const queryParts = batch.map((row) => {
               const idxName = (row["name"] as string).replace(/'/g, "''");
-              return `SELECT '${idxName}' as idxName, name as colName FROM pragma_index_info('${idxName}')`;
+              return `SELECT '${idxName}' as idxName, name as colName FROM pragma_index_info('${idxName}', '${schemaParam.replace(/'/g, "''")}')`;
             });
             const query = queryParts.join(" UNION ALL ");
             try {
-              const colResult = await adapter.executeReadQuery(query);
+              const colResult = await adapter.executeQuery(query);
               const colsByIdx = new Map<string, string[]>();
               for (const cRow of colResult.rows ?? []) {
                 const idxName = cRow["idxName"] as string;
@@ -169,8 +175,8 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
                 const sqlDef = row["sql"] as string | undefined | null;
 
                 try {
-                  const colResult = await adapter.executeReadQuery(
-                    `PRAGMA index_info(${quoteIdentifier(indexName)})`,
+                  const colResult = await adapter.executeQuery(
+                    `PRAGMA ${schemaPrefix}index_info(${quoteIdentifier(indexName)})`,
                   );
                   const columns = (colResult.rows ?? []).map(
                     (c) => (typeof c["name"] === "string" ? c["name"] : "<expression>"),
@@ -261,24 +267,26 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Check 2: Missing FK indexes
-        let tableFilter = `SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`;
+        let tableFilter = `SELECT name, sql FROM ${schemaPrefix}sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`;
         if (input.table !== undefined) {
-          const escaped = input.table.trim().replace(/'/g, "''");
+          const { table: baseTable } = parseTableReference(input.table);
+          const escaped = baseTable.replace(/'/g, "''");
           tableFilter += ` AND name = '${escaped}'`;
         }
-        const tableList = await adapter.executeReadQuery(tableFilter);
+        const tableList = await adapter.executeQuery(tableFilter);
 
         try {
           // Check for primary keys via table_info because INTEGER PRIMARY KEY
           // doesn't have an explicit index in sqlite_master.
           // Get all columns with pk > 0.
+          const schemaParamEscaped = schemaParam.replace(/'/g, "''");
           const pkFilter = `WITH user_tables AS (${tableFilter})
             SELECT t.name as tableName, i.name as colName, i.pk as pkSeq
             FROM user_tables t
-            JOIN pragma_table_info(t.name) i
+            JOIN pragma_table_info(t.name, '${schemaParamEscaped}') i
             WHERE i.pk > 0
             ORDER BY t.name, i.pk`;
-          const pkResult = await adapter.executeReadQuery(pkFilter);
+          const pkResult = await adapter.executeQuery(pkFilter);
           const firstPkByTable = new Map<string, string>();
           for (const pkRow of pkResult.rows ?? []) {
             const tableName = pkRow["tableName"] as string;
@@ -293,10 +301,10 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
           const fkFilter = `WITH user_tables AS (${tableFilter})
             SELECT t.name as tableName, f.id as fkId, f.seq as seq, f."from" as fromCol 
             FROM user_tables t 
-            JOIN pragma_foreign_key_list(t.name) f
+            JOIN pragma_foreign_key_list(t.name, '${schemaParamEscaped}') f
             ORDER BY t.name, f.id, f.seq`;
           
-          const fkResult = await adapter.executeReadQuery(fkFilter);
+          const fkResult = await adapter.executeQuery(fkFilter);
           
           // Group FKs by table and fkId
           const fksByTableAndId = new Map<string, Map<number, string[]>>();
@@ -383,11 +391,11 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
           for (let i = 0; i < unindexedTables.length; i += BATCH_SIZE) {
             const batch = unindexedTables.slice(i, i + BATCH_SIZE);
             const queryParts = batch.map(
-              (t) => `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as cnt FROM ${quoteIdentifier(t)}`
+              (t) => `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as cnt FROM ${schemaPrefix}${quoteIdentifier(t)}`
             );
             const query = queryParts.join(" UNION ALL ");
             try {
-              const countResult = await adapter.executeReadQuery(query);
+              const countResult = await adapter.executeQuery(query);
               for (const row of countResult.rows ?? []) {
                 const tableName = row["tableName"] as string;
                 const rowCount = Number(row["cnt"] ?? 0);
@@ -404,7 +412,7 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
               // fallback
               for (const tableName of batch) {
                 try {
-                  const res = await adapter.executeReadQuery(`SELECT COUNT(*) as cnt FROM ${quoteIdentifier(tableName)}`);
+                  const res = await adapter.executeQuery(`SELECT COUNT(*) as cnt FROM ${schemaPrefix}${quoteIdentifier(tableName)}`);
                   const rowCount = Number(res.rows?.[0]?.["cnt"] ?? 0);
                   if (rowCount >= 1000) {
                      findings.push({
@@ -458,7 +466,7 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
             // Safe query check:
             if (/^(?:SELECT|WITH|UPDATE|DELETE|INSERT|REPLACE|VALUES)\b/i.test(safeQuery)) {
               try {
-                const planResult = await adapter.executeReadQuery(
+                const planResult = await adapter.executeQuery(
                   `EXPLAIN QUERY PLAN ${safeQuery}`,
                   params
                 );

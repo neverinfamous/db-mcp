@@ -198,7 +198,7 @@ export class SqliteAdapter extends DatabaseAdapter {
    */
   override async executeQuery(
     sql: string,
-    params?: unknown[],
+    params?: unknown[] | Record<string, unknown>,
   ): Promise<QueryResult> {
     this.ensureConnected();
     this.validateQuery(sql, false);
