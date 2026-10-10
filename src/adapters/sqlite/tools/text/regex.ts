@@ -479,10 +479,10 @@ export function createTextSplitTool(adapter: SqliteAdapter): ToolDefinition {
               parts = input.delimiter === "" 
                 ? Array.from(original) 
                 : original.split(input.delimiter);
-              if (parts.length > 1000) {
-                parts = parts.slice(0, 1000);
+              if (parts.length > 100) {
+                parts = parts.slice(0, 100);
               }
-              parts = parts.map(p => p.length > 10000 ? p.substring(0, 10000) : p);
+              parts = parts.map(p => p.length > 1000 ? p.substring(0, 1000) : p);
             }
             rows.push({
               rowid,
