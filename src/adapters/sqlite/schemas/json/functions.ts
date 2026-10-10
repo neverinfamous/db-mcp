@@ -102,9 +102,10 @@ export const JsonSetSchema = z.object({
     z.number().optional().describe("Expected version for optimistic concurrency control"),
   ),
 }).refine(data => {
+  if (data.path !== undefined && data.value === undefined) return false;
   return (data.path !== undefined && data.value !== undefined) || (data.sets !== undefined && data.sets.length > 0);
 }, {
-  message: "Must provide either path/value or a non-empty sets array",
+  message: "Must provide either path/value or a non-empty sets array, and value is required if path is given",
   path: ["sets"]
 });
 
