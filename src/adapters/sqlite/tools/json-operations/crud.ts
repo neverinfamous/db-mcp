@@ -127,7 +127,7 @@ export function createJsonExtractTool(adapter: SqliteAdapter): ToolDefinition {
         await validateColumnExists(adapter, input.table, input.column);
 
 
-        let sql = `SELECT CASE WHEN typeof(json_extract(${column}, ?)) = 'blob' THEN json(json_extract(${column}, ?)) ELSE json_extract(${column}, ?) END as value, CASE WHEN ${column} IS NULL THEN NULL ELSE json_type(${column}, ?) END as type FROM ${table}`;
+        let sql = `SELECT CASE WHEN json_valid(${column}) = 0 THEN NULL WHEN typeof(json_extract(${column}, ?)) = 'blob' THEN json(json_extract(${column}, ?)) ELSE json_extract(${column}, ?) END as value, CASE WHEN ${column} IS NULL THEN NULL WHEN json_valid(${column}) = 0 THEN 'invalid' ELSE json_type(${column}, ?) END as type FROM ${table}`;
         queryParams.push(input.path, input.path, input.path, input.path);
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
@@ -157,6 +157,7 @@ export function createJsonExtractTool(adapter: SqliteAdapter): ToolDefinition {
             if (type === "null") return null;
             if (type === "true") return true;
             if (type === "false") return false;
+            if (type === "invalid") return null;
             if (type === "text") return val;
             if (type === "object" || type === "array") {
               try {
