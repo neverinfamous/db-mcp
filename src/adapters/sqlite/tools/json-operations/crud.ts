@@ -454,7 +454,7 @@ export function createJsonTypeTool(adapter: SqliteAdapter): ToolDefinition {
         validateJsonPath(path);
 
 
-        let sql = `SELECT CASE WHEN ${column} IS NULL THEN NULL ELSE json_type(${column}, ?) END as type FROM ${table}`;
+        let sql = `SELECT CASE WHEN ${column} IS NULL THEN NULL WHEN json_valid(${column}) = 0 THEN 'invalid' ELSE json_type(${column}, ?) END as type FROM ${table}`;
         queryParams.push(path);
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
@@ -514,7 +514,7 @@ export function createJsonArrayLengthTool(
         validateJsonPath(path);
 
 
-        let sql = `SELECT CASE WHEN json_type(${column}, ?) = 'array' THEN json_array_length(${column}, ?) ELSE NULL END as length FROM ${table}`;
+        let sql = `SELECT CASE WHEN json_valid(${column}) = 0 THEN NULL WHEN json_type(${column}, ?) = 'array' THEN json_array_length(${column}, ?) ELSE NULL END as length FROM ${table}`;
         queryParams.push(path, path);
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
