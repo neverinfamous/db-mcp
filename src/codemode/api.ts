@@ -86,9 +86,14 @@ function normalizeParams(
   if (args.length === 1) {
     const arg = args[0];
 
-    // Object arg — pass through
+    // Object arg — pass through and normalize keys
     if (typeof arg === "object" && arg !== null && !Array.isArray(arg)) {
-      return arg;
+      const normalized: Record<string, unknown> = {};
+      for (const [key, value] of Object.entries(arg)) {
+        const camelKey = key.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase());
+        normalized[camelKey] = value;
+      }
+      return normalized;
     }
 
     // Primitive or array arg — use positional mapping
