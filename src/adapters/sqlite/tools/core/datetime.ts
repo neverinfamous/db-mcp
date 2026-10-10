@@ -53,6 +53,7 @@ export function createDateAddTool(adapter: SqliteAdapter): ToolDefinition {
           const withoutPairs = inner.replace(/''/g, "");
           if (!withoutPairs.includes("'")) return true;
         }
+        if (!isNaN(Number(val))) return true;
         const upper = val.toUpperCase();
         if (upper === "CURRENT_TIMESTAMP" || upper === "CURRENT_DATE" || upper === "CURRENT_TIME") return true;
         return false;
@@ -62,6 +63,7 @@ export function createDateAddTool(adapter: SqliteAdapter): ToolDefinition {
         if (val.startsWith("'") && val.endsWith("'")) {
           return val;
         }
+        if (!isNaN(Number(val))) return val;
         const upper = val.toUpperCase();
         if (upper === "CURRENT_TIMESTAMP" || upper === "CURRENT_DATE" || upper === "CURRENT_TIME") {
           return upper;
@@ -170,6 +172,7 @@ export function createDateDiffTool(adapter: SqliteAdapter): ToolDefinition {
           const withoutPairs = inner.replace(/''/g, "");
           if (!withoutPairs.includes("'")) return true;
         }
+        if (!isNaN(Number(val))) return true;
         const upper = val.toUpperCase();
         if (upper === "CURRENT_TIMESTAMP" || upper === "CURRENT_DATE" || upper === "CURRENT_TIME") return true;
         return false;
@@ -196,6 +199,7 @@ export function createDateDiffTool(adapter: SqliteAdapter): ToolDefinition {
           // SQLite literals are expected to have internal quotes properly escaped (as '') by the caller
           return val;
         }
+        if (!isNaN(Number(val))) return val;
         const upper = val.toUpperCase();
         if (upper === "CURRENT_TIMESTAMP" || upper === "CURRENT_DATE" || upper === "CURRENT_TIME") {
           return upper;

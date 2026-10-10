@@ -123,9 +123,7 @@
     "fast-uri": ">=3.1.2",
     "@vitest/mocker": ">=5.0.1"
   },
-  "workspaces": [
-    "."
-  ],
+  "workspaces": ["."],
   "overrides": {
     "esbuild": "0.28.2",
     "diff": "9.0.0",

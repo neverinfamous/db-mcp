@@ -555,7 +555,12 @@ export function createConditionalUpdateTool(
           if (!checkResult.rows || checkResult.rows.length === 0) {
             return formatHandlerError(
               new ResourceNotFoundError(
-                "Row not found matching the provided conditions",
+                `Row not found in table '${input.table}' matching the provided conditions`,
+                "RESOURCE_NOT_FOUND",
+                {
+                  resourceType: "row",
+                  resourceName: input.conditions.map(c => `${c.column}${c.operator}${c.value}`).join(' AND ')
+                }
               ),
             );
           }
