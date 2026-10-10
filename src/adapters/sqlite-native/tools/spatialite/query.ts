@@ -50,9 +50,7 @@ export function createSpatialQueryTool(
         ensureSpatialite(adapter);
 
         let finalQuery = stripSqlComments(input.query).trim();
-        while (finalQuery.endsWith(";") || finalQuery.endsWith(" ") || finalQuery.endsWith("\n") || finalQuery.endsWith("\r") || finalQuery.endsWith("\t")) {
-            finalQuery = finalQuery.replace(/[\s;]+$/, "");
-        }
+        finalQuery = finalQuery.replace(/[\s;]+$/, "");
 
         const cleanUpper = finalQuery.toUpperCase();
           
