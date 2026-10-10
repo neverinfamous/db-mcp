@@ -102,7 +102,7 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
     group: "schema",
     inputSchema: CreateViewSchema,
     outputSchema: CreateTableOutputSchema,
-    requiredScopes: ["write"],
+    requiredScopes: ["admin"],
     annotations: idempotent("Create View"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
@@ -258,7 +258,8 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
             if (dbName === 'temp' && !/CREATE\s+TEMP(?:ORARY)?\s+VIEW/i.test(sqlToRestore)) {
               sqlToRestore = sqlToRestore.replace(/CREATE\s+VIEW/i, 'CREATE TEMP VIEW');
             } else if (dbName !== 'main' && dbName !== 'temp') {
-              sqlToRestore = sqlToRestore.replace(/CREATE\s+VIEW/i, `CREATE VIEW ${quoteIdentifier(dbName)}.`);
+              const schemaPrefixPattern = new RegExp(`CREATE\\s+VIEW\\s+(?:["'\`\\[]?${dbName}["'\`\\]]?\\.)?`, 'i');
+              sqlToRestore = sqlToRestore.replace(schemaPrefixPattern, `CREATE VIEW ${quoteIdentifier(dbName)}.`);
             }
             originalSql = sqlToRestore;
 
@@ -272,7 +273,13 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
               originalTriggers = triggerRes.rows
                 .map((r) => r["sql"])
                 .filter((s): s is string => typeof s === "string" && s.trim().length > 0)
-                .map((s) => dbName !== 'main' && dbName !== 'temp' ? s.replace(/CREATE\s+TRIGGER/i, `CREATE TRIGGER ${quoteIdentifier(dbName)}.`) : s);
+                .map((s) => {
+                  if (dbName !== 'main' && dbName !== 'temp') {
+                    const triggerPrefixPattern = new RegExp(`CREATE\\s+TRIGGER\\s+(?:["'\`\\[]?${dbName}["'\`\\]]?\\.)?`, 'i');
+                    return s.replace(triggerPrefixPattern, `CREATE TRIGGER ${quoteIdentifier(dbName)}.`);
+                  }
+                  return s;
+                });
             }
 
             // If the target is not temp, we must also backup temp triggers that belong to this view
