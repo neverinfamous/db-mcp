@@ -145,10 +145,10 @@ export function createMigrationRollbackTool(
 
         // Check if rollback SQL contains executable statements (not just comments/whitespace)
         const strippedSql = rollbackSql.replace(
-          /('(?:[^']|'')*'|"(?:[^"]|"")*"|`[^`]*`|\[[^\]]*\])|(\/\*[\s\S]*?\*\/|--.*$)/gm,
-          (match, literal, comment) => {
+          /('(?:[^']|'')*')|("(?:[^"]|"")*")|(`(?:[^`]|``)*`)|(\[[^\]]*\])|(\/\*[\s\S]*?\*\/|--.*$)/gm,
+          (match, s1, s2, s3, s4, comment) => {
             if (comment !== undefined) return " ";
-            if (literal !== undefined) return "";
+            if (s1 !== undefined || s2 !== undefined || s3 !== undefined || s4 !== undefined) return "";
             return match;
           }
         ).trim();
