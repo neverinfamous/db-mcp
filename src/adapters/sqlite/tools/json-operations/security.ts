@@ -287,7 +287,7 @@ export function createJsonSecurityScanTool(
             scanObject(parsed, "$");
           } catch (rowError: unknown) {
             if (rowError instanceof Error && rowError.message === "Maximum call stack size exceeded") {
-              const mapKey = `malformed_json_too_deep:_global`;
+              const mapKey = `malformed_json:_too_deep`;
               const existing = issueMap.get(mapKey);
               if (existing) {
                 existing.count++;
