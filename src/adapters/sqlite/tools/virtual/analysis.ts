@@ -247,7 +247,24 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
           let dbstatName = tableName;
           if (tableName === 'sqlite_master') dbstatName = 'sqlite_schema';
           if (tableName === 'sqlite_temp_master') dbstatName = 'sqlite_temp_schema';
-          sql += ` WHERE name = '${dbstatName.replace(/'/g, "''")}'`;
+          
+          const schemaPrefix = dbName === "main" ? "" : `${quoteIdentifier(dbName)}.`;
+          const vtCheck = await adapter.executeReadQuery(`SELECT sql FROM ${schemaPrefix}sqlite_master WHERE type='table' AND name='${dbstatName.replace(/'/g, "''")}'`);
+          const vtSql = rowStringOrNull(vtCheck?.rows?.[0], "sql");
+          const isFts = vtSql?.toUpperCase().includes("FTS") ?? false;
+          const isRtree = (vtSql?.toUpperCase().includes("RTREE") ?? false) || (vtSql?.toUpperCase().includes("GEOPOLY") ?? false);
+          
+          if (isFts) {
+            const names = [dbstatName, `${dbstatName}_content`, `${dbstatName}_segments`, `${dbstatName}_segdir`, `${dbstatName}_docsize`, `${dbstatName}_stat`, `${dbstatName}_data`, `${dbstatName}_idx`, `${dbstatName}_config`, `${dbstatName}_vocab`];
+            const inClause = names.map(n => `'${n.replace(/'/g, "''")}'`).join(", ");
+            sql += ` WHERE name IN (${inClause})`;
+          } else if (isRtree) {
+            const names = [dbstatName, `${dbstatName}_node`, `${dbstatName}_rowid`, `${dbstatName}_parent`];
+            const inClause = names.map(n => `'${n.replace(/'/g, "''")}'`).join(", ");
+            sql += ` WHERE name IN (${inClause})`;
+          } else {
+            sql += ` WHERE name = '${dbstatName.replace(/'/g, "''")}'`;
+          }
         } else if (input.excludeSystemTables) {
           sql += allowedTablesSql;
         }
