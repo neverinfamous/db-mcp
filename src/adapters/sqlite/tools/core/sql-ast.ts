@@ -10,7 +10,7 @@ import sqliteParser from "sqlite-parser";
 
 const LeadingStatementSchema = z.object({
   variant: z.string().optional(),
-  action: z.string().optional(),
+  action: z.unknown().optional(),
 });
 
 const SqlAstSchema = z.object({
