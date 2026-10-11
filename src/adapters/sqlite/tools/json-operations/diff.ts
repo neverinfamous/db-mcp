@@ -209,52 +209,55 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
           for (const row of rows) {
             if (diffs.length >= effectiveLimit) break;
             if (row !== null && row !== undefined) {
-              const p1Type = row["path1_type"];
-              const p2Type = row["path2_type"];
-              if (p1Type === "invalid" || p2Type === "invalid") {
-                let rowidForErr = "unknown";
-                const rId = row["rowid"];
-                const iId = row["id"];
-                if (typeof rId === "string" || typeof rId === "number") rowidForErr = String(rId);
-                else if (typeof iId === "string" || typeof iId === "number") rowidForErr = String(iId);
-                throw new ValidationError(`Malformed JSON found in rowid/id ${rowidForErr}`, "MALFORMED_JSON", { suggestion: "Fix or remove the malformed JSON data before diffing." });
+              let p1Type = row["path1_type"];
+              let p2Type = row["path2_type"];
+              let p1Val = row["path1_value"];
+              if (p1Type === "invalid") {
+                p1Val = undefined; // Gracefully handle malformed JSON
+                p1Type = null;
+              }
+              
+              let p2Val = row["path2_value"];
+              if (p2Type === "invalid") {
+                p2Val = undefined; // Gracefully handle malformed JSON
+                p2Type = null;
               }
 
-              let p1Val = row["path1_value"];
-              if (p1Type === null) p1Val = undefined;
-              else if (p1Type === "null") p1Val = null;
-              else if (p1Type === "true") p1Val = true;
-              else if (p1Type === "false") p1Val = false;
+              let p1ValParsed = p1Val;
+              if (p1Type === null) p1ValParsed = undefined;
+              else if (p1Type === "null") p1ValParsed = null;
+              else if (p1Type === "true") p1ValParsed = true;
+              else if (p1Type === "false") p1ValParsed = false;
               else if (p1Type === "object" || p1Type === "array") {
                 try { 
-                  p1Val = typeof p1Val === "string" ? JSON.parse(p1Val) : p1Val; 
+                  p1ValParsed = typeof p1Val === "string" ? JSON.parse(p1Val) : p1Val; 
                 } catch {
                   // Ignore parse errors, fallback to raw string
                 }
               }
 
-              let p2Val = row["path2_value"];
-              if (p2Type === null) p2Val = undefined;
-              else if (p2Type === "null") p2Val = null;
-              else if (p2Type === "true") p2Val = true;
-              else if (p2Type === "false") p2Val = false;
+              let p2ValParsed = p2Val;
+              if (p2Type === null) p2ValParsed = undefined;
+              else if (p2Type === "null") p2ValParsed = null;
+              else if (p2Type === "true") p2ValParsed = true;
+              else if (p2Type === "false") p2ValParsed = false;
               else if (p2Type === "object" || p2Type === "array") {
                 try { 
-                  p2Val = typeof p2Val === "string" ? JSON.parse(p2Val) : p2Val; 
+                  p2ValParsed = typeof p2Val === "string" ? JSON.parse(p2Val) : p2Val; 
                 } catch {
                   // Ignore parse errors, fallback to raw string
                 }
               }
 
-              const identical = isDeepEqual(p1Val, p2Val);
+              const identical = isDeepEqual(p1ValParsed, p2ValParsed);
               
               if (input.onlyDifferences && identical) {
                 continue; // Skip semantic false positives from the bloom filter
               }
 
               const obj: { rowid?: number | string; path1Value: unknown; path2Value: unknown; identical: boolean } = {
-                path1Value: p1Val,
-                path2Value: p2Val,
+                path1Value: p1ValParsed,
+                path2Value: p2ValParsed,
                 identical,
               };
               if (row["rowid"] !== undefined && row["rowid"] !== null) {
