@@ -178,22 +178,29 @@ export function createAnalyzeCsvSchemaTool(
           return { name, inferredType, nullCount, sampleValues: samples };
         });
 
-        let countResult;
-        try {
-          countResult = await adapter.executeWriteQuery(
-            `SELECT COUNT(*) as cnt FROM temp."${tempName}"`,
-          );
-        } catch (error: unknown) {
-          if (error instanceof Error && (error.message.includes("SQL logic error") || error.message.includes("CSV error") || error.message.includes("invalid UTF8"))) {
-            throw new ValidationError("Failed to parse CSV file: the file may be malformed or use an inconsistent number of columns.", "CSV_PARSE_FAILED", { cause: error });
-          }
-          throw error;
-        }
+        const stats = fs.statSync(input.filePath);
+        const MAX_SIZE_FOR_COUNT = 50 * 1024 * 1024; // 50MB
 
-        const rowCount =
-          typeof countResult.rows?.[0]?.["cnt"] === "number"
-            ? countResult.rows[0]["cnt"]
-            : 0;
+        let rowCount: number | undefined;
+
+        if (stats.size <= MAX_SIZE_FOR_COUNT) {
+          let countResult;
+          try {
+            countResult = await adapter.executeWriteQuery(
+              `SELECT COUNT(*) as cnt FROM temp."${tempName}"`,
+            );
+          } catch (error: unknown) {
+            if (error instanceof Error && (error.message.includes("SQL logic error") || error.message.includes("CSV error") || error.message.includes("invalid UTF8"))) {
+              throw new ValidationError("Failed to parse CSV file: the file may be malformed or use an inconsistent number of columns.", "CSV_PARSE_FAILED", { cause: error });
+            }
+            throw error;
+          }
+
+          rowCount =
+            typeof countResult.rows?.[0]?.["cnt"] === "number"
+              ? countResult.rows[0]["cnt"]
+              : 0;
+        }
 
         return {
           success: true,
