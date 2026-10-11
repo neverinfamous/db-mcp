@@ -148,10 +148,11 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
           }
           
           try {
-            const resolved = await validateTableExists(adapter, input.table);
-            if (!schemaPrefix) {
-              schemaPrefix = resolved.schema;
-            }
+            await validateTableExists(adapter, input.table);
+            // We intentionally do NOT set schemaPrefix = resolved.schema here.
+            // Temporary triggers can be attached to tables in 'main' or other attached databases,
+            // but they live in the 'temp' schema. So we must search across all schemas 
+            // unless the user explicitly requested a specific trigger schema.
           } catch (error: unknown) {
              return formatHandlerError(error);
           }
@@ -275,6 +276,18 @@ export function createCreateTriggerTool(
       // Validate trigger name parts
       const parsedName = parseTableReference(input.name);
       const actualTriggerName = parsedName.table;
+
+      if (input.temporary && parsedName.schema) {
+        return {
+          ...formatHandlerError(
+            new ValidationError(
+              `Temporary triggers cannot have a schema qualifier (remove '${parsedName.schema}.' from name).`,
+              "VALIDATION_ERROR"
+            )
+          ),
+          sql: "",
+        };
+      }
 
       if (isSpatialiteSystemTrigger(actualTriggerName)) {
         return {
