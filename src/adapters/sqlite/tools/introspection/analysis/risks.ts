@@ -461,7 +461,8 @@ export function createMigrationRisksTool(
                   "Verify SQLite version >= 3.35.0, or use the copy-table strategy.",
                 );
               }
-              if (/\bRENAME\s+COLUMN\b/i.test(analyzedPart)) {
+              const isRenameColumn = /\bRENAME\s+COLUMN\b/i.test(analyzedPart) || /\bRENAME\s+(?!\bTO\b)(?:["'`[\]\w]+)\s+TO\b/i.test(analyzedPart);
+              if (isRenameColumn) {
                 addRisk(
                   "medium",
                   "alter_limitation",
