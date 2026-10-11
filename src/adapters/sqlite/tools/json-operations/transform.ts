@@ -178,8 +178,22 @@ export function createJsonbConvertTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
-        // First, check for invalid JSON to provide a better hint (15 = 1 (RFC) + 2 (JSON5) + 4 (RFC JSONB) + 8 (JSON5 JSONB))
-        let countSql = `SELECT count(*) as total, sum(CASE WHEN json_valid(${column}, 15) = 0 THEN 1 ELSE 0 END) as invalidCount FROM ${table}`;
+        const health = typeof adapter.getHealth === 'function' ? await adapter.getHealth() : { version: '3.46.0' };
+        const version = health.version || '0.0.0';
+        let isValidExpr = `(json_valid(${column}) = 1 OR typeof(${column}) = 'blob')`;
+        let textJsonCheck = `json_valid(${column}) = 1`;
+        const match = /^(\d+)\.(\d+)/.exec(version);
+        if (match) {
+          const major = parseInt(match[1] || '0', 10);
+          const minor = parseInt(match[2] || '0', 10);
+          if (major > 3 || (major === 3 && minor >= 46)) {
+            isValidExpr = `json_valid(${column}, 15) != 0`;
+            textJsonCheck = `json_valid(${column}, 3) != 0`;
+          }
+        }
+
+        // First, check for invalid JSON to provide a better hint
+        let countSql = `SELECT count(*) as total, sum(CASE WHEN NOT (${isValidExpr}) THEN 1 ELSE 0 END) as invalidCount FROM ${table}`;
         const countParams: unknown[] = [];
         let baseWhere = "";
         
@@ -201,8 +215,7 @@ export function createJsonbConvertTool(adapter: SqliteAdapter): ToolDefinition {
           // Ignore count errors, e.g., if column doesn't exist, the update will throw
         }
 
-        // 3 = 1 (RFC) + 2 (JSON5) text JSON
-        let sql = `UPDATE ${table} SET ${column} = jsonb(${column}) WHERE json_valid(${column}, 3) != 0`;
+        let sql = `UPDATE ${table} SET ${column} = jsonb(${column}) WHERE ${textJsonCheck}`;
         if (baseWhere !== "") {
           sql += ` AND (${baseWhere})`;
         }
