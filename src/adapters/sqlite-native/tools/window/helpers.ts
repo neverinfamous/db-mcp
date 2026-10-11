@@ -134,7 +134,6 @@ export async function validateOrderByColumns(
       }
     }
 
-    if (/^(ASC|DESC|NULLS)$/i.test(colName)) continue;
     // Allow dotted references (table.column) by validating each segment
     if (colName.includes(".")) {
       for (const segment of colName.split(".")) {
