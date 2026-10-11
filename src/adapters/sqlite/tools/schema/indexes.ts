@@ -446,6 +446,15 @@ export function createDropIndexTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         checkResult = await adapter.executeReadQuery(checkQuery, queryParams);
       } catch (error: unknown) {
+        if (error instanceof Error && error.message.includes(".sqlite_master' not found")) {
+          return formatHandlerError(
+            new ResourceNotFoundError(
+              `Schema '${schemaPrefix}' does not exist or is not attached`,
+              "SCHEMA_NOT_FOUND",
+              { resourceType: "schema", resourceName: String(schemaPrefix) }
+            )
+          );
+        }
         return formatHandlerError(error);
       }
       const indexExists = (checkResult.rows !== undefined && checkResult.rows.length > 0);

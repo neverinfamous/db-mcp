@@ -566,7 +566,21 @@ export function createDropTriggerTool(adapter: SqliteAdapter): ToolDefinition {
         queryParams = Array.from({ length: schemas.length }, () => actualTriggerName);
       }
 
-      const triggerCheck = await adapter.executeReadQuery(checkQuery, queryParams);
+      let triggerCheck;
+      try {
+        triggerCheck = await adapter.executeReadQuery(checkQuery, queryParams);
+      } catch (error: unknown) {
+        if (error instanceof Error && error.message.includes(".sqlite_master' not found")) {
+          return formatHandlerError(
+            new ResourceNotFoundError(
+              `Schema '${schemaPrefix}' does not exist or is not attached`,
+              "SCHEMA_NOT_FOUND",
+              { resourceType: "schema", resourceName: String(schemaPrefix) }
+            )
+          );
+        }
+        return formatHandlerError(error);
+      }
       const triggerExists = (triggerCheck.rows?.length ?? 0) > 0;
       
       let resolvedSchema = schemaPrefix;

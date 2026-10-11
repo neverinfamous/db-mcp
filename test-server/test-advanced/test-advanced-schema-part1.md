@@ -90,8 +90,8 @@
 
 ## Tasks
 
-- [x] Ensure full coverage for sqlite.schema.createTable
-- [x] Ensure full coverage for sqlite.schema.listTables
+- [ ] Ensure full coverage for sqlite.schema.createTable
+- [ ] Ensure full coverage for sqlite.schema.listTables
 
 
 ---
