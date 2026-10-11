@@ -61,7 +61,8 @@ export function createTextNormalizeTool(
         const column = quoteIdentifier(input.column);
         await validateColumnExists(adapter, input.table, input.column);
 
-        let sql = `SELECT rowid as id, ${column} as value FROM ${table}`;
+        const valExpr = `CASE WHEN json_valid(${column}, 9) THEN json(${column}) ELSE ${column} END`;
+        let sql = `SELECT rowid as id, ${valExpr} as value FROM ${table}`;
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
           if (whereSql !== "") {
@@ -243,7 +244,8 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
           flagsStr = foundPattern.flags;
         }
 
-        let sql = `SELECT rowid as id, ${column} as value FROM ${table}`;
+        const valExpr = `CASE WHEN json_valid(${column}, 9) THEN json(${column}) ELSE ${column} END`;
+        let sql = `SELECT rowid as id, ${valExpr} as value FROM ${table}`;
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
           if (whereSql !== "") {
