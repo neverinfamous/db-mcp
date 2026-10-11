@@ -282,3 +282,37 @@ export const WindowNtileSchema = z.object({
 export type WindowRankInput = z.infer<typeof WindowRankSchema>;
 export type WindowLagLeadInput = z.infer<typeof WindowLagLeadSchema>;
 export type WindowNtileInput = z.infer<typeof WindowNtileSchema>;
+
+export const WindowRowNumberSchema = z.object({
+  table: z.string().trim().min(1).describe("Table name"),
+  orderBy: z.string().trim().min(1).describe("Column(s) to order by (determines row number)"),
+  partitionBy: z.string().trim().min(1).optional().describe("Column(s) to partition by"),
+  selectColumns: z.array(z.string()).optional().describe("Columns to include in result"),
+  conditions: z.array(WhereConditionSchema).optional().describe("Optional WHERE clause conditions"),
+  limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(20).describe("Maximum rows to return")),
+});
+
+export const WindowRunningTotalSchema = z.object({
+  table: z.string().trim().min(1).describe("Table name"),
+  column: z.string().trim().min(1).describe("Numeric column to calculate running total"),
+  orderBy: z.string().trim().min(1).describe("Column(s) to order by (usually date/time)"),
+  partitionBy: z.string().trim().min(1).optional().describe("Column(s) to partition by"),
+  selectColumns: z.array(z.string()).optional().describe("Columns to include in result"),
+  conditions: z.array(WhereConditionSchema).optional().describe("Optional WHERE clause conditions"),
+  limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(20).describe("Maximum rows to return")),
+});
+
+export const WindowMovingAvgSchema = z.object({
+  table: z.string().trim().min(1).describe("Table name"),
+  column: z.string().trim().min(1).describe("Numeric column to calculate moving average"),
+  orderBy: z.string().trim().min(1).describe("Column(s) to order by (usually date/time)"),
+  windowSize: z.preprocess(coerceNumber, z.number().int().min(1).optional().default(7).describe("Number of rows for moving average window (including current row)")),
+  partitionBy: z.string().trim().min(1).optional().describe("Column(s) to partition by"),
+  selectColumns: z.array(z.string()).optional().describe("Columns to include in result"),
+  conditions: z.array(WhereConditionSchema).optional().describe("Optional WHERE clause conditions"),
+  limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(20).describe("Maximum rows to return")),
+});
+
+export type WindowRowNumberInput = z.infer<typeof WindowRowNumberSchema>;
+export type WindowRunningTotalInput = z.infer<typeof WindowRunningTotalSchema>;
+export type WindowMovingAvgInput = z.infer<typeof WindowMovingAvgSchema>;

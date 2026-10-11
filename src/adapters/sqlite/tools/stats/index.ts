@@ -29,6 +29,10 @@ import {
 import {
   createWindowRankTool,
   createWindowLagLeadTool,
+  createWindowRowNumberTool,
+  createWindowRunningTotalTool,
+  createWindowMovingAvgTool,
+  createWindowNtileTool
 } from "./window.js";
 
 /**
@@ -55,5 +59,9 @@ export function getStatsTools(adapter: SqliteAdapter): ToolDefinition[] {
     // Window functions
     createWindowRankTool(adapter),
     createWindowLagLeadTool(adapter),
+    createWindowRowNumberTool(adapter),
+    createWindowRunningTotalTool(adapter),
+    createWindowMovingAvgTool(adapter),
+    createWindowNtileTool(adapter),
   ];
 }

@@ -16,13 +16,69 @@ import {
 
 import {
   WindowRankSchema,
-  WindowLagLeadSchema
+  WindowLagLeadSchema,
+  WindowRowNumberSchema,
+  WindowRunningTotalSchema,
+  WindowMovingAvgSchema,
+  WindowNtileSchema
 } from "../../schemas/stats/advanced.js";
 
 import {
   WindowRankOutputSchema,
-  WindowLagLeadOutputSchema
+  WindowLagLeadOutputSchema,
+  WindowRowNumberOutputSchema,
+  WindowRunningTotalOutputSchema,
+  WindowMovingAvgOutputSchema,
+  WindowNtileOutputSchema
 } from "../../schemas/native.js";
+
+async function getWindowColumnList(adapter: SqliteAdapter, table: string, selectColumns?: string[]): Promise<{ columnList: string, hint?: string }> {
+  let columnList: string;
+  let hint: string | undefined;
+
+  if (selectColumns && selectColumns.length > 0) {
+    columnList = selectColumns
+      .map((col) => (col === "*" ? "*" : quoteIdentifier(col)))
+      .join(", ");
+  } else {
+    // Auto-limit: exclude TEXT/BLOB columns likely to hold long content
+    const tableInfo = await adapter.describeTable(table);
+    const TEXT_TYPES = new Set(["text", "blob", "clob", "varchar", "nvarchar", "char", "json", "jsonb"]);
+    const LONG_CONTENT_PATTERNS = ["description", "body", "bio", "content", "notes", "summary", "comment", "details", "html", "markdown", "text", "message", "payload", "raw", "data", "log", "blob", "doc", "json", "jsonb", "embedding", "vector", "metadata"];
+    const cols = tableInfo.columns ?? [];
+    const excluded: string[] = [];
+    const included: string[] = [];
+
+    for (const c of cols) {
+      const typeLower = (c.type ?? "").toLowerCase();
+      const nameLower = c.name.toLowerCase();
+      const isText = [...TEXT_TYPES].some((t) => typeLower === t || typeLower.startsWith(t));
+      const isLongContent = LONG_CONTENT_PATTERNS.some((p) => nameLower === p || nameLower.endsWith(`_${p}`) || nameLower.startsWith(`${p}_`)) || typeLower === "blob" || typeLower === "clob";
+
+      if (isText && isLongContent) {
+        excluded.push(c.name);
+      } else {
+        included.push(c.name);
+      }
+    }
+
+    if (included.length > 10) {
+      throw new ValidationError(`Table '${table}' has too many columns (${included.length} remaining after text filtering). You must explicitly provide 'selectColumns' to prevent context window bloat.`, "VALIDATION_ERROR");
+    }
+
+    if (excluded.length > 0) {
+      if (included.length === 0) {
+        throw new ValidationError(`All columns in table '${table}' were filtered out as long-content text/blob. You must explicitly provide 'selectColumns' to retrieve data.`, "VALIDATION_ERROR");
+      }
+      columnList = included.map((col) => quoteIdentifier(col)).join(", ");
+      hint = `Excluded ${excluded.length} long-content column(s) (${excluded.join(", ")}) to reduce payload. Use selectColumns to override.`;
+    } else {
+      columnList = "*";
+    }
+  }
+
+  return hint ? { columnList, hint } : { columnList };
+}
 
 export function createWindowRankTool(
   adapter: SqliteAdapter,
@@ -55,49 +111,7 @@ export function createWindowRankTool(
         
         const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${input.orderBy})`;
 
-        let columnList: string;
-        let hint: string | undefined;
-
-        if (input.selectColumns && input.selectColumns.length > 0) {
-          columnList = input.selectColumns
-            .map((col) => (col === "*" ? "*" : quoteIdentifier(col)))
-            .join(", ");
-        } else {
-          // Auto-limit: exclude TEXT/BLOB columns likely to hold long content
-          const tableInfo = await adapter.describeTable(input.table);
-          const TEXT_TYPES = new Set(["text", "blob", "clob", "varchar", "nvarchar", "char", "json", "jsonb"]);
-          const LONG_CONTENT_PATTERNS = ["description", "body", "bio", "content", "notes", "summary", "comment", "details", "html", "markdown", "text", "message", "payload", "raw", "data", "log", "blob", "doc", "json", "jsonb", "embedding", "vector", "metadata"];
-          const cols = tableInfo.columns ?? [];
-          const excluded: string[] = [];
-          const included: string[] = [];
-
-          for (const c of cols) {
-            const typeLower = (c.type ?? "").toLowerCase();
-            const nameLower = c.name.toLowerCase();
-            const isText = [...TEXT_TYPES].some((t) => typeLower === t || typeLower.startsWith(t));
-            const isLongContent = LONG_CONTENT_PATTERNS.some((p) => nameLower === p || nameLower.endsWith(`_${p}`) || nameLower.startsWith(`${p}_`)) || typeLower === "blob" || typeLower === "clob";
-
-            if (isText && isLongContent) {
-              excluded.push(c.name);
-            } else {
-              included.push(c.name);
-            }
-          }
-
-          if (included.length > 10) {
-            throw new ValidationError(`Table '${input.table}' has too many columns (${included.length} remaining after text filtering). You must explicitly provide 'selectColumns' to prevent context window bloat.`, "VALIDATION_ERROR");
-          }
-
-          if (excluded.length > 0) {
-            if (included.length === 0) {
-              throw new ValidationError(`All columns in table '${input.table}' were filtered out as long-content text/blob. You must explicitly provide 'selectColumns' to retrieve data.`, "VALIDATION_ERROR");
-            }
-            columnList = included.map((col) => quoteIdentifier(col)).join(", ");
-            hint = `Excluded ${excluded.length} long-content column(s) (${excluded.join(", ")}) to reduce payload. Use selectColumns to override.`;
-          } else {
-            columnList = "*";
-          }
-        }
+        const { columnList, hint } = await getWindowColumnList(adapter, input.table, input.selectColumns);
 
         let sql = `SELECT ${columnList}, ${rankFunc}() ${overClause} as ${input.rankType} FROM ${table}`;
 
@@ -166,49 +180,7 @@ export function createWindowLagLeadTool(
         
         const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${input.orderBy})`;
 
-        let columnList: string;
-        let hint: string | undefined;
-
-        if (input.selectColumns && input.selectColumns.length > 0) {
-          columnList = input.selectColumns
-            .map((col) => (col === "*" ? "*" : quoteIdentifier(col)))
-            .join(", ");
-        } else {
-          // Auto-limit: exclude TEXT/BLOB columns likely to hold long content
-          const tableInfo = await adapter.describeTable(input.table);
-          const TEXT_TYPES = new Set(["text", "blob", "clob", "varchar", "nvarchar", "char", "json", "jsonb"]);
-          const LONG_CONTENT_PATTERNS = ["description", "body", "bio", "content", "notes", "summary", "comment", "details", "html", "markdown", "text", "message", "payload", "raw", "data", "log", "blob", "doc", "json", "jsonb", "embedding", "vector", "metadata"];
-          const cols = tableInfo.columns ?? [];
-          const excluded: string[] = [];
-          const included: string[] = [];
-
-          for (const c of cols) {
-            const typeLower = (c.type ?? "").toLowerCase();
-            const nameLower = c.name.toLowerCase();
-            const isText = [...TEXT_TYPES].some((t) => typeLower === t || typeLower.startsWith(t));
-            const isLongContent = LONG_CONTENT_PATTERNS.some((p) => nameLower === p || nameLower.endsWith(`_${p}`) || nameLower.startsWith(`${p}_`)) || typeLower === "blob" || typeLower === "clob";
-
-            if (isText && isLongContent) {
-              excluded.push(c.name);
-            } else {
-              included.push(c.name);
-            }
-          }
-
-          if (included.length > 10) {
-            throw new ValidationError(`Table '${input.table}' has too many columns (${included.length} remaining after text filtering). You must explicitly provide 'selectColumns' to prevent context window bloat.`, "VALIDATION_ERROR");
-          }
-
-          if (excluded.length > 0) {
-            if (included.length === 0) {
-              throw new ValidationError(`All columns in table '${input.table}' were filtered out as long-content text/blob. You must explicitly provide 'selectColumns' to retrieve data.`, "VALIDATION_ERROR");
-            }
-            columnList = included.map((col) => quoteIdentifier(col)).join(", ");
-            hint = `Excluded ${excluded.length} long-content column(s) (${excluded.join(", ")}) to reduce payload. Use selectColumns to override.`;
-          } else {
-            columnList = "*";
-          }
-        }
+        const { columnList, hint } = await getWindowColumnList(adapter, input.table, input.selectColumns);
 
         const col = quoteIdentifier(input.column);
         let funcCall = `${func}(${col}, ${input.offset})`;
@@ -247,6 +219,172 @@ export function createWindowLagLeadTool(
           response["hint"] = hint;
         }
         return response;
+      } catch (error: unknown) {
+        return formatHandlerError(error);
+      }
+    },
+  };
+}
+
+export function createWindowRowNumberTool(adapter: SqliteAdapter): ToolDefinition {
+  return {
+    name: "sqlite_stats_windowRowNumber",
+    description: "Calculate row number over a partition.",
+    group: "stats",
+    inputSchema: WindowRowNumberSchema,
+    outputSchema: WindowRowNumberOutputSchema,
+    requiredScopes: ["read"],
+    annotations: readOnly("Window Row Number"),
+    handler: async (params: unknown) => {
+      try {
+        const aliasedParams = resolveAliases(params, { tableName: "table" });
+        const input = WindowRowNumberSchema.parse(aliasedParams);
+        const queryParams: unknown[] = [];
+        await validateTableExists(adapter, input.table);
+
+        const table = quoteIdentifier(input.table);
+        const partitionSql = input.partitionBy ? `PARTITION BY ${input.partitionBy}` : "";
+        const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${input.orderBy})`;
+
+        const { columnList, hint } = await getWindowColumnList(adapter, input.table, input.selectColumns);
+
+        let sql = `SELECT ${columnList}, ROW_NUMBER() ${overClause} as row_number FROM ${table}`;
+        if (input.conditions) {
+          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions);
+          if (whereSql) {
+            sql += ` WHERE ${whereSql}`;
+            queryParams.push(...whereParams);
+          }
+        }
+        if (input.limit) sql += ` LIMIT ${input.limit}`;
+
+        const result = await adapter.executeReadQuery(sql, queryParams);
+        return { success: true, rowCount: result.rows?.length ?? 0, rows: result.rows ?? [], ...(hint ? { hint } : {}) };
+      } catch (error: unknown) {
+        return formatHandlerError(error);
+      }
+    },
+  };
+}
+
+export function createWindowRunningTotalTool(adapter: SqliteAdapter): ToolDefinition {
+  return {
+    name: "sqlite_stats_windowRunningTotal",
+    description: "Calculate running total over a partition.",
+    group: "stats",
+    inputSchema: WindowRunningTotalSchema,
+    outputSchema: WindowRunningTotalOutputSchema,
+    requiredScopes: ["read"],
+    annotations: readOnly("Window Running Total"),
+    handler: async (params: unknown) => {
+      try {
+        const aliasedParams = resolveAliases(params, { tableName: "table" });
+        const input = WindowRunningTotalSchema.parse(aliasedParams);
+        const queryParams: unknown[] = [];
+        await validateTableExists(adapter, input.table);
+
+        const table = quoteIdentifier(input.table);
+        const col = quoteIdentifier(input.column);
+        const partitionSql = input.partitionBy ? `PARTITION BY ${input.partitionBy}` : "";
+        const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${input.orderBy})`;
+
+        const { columnList, hint } = await getWindowColumnList(adapter, input.table, input.selectColumns);
+
+        let sql = `SELECT ${columnList}, SUM(${col}) ${overClause} as running_total FROM ${table}`;
+        if (input.conditions) {
+          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions);
+          if (whereSql) {
+            sql += ` WHERE ${whereSql}`;
+            queryParams.push(...whereParams);
+          }
+        }
+        if (input.limit) sql += ` LIMIT ${input.limit}`;
+
+        const result = await adapter.executeReadQuery(sql, queryParams);
+        return { success: true, valueColumn: input.column, rowCount: result.rows?.length ?? 0, rows: result.rows ?? [], ...(hint ? { hint } : {}) };
+      } catch (error: unknown) {
+        return formatHandlerError(error);
+      }
+    },
+  };
+}
+
+export function createWindowMovingAvgTool(adapter: SqliteAdapter): ToolDefinition {
+  return {
+    name: "sqlite_stats_windowMovingAvg",
+    description: "Calculate moving average over a partition.",
+    group: "stats",
+    inputSchema: WindowMovingAvgSchema,
+    outputSchema: WindowMovingAvgOutputSchema,
+    requiredScopes: ["read"],
+    annotations: readOnly("Window Moving Average"),
+    handler: async (params: unknown) => {
+      try {
+        const aliasedParams = resolveAliases(params, { tableName: "table" });
+        const input = WindowMovingAvgSchema.parse(aliasedParams);
+        const queryParams: unknown[] = [];
+        await validateTableExists(adapter, input.table);
+
+        const table = quoteIdentifier(input.table);
+        const col = quoteIdentifier(input.column);
+        const partitionSql = input.partitionBy ? `PARTITION BY ${input.partitionBy}` : "";
+        const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${input.orderBy} ROWS BETWEEN ${input.windowSize - 1} PRECEDING AND CURRENT ROW)`;
+
+        const { columnList, hint } = await getWindowColumnList(adapter, input.table, input.selectColumns);
+
+        let sql = `SELECT ${columnList}, AVG(${col}) ${overClause} as moving_avg FROM ${table}`;
+        if (input.conditions) {
+          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions);
+          if (whereSql) {
+            sql += ` WHERE ${whereSql}`;
+            queryParams.push(...whereParams);
+          }
+        }
+        if (input.limit) sql += ` LIMIT ${input.limit}`;
+
+        const result = await adapter.executeReadQuery(sql, queryParams);
+        return { success: true, valueColumn: input.column, windowSize: input.windowSize, rowCount: result.rows?.length ?? 0, rows: result.rows ?? [], ...(hint ? { hint } : {}) };
+      } catch (error: unknown) {
+        return formatHandlerError(error);
+      }
+    },
+  };
+}
+
+export function createWindowNtileTool(adapter: SqliteAdapter): ToolDefinition {
+  return {
+    name: "sqlite_stats_windowNtile",
+    description: "Calculate ntile buckets over a partition.",
+    group: "stats",
+    inputSchema: WindowNtileSchema,
+    outputSchema: WindowNtileOutputSchema,
+    requiredScopes: ["read"],
+    annotations: readOnly("Window Ntile"),
+    handler: async (params: unknown) => {
+      try {
+        const aliasedParams = resolveAliases(params, { tableName: "table" });
+        const input = WindowNtileSchema.parse(aliasedParams);
+        const queryParams: unknown[] = [];
+        await validateTableExists(adapter, input.table);
+
+        const table = quoteIdentifier(input.table);
+        const partitionSql = input.partitionBy ? `PARTITION BY ${input.partitionBy}` : "";
+        const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${input.orderBy})`;
+
+        const { columnList, hint } = await getWindowColumnList(adapter, input.table, input.selectColumns);
+
+        let sql = `SELECT ${columnList}, NTILE(${input.buckets}) ${overClause} as ntile FROM ${table}`;
+        if (input.conditions) {
+          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions);
+          if (whereSql) {
+            sql += ` WHERE ${whereSql}`;
+            queryParams.push(...whereParams);
+          }
+        }
+        if (input.limit) sql += ` LIMIT ${input.limit}`;
+
+        const result = await adapter.executeReadQuery(sql, queryParams);
+        return { success: true, buckets: input.buckets, rowCount: result.rows?.length ?? 0, rows: result.rows ?? [], ...(hint ? { hint } : {}) };
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
