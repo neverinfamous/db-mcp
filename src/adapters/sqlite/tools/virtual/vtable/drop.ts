@@ -71,7 +71,7 @@ export function createDropVirtualTableTool(
 
         for (const schema of targetSchemas) {
           const prefix = quoteSingleIdentifier(schema) + ".";
-          const tableNameForMaster = schema === "temp" ? "sqlite_temp_master" : "sqlite_master";
+          const tableNameForMaster = "sqlite_master";
           existsResult = await adapter.executeReadQuery(
             `SELECT name, sql, type FROM ${prefix}${tableNameForMaster} WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
             [actualTableName],

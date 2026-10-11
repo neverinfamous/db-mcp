@@ -68,9 +68,8 @@ export function createVirtualTableInfoTool(
 
         for (const schema of targetSchemas) {
           const prefix = quoteSingleIdentifier(schema) + ".";
-          // In temp schema, the table is usually sqlite_temp_master in older SQLite, but schema.sqlite_master always works for any attached db including temp in modern SQLite.
-          // Wait, actually `temp.sqlite_master` is valid in all supported versions.
-          const tableNameForMaster = schema === "temp" ? "sqlite_temp_master" : "sqlite_master";
+          // In temp schema, sqlite_master is accessed as temp.sqlite_master
+          const tableNameForMaster = "sqlite_master";
           sqlResult = await adapter.executeReadQuery(
             `SELECT name, sql, type FROM ${prefix}${tableNameForMaster} WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
             [actualTableName],
@@ -132,7 +131,7 @@ export function createVirtualTableInfoTool(
         const regex = new RegExp(`CREATE\\s+VIRTUAL\\s+TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?${tableRef}\\s*USING\\s*(${ident}|[^\\s(;]+)`, 'i');
         const usingMatch = regex.exec(cleanedSql);
         if (usingMatch?.[1]) {
-          moduleName = usingMatch[1].replace(/^["'`[]|["'`\]]$/g, "");
+          moduleName = usingMatch[1].replace(/^["'`\[]+|["'`\]]+$/g, "");
         }
 
         try {
