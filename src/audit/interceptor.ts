@@ -299,7 +299,7 @@ export function createAuditInterceptor(
             success,
             error,
             tokenEstimate,
-          } as Parameters<typeof auditLogger.log>[0]);
+          });
         } else {
           auditLogger.log({
             timestamp: new Date().toISOString(),

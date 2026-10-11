@@ -44,7 +44,7 @@ const coerceNumberArray = (val: unknown): unknown => {
       let str = "";
       // Prevent OOM by slicing huge buffers. If it's a massive valid JSON array, it's out of scope for text parsing here anyway.
       if (val.byteLength > 10 * 1024 * 1024) {
-        const slice = val instanceof ArrayBuffer ? val.slice(0, 1024) : (val as Uint8Array).subarray(0, 1024);
+        const slice = val instanceof ArrayBuffer ? val.slice(0, 1024) : val.subarray(0, 1024);
         str = new TextDecoder().decode(slice);
       } else {
         str = new TextDecoder().decode(val);
@@ -67,11 +67,9 @@ const coerceNumberArray = (val: unknown): unknown => {
       
       try {
         const buffer =
-          val instanceof Uint8Array
-            ? val.buffer.slice(val.byteOffset, val.byteOffset + val.byteLength)
-            : val instanceof ArrayBuffer
-              ? val
-              : (val as unknown as ArrayBufferLike);
+          val instanceof ArrayBuffer
+            ? val
+            : val.buffer.slice(val.byteOffset, val.byteOffset + val.byteLength);
         const floatArray = new Float32Array(buffer);
         if (floatArray.length > 0) return Array.from(floatArray);
       } catch {

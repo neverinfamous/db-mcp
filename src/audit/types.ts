@@ -31,11 +31,11 @@ export interface AuditEntry {
   /** OAuth scope required for this tool */
   scope: string;
 
-  /** OAuth subject claim — null when OAuth is not configured */
-  user: string | null;
+  /** OAuth subject claim — null when OAuth is not configured; omitted in compact read entries */
+  user?: string | null | undefined;
 
-  /** All scopes present on the calling token */
-  scopes: string[];
+  /** All scopes present on the calling token; omitted in compact read entries */
+  scopes?: string[] | undefined;
 
   /** Execution duration in milliseconds */
   durationMs: number;

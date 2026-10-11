@@ -9,6 +9,7 @@
  * a single code execution containing the equivalent logic.
  */
 import type { SqliteAdapter } from "../sqlite-adapter.js";
+import { getNativeDatabase, rollbackNativeTransaction } from "../native-db.js";
 import type { ToolDefinition, RequestContext } from "../../../types/index.js";
 import {
   createSqliteApi,
@@ -149,13 +150,10 @@ function createExecuteCodeTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Track if a transaction was already active before executing
-        if (typeof adapter.isNativeBackend === 'function' && adapter.isNativeBackend()) {
-          try {
-            const nativeAdapter = adapter as unknown as { getDatabase: () => { inTransaction: boolean } };
-            wasInTransaction = nativeAdapter.getDatabase().inTransaction;
-          } catch {
-            // ignore
-          }
+        try {
+          wasInTransaction = getNativeDatabase(adapter)?.inTransaction ?? false;
+        } catch {
+          // ignore
         }
 
         // Build API bindings from adapter's tool definitions
@@ -234,22 +232,16 @@ function createExecuteCodeTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Cleanup leaked transactions if any
-        if (typeof adapter.isNativeBackend === 'function' && adapter.isNativeBackend()) {
-          const nativeAdapter = adapter as unknown as {
-            getDatabase: () => { inTransaction: boolean };
-            rollbackTransaction: () => void;
-          };
-          const db = nativeAdapter.getDatabase();
-          if (!wasInTransaction && db.inTransaction) {
-            logger.warn("Code Mode leaked an active transaction. Automatically rolling back.", {
-              module: "CODEMODE" as const,
-              operation: "executeCode",
-            });
-            try {
-              nativeAdapter.rollbackTransaction();
-            } catch {
-              // ignore
-            }
+        const nativeDb = getNativeDatabase(adapter);
+        if (nativeDb && !wasInTransaction && nativeDb.inTransaction) {
+          logger.warn("Code Mode leaked an active transaction. Automatically rolling back.", {
+            module: "CODEMODE" as const,
+            operation: "executeCode",
+          });
+          try {
+            rollbackNativeTransaction(adapter);
+          } catch {
+            // ignore
           }
         }
 
@@ -275,23 +267,17 @@ function createExecuteCodeTool(adapter: SqliteAdapter): ToolDefinition {
         };
       } catch (error: unknown) {
         // Cleanup leaked transactions if any
-        if (typeof adapter.isNativeBackend === 'function' && adapter.isNativeBackend()) {
-          const nativeAdapter = adapter as unknown as {
-            getDatabase: () => { inTransaction: boolean };
-            rollbackTransaction: () => void;
-          };
-          try {
-            const db = nativeAdapter.getDatabase();
-            if (!wasInTransaction && db.inTransaction) {
-              logger.warn("Code Mode leaked an active transaction on error. Automatically rolling back.", {
-                module: "CODEMODE" as const,
-                operation: "executeCode",
-              });
-              nativeAdapter.rollbackTransaction();
-            }
-          } catch {
-            // ignore
+        try {
+          const nativeDb = getNativeDatabase(adapter);
+          if (nativeDb && !wasInTransaction && nativeDb.inTransaction) {
+            logger.warn("Code Mode leaked an active transaction on error. Automatically rolling back.", {
+              module: "CODEMODE" as const,
+              operation: "executeCode",
+            });
+            rollbackNativeTransaction(adapter);
           }
+        } catch {
+          // ignore
         }
 
         const errorMsg = error instanceof Error ? error.message : String(error);

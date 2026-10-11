@@ -66,6 +66,13 @@ export function getUniqueColumnNames(paths: string[]): string[] {
   return names;
 }
 
+/** Typed arrays and Buffers are array-like; DataViews are not. */
+function isArrayLikeView(
+  view: ArrayBufferView,
+): view is ArrayBufferView & ArrayLike<unknown> {
+  return "length" in view && typeof view.length === "number";
+}
+
 /**
  * Safely serialize data to JSON, converting TypedArrays and Buffers to standard arrays.
  */
@@ -91,9 +98,11 @@ export function serializeJson(data: unknown): string {
         if (originalValue instanceof ArrayBuffer || Object.prototype.toString.call(originalValue) === '[object ArrayBuffer]') {
           return Array.from(new Uint8Array(originalValue as ArrayBuffer));
         }
-        // Handle TypedArrays (Float32Array, Uint8Array, etc.) and Node.js Buffers
+        // Handle TypedArrays (Float32Array, Uint8Array, etc.), Node.js Buffers and DataViews
         if (ArrayBuffer.isView(originalValue)) {
-          return Array.from(originalValue as unknown as ArrayLike<unknown>);
+          return isArrayLikeView(originalValue)
+            ? Array.from(originalValue)
+            : Array.from(new Uint8Array(originalValue.buffer, originalValue.byteOffset, originalValue.byteLength));
         }
       }
       return value;

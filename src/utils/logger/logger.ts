@@ -89,10 +89,11 @@ const SENSITIVE_KEYS_ARRAY = [...SENSITIVE_KEYS];
 /**
  * Sanitize context by redacting sensitive values
  */
-function sanitizeContext(context: LogContext): LogContext {
+function sanitizeContext(context: object): LogContext {
   const result: LogContext = {};
+  const entries: [string, unknown][] = Object.entries(context);
 
-  for (const [key, value] of Object.entries(context)) {
+  for (const [key, value] of entries) {
     // Skip internal fields
     if (key === "error") continue;
 
@@ -108,8 +109,7 @@ function sanitizeContext(context: LogContext): LogContext {
       value !== null &&
       !Array.isArray(value)
     ) {
-      const nestedContext = value as unknown as LogContext; // structurally validated above
-      result[key] = sanitizeContext(nestedContext);
+      result[key] = sanitizeContext(value);
     } else {
       result[key] = value;
     }

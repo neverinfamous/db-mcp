@@ -8,6 +8,13 @@
 
 import type { MetricsRegistry } from "./metrics.js";
 
+/** Runtime check for Node's private (but long-standing) `_getActiveHandles` API */
+function hasActiveHandlesApi(
+  proc: object,
+): proc is { _getActiveHandles: () => unknown[] } {
+  return "_getActiveHandles" in proc && typeof proc._getActiveHandles === "function";
+}
+
 /**
  * Collect Node.js process metrics lazily at format-time.
  * No polling interval — sampled only when Prometheus scrapes.
@@ -22,13 +29,9 @@ function collectProcessMetrics(): {
   const mem = process.memoryUsage();
 
   // _getActiveHandles is a private Node.js API — extract safely
-  let activeHandles = 0;
-  const proc = process as unknown as Record<string, unknown>;
-  if (typeof proc["_getActiveHandles"] === "function") {
-    activeHandles = (
-      proc["_getActiveHandles"] as () => unknown[]
-    )().length;
-  }
+  const activeHandles = hasActiveHandlesApi(process)
+    ? process._getActiveHandles().length
+    : 0;
 
   return {
     heapUsed: mem.heapUsed,

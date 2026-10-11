@@ -10,7 +10,7 @@
  */
 
 import type { AuditConfig, AuditEntry } from "./types.js";
-import { redactObject } from "../utils/redaction.js";
+import { redactRecord, redactString } from "../utils/redaction.js";
 import type { SystemDb } from "../observability/system-db.js";
 import { z } from "zod";
 
@@ -44,6 +44,31 @@ function parseAuditRows(rawRows: unknown[]): AuditLogRow[] {
     if (parsed.success) rows.push(parsed.data);
   }
   return rows;
+}
+
+/** Maximum nesting depth redacted inside audit `args` */
+const AUDIT_REDACT_MAX_DEPTH = 5;
+
+/**
+ * Redact credentials from every string-bearing field of an audit entry while
+ * preserving its type. `args` keys/values are redacted recursively.
+ */
+function redactAuditEntry(entry: AuditEntry): AuditEntry {
+  const safe: AuditEntry = {
+    ...entry,
+    timestamp: redactString(entry.timestamp),
+    requestId: redactString(entry.requestId),
+    tool: redactString(entry.tool),
+    scope: redactString(entry.scope),
+  };
+  if (typeof entry.user === "string") safe.user = redactString(entry.user);
+  if (entry.scopes !== undefined) safe.scopes = entry.scopes.map(redactString);
+  if (entry.error !== undefined) safe.error = redactString(entry.error);
+  if (entry.backup !== undefined) safe.backup = redactString(entry.backup);
+  if (entry.args !== undefined) {
+    safe.args = redactRecord(entry.args, 1, AUDIT_REDACT_MAX_DEPTH);
+  }
+  return safe;
 }
 
 /** Maximum entries to buffer before forcing a flush */
@@ -112,7 +137,7 @@ export class AuditLogger {
     if (this.closed || !this.config.enabled) return;
 
     // Defense-in-depth: explicitly redact any credentials before persisting
-    const safeEntry = redactObject(entry, 0, 5);
+    const safeEntry = redactAuditEntry(entry);
     this.buffer.push(safeEntry);
 
     // Eagerly flush when the buffer is full
@@ -162,7 +187,7 @@ export class AuditLogger {
                 log.category,
                 log.scope,
                 log.user ?? null,
-                JSON.stringify(log.scopes),
+                log.scopes !== undefined ? JSON.stringify(log.scopes) : null,
                 log.durationMs,
                 log.success ? 1 : 0,
                 log.tokenEstimate ?? null,

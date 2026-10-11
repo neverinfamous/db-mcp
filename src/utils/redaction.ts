@@ -6,46 +6,77 @@ const SENSITIVE_VALUE_REGEX = new RegExp(SENSITIVE_KEY_PATTERN.source, "gi");
 export const SENSITIVE_KEY_REGEX =
   /^(password|passwd|token|secret|authorization|api_?key|credential|private_?key|access_?token|refresh_?token|database_url)$/i;
 
-export function redactObject<T>(obj: T, depth = 0, maxDepth = 15): T {
+/** Redact sensitive substrings (tokens, keys, passwords) from a string. */
+export function redactString(value: string): string {
+  return value.replace(SENSITIVE_VALUE_REGEX, "[REDACTED]");
+}
+
+/**
+ * Detect Uint8Array/Buffer values, including cross-realm instances (e.g.
+ * values returned from the Code Mode sandbox) that fail `instanceof`.
+ */
+function isByteArray(value: object): value is Uint8Array {
+  if (value instanceof Uint8Array) return true;
+  if (!ArrayBuffer.isView(value)) return false;
+  const ctorName = value.constructor.name;
+  return ctorName === "Uint8Array" || ctorName === "Buffer";
+}
+
+function redactBytes(bytes: Uint8Array): string {
+  if (bytes.length > 256) {
+    return `[Buffer: ${bytes.length} bytes]`;
+  }
+  const hex = Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+  return `[Buffer: ${hex}]`;
+}
+
+/**
+ * Redact every key/value of a plain record. Keys matching
+ * SENSITIVE_KEY_REGEX are masked; values are redacted recursively.
+ */
+export function redactRecord(
+  obj: object,
+  depth = 0,
+  maxDepth = 15,
+): Record<string, unknown> {
+  const redacted: Record<string, unknown> = {};
+  const entries: [string, unknown][] = Object.entries(obj);
+  for (const [key, value] of entries) {
+    redacted[key] = SENSITIVE_KEY_REGEX.test(key)
+      ? "[REDACTED]"
+      : redactObject(value, depth + 1, maxDepth);
+  }
+  return redacted;
+}
+
+/**
+ * Recursively redact sensitive data from an arbitrary value.
+ *
+ * Note: the result may differ in shape from the input (byte arrays become
+ * descriptive strings, sensitive keys become "[REDACTED]"), hence `unknown`.
+ */
+export function redactObject(obj: unknown, depth = 0, maxDepth = 15): unknown {
   if (depth > maxDepth || obj === null || obj === undefined) {
     return obj;
   }
 
   if (typeof obj === "string") {
-    return obj.replace(SENSITIVE_VALUE_REGEX, "[REDACTED]") as T;
+    return redactString(obj);
   }
 
   if (typeof obj !== "object") {
     return obj;
   }
 
-  if (
-    obj instanceof Uint8Array ||
-    (typeof Buffer !== "undefined" && Buffer.isBuffer(obj)) ||
-    ((obj as Record<string, unknown>).constructor?.name === "Uint8Array" || (obj as Record<string, unknown>).constructor?.name === "Buffer")
-  ) {
-    const bytes = obj as unknown as Uint8Array;
-    if (bytes.length > 256) {
-      return `[Buffer: ${bytes.length} bytes]` as unknown as T;
-    }
-    // Convert to hex
-    const hex = Array.from(bytes)
-      .map((b) => b.toString(16).padStart(2, "0"))
-      .join("");
-    return `[Buffer: ${hex}]` as unknown as T;
+  if (isByteArray(obj)) {
+    return redactBytes(obj);
   }
 
   if (Array.isArray(obj)) {
-    return obj.map((item: unknown) => redactObject(item, depth + 1, maxDepth)) as T;
+    return obj.map((item: unknown) => redactObject(item, depth + 1, maxDepth));
   }
 
-  const redacted: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(obj)) {
-    if (SENSITIVE_KEY_REGEX.test(key)) {
-      redacted[key] = "[REDACTED]";
-    } else {
-      redacted[key] = redactObject(value, depth + 1, maxDepth);
-    }
-  }
-  return redacted as T;
+  return redactRecord(obj, depth, maxDepth);
 }

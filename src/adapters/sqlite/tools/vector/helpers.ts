@@ -162,7 +162,7 @@ export function parseVector(value: unknown): number[] {
     let str = "";
     try {
       if (value.byteLength > 10 * 1024 * 1024) {
-        const slice = value instanceof ArrayBuffer ? value.slice(0, 1024) : (value as Uint8Array).subarray(0, 1024);
+        const slice = value instanceof ArrayBuffer ? value.slice(0, 1024) : value.subarray(0, 1024);
         str = new TextDecoder().decode(slice);
       } else {
         str = new TextDecoder().decode(value);
@@ -179,7 +179,7 @@ export function parseVector(value: unknown): number[] {
         }
       }
       try {
-        const buffer = value instanceof Uint8Array ? value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength) : value instanceof ArrayBuffer ? value : (value as unknown as ArrayBufferLike);
+        const buffer = value instanceof ArrayBuffer ? value : value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength);
         const floatArray = new Float32Array(buffer);
         if (floatArray.length > 0) {
           result = Array.from(floatArray);
