@@ -161,7 +161,11 @@ export function parseVector(value: unknown): number[] {
   } else if (value !== null && typeof value === "object" && ((typeof Buffer !== "undefined" && Buffer.isBuffer(value)) || value instanceof Uint8Array)) {
     let str = "";
     try {
-      str = new TextDecoder().decode(value);
+      if (value.byteLength > 10 * 1024 * 1024) {
+        str = new TextDecoder().decode(value.subarray(0, 1024));
+      } else {
+        str = new TextDecoder().decode(value);
+      }
       const parsed: unknown = JSON.parse(str);
       if (Array.isArray(parsed)) {
         result = parsed.map(strictNum);

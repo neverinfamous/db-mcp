@@ -40,7 +40,13 @@ const coerceNumberArray = (val: unknown): unknown => {
       val instanceof Uint8Array)
   ) {
     try {
-      const str = new TextDecoder().decode(val);
+      let str = "";
+      // Prevent OOM by slicing huge buffers. If it's a massive valid JSON array, it's out of scope for text parsing here anyway.
+      if (val.byteLength > 10 * 1024 * 1024) {
+        str = new TextDecoder().decode(val.subarray(0, 1024));
+      } else {
+        str = new TextDecoder().decode(val);
+      }
       
       try {
         const parsed: unknown = JSON.parse(str);
