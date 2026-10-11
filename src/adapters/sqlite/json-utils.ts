@@ -197,8 +197,12 @@ function normalizeValue(
 // JSONB Support Detection
 // =============================================================================
 
+declare global {
+  var __dbmcp_jsonbSupportedCache: boolean | undefined;
+}
+
 /** Cached JSONB support status */
-let jsonbSupportedCache: boolean | null = null;
+const GLOBAL_CACHE_KEY = "__dbmcp_jsonbSupportedCache";
 
 /**
  * Check if SQLite version supports JSONB (3.45.0+)
@@ -222,14 +226,14 @@ export function isJsonbSupportedVersion(versionString: string): boolean {
  * Check if JSONB is supported (uses cached value)
  */
 export function isJsonbSupported(): boolean {
-  return jsonbSupportedCache ?? false;
+  return globalThis[GLOBAL_CACHE_KEY] ?? false;
 }
 
 /**
  * Set JSONB support status (called by adapter on connect)
  */
 export function setJsonbSupported(supported: boolean): void {
-  jsonbSupportedCache = supported;
+  globalThis[GLOBAL_CACHE_KEY] = supported;
 }
 
 // =============================================================================

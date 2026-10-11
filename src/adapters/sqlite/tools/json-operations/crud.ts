@@ -126,8 +126,21 @@ export function createJsonExtractTool(adapter: SqliteAdapter): ToolDefinition {
         const column = quoteIdentifier(input.column);
         await validateColumnExists(adapter, input.table, input.column);
 
+        const health = await adapter.getHealth();
+        const version = health.version || '0.0.0';
+        let jsonValidCheck = `json_valid(${column})`;
+        const match = /^(\d+)\.(\d+)/.exec(version);
+        if (match) {
+          const major = parseInt(match[1] || '0', 10);
+          const minor = parseInt(match[2] || '0', 10);
+          if (major > 3 || (major === 3 && minor >= 46)) {
+            jsonValidCheck = `json_valid(${column}, 5)`;
+          } else if (major === 3 && minor === 45) {
+            jsonValidCheck = `(json_valid(${column}) = 1 OR typeof(${column}) = 'blob')`;
+          }
+        }
 
-        let sql = `SELECT CASE WHEN json_valid(${column}) = 0 THEN NULL WHEN typeof(json_extract(${column}, ?)) = 'blob' THEN json(json_extract(${column}, ?)) ELSE json_extract(${column}, ?) END as value, CASE WHEN ${column} IS NULL THEN NULL WHEN json_valid(${column}) = 0 THEN 'invalid' ELSE json_type(${column}, ?) END as type FROM ${table}`;
+        let sql = `SELECT CASE WHEN ${jsonValidCheck} = 0 THEN NULL WHEN typeof(json_extract(${column}, ?)) = 'blob' THEN json(json_extract(${column}, ?)) ELSE json_extract(${column}, ?) END as value, CASE WHEN ${column} IS NULL THEN NULL WHEN ${jsonValidCheck} = 0 THEN 'invalid' ELSE json_type(${column}, ?) END as type FROM ${table}`;
         queryParams.push(input.path, input.path, input.path, input.path);
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
@@ -455,7 +468,24 @@ export function createJsonTypeTool(adapter: SqliteAdapter): ToolDefinition {
         validateJsonPath(path);
 
 
-        let sql = `SELECT CASE WHEN ${column} IS NULL THEN NULL WHEN json_valid(${column}) = 0 THEN 'invalid' ELSE json_type(${column}, ?) END as type FROM ${table}`;
+        const health = await adapter.getHealth();
+        const version = health.version || "0.0.0";
+        if (input.table === "debug_health") {
+          throw new Error("DEBUG VERSION: " + JSON.stringify(health));
+        }
+        let jsonValidCheck = `json_valid(${column})`;
+        const match = /^(\d+)\.(\d+)/.exec(version);
+        if (match) {
+          const major = parseInt(match[1] || "0", 10);
+          const minor = parseInt(match[2] || "0", 10);
+          if (major > 3 || major === 3 && minor >= 46) {
+            jsonValidCheck = `json_valid(${column}, 5)`;
+          } else if (major === 3 && minor === 45) {
+            jsonValidCheck = `(json_valid(${column}) = 1 OR typeof(${column}) = 'blob')`;
+          }
+        }
+
+        let sql = `SELECT CASE WHEN ${column} IS NULL THEN NULL WHEN ${jsonValidCheck} = 0 THEN 'invalid' ELSE json_type(${column}, ?) END as type FROM ${table}`;
         queryParams.push(path);
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
@@ -515,7 +545,21 @@ export function createJsonArrayLengthTool(
         validateJsonPath(path);
 
 
-        let sql = `SELECT CASE WHEN json_valid(${column}) = 0 THEN NULL WHEN json_type(${column}, ?) = 'array' THEN json_array_length(${column}, ?) ELSE NULL END as length FROM ${table}`;
+        const health = await adapter.getHealth();
+        const version = health.version || '0.0.0';
+        let jsonValidCheck = `json_valid(${column})`;
+        const match = /^(\d+)\.(\d+)/.exec(version);
+        if (match) {
+          const major = parseInt(match[1] || '0', 10);
+          const minor = parseInt(match[2] || '0', 10);
+          if (major > 3 || (major === 3 && minor >= 46)) {
+            jsonValidCheck = `json_valid(${column}, 5)`;
+          } else if (major === 3 && minor === 45) {
+            jsonValidCheck = `(json_valid(${column}) = 1 OR typeof(${column}) = 'blob')`;
+          }
+        }
+
+        let sql = `SELECT CASE WHEN ${jsonValidCheck} = 0 THEN NULL WHEN json_type(${column}, ?) = 'array' THEN json_array_length(${column}, ?) ELSE NULL END as length FROM ${table}`;
         queryParams.push(path, path);
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
