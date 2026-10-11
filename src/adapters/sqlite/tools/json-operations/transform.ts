@@ -258,10 +258,25 @@ export function createJsonStorageInfoTool(
         // Sample rows to detect format
         const col = quoteIdentifier(input.column);
         await validateColumnExists(adapter, input.table, input.column);
-        const isValidExpr = isJsonbSupported() ? `json_valid(${col}, 15)` : `json_valid(${col})`;
-        
-        const jsonbCheck = isJsonbSupported() ? `json_valid(${col}, 12) != 0` : `0`;
-        const blobTextCheck = isJsonbSupported() ? `json_valid(${col}, 3) != 0` : `${isValidExpr} != 0`;
+        const health = await adapter.getHealth();
+        const version = health.version || '0.0.0';
+        let isValidExpr = `json_valid(${col})`;
+        let jsonbCheck = `0`;
+        let blobTextCheck = `${isValidExpr} != 0`;
+        const match = /^(\d+)\.(\d+)/.exec(version);
+        if (match) {
+          const major = parseInt(match[1] || '0', 10);
+          const minor = parseInt(match[2] || '0', 10);
+          if (major > 3 || (major === 3 && minor >= 46)) {
+            isValidExpr = `json_valid(${col}, 15)`;
+            jsonbCheck = `json_valid(${col}, 12) != 0`;
+            blobTextCheck = `json_valid(${col}, 3) != 0`;
+          } else if (major === 3 && minor === 45) {
+            isValidExpr = `(json_valid(${col}) = 1 OR typeof(${col}) = 'blob')`;
+            jsonbCheck = `typeof(${col}) = 'blob'`;
+            blobTextCheck = `json_valid(${col}) = 1`;
+          }
+        }
         
         let baseWhere = "";
         if ("conditions" in input || "whereClause" in input) {
@@ -414,7 +429,19 @@ export function createJsonNormalizeColumnTool(
         // representation via json(). This allows us to:
         // 1. Detect if original storage is JSONB (binary blob)
         // 2. Get text JSON for normalization processing
-        const isValidExpr = isJsonbSupported() ? `json_valid(${column}, 15)` : `json_valid(${column})`;
+        const health = await adapter.getHealth();
+        const version = health.version || '0.0.0';
+        let isValidExpr = `json_valid(${column})`;
+        const match = /^(\d+)\.(\d+)/.exec(version);
+        if (match) {
+          const major = parseInt(match[1] || '0', 10);
+          const minor = parseInt(match[2] || '0', 10);
+          if (major > 3 || (major === 3 && minor >= 46)) {
+            isValidExpr = `json_valid(${column}, 15)`;
+          } else if (major === 3 && minor === 45) {
+            isValidExpr = `(json_valid(${column}) = 1 OR typeof(${column}) = 'blob')`;
+          }
+        }
         
         // Fetch table info to check for primary keys
         let tableInfoSql = "SELECT * FROM pragma_table_info(?)";

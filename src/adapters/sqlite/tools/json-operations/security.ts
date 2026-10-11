@@ -101,8 +101,21 @@ export function createJsonSecurityScanTool(
         await validateColumnExists(adapter, input.table, input.column);
 
         // Build query — wrap column with json() to handle both text and JSONB
+        const health = await adapter.getHealth();
+        const version = health.version || '0.0.0';
+        let isValidExpr = `json_valid(${column}) != 0`;
+        const match = /^(\d+)\.(\d+)/.exec(version);
+        if (match) {
+          const major = parseInt(match[1] || '0', 10);
+          const minor = parseInt(match[2] || '0', 10);
+          if (major > 3 || (major === 3 && minor >= 46)) {
+            isValidExpr = `json_valid(${column}, 5) != 0`;
+          } else if (major === 3 && minor === 45) {
+            isValidExpr = `(json_valid(${column}) != 0 OR typeof(${column}) = 'blob')`;
+          }
+        }
+        
         const queryParams: unknown[] = [];
-        const isValidExpr = isJsonbSupported() ? `json_error_position(${column}) = 0` : `json_valid(${column}) != 0`;
         let sql = `SELECT CASE WHEN ${isValidExpr} THEN json(${column}) ELSE NULL END as json_data, CASE WHEN ${isValidExpr} THEN 1 ELSE 0 END as is_valid, ${column} as raw_data FROM ${table}`;
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
