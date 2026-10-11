@@ -52,7 +52,8 @@ export function createTextConcatTool(adapter: SqliteAdapter): ToolDefinition {
         const quotedCols = input.columns.map((c) => quoteIdentifier(c));
         await validateColumnsExist(adapter, input.table, input.columns);
 
-        let sql = `SELECT rowid as __rowid, ${quotedCols.join(", ")} FROM ${table}`;
+        const valExprs = quotedCols.map(c => `CASE WHEN json_valid(${c}, 9) THEN json(${c}) ELSE ${c} END AS ${c}`);
+        let sql = `SELECT rowid as __rowid, ${valExprs.join(", ")} FROM ${table}`;
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
           if (whereSql !== "") {
@@ -204,12 +205,13 @@ export function createTextTrimTool(adapter: SqliteAdapter): ToolDefinition {
             trimFunc = "trim";
         }
 
+        const valExpr = `CASE WHEN json_valid(${column}, 9) THEN json(${column}) ELSE ${column} END`;
         let sql = "";
         if (input.characters !== undefined) {
-          sql = `SELECT rowid as __rowid, ${trimFunc}(${column}, ?) as trimmed FROM ${table}`;
+          sql = `SELECT rowid as __rowid, ${trimFunc}(${valExpr}, ?) as trimmed FROM ${table}`;
           queryParams.push(input.characters);
         } else {
-          sql = `SELECT rowid as __rowid, ${trimFunc}(${column}) as trimmed FROM ${table}`;
+          sql = `SELECT rowid as __rowid, ${trimFunc}(${valExpr}) as trimmed FROM ${table}`;
         }
         
         if (input.conditions || input.whereClause) {
@@ -325,9 +327,9 @@ export function createTextCaseTool(adapter: SqliteAdapter): ToolDefinition {
         const table = quoteIdentifier(input.table);
         const column = quoteIdentifier(input.column);
         await validateColumnExists(adapter, input.table, input.column);
-
+        const valExpr = `CASE WHEN json_valid(${column}, 9) THEN json(${column}) ELSE ${column} END`;
         const sqlFunc = normalizedMode === "upper" ? "upper" : "lower";
-        let sql = `SELECT rowid as __rowid, ${sqlFunc}(substr(${column}, 1, 10000)) as transformed FROM ${table}`;
+        let sql = `SELECT rowid as __rowid, ${sqlFunc}(substr(${valExpr}, 1, 10000)) as transformed FROM ${table}`;
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
           if (whereSql !== "") {

@@ -42,15 +42,16 @@ export function createTextSubstringTool(
         const column = quoteIdentifier(input.column);
         await validateColumnExists(adapter, input.table, input.column);
 
+        const valExpr = `CASE WHEN json_valid(${column}, 9) THEN json(${column}) ELSE ${column} END`;
         let substrExpr = "";
         if (input.length !== undefined) {
           let safeLength = input.length;
           if (safeLength > 10000) safeLength = 10000;
           if (safeLength < -10000) safeLength = -10000;
-          substrExpr = `substr(${column}, ?, ?)`;
+          substrExpr = `substr(${valExpr}, ?, ?)`;
           queryParams.push(input.start, safeLength);
         } else {
-          substrExpr = `substr(${column}, ?, 10000)`;
+          substrExpr = `substr(${valExpr}, ?, 10000)`;
           queryParams.push(input.start);
         }
 
