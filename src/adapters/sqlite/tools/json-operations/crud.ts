@@ -267,19 +267,34 @@ export function createJsonSetTool(adapter: SqliteAdapter): ToolDefinition {
         const isArrayPath = firstPath.startsWith('$[');
         const defaultJson = isArrayPath ? '[]' : '{}';
 
+        const safeCol = `ifnull(nullif(nullif(${column}, ''), X''), '${defaultJson}')`;
+        const health = typeof adapter.getHealth === 'function' ? await adapter.getHealth() : { version: '3.46.0' };
+        const version = health.version || '0.0.0';
+        let jsonValidCheck = `(json_valid(${safeCol}) = 1)`;
+        const match = /^(\d+)\.(\d+)/.exec(version);
+        if (match) {
+          const major = parseInt(match[1] || '0', 10);
+          const minor = parseInt(match[2] || '0', 10);
+          if (major > 3 || (major === 3 && minor >= 46)) {
+            jsonValidCheck = `(json_valid(${safeCol}, 5) = 1)`;
+          } else if (major === 3 && minor === 45) {
+            jsonValidCheck = `(json_valid(${safeCol}) = 1 OR typeof(${safeCol}) = 'blob')`;
+          }
+        }
+
         const versionUpdate = input.expectedVersion !== undefined ? ", _version = _version + 1" : "";
         let sql: string;
         
         const placeholders = sets.map(() => "?, json(?)").join(", ");
         
         if (isJsonbSupported()) {
-          sql = `UPDATE ${table} SET ${column} = CASE WHEN (json_valid(ifnull(nullif(nullif(${column}, ''), X''), '${defaultJson}')) = 1 OR typeof(ifnull(nullif(nullif(${column}, ''), X''), '${defaultJson}')) = 'blob') = 0 THEN ${column} WHEN typeof(${column}) = 'blob' THEN jsonb_set(ifnull(nullif(nullif(${column}, ''), X''), '${defaultJson}'), ${placeholders}) ELSE json_set(ifnull(nullif(nullif(${column}, ''), X''), '${defaultJson}'), ${placeholders}) END${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
+          sql = `UPDATE ${table} SET ${column} = CASE WHEN ${jsonValidCheck} = 0 THEN ${column} WHEN typeof(${column}) = 'blob' THEN jsonb_set(${safeCol}, ${placeholders}) ELSE json_set(${safeCol}, ${placeholders}) END${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
           
           sets.forEach(s => queryParams.push(s.path, serializeJson(s.value)));
           sets.forEach(s => queryParams.push(s.path, serializeJson(s.value)));
           queryParams.push(...whereParams);
         } else {
-          sql = `UPDATE ${table} SET ${column} = CASE WHEN (json_valid(ifnull(nullif(nullif(${column}, ''), X''), '${defaultJson}')) = 1 OR typeof(ifnull(nullif(nullif(${column}, ''), X''), '${defaultJson}')) = 'blob') = 0 THEN ${column} ELSE json_set(ifnull(nullif(nullif(${column}, ''), X''), '${defaultJson}'), ${placeholders}) END${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
+          sql = `UPDATE ${table} SET ${column} = CASE WHEN ${jsonValidCheck} = 0 THEN ${column} ELSE json_set(${safeCol}, ${placeholders}) END${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
           sets.forEach(s => queryParams.push(s.path, serializeJson(s.value)));
           queryParams.push(...whereParams);
         }
@@ -390,16 +405,30 @@ export function createJsonRemoveTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const safeCol = `nullif(nullif(${column}, ''), X'')`;
+        const health = typeof adapter.getHealth === 'function' ? await adapter.getHealth() : { version: '3.46.0' };
+        const version = health.version || '0.0.0';
+        let jsonValidCheck = `(json_valid(${safeCol}) = 1)`;
+        const match = /^(\d+)\.(\d+)/.exec(version);
+        if (match) {
+          const major = parseInt(match[1] || '0', 10);
+          const minor = parseInt(match[2] || '0', 10);
+          if (major > 3 || (major === 3 && minor >= 46)) {
+            jsonValidCheck = `(json_valid(${safeCol}, 5) = 1)`;
+          } else if (major === 3 && minor === 45) {
+            jsonValidCheck = `(json_valid(${safeCol}) = 1 OR typeof(${safeCol}) = 'blob')`;
+          }
+        }
+
         const versionUpdate = input.expectedVersion !== undefined ? ", _version = _version + 1" : "";
         let sql: string;
         
         const placeholders = paths.map(() => "?").join(", ");
         
         if (isJsonbSupported()) {
-          sql = `UPDATE ${table} SET ${column} = CASE WHEN (json_valid(${safeCol}) = 1 OR typeof(${safeCol}) = 'blob') = 0 THEN ${column} WHEN typeof(${column}) = 'blob' THEN jsonb_remove(${safeCol}, ${placeholders}) ELSE json_remove(${safeCol}, ${placeholders}) END${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
+          sql = `UPDATE ${table} SET ${column} = CASE WHEN ${jsonValidCheck} = 0 THEN ${column} WHEN typeof(${column}) = 'blob' THEN jsonb_remove(${safeCol}, ${placeholders}) ELSE json_remove(${safeCol}, ${placeholders}) END${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
           queryParams.push(...paths, ...paths, ...whereParams);
         } else {
-          sql = `UPDATE ${table} SET ${column} = CASE WHEN (json_valid(${safeCol}) = 1 OR typeof(${safeCol}) = 'blob') = 0 THEN ${column} ELSE json_remove(${safeCol}, ${placeholders}) END${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
+          sql = `UPDATE ${table} SET ${column} = CASE WHEN ${jsonValidCheck} = 0 THEN ${column} ELSE json_remove(${safeCol}, ${placeholders}) END${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
           queryParams.push(...paths, ...whereParams);
         }
 
@@ -671,7 +700,21 @@ export function createJsonArrayAppendTool(
         const isArrayPath = cleanPath.startsWith('$[') || cleanPath === '$';
         const defaultObj = isArrayPath ? '[]' : '{}';
         const safeCol = `ifnull(nullif(nullif(${column}, ''), X''), '${defaultObj}')`;
-        const checkSql = `SELECT count(*) as count FROM (SELECT ${column} FROM ${table}${whereSql ? " WHERE " + whereSql : ""} LIMIT -1 OFFSET 0) WHERE (json_valid(${safeCol}) = 1 OR typeof(${safeCol}) = 'blob') AND json_type(${safeCol}, ?) NOT IN ('array') AND json_type(${safeCol}, ?) IS NOT NULL`;
+        const health = typeof adapter.getHealth === 'function' ? await adapter.getHealth() : { version: '3.46.0' };
+        const version = health.version || '0.0.0';
+        let jsonValidCheck = `(json_valid(${safeCol}) = 1)`;
+        const match = /^(\d+)\.(\d+)/.exec(version);
+        if (match) {
+          const major = parseInt(match[1] || '0', 10);
+          const minor = parseInt(match[2] || '0', 10);
+          if (major > 3 || (major === 3 && minor >= 46)) {
+            jsonValidCheck = `(json_valid(${safeCol}, 5) = 1)`;
+          } else if (major === 3 && minor === 45) {
+            jsonValidCheck = `(json_valid(${safeCol}) = 1 OR typeof(${safeCol}) = 'blob')`;
+          }
+        }
+
+        const checkSql = `SELECT count(*) as count FROM (SELECT ${column} FROM ${table}${whereSql ? " WHERE " + whereSql : ""} LIMIT -1 OFFSET 0) WHERE ${jsonValidCheck} AND json_type(${safeCol}, ?) NOT IN ('array') AND json_type(${safeCol}, ?) IS NOT NULL`;
         const checkParams = [...whereParams, cleanPath, cleanPath];
         const checkResult = await adapter.executeReadQuery(checkSql, checkParams);
         const row = checkResult.rows?.[0];
@@ -693,10 +736,10 @@ export function createJsonArrayAppendTool(
         
         let sql: string;
         if (isJsonbSupported()) {
-          sql = `UPDATE ${table} SET ${column} = CASE WHEN (json_valid(${safeCol}) = 1 OR typeof(${safeCol}) = 'blob') = 0 THEN ${column} WHEN typeof(${column}) = 'blob' THEN jsonb_insert(${safeCol}, ?, json(?)) ELSE json_insert(${safeCol}, ?, json(?)) END${versionUpdate}${finalWhere}`;
+          sql = `UPDATE ${table} SET ${column} = CASE WHEN ${jsonValidCheck} = 0 THEN ${column} WHEN typeof(${column}) = 'blob' THEN jsonb_insert(${safeCol}, ?, json(?)) ELSE json_insert(${safeCol}, ?, json(?)) END${versionUpdate}${finalWhere}`;
           queryParams.push(arrayPath, valueJson, arrayPath, valueJson, ...whereParams);
         } else {
-          sql = `UPDATE ${table} SET ${column} = CASE WHEN (json_valid(${safeCol}) = 1 OR typeof(${safeCol}) = 'blob') = 0 THEN ${column} ELSE json_insert(${safeCol}, ?, json(?)) END${versionUpdate}${finalWhere}`;
+          sql = `UPDATE ${table} SET ${column} = CASE WHEN ${jsonValidCheck} = 0 THEN ${column} ELSE json_insert(${safeCol}, ?, json(?)) END${versionUpdate}${finalWhere}`;
           queryParams.push(arrayPath, valueJson, ...whereParams);
         }
 
