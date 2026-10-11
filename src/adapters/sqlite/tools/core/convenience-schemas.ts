@@ -33,8 +33,12 @@ export async function validateConvenienceTableExists(
     schema = parsed.schema;
   }
 
+  let mappedTable = table;
+  if (table.toLowerCase() === "sqlite_master") mappedTable = "sqlite_schema";
+  if (table.toLowerCase() === "sqlite_temp_master") mappedTable = "sqlite_temp_schema";
+
   let tableSql = `SELECT 1 FROM pragma_table_list WHERE type IN ('table', 'view', 'virtual', 'shadow') AND LOWER(name) = LOWER(?)`;
-  const params: unknown[] = [table];
+  const params: unknown[] = [mappedTable];
   if (schema) {
     tableSql += " AND LOWER(schema) = LOWER(?)";
     params.push(schema);
