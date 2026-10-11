@@ -2,7 +2,11 @@ import { ZodError } from "zod";
 import { loadEnvConfig } from "../env.js";
 import { loadConfigFile } from "../config-loader.js";
 import { resolveServerConfig } from "./start.js";
-import type { McpServerConfig, DatabaseConfig } from "../../types/index.js";
+import type {
+  McpServerConfig,
+  McpServerConfigLayer,
+  DatabaseConfig,
+} from "../../types/index.js";
 import { ExitCode } from "../constants.js";
 import { checkDatabaseAccessibility } from "../../utils/index.js";
 import { z } from "zod";
@@ -21,7 +25,7 @@ export interface DoctorReport {
 export async function analyzeSetup(
   rawOptions: unknown,
   fileConfigResolver: (configPath?: string) => Partial<McpServerConfig> | null = loadConfigFile,
-  envConfigResolver: () => Partial<McpServerConfig> = loadEnvConfig,
+  envConfigResolver: () => McpServerConfigLayer = loadEnvConfig,
   dbAccessibilityChecker: (databases: DatabaseConfig[]) => Promise<string[]> = checkDatabaseAccessibility
 ): Promise<DoctorReport> {
   const options = DoctorOptionsSchema.parse(rawOptions);

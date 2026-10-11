@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { DEFAULT_CONFIG } from "../../server/mcp-server.js";
-import type { McpServerConfig, DatabaseConfig } from "../../types/index.js";
+import type {
+  McpServerConfig,
+  McpServerConfigLayer,
+  DatabaseConfig,
+} from "../../types/index.js";
 import { McpServerConfigSchema } from "../schema.js";
 import { parseAllowedIoRoots } from "../../utils/security-utils.js";
 import {
@@ -47,8 +51,8 @@ export type StartOptions = z.infer<typeof StartOptionsSchema>;
 
 export function resolveServerConfig(
   rawOptions: unknown,
-  fileConfig: Partial<McpServerConfig>,
-  envConfig: Partial<McpServerConfig>
+  fileConfig: McpServerConfigLayer,
+  envConfig: McpServerConfigLayer
 ): McpServerConfig {
   const options = StartOptionsSchema.parse(rawOptions);
   

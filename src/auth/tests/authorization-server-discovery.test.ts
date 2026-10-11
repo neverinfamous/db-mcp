@@ -17,12 +17,12 @@ const mockFetch = vi.fn();
 describe("AuthorizationServerDiscovery", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    // @ts-expect-error - mock global fetch
-    globalThis.fetch = mockFetch;
+    vi.stubGlobal("fetch", mockFetch);
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   const validMetadata = {

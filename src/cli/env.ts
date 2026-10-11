@@ -2,7 +2,7 @@ import { parseAllowedIoRoots } from "../utils/security-utils.js";
 import { logger } from "../utils/logger/index.js";
 import { z } from "zod";
 import type {
-  McpServerConfig,
+  McpServerConfigLayer,
   DatabaseConfig,
   OAuthConfig,
 } from "../types/index.js";
@@ -40,7 +40,7 @@ const EnvSchema = z.object({
 /**
  * Load configuration from environment variables
  */
-export function loadEnvConfig(): Partial<McpServerConfig> {
+export function loadEnvConfig(): McpServerConfigLayer {
   const parsedEnv = EnvSchema.safeParse(process.env);
   if (!parsedEnv.success) {
     // Should never happen with all optional strings, but just in case
@@ -49,7 +49,7 @@ export function loadEnvConfig(): Partial<McpServerConfig> {
   }
   
   const env = parsedEnv.data;
-  const config: Partial<McpServerConfig> = {};
+  const config: McpServerConfigLayer = {};
   const databases: DatabaseConfig[] = [];
 
   // Host from environment
@@ -137,8 +137,7 @@ export function loadEnvConfig(): Partial<McpServerConfig> {
         },
       }),
     };
-    
-    // @ts-expect-error - Partial<AuditConfig> is valid because resolveServerConfig merges and validates it
+
     config.audit = auditConfig;
   }
 

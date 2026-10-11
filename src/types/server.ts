@@ -70,3 +70,13 @@ export interface McpServerConfig {
    *  Empty array = NO filesystem access. Undefined = legacy mode (same-dir validation). */
   allowedIoRoots?: string[] | undefined;
 }
+
+/**
+ * A partial configuration layer (env vars, config file, CLI flags).
+ *
+ * Layers may carry an incomplete `audit` block (e.g. only `redact`), which is
+ * merged with defaults and validated by `resolveServerConfig`.
+ */
+export type McpServerConfigLayer = Omit<Partial<McpServerConfig>, "audit"> & {
+  audit?: Partial<AuditConfig>;
+};
