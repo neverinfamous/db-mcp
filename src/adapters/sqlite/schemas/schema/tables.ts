@@ -129,14 +129,20 @@ export const CreateTableSchema = z.object({
     .array(z.string().min(1, "Check constraint cannot be empty"))
     .optional()
     .describe("CHECK constraints (e.g., 'price > 0')"),
+  primaryKey: z
+    .array(z.string().min(1, "Primary key column name cannot be empty"))
+    .optional()
+    .describe("Table-level composite primary key (array of column names)"),
   ifNotExists: z.preprocess(coerceBoolean, z.boolean().optional().default(true).describe("Add IF NOT EXISTS clause")),
   strict: z.preprocess(coerceBoolean, z.boolean().optional().default(false).describe("Create a STRICT table (SQLite 3.37+). Enforces column type checking instead of dynamic typing.")),
   withoutRowid: z.preprocess(coerceBoolean, z.boolean().optional().default(false).describe("Create a WITHOUT ROWID table")),
 }).refine(data => {
   const pkColumns = data.columns.filter(c => c.primaryKey);
+  const hasTablePk = data.primaryKey && data.primaryKey.length > 0;
+  if (hasTablePk && pkColumns.length > 0) return false;
   return pkColumns.length <= 1;
 }, {
-  message: "Multiple primary keys cannot be defined at the column level. Use table-level constraints for composite primary keys.",
+  message: "Multiple primary keys cannot be defined at the column level, and column-level primary keys cannot be mixed with table-level primary keys. Use table-level constraints for composite primary keys.",
   path: ["columns"]
 });
 

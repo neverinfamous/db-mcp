@@ -233,6 +233,11 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
         }
       }
 
+      if (input.primaryKey && input.primaryKey.length > 0) {
+        const pkCols = input.primaryKey.map(col => quoteIdentifier(col)).join(", ");
+        tableConstraints.push(`PRIMARY KEY (${pkCols})`);
+      }
+
       if (input.checkConstraints && input.checkConstraints.length > 0) {
         for (const chk of input.checkConstraints) {
           tableConstraints.push(`CHECK (${chk})`);
