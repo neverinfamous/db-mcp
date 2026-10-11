@@ -205,3 +205,17 @@ export function parseVector(value: unknown): number[] {
     ErrorCategory.VALIDATION,
   );
 }
+
+import { isJsonbSupported } from "../../json-utils.js";
+
+/**
+ * Get the SQL condition to check if a value is a valid JSON array, handling SQLite < 3.45.0
+ * In 3.45.0+, json_valid(col, 9) is supported (1 | 8 = valid JSON + Array).
+ * In < 3.45.0, we must use json_valid(col) AND json_type(col) = 'array'.
+ */
+export function getJsonArrayValidCondition(col: string): string {
+  if (isJsonbSupported()) {
+    return `json_valid(${col}, 9)`;
+  }
+  return `(json_valid(${col}) AND json_type(${col}) = 'array')`;
+}

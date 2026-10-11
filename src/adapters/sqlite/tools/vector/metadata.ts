@@ -1,4 +1,4 @@
-import { euclideanDistance, dotProduct, cosineSimilarity } from "./helpers.js";
+import { euclideanDistance, dotProduct, cosineSimilarity , getJsonArrayValidCondition } from "./helpers.js";
 import { normalizeVector, parseVector, vectorMagnitude } from "./helpers.js";
 import { validateDimensions } from "./storage.js";
 /**
@@ -58,17 +58,17 @@ export function createVectorCountTool(adapter: SqliteAdapter): ToolDefinition {
             sql += ` WHERE dimensions = ${input.dimensions}`;
             if (input.vectorColumn) {
               const vc = quoteSingleIdentifier(input.vectorColumn);
-              sql += ` AND CASE WHEN json_valid(${vc}, 9) THEN json_array_length(${vc}) = ${input.dimensions} AND NOT EXISTS (SELECT 1 FROM json_each(${vc}) WHERE type NOT IN ('integer', 'real')) WHEN typeof(${vc}) = 'blob' THEN length(${vc}) = ${input.dimensions * 4} ELSE 0 END`;
+              sql += ` AND CASE WHEN ${getJsonArrayValidCondition(vc)} THEN json_array_length(${vc}) = ${input.dimensions} AND NOT EXISTS (SELECT 1 FROM json_each(${vc}) WHERE type NOT IN ('integer', 'real')) WHEN typeof(${vc}) = 'blob' THEN length(${vc}) = ${input.dimensions * 4} ELSE 0 END`;
             }
           } else if (input.vectorColumn) {
             const vc = quoteSingleIdentifier(input.vectorColumn);
-            sql += ` WHERE CASE WHEN json_valid(${vc}, 9) THEN json_array_length(${vc}) = ${input.dimensions} AND NOT EXISTS (SELECT 1 FROM json_each(${vc}) WHERE type NOT IN ('integer', 'real')) WHEN typeof(${vc}) = 'blob' THEN length(${vc}) = ${input.dimensions * 4} ELSE 0 END`;
+            sql += ` WHERE CASE WHEN ${getJsonArrayValidCondition(vc)} THEN json_array_length(${vc}) = ${input.dimensions} AND NOT EXISTS (SELECT 1 FROM json_each(${vc}) WHERE type NOT IN ('integer', 'real')) WHEN typeof(${vc}) = 'blob' THEN length(${vc}) = ${input.dimensions * 4} ELSE 0 END`;
           } else {
             throw new ValidationError(`Cannot filter by dimensions: table '${input.table}' does not have a 'dimensions' column and 'vectorColumn' was not provided`);
           }
         } else if (input.vectorColumn) {
           const vc = quoteSingleIdentifier(input.vectorColumn);
-          sql += ` WHERE CASE WHEN json_valid(${vc}, 9) THEN json_array_length(${vc}) > 0 AND NOT EXISTS (SELECT 1 FROM json_each(${vc}) WHERE type NOT IN ('integer', 'real')) WHEN typeof(${vc}) = 'blob' THEN length(${vc}) % 4 = 0 AND length(${vc}) > 0 ELSE 0 END`;
+          sql += ` WHERE CASE WHEN ${getJsonArrayValidCondition(vc)} THEN json_array_length(${vc}) > 0 AND NOT EXISTS (SELECT 1 FROM json_each(${vc}) WHERE type NOT IN ('integer', 'real')) WHEN typeof(${vc}) = 'blob' THEN length(${vc}) % 4 = 0 AND length(${vc}) > 0 ELSE 0 END`;
         }
         const result = await adapter.executeReadQuery(sql, queryParams);
 
@@ -103,7 +103,7 @@ export function createVectorStatsTool(adapter: SqliteAdapter): ToolDefinition {
         // Validate and quote identifiers
         const table = quoteIdentifier(input.table);
         const vectorColumn = quoteSingleIdentifier(input.vectorColumn);
-        const condition = `CASE WHEN json_valid(${vectorColumn}, 9) THEN json_array_length(${vectorColumn}) > 0 AND NOT EXISTS (SELECT 1 FROM json_each(${vectorColumn}) WHERE type NOT IN ('integer', 'real')) WHEN typeof(${vectorColumn}) = 'blob' THEN length(${vectorColumn}) % 4 = 0 AND length(${vectorColumn}) > 0 ELSE 0 END`;
+        const condition = `CASE WHEN ${getJsonArrayValidCondition(vectorColumn)} THEN json_array_length(${vectorColumn}) > 0 AND NOT EXISTS (SELECT 1 FROM json_each(${vectorColumn}) WHERE type NOT IN ('integer', 'real')) WHEN typeof(${vectorColumn}) = 'blob' THEN length(${vectorColumn}) % 4 = 0 AND length(${vectorColumn}) > 0 ELSE 0 END`;
 
         // Get expected dimensions first
         let expectedDims: number | undefined;
@@ -117,7 +117,7 @@ export function createVectorStatsTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Get sample of vectors
-        const sql = `SELECT CASE WHEN json_valid(${vectorColumn}, 9) THEN json(${vectorColumn}) ELSE ${vectorColumn} END as _vec FROM ${table} WHERE ${condition} LIMIT ${input.sampleSize}`;
+        const sql = `SELECT CASE WHEN ${getJsonArrayValidCondition(vectorColumn)} THEN json(${vectorColumn}) ELSE ${vectorColumn} END as _vec FROM ${table} WHERE ${condition} LIMIT ${input.sampleSize}`;
         const result = await adapter.executeReadQuery(sql, queryParams);
 
         let validCount = 0;

@@ -5,7 +5,7 @@ import { CreateTableOutputSchema } from "../../schemas/schema.js";
  * Create, store, batch store, and delete vectors.
  */
 
-import { parseVector } from "./helpers.js";
+import { parseVector , getJsonArrayValidCondition } from "./helpers.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
   ToolDefinition,
@@ -234,7 +234,7 @@ export async function validateDimensions(
   if (expectedDims === undefined && vectorColumn) {
     const quotedVecCol = quoteSingleIdentifier(vectorColumn);
     const vecCheck = await adapter.executeReadQuery(
-      `SELECT CASE WHEN json_valid(${quotedVecCol}, 9) THEN json(${quotedVecCol}) ELSE ${quotedVecCol} END as _vec FROM ${quotedTable} WHERE ${quotedVecCol} IS NOT NULL LIMIT 50`,
+      `SELECT CASE WHEN ${getJsonArrayValidCondition(quotedVecCol)} THEN json(${quotedVecCol}) ELSE ${quotedVecCol} END as _vec FROM ${quotedTable} WHERE ${quotedVecCol} IS NOT NULL LIMIT 50`,
     );
     if (vecCheck.rows && vecCheck.rows.length > 0) {
       let inferredDim: number | undefined;

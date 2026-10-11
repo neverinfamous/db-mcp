@@ -4,7 +4,7 @@ import {
   euclideanDistance,
   dotProduct,
   parseVector,
-} from "./helpers.js";
+  getJsonArrayValidCondition } from "./helpers.js";
 import { validateDimensions } from "./storage.js";
 /**
  * Vector Search Tool Implementations
@@ -109,7 +109,7 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
 
         const vectorAlias = `__mcp_vec_${Math.random().toString(36).slice(2)}`;
         // Always fetch vector column for similarity calculation, but may remove from results
-        let sql = `SELECT ${selectCols}, CASE WHEN json_valid(${vectorColumn}, 9) THEN json(${vectorColumn}) ELSE ${vectorColumn} END as ${vectorAlias} FROM ${table}`;
+        let sql = `SELECT ${selectCols}, CASE WHEN ${getJsonArrayValidCondition(vectorColumn)} THEN json(${vectorColumn}) ELSE ${vectorColumn} END as ${vectorAlias} FROM ${table}`;
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
           if (whereSql !== "") {
@@ -254,7 +254,7 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
         const vectorColumn = quoteSingleIdentifier(input.vectorColumn);
 
         const vectorAlias = `__mcp_vec_${Math.random().toString(36).slice(2)}`;
-        const sql = `SELECT *, CASE WHEN json_valid(${vectorColumn}, 9) THEN json(${vectorColumn}) ELSE ${vectorColumn} END as ${vectorAlias} FROM ${table} WHERE ${idColumn} = ? LIMIT 1`;
+        const sql = `SELECT *, CASE WHEN ${getJsonArrayValidCondition(vectorColumn)} THEN json(${vectorColumn}) ELSE ${vectorColumn} END as ${vectorAlias} FROM ${table} WHERE ${idColumn} = ? LIMIT 1`;
 
         const result = await adapter.executeReadQuery(sql, [input.id]);
 
