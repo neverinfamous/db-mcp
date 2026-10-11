@@ -153,8 +153,26 @@ export const DropTableSchema = z.object({
 
 export const ListTablesSchema = z.object({
   excludeSystemTables: z.preprocess(coerceBoolean, z.boolean().optional().default(true).describe("Exclude SpatiaLite system tables (geometry_columns, spatial_ref_sys, etc.)")),
-  limit: z.number().int().min(1).max(1000).optional().default(100).describe("Maximum number of tables to return"),
-  offset: z.number().int().min(0).optional().default(0).describe("Offset for pagination"),
+  limit: z.preprocess(
+    (val) => {
+      if (typeof val === "string" && val.trim() !== "") {
+        const num = Number(val);
+        if (!isNaN(num)) return num;
+      }
+      return val;
+    },
+    z.number().int().min(1).max(1000).optional().default(100).describe("Maximum number of tables to return")
+  ),
+  offset: z.preprocess(
+    (val) => {
+      if (typeof val === "string" && val.trim() !== "") {
+        const num = Number(val);
+        if (!isNaN(num)) return num;
+      }
+      return val;
+    },
+    z.number().int().min(0).optional().default(0).describe("Offset for pagination")
+  ),
   search: z.string().optional().describe("Optional search term to filter table names"),
 });
 
