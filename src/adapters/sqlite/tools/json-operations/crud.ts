@@ -70,7 +70,7 @@ export function createValidateJsonTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         const useJsonb = isJsonbSupported();
         const sql = useJsonb
-          ? `SELECT json_valid(?) as valid, json_error_position(?) as pos`
+          ? `SELECT json_valid(?, 5) as valid, json_error_position(?) as pos`
           : `SELECT json_valid(?) as valid`;
         const queryParams = useJsonb ? [input.json, input.json] : [input.json];
         const result = await adapter.executeReadQuery(sql, queryParams);
