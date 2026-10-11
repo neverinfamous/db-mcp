@@ -68,7 +68,7 @@ export function createJsonKeysTool(adapter: SqliteAdapter): ToolDefinition {
         const path = input.path ?? "$";
         validateJsonPath(path);
 
-        const health = await adapter.getHealth();
+        const health = typeof adapter.getHealth === 'function' ? await adapter.getHealth() : { version: '3.46.0' };
         const version = health.version || "0.0.0";
         let jsonValidCond = `json_valid(${column}) = 1`;
         const match = /^(\d+)\.(\d+)/.exec(version);
@@ -148,7 +148,7 @@ export function createJsonEachTool(adapter: SqliteAdapter): ToolDefinition {
         const path = input.path ?? "$";
         validateJsonPath(path);
 
-        const health = await adapter.getHealth();
+        const health = typeof adapter.getHealth === 'function' ? await adapter.getHealth() : { version: '3.46.0' };
         const version = health.version || "0.0.0";
         let jsonValidCond = `json_valid(${column}) = 1`;
         const match = /^(\d+)\.(\d+)/.exec(version);

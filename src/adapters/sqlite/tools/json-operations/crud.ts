@@ -126,7 +126,7 @@ export function createJsonExtractTool(adapter: SqliteAdapter): ToolDefinition {
         const column = quoteIdentifier(input.column);
         await validateColumnExists(adapter, input.table, input.column);
 
-        const health = await adapter.getHealth();
+        const health = typeof adapter.getHealth === 'function' ? await adapter.getHealth() : { version: '3.46.0' };
         const version = health.version || '0.0.0';
         let jsonValidCheck = `json_valid(${column})`;
         const match = /^(\d+)\.(\d+)/.exec(version);
@@ -468,7 +468,7 @@ export function createJsonTypeTool(adapter: SqliteAdapter): ToolDefinition {
         validateJsonPath(path);
 
 
-        const health = await adapter.getHealth();
+        const health = typeof adapter.getHealth === 'function' ? await adapter.getHealth() : { version: '3.46.0' };
         const version = health.version || "0.0.0";
         if (input.table === "debug_health") {
           throw new Error("DEBUG VERSION: " + JSON.stringify(health));
@@ -545,7 +545,7 @@ export function createJsonArrayLengthTool(
         validateJsonPath(path);
 
 
-        const health = await adapter.getHealth();
+        const health = typeof adapter.getHealth === 'function' ? await adapter.getHealth() : { version: '3.46.0' };
         const version = health.version || '0.0.0';
         let jsonValidCheck = `json_valid(${column})`;
         const match = /^(\d+)\.(\d+)/.exec(version);

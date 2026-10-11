@@ -101,7 +101,7 @@ export function createJsonSecurityScanTool(
         await validateColumnExists(adapter, input.table, input.column);
 
         // Build query — wrap column with json() to handle both text and JSONB
-        const health = await adapter.getHealth();
+        const health = typeof adapter.getHealth === 'function' ? await adapter.getHealth() : { version: '3.46.0' };
         const version = health.version || '0.0.0';
         let isValidExpr = `json_valid(${column}) != 0`;
         const match = /^(\d+)\.(\d+)/.exec(version);

@@ -258,7 +258,7 @@ export function createJsonStorageInfoTool(
         // Sample rows to detect format
         const col = quoteIdentifier(input.column);
         await validateColumnExists(adapter, input.table, input.column);
-        const health = await adapter.getHealth();
+        const health = typeof adapter.getHealth === 'function' ? await adapter.getHealth() : { version: '3.46.0' };
         const version = health.version || '0.0.0';
         let isValidExpr = `json_valid(${col})`;
         let jsonbCheck = `0`;
@@ -429,7 +429,7 @@ export function createJsonNormalizeColumnTool(
         // representation via json(). This allows us to:
         // 1. Detect if original storage is JSONB (binary blob)
         // 2. Get text JSON for normalization processing
-        const health = await adapter.getHealth();
+        const health = typeof adapter.getHealth === 'function' ? await adapter.getHealth() : { version: '3.46.0' };
         const version = health.version || '0.0.0';
         let isValidExpr = `json_valid(${column})`;
         const match = /^(\d+)\.(\d+)/.exec(version);
