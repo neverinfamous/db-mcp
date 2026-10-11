@@ -165,7 +165,7 @@ export function parseVector(value: unknown): number[] {
         const slice = value instanceof ArrayBuffer ? value.slice(0, 1024) : (value as Uint8Array).subarray(0, 1024);
         str = new TextDecoder().decode(slice);
       } else {
-        str = new TextDecoder().decode(value as any);
+        str = new TextDecoder().decode(value as Uint8Array);
       }
       const parsed: unknown = JSON.parse(str);
       if (Array.isArray(parsed)) {

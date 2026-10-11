@@ -47,7 +47,7 @@ const coerceNumberArray = (val: unknown): unknown => {
         const slice = val instanceof ArrayBuffer ? val.slice(0, 1024) : (val as Uint8Array).subarray(0, 1024);
         str = new TextDecoder().decode(slice);
       } else {
-        str = new TextDecoder().decode(val as any);
+        str = new TextDecoder().decode(val as Uint8Array);
       }
       
       try {
