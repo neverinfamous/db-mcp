@@ -18,55 +18,7 @@ import {
 } from "../../schemas/core.js";
 import { validateConvenienceTableExists } from "./convenience-schemas.js";
 import { sanitizeIdentifier } from "../../../../utils/identifiers.js";
-
-/**
- * Normalize JS values for SQLite parameter binding.
- */
-function normalizeValue(v: unknown): unknown {
-  if (v === null || v === undefined) return null;
-  if (v instanceof Date) {
-    if (isNaN(v.getTime())) throw new ValidationError("Invalid Date provided to normalizeValue");
-    return v.toISOString();
-  }
-  if (Buffer.isBuffer(v)) return v;
-  if (v instanceof Uint8Array || Object.prototype.toString.call(v) === '[object Uint8Array]') return Buffer.from(v as unknown as Uint8Array);
-  if (ArrayBuffer.isView(v)) return Buffer.from(v.buffer, v.byteOffset, v.byteLength);
-  if (typeof v === 'object' && v !== null && 'buffer' in v && 'byteLength' in v && 'byteOffset' in v) {
-    const view = v;
-    if (view.buffer instanceof ArrayBuffer || Object.prototype.toString.call(view.buffer) === '[object ArrayBuffer]') {
-      return Buffer.from(view.buffer as ArrayBuffer, Number(view.byteOffset), Number(view.byteLength));
-    }
-  }
-  if (v instanceof ArrayBuffer || Object.prototype.toString.call(v) === '[object ArrayBuffer]') return Buffer.from(v as unknown as ArrayBuffer);
-  
-  if (typeof v === 'object') {
-    // Handle JSON-serialized Buffers
-    if ('type' in v && (v as Record<string, unknown>)['type'] === 'Buffer' && 'data' in v) {
-      const data = (v as Record<string, unknown>)['data'];
-      if (Array.isArray(data)) {
-        const isValid = data.every(n => typeof n === 'number' && n >= 0 && n <= 255 && Number.isInteger(n));
-        if (!isValid) throw new ValidationError("Malformed buffer object: 'data' array contains invalid integers (must be 0-255).");
-        try {
-          return Buffer.from(data as number[]);
-        } catch {
-          throw new ValidationError("Malformed buffer data array provided.");
-        }
-      } else {
-         throw new ValidationError("Malformed buffer object: 'data' must be an array of integers.");
-      }
-    }
-
-    try {
-      return JSON.stringify(v);
-    } catch (err: unknown) {
-      if (err instanceof Error && err.message.includes("circular")) {
-        throw new ValidationError("Cannot stringify circular objects to JSON.");
-      }
-      throw new ValidationError(err instanceof Error ? err.message : String(err));
-    }
-  }
-  return v;
-}
+import { normalizeBindValue as normalizeValue } from "./bind-values.js";
 
 /**
  * Execute an upsert (INSERT ... ON CONFLICT DO UPDATE)
