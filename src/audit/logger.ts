@@ -14,9 +14,7 @@ import { redactObject } from "../utils/redaction.js";
 import type { SystemDb } from "../observability/system-db.js";
 import { z } from "zod";
 
-
-
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
+/** Shape of a row in the `audit_logs` SystemDb table */
 const AuditLogRowSchema = z.object({
   timestamp: z.string(),
   requestId: z.string(),
@@ -32,6 +30,21 @@ const AuditLogRowSchema = z.object({
   argsJson: z.string().nullable(),
   backupPath: z.string().nullable(),
 });
+
+type AuditLogRow = z.infer<typeof AuditLogRowSchema>;
+
+/**
+ * Validate raw SystemDb rows, silently skipping any malformed rows so a single
+ * corrupt entry cannot hide the rest of the audit trail.
+ */
+function parseAuditRows(rawRows: unknown[]): AuditLogRow[] {
+  const rows: AuditLogRow[] = [];
+  for (const raw of rawRows) {
+    const parsed = AuditLogRowSchema.safeParse(raw);
+    if (parsed.success) rows.push(parsed.data);
+  }
+  return rows;
+}
 
 /** Maximum entries to buffer before forcing a flush */
 const BUFFER_HIGH_WATER = 50;
@@ -216,8 +229,7 @@ export class AuditLogger {
         )
         .all(limit);
 
-      // Skip Zod array validation on reads since this is an internal database
-      const rows = rawRows as unknown as z.infer<typeof AuditLogRowSchema>[];
+      const rows = parseAuditRows(rawRows);
 
       return rows.map((row) => ({
         timestamp: row.timestamp,
@@ -308,8 +320,7 @@ export class AuditLogger {
       params.push(filters.offset ?? 0);
 
       const rawRows = db.prepare(sql).all(...params);
-      // Skip Zod array validation on reads since this is an internal database
-      const rows = rawRows as unknown as z.infer<typeof AuditLogRowSchema>[];
+      const rows = parseAuditRows(rawRows);
 
       const entries = rows.map((row) => ({
         timestamp: row.timestamp,

@@ -105,12 +105,11 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
           `;
           const batchedResult = await adapter.executeQuery(batchedIndexQuery);
           
-          let currentIndex: IndexEntry | null = null;
+          const grouped = new Map<string, IndexEntry>();
           for (const row of batchedResult.rows ?? []) {
             const indexName = row["indexName"] as string;
-            // eslint-disable-next-line @typescript-eslint/prefer-optional-chain
-            if (currentIndex === null || currentIndex.name !== indexName) {
-              if (currentIndex !== null) indexes.push(currentIndex);
+            let currentIndex = grouped.get(indexName);
+            if (currentIndex === undefined) {
               const sqlDef = row["sqlDef"] as string | undefined | null;
               currentIndex = {
                 name: indexName,
@@ -120,6 +119,7 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
                 isImplicit: !sqlDef,
                 isPartial: !!sqlDef && /\bWHERE\b/i.test(sqlDef),
               };
+              grouped.set(indexName, currentIndex);
             }
             if (typeof row["colName"] === "string") {
               currentIndex.columns.push(row["colName"]);
@@ -129,7 +129,7 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
               currentIndex.columns.push("<expression>");
             }
           }
-          if (currentIndex !== null) indexes.push(currentIndex);
+          indexes.push(...grouped.values());
         } catch {
           // Fallback if table-valued function isn't supported
           const indexResult = await adapter.executeQuery(indexQuery);

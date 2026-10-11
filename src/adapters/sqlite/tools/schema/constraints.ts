@@ -326,13 +326,13 @@ export function createListConstraintsTool(
              batchedResult = await adapter.executeReadQuery(batchedIndexQuery);
           }
           
-          let currentIndex: { name: string; columns: string[] } | null = null;
+          const grouped = new Map<string, { name: string; columns: string[] }>();
           for (const row of batchedResult.rows ?? []) {
             const indexName = row["indexName"] as string;
-            // eslint-disable-next-line @typescript-eslint/prefer-optional-chain
-            if (currentIndex === null || currentIndex.name !== indexName) {
-              if (currentIndex !== null) uniqueIndexes.push(currentIndex);
+            let currentIndex = grouped.get(indexName);
+            if (currentIndex === undefined) {
               currentIndex = { name: indexName, columns: [] };
+              grouped.set(indexName, currentIndex);
             }
             if (typeof row["colName"] === "string") {
               currentIndex.columns.push(row["colName"]);
@@ -340,7 +340,7 @@ export function createListConstraintsTool(
               currentIndex.columns.push("<expression>");
             }
           }
-          if (currentIndex !== null) uniqueIndexes.push(currentIndex);
+          uniqueIndexes.push(...grouped.values());
         } catch {
           // Fallback if table-valued function isn't supported
           const indexResult = await adapter.executeReadQuery(

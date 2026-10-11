@@ -271,8 +271,13 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
                   obj.rowid = pkColumns.map(pk => String(row[pk])).join("-");
                 }
               } else if (row["id"] !== undefined && row["id"] !== null) {
-                // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
-                obj.rowid = typeof row["id"] === "number" ? row["id"] : String(row["id"] as string | number);
+                const rawId = row["id"];
+                obj.rowid =
+                  typeof rawId === "number" || typeof rawId === "string"
+                    ? rawId
+                    : typeof rawId === "bigint" || typeof rawId === "boolean"
+                      ? String(rawId)
+                      : JSON.stringify(rawId);
               }
               diffs.push(obj);
             }

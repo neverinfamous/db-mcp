@@ -28,6 +28,24 @@ import {
 import { VectorSearchSchema, VectorGetSchema } from "../../schemas/vector.js";
 
 /**
+ * Return a copy of `row` without the internal vector alias column and the
+ * user-facing vector column (matched case-insensitively, first match only).
+ */
+function omitVectorColumns(
+  row: Record<string, unknown>,
+  vectorAlias: string,
+  vectorColumn: string,
+): Record<string, unknown> {
+  const expectedVectorCol = parseTableReference(vectorColumn).table.toLowerCase();
+  const vectorKey = Object.keys(row).find(
+    (k) => k !== vectorAlias && k.toLowerCase() === expectedVectorCol,
+  );
+  return Object.fromEntries(
+    Object.entries(row).filter(([k]) => k !== vectorAlias && k !== vectorKey),
+  );
+}
+
+/**
  * Vector similarity search
  */
 export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
@@ -200,14 +218,7 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
             return filtered;
           }
           // No returnColumns specified: include all except vector column (for cleaner output)
-          const cleanRow = { ...rowData };
-          // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
-          delete cleanRow[vectorAlias];
-          const expectedVectorCol = parseTableReference(input.vectorColumn).table;
-          const vectorKey = Object.keys(cleanRow).find(k => k.toLowerCase() === expectedVectorCol.toLowerCase());
-          // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
-          if (vectorKey) delete cleanRow[vectorKey];
-          return cleanRow;
+          return omitVectorColumns(rowData, vectorAlias, input.vectorColumn);
         });
 
         const response: Record<string, unknown> = {
@@ -276,13 +287,7 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
         }
         const vectorData = parseVector(rawVector);
 
-        const metadata = { ...row };
-        // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
-        delete metadata[vectorAlias];
-        const expectedVectorCol = parseTableReference(input.vectorColumn).table;
-        const vectorKey = Object.keys(metadata).find(k => k.toLowerCase() === expectedVectorCol.toLowerCase());
-        // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
-        if (vectorKey) delete metadata[vectorKey];
+        const metadata = omitVectorColumns(row, vectorAlias, input.vectorColumn);
 
         return {
           success: true,

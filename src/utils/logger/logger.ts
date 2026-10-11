@@ -29,6 +29,17 @@ const LEVEL_PRIORITY: Record<LogLevel, number> = {
   debug: 7,
 };
 
+/**
+ * Context keys rendered separately (or intentionally dropped) by formatEntry,
+ * and therefore excluded from the serialized JSON context.
+ */
+const FORMAT_EXCLUDED_CONTEXT_KEYS: ReadonlySet<string> = new Set([
+  "module",
+  "code",
+  "error",
+  "stack",
+]);
+
 // =============================================================================
 // Sanitization
 // =============================================================================
@@ -232,8 +243,12 @@ export class Logger {
 
     // Add context if present (excluding module, code, error which are handled separately)
     if (context) {
-      // eslint-disable-next-line @typescript-eslint/no-unused-vars
-      const { module, code, error, stack, ...restContext } = context;
+      const restContext: LogContext = {};
+      for (const [key, value] of Object.entries(context)) {
+        if (!FORMAT_EXCLUDED_CONTEXT_KEYS.has(key)) {
+          restContext[key] = value;
+        }
+      }
       if (Object.keys(restContext).length > 0) {
         const sanitizedContext = sanitizeContext(restContext);
         parts.push(JSON.stringify(sanitizedContext));

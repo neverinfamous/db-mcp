@@ -81,9 +81,16 @@ export function createMigrationHistoryTool(
           if (row) {
             const rec = toMigrationRecord(row);
             if (input.compact) {
-              // eslint-disable-next-line @typescript-eslint/no-unused-vars
-              const { migrationHash: _h, sourceSystem: _s, ...rest } = rec;
-              outputRecords.push(rest);
+              // Compact mode omits migrationHash and sourceSystem
+              outputRecords.push({
+                id: rec.id,
+                version: rec.version,
+                description: rec.description,
+                appliedAt: rec.appliedAt,
+                appliedBy: rec.appliedBy,
+                status: rec.status,
+                rolledBackAt: rec.rolledBackAt,
+              });
             } else {
               outputRecords.push(rec);
             }
