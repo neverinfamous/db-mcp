@@ -92,7 +92,7 @@ export function createReadQueryTool(adapter: SqliteAdapter): ToolDefinition {
       // Block mutating PRAGMAs while allowing read-only introspection PRAGMAs
       if (cleanUpper.startsWith("PRAGMA")) {
         // Assignment form (PRAGMA [schema.]name = ...) is always mutating
-        if (/^PRAGMA\s+(?:\w+\.)?\w+\s*=/i.test(sqlWithoutComments)) {
+        if (/^PRAGMA\s+(?:[a-zA-Z_0-9"[\]`]+\.)?[a-zA-Z_0-9]+\s*=/i.test(sqlWithoutComments)) {
           return {
             ...formatHandlerError(
               new ValidationError(
@@ -104,8 +104,7 @@ export function createReadQueryTool(adapter: SqliteAdapter): ToolDefinition {
           };
         }
 
-        // Extract the pragma name regardless of whether it has arguments
-        const match = /^PRAGMA\s+(?:\w+\.)?(\w+)/i.exec(sqlWithoutComments);
+        const match = /^PRAGMA\s+(?:[a-zA-Z_0-9"[\]`]+\.)?([a-zA-Z_0-9]+)/i.exec(sqlWithoutComments);
         if (match) {
           const pragmaName = (match[1] ?? "").toLowerCase();
           const readOnlyPragmas = new Set([
