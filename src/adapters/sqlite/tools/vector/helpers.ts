@@ -158,13 +158,14 @@ export function parseVector(value: unknown): number[] {
     }
   } else if (value instanceof Float32Array || value instanceof Float64Array) {
     result = Array.from(value);
-  } else if (value !== null && typeof value === "object" && ((typeof Buffer !== "undefined" && Buffer.isBuffer(value)) || value instanceof Uint8Array)) {
+  } else if (value !== null && typeof value === "object" && ((typeof Buffer !== "undefined" && Buffer.isBuffer(value)) || value instanceof Uint8Array || value instanceof ArrayBuffer)) {
     let str = "";
     try {
       if (value.byteLength > 10 * 1024 * 1024) {
-        str = new TextDecoder().decode(value.subarray(0, 1024));
+        const slice = value instanceof ArrayBuffer ? value.slice(0, 1024) : (value as Uint8Array).subarray(0, 1024);
+        str = new TextDecoder().decode(slice);
       } else {
-        str = new TextDecoder().decode(value);
+        str = new TextDecoder().decode(value as any);
       }
       const parsed: unknown = JSON.parse(str);
       if (Array.isArray(parsed)) {
@@ -178,7 +179,7 @@ export function parseVector(value: unknown): number[] {
         }
       }
       try {
-        const buffer = value instanceof Uint8Array ? value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength) : (value as unknown as ArrayBufferLike);
+        const buffer = value instanceof Uint8Array ? value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength) : value instanceof ArrayBuffer ? value : (value as unknown as ArrayBufferLike);
         const floatArray = new Float32Array(buffer);
         if (floatArray.length > 0) {
           result = Array.from(floatArray);
