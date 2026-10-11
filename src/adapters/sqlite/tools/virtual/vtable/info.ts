@@ -131,7 +131,7 @@ export function createVirtualTableInfoTool(
         const regex = new RegExp(`CREATE\\s+VIRTUAL\\s+TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?${tableRef}\\s*USING\\s*(${ident}|[^\\s(;]+)`, 'i');
         const usingMatch = regex.exec(cleanedSql);
         if (usingMatch?.[1]) {
-          moduleName = usingMatch[1].replace(/^["'`\[]+|["'`\]]+$/g, "");
+          moduleName = usingMatch[1].replace(/^["'`[]+|["'`\]]+$/g, "");
         }
 
         try {
