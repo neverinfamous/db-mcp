@@ -6,6 +6,7 @@ import { formatHandlerError, ValidationError, ConflictError } from "../../../../
 import { resolveAliases } from "../../types.js";
 import { stripSqlComments } from "../../../sqlite-helpers.js";
 import { parseLeadingStatement } from "./sql-ast.js";
+import { rowString } from "../../../../utils/row-accessors.js";
 
 /**
  * Execute a write SQL query (INSERT, UPDATE, DELETE)
@@ -213,7 +214,7 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
                          WHERE m.name IN (${placeholders}) AND lower(p.name) = '_version' LIMIT 1`;
             const versionCheck = await adapter.executeReadQuery(sql, tables);
             if (versionCheck.rows && versionCheck.rows.length > 0 && versionCheck.rows[0]) {
-              const tableName = versionCheck.rows[0]["tableName"] as string;
+              const tableName = rowString(versionCheck.rows[0], "tableName");
               return {
                 ...formatHandlerError(
                   new ConflictError(

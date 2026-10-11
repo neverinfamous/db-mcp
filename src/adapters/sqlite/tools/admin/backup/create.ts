@@ -22,6 +22,7 @@ import {
   sendProgress,
   buildProgressContext,
 } from "../../../../../utils/progress-utils.js";
+import { rowString } from "../../../../../utils/row-accessors.js";
 
 /**
  * Backup database
@@ -160,7 +161,7 @@ export function createBackupTool(adapter: SqliteAdapter): ToolDefinition {
           let journalMode = "delete";
           try {
             const modeResult = await adapter.executeReadQuery("PRAGMA journal_mode");
-            journalMode = (modeResult.rows?.[0]?.["journal_mode"] as string)?.toLowerCase() ?? "delete";
+            journalMode = rowString(modeResult.rows?.[0], "journal_mode", "delete").toLowerCase();
           } catch {
             // ignore
           }

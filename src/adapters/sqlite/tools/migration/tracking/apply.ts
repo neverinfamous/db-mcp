@@ -18,6 +18,7 @@ import {
   validateMigrationSql,
   migrationMutex,
 } from "../helpers.js";
+import { rowNumber, rowString } from "../../../../../utils/row-accessors.js";
 import {
   sendProgress,
   buildProgressContext,
@@ -66,10 +67,10 @@ export function createMigrationApplyTool(
           const existing = dupCheck.rows?.[0];
           
           // Allow retrying the exact same version if it's failed, recorded, or rolled_back
-          if (existing?.["version"] !== input.version) {
+          if (existing && rowString(existing, "version") !== input.version) {
              return {
                success: false,
-               error: `Duplicate migration: SQL matches existing migration #${String(existing?.["id"])} (version: ${existing?.["version"] as string}, status: ${existing?.["status"] as string}). Use the existing version identifier.`,
+               error: `Duplicate migration: SQL matches existing migration #${String(existing["id"])} (version: ${rowString(existing, "version")}, status: ${rowString(existing, "status")}). Use the existing version identifier.`,
                code: "DUPLICATE_MIGRATION",
                category: "domain",
                recoverable: false,
@@ -99,13 +100,13 @@ export function createMigrationApplyTool(
           if (existing?.["status"] === "applied") {
             return {
               success: false,
-              error: `Duplicate version: '${input.version}' already exists (id=${String(existing?.["id"])}, status=${existing?.["status"] as string}). Use a unique version identifier.`,
+              error: `Duplicate version: '${input.version}' already exists (id=${String(existing?.["id"])}, status=${rowString(existing, "status")}). Use a unique version identifier.`,
               code: "DUPLICATE_VERSION",
             category: "domain",
             recoverable: false,
             };
           }
-          existingId = existing?.["id"] as number;
+          existingId = existing ? rowNumber(existing, "id", 0) : undefined;
         }
 
         const formattedAppliedAt = input.appliedAt ? new Date(input.appliedAt).toISOString() : undefined;
@@ -194,8 +195,7 @@ export function createMigrationApplyTool(
                 ],
               );
             } catch (err: unknown) {
-               const insertError = err as Error;
-               const errMsg = typeof insertError?.message === 'string' ? insertError.message : "";
+               const errMsg = err instanceof Error ? err.message : String(err);
                // Ignore unique constraint errors on failure path, it failed anyway
                if (!errMsg.includes("UNIQUE constraint failed")) {
                   throw err;
@@ -203,8 +203,7 @@ export function createMigrationApplyTool(
             }
           }
           
-          const err = execError as Error;
-          const errMsg = typeof err?.message === 'string' ? err.message : "";
+          const errMsg = execError instanceof Error ? execError.message : String(execError);
           if (errMsg.includes("UNIQUE constraint failed") && errMsg.includes(MIGRATIONS_TABLE)) {
             if (errMsg.includes("migration_hash")) {
               return {

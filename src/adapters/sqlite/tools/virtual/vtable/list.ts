@@ -9,6 +9,7 @@ import { formatHandlerError } from "../../../../../utils/errors/index.js";
 import { stripSqlComments } from "../../../../sqlite-helpers.js";
 import { ListVirtualTablesSchema } from "../../../schemas/virtual.js";
 import { ListVirtualTablesOutputSchema } from "../../../schemas/virtual.js";
+import { rowString } from "../../../../../utils/row-accessors.js";
 
 export function createListVirtualTablesTool(
   adapter: SqliteAdapter,
@@ -28,7 +29,7 @@ export function createListVirtualTablesTool(
         // Retrieve all databases (main, temp, attached)
         // Use executeQuery (writer connection) because attached databases are connection-scoped to the writer
         const dbsRes = await adapter.executeQuery("PRAGMA database_list");
-        const databases = dbsRes.rows?.map(r => r["name"] as string) ?? ["main"];
+        const databases = dbsRes.rows?.map(r => rowString(r, "name")) ?? ["main"];
 
         const virtualTables: { schema: string; name: string; module: string; sql: string }[] = [];
 

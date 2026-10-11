@@ -23,6 +23,7 @@ import {
   isSpatialiteSystemIndex,
 } from "../core/index.js";
 import { DbStatSchema, type DbStatInput } from "../../schemas/virtual.js";
+import { rowString, rowNumber, rowStringOrNull } from "../../../../utils/row-accessors.js";
 
 export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
   return {
@@ -66,7 +67,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
         let allowedTablesSql = "";
         if (!input.table && input.excludeSystemTables) {
           const masterResult = await adapter.executeQuery("SELECT name, sql FROM sqlite_master WHERE type IN ('table', 'index')");
-          const allNames = masterResult.rows?.map(r => r["name"] as string) ?? [];
+          const allNames = masterResult.rows?.map(r => rowString(r, "name")) ?? [];
           
           // Detect FTS and RTREE/GEOPOLY virtual tables to properly exclude their shadow tables
           const virtualTables = masterResult.rows?.filter(r => 
@@ -75,13 +76,13 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
           ) ?? [];
 
           const ftsVirtualTables = virtualTables.filter(r => 
-            (r["sql"] as string).toUpperCase().includes("FTS")
-          ).map(r => r["name"] as string);
+            rowString(r, "sql").toUpperCase().includes("FTS")
+          ).map(r => rowString(r, "name"));
 
           const rtreeVirtualTables = virtualTables.filter(r => 
-            (r["sql"] as string).toUpperCase().includes("RTREE") || 
-            (r["sql"] as string).toUpperCase().includes("GEOPOLY")
-          ).map(r => r["name"] as string);
+            rowString(r, "sql").toUpperCase().includes("RTREE") || 
+            rowString(r, "sql").toUpperCase().includes("GEOPOLY")
+          ).map(r => rowString(r, "name"));
 
           const allowedTables = allNames.filter(name => {
             if (isSpatialiteSystemTable(name) || isSpatialiteSystemIndex(name) || name.startsWith("sqlite_")) {
@@ -152,7 +153,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
             
             const schemaPrefix = dbName === "main" ? "" : `${quoteIdentifier(dbName)}.`;
             const vtCheck = await adapter.executeReadQuery(`SELECT sql FROM ${schemaPrefix}sqlite_master WHERE type='table' AND name='${dbstatName.replace(/'/g, "''")}'`);
-            const vtSql = vtCheck?.rows?.[0]?.["sql"] as string | undefined;
+            const vtSql = rowStringOrNull(vtCheck?.rows?.[0], "sql");
             const isFts = vtSql?.toUpperCase().includes("FTS") ?? false;
             const isRtree = (vtSql?.toUpperCase().includes("RTREE") ?? false) || (vtSql?.toUpperCase().includes("GEOPOLY") ?? false);
             
@@ -182,14 +183,14 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
           for (let i = 0; i < n; i++) {
             const row = rows[i];
             if (row) {
-              const name = row["name"] as string;
+              const name = rowString(row, "name");
               tables.push({
                 name,
-                pageCount: row["page_count"] as number,
-                totalPayload: row["total_payload"] as number,
-                totalUnused: row["total_unused"] as number,
-                totalCells: row["total_cells"] as number,
-                maxPayload: row["max_payload"] as number,
+                pageCount: rowNumber(row, "page_count"),
+                totalPayload: rowNumber(row, "total_payload"),
+                totalUnused: rowNumber(row, "total_unused"),
+                totalCells: rowNumber(row, "total_cells"),
+                maxPayload: rowNumber(row, "max_payload"),
               });
             }
           }
@@ -344,7 +345,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
             );
           }
 
-          const objType = (tableCheck.rows?.[0]?.["type"] as string) ?? "table";
+          const objType = rowString(tableCheck.rows?.[0], "type", "table");
           let rowCount = 0;
           if (objType === "table") {
             // Get row count for the specific table

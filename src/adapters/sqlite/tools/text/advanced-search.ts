@@ -148,10 +148,17 @@ export function createAdvancedSearchTool(
           } else if (typeof rawValue === "number" || typeof rawValue === "boolean" || typeof rawValue === "bigint") {
             text = String(rawValue);
           } else if (rawValue !== null && rawValue !== undefined) {
-            if ((typeof Buffer !== "undefined" && Buffer.isBuffer(rawValue)) || rawValue instanceof Uint8Array) {
+            if (rawValue instanceof Uint8Array) {
               try {
-                const sliced = (rawValue as Uint8Array).subarray(0, 32768);
+                const sliced = rawValue.subarray(0, 32768);
                 text = new TextDecoder().decode(sliced);
+              } catch {
+                text = "";
+              }
+            } else if (typeof Buffer !== "undefined" && Buffer.isBuffer(rawValue)) {
+              try {
+                const sliced = rawValue.subarray(0, 32768);
+                text = sliced.toString("utf8");
               } catch {
                 text = "";
               }

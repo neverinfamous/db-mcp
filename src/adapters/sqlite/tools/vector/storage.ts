@@ -23,6 +23,7 @@ import {
   destructive,
 } from "../../../../utils/annotations.js";
 import { quoteSingleIdentifier, validateColumnType, parseTableReference, quoteIdentifier, sanitizeIdentifier } from "../../../../utils/index.js";
+import { rowString, rowStringOrNull } from "../../../../utils/row-accessors.js";
 import { formatHandlerError, ValidationError, ResourceNotFoundError } from "../../../../utils/errors/index.js";
 import {
   VectorStoreOutputSchema,
@@ -73,7 +74,7 @@ export function createVectorCreateTableTool(
         const { expectedDims, hasDimsColumn } = await validateDimensions(adapter, input.tableName, tableName);
         
         if (tableExists) {
-          const objType = tableCheck.rows?.[0]?.['type'] as string;
+          const objType = rowString(tableCheck.rows?.[0], 'type');
           if (objType !== "table") {
             throw new ValidationError(
               `Cannot create vector table '${input.tableName}' because an object of type '${objType}' already exists with that name`
@@ -193,13 +194,13 @@ export async function validateDimensions(
       `SELECT sql FROM ${quoteSingleIdentifier(schema)}.sqlite_master WHERE type='table' AND name COLLATE NOCASE = ?`,
       [table],
     );
-    ddlSql = ddlResult.rows?.[0]?.["sql"] as string | undefined;
+    ddlSql = rowStringOrNull(ddlResult.rows?.[0], "sql") ?? undefined;
   } else {
     const ddlResult = await adapter.executeReadQuery(
       `SELECT sql FROM sqlite_master WHERE type='table' AND name COLLATE NOCASE = ? UNION ALL SELECT sql FROM sqlite_temp_master WHERE type='table' AND name COLLATE NOCASE = ?`,
       [table, table],
     );
-    ddlSql = ddlResult.rows?.[0]?.["sql"] as string | undefined;
+    ddlSql = rowStringOrNull(ddlResult.rows?.[0], "sql") ?? undefined;
   }
 
   if (ddlSql) {
@@ -505,7 +506,8 @@ export function createVectorBatchStoreTool(
         
         try {
           for (const [groupKey, items] of groups.entries()) {
-            const metadataKeysArr = JSON.parse(groupKey) as string[];
+            const rawKeys = JSON.parse(groupKey);
+            const metadataKeysArr = Array.isArray(rawKeys) ? rawKeys.filter((k): k is string => typeof k === "string") : [];
             for (const key of metadataKeysArr) {
               if (coreCols.has(key.toLowerCase())) {
                 throw new ValidationError(`Metadata key '${key}' conflicts with core column`, "INVALID_METADATA");

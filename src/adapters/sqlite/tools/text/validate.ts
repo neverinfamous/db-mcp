@@ -141,7 +141,7 @@ export function createTextNormalizeTool(
                 original = "[unserializable]";
               }
             } else {
-              original = "" + (rawOriginal as string | number | boolean);
+              original = String(rawOriginal);
             }
             let normalized: string;
 
@@ -305,13 +305,14 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
               value = "[unserializable]";
             }
           } else {
-            value = "" + (rawValue as string | number | boolean);
+            value = String(rawValue);
           }
           // Do not truncate the string here, so regex validation runs on the full value
           return value;
         });
 
-        const matchResults = executeRegexSafely(patternStr, values, "match", 0, values.length, flagsStr) as boolean[];
+        const matchResultsRaw = executeRegexSafely(patternStr, values, "match", 0, values.length, flagsStr);
+        const matchResults = matchResultsRaw.map(x => x === true);
 
         const invalidRows: { value: string | null; rowid?: number | string }[] = [];
         let validCount = 0;

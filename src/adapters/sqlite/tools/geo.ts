@@ -25,6 +25,7 @@ import {
   GeoBoundingBoxOutputSchema,
   GeoClusterOutputSchema,
 } from "../schemas/geo.js";
+import { rowNumber } from "../../../utils/row-accessors.js";
 import { validateColumnsExist } from "./column-validation.js";
 
 /**
@@ -304,7 +305,7 @@ function createGeoNearbyTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
         
-        nearby.sort((a, b) => (a["distance"] as number) - (b["distance"] as number));
+        nearby.sort((a, b) => rowNumber(a, "distance") - rowNumber(b, "distance"));
         const limitedNearby = nearby.slice(0, input.limit);
 
         // Strip internally-added lat/lon columns when returnColumns was specified

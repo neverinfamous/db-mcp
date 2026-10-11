@@ -26,6 +26,7 @@ import {
   AlterTableOutputSchema,
 } from "../../schemas/schema.js";
 import { validateQuery } from "../../../query-validation.js";
+import { rowString } from "../../../../utils/row-accessors.js";
 
 /**
  * Format a default value for SQL.
@@ -61,12 +62,13 @@ async function formatDefaultValue(value: unknown, adapter: SqliteAdapter): Promi
       // Literal string value - quote it
       return `'${value.replace(/'/g, "''")}'`;
     }
-  } else if (value instanceof Uint8Array || (typeof Buffer !== 'undefined' && Buffer.isBuffer(value))) {
+  } else if (value instanceof Uint8Array) {
+    // Buffer is a Uint8Array subclass, so this branch also covers Node Buffers
     let hex: string;
     if (typeof Buffer !== 'undefined') {
-      hex = Buffer.from(value as Uint8Array).toString("hex").toUpperCase();
+      hex = Buffer.from(value).toString("hex").toUpperCase();
     } else {
-      hex = Array.from(value as Uint8Array)
+      hex = Array.from(value)
         .map((b) => b.toString(16).padStart(2, "0"))
         .join("")
         .toUpperCase();
@@ -126,7 +128,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
       let found = false;
 
       const dbListRes = await adapter.executeReadQuery("PRAGMA database_list");
-      const dbs = (dbListRes.rows ?? []).map((r) => r["name"] as string);
+      const dbs = (dbListRes.rows ?? []).map((r) => rowString(r, "name"));
       
       if (parsed.schema !== undefined) {
         const res = await adapter.executeReadQuery(
@@ -136,8 +138,8 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
         if (res.rows && res.rows.length > 0) {
           const row = res.rows[0];
           if (row) {
-            actualTableName = row["name"] as string;
-            resourceType = row["type"] as string;
+            actualTableName = rowString(row, "name");
+            resourceType = rowString(row, "type");
             found = true;
           }
         }
@@ -154,8 +156,8 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
             if (row) {
               resolvedSchema = db;
               schemaPrefix = `${quoteSingleIdentifier(db)}.`;
-              actualTableName = row["name"] as string;
-              resourceType = row["type"] as string;
+              actualTableName = rowString(row, "name");
+              resourceType = rowString(row, "type");
               found = true;
               break;
             }
@@ -240,7 +242,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
               `PRAGMA ${schemaPrefix}table_info(${quoteSingleIdentifier(actualTableName)})`,
             );
             const existingCols = (colCheck.rows ?? []).map(
-              (r) => r["name"] as string,
+              (r) => rowString(r, "name"),
             );
             const colStr = input.column;
             if (existingCols.some(c => c.toLowerCase() === colStr.toLowerCase())) {
@@ -390,7 +392,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
               `PRAGMA ${schemaPrefix}table_info(${quoteSingleIdentifier(actualTableName)})`,
             );
             const colNames = (colInfo.rows ?? []).map(
-              (r) => r["name"] as string,
+              (r) => rowString(r, "name"),
             );
             const renameColStr = input.column;
             const sourceCol = colNames.find(c => c.toLowerCase() === renameColStr.toLowerCase());
@@ -448,7 +450,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
               `PRAGMA ${schemaPrefix}table_info(${quoteSingleIdentifier(actualTableName)})`,
             );
             const dropColNames = (dropColInfo.rows ?? []).map(
-              (r) => r["name"] as string,
+              (r) => rowString(r, "name"),
             );
             const dropColStr = input.column;
             const dropColTarget = dropColNames.find(c => c.toLowerCase() === dropColStr.toLowerCase());
@@ -520,7 +522,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
               `SELECT name FROM ${schemaPrefix}sqlite_master WHERE name COLLATE NOCASE = ?`,
               [newTableNameStr],
             );
-            const foundNames = newTableCheck.rows?.map(r => r["name"] as string) ?? [];
+            const foundNames = newTableCheck.rows?.map(r => rowString(r, "name")) ?? [];
             if (foundNames.some(n => n.toLowerCase() === newTableNameStr.toLowerCase() && n.toLowerCase() !== actualTableName.toLowerCase())) {
               return {
                 ...formatHandlerError(

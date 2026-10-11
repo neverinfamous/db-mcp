@@ -23,6 +23,7 @@ import {
   ValidationError,
   PermissionError,
 } from "../../../../utils/errors/index.js";
+import { rowNumber, rowString } from "../../../../utils/row-accessors.js";
 import { isSpatialiteSystemIndex } from "../core/index.js";
 import { validateTableExists } from "../column-validation.js";
 import {
@@ -190,10 +191,8 @@ export function createVerifyBackupTool(adapter: SqliteAdapter): ToolDefinition {
             `PRAGMA ${alias}.page_size`,
           );
 
-          const pageCount =
-            (pageCountResult.rows?.[0]?.["page_count"] as number) ?? 0;
-          const pageSize =
-            (pageSizeResult.rows?.[0]?.["page_size"] as number) ?? 0;
+          const pageCount = rowNumber(pageCountResult.rows?.[0], "page_count");
+          const pageSize = rowNumber(pageSizeResult.rows?.[0], "page_size");
 
           let isOk = false;
           let messages: string[] = [];
@@ -201,9 +200,9 @@ export function createVerifyBackupTool(adapter: SqliteAdapter): ToolDefinition {
             const integrityResult = await adapter.executeQuery(
               `PRAGMA ${alias}.integrity_check(10)`,
             );
-            messages = (integrityResult.rows ?? []).map(
-              (r) => r["integrity_check"],
-            ) as string[];
+            messages = (integrityResult.rows ?? []).map((r) =>
+              rowString(r, "integrity_check"),
+            );
             isOk = messages.length === 1 && messages[0] === "ok";
           } catch (e: unknown) {
             messages = [e instanceof Error ? e.message : String(e)];
@@ -260,7 +259,7 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
           tableNameStr = resolved.table;
         } else {
           const dbsResult = await adapter.executeQuery("pragma database_list");
-          schemas = (dbsResult.rows ?? []).map((row) => row["name"] as string);
+          schemas = (dbsResult.rows ?? []).map((row) => rowString(row, "name"));
         }
 
         let sql = "";
@@ -303,7 +302,7 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
         // Filter out system indexes first to avoid unnecessary queries
         const validIndexes = [];
         for (const row of rawIndexes) {
-          const indexName = row["name"] as string;
+          const indexName = rowString(row, "name");
           if (input.excludeSystemIndexes && (isSpatialiteSystemIndex(indexName) || indexName.toLowerCase().startsWith("sqlite_autoindex_"))) {
             continue;
           }
@@ -313,8 +312,8 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
         for (let i = 0; i < validIndexes.length; i += BATCH_SIZE) {
           const batch = validIndexes.slice(i, i + BATCH_SIZE);
           const queryParts = batch.map((row) => {
-            const idxName = (row["name"] as string).replace(/'/g, "''");
-            const idxSchema = row["schema"] as string;
+            const idxName = rowString(row, "name").replace(/'/g, "''");
+            const idxSchema = rowString(row, "schema");
             return `SELECT '${idxSchema.replace(/'/g, "''")}' as schemaName, '${idxName}' as idxName, seqno, name as colName FROM ${quoteIdentifier(idxSchema)}.pragma_index_info('${idxName}')`;
           });
           
@@ -323,8 +322,8 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
           try {
             const colResult = await adapter.executeQuery(queryParts.join(" UNION ALL "));
             for (const cRow of colResult.rows ?? []) {
-              const idxName = cRow["idxName"] as string;
-              const schemaName = cRow["schemaName"] as string;
+              const idxName = rowString(cRow, "idxName");
+              const schemaName = rowString(cRow, "schemaName");
               const key = JSON.stringify([schemaName, idxName]);
               let cols = columnsByIndex.get(key);
               if (!cols) {
@@ -341,8 +340,8 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
           } catch {
             // Fallback to sequential if UNION ALL table-valued functions fail on older SQLite
             for (const row of batch) {
-              const idxName = row["name"] as string;
-              const idxSchema = row["schema"] as string;
+              const idxName = rowString(row, "name");
+              const idxSchema = rowString(row, "schema");
               try {
                 const infoRes = await adapter.executeQuery(
                   `PRAGMA ${quoteIdentifier(idxSchema)}.index_info(${quoteSingleIdentifier(idxName)})`
@@ -363,11 +362,13 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
 
-        const tablesSet = new Set<string>();
+        const tablesMap = new Map<string, [string, string]>();
         for (const row of validIndexes) {
-          tablesSet.add(JSON.stringify([row["schema"], row["table"]]));
+          const tblSchema = rowString(row, "schema");
+          const tblName = rowString(row, "table");
+          tablesMap.set(JSON.stringify([tblSchema, tblName]), [tblSchema, tblName]);
         }
-        const tableEntries = Array.from(tablesSet).map(s => JSON.parse(s) as [string, string]);
+        const tableEntries = Array.from(tablesMap.values());
 
         const indexMetadata = new Map<string, { unique: boolean; partial: boolean }>();
         for (let i = 0; i < tableEntries.length; i += BATCH_SIZE) {
@@ -382,7 +383,7 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
           try {
             const listResult = await adapter.executeQuery(queryParts.join(" UNION ALL "));
             for (const lRow of listResult.rows ?? []) {
-              const schemaName = lRow["schemaName"] as string;
+              const schemaName = rowString(lRow, "schemaName");
               const key = JSON.stringify([schemaName, lRow["name"]]);
               indexMetadata.set(key, {
                 unique: Boolean(lRow["unique"]),
@@ -409,9 +410,9 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         for (const row of validIndexes) {
-          const indexName = row["name"] as string;
-          const tableName = row["table"] as string;
-          const schemaName = row["schema"] as string;
+          const indexName = rowString(row, "name");
+          const tableName = rowString(row, "table");
+          const schemaName = rowString(row, "schema");
           const key = JSON.stringify([schemaName, indexName]);
           
           const meta = indexMetadata.get(key) ?? { unique: false, partial: false };

@@ -2,6 +2,7 @@ import type { IndexInfo, SchemaInfo, TableInfo } from "../../types/index.js";
 import { DbMcpError, ErrorCategory } from "../../utils/errors/index.js";
 import { quoteIdentifier } from "../../utils/index.js";
 import type { NativeSqliteAdapter } from "./native-sqlite-adapter.js";
+import { rowString, rowStringOrNull } from "../../utils/row-accessors.js";
 
 /**
  * Get schema information
@@ -137,8 +138,8 @@ export async function listTables(
          vBatch
       );
       for (const row of vBatchedResult.rows ?? []) {
-        const tableName = row["tableName"] as string;
-        const columnName = row["columnName"] as string | null;
+        const tableName = rowString(row, "tableName");
+        const columnName = rowStringOrNull(row, "columnName");
         if (columnName) {
           const tableInfo = tableMap.get(tableName);
           if (tableInfo) {

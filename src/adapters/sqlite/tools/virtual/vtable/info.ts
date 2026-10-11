@@ -9,6 +9,7 @@ import { formatHandlerError, ResourceNotFoundError, ValidationError } from "../.
 import { stripSqlComments } from "../../../../sqlite-helpers.js";
 import { VirtualTableInfoSchema } from "../../../schemas/virtual.js";
 import { VirtualTableInfoOutputSchema } from "../../../schemas/virtual.js";
+import { rowString } from "../../../../../utils/row-accessors.js";
 
 export function createVirtualTableInfoTool(
   adapter: SqliteAdapter,
@@ -38,7 +39,7 @@ export function createVirtualTableInfoTool(
         let safeSchemaPrefix = schemaPart ? quoteSingleIdentifier(schemaPart) + "." : "";
 
         const dbsResult = await adapter.executeReadQuery("PRAGMA database_list");
-        const dbNames = dbsResult.rows ? dbsResult.rows.map((row: { name?: unknown }) => row.name as string) : [];
+        const dbNames = dbsResult.rows ? dbsResult.rows.map((row: Record<string, unknown>) => rowString(row, "name")) : [];
 
         const targetSchemas: string[] = [];
         if (schemaPart) {

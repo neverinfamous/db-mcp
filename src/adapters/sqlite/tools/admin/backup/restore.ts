@@ -20,6 +20,7 @@ import {
   buildProgressContext,
   sendProgress,
 } from "../../../../../utils/progress-utils.js";
+import { rowString } from "../../../../../utils/row-accessors.js";
 import { RestoreOutputSchema } from "../../../schemas/admin.js";
 import { RestoreSchema } from "../../../schemas/admin.js";
 
@@ -252,7 +253,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
         let messages: string[] = [];
         try {
           const integrityResult = await adapter.executeQuery(`PRAGMA ${alias}.integrity_check(1)`);
-          messages = (integrityResult.rows ?? []).map((r) => r["integrity_check"] as string);
+          messages = (integrityResult.rows ?? []).map((r) => rowString(r, "integrity_check"));
         } catch (e: unknown) {
           messages = [e instanceof Error ? e.message : String(e)];
         }
@@ -291,16 +292,16 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
           );
 
           for (const row of allMainObjects.rows ?? []) {
-            const type = row["type"] as string;
-            const name = row["name"] as string;
+            const type = rowString(row, "type");
+            const name = rowString(row, "name");
             if (type !== 'table') {
               await adapter.rawQuery(`DROP ${type.toUpperCase()} IF EXISTS main.${quoteSingleIdentifier(name)}`, undefined).catch(() => { /* ignore */ });
             }
           }
 
           for (const row of allMainObjects.rows ?? []) {
-            const type = row["type"] as string;
-            const name = row["name"] as string;
+            const type = rowString(row, "type");
+            const name = rowString(row, "name");
             if (type === 'table') {
               await adapter.rawQuery(`DROP TABLE IF EXISTS main.${quoteSingleIdentifier(name)}`, undefined).catch(() => { /* ignore */ });
             }
@@ -320,10 +321,10 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
 
           const virtualTableNames = new Set<string>();
           for (const row of allBackupTables.rows ?? []) {
-            const sql = row["sql"] as string;
+            const sql = rowString(row, "sql");
             const cleanSql = sql ? sql.replace(/\/\*[\s\S]*?\*\//g, "").replace(/--.*$/gm, "").trim() : "";
             if (/^CREATE\s+VIRTUAL\s+TABLE/i.test(cleanSql)) {
-              virtualTableNames.add(row["name"] as string);
+              virtualTableNames.add(rowString(row, "name"));
             }
           }
 
@@ -346,7 +347,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
           };
 
           for (const row of allBackupTables.rows ?? []) {
-            const name = row["name"] as string;
+            const name = rowString(row, "name");
             if (virtualTableNames.has(name)) {
               backupVirtualTables.rows.push(row);
             } else if (!isShadowTable(name)) {
@@ -356,8 +357,8 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
 
           if (adapter.isNativeBackend()) {
             for (const row of backupVirtualTables.rows ?? []) {
-              const tableName = row["name"] as string;
-              const createSql = row["sql"] as string;
+              const tableName = rowString(row, "name");
+              const createSql = rowString(row, "sql");
               const quotedName = quoteSingleIdentifier(tableName);
 
               try {
@@ -380,7 +381,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
                   const xinfoResult = await adapter.executeQuery(`PRAGMA ${alias}.table_xinfo('${escapedTableName}')`);
                   const validColumns = (xinfoResult.rows ?? [])
                     .filter((col) => col["hidden"] === 0)
-                    .map((col) => quoteSingleIdentifier(col["name"] as string));
+                    .map((col) => quoteSingleIdentifier(rowString(col, "name")));
 
                   if (validColumns.length > 0) {
                     // Explicitly include rowid if possible to maintain stable rowids
@@ -403,8 +404,8 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
             }
           } else {
             for (const row of backupVirtualTables.rows ?? []) {
-              const tableName = row["name"] as string;
-              const createSql = row["sql"] as string;
+              const tableName = rowString(row, "name");
+              const createSql = rowString(row, "sql");
               const moduleMatch = /USING\s+(\w+)/i.exec(createSql);
               const moduleName = moduleMatch?.[1] ?? "unknown";
               skippedTables.push(
@@ -415,8 +416,8 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
 
           let tablesScript = "";
           for (const row of tablesResult.rows ?? []) {
-            const tableName = row["name"] as string;
-            const createSql = row["sql"] as string;
+            const tableName = rowString(row, "name");
+            const createSql = rowString(row, "sql");
             const quotedName = quoteSingleIdentifier(tableName);
 
             if (!createSql) continue;
@@ -437,7 +438,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
             const xinfoResult = await adapter.executeQuery(`PRAGMA ${alias}.table_xinfo('${escapedTableName}')`);
             const validColumns = (xinfoResult.rows ?? [])
               .filter((col) => col["hidden"] === 0)
-              .map((col) => quoteSingleIdentifier(col["name"] as string));
+              .map((col) => quoteSingleIdentifier(rowString(col, "name")));
 
             const cleanSql = createSql ? createSql.replace(/\/\*[\s\S]*?\*\//g, "").replace(/--.*$/gm, "").replace(/'[^']*'/g, "''") : "";
             const hasWithoutRowid = /\bWITHOUT\s+ROWID\b/i.test(cleanSql);
@@ -465,8 +466,8 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
            AND name IN ('sqlite_sequence', 'sqlite_stat1', 'sqlite_stat4')`
         );
         for (const row of systemTablesResult.rows ?? []) {
-          const sysTable = row["name"] as string;
-          const createSql = row["sql"] as string;
+          const sysTable = rowString(row, "name");
+          const createSql = rowString(row, "sql");
           try {
             if (createSql) {
               await adapter.executeScript(createSql).catch(() => { /* ignore if already exists */ });
@@ -491,8 +492,8 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
         );
 
         for (const row of indexesResult.rows ?? []) {
-          const createSql = row["sql"] as string;
-          const name = row["name"] as string;
+          const createSql = rowString(row, "sql");
+          const name = rowString(row, "name");
           if (!createSql) continue;
           try {
             validateDdl(createSql, "index", name);
@@ -511,8 +512,8 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
         );
 
         for (const row of viewsResult.rows ?? []) {
-          const viewName = row["name"] as string;
-          const createSql = row["sql"] as string;
+          const viewName = rowString(row, "name");
+          const createSql = rowString(row, "sql");
           if (!createSql) continue;
           const quotedViewName = quoteSingleIdentifier(viewName);
           try {
@@ -532,8 +533,8 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
         );
 
         for (const row of triggersResult.rows ?? []) {
-          const createSql = row["sql"] as string;
-          const name = row["name"] as string;
+          const createSql = rowString(row, "sql");
+          const name = rowString(row, "name");
           if (!createSql) continue;
           try {
             validateDdl(createSql, "trigger", name, input.allowTriggers);

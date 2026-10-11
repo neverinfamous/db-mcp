@@ -201,7 +201,7 @@ export function createRegexExtractTool(adapter: SqliteAdapter): ToolDefinition {
                 value = "[unserializable]";
               }
             } else {
-              value = ("" + (rawValue as string | number | boolean));
+              value = String(rawValue);
             }
             return value;
           });
@@ -339,7 +339,7 @@ export function createRegexMatchTool(adapter: SqliteAdapter): ToolDefinition {
                 value = "[unserializable]";
               }
             } else {
-              value = ("" + (rawValue as string | number | boolean));
+              value = String(rawValue);
             }
             return value;
           });
@@ -485,7 +485,7 @@ export function createTextSplitTool(adapter: SqliteAdapter): ToolDefinition {
                   original = "[unserializable]";
                 }
               } else {
-                original = "" + (rawValue as string | number | boolean);
+                original = String(rawValue);
               }
               if (original.length > 500000) {
                 original = original.substring(0, 500000);

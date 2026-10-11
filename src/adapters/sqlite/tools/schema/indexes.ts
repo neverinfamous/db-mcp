@@ -33,6 +33,7 @@ import {
   DropIndexOutputSchema,
 } from "../../schemas/schema.js";
 import { isSpatialiteSystemIndex, isSpatialiteSystemTable } from "./system-filters.js";
+import { rowString, rowStringOrNull } from "../../../../utils/row-accessors.js";
 
 /**
  * Get indexes
@@ -76,7 +77,7 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
         }
       } else {
         const dbsResult = await adapter.executeReadQuery("pragma database_list");
-        const schemas = (dbsResult.rows ?? []).map((row) => row["name"] as string);
+        const schemas = (dbsResult.rows ?? []).map((row) => rowString(row, "name"));
         const queries = schemas.map((schema) => {
           if (schema.toLowerCase() === "temp") {
             return `SELECT 'temp' AS schema_name, name, tbl_name, sql FROM sqlite_temp_master WHERE type = 'index'`;
@@ -142,10 +143,10 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
       for (let i = 0; i < n; i++) {
         const row = rows[i];
         if (row !== undefined) {
-          const schema_name = row["schema_name"] as string;
-          const sql = row["sql"] as string | null | undefined;
-          const name = row["name"] as string;
-          const table = row["tbl_name"] as string;
+          const schema_name = rowString(row, "schema_name");
+          const sql = rowStringOrNull(row, "sql");
+          const name = rowString(row, "name");
+          const table = rowString(row, "tbl_name");
           
           const key = `${schema_name}|${name}|${table}`;
           if (seen.has(key)) continue;
@@ -154,7 +155,7 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
           let partial = false;
           let unique = name.startsWith("sqlite_autoindex_");
           
-          if (sql !== null && sql !== undefined && sql !== "") {
+          if (sql !== null && sql !== "") {
             // Strip string literals and comments to avoid false positives matching ") WHERE " inside strings
             const strippedSql = sql
               .replace(/'(?:[^']|'')*'/g, '')
@@ -323,7 +324,7 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
           if (existsResult.rows !== undefined && existsResult.rows.length > 0) {
             const firstRow = existsResult.rows[0];
             if (firstRow !== undefined) {
-              const existingTable = firstRow["tbl_name"] as string;
+              const existingTable = rowString(firstRow, "tbl_name");
               if (existingTable.toLowerCase() !== actualTableName.toLowerCase()) {
                 return formatHandlerError(
                   new ValidationError(
@@ -431,7 +432,7 @@ export function createDropIndexTool(adapter: SqliteAdapter): ToolDefinition {
         queryParams = [actualIndexName];
       } else {
         const dbsResult = await adapter.executeReadQuery("pragma database_list");
-        const schemas = (dbsResult.rows ?? []).map((row) => row["name"] as string);
+        const schemas = (dbsResult.rows ?? []).map((row) => rowString(row, "name"));
         const queries = schemas.map((schema) => {
           if (schema.toLowerCase() === "temp") {
             return `SELECT 'temp' as schema_name FROM sqlite_temp_master WHERE type='index' AND name=? COLLATE NOCASE`;
@@ -462,7 +463,7 @@ export function createDropIndexTool(adapter: SqliteAdapter): ToolDefinition {
       if (indexExists && resolvedSchema === null) {
           const firstRow = checkResult.rows !== undefined ? checkResult.rows[0] : undefined;
           if (firstRow !== undefined) {
-             resolvedSchema = firstRow["schema_name"] as string;
+             resolvedSchema = rowString(firstRow, "schema_name");
           }
       }
 

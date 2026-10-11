@@ -23,6 +23,7 @@ import {
 } from "../../../schemas/introspection.js";
 import { isSpatialiteSystemTable, isSpatialiteSystemView, isSpatialiteSystemIndex } from "../../schema/tables.js";
 import { quoteSingleIdentifier } from "../../../../../utils/index.js";
+import { rowString, rowNumber } from "../../../../../utils/row-accessors.js";
 
 // =============================================================================
 // Types
@@ -72,7 +73,7 @@ export async function captureSchemaSnapshot(
     const tablesResult = await adapter.executeReadQuery(
       `SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_mcp_%' ORDER BY name`,
     );
-    let tablesList = (tablesResult.rows ?? []).map((r) => r["name"] as string);
+    let tablesList = (tablesResult.rows ?? []).map((r) => rowString(r, "name"));
 
     const shadowTables = new Set<string>();
     const virtualTableNames = new Set<string>();
@@ -80,9 +81,9 @@ export async function captureSchemaSnapshot(
       const sqlQuery = `SELECT name, sql FROM sqlite_master WHERE type='table'`;
       const sqlResult = await adapter.executeReadQuery(sqlQuery);
       for (const r of sqlResult.rows ?? []) {
-        const sql = r["sql"] as string;
+        const sql = rowString(r, "sql");
         if (sql && /^\s*CREATE\s+VIRTUAL\s+TABLE/i.test(sql)) {
-          const v = r["name"] as string;
+          const v = rowString(r, "name");
           virtualTableNames.add(v);
           shadowTables.add(`${v}_data`);
           shadowTables.add(`${v}_idx`);
@@ -140,7 +141,7 @@ export async function captureSchemaSnapshot(
         const rows = batchResult.rows ?? [];
         for (const t of batch) columnsByTable.set(t, []);
         for (const row of rows) {
-          const tName = row["tableName"] as string;
+          const tName = rowString(row, "tableName");
           const existing = columnsByTable.get(tName) ?? [];
           existing.push(row);
           columnsByTable.set(tName, existing);
@@ -168,7 +169,7 @@ export async function captureSchemaSnapshot(
             batch
           );
           for (const row of vBatchedResult.rows ?? []) {
-            const tName = row["tableName"] as string;
+            const tName = rowString(row, "tableName");
             if (!columnsByTable.has(tName)) {
               columnsByTable.set(tName, []);
             }
@@ -207,10 +208,10 @@ export async function captureSchemaSnapshot(
         try {
           const cols = columnsByTable.get(tableName) ?? [];
           const columns = cols.map((c) => ({
-            name: c["name"] as string,
+            name: rowString(c, "name"),
             type: typeof c["type"] === "string" ? c["type"] : "UNKNOWN",
-            nullable: (c["notnull"] as number) === 0,
-            primaryKey: (c["pk"] as number) > 0,
+            nullable: rowNumber(c, "notnull") === 0,
+            primaryKey: rowNumber(c, "pk") > 0,
             defaultValue: c["dflt_value"] ?? undefined,
           }));
           tableEntry["columnCount"] = columns.length;
@@ -240,9 +241,9 @@ export async function captureSchemaSnapshot(
     );
     const views: { name: string; sql: string }[] = [];
     for (const v of viewsResult.rows ?? []) {
-      const name = v["name"] as string;
+      const name = rowString(v, "name");
       if (excludeSystem && isSpatialiteSystemView(name)) continue;
-      views.push({ name, sql: v["sql"] as string });
+      views.push({ name, sql: rowString(v, "sql") });
     }
     snapshot["views"] = views;
     stats.views = views.length;
@@ -254,15 +255,15 @@ export async function captureSchemaSnapshot(
     );
     const indexes: { name: string; table: string; unique: boolean; sql: string }[] = [];
     for (const idx of indexResult.rows ?? []) {
-      const name = idx["name"] as string;
-      const table = idx["tbl_name"] as string;
+      const name = rowString(idx, "name");
+      const table = rowString(idx, "tbl_name");
       if (excludeSystem && (isSpatialiteSystemIndex(name) || isSpatialiteSystemTable(table))) continue;
       
       indexes.push({
         name,
         table,
-        unique: /CREATE\s+UNIQUE\s+INDEX/i.test((idx["sql"] as string) || ""),
-        sql: idx["sql"] as string,
+        unique: /CREATE\s+UNIQUE\s+INDEX/i.test(rowString(idx, "sql")),
+        sql: rowString(idx, "sql"),
       });
     }
     snapshot["indexes"] = indexes;
@@ -275,14 +276,14 @@ export async function captureSchemaSnapshot(
     );
     const triggers: { name: string; table: string; sql: string }[] = [];
     for (const t of trigResult.rows ?? []) {
-      const name = t["name"] as string;
-      const table = t["tbl_name"] as string;
+      const name = rowString(t, "name");
+      const table = rowString(t, "tbl_name");
       if (excludeSystem && isSpatialiteSystemTable(table)) continue;
       
       triggers.push({
         name,
         table,
-        sql: t["sql"] as string,
+        sql: rowString(t, "sql"),
       });
     }
     snapshot["triggers"] = triggers;

@@ -10,6 +10,7 @@ import {
   MigrationStatusOutputSchema,
 } from "../../../schemas/migration.js";
 import { MIGRATIONS_TABLE, isMigrationTableInitialized } from "../helpers.js";
+import { rowString, rowStringOrNull } from "../../../../../utils/row-accessors.js";
 
 export function createMigrationStatusTool(
   adapter: SqliteAdapter,
@@ -61,7 +62,7 @@ export function createMigrationStatusTool(
           failed: 0,
         };
         for (const row of countsResult.rows ?? []) {
-          const status = (row["status"] as string) ?? "";
+          const status = rowString(row, "status");
           const cnt = Number(row["cnt"]);
           counts.total += cnt;
           if (status === "applied") counts.applied = cnt;
@@ -74,14 +75,14 @@ export function createMigrationStatusTool(
           `SELECT DISTINCT source_system FROM "${MIGRATIONS_TABLE}" WHERE source_system IS NOT NULL ORDER BY source_system LIMIT 50`,
         );
         const sourceSystems = (systemsResult.rows ?? []).map(
-          (r) => r["source_system"] as string,
+          (r) => rowString(r, "source_system"),
         );
 
         return {
           success: true,
           initialized: true,
-          latestVersion: (latest?.["version"] as string) ?? null,
-          latestAppliedAt: (latest?.["applied_at"] as string) ?? null,
+          latestVersion: latest ? rowStringOrNull(latest, "version") : null,
+          latestAppliedAt: latest ? rowStringOrNull(latest, "applied_at") : null,
           counts,
           sourceSystems,
         };

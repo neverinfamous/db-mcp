@@ -26,6 +26,7 @@ import {
 } from "../../../../utils/errors/index.js";
 import { resolveAliases } from "../../types.js";
 import { isArrayBuffer } from "../../../../utils/type-guards.js";
+import { rowNumber, rowString } from "../../../../utils/row-accessors.js";
 import {
   CreateTableOutputSchema,
   ListTablesOutputSchema,
@@ -517,7 +518,7 @@ export function createDescribeTableTool(
           if (xinfoResult.rows && xinfoResult.rows.length > 0) {
             const xinfoMap = new Map<string, number>();
             for (const row of xinfoResult.rows) {
-              xinfoMap.set(row["name"] as string, row["hidden"] as number);
+              xinfoMap.set(rowString(row, "name"), rowNumber(row, "hidden"));
             }
 
             // Check if there are any generated columns
@@ -537,12 +538,12 @@ export function createDescribeTableTool(
                 ddlQuery = `SELECT sql FROM ${quoteSingleIdentifier(schemaName)}.sqlite_master WHERE type IN ('table', 'view') AND name = ${safeLiteral} COLLATE NOCASE`;
               }
               const ddlResult = await adapter.executeReadQuery(ddlQuery);
-              const ddl = (ddlResult.rows?.[0]?.["sql"] as string) ?? "";
+              const ddl = rowString(ddlResult.rows?.[0], "sql");
 
               // Add columns from xinfoResult that are missing in enrichedColumns (e.g. generated columns hidden by table_info)
               for (const row of xinfoResult.rows) {
-                const colName = row["name"] as string;
-                const hidden = row["hidden"] as number;
+                const colName = rowString(row, "name");
+                const hidden = rowNumber(row, "hidden");
 
                 if (hidden === SQLITE_PRAGMA_COLUMN_HIDDEN_VIRTUAL || hidden === SQLITE_PRAGMA_COLUMN_HIDDEN_STORED) {
                   let enriched = enrichedColumns.find(
@@ -550,8 +551,8 @@ export function createDescribeTableTool(
                   );
                   if (!enriched) {
                     enriched = {
-                      name: row["name"] as string,
-                      type: row["type"] as string,
+                      name: colName,
+                      type: rowString(row, "type"),
                       nullable: row["notnull"] === SQLITE_PRAGMA_NULLABLE,
                       primaryKey: row["pk"] === SQLITE_PRAGMA_IS_PK,
                       defaultValue: row["dflt_value"],

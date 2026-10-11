@@ -2,7 +2,7 @@ import type { RequestContext, ToolDefinition } from "../../../../types/index.js"
 import { writeFs } from "../../../../utils/annotations.js";
 import { formatHandlerError, ValidationError } from "../../../../utils/errors/index.js";
 import { sanitizeIdentifier, validateIdentifier } from "../../../../utils/index.js";
-import { isRecord } from "../../../../utils/type-guards.js";
+import { isRecord, isArrayBuffer } from "../../../../utils/type-guards.js";
 import { SpatialiteImportOutputSchema } from "../../../sqlite/schemas/index.js";
 import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
 import { ensureSpatialite } from "./loader.js";
@@ -308,8 +308,16 @@ function processAdditionalData(
     if (finalValue !== null && typeof finalValue === "object") {
       if (Buffer.isBuffer(finalValue)) {
         // leave as is
-      } else if (ArrayBuffer.isView(finalValue) || Object.prototype.toString.call(finalValue) === "[object ArrayBuffer]" || Object.prototype.toString.call(finalValue) === "[object Uint8Array]") {
-        finalValue = Buffer.from(finalValue as ArrayBuffer);
+      } else if (isArrayBuffer(finalValue)) {
+        finalValue = Buffer.from(finalValue);
+      } else if (ArrayBuffer.isView(finalValue)) {
+        finalValue = Buffer.from(finalValue.buffer, finalValue.byteOffset, finalValue.byteLength);
+      } else if (Object.prototype.toString.call(finalValue) === "[object Uint8Array]") {
+        // Fallback for strange realms
+        const arr = finalValue as unknown;
+        if (ArrayBuffer.isView(arr)) {
+          finalValue = Buffer.from(arr.buffer, arr.byteOffset, arr.byteLength);
+        }
       } else if (finalValue !== null && typeof finalValue === "object" && 'type' in finalValue && finalValue.type === 'Buffer') {
         if (!('data' in finalValue)) {
           return { success: false, error: `Invalid buffer data format for column: '${key}': missing data` };
@@ -330,11 +338,11 @@ function processAdditionalData(
           return { success: false, error: `Invalid buffer data format for column: '${key}'` };
         }
       } else if (finalValue instanceof Date || Object.prototype.toString.call(finalValue) === "[object Date]") {
-        const timeValue = finalValue instanceof Date ? finalValue.getTime() : new Date(finalValue as string | number | Date).getTime();
+        const timeValue = finalValue instanceof Date ? finalValue.getTime() : new Date(String(finalValue)).getTime();
         if (isNaN(timeValue)) {
           return { success: false, error: `Invalid date value for column: '${key}'` };
         }
-        finalValue = new Date(finalValue as string | number | Date).toISOString();
+        finalValue = new Date(String(finalValue)).toISOString();
       } else {
         try {
           finalValue = JSON.stringify(finalValue);

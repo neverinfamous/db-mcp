@@ -20,6 +20,7 @@ import {
   StatsHistogramOutputSchema,
   HistogramSchema,
 } from "../../schemas/stats.js";
+import { rowNumber } from "../../../../utils/row-accessors.js";
 
 /**
  * Histogram
@@ -65,8 +66,7 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
           queryParams1,
         );
         const rawMin = minMaxResult.rows?.[0]?.["min_val"];
-        const rawMax = minMaxResult.rows?.[0]?.["max_val"];
-        const rowCount = (minMaxResult.rows?.[0]?.["cnt"] as number) ?? 0;
+        const rowCount = rowNumber(minMaxResult.rows?.[0], "cnt", 0);
 
         // Empty table or no non-null values: return empty buckets
         if (rowCount === 0 || rawMin === null || rawMin === undefined) {
@@ -79,8 +79,8 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
           };
         }
 
-        const minVal = rawMin as number;
-        const maxVal = (rawMax as number) ?? 0;
+        const minVal = rowNumber(minMaxResult.rows?.[0], "min_val");
+        const maxVal = rowNumber(minMaxResult.rows?.[0], "max_val");
         const range = maxVal - minVal;
         
         if (!Number.isFinite(range)) {

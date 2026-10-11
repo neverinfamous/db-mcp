@@ -23,6 +23,7 @@ import { readOnly } from "../../../../utils/annotations.js";
 import {
   formatHandlerError,
 } from "../../../../utils/errors/index.js";
+import { rowString } from "../../../../utils/row-accessors.js";
 import { quoteIdentifier, quoteSingleIdentifier } from "../../../../utils/index.js";
 import {
   PerformanceDetectAnomaliesOutputSchema,
@@ -304,7 +305,7 @@ async function analyzeColumns(
     if (batchedRows) {
       batchedRowsGrouped = new Map();
       for (const r of batchedRows) {
-        const colName = r["_col_name"] as string;
+        const colName = rowString(r, "_col_name");
         if (colName) {
           let list = batchedRowsGrouped.get(colName);
           if (!list) {

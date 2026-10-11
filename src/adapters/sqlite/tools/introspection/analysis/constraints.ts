@@ -18,6 +18,7 @@ import {
 } from "../../../schemas/introspection.js";
 import { isSpatialiteSystemTable } from "../../schema/tables.js";
 import { quoteIdentifier } from "../../../../../utils/identifiers.js";
+import { rowString, rowStringOrNull } from "../../../../../utils/row-accessors.js";
 
 // =============================================================================
 // Enum Coercers (prevent raw MCP -32602 from z.enum validation)
@@ -57,9 +58,9 @@ export function createConstraintAnalysisTool(
           const sqlQuery = `SELECT name, sql FROM sqlite_master WHERE type='table'`;
           const sqlResult = await adapter.executeReadQuery(sqlQuery);
           for (const r of sqlResult.rows ?? []) {
-            const sql = r["sql"] as string;
+            const sql = rowStringOrNull(r, "sql");
             if (sql && /^\s*CREATE\s+VIRTUAL\s+TABLE/i.test(sql)) {
-              const v = r["name"] as string;
+              const v = rowString(r, "name");
               virtualTableNames.add(v);
               shadowTables.add(`${v}_data`);
               shadowTables.add(`${v}_idx`);
@@ -119,7 +120,7 @@ export function createConstraintAnalysisTool(
                JOIN pragma_foreign_key_list(t.name) f`
             );
             for (const row of allFksResult.rows ?? []) {
-              const tName = row["tableName"] as string;
+              const tName = rowString(row, "tableName");
               if (!fkMap.has(tName)) fkMap.set(tName, []);
               const arr = fkMap.get(tName);
               if (arr) {
@@ -142,8 +143,8 @@ export function createConstraintAnalysisTool(
                WHERE m.type = 'index' AND m.tbl_name NOT LIKE 'sqlite_%' AND p.seqno = 0`
             );
             for (const row of idxColsResult.rows ?? []) {
-              const tName = row["tableName"] as string;
-              const cName = row["columnName"] as string | null;
+              const tName = rowString(row, "tableName");
+              const cName = rowStringOrNull(row, "columnName");
               if (cName) {
                 let cols = leadingIndexedCols.get(tName);
                 if (!cols) {
@@ -232,7 +233,7 @@ export function createConstraintAnalysisTool(
               for (const fk of fks) {
                 if (fk["seq"] !== 0) continue; // Only the first column of a composite FK needs to be the leading column of an index
                 
-                const fromCol = fk["from"] as string;
+                const fromCol = rowString(fk, "from");
                 if (!indexedColumns.has(fromCol.toLowerCase())) {
                   findings.push({
                     type: "unindexed_fk",
@@ -250,7 +251,7 @@ export function createConstraintAnalysisTool(
           if (checksToRun.includes("missing_fk")) {
             const fks = fkMap.get(tableName) ?? [];
             const fkColumns = new Set(
-              fks.map((fk) => (fk["from"] as string).toLowerCase()),
+              fks.map((fk) => rowString(fk, "from").toLowerCase()),
             );
 
             for (const col of columns) {

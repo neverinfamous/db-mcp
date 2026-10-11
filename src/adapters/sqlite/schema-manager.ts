@@ -15,6 +15,7 @@ import type {
 import { DbMcpError, ErrorCategory, suggestTableName } from "../../utils/errors/index.js";
 import { quoteIdentifier, quoteSingleIdentifier, parseTableReference } from "../../utils/index.js";
 import { metrics } from "../../observability/metrics.js";
+import { rowNumber, rowString, rowStringOrNull } from "../../utils/row-accessors.js";
 
 export interface QueryExecutor {
   executeReadQuery(sql: string, params?: unknown[]): Promise<QueryResult>;
@@ -107,8 +108,13 @@ export class SchemaManager {
    * Get all raw user table names (cached, skips sqlite_master metadata)
    */
   async getRawTableNames(): Promise<string[]> {
-    const cached = this.getCached("raw_tables") as string[] | undefined;
-    if (cached) return cached;
+    const cached: unknown = this.getCached("raw_tables");
+    if (Array.isArray(cached)) {
+      const cachedNames: unknown[] = cached;
+      if (cachedNames.every((t): t is string => typeof t === "string")) {
+        return cachedNames;
+      }
+    }
 
     const result = await this.executor.executeReadQuery(
       `SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_mcp_%' ORDER BY name`,
@@ -119,7 +125,7 @@ export class SchemaManager {
     const tables: string[] = [];
     for (let i = 0; i < n; i++) {
       const row = rows[i];
-      if (row) tables.push(row["name"] as string);
+      if (row) tables.push(rowString(row, "name"));
     }
     this.setCache("raw_tables", tables);
     return tables;
@@ -155,17 +161,17 @@ export class SchemaManager {
     // First pass: identify FTS5 virtual tables to accurately find their shadow tables
     const ftsTables = new Set<string>();
     for (const row of rawTablesResult.rows ?? []) {
-      const name = row["name"] as string;
-      const sql = (row["sql"] as string) ?? "";
+      const name = rowString(row, "name");
+      const sql = rowString(row, "sql");
       if (sql.toUpperCase().includes("VIRTUAL TABLE") && sql.toLowerCase().includes("using fts5")) {
         ftsTables.add(name);
       }
     }
 
     for (const row of rawTablesResult.rows ?? []) {
-      const name = row["name"] as string;
-      const type = row["type"] as "table" | "view";
-      const sql = (row["sql"] as string) ?? "";
+      const name = rowString(row, "name");
+      const type = row["type"] === "view" ? "view" : "table";
+      const sql = rowString(row, "sql");
       
       const isVirtual = sql.toUpperCase().includes("VIRTUAL TABLE");
       
@@ -220,18 +226,18 @@ export class SchemaManager {
           );
 
           for (const row of batchedResult.rows ?? []) {
-            const tableName = row["tableName"] as string;
-            const columnName = row["columnName"] as string | null;
+            const tableName = rowString(row, "tableName");
+            const columnName = rowStringOrNull(row, "columnName");
             if (columnName) {
               const tableInfo = tableMap.get(tableName);
               if (tableInfo) {
                 tableInfo.columns ??= [];
                 tableInfo.columns.push({
                   name: columnName,
-                  type: (row["dataType"] as string | null) ?? "UNKNOWN",
+                  type: rowString(row, "dataType", "UNKNOWN"),
                   nullable: row["notnull"] === 0,
-                  primaryKey: (row["pk"] as number) > 0,
-                  pkIndex: row["pk"] as number,
+                  primaryKey: rowNumber(row, "pk") > 0,
+                  pkIndex: rowNumber(row, "pk"),
                   defaultValue: row["dflt_value"],
                 });
               }
@@ -249,11 +255,11 @@ export class SchemaManager {
                 tableInfo.columns ??= [];
                 for (const row of result.rows ?? []) {
                   tableInfo.columns.push({
-                    name: row["name"] as string,
-                    type: (row["type"] as string | null) ?? "UNKNOWN",
+                    name: rowString(row, "name"),
+                    type: rowString(row, "type", "UNKNOWN"),
                     nullable: row["notnull"] === 0,
-                    primaryKey: (row["pk"] as number) > 0,
-                    pkIndex: row["pk"] as number,
+                    primaryKey: rowNumber(row, "pk") > 0,
+                    pkIndex: rowNumber(row, "pk"),
                     defaultValue: row["dflt_value"],
                   });
                 }
@@ -288,18 +294,18 @@ export class SchemaManager {
            vBatch
         );
         for (const row of vBatchedResult.rows ?? []) {
-          const tableName = row["tableName"] as string;
-          const columnName = row["columnName"] as string | null;
+          const tableName = rowString(row, "tableName");
+          const columnName = rowStringOrNull(row, "columnName");
           if (columnName) {
             const tableInfo = tableMap.get(tableName);
             if (tableInfo) {
               tableInfo.columns ??= [];
               tableInfo.columns.push({
                 name: columnName,
-                type: (row["dataType"] as string | null) ?? "UNKNOWN",
+                type: rowString(row, "dataType", "UNKNOWN"),
                 nullable: row["notnull"] === 0,
-                primaryKey: (row["pk"] as number) > 0,
-                pkIndex: row["pk"] as number,
+                primaryKey: rowNumber(row, "pk") > 0,
+                pkIndex: rowNumber(row, "pk"),
                 defaultValue: row["dflt_value"],
               });
             }
@@ -317,11 +323,11 @@ export class SchemaManager {
               tableInfo.columns ??= [];
               for (const row of vResult.rows ?? []) {
                 tableInfo.columns.push({
-                  name: row["name"] as string,
-                  type: (row["type"] as string | null) ?? "UNKNOWN",
+                  name: rowString(row, "name"),
+                  type: rowString(row, "type", "UNKNOWN"),
                   nullable: row["notnull"] === 0,
-                  primaryKey: (row["pk"] as number) > 0,
-                  pkIndex: row["pk"] as number,
+                  primaryKey: rowNumber(row, "pk") > 0,
+                  pkIndex: rowNumber(row, "pk"),
                   defaultValue: row["dflt_value"],
                 });
               }
@@ -379,7 +385,7 @@ export class SchemaManager {
         checkQuery = `SELECT name FROM ${quoteIdentifier(parsed.schema)}.sqlite_master WHERE type IN ('table', 'view')`;
       }
       const tablesResult = await this.executor.executeReadQuery(checkQuery);
-      const allTables = (tablesResult.rows ?? []).map(r => r["name"] as string);
+      const allTables = (tablesResult.rows ?? []).map((r) => rowString(r, "name"));
       
       const parsedTableName = parsed.table;
       
@@ -404,11 +410,11 @@ export class SchemaManager {
       const row = rows[i];
       if (row) {
         columns.push({
-          name: row["name"] as string,
-          type: row["type"] as string,
+          name: rowString(row, "name"),
+          type: rowString(row, "type"),
           nullable: row["notnull"] === 0,
-          primaryKey: (row["pk"] as number) > 0,
-          pkIndex: row["pk"] as number,
+          primaryKey: rowNumber(row, "pk") > 0,
+          pkIndex: rowNumber(row, "pk"),
           defaultValue: row["dflt_value"],
         });
       }
@@ -435,7 +441,7 @@ export class SchemaManager {
            masterArgs = [parsed.table];
         }
         const ddlResult = await this.executor.executeReadQuery(masterQuery, masterArgs);
-        const ddl = (ddlResult.rows?.[0]?.["sql"] as string) ?? "";
+        const ddl = rowString(ddlResult.rows?.[0], "sql");
         if (/\bSTRICT\b/i.test(ddl)) {
           strict = true;
         }
@@ -487,10 +493,10 @@ export class SchemaManager {
     const indexMap = new Map<string, IndexInfo>();
 
     for (const row of rows) {
-      const indexName = row["indexName"] as string;
-      const tableName = row["tableName"] as string;
-      const sql = (row["sql"] as string | null) ?? "";
-      const columnName = row["columnName"] as string | null;
+      const indexName = rowString(row, "indexName");
+      const tableName = rowString(row, "tableName");
+      const sql = rowString(row, "sql");
+      const columnName = rowStringOrNull(row, "columnName");
 
       if (!indexMap.has(indexName)) {
         indexMap.set(indexName, {

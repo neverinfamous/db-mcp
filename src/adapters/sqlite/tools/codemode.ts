@@ -249,7 +249,10 @@ function createExecuteCodeTool(adapter: SqliteAdapter): ToolDefinition {
           success: result.success,
           result: sanitizedResult,
           error: result.error
-            ? (security.sanitizeResult(result.error) as string)
+            ? (() => {
+                const s = security.sanitizeResult(result.error);
+                return typeof s === "string" ? s : JSON.stringify(s);
+              })()
             : undefined,
           ...(result.success ? {} : {
             code: "CODEMODE_EXECUTION_ERROR",
@@ -258,7 +261,10 @@ function createExecuteCodeTool(adapter: SqliteAdapter): ToolDefinition {
             suggestion: "Check your code for syntax errors, infinite loops, or invalid operations.",
           }),
           consoleOutput: result.logs
-            ? (security.sanitizeResult(result.logs) as string[])
+            ? (() => {
+                const s = security.sanitizeResult(result.logs);
+                return Array.isArray(s) ? s.map(String) : [JSON.stringify(s)];
+              })()
             : undefined,
           metrics: {
             ...result.metrics,

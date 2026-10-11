@@ -20,6 +20,7 @@ import {
   isSpatialiteSystemView,
   isSpatialiteSystemIndex,
 } from "./tools/schema/tables.js";
+import { rowString } from "../../utils/row-accessors.js";
 
 /**
  * Get all resource definitions for the SQLite adapter
@@ -206,9 +207,9 @@ function createViewsResource(adapter: SqliteAdapter): ResourceDefinition {
 
       const views = (result.rows ?? []).filter(
         (row) =>
-          !isSpatialiteSystemTable(row["name"] as string) &&
-          !isSpatialiteSystemView(row["name"] as string) &&
-          !(row["name"] as string).startsWith("_mcp_"),
+          !isSpatialiteSystemTable(rowString(row, "name")) &&
+          !isSpatialiteSystemView(rowString(row, "name")) &&
+          !rowString(row, "name").startsWith("_mcp_"),
       );
 
       const yamlText = yaml.stringify(views);

@@ -14,6 +14,7 @@ import { admin } from "../../../../utils/annotations.js";
 import { formatHandlerError, ValidationError } from "../../../../utils/errors/index.js";
 import { quoteSingleIdentifier } from "../../../../utils/index.js";
 import { WalSchema, WalOutputSchema } from "../../schemas/admin.js";
+import { rowNumber, rowString } from "../../../../utils/row-accessors.js";
 
 export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
   return {
@@ -38,7 +39,7 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
               `PRAGMA ${prefix}journal_mode`,
             );
             const journalMode =
-              (result.rows?.[0]?.["journal_mode"] as string) ?? "unknown";
+              rowString(result.rows?.[0], "journal_mode", "unknown");
 
             return {
               success: true,
@@ -54,8 +55,7 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
               `PRAGMA ${prefix}journal_mode`,
             );
             const previousMode =
-              (currentResult.rows?.[0]?.["journal_mode"] as string) ??
-              "unknown";
+              rowString(currentResult.rows?.[0], "journal_mode", "unknown");
 
             if (previousMode === "wal") {
               return {
@@ -72,7 +72,7 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
               `PRAGMA ${prefix}journal_mode=WAL`,
             );
             const newMode =
-              (enableResult.rows?.[0]?.["journal_mode"] as string) ?? "unknown";
+              rowString(enableResult.rows?.[0], "journal_mode", "unknown");
 
             if (newMode !== "wal") {
               throw new ValidationError(
@@ -97,8 +97,7 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
               `PRAGMA ${prefix}journal_mode`,
             );
             const previousMode =
-              (currentResult.rows?.[0]?.["journal_mode"] as string) ??
-              "unknown";
+              rowString(currentResult.rows?.[0], "journal_mode", "unknown");
 
             if (previousMode === "delete") {
               return {
@@ -115,7 +114,7 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
               `PRAGMA ${prefix}journal_mode=DELETE`,
             );
             const newMode =
-              (disableResult.rows?.[0]?.["journal_mode"] as string) ?? "unknown";
+              rowString(disableResult.rows?.[0], "journal_mode", "unknown");
 
             if (newMode !== "delete") {
               throw new ValidationError(
@@ -142,7 +141,7 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
               const modeResult = await adapter.executeQuery(
                 `PRAGMA ${prefix}journal_mode`,
               );
-              currentMode = (modeResult.rows?.[0]?.["journal_mode"] as string) ?? "unknown";
+              currentMode = rowString(modeResult.rows?.[0], "journal_mode", "unknown");
 
               if (currentMode !== "wal") {
                 throw new ValidationError(
@@ -182,9 +181,9 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
 
             // PRAGMA wal_checkpoint returns: busy, log, checkpointed
             const row = checkpointResult.rows?.[0];
-            const busy = (row?.["busy"] as number) === 1;
-            const walPages = (row?.["log"] as number) ?? 0;
-            const checkpointedPages = (row?.["checkpointed"] as number) ?? 0;
+            const busy = rowNumber(row, "busy") === 1;
+            const walPages = rowNumber(row, "log");
+            const checkpointedPages = rowNumber(row, "checkpointed");
 
             const statusText = busy ? "partially completed (blocked by concurrent operations)" : "completed";
             let formattedMessage = `WAL checkpoint ${statusText} (${input.checkpointMode}): ${checkpointedPages}/${walPages} pages checkpointed`;

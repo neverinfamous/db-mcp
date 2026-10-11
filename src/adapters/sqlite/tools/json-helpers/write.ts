@@ -574,12 +574,13 @@ export function createJsonCollectionTool(
           } catch {
             // Ignore rollback errors
           }
+          const errMsg = err instanceof Error ? err.message : String(err);
           throw new QueryError(
-            `Failed to create collection: ${(err as Error).message}`,
+            `Failed to create collection: ${errMsg}`,
             "COLLECTION_CREATION_FAILED",
             {
               suggestion: "Check your JSON paths and index names.",
-              details: { error: (err as Error).message }
+              details: { error: errMsg }
             }
           );
         }

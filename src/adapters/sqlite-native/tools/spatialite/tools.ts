@@ -23,6 +23,7 @@ import {
   isSpatialiteLoaded,
   SPATIALITE_PATHS,
 } from "./loader.js";
+import { rowStringOrNull } from "../../../../utils/row-accessors.js";
 import { SpatialiteLoadOutputSchema } from "../../../sqlite/schemas/index.js";
 
 /**
@@ -48,7 +49,7 @@ export function createLoadSpatialiteTool(
           const versionResult = await adapter.executeReadQuery(
             "SELECT spatialite_version() as v",
           );
-          const version = versionResult.rows?.[0]?.["v"] as string | undefined;
+          const version = rowStringOrNull(versionResult.rows?.[0], "v");
           return {
             success: true,
             message: "SpatiaLite already loaded",
@@ -63,7 +64,7 @@ export function createLoadSpatialiteTool(
           const versionResult = await adapter.executeReadQuery(
             "SELECT spatialite_version() as v",
           );
-          const version = versionResult.rows?.[0]?.["v"] as string | undefined;
+          const version = rowStringOrNull(versionResult.rows?.[0], "v");
           return {
             success: true,
             message: "SpatiaLite loaded successfully",

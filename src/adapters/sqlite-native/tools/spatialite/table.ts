@@ -32,6 +32,7 @@ import {
 import {
   SpatialiteCreateTableOutputSchema,
 } from "../../../sqlite/schemas/index.js";
+import { rowString, rowNumber } from "../../../../utils/row-accessors.js";
 
 /**
  * Create spatial table
@@ -140,7 +141,7 @@ export function createSpatialTableTool(
             
             // Search for the requested geometry column among all geometry columns
             for (const row of spatialRows) {
-              const geomCol = row["f_geometry_column"] as string;
+              const geomCol = rowString(row, "f_geometry_column");
               existingGeomCols.push(geomCol);
               if (geomCol.toLowerCase() === input.geometryColumn.toLowerCase()) {
                 matchedRow = row;
@@ -149,8 +150,8 @@ export function createSpatialTableTool(
             }
             
             if (matchedRow) {
-              const existingSrid = matchedRow["srid"] as number;
-              const typeInt = matchedRow["geometry_type"] as number;
+              const existingSrid = rowNumber(matchedRow, "srid");
+              const typeInt = rowNumber(matchedRow, "geometry_type");
               const baseType = typeInt % 1000;
               const GEOMETRY_TYPE_MAP: Record<number, string> = {
                 0: "GEOMETRY", 1: "POINT", 2: "LINESTRING", 3: "POLYGON",

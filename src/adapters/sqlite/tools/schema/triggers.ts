@@ -27,6 +27,7 @@ import {
   DropTriggerSchema,
   DropTriggerOutputSchema,
 } from "../../schemas/schema.js";
+import { rowString } from "../../../../utils/row-accessors.js";
 import { resolveAliases } from "../../types.js";
 
 function parseTriggerDetails(sql: string): { event: string; timing: string } {
@@ -173,7 +174,7 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
            sql += " ORDER BY tbl_name, name";
         } else {
            const dbsResult = await adapter.executeReadQuery("pragma database_list");
-           const schemas = (dbsResult.rows ?? []).map((row) => row["name"] as string);
+           const schemas = (dbsResult.rows ?? []).map((row) => rowString(row, "name"));
            const queries = schemas.map((schema) => {
              if (schema.toLowerCase() === "temp") {
                return `SELECT name, tbl_name, sql FROM sqlite_temp_master WHERE type = 'trigger'`;
@@ -201,15 +202,15 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
         }[] = [];
         
         for (const row of result.rows ?? []) {
-          const tblName = row["tbl_name"] as string;
+          const tblName = rowString(row, "tbl_name");
           if (input.excludeSystemTriggers && isSpatialiteSystemTable(tblName)) continue;
           
-          const triggerName = row["name"] as string;
+          const triggerName = rowString(row, "name");
           if (input.excludeSystemTriggers && isSpatialiteSystemTrigger(triggerName)) {
             continue;
           }
           
-          const triggerSql = (row["sql"] as string) ?? "";
+          const triggerSql = rowString(row, "sql");
           const { event, timing } = parseTriggerDetails(triggerSql);
           triggers.push({
             name: triggerName,
@@ -339,13 +340,13 @@ export function createCreateTriggerTool(
       const typeCheck = await adapter.executeReadQuery(pragmaQuery, pragmaParams);
       let targetType: string;
       if (schemaPrefix) {
-        targetType = typeCheck.rows?.[0]?.["type"] as string;
+        targetType = typeCheck.rows?.[0] ? rowString(typeCheck.rows[0], "type") : "";
       } else {
         const rows = typeCheck.rows ?? [];
         const tempRow = rows.find(r => typeof r["schema"] === "string" && r["schema"].toLowerCase() === "temp");
         const mainRow = rows.find(r => typeof r["schema"] === "string" && r["schema"].toLowerCase() === "main");
         const selectedRow = tempRow ?? mainRow ?? rows[0];
-        targetType = selectedRow?.["type"] as string;
+        targetType = selectedRow ? rowString(selectedRow, "type") : "";
       }
       if (input.timing === "INSTEAD OF" && targetType !== "view") {
         return {
@@ -568,7 +569,7 @@ export function createDropTriggerTool(adapter: SqliteAdapter): ToolDefinition {
         queryParams = [actualTriggerName];
       } else {
         const dbsResult = await adapter.executeReadQuery("pragma database_list");
-        const schemas = (dbsResult.rows ?? []).map((row) => row["name"] as string);
+        const schemas = (dbsResult.rows ?? []).map((row) => rowString(row, "name"));
         const queries = schemas.map((schema) => {
           if (schema.toLowerCase() === "temp") {
             return `SELECT 'temp' as schema_name FROM sqlite_temp_master WHERE type='trigger' AND name=? COLLATE NOCASE`;
@@ -600,7 +601,7 @@ export function createDropTriggerTool(adapter: SqliteAdapter): ToolDefinition {
       if (triggerExists && resolvedSchema === null) {
           const firstRow = triggerCheck.rows !== undefined ? triggerCheck.rows[0] : undefined;
           if (firstRow !== undefined) {
-             resolvedSchema = firstRow["schema_name"] as string;
+             resolvedSchema = rowString(firstRow, "schema_name");
           }
       }
 

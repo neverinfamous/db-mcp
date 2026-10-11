@@ -18,6 +18,7 @@ import {
   validateMigrationSql,
   migrationMutex,
 } from "../helpers.js";
+import { rowNumber, rowString } from "../../../../../utils/row-accessors.js";
 
 export function createMigrationRecordTool(
   adapter: SqliteAdapter,
@@ -61,10 +62,10 @@ export function createMigrationRecordTool(
         if ((dupCheck.rows?.length ?? 0) > 0) {
           const existing = dupCheck.rows?.[0];
           
-          if (existing?.["version"] !== input.version) {
+          if (existing && rowString(existing, "version") !== input.version) {
             return {
               success: false,
-              error: `Duplicate migration: SQL matches existing migration #${String(existing?.["id"])} (version: ${existing?.["version"] as string}). Use the existing version identifier.`,
+              error: `Duplicate migration: SQL matches existing migration #${String(existing["id"])} (version: ${rowString(existing, "version")}). Use the existing version identifier.`,
               code: "DUPLICATE_MIGRATION",
               category: "domain",
               recoverable: false,
@@ -100,7 +101,7 @@ export function createMigrationRecordTool(
               recoverable: false,
             };
           }
-          existingId = existing?.["id"] as number;
+          existingId = existing ? rowNumber(existing, "id", 0) : undefined;
         }
 
         const formattedAppliedAt = input.appliedAt ? new Date(input.appliedAt).toISOString() : undefined;
@@ -151,8 +152,7 @@ export function createMigrationRecordTool(
             record = insertResult.rows?.[0];
           }
         } catch (err: unknown) {
-          const insertError = err as Error;
-          const errMsg = typeof insertError?.message === 'string' ? insertError.message : "";
+          const errMsg = err instanceof Error ? err.message : String(err);
           if (errMsg.includes("UNIQUE constraint failed") && errMsg.includes(MIGRATIONS_TABLE)) {
             if (errMsg.includes("migration_hash")) {
               return {

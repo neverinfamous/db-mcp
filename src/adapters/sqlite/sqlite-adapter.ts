@@ -121,8 +121,8 @@ export class SqliteAdapter extends DatabaseAdapter {
       const result = this.db.exec("SELECT sqlite_version() as version");
       const latencyMs = Date.now() - start;
 
-      const version =
-        (result[0]?.values[0]?.[0] as string | undefined) ?? "unknown";
+      const val = result[0]?.values[0]?.[0];
+      const version = typeof val === "string" ? val : "unknown";
 
       return Promise.resolve({
         connected: true,

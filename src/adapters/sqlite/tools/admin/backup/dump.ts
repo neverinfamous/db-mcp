@@ -25,6 +25,7 @@ import {
   buildProgressContext,
 } from "../../../../../utils/progress-utils.js";
 import { isRecord } from "../../../../../utils/type-guards.js";
+import { rowString } from "../../../../../utils/row-accessors.js";
 
 function escapeString(str: string): string {
   return "'" + str.replace(/'/g, "''") + "'";
@@ -189,7 +190,7 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
         const tableListResult = await adapter.executeReadQuery("PRAGMA table_list");
         const shadowTables = new Set<string>();
         for (const r of tableListResult.rows ?? []) {
-          if (r["type"] === "shadow") shadowTables.add(r["name"] as string);
+          if (r["type"] === "shadow") shadowTables.add(rowString(r, "name"));
         }
 
         const schemaResult = await adapter.executeReadQuery(
@@ -201,11 +202,11 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
         for (let i = 0; i < n; i++) {
           const row = rows[i];
           if (row) {
-            const name = row["name"] as string;
+            const name = rowString(row, "name");
             if (shadowTables.has(name)) continue;
 
             const sqlStr = String(row["sql"]);
-            const type = row["type"] as string;
+            const type = rowString(row, "type");
             stream.write(`${sqlStr};\n`);
             if (type === "table") {
               let cleanSql = sqlStr;
@@ -245,7 +246,7 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
         );
         for (const r of systemTablesResult.rows ?? []) {
           tables.push({
-            name: r["name"] as string,
+            name: rowString(r, "name"),
             isWithoutRowid: false,
           });
         }
@@ -270,11 +271,11 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
                 // hidden: 0 = normal, 1 = hidden, 2 = virtual generated, 3 = stored generated
                 const hidden = Number(r["hidden"] ?? 0);
                 if (hidden === 0) {
-                  cols.push(r["name"] as string);
+                  cols.push(rowString(r, "name"));
                 }
                 const pk = Number(r["pk"] ?? 0);
                 if (pk > 0) {
-                  pks.push({ name: r["name"] as string, pk });
+                  pks.push({ name: rowString(r, "name"), pk });
                 }
               }
               allColumnsByTable.set(t.name, cols);
@@ -290,10 +291,10 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
                 const cols: string[] = [];
                 const pks: { name: string; pk: number }[] = [];
                 for (const r of rows) {
-                  cols.push(r["name"] as string);
+                  cols.push(rowString(r, "name"));
                   const pk = Number(r["pk"] ?? 0);
                   if (pk > 0) {
-                    pks.push({ name: r["name"] as string, pk });
+                    pks.push({ name: rowString(r, "name"), pk });
                   }
                 }
                 allColumnsByTable.set(t.name, cols);
@@ -407,8 +408,13 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
             if (tableRows.length > 0) {
               const lastRow = tableRows[tableRows.length - 1];
               if (lastRow) {
-                if (useRowid && typeof lastRow[rowidAlias] !== "undefined") {
-                  lastRowid = lastRow[rowidAlias] as number | bigint;
+                const lastRowidValue = lastRow[rowidAlias];
+                if (
+                  useRowid &&
+                  (typeof lastRowidValue === "number" ||
+                    typeof lastRowidValue === "bigint")
+                ) {
+                  lastRowid = lastRowidValue;
                 } else if (!useRowid && pkCols.length > 0) {
                   lastPkVals = pkCols.map((c) => lastRow[c]);
                 }

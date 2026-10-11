@@ -77,16 +77,28 @@ export function formatPrometheus(registry: MetricsRegistry): string {
   const lines: string[] = [];
 
   const toolSnapshot = registry.getToolSnapshot();
-  const metricFamilies = {
-    calls: [] as string[],
-    errors: [] as string[],
-    tokens: [] as string[],
-    p50: [] as string[],
-    p95: [] as string[],
-    p99: [] as string[],
-    inputTokens: [] as string[],
-    outputTokens: [] as string[],
-    tokensPerCall: [] as string[]
+  interface MetricFamilies {
+    calls: string[];
+    errors: string[];
+    tokens: string[];
+    p50: string[];
+    p95: string[];
+    p99: string[];
+    inputTokens: string[];
+    outputTokens: string[];
+    tokensPerCall: string[];
+  }
+
+  const metricFamilies: MetricFamilies = {
+    calls: [],
+    errors: [],
+    tokens: [],
+    p50: [],
+    p95: [],
+    p99: [],
+    inputTokens: [],
+    outputTokens: [],
+    tokensPerCall: []
   };
 
   for (const [name, summary] of toolSnapshot) {

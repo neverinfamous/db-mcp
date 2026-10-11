@@ -13,6 +13,7 @@ import type {
 import { readOnly } from "../../../../../utils/annotations.js";
 import { formatHandlerError } from "../../../../../utils/errors/index.js";
 import { quoteIdentifier, parseTableReference } from "../../../../../utils/index.js";
+import { rowString, rowStringOrNull } from "../../../../../utils/row-accessors.js";
 import {
   IndexAuditOutputSchema,
   IndexAuditSchema,
@@ -107,13 +108,13 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
           
           const grouped = new Map<string, IndexEntry>();
           for (const row of batchedResult.rows ?? []) {
-            const indexName = row["indexName"] as string;
+            const indexName = rowString(row, "indexName");
             let currentIndex = grouped.get(indexName);
             if (currentIndex === undefined) {
-              const sqlDef = row["sqlDef"] as string | undefined | null;
+              const sqlDef = rowStringOrNull(row, "sqlDef");
               currentIndex = {
                 name: indexName,
-                table: row["tableName"] as string,
+                table: rowString(row, "tableName"),
                 columns: [],
                 unique: !sqlDef || sqlDef.toUpperCase().includes("UNIQUE"),
                 isImplicit: !sqlDef,
@@ -138,7 +139,7 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
           for (let i = 0; i < fallbackIndexes.length; i += BATCH_SIZE) {
             const batch = fallbackIndexes.slice(i, i + BATCH_SIZE);
             const queryParts = batch.map((row) => {
-              const idxName = (row["name"] as string).replace(/'/g, "''");
+              const idxName = rowString(row, "name").replace(/'/g, "''");
               return `SELECT '${idxName}' as idxName, name as colName FROM pragma_index_info('${idxName}', '${schemaParam.replace(/'/g, "''")}')`;
             });
             const query = queryParts.join(" UNION ALL ");
@@ -146,7 +147,7 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
               const colResult = await adapter.executeQuery(query);
               const colsByIdx = new Map<string, string[]>();
               for (const cRow of colResult.rows ?? []) {
-                const idxName = cRow["idxName"] as string;
+                const idxName = rowString(cRow, "idxName");
                 let cols = colsByIdx.get(idxName);
                 if (!cols) {
                   cols = [];
@@ -156,9 +157,9 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
                 cols.push(typeof colName === "string" ? colName : "<expression>");
               }
               for (const row of batch) {
-                const idxName = row["name"] as string;
-                const tableName = row["tbl_name"] as string;
-                const sqlDef = row["sql"] as string | undefined | null;
+                const idxName = rowString(row, "name");
+                const tableName = rowString(row, "tbl_name");
+                const sqlDef = rowStringOrNull(row, "sql");
                 indexes.push({
                   name: idxName,
                   table: tableName,
@@ -170,9 +171,9 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
               }
             } catch {
               for (const row of batch) {
-                const indexName = row["name"] as string;
-                const tableName = row["tbl_name"] as string;
-                const sqlDef = row["sql"] as string | undefined | null;
+                const indexName = rowString(row, "name");
+                const tableName = rowString(row, "tbl_name");
+                const sqlDef = rowStringOrNull(row, "sql");
 
                 try {
                   const colResult = await adapter.executeQuery(
@@ -289,11 +290,11 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
           const pkResult = await adapter.executeQuery(pkFilter);
           const firstPkByTable = new Map<string, string>();
           for (const pkRow of pkResult.rows ?? []) {
-            const tableName = pkRow["tableName"] as string;
+            const tableName = rowString(pkRow, "tableName");
             const pkSeq = Number(pkRow["pkSeq"]);
             // pkSeq = 1 is the first column of the primary key
             if (pkSeq === 1 && !firstPkByTable.has(tableName)) {
-              firstPkByTable.set(tableName, pkRow["colName"] as string);
+              firstPkByTable.set(tableName, rowString(pkRow, "colName"));
             }
           }
 
@@ -310,9 +311,9 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
           const fksByTableAndId = new Map<string, Map<number, string[]>>();
           
           for (const row of fkResult.rows ?? []) {
-            const tableName = row["tableName"] as string;
+            const tableName = rowString(row, "tableName");
             const fkId = Number(row["fkId"]);
-            const fromCol = row["fromCol"] as string;
+            const fromCol = rowString(row, "fromCol");
             
             if (excludeSystem && isSpatialiteSystemTable(tableName)) continue;
             
@@ -370,8 +371,8 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
         // Check 3: Large tables without secondary indexes
         const unindexedTables: string[] = [];
         for (const row of tableList.rows ?? []) {
-          const tableName = row["name"] as string;
-          const sql = row["sql"] as string | undefined;
+          const tableName = rowString(row, "name");
+          const sql = rowStringOrNull(row, "sql");
           
           if (excludeSystem && isSpatialiteSystemTable(tableName)) continue;
           
@@ -397,7 +398,7 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
             try {
               const countResult = await adapter.executeQuery(query);
               for (const row of countResult.rows ?? []) {
-                const tableName = row["tableName"] as string;
+                const tableName = rowString(row, "tableName");
                 const rowCount = Number(row["cnt"] ?? 0);
                 if (rowCount >= 1000) {
                   findings.push({

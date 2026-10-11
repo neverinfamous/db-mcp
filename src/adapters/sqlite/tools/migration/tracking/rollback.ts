@@ -17,6 +17,7 @@ import {
   validateMigrationSql,
   migrationMutex,
 } from "../helpers.js";
+import { rowString, rowStringOrNull } from "../../../../../utils/row-accessors.js";
 
 export function createMigrationRollbackTool(
   adapter: SqliteAdapter,
@@ -79,10 +80,10 @@ export function createMigrationRollbackTool(
         }
 
         if (input.id !== undefined && input.version !== undefined) {
-          if (migration["version"] !== input.version) {
+          if (rowString(migration, "version") !== input.version) {
             return {
               success: false,
-              error: `Migration mismatch: record with id=${input.id} has version '${migration["version"] as string}', but requested version was '${input.version}'`,
+              error: `Migration mismatch: record with id=${input.id} has version '${rowString(migration, "version")}', but requested version was '${input.version}'`,
               code: "MIGRATION_MISMATCH",
               category: "domain",
               recoverable: false,
@@ -90,11 +91,11 @@ export function createMigrationRollbackTool(
           }
         }
 
-        const currentStatus = migration["status"] as string;
+        const currentStatus = rowString(migration, "status");
         if (currentStatus === "rolled_back") {
           return {
             success: false,
-            error: `Migration '${migration["version"] as string}' (id=${String(migration["id"])}) is already rolled back`,
+            error: `Migration '${rowString(migration, "version")}' (id=${String(migration["id"])}) is already rolled back`,
             code: "ALREADY_ROLLED_BACK",
           category: "domain",
           recoverable: false,
@@ -130,13 +131,13 @@ export function createMigrationRollbackTool(
           };
         }
 
-        const rollbackSql = migration["rollback_sql"] as string | null;
+        const rollbackSql = rowStringOrNull(migration, "rollback_sql");
 
         if (!rollbackSql) {
           return {
             success: false,
             rollbackSql: null,
-            error: `No rollback SQL recorded for migration '${migration["version"] as string}' (id=${String(migration["id"])})`,
+            error: `No rollback SQL recorded for migration '${rowString(migration, "version")}' (id=${String(migration["id"])})`,
             code: "ROLLBACK_SQL_MISSING",
           category: "domain",
           recoverable: false,
@@ -173,7 +174,7 @@ export function createMigrationRollbackTool(
         }
 
         validateMigrationSql(rollbackSql);
-        const hash = migration["migration_hash"] as string || Date.now().toString();
+        const hash = rowString(migration, "migration_hash") || Date.now().toString();
         let record;
         try {
           await adapter.executeScript(`SAVEPOINT "mcp_rollback_${hash}";`);

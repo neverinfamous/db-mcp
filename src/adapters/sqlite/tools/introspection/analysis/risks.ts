@@ -15,6 +15,7 @@ import {
   MigrationRisksOutputSchema,
   MigrationRisksSchema,
 } from "../../../schemas/introspection.js";
+import { rowString } from "../../../../../utils/row-accessors.js";
 
 // =============================================================================
 // Schemas
@@ -293,7 +294,7 @@ export function createMigrationRisksTool(
             `SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name`,
           );
           tableNames = (tablesResult.rows ?? []).map(
-            (r) => r["name"] as string,
+            (r) => rowString(r, "name"),
           );
         }
 
@@ -313,8 +314,8 @@ export function createMigrationRisksTool(
              JOIN pragma_foreign_key_list(t.name) f`
           );
           for (const row of fkResult.rows ?? []) {
-             const dependentTable = row["dependent_table"] as string;
-             const referencedTable = (row["referenced_table"] as string).toLowerCase();
+             const dependentTable = rowString(row, "dependent_table");
+             const referencedTable = rowString(row, "referenced_table").toLowerCase();
              if (!dependentMap.has(referencedTable)) {
                 dependentMap.set(referencedTable, new Set());
              }

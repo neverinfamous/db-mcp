@@ -2,6 +2,7 @@ import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
 import {
   quoteIdentifier,
 } from "../../../../utils/index.js";
+import { rowString } from "../../../../utils/row-accessors.js";
 import {
   ResourceNotFoundError,
   ValidationError,
@@ -258,8 +259,8 @@ export async function resolveSelectColumns(
   const included: string[] = [];
 
   for (const c of tableInfo.rows ?? []) {
-    const colName = c["name"] as string;
-    const colType = ((c["type"] as string) ?? "").toLowerCase();
+    const colName = rowString(c, "name");
+    const colType = rowString(c, "type").toLowerCase();
     const nameLower = colName.toLowerCase();
 
     const isText = [...TEXT_TYPES].some(
@@ -442,8 +443,8 @@ export async function validateNumericColumn(
   );
   const columnMap = new Map(
     (tableInfo.rows ?? []).map((c) => [
-      (c['name'] as string).toLowerCase(),
-      ((c['type'] as string) ?? '').toLowerCase(),
+      rowString(c, 'name').toLowerCase(),
+      rowString(c, 'type').toLowerCase(),
     ]),
   );
   const colType = columnMap.get(columnName.toLowerCase()) ?? '';

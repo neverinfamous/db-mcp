@@ -23,6 +23,7 @@ import {
   PerformanceDetectSchemaRisksOutputSchema,
   DetectSchemaRisksSchema,
 } from "../../schemas/performance.js";
+import { rowString, rowStringOrNull, rowNumber } from "../../../../utils/row-accessors.js";
 import { toNum, riskFromScore } from "./anomaly-detection.js";
 import type { RiskLevel } from "./anomaly-detection.js";
 import { isSpatialiteSystemTable } from "../schema/tables.js";
@@ -93,7 +94,7 @@ export function createDetectSchemaRisksTool(
              JOIN pragma_foreign_key_list(t.name) f`
           );
           for (const row of allFksResult.rows ?? []) {
-            const tName = row["tableName"] as string;
+            const tName = rowString(row, "tableName");
             if (!fkMap.has(tName)) fkMap.set(tName, []);
             const arr = fkMap.get(tName);
             if (arr) {
@@ -111,8 +112,8 @@ export function createDetectSchemaRisksTool(
         try {
           const sqlResult = await adapter.executeReadQuery(`SELECT name, sql FROM sqlite_master WHERE type='table'`);
           for (const row of sqlResult.rows ?? []) {
-            if (/^\s*CREATE\s+VIRTUAL\s+TABLE/i.test((row["sql"] as string) || "")) {
-              const baseName = row["name"] as string;
+            if (/^\s*CREATE\s+VIRTUAL\s+TABLE/i.test(rowString(row, "sql"))) {
+              const baseName = rowString(row, "name");
               virtualTableNames.add(baseName);
               // Exclude SQLite FTS shadow tables
               virtualTableNames.add(`${baseName}_data`);
@@ -134,7 +135,7 @@ export function createDetectSchemaRisksTool(
         const virtualTables: string[] = [];
         
         for (const row of tablesResult.rows ?? []) {
-          const name = row["name"] as string;
+          const name = rowString(row, "name");
           if (excludeSystem && isSpatialiteSystemTable(name)) continue;
           if (virtualTableNames.has(name)) {
             virtualTables.push(name);
@@ -158,7 +159,7 @@ export function createDetectSchemaRisksTool(
           try {
             const countResult = await adapter.executeReadQuery(query);
             for (const row of countResult.rows ?? []) {
-              rowCounts.set(row["tableName"] as string, toNum(row["cnt"]));
+              rowCounts.set(rowString(row, "tableName"), toNum(row["cnt"]));
             }
           } catch {
             for (const t of batch) {
@@ -202,7 +203,7 @@ export function createDetectSchemaRisksTool(
              WHERE p.pk = 1`
           );
           for (const row of pkQuery.rows ?? []) {
-             pkFirstCols.set(row["tableName"] as string, (row["columnName"] as string).toLowerCase());
+             pkFirstCols.set(rowString(row, "tableName"), rowString(row, "columnName").toLowerCase());
           }
         } catch {
           // Ignore
@@ -225,8 +226,8 @@ export function createDetectSchemaRisksTool(
              WHERE p.seqno = 0`
           );
           for (const row of idxQuery.rows ?? []) {
-             const tName = row["tableName"] as string;
-             const cName = row["columnName"] as string | null;
+             const tName = rowString(row, "tableName");
+             const cName = rowStringOrNull(row, "columnName");
              if (cName) {
                let set = indexedFirstCols.get(tName);
                if (!set) {
@@ -286,7 +287,7 @@ export function createDetectSchemaRisksTool(
           let foreignKeyCount = 0;
           const seenFkIds = new Set<number>();
           for (const fk of foreignKeys) {
-            const fkId = fk["fkId"] as number;
+            const fkId = rowNumber(fk, "fkId");
             if (!seenFkIds.has(fkId)) {
               seenFkIds.add(fkId);
               foreignKeyCount++;

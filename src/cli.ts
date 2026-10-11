@@ -26,16 +26,14 @@ async function main(): Promise<void> {
     const flags = getGlobalCliFlags();
     const isJson = program.opts()['json'] === true || flags.isJson;
     if (isJson) {
-      const commanderErr = err as Error & { code?: string; exitCode?: number };
-      
-      if (commanderErr.code === 'commander.helpDisplayed') {
+      if (err instanceof Error && 'code' in err && err.code === 'commander.helpDisplayed') {
         outputJson({ success: true, help: program.helpInformation() });
-        process.exit(commanderErr.exitCode ?? 0);
+        process.exit('exitCode' in err && typeof err.exitCode === 'number' ? err.exitCode : 0);
       }
       
-      if (commanderErr.code === 'commander.version') {
-        outputJson({ success: true, version: commanderErr.message });
-        process.exit(commanderErr.exitCode ?? 0);
+      if (err instanceof Error && 'code' in err && err.code === 'commander.version') {
+        outputJson({ success: true, version: err.message });
+        process.exit('exitCode' in err && typeof err.exitCode === 'number' ? err.exitCode : 0);
       }
 
       const msg = err instanceof Error ? err.message : String(err);
@@ -45,16 +43,15 @@ async function main(): Promise<void> {
     }
 
     if (err instanceof Error) {
-      const commanderErr = err as Error & { code?: string; exitCode?: number };
-      if (commanderErr.code?.startsWith('commander.')) {
-        if (commanderErr.code !== 'commander.helpDisplayed' && commanderErr.code !== 'commander.version') {
+      if ('code' in err && typeof err.code === 'string' && err.code.startsWith('commander.')) {
+        if (err.code !== 'commander.helpDisplayed' && err.code !== 'commander.version') {
           program.outputHelp({ error: true });
         }
-        process.exit(commanderErr.exitCode ?? ExitCode.VALIDATION);
+        process.exit('exitCode' in err && typeof err.exitCode === 'number' ? err.exitCode : ExitCode.VALIDATION);
       } else {
-        console.error(pc.red(`✖ Unhandled fatal error: ${commanderErr.message}`));
+        console.error(pc.red(`✖ Unhandled fatal error: ${err.message}`));
         if (flags.isDebug || flags.isVerbose) {
-          logger.error("Unhandled fatal error", { error: commanderErr });
+          logger.error("Unhandled fatal error", { error: err });
         }
         process.exit(ExitCode.ERROR);
       }

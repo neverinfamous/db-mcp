@@ -3,6 +3,7 @@ import type { SchemaInfo, TableInfo, IndexInfo } from "../../../types/index.js";
 import { DbMcpError, ErrorCategory } from "../../../utils/errors/index.js";
 import { quoteIdentifier } from "../../../utils/index.js";
 import type { ColumnInfo } from "../../../types/index.js";
+import { rowString, rowNumber, rowStringOrNull } from "../../../utils/row-accessors.js";
 import {
   SQLITE_PRAGMA_NULLABLE,
 } from "../../../constants/sqlite-pragmas.js";
@@ -37,10 +38,10 @@ export async function fallBackListTables(
   const tableMap = new Map<string, TableInfo>();
 
   for (const row of result.rows ?? []) {
-    const name = row["tableName"] as string;
-    const type = row["tableType"] as "table" | "view";
-    const sqlDef = (row["sqlDef"] as string) || "";
-    const columnName = row["columnName"] as string | null;
+    const name = rowString(row, "tableName");
+    const type = row["tableType"] === "view" ? "view" : "table";
+    const sqlDef = rowString(row, "sqlDef");
+    const columnName = rowStringOrNull(row, "columnName");
 
     if (!tableMap.has(name)) {
       tableMap.set(name, {
@@ -57,10 +58,10 @@ export async function fallBackListTables(
       if (tableInfo?.columns) {
         tableInfo.columns.push({
           name: columnName,
-          type: (row["dataType"] as string) || "UNKNOWN",
+          type: rowString(row, "dataType") || "UNKNOWN",
           nullable: row["notnull"] === SQLITE_PRAGMA_NULLABLE,
-          primaryKey: (row["pk"] as number) > 0,
-          pkIndex: row["pk"] as number,
+          primaryKey: rowNumber(row, "pk") > 0,
+          pkIndex: rowNumber(row, "pk"),
           defaultValue: row["dflt_value"],
         });
       }
@@ -110,11 +111,11 @@ export async function fallBackDescribeTable(
     const row = rows[i];
     if (row) {
       columns.push({
-        name: row["name"] as string,
-        type: row["type"] as string,
+        name: rowString(row, "name"),
+        type: rowString(row, "type"),
         nullable: row["notnull"] === SQLITE_PRAGMA_NULLABLE,
-        primaryKey: (row["pk"] as number) > 0,
-        pkIndex: row["pk"] as number,
+        primaryKey: rowNumber(row, "pk") > 0,
+        pkIndex: rowNumber(row, "pk"),
         defaultValue: row["dflt_value"],
       });
     }
@@ -122,7 +123,7 @@ export async function fallBackDescribeTable(
   const countResult = await adapter.executeReadQuery(
     `SELECT COUNT(*) as count FROM ${safeTable}`,
   );
-  const rowCount = (countResult.rows?.[0]?.["count"] as number) ?? 0;
+  const rowCount = rowNumber(countResult.rows?.[0], "count");
 
   let strict = false;
   try {
@@ -141,7 +142,7 @@ export async function fallBackDescribeTable(
         "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
         [actualTable],
       );
-      const ddl = (ddlResult.rows?.[0]?.["sql"] as string) ?? "";
+      const ddl = rowString(ddlResult.rows?.[0], "sql");
       if (/\)\s*STRICT/i.test(ddl)) {
         strict = true;
       }
@@ -185,10 +186,10 @@ export async function fallBackGetIndexes(
   const indexMap = new Map<string, IndexInfo>();
 
   for (const row of result.rows ?? []) {
-    const indexName = row["indexName"] as string;
-    const tableName = row["tableName"] as string;
-    const sqlDef = row["sqlDef"] as string;
-    const columnName = row["columnName"] as string | null;
+    const indexName = rowString(row, "indexName");
+    const tableName = rowString(row, "tableName");
+    const sqlDef = rowString(row, "sqlDef");
+    const columnName = rowStringOrNull(row, "columnName");
 
     if (!indexMap.has(indexName)) {
       indexMap.set(indexName, {

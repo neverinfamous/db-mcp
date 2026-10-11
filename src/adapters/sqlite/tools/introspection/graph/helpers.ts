@@ -8,6 +8,7 @@
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
 import { isSpatialiteSystemTable } from "../../schema/tables.js";
 import { quoteSingleIdentifier } from "../../../../../utils/index.js";
+import { rowString, rowStringOrNull } from "../../../../../utils/row-accessors.js";
 
 // =============================================================================
 // Types
@@ -78,7 +79,7 @@ export async function buildForeignKeyGraph(
     const tablesResult = await adapter.executeReadQuery(
       `SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_mcp_%' ORDER BY name`,
     );
-    tableNames = (tablesResult.rows ?? []).map((r) => r["name"] as string);
+    tableNames = (tablesResult.rows ?? []).map((r) => rowString(r, "name"));
   }
 
   const nodes: GraphNode[] = [];
@@ -95,11 +96,11 @@ export async function buildForeignKeyGraph(
   try {
     const sqlResult = await adapter.executeReadQuery(`SELECT name, sql FROM sqlite_master WHERE type='table'`);
     for (const row of sqlResult.rows ?? []) {
-      const sql = row["sql"] as string;
+      const sql = rowString(row, "sql");
       if (sql) {
         const match = /^\s*CREATE\s+VIRTUAL\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:(?:(?:`[^`]+`)|(?:"(?:[^"]|"")*")|(?:\[[^\]]+\])|(?:[a-zA-Z0-9_]+))\.)?(?:(?:`[^`]+`)|(?:"(?:[^"]|"")*")|(?:\[[^\]]+\])|(?:[a-zA-Z0-9_]+))\s+USING\s+([a-zA-Z0-9_]+)/i.exec(sql);
         if (match?.[1]) {
-          const v = row["name"] as string;
+          const v = rowString(row, "name");
           virtualTableNames.add(v);
           const moduleName = match[1].toLowerCase();
 
@@ -153,10 +154,10 @@ export async function buildForeignKeyGraph(
     
     const groupedBatchedFks = new Map<string, ForeignKeyInfo>();
     for (const row of batchedFkResult.rows ?? []) {
-      const tableName = row["tableName"] as string;
+      const tableName = rowString(row, "tableName");
       if (!validTableSet.has(tableName)) continue;
       
-      const rawToTable = row["toTable"] as string;
+      const rawToTable = rowString(row, "toTable");
       const toTable = canonicalNames.get(rawToTable.toLowerCase()) || rawToTable;
       const fkId = Number(row["fkId"]) || 0;
       const key = `${tableName}:${fkId}`;
@@ -165,16 +166,16 @@ export async function buildForeignKeyGraph(
         groupedBatchedFks.set(key, {
           fromTable: tableName,
           toTable: toTable,
-          fromColumn: row["fromColumn"] as string,
-          toColumn: (row["toColumn"] as string | null) || null,
-          onDelete: (row["onDelete"] as string) || "NO ACTION",
-          onUpdate: (row["onUpdate"] as string) || "NO ACTION",
+          fromColumn: rowString(row, "fromColumn"),
+          toColumn: rowStringOrNull(row, "toColumn") || null,
+          onDelete: rowString(row, "onDelete") || "NO ACTION",
+          onUpdate: rowString(row, "onUpdate") || "NO ACTION",
         });
       } else {
         const existing = groupedBatchedFks.get(key);
           if (existing) {
-            existing.fromColumn += `, ${row["fromColumn"] as string}`;
-            const rowToCol = (row["toColumn"] as string | null) || null;
+            existing.fromColumn += `, ${rowString(row, "fromColumn")}`;
+            const rowToCol = rowStringOrNull(row, "toColumn") || null;
             if (existing.toColumn && rowToCol) {
               existing.toColumn += `, ${rowToCol}`;
             } else if (!existing.toColumn && rowToCol) {
@@ -207,23 +208,23 @@ export async function buildForeignKeyGraph(
         const groupedFks = new Map<number, ForeignKeyInfo>();
         for (const row of fkResult.rows ?? []) {
           const fkId = Number(row["id"]) || 0;
-          const rawToTable = row["table"] as string;
+          const rawToTable = rowString(row, "table");
           const toTable = canonicalNames.get(rawToTable.toLowerCase()) || rawToTable;
           
           if (!groupedFks.has(fkId)) {
             groupedFks.set(fkId, {
               fromTable: tableName,
               toTable: toTable,
-              fromColumn: row["from"] as string,
-              toColumn: (row["to"] as string | null) || null,
-              onDelete: (row["on_delete"] as string) || "NO ACTION",
-              onUpdate: (row["on_update"] as string) || "NO ACTION",
+              fromColumn: rowString(row, "from"),
+              toColumn: rowStringOrNull(row, "to") || null,
+              onDelete: rowString(row, "on_delete") || "NO ACTION",
+              onUpdate: rowString(row, "on_update") || "NO ACTION",
             });
           } else {
             const existing = groupedFks.get(fkId);
             if (existing) {
-              existing.fromColumn += `, ${row["from"] as string}`;
-              const rowTo = (row["to"] as string | null) || null;
+              existing.fromColumn += `, ${rowString(row, "from")}`;
+              const rowTo = rowStringOrNull(row, "to") || null;
               if (existing.toColumn && rowTo) {
                 existing.toColumn += `, ${rowTo}`;
               } else if (!existing.toColumn && rowTo) {
@@ -270,7 +271,7 @@ export async function buildForeignKeyGraph(
         const batchResult = await adapter.executeReadQuery(query);
         for (const row of batchResult.rows ?? []) {
           nodes.push({
-            table: row["tableName"] as string,
+            table: rowString(row, "tableName"),
             rowCount: Number(row["count"]) || 0,
           });
         }
@@ -302,7 +303,7 @@ export async function buildForeignKeyGraph(
         const batchResult = await adapter.executeReadQuery(queryParts.join(" UNION ALL "));
         for (const row of batchResult.rows ?? []) {
           nodes.push({
-            table: row["tableName"] as string,
+            table: rowString(row, "tableName"),
             rowCount: Number(row["count"]) || 0,
           });
         }

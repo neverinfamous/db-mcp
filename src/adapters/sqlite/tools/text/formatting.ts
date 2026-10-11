@@ -114,7 +114,7 @@ export function createTextConcatTool(adapter: SqliteAdapter): ToolDefinition {
                   strVal = "[unserializable]";
                 }
               } else {
-                strVal = "" + (val as string | number | boolean | bigint);
+                strVal = String(val);
               }
               if (strVal.length > 10000) {
                 strVal = strVal.substring(0, 10000);
@@ -397,7 +397,7 @@ export function createTextCaseTool(adapter: SqliteAdapter): ToolDefinition {
                     transformed = "[unserializable]";
                   }
                 } else {
-                  transformed = "" + (transformed as string | number | boolean | bigint);
+                  transformed = String(transformed);
                 }
               }
               

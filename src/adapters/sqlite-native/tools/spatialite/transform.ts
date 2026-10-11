@@ -4,6 +4,7 @@ import { formatHandlerError, ValidationError } from "../../../../utils/errors/in
 import { SpatialiteTransformOutputSchema } from "../../../sqlite/schemas/index.js";
 import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
 import { ensureSpatialite } from "./loader.js";
+import { rowStringOrNull } from "../../../../utils/row-accessors.js";
 import { GeometryTransformSchema, VALID_OPERATIONS } from "./schemas.js";
 
 /**
@@ -150,7 +151,7 @@ export function createGeometryTransformTool(adapter: NativeSqliteAdapter): ToolD
         }
 
         const result = await adapter.executeReadQuery(query, queryParams);
-        const wktResult = result.rows?.[0]?.["result"] as string | undefined;
+        const wktResult = rowStringOrNull(result.rows?.[0], "result");
 
         // Check for null result which can mean invalid geometry OR empty spatial result (e.g., disjoint intersection)
         if (wktResult === null || wktResult === undefined) {

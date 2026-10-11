@@ -13,6 +13,7 @@ import type {
 import { readOnly } from "../../../../../utils/annotations.js";
 import { formatHandlerError } from "../../../../../utils/errors/index.js";
 import { quoteIdentifier } from "../../../../../utils/index.js";
+import { rowString } from "../../../../../utils/row-accessors.js";
 import {
   StorageAnalysisOutputSchema,
   StorageAnalysisSchema,
@@ -117,12 +118,12 @@ export function createStorageAnalysisTool(
             // Filter system tables and apply limit before expensive COUNT(*) queries
             let validRows = dbstatResult.rows ?? [];
             if (excludeSystem) {
-              validRows = validRows.filter(r => !isSpatialiteSystemTable(r["name"] as string));
+              validRows = validRows.filter(r => !isSpatialiteSystemTable(rowString(r, "name")));
             }
             validRows = validRows.slice(0, limit);
 
             // Fetch row counts in batches to avoid N+1 queries
-            const targetTables = validRows.map(r => r["name"] as string);
+            const targetTables = validRows.map(r => rowString(r, "name"));
             const rowCounts = new Map<string, number>();
             const BATCH_SIZE = 50;
             for (let i = 0; i < targetTables.length; i += BATCH_SIZE) {
@@ -132,7 +133,7 @@ export function createStorageAnalysisTool(
                try {
                  const batchResult = await adapter.executeReadQuery(query);
                  for (const r of batchResult.rows ?? []) {
-                   rowCounts.set(r["tableName"] as string, Number(r["cnt"] ?? 0));
+                   rowCounts.set(rowString(r, "tableName"), Number(r["cnt"] ?? 0));
                  }
                } catch {
                  // fallback for old sqlite versions without union limit
@@ -148,7 +149,7 @@ export function createStorageAnalysisTool(
             }
 
             for (const row of validRows) {
-              const tableName = row["name"] as string;
+              const tableName = rowString(row, "name");
               const sizeBytes = Number(row["size_bytes"] ?? 0);
               const pageCount = Number(row["page_count"] ?? 0);
               const rowCount = rowCounts.get(tableName) ?? 0;
@@ -179,10 +180,10 @@ export function createStorageAnalysisTool(
             const virtualTables: string[] = [];
             
             for (const r of tablesResult.rows ?? []) {
-              const name = r["name"] as string;
+              const name = rowString(r, "name");
               if (excludeSystem && isSpatialiteSystemTable(name)) continue;
               
-              if ((r["sql"] as string)?.toUpperCase().includes("VIRTUAL TABLE")) {
+              if (rowString(r, "sql").toUpperCase().includes("VIRTUAL TABLE")) {
                 virtualTables.push(name);
               } else {
                 safeTables.push(name);
@@ -203,7 +204,7 @@ export function createStorageAnalysisTool(
                try {
                  const countResult = await adapter.executeReadQuery(query);
                  for (const row of countResult.rows ?? []) {
-                   fallbackCounts.set(row["tableName"] as string, Number(row["cnt"] ?? 0));
+                   fallbackCounts.set(rowString(row, "tableName"), Number(row["cnt"] ?? 0));
                  }
                } catch {
                  for (const t of batch) {

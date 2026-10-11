@@ -13,6 +13,7 @@ import {
 } from "../../schemas/performance.js";
 import { isSpatialiteSystemTable } from "../schema/tables.js";
 import { toNum, riskFromScore, type RiskLevel } from "./anomaly-detection.js";
+import { rowString, rowStringOrNull } from "../../../../utils/row-accessors.js";
 
 // =============================================================================
 // Helper: get PRAGMA value
@@ -173,8 +174,8 @@ async function gatherTableBloat(
     try {
       const sqlResult = await adapter.executeReadQuery(`SELECT name, sql FROM sqlite_master WHERE type='table'`);
       for (const row of sqlResult.rows ?? []) {
-        if (/^\s*CREATE\s+VIRTUAL\s+TABLE/i.test((row["sql"] as string) || "")) {
-          const baseName = row["name"] as string;
+        if (/^\s*CREATE\s+VIRTUAL\s+TABLE/i.test(rowStringOrNull(row, "sql") || "")) {
+          const baseName = rowString(row, "name");
           virtualTableNames.add(baseName);
           virtualTableNames.add(`${baseName}_data`);
           virtualTableNames.add(`${baseName}_idx`);
@@ -192,7 +193,7 @@ async function gatherTableBloat(
 
     const targetTables: string[] = [];
     for (const r of dbstatResult.rows ?? []) {
-      const name = r["name"] as string;
+      const name = rowString(r, "name");
       if (virtualTableNames.has(name)) continue;
       if (!(excludeSystem && isSpatialiteSystemTable(name))) {
         targetTables.push(name);
@@ -202,7 +203,7 @@ async function gatherTableBloat(
     const rowCounts = await batchSafeRowCounts(adapter, targetTables);
 
     for (const row of dbstatResult.rows ?? []) {
-      const name = row["name"] as string;
+      const name = rowString(row, "name");
       if (virtualTableNames.has(name)) continue;
       if (excludeSystem && isSpatialiteSystemTable(name)) continue;
       const sizeBytes = toNum(row["size_bytes"]);
@@ -229,9 +230,9 @@ async function gatherTableBloat(
     
     const virtualTableNames = new Set<string>();
     for (const r of result.rows ?? []) {
-      const sql = (r["sql"] as string) || "";
+      const sql = rowStringOrNull(r, "sql") || "";
       if (/^\s*CREATE\s+VIRTUAL\s+TABLE/i.test(sql)) {
-        const baseName = r["name"] as string;
+        const baseName = rowString(r, "name");
         virtualTableNames.add(baseName);
         virtualTableNames.add(`${baseName}_data`);
         virtualTableNames.add(`${baseName}_idx`);
@@ -246,7 +247,7 @@ async function gatherTableBloat(
     
     const fallbackTables: string[] = [];
     for (const r of result.rows ?? []) {
-      const name = r["name"] as string;
+      const name = rowString(r, "name");
       if (virtualTableNames.has(name)) continue;
       if (!(excludeSystem && isSpatialiteSystemTable(name))) {
         fallbackTables.push(name);
@@ -288,8 +289,8 @@ async function batchSafeRowCounts(
   try {
     const sqlResult = await adapter.executeReadQuery(`SELECT name, sql FROM sqlite_master WHERE type='table'`);
     for (const row of sqlResult.rows ?? []) {
-      if (/^\s*CREATE\s+VIRTUAL\s+TABLE/i.test((row["sql"] as string) || "")) {
-        virtualTableNames.add(row["name"] as string);
+      if (/^\s*CREATE\s+VIRTUAL\s+TABLE/i.test(rowStringOrNull(row, "sql") || "")) {
+        virtualTableNames.add(rowString(row, "name"));
       }
     }
   } catch {
@@ -317,7 +318,7 @@ async function batchSafeRowCounts(
     try {
       const countResult = await adapter.executeReadQuery(query);
       for (const row of countResult.rows ?? []) {
-        rowCounts.set(row["tableName"] as string, toNum(row["cnt"]));
+        rowCounts.set(rowString(row, "tableName"), toNum(row["cnt"]));
       }
     } catch {
       for (const t of batch) {

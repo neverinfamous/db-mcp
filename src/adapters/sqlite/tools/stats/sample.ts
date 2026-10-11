@@ -16,6 +16,7 @@ import {
   StatsSampleOutputSchema,
   StatsSampleSchema,
 } from "../../schemas/stats.js";
+import { rowNumber } from "../../../../utils/row-accessors.js";
 
 /** Hard cap for sample size to prevent excessive memory usage */
 const MAX_SAMPLE_SIZE = 50;
@@ -151,7 +152,7 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
           countSql,
           queryParams,
         );
-        const totalRows = (countResult.rows?.[0]?.["total"] as number) ?? 0;
+        const totalRows = rowNumber(countResult.rows?.[0], "total", 0);
 
         // Get random sample
         let sql = `SELECT ${columnList} FROM ${table}`;

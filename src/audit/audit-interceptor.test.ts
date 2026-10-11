@@ -288,16 +288,15 @@ describe("AuditInterceptor", () => {
     const logger = new AuditLogger(config, systemDb);
     const interceptor = createAuditInterceptor(logger);
 
-    const authCtx = {
-      authenticated: true as const,
+    const authCtx = JSON.parse(JSON.stringify({
+      authenticated: true,
       claims: {
-        sub: undefined as unknown as string,
         scopes: ["read"],
         exp: Math.floor(Date.now() / 1000) + 3600,
         iat: Math.floor(Date.now() / 1000),
       },
       scopes: ["read"],
-    };
+    })) as typeof import("../auth/middleware/index.js")["AuthenticatedContext"];
 
     await runWithAuthContext(authCtx, async () => {
       await interceptor.around(

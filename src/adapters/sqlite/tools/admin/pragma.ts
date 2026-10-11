@@ -19,6 +19,7 @@ import {
   parseTableReference,
 } from "../../../../utils/index.js";
 import { formatHandlerError, ValidationError, ResourceNotFoundError, PermissionError } from "../../../../utils/errors/index.js";
+import { rowNumber, rowString } from "../../../../utils/row-accessors.js";
 
 import {
   PragmaDatabaseListOutputSchema,
@@ -68,8 +69,8 @@ export function createPragmaDatabaseListTool(
             fileName = r["file"];
           }
           databases.push({
-            seq: r["seq"] as number,
-            name: r["name"] as string,
+            seq: rowNumber(r, "seq", 0),
+            name: rowString(r, "name"),
             file: fileName,
           });
         }
@@ -380,12 +381,12 @@ export function createPragmaTableInfoTool(
           const r = rows[i];
           if (r) {
             columns.push({
-              cid: r["cid"] as number,
-              name: r["name"] as string,
-              type: r["type"] as string,
-              notNull: (r["notnull"] as number) === 1,
+              cid: rowNumber(r, "cid", 0),
+              name: rowString(r, "name"),
+              type: rowString(r, "type"),
+              notNull: rowNumber(r, "notnull", 0) === 1,
               defaultValue: r["dflt_value"],
-              pk: r["pk"] as number,
+              pk: rowNumber(r, "pk", 0),
             });
           }
         }

@@ -7,6 +7,7 @@
 import { createHash } from "node:crypto";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import { ValidationError } from "../../../../utils/errors/classes.js";
+import { rowNumber, rowString, rowStringOrNull } from "../../../../utils/row-accessors.js";
 
 // =============================================================================
 // Constants
@@ -34,15 +35,15 @@ export function toMigrationRecord(row: Record<string, unknown>): {
   rolledBackAt: string | null;
 } {
   return {
-    id: row["id"] as number,
-    version: row["version"] as string,
-    description: (row["description"] as string) ?? null,
-    appliedAt: row["applied_at"] as string,
-    appliedBy: (row["applied_by"] as string) ?? null,
-    migrationHash: row["migration_hash"] as string,
-    sourceSystem: (row["source_system"] as string) ?? null,
-    status: row["status"] as string,
-    rolledBackAt: (row["rolled_back_at"] as string) ?? null,
+    id: rowNumber(row, "id", 0),
+    version: rowString(row, "version"),
+    description: rowStringOrNull(row, "description"),
+    appliedAt: rowString(row, "applied_at"),
+    appliedBy: rowStringOrNull(row, "applied_by"),
+    migrationHash: rowString(row, "migration_hash"),
+    sourceSystem: rowStringOrNull(row, "source_system"),
+    status: rowString(row, "status"),
+    rolledBackAt: rowStringOrNull(row, "rolled_back_at"),
   };
 }
 

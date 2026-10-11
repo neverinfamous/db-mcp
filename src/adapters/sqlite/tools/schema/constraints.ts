@@ -22,6 +22,7 @@ import {
   ListConstraintsOutputSchema,
 } from "../../schemas/schema.js";
 import { SQLITE_PRAGMA_INDEX_UNIQUE } from "../../../../constants/sqlite-pragmas.js";
+import { rowNumber, rowString, rowStringOrNull } from "../../../../utils/row-accessors.js";
 
 /**
  * Parse CHECK constraints from a CREATE TABLE DDL string.
@@ -218,7 +219,7 @@ export function createListConstraintsTool(
 
         // Determine actual schema
         const dbListRes = await adapter.executeReadQuery("PRAGMA database_list");
-        const dbs = (dbListRes.rows ?? []).map((r) => r["name"] as string);
+        const dbs = (dbListRes.rows ?? []).map((r) => rowString(r, "name"));
         let found = false;
 
         if (parsed.schema !== undefined) {
@@ -229,7 +230,7 @@ export function createListConstraintsTool(
           if (res.rows && res.rows.length > 0) {
             const row = res.rows[0];
             if (row) {
-              actualTableName = row["name"] as string;
+              actualTableName = rowString(row, "name");
               tableStr = quoteSingleIdentifier(actualTableName);
               quotedTableStr = `'${actualTableName.replace(/'/g, "''")}'`;
               found = true;
@@ -247,7 +248,7 @@ export function createListConstraintsTool(
               if (row) {
                 resolvedSchema = db;
                 schemaPrefix = `${quoteSingleIdentifier(db)}.`;
-                actualTableName = row["name"] as string;
+                actualTableName = rowString(row, "name");
                 tableStr = quoteSingleIdentifier(actualTableName);
                 quotedTableStr = `'${actualTableName.replace(/'/g, "''")}'`;
                 found = true;
@@ -278,15 +279,15 @@ export function createListConstraintsTool(
         const rows = tableCheck.rows ?? [];
         const filteredRows: Record<string, unknown>[] = [];
         for (const row of rows) {
-          if ((row["pk"] as number) > 0) {
+          if (rowNumber(row, "pk") > 0) {
             filteredRows.push(row);
           }
         }
-        filteredRows.sort((a, b) => (a["pk"] as number) - (b["pk"] as number));
+        filteredRows.sort((a, b) => rowNumber(a, "pk") - rowNumber(b, "pk"));
         
         const primaryKey: string[] = [];
         for (const r of filteredRows) {
-          primaryKey.push(r["name"] as string);
+          primaryKey.push(rowString(r, "name"));
         }
 
         // 2. Extract foreign keys from PRAGMA foreign_key_list
@@ -294,12 +295,12 @@ export function createListConstraintsTool(
           `PRAGMA ${schemaPrefix}foreign_key_list(${tableStr})`,
         );
         const foreignKeys = (fkResult.rows ?? []).map((row) => ({
-          id: row["id"] as number,
-          table: row["table"] as string,
-          from: row["from"] as string,
-          to: row["to"] as string,
-          onUpdate: row["on_update"] as string,
-          onDelete: row["on_delete"] as string,
+          id: rowNumber(row, "id"),
+          table: rowString(row, "table"),
+          from: rowString(row, "from"),
+          to: rowStringOrNull(row, "to"),
+          onUpdate: rowString(row, "on_update"),
+          onDelete: rowString(row, "on_delete"),
         }));
 
         // 3. Extract unique indexes via PRAGMA index_list + PRAGMA index_info
@@ -328,7 +329,7 @@ export function createListConstraintsTool(
           
           const grouped = new Map<string, { name: string; columns: string[] }>();
           for (const row of batchedResult.rows ?? []) {
-            const indexName = row["indexName"] as string;
+            const indexName = rowString(row, "indexName");
             let currentIndex = grouped.get(indexName);
             if (currentIndex === undefined) {
               currentIndex = { name: indexName, columns: [] };
@@ -349,15 +350,15 @@ export function createListConstraintsTool(
           
           const indexRows = indexResult.rows ?? [];
           for (const indexRow of indexRows) {
-            const isUnique = (indexRow["unique"] as number) === SQLITE_PRAGMA_INDEX_UNIQUE;
+            const isUnique = rowNumber(indexRow, "unique") === SQLITE_PRAGMA_INDEX_UNIQUE;
             if (!isUnique) continue;
 
-            const indexName = indexRow["name"] as string;
+            const indexName = rowString(indexRow, "name");
             const infoResult = await adapter.executeReadQuery(
               `PRAGMA ${schemaPrefix}index_info(${quoteSingleIdentifier(indexName)})`,
             );
             const columns = (infoResult.rows ?? [])
-              .sort((a, b) => (a["seqno"] as number) - (b["seqno"] as number))
+              .sort((a, b) => rowNumber(a, "seqno") - rowNumber(b, "seqno"))
               .map((row) => (typeof row["name"] === "string" ? row["name"] : "<expression>"));
 
             uniqueIndexes.push({ name: indexName, columns });
@@ -369,7 +370,7 @@ export function createListConstraintsTool(
           `SELECT sql FROM ${schemaPrefix}sqlite_master WHERE type = 'table' AND name COLLATE NOCASE = ?`,
           [actualTableName],
         );
-        const ddl = (ddlResult.rows?.[0]?.["sql"] as string) ?? "";
+        const ddl = rowString(ddlResult.rows?.[0], "sql");
         const checkConstraints = parseCheckConstraints(ddl);
 
         return {

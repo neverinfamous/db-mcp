@@ -36,7 +36,7 @@ export async function connectSqliteDatabase(
 ): Promise<ConnectionResult> {
   if (config.type !== "sqlite") {
     throw new ConfigurationError(
-      `Invalid database type: expected 'sqlite', got '${config.type as string}'`,
+      `Invalid database type: expected 'sqlite', got '${String(config.type)}'`,
       "DB_TYPE_MISMATCH",
     );
   }
@@ -94,7 +94,8 @@ export async function connectSqliteDatabase(
 
     detectAndSetJsonbSupport(() => {
       const versionResult = db.exec("SELECT sqlite_version()");
-      return (versionResult[0]?.values[0]?.[0] as string) ?? "0.0.0";
+      const v = versionResult[0]?.values[0]?.[0];
+    return typeof v === "string" ? v : "0.0.0";
     }, log);
 
     if (

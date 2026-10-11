@@ -9,6 +9,7 @@ import { formatHandlerError, ValidationError, ResourceNotFoundError } from "../.
 import { stripSqlComments } from "../../../../sqlite-helpers.js";
 import { DropVirtualTableSchema } from "../../../schemas/virtual.js";
 import { DropVirtualTableOutputSchema } from "../../../schemas/virtual.js";
+import { rowString } from "../../../../../utils/row-accessors.js";
 
 export function createDropVirtualTableTool(
   adapter: SqliteAdapter,
@@ -35,7 +36,7 @@ export function createDropVirtualTableTool(
         const actualTableName = parsed.table;
         let safeSchemaPrefix = schemaPart ? quoteSingleIdentifier(schemaPart) + "." : "";
         const dbsResult = await adapter.executeReadQuery("PRAGMA database_list");
-        const dbNames = dbsResult.rows ? dbsResult.rows.map((row: { name?: unknown }) => row.name as string) : [];
+        const dbNames = dbsResult.rows ? dbsResult.rows.map((row: Record<string, unknown>) => rowString(row, "name")) : [];
 
         const targetSchemas: string[] = [];
         if (schemaPart) {

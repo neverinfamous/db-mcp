@@ -14,6 +14,7 @@ import type {
 } from "../../../../../types/index.js";
 import { readOnly } from "../../../../../utils/annotations.js";
 import { formatHandlerError } from "../../../../../utils/errors/index.js";
+import { rowString } from "../../../../../utils/row-accessors.js";
 import {
   DependencyGraphOutputSchema,
   TopologicalSortOutputSchema,
@@ -72,7 +73,7 @@ export function createDependencyGraphTool(
               recoverable: false,
             };
           }
-          const entityType = firstRow["type"] as string;
+          const entityType = rowString(firstRow, "type");
           if (entityType !== "table") {
             return {
               success: false,
@@ -82,7 +83,7 @@ export function createDependencyGraphTool(
               recoverable: false,
             };
           }
-          const canonicalName = firstRow["name"] as string;
+          const canonicalName = rowString(firstRow, "name");
           input.table = canonicalName;
         }
 
@@ -365,7 +366,7 @@ export function createCascadeSimulatorTool(
           };
         }
         
-        const entityType = firstRow["type"] as string;
+        const entityType = rowString(firstRow, "type");
         if (entityType !== "table") {
           return {
             success: false,
@@ -375,7 +376,7 @@ export function createCascadeSimulatorTool(
             recoverable: false,
           };
         }
-        const canonicalName = firstRow["name"] as string;
+        const canonicalName = rowString(firstRow, "name");
         input.table = canonicalName;
 
         const { nodes, fkInfo } = await buildForeignKeyGraph(adapter, {
