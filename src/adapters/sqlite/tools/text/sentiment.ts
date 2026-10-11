@@ -187,7 +187,8 @@ export function createTextSentimentTool(
         const column = quoteIdentifier(parsed.column);
         await validateColumnExists(adapter, parsed.table, parsed.column);
 
-        const baseQuery = `SUBSTR(CAST(${column} AS TEXT), 1, 10000) as value FROM ${table}`;
+        const valExpr = `CASE WHEN json_valid(${column}, 9) THEN json(${column}) ELSE CAST(${column} AS TEXT) END`;
+        const baseQuery = `SUBSTR(${valExpr}, 1, 10000) as value FROM ${table}`;
         let conditionsSql = "";
         const queryParams: unknown[] = [];
         
