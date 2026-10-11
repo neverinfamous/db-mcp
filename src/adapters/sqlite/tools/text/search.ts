@@ -24,6 +24,7 @@ import {
   SoundexOutputSchema,
 } from "../../schemas/text.js";
 import { levenshtein, metaphone, soundex } from "./formatting.js";
+import { isJsonbSupported } from "../../json-utils.js";
 
 import {
   FuzzyMatchSchema,
@@ -59,7 +60,8 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
         const column = quoteIdentifier(input.column);
         await validateColumnExists(adapter, input.table, input.column);
 
-        let query = `SELECT rowid as __mcp_rowid__, CASE WHEN json_valid(${column}, 9) THEN json(${column}) ELSE ${column} END AS ${column} FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
+        const jsonValidCond = isJsonbSupported() ? `(json_valid(${column}) = 1 OR typeof(${column}) = 'blob')` : `json_valid(${column}) = 1`;
+        let query = `SELECT rowid as __mcp_rowid__, CASE WHEN ${jsonValidCond} THEN json(${column}) ELSE ${column} END AS ${column} FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
         let result;
         try {
           result = await adapter.executeReadQuery(query, queryParams);
@@ -74,10 +76,10 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
               const pkExpr = pkCols.length === 1 
                 ? quoteIdentifier(typeof pkCols[0]?.["name"] === "string" ? pkCols[0]["name"] : "")
                 : `json_array(${pkCols.map(c => `quote(${quoteIdentifier(typeof c["name"] === "string" ? c["name"] : "")})`).join(", ")})`;
-              query = `SELECT ${pkExpr} as __mcp_rowid__, CASE WHEN json_valid(${column}, 9) THEN json(${column}) ELSE ${column} END AS ${column} FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
+              query = `SELECT ${pkExpr} as __mcp_rowid__, CASE WHEN ${jsonValidCond} THEN json(${column}) ELSE ${column} END AS ${column} FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
               result = await adapter.executeReadQuery(query, queryParams);
             } else {
-              query = `SELECT CASE WHEN json_valid(${column}, 9) THEN json(${column}) ELSE ${column} END AS ${column} FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
+              query = `SELECT CASE WHEN ${jsonValidCond} THEN json(${column}) ELSE ${column} END AS ${column} FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
               result = await adapter.executeReadQuery(query, queryParams);
             }
           } else {
@@ -263,7 +265,8 @@ export function createPhoneticMatchTool(
         // against individual words (consistent with advanced_search behavior).
         // SQLite's native soundex() computes on the full string, which doesn't
         // support per-word matching.
-        const selectCols = input.includeRowData ? `*, CASE WHEN json_valid(${column}, 9) THEN json(${column}) ELSE ${column} END AS __mcp_phonetic_value__` : `CASE WHEN json_valid(${column}, 9) THEN json(${column}) ELSE ${column} END AS __mcp_phonetic_value__`;
+        const jsonValidCond = isJsonbSupported() ? `(json_valid(${column}) = 1 OR typeof(${column}) = 'blob')` : `json_valid(${column}) = 1`;
+        const selectCols = input.includeRowData ? `*, CASE WHEN ${jsonValidCond} THEN json(${column}) ELSE ${column} END AS __mcp_phonetic_value__` : `CASE WHEN ${jsonValidCond} THEN json(${column}) ELSE ${column} END AS __mcp_phonetic_value__`;
         let query = `SELECT rowid as __mcp_rowid__, ${selectCols} FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
         let result;
         try {
