@@ -205,19 +205,19 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
           for (const row of rows) {
             if (diffs.length >= effectiveLimit) break;
             if (row !== null && row !== undefined) {
-              let p1Type = row["path1_type"];
-              let p2Type = row["path2_type"];
-              let p1Val = row["path1_value"];
-              if (p1Type === "invalid") {
-                p1Val = undefined; // Gracefully handle malformed JSON
-                p1Type = null;
-              }
+              const p1Type = row["path1_type"];
+              const p2Type = row["path2_type"];
               
-              let p2Val = row["path2_value"];
-              if (p2Type === "invalid") {
-                p2Val = undefined; // Gracefully handle malformed JSON
-                p2Type = null;
+              if (p1Type === "invalid" || p2Type === "invalid") {
+                throw new ValidationError(
+                  "Malformed JSON detected in column",
+                  "MALFORMED_JSON",
+                  { suggestion: "Ensure all rows matching the conditions contain valid JSON data" }
+                );
               }
+
+              const p1Val = row["path1_value"];
+              const p2Val = row["path2_value"];
 
               let p1ValParsed = p1Val;
               if (p1Type === null) p1ValParsed = undefined;
