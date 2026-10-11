@@ -5,6 +5,7 @@
  */
 
 import { ValidationError } from "../../../../utils/errors/index.js";
+import { isArrayBuffer } from "../../../../utils/type-guards.js";
 
 /**
  * Extract a meaningful column name from a JSONPath expression.
@@ -84,8 +85,8 @@ export function serializeJson(data: unknown): string {
   }
   try {
     return JSON.stringify(data, function (this: unknown, key: string, value: unknown) {
-      const obj = this as Record<string, unknown>;
-      const originalValue = obj[key];
+      const originalValue: unknown =
+        typeof this === "object" && this !== null ? Reflect.get(this, key) : value;
 
       if (originalValue instanceof Date && isNaN(originalValue.getTime())) {
         throw new ValidationError("Invalid Date object in JSON", "VALIDATION_ERROR", {
@@ -94,9 +95,9 @@ export function serializeJson(data: unknown): string {
       }
 
       if (originalValue !== null && typeof originalValue === "object") {
-        // Handle raw ArrayBuffer
-        if (originalValue instanceof ArrayBuffer || Object.prototype.toString.call(originalValue) === '[object ArrayBuffer]') {
-          return Array.from(new Uint8Array(originalValue as ArrayBuffer));
+        // Handle raw ArrayBuffer (including cross-realm instances)
+        if (isArrayBuffer(originalValue)) {
+          return Array.from(new Uint8Array(originalValue));
         }
         // Handle TypedArrays (Float32Array, Uint8Array, etc.), Node.js Buffers and DataViews
         if (ArrayBuffer.isView(originalValue)) {

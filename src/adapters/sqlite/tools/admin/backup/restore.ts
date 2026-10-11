@@ -315,8 +315,8 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
              ORDER BY name`,
           ));
 
-          const backupVirtualTables = { rows: [] as Record<string, unknown>[] };
-          const tablesResult = { rows: [] as Record<string, unknown>[] };
+          const backupVirtualTables: { rows: Record<string, unknown>[] } = { rows: [] };
+          const tablesResult: { rows: Record<string, unknown>[] } = { rows: [] };
 
           const virtualTableNames = new Set<string>();
           for (const row of allBackupTables.rows ?? []) {

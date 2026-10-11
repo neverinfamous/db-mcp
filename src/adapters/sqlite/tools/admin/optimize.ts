@@ -96,8 +96,8 @@ export function createOptimizeTool(adapter: SqliteAdapter): ToolDefinition {
       } catch (error: unknown) {
         const response = formatHandlerError(error);
         
-        const target = typeof params === 'object' && params !== null && 'table' in params && typeof (params as Record<string, unknown>)["table"] === 'string' 
-          ? (params as Record<string, unknown>)["table"] 
+        const target = typeof params === 'object' && params !== null && 'table' in params && typeof params.table === 'string' 
+          ? params.table 
           : undefined;
           
         if (response.category === "resource" && target !== undefined) {

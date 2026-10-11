@@ -2,6 +2,7 @@ import type { RequestContext, ToolDefinition } from "../../../../types/index.js"
 import { writeFs } from "../../../../utils/annotations.js";
 import { formatHandlerError, ValidationError } from "../../../../utils/errors/index.js";
 import { sanitizeIdentifier, validateIdentifier } from "../../../../utils/index.js";
+import { isRecord } from "../../../../utils/type-guards.js";
 import { SpatialiteImportOutputSchema } from "../../../sqlite/schemas/index.js";
 import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
 import { ensureSpatialite } from "./loader.js";
@@ -62,38 +63,38 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
           // Parse GeoJSON and convert with SRID
           try {
             // Validate JSON to ensure it's valid GeoJSON
-            const parsed = JSON.parse(input.data) as unknown;
+            const parsed: unknown = JSON.parse(input.data);
             if (parsed === null || typeof parsed !== 'object') {
               throw new Error("Must be a JSON object");
             }
             
-            const obj = parsed as Record<string, unknown>;
+            // Arrays fall through to the "Invalid or missing GeoJSON type" error below
+            const obj: Record<string, unknown> = isRecord(parsed) ? parsed : {};
             const featuresToImport: { geomStr: string, additionalData: Record<string, unknown> }[] = [];
 
             if (obj['type'] === 'FeatureCollection') {
-              if (!Array.isArray(obj['features'])) {
+              const features = obj['features'];
+              if (!Array.isArray(features)) {
                 throw new Error("FeatureCollection missing features array");
               }
-              for (const f of (obj['features'] as unknown[])) {
-                if (f === null || typeof f !== 'object') {
+              for (const f of features) {
+                if (!isRecord(f) || f['type'] !== 'Feature') {
                   throw new Error("Invalid feature in FeatureCollection");
                 }
-                const fRec = f as Record<string, unknown>;
-                if (fRec['type'] !== 'Feature') {
-                  throw new Error("Invalid feature in FeatureCollection");
-                }
-                if (fRec['geometry'] === undefined) {
+                const geometry = f['geometry'];
+                if (geometry === undefined) {
                   throw new Error("Feature missing geometry member");
                 }
-                if (fRec['geometry'] !== null && typeof fRec['geometry'] !== 'object') {
+                if (geometry !== null && typeof geometry !== 'object') {
                   throw new Error("Feature geometry must be an object or null");
                 }
                 let featAdditionalData = { ...(input.additionalData ?? {}) };
-                if (fRec['properties'] !== null && typeof fRec['properties'] === 'object' && !Array.isArray(fRec['properties'])) {
-                  featAdditionalData = { ...featAdditionalData, ...(fRec['properties'] as Record<string, unknown>) };
+                const featProps = f['properties'];
+                if (isRecord(featProps)) {
+                  featAdditionalData = { ...featAdditionalData, ...featProps };
                 }
                 featuresToImport.push({ 
-                  geomStr: fRec['geometry'] === null ? "null" : JSON.stringify(fRec['geometry']), 
+                  geomStr: geometry === null ? "null" : JSON.stringify(geometry), 
                   additionalData: featAdditionalData 
                 });
               }
@@ -105,8 +106,9 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
                 throw new Error("Feature geometry must be an object or null");
               }
               let featAdditionalData = { ...(input.additionalData ?? {}) };
-              if (obj['properties'] !== null && typeof obj['properties'] === 'object' && !Array.isArray(obj['properties'])) {
-                featAdditionalData = { ...featAdditionalData, ...(obj['properties'] as Record<string, unknown>) };
+              const featProps = obj['properties'];
+              if (isRecord(featProps)) {
+                featAdditionalData = { ...featAdditionalData, ...featProps };
               }
               featuresToImport.push({ 
                 geomStr: obj['geometry'] === null ? "null" : JSON.stringify(obj['geometry']), 

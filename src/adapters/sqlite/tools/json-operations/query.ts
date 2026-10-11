@@ -1,4 +1,4 @@
-import { buildWhereClause } from "../../../../utils/where-clause.js";
+import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
 import { parseJsonValue } from "../../json-utils.js";
 /**
  * JSON Query and Aggregation Tools
@@ -86,7 +86,7 @@ export function createJsonKeysTool(adapter: SqliteAdapter): ToolDefinition {
         // We gracefully filter out malformed JSON by adding jsonValidCond
         let sql: string;
         if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
+          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
           if (whereSql !== "") {
             sql = `SELECT DISTINCT json_each.key FROM (SELECT * FROM ${table} WHERE (${whereSql}) AND ${jsonValidCond} LIMIT -1 OFFSET 0) AS t CROSS JOIN json_each(t.${column}, ?) WHERE typeof(json_each.key) IN ('text', 'integer')`;
             queryParams.push(...whereParams, path);
@@ -167,7 +167,7 @@ export function createJsonEachTool(adapter: SqliteAdapter): ToolDefinition {
         // If the source table has any of these columns (e.g., 'id'), they must be qualified
         let sql: string;
         if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
+          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
           if (whereSql !== "") {
             // Apply the WHERE clause in a subquery on the base table to completely avoid
             // column ambiguity when joining against json_each
@@ -191,7 +191,7 @@ export function createJsonEachTool(adapter: SqliteAdapter): ToolDefinition {
             // Fallback for views or WITHOUT ROWID tables
             let fallbackSql: string;
             if (input.conditions || input.whereClause) {
-              const { sql: whereSql } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
+              const { sql: whereSql } = buildWhereClause(input.conditions, getWhereClause(input));
               if (whereSql !== "") {
                 fallbackSql = `SELECT null as row_id, je.key, je.value, je.type FROM (SELECT * FROM ${table} WHERE (${whereSql}) AND ${jsonValidCond} LIMIT -1 OFFSET 0) AS t CROSS JOIN json_each(t.${column}, ?) AS je LIMIT ${input.limit}`;
               } else {
@@ -281,7 +281,7 @@ export function createJsonGroupArrayTool(
         const usesRowid = /\b(rowid|oid|_rowid_)\b/i.test(input.valueColumn) || (input.groupByColumn !== undefined && /\b(rowid|oid|_rowid_)\b/i.test(input.groupByColumn));
         let innerSql = usesRowid ? `SELECT rowid, * FROM ${table}` : `SELECT * FROM ${table}`;
         if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
+          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
           if (whereSql !== "") {
             innerSql += ` WHERE ${whereSql}`;
             queryParams.push(...whereParams);
@@ -411,7 +411,7 @@ export function createJsonGroupObjectTool(
             subquery = `SELECT ${groupByCol} as group_key, ${keyCol} as agg_key, ${input.aggregateFunction} as agg_value FROM ${table}`;
             const whereConditions = [`${keyCol} IS NOT NULL`];
             if (input.conditions || input.whereClause) {
-              const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
+              const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
               if (whereSql !== "") {
                 whereConditions.push(`(${whereSql})`);
                 queryParams.push(...whereParams);
@@ -427,7 +427,7 @@ export function createJsonGroupObjectTool(
             subquery = `SELECT ${keyCol} as agg_key, ${input.aggregateFunction} as agg_value FROM ${table}`;
             const whereConditions = [`${keyCol} IS NOT NULL`];
             if (input.conditions || input.whereClause) {
-              const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
+              const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
               if (whereSql !== "") {
                 whereConditions.push(`(${whereSql})`);
                 queryParams.push(...whereParams);
@@ -510,7 +510,7 @@ export function createJsonGroupObjectTool(
         let innerSql = usesRowid ? `SELECT rowid, * FROM ${table}` : `SELECT * FROM ${table}`;
         const whereConditions = [`${keyColumn} IS NOT NULL`];
         if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
+          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
           if (whereSql !== "") {
             whereConditions.push(`(${whereSql})`);
             queryParams.push(...whereParams);
@@ -550,7 +550,7 @@ export function createJsonGroupObjectTool(
             let fallbackInnerSql = `SELECT * FROM ${table}`;
             const fbWhereConditions = [`${keyColumn} IS NOT NULL`];
             if (input.conditions || input.whereClause) {
-              const { sql: whereSql } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
+              const { sql: whereSql } = buildWhereClause(input.conditions, getWhereClause(input));
               if (whereSql !== "") fbWhereConditions.push(`(${whereSql})`);
             }
             fallbackInnerSql += ` WHERE ${fbWhereConditions.join(" AND ")}`;

@@ -1,4 +1,4 @@
-import { buildWhereClause } from "../../../../utils/where-clause.js";
+import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
 import {
   VALID_TEXT_CASE_MODES,
   VALID_TRIM_MODES,
@@ -55,7 +55,7 @@ export function createTextConcatTool(adapter: SqliteAdapter): ToolDefinition {
         const valExprs = quotedCols.map(c => `CASE WHEN json_valid(${c}, 9) THEN json(${c}) ELSE ${c} END AS ${c}`);
         let sql = `SELECT rowid as __rowid, ${valExprs.join(", ")} FROM ${table}`;
         if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
+          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
           if (whereSql !== "") {
             sql += ` WHERE ${whereSql}`;
             queryParams.push(...whereParams);
@@ -215,7 +215,7 @@ export function createTextTrimTool(adapter: SqliteAdapter): ToolDefinition {
         }
         
         if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
+          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
           if (whereSql !== "") {
             sql += ` WHERE ${whereSql}`;
             queryParams.push(...whereParams);
@@ -331,7 +331,7 @@ export function createTextCaseTool(adapter: SqliteAdapter): ToolDefinition {
         const sqlFunc = normalizedMode === "upper" ? "upper" : "lower";
         let sql = `SELECT rowid as __rowid, ${sqlFunc}(substr(${valExpr}, 1, 10000)) as transformed FROM ${table}`;
         if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
+          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
           if (whereSql !== "") {
             sql += ` WHERE ${whereSql}`;
             queryParams.push(...whereParams);

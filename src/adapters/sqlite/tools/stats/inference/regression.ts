@@ -1,4 +1,4 @@
-import { buildWhereClause } from "../../../../../utils/where-clause.js";
+import { buildWhereClause, getWhereClause } from "../../../../../utils/where-clause.js";
 import { validateColumnsExist, validateNumericColumn } from "../helpers.js";
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
 import type {
@@ -64,7 +64,7 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const { sql: whereSql, params: whereParams } = (input.conditions || input.whereClause)
-          ? buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined))
+          ? buildWhereClause(input.conditions, getWhereClause(input))
           : { sql: "", params: [] };
 
         const andClause = whereSql !== ""

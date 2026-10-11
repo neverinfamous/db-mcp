@@ -7,7 +7,7 @@ import type {
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import { quoteIdentifier, quoteSingleIdentifier, parseTableReference } from "../../../../utils/index.js";
-import { formatHandlerError, ValidationError } from "../../../../utils/errors/index.js";
+import { formatHandlerError, getErrorCode, isRowidColumnNotFound, ValidationError } from "../../../../utils/errors/index.js";
 import {
   HybridSearchOutputSchema,
   HybridSearchSchema,
@@ -107,7 +107,7 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
           if (input.ftsTable !== undefined && input.ftsTable !== null && input.ftsTable !== "") {
             throw err;
           }
-          if (err !== null && err !== undefined && typeof err === "object" && "code" in err && (err as Record<string, unknown>)["code"] === "FTS_SYNTAX_ERROR") {
+          if (getErrorCode(err) === "FTS_SYNTAX_ERROR") {
             throw err;
           }
           // FTS5 might not be available or table is not FTS, we will gracefully fallback to just vector search
@@ -119,7 +119,7 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
         try {
           vecResult = await adapter.executeReadQuery(vecSql, []);
         } catch (err: unknown) {
-          const isColError = typeof err === "object" && err !== null && "code" in err && (err as Record<string, unknown>)["code"] === "COLUMN_NOT_FOUND" && ((err as Record<string, unknown>)["details"] as Record<string, unknown>)?.["resourceName"] === "rowid";
+          const isColError = isRowidColumnNotFound(err);
           if (isColError) {
             const parsedRef = parseTableReference(input.table);
             const pragmaQuery = parsedRef.schema ? `PRAGMA ${quoteIdentifier(parsedRef.schema)}.table_info(${quoteIdentifier(parsedRef.table)})` : `PRAGMA table_info(${quoteIdentifier(parsedRef.table)})`;

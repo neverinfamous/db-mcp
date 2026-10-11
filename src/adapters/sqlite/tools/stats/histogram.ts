@@ -1,4 +1,4 @@
-import { buildWhereClause } from "../../../../utils/where-clause.js";
+import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
 import {
   validateColumnExists,
   validateNumericColumn,
@@ -53,7 +53,7 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
           COUNT(CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN ${column} END) as cnt 
         FROM ${table}`;
         if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
+          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
           if (whereSql !== "") {
             minMaxSql += ` WHERE ${whereSql}`;
             queryParams1.push(...whereParams);
@@ -126,7 +126,7 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
         let sql = `SELECT ${bucketCases.join(", ")} FROM ${table}`;
         const queryParams2: unknown[] = [];
         if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
+          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
           if (whereSql !== "") {
             sql += ` WHERE ${whereSql}`;
             queryParams2.push(...whereParams);

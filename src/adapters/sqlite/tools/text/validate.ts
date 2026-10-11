@@ -1,4 +1,4 @@
-import { buildWhereClause } from "../../../../utils/where-clause.js";
+import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
 import {
   VALID_NORMALIZE_MODES,
   VALID_VALIDATE_PATTERNS,
@@ -64,7 +64,7 @@ export function createTextNormalizeTool(
         const valExpr = `CASE WHEN json_valid(${column}, 9) THEN json(${column}) ELSE ${column} END`;
         let sql = `SELECT rowid as id, ${valExpr} as value FROM ${table}`;
         if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
+          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
           if (whereSql !== "") {
             sql += ` WHERE ${whereSql}`;
             queryParams.push(...whereParams);
@@ -247,7 +247,7 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
         const valExpr = `CASE WHEN json_valid(${column}, 9) THEN json(${column}) ELSE ${column} END`;
         let sql = `SELECT rowid as id, ${valExpr} as value FROM ${table}`;
         if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
+          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
           if (whereSql !== "") {
             sql += ` WHERE ${whereSql}`;
             queryParams.push(...whereParams);

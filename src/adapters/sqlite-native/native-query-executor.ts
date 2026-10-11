@@ -11,6 +11,7 @@ import type { ModuleLogger } from "../../utils/logger/index.js";
 import { normalizeSqliteParams } from "../sqlite-helpers.js";
 import { translateSqliteError } from "../sqlite/query-executor.js";
 import { ValidationError } from "../../utils/errors/index.js";
+import { isRecord } from "../../utils/type-guards.js";
 
 /**
  * Execute a read query against a better-sqlite3 Database.
@@ -47,7 +48,7 @@ export function nativeExecuteRead(
     }
 
     return Promise.resolve({
-      rows: Array.isArray(rows) ? (rows as Record<string, unknown>[]) : [],
+      rows: Array.isArray(rows) ? rows.filter(isRecord) : [],
       columns: stmt
         .columns()
         .map((c) => ({ name: c.name, type: c.type ?? "unknown" })),
@@ -88,8 +89,8 @@ export function nativeExecuteWrite(
       const rows: Record<string, unknown>[] = [];
       let rowsAffected = 0;
       for (const row of iterator) {
-        if (rowsAffected < 50) {
-          rows.push(row as Record<string, unknown>);
+        if (rowsAffected < 50 && isRecord(row)) {
+          rows.push(row);
         }
         rowsAffected++;
       }

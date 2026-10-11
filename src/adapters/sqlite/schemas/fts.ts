@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ErrorFieldsMixin } from "./error-mixin.js";
+import { isRecord } from "../../../utils/type-guards.js";
 
 /**
  * sqlite_fts_create output
@@ -131,11 +132,10 @@ export const FtsCreateSchema = z.object({
 export type FtsCreateInput = z.infer<typeof FtsCreateSchema>;
 
 const resolveTableAlias = (val: unknown): unknown => {
-  if (typeof val === "object" && val !== null) {
-    const obj = val as Record<string, unknown>;
-    const table = obj["table"] ?? obj["tableName"] ?? obj["ftsTable"];
-    if (table !== undefined && obj["table"] === undefined) {
-      return { ...obj, table };
+  if (isRecord(val)) {
+    const table = val["table"] ?? val["tableName"] ?? val["ftsTable"];
+    if (table !== undefined && val["table"] === undefined) {
+      return { ...val, table };
     }
   }
   return val;

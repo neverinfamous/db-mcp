@@ -25,19 +25,22 @@ export async function bootstrapServer(config: McpServerConfig): Promise<DbMcpSer
     const globalEncryptionKey = process.env["DB_ENCRYPTION_KEY"];
     for (const dbConfig of config.databases) {
       if (dbConfig.type === "sqlite") {
-        const dbOpts = (dbConfig.options ?? {}) as { backend?: string; encryptionKey?: string; };
-        if (globalEncryptionKey && !dbOpts.encryptionKey && dbOpts.backend === "better-sqlite3") {
-          dbOpts.encryptionKey = globalEncryptionKey;
+        const dbOpts: Record<string, unknown> = { ...(dbConfig.options ?? {}) };
+        const backend = typeof dbOpts["backend"] === "string" ? dbOpts["backend"] : undefined;
+        const existingKey = dbOpts["encryptionKey"];
+        if (globalEncryptionKey && (typeof existingKey !== "string" || existingKey === "") && backend === "better-sqlite3") {
+          dbOpts["encryptionKey"] = globalEncryptionKey;
         }
         dbConfig.options = dbOpts;
 
-        if (dbOpts.encryptionKey && dbOpts.backend !== "better-sqlite3") {
+        const encryptionKey = dbOpts["encryptionKey"];
+        if (typeof encryptionKey === "string" && encryptionKey !== "" && backend !== "better-sqlite3") {
           throw new Error(
             "FATAL: SQLCipher encryption is only supported with the native better-sqlite3 backend. Use --sqlite-native or specify backend: 'better-sqlite3' in config."
           );
         }
 
-        if (dbOpts.backend === "better-sqlite3") {
+        if (backend === "better-sqlite3") {
           const { NativeSqliteAdapter } = await import("../adapters/sqlite-native/index.js");
           await server.registerAdapter(new NativeSqliteAdapter(), dbConfig);
         } else {

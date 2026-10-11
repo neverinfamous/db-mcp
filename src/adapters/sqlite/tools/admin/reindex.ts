@@ -62,8 +62,8 @@ export function createReindexTool(adapter: SqliteAdapter): ToolDefinition {
         const response = formatHandlerError(error);
         
         // Extract target from params if available for better error reporting
-        const target = typeof params === 'object' && params !== null && 'target' in params && typeof (params as Record<string, unknown>)["target"] === 'string' 
-          ? (params as Record<string, unknown>)["target"] 
+        const target = typeof params === 'object' && params !== null && 'target' in params && typeof params.target === 'string' 
+          ? params.target 
           : undefined;
           
         if (response.category === "resource" && target !== undefined) {

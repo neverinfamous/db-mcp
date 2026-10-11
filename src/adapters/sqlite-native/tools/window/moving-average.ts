@@ -3,7 +3,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
-import { buildWhereClause } from "../../../../utils/where-clause.js";
+import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
 import { quoteIdentifier } from "../../../../utils/index.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
@@ -73,7 +73,7 @@ export function createMovingAverageTool(
         if (input.conditions || ('whereClause' in input && input.whereClause)) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(
             input.conditions,
-            ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined)
+            getWhereClause(input)
           );
           if (whereSql !== "") {
             sql += ` WHERE ${whereSql}`;

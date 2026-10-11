@@ -1,4 +1,4 @@
-import { buildWhereClause } from "../../../../utils/where-clause.js";
+import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
 import {
   JsonSetOutputSchema,
   JsonRemoveOutputSchema,
@@ -143,7 +143,7 @@ export function createJsonExtractTool(adapter: SqliteAdapter): ToolDefinition {
         let sql = `SELECT CASE WHEN ${jsonValidCheck} = 0 THEN NULL WHEN typeof(json_extract(${column}, ?)) = 'blob' THEN json(json_extract(${column}, ?)) ELSE json_extract(${column}, ?) END as value, CASE WHEN ${column} IS NULL THEN NULL WHEN ${jsonValidCheck} = 0 THEN 'invalid' ELSE json_type(${column}, ?) END as type FROM ${table}`;
         queryParams.push(input.path, input.path, input.path, input.path);
         if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
+          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
           if (whereSql !== "") {
             sql += ` WHERE ${whereSql}`;
             queryParams.push(...whereParams);
@@ -229,7 +229,7 @@ export function createJsonSetTool(adapter: SqliteAdapter): ToolDefinition {
         
         sets.forEach(set => validateJsonPath(set.path));
 
-        const { sql: whereSqlBuilder, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
+        const { sql: whereSqlBuilder, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
         let whereSql = whereSqlBuilder;
 
         if (input.expectedVersion === undefined) {
@@ -356,7 +356,7 @@ export function createJsonRemoveTool(adapter: SqliteAdapter): ToolDefinition {
         paths.forEach(p => validateJsonPath(p));
 
         // validateWhereClause() removed
-        const { sql: whereSqlBuilder, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
+        const { sql: whereSqlBuilder, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
         let whereSql = whereSqlBuilder;
         
         if (input.expectedVersion === undefined) {
@@ -488,7 +488,7 @@ export function createJsonTypeTool(adapter: SqliteAdapter): ToolDefinition {
         let sql = `SELECT CASE WHEN ${column} IS NULL THEN NULL WHEN ${jsonValidCheck} = 0 THEN 'invalid' ELSE json_type(${column}, ?) END as type FROM ${table}`;
         queryParams.push(path);
         if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
+          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
           if (whereSql !== "") {
             sql += ` WHERE ${whereSql}`;
             queryParams.push(...whereParams);
@@ -562,7 +562,7 @@ export function createJsonArrayLengthTool(
         let sql = `SELECT CASE WHEN ${jsonValidCheck} = 0 THEN NULL WHEN json_type(${column}, ?) = 'array' THEN json_array_length(${column}, ?) ELSE NULL END as length FROM ${table}`;
         queryParams.push(path, path);
         if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
+          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
           if (whereSql !== "") {
             sql += ` WHERE ${whereSql}`;
             queryParams.push(...whereParams);
@@ -629,7 +629,7 @@ export function createJsonArrayAppendTool(
 
         const valueJson = serializeJson(input.value);
         // validateWhereClause() removed
-        const { sql: whereSqlBuilder, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
+        const { sql: whereSqlBuilder, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
         let whereSql = whereSqlBuilder;
 
         if (input.expectedVersion === undefined) {
@@ -675,8 +675,9 @@ export function createJsonArrayAppendTool(
         const checkParams = [...whereParams, cleanPath, cleanPath];
         const checkResult = await adapter.executeReadQuery(checkSql, checkParams);
         const row = checkResult.rows?.[0];
+        const mismatchCount = row?.["count"];
         
-        if (row && typeof row === "object" && "count" in row && typeof (row as { count?: unknown }).count === "number" && (row as { count: number }).count > 0) {
+        if (typeof mismatchCount === "number" && mismatchCount > 0) {
           throw new ValidationError(
             `Target path ${cleanPath} is not an array in one or more matching rows`,
             "VALIDATION_ERROR",

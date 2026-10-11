@@ -10,6 +10,7 @@ import { ErrorCategory, type ErrorResponse } from "./categories.js";
 export type { ErrorResponse };
 import { DbMcpError } from "./base.js";
 import { findSuggestion } from "./suggestions.js";
+import { isRecord } from "../type-guards.js";
 
 /**
  * Sanitize error messages to prevent leaking physical paths or credentials
@@ -101,27 +102,23 @@ const CATEGORY_DEFAULT_CODES: Record<ErrorCategory, string> = {
  * detects ZodError via `.issues` array presence.
  */
 function formatZodError(error: Error): string | null {
-  if (
-    !("issues" in error) ||
-    !(typeof error === "object" && error !== null && "issues" in error && Array.isArray((error as {issues: unknown}).issues))
-  ) {
+  if (!("issues" in error) || !Array.isArray(error.issues)) {
     return null;
   }
 
-  const issues = (error as {issues: unknown}).issues as {
-    message?: string;
-    path?: unknown[];
-  }[];
+  const issues: unknown[] = error.issues;
 
   const maxIssues = 3;
   const formatted = issues
     .slice(0, maxIssues)
     .map((issue) => {
+      const path = isRecord(issue) ? issue["path"] : undefined;
+      const message = isRecord(issue) ? issue["message"] : undefined;
       const pathStr =
-        Array.isArray(issue.path) && issue.path.length > 0
-          ? `${issue.path.join(".")}: `
+        Array.isArray(path) && path.length > 0
+          ? `${path.join(".")}: `
           : "";
-      return `${pathStr}${issue.message ?? "Unknown validation error"}`;
+      return `${pathStr}${typeof message === "string" ? message : "Unknown validation error"}`;
     })
     .join("; ");
     

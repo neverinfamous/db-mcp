@@ -14,6 +14,7 @@ import type {
 import { readOnly } from "../../../../utils/annotations.js";
 import {
   formatHandlerError,
+  isRowidColumnNotFound,
   ValidationError,
 } from "../../../../utils/errors/index.js";
 import { quoteIdentifier, parseTableReference } from "../../../../utils/index.js";
@@ -209,7 +210,7 @@ export function createTextSentimentTool(
         try {
           result = await adapter.executeReadQuery(sql, queryParams);
         } catch (err: unknown) {
-          const isColError = typeof err === "object" && err !== null && "code" in err && (err as Record<string, unknown>)["code"] === "COLUMN_NOT_FOUND" && ((err as Record<string, unknown>)["details"] as Record<string, unknown>)?.["resourceName"] === "rowid";
+          const isColError = isRowidColumnNotFound(err);
           if (isColError) {
             const parsedRef = parseTableReference(parsed.table);
             const pragmaQuery = parsedRef.schema ? `PRAGMA ${quoteIdentifier(parsedRef.schema)}.table_info(${quoteIdentifier(parsedRef.table)})` : `PRAGMA table_info(${quoteIdentifier(parsedRef.table)})`;

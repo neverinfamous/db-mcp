@@ -1,4 +1,4 @@
-import { buildWhereClause } from "../../../../utils/where-clause.js";
+import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
 import {
   validateColumnExists,
   validateNumericColumn,
@@ -50,7 +50,7 @@ export function createPercentileTool(adapter: SqliteAdapter): ToolDefinition {
 
         let whereSql = "";
         if (input.conditions || input.whereClause) {
-          const { sql: wSql, params: wParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
+          const { sql: wSql, params: wParams } = buildWhereClause(input.conditions, getWhereClause(input));
           if (wSql !== "") {
             whereSql = wSql;
             queryParams.push(...wParams);

@@ -80,13 +80,28 @@ export function getToolCountByGroup(
   adapter: SqliteAdapter,
 ): Record<ToolGroup, number> {
   const tools = getAllToolDefinitions(adapter);
-  const counts: Partial<Record<ToolGroup, number>> = {};
+  const counts: Record<ToolGroup, number> = {
+    core: 0,
+    json: 0,
+    text: 0,
+    stats: 0,
+    vector: 0,
+    admin: 0,
+    transactions: 0,
+    geo: 0,
+    introspection: 0,
+    migration: 0,
+    codemode: 0,
+    performance: 0,
+    schema: 0,
+    monitoring: 0,
+  };
 
   for (const tool of tools) {
-    counts[tool.group] = (counts[tool.group] ?? 0) + 1;
+    counts[tool.group] += 1;
   }
 
-  return counts as Record<ToolGroup, number>;
+  return counts;
 }
 
 // Re-export individual tool modules

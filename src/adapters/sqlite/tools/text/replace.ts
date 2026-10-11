@@ -1,4 +1,4 @@
-import { buildWhereClause } from "../../../../utils/where-clause.js";
+import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
 import { validateColumnExists } from "./helpers.js";
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
@@ -51,7 +51,7 @@ export function createTextReplaceTool(adapter: SqliteAdapter): ToolDefinition {
         const column = quoteIdentifier(columnStr);
         await validateColumnExists(adapter, tableStr, columnStr);
 
-        const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
+        const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
         let sql = `UPDATE ${table} SET ${column} = replace(${column}, ?, ?)`;
         
         queryParams.push(searchStr, replaceStr);

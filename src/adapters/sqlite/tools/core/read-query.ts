@@ -7,7 +7,7 @@ import { resolveAliases } from "../../types.js";
 import { buildProgressContext } from "../../../../utils/progress-utils.js";
 import { streamResultRows } from "../../../../utils/stream-utils.js";
 import { stripSqlComments } from "../../../sqlite-helpers.js";
-import sqliteParser from "sqlite-parser";
+import { parseLeadingStatement } from "./sql-ast.js";
 
 /**
  * Execute a read-only SQL query
@@ -170,16 +170,11 @@ export function createReadQueryTool(adapter: SqliteAdapter): ToolDefinition {
 
       // Attempt to parse the AST to deterministically identify SELECT/PRAGMA/EXPLAIN/WITH statements
       try {
-        const ast = sqliteParser(sqlWithoutComments) as {
-          statement?: { variant?: string; action?: string; format?: string }[];
-        } | null;
-        if (ast !== null && Array.isArray(ast.statement) && ast.statement.length > 0) {
-          const stmt = ast.statement[0];
-          if (stmt?.variant !== undefined) {
-            const variant = stmt.variant.toLowerCase();
-            if (variant === "select" || variant === "pragma" || variant === "values") {
-              isAllowed = true;
-            }
+        const stmt = parseLeadingStatement(sqlWithoutComments);
+        if (stmt?.variant !== undefined) {
+          const variant = stmt.variant.toLowerCase();
+          if (variant === "select" || variant === "pragma" || variant === "values") {
+            isAllowed = true;
           }
         }
       } catch {

@@ -12,6 +12,7 @@
 
 import type { JsonNormalizationResult, JsonValue } from "./types.js";
 import { DbMcpError, ErrorCategory } from "../../utils/errors/index.js";
+import { isRecord } from "../../utils/type-guards.js";
 
 // =============================================================================
 // Types
@@ -157,8 +158,8 @@ function normalizeValue(
     );
   }
 
-  if (typeof value === "object") {
-    const obj = value as Record<string, unknown>;
+  if (isRecord(value)) {
+    const obj = value;
     let keys = Object.keys(obj);
 
     // Sort keys if enabled

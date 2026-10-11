@@ -29,6 +29,7 @@ import { getRequiredScope } from "../auth/scope-map.js";
 import { sanitizeErrorMessage } from "../utils/errors/format.js";
 import { metrics } from "../observability/metrics.js";
 import { estimateTokens } from "../utils/index.js";
+import { isRecord } from "../utils/type-guards.js";
 
 /**
  * Keys that are always redacted from audit log args, regardless of the
@@ -192,24 +193,12 @@ export function createAuditInterceptor(
       if (
         backupManager !== undefined &&
         currentQueryAdapter !== undefined &&
-        (
-          backupManager as { shouldSnapshot(t: string): boolean }
-        ).shouldSnapshot(toolName)
+        backupManager.shouldSnapshot(toolName)
       ) {
         try {
-          backupRef = await (
-            backupManager as {
-              createSnapshot(
-                t: string,
-                a: unknown,
-                r: string,
-                qa: SnapshotQueryAdapter,
-                l?: string,
-              ): Promise<string | undefined>;
-            }
-          ).createSnapshot(
+          backupRef = await backupManager.createSnapshot(
             toolName,
-            args ?? {},
+            isRecord(args) ? args : {},
             requestId,
             currentQueryAdapter,
             options?.logAs,

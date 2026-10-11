@@ -99,8 +99,9 @@ export function formatCellValue(val: unknown): unknown {
     if (!Number.isFinite(val)) return val > 0 ? "Infinity" : "-Infinity";
     return val;
   }
-  if (val instanceof Uint8Array || (typeof Buffer !== 'undefined' && Buffer.isBuffer(val))) {
-    return `<Binary Data: ${(val as Uint8Array).byteLength ?? (val as { length: number }).length} bytes>`;
+  if (val instanceof Uint8Array) {
+    // Node.js Buffer extends Uint8Array, so this covers Buffers too
+    return `<Binary Data: ${val.byteLength} bytes>`;
   }
   if (typeof val === 'string' && val.length > 256) {
     return val.substring(0, 256) + '... (truncated)';

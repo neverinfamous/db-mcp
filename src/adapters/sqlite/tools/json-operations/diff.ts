@@ -1,4 +1,4 @@
-import { buildWhereClause } from "../../../../utils/where-clause.js";
+import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
 /**
  * JSON Diff Tool
  *
@@ -15,6 +15,7 @@ import type {
 import { readOnly } from "../../../../utils/annotations.js";
 import {
   formatHandlerError,
+  getErrorCode,
   ValidationError,
 } from "../../../../utils/errors/index.js";
 import { quoteIdentifier, parseTableReference } from "../../../../utils/index.js";
@@ -50,17 +51,15 @@ function isDeepEqual(a: unknown, b: unknown): boolean {
     
     if (Array.isArray(currB)) return false;
     
-    const keysA = Object.keys(currA);
-    const keysB = Object.keys(currB);
+    const entriesA: [string, unknown][] = Object.entries(currA);
+    const entriesB: [string, unknown][] = Object.entries(currB);
     
-    if (keysA.length !== keysB.length) return false;
+    if (entriesA.length !== entriesB.length) return false;
     
-    for (const key of keysA) {
-      if (!Object.prototype.hasOwnProperty.call(currB, key)) return false;
-      stack.push({ 
-        a: (currA as Record<string, unknown>)[key], 
-        b: (currB as Record<string, unknown>)[key] 
-      });
+    const mapB = new Map(entriesB);
+    for (const [key, valueA] of entriesA) {
+      if (!mapB.has(key)) return false;
+      stack.push({ a: valueA, b: mapB.get(key) });
     }
   }
   
@@ -148,7 +147,7 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
         ];
 
         if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
+          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
           if (whereSql !== "") {
             baseSql += ` AND (${whereSql})`;
             queryParams.push(...whereParams);
@@ -182,10 +181,7 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
             result = await adapter.executeReadQuery(sql, queryParams);
           } catch (error: unknown) {
             const msg = error instanceof Error ? error.message : String(error);
-            const errCode =
-              error !== null && typeof error === "object" && "code" in error
-                ? (error as { code?: unknown }).code
-                : undefined;
+            const errCode = getErrorCode(error);
             if (
               (errCode === "COLUMN_NOT_FOUND" || msg.includes("no such column")) &&
               msg.toLowerCase().includes("rowid")

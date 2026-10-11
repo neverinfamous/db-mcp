@@ -94,16 +94,18 @@ export function createVirtualTableInfoTool(
           );
         }
 
-        const matchedRow = sqlResult.rows[0] as { name?: unknown; sql?: unknown; type?: unknown; } | undefined;
+        const matchedRow = sqlResult.rows[0];
+        const matchedName = matchedRow?.["name"];
+        const matchedSql = matchedRow?.["sql"];
         const actualName =
-          typeof matchedRow?.name === "string"
-            ? schemaName + matchedRow.name
+          typeof matchedName === "string"
+            ? schemaName + matchedName
             : input.tableName;
         const sqlStr =
-          typeof matchedRow?.sql === "string"
-            ? matchedRow.sql
+          typeof matchedSql === "string"
+            ? matchedSql
             : "";
-        const tableType = matchedRow?.type;
+        const tableType = matchedRow?.["type"];
             
         if (tableType === "view") {
           throw new ValidationError(
@@ -133,17 +135,18 @@ export function createVirtualTableInfoTool(
         }
 
         try {
-          const baseTableName = typeof matchedRow?.name === "string" ? matchedRow.name : actualTableName;
+          const baseTableName = typeof matchedName === "string" ? matchedName : actualTableName;
           const safeBaseName = quoteSingleIdentifier(baseTableName);
           const colResult = await adapter.executeReadQuery(
             `PRAGMA ${safeSchemaPrefix}table_info(${safeBaseName})`,
           );
 
           const columns = (colResult.rows ?? []).map((row) => {
-            const typedRow = row as { name?: unknown; type?: unknown; };
+            const colName = row["name"];
+            const colType = row["type"];
             return {
-              name: typeof typedRow.name === "string" ? typedRow.name : "",
-              type: typeof typedRow.type === "string" ? typedRow.type : "TEXT",
+              name: typeof colName === "string" ? colName : "",
+              type: typeof colType === "string" ? colType : "TEXT",
             };
           });
 

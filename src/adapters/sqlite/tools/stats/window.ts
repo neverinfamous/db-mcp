@@ -1,4 +1,4 @@
-import { buildWhereClause } from "../../../../utils/where-clause.js";
+import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
 import { validateTableExists } from "./helpers.js";
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
@@ -118,7 +118,7 @@ export function createWindowRankTool(
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(
             input.conditions,
-            ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined)
+            getWhereClause(input)
           );
           if (whereSql) {
             sql += ` WHERE ${whereSql}`;
@@ -194,7 +194,7 @@ export function createWindowLagLeadTool(
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(
             input.conditions,
-            ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined)
+            getWhereClause(input)
           );
           if (whereSql) {
             sql += ` WHERE ${whereSql}`;

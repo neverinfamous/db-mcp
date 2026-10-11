@@ -24,6 +24,7 @@ import {
   sendProgress,
   buildProgressContext,
 } from "../../../../../utils/progress-utils.js";
+import { isRecord } from "../../../../../utils/type-guards.js";
 
 function escapeString(str: string): string {
   return "'" + str.replace(/'/g, "''") + "'";
@@ -388,7 +389,7 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
             if (nativeDb) {
               const stmt = nativeDb.prepare(query);
               stmt.safeIntegers(true);
-              tableRows = (params !== undefined && params.length > 0 ? stmt.all(...params) : stmt.all()) as Record<string, unknown>[];
+              tableRows = (params !== undefined && params.length > 0 ? stmt.all(...params) : stmt.all()).filter(isRecord);
             } else {
               const tableResult = await adapter.executeReadQuery(query, params);
               tableRows = tableResult.rows ?? [];

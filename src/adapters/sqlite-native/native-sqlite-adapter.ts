@@ -153,11 +153,18 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
     const start = Date.now();
     try {
       this.db.prepare("SELECT 1").get();
-      const versionResult = this.db.prepare("SELECT sqlite_version() as v").get() as { v: string };
+      const versionResult: unknown = this.db.prepare("SELECT sqlite_version() as v").get();
+      const version =
+        typeof versionResult === "object" &&
+        versionResult !== null &&
+        "v" in versionResult &&
+        typeof versionResult.v === "string"
+          ? versionResult.v
+          : "unknown";
       return Promise.resolve({
         connected: true,
         latencyMs: Date.now() - start,
-        version: versionResult?.v ?? "unknown",
+        version,
         details: {
           backend: "better-sqlite3",
           fts5: this.hasFts5(),

@@ -1,4 +1,4 @@
-import { buildWhereClause } from "../../../../../utils/where-clause.js";
+import { buildWhereClause, getWhereClause } from "../../../../../utils/where-clause.js";
 import {
 
   validateColumnsExist,
@@ -67,7 +67,7 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const { sql: whereSql, params: whereParams } = (input.conditions || input.whereClause)
-          ? buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined))
+          ? buildWhereClause(input.conditions, getWhereClause(input))
           : { sql: "", params: [] };
 
         const conditions = whereSql !== ""

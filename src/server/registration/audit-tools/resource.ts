@@ -5,6 +5,7 @@ import type { AuditLogger } from "../../../audit/logger.js";
 import { metrics } from "../../../observability/metrics.js";
 import { redactSqlLiterals } from "./helpers.js";
 import { sanitizePromptInjection } from "../../../utils/index.js";
+import { isRecord } from "../../../utils/type-guards.js";
 import { ASSISTANT_FOCUSED } from "../../../utils/resource-annotations.js";
 import * as yaml from "yaml";
 
@@ -46,7 +47,9 @@ export function registerAuditResource(
         const sanitizedPayload = sanitizePromptInjection(payload);
         const yamlStr = yaml.stringify(sanitizedPayload);
         const tokenEstimate = Math.ceil(yamlStr.length / 3);
-        (sanitizedPayload as Record<string, unknown>)["_meta"] = { tokenEstimate };
+        if (isRecord(sanitizedPayload)) {
+          sanitizedPayload["_meta"] = { tokenEstimate };
+        }
         
         const finalYamlStr = yaml.stringify(sanitizedPayload);
 

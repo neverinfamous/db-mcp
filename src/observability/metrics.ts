@@ -22,6 +22,26 @@ import type {
 import { formatPrometheus } from "./prometheus.js";
 import { logger } from "../utils/logger/index.js";
 import { VERSION } from "../version.js";
+import { z } from "zod";
+
+/** `SELECT MAX(id) as max_id FROM audit_logs` */
+const MaxIdRowSchema = z.object({ max_id: z.number().nullable() });
+
+/** Per-tool aggregate rows synced from `audit_logs` */
+const ToolAggregateRowSchema = z.object({
+  tool: z.string(),
+  calls: z.number(),
+  errors: z.number(),
+  tokens: z.number(),
+});
+
+/** Read `max_id` from a MAX(id) row, or undefined when absent/empty. */
+function parseMaxId(raw: unknown): number | undefined {
+  const parsed = MaxIdRowSchema.safeParse(raw);
+  return parsed.success && parsed.data.max_id !== null
+    ? parsed.data.max_id
+    : undefined;
+}
 
 export class MetricsRegistry {
   private tools = new Map<string, ToolMetric>();
@@ -127,21 +147,24 @@ export class MetricsRegistry {
       const db = this.systemDb.getDb();
       // Initialize lastAuditLogId on first run
       if (this.lastAuditLogId === 0) {
-        const maxId = db.prepare("SELECT MAX(id) as max_id FROM audit_logs").get() as { max_id?: number } | undefined;
-        if (maxId?.max_id !== undefined && maxId.max_id !== null) {
-          this.lastAuditLogId = maxId.max_id;
+        const maxId = parseMaxId(db.prepare("SELECT MAX(id) as max_id FROM audit_logs").get());
+        if (maxId !== undefined) {
+          this.lastAuditLogId = maxId;
         }
         return;
       }
 
-      const rows = db.prepare(`
+      const rawRows = db.prepare(`
         SELECT tool, COUNT(*) as calls, SUM(CASE WHEN success = 0 THEN 1 ELSE 0 END) as errors, SUM(ifnull(tokenEstimate, 0)) as tokens
         FROM audit_logs
         WHERE id > ?
         GROUP BY tool
-      `).all(this.lastAuditLogId) as { tool: string; calls: number; errors: number; tokens: number }[];
+      `).all(this.lastAuditLogId);
 
-      for (const row of rows) {
+      for (const rawRow of rawRows) {
+        const parsedRow = ToolAggregateRowSchema.safeParse(rawRow);
+        if (!parsedRow.success) continue;
+        const row = parsedRow.data;
         const metric = this.getOrCreateTool(row.tool);
         
         // Restore DB-sync increments for calls/errors since stdio processes
@@ -155,9 +178,9 @@ export class MetricsRegistry {
         metric.outputTokens += (row.tokens - inputTokens);
       }
 
-      const maxIdRow = db.prepare("SELECT MAX(id) as max_id FROM audit_logs").get() as { max_id?: number } | undefined;
-      if (maxIdRow?.max_id !== undefined && maxIdRow.max_id !== null) {
-        this.lastAuditLogId = maxIdRow.max_id;
+      const maxIdAfter = parseMaxId(db.prepare("SELECT MAX(id) as max_id FROM audit_logs").get());
+      if (maxIdAfter !== undefined) {
+        this.lastAuditLogId = maxIdAfter;
       }
     } catch {
       // Ignore gracefully

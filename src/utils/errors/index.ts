@@ -30,3 +30,8 @@ export {
   wrapError,
   isDbMcpError,
 } from "./format.js";
+export {
+  getErrorCode,
+  getErrorResourceName,
+  isRowidColumnNotFound,
+} from "./guards.js";

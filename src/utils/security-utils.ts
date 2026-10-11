@@ -270,15 +270,20 @@ export function sanitizePromptInjection(value: unknown): unknown {
       return value;
     }
 
-    const obj = value as Record<string, unknown>;
-    const result = Object.create(
-      (Object.getPrototypeOf(obj) as object | null) ?? null
-    ) as Record<string, unknown>;
-    for (const key of Object.keys(obj)) {
-      const sanitizedKey = typeof key === "string" 
-        ? sanitizePromptInjection(key) as string 
-        : key;
-      result[sanitizedKey] = sanitizePromptInjection(obj[key]);
+    const entries: [string, unknown][] = Object.entries(value);
+    const result = Object.fromEntries(
+      entries.map(([key, val]) => {
+        const sanitizedKey = sanitizePromptInjection(key);
+        return [
+          typeof sanitizedKey === "string" ? sanitizedKey : key,
+          sanitizePromptInjection(val),
+        ];
+      }),
+    );
+    // Preserve the original prototype (e.g. class instances, null-proto maps)
+    const proto: unknown = Object.getPrototypeOf(value);
+    if (typeof proto === "object") {
+      Object.setPrototypeOf(result, proto);
     }
     return result;
   }

@@ -1,4 +1,4 @@
-import { buildWhereClause } from "../../../utils/where-clause.js";
+import { buildWhereClause, getWhereClause } from "../../../utils/where-clause.js";
 /**
  * SQLite Geospatial Tools
  *
@@ -434,7 +434,7 @@ function createGeoClusterTool(adapter: SqliteAdapter): ToolDefinition {
         // We shift all longitudes to [0, 360) space for consistent grid clustering,
         // then shift the resulting grid centers back to [-180, 180).
         const whereSection = (() => {
-          const { sql: wSql, params: wParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
+          const { sql: wSql, params: wParams } = buildWhereClause(input.conditions, getWhereClause(input));
           const notNullCond = `${latColumn} IS NOT NULL AND ${lonColumn} IS NOT NULL`;
           if (wSql) {
             queryParams.push(...wParams);

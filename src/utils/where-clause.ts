@@ -308,6 +308,17 @@ export interface WhereCondition {
   isExpression?: boolean | undefined;
 }
 
+/**
+ * Extract an optional raw `whereClause` string from a parsed tool input.
+ * Uses `in`-operator narrowing so tool schemas that omit the field are
+ * handled without structural casts.
+ */
+export function getWhereClause(input: object): string | undefined {
+  return "whereClause" in input && typeof input.whereClause === "string"
+    ? input.whereClause
+    : undefined;
+}
+
 export function buildWhereClause(
   conditions?: WhereCondition[],
   whereClause?: string,
@@ -353,8 +364,8 @@ export function buildWhereClause(
           return val;
         }
         // Handle JSON-serialized Buffers from MCP transport
-        if ('type' in val && (val as Record<string, unknown>)['type'] === 'Buffer' && 'data' in val) {
-          const data = (val as Record<string, unknown>)['data'];
+        if ('type' in val && val.type === 'Buffer' && 'data' in val) {
+          const data = val.data;
           if (Array.isArray(data)) {
             const isValid = data.every(n => typeof n === 'number' && n >= 0 && n <= 255 && Number.isInteger(n));
             if (!isValid) throw new ValidationError("Malformed buffer object: 'data' array contains invalid integers (must be 0-255).");

@@ -88,9 +88,9 @@ export function createDropVirtualTableTool(
 
         const tableExists =
           existsResult.rows !== undefined && existsResult.rows.length > 0;
-        const matchedRow = existsResult.rows?.[0] as { name?: unknown; sql?: unknown; type?: unknown; } | undefined;
-        const sqlValue = matchedRow?.sql;
-        const tableType = matchedRow?.type;
+        const matchedRow = existsResult.rows?.[0];
+        const sqlValue = matchedRow?.["sql"];
+        const tableType = matchedRow?.["type"];
         const isVirtualTable =
           tableExists &&
           tableType === "table" &&
@@ -122,7 +122,8 @@ export function createDropVirtualTableTool(
         }
 
         if (tableExists) {
-          const resolvedTableName = typeof matchedRow?.name === "string" ? matchedRow.name : actualTableName;
+          const matchedName = matchedRow?.["name"];
+          const resolvedTableName = typeof matchedName === "string" ? matchedName : actualTableName;
           const safeActualName = schemaPart
             ? `${quoteSingleIdentifier(schemaPart)}.${quoteSingleIdentifier(resolvedTableName)}`
             : quoteSingleIdentifier(resolvedTableName);
@@ -131,10 +132,7 @@ export function createDropVirtualTableTool(
 
           // Clean up potential FTS5 sync triggers if they exist
           try {
-            const baseTableName =
-              typeof matchedRow?.name === "string"
-                ? matchedRow.name
-                : actualTableName;
+            const baseTableName = resolvedTableName;
 
             const triggerNamesToSearch = [
               `${baseTableName}_ai`,

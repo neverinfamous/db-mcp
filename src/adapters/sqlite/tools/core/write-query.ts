@@ -5,7 +5,7 @@ import { write } from "../../../../utils/annotations.js";
 import { formatHandlerError, ValidationError, ConflictError } from "../../../../utils/errors/index.js";
 import { resolveAliases } from "../../types.js";
 import { stripSqlComments } from "../../../sqlite-helpers.js";
-import sqliteParser from "sqlite-parser";
+import { parseLeadingStatement } from "./sql-ast.js";
 
 /**
  * Execute a write SQL query (INSERT, UPDATE, DELETE)
@@ -61,14 +61,11 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
       // This correctly handles complex CTEs, string literals, and nested parentheses
       // without false positives.
       try {
-        const ast = sqliteParser(input.query) as { statement?: { variant?: string; action?: string }[] } | null;
-        if (ast !== null && Array.isArray(ast.statement) && ast.statement.length > 0) {
-          const stmt = ast.statement[0];
-          if (stmt?.variant !== undefined) {
-            leadingKeyword = stmt.variant.split(" ")[0]?.toUpperCase() ?? "";
-            if (leadingKeyword === "INSERT" && stmt.action === "replace") {
-              leadingKeyword = "REPLACE";
-            }
+        const stmt = parseLeadingStatement(input.query);
+        if (stmt?.variant !== undefined) {
+          leadingKeyword = stmt.variant.split(" ")[0]?.toUpperCase() ?? "";
+          if (leadingKeyword === "INSERT" && stmt.action === "replace") {
+            leadingKeyword = "REPLACE";
           }
         }
       } catch {

@@ -46,6 +46,45 @@ function parseAuditRows(rawRows: unknown[]): AuditLogRow[] {
   return rows;
 }
 
+const ScopesJsonSchema = z.array(z.string());
+const ArgsJsonSchema = z.record(z.string(), z.unknown());
+
+/**
+ * Parse and validate a JSON TEXT column. Returns undefined for NULL/empty,
+ * malformed JSON, or JSON that does not match the expected shape.
+ */
+function parseJsonColumn<T>(
+  json: string | null,
+  schema: z.ZodType<T>,
+): T | undefined {
+  if (json === null || json === "") return undefined;
+  try {
+    const parsed = schema.safeParse(JSON.parse(json));
+    return parsed.success ? parsed.data : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Map a validated `audit_logs` row to an {@link AuditEntry}. */
+function rowToAuditEntry(row: AuditLogRow): AuditEntry {
+  return {
+    timestamp: row.timestamp,
+    requestId: row.requestId,
+    tool: row.tool,
+    category: row.category,
+    scope: row.scope,
+    user: row.user,
+    scopes: parseJsonColumn(row.scopesJson, ScopesJsonSchema) ?? [],
+    durationMs: row.durationMs,
+    success: row.success === 1,
+    tokenEstimate: row.tokenEstimate ?? undefined,
+    error: row.error ?? undefined,
+    args: parseJsonColumn(row.argsJson, ArgsJsonSchema),
+    backup: row.backupPath ?? undefined,
+  };
+}
+
 /** Maximum nesting depth redacted inside audit `args` */
 const AUDIT_REDACT_MAX_DEPTH = 5;
 
@@ -256,23 +295,7 @@ export class AuditLogger {
 
       const rows = parseAuditRows(rawRows);
 
-      return rows.map((row) => ({
-        timestamp: row.timestamp,
-        requestId: row.requestId,
-        tool: row.tool,
-        category: row.category,
-        scope: row.scope,
-        user: row.user,
-        scopes: row.scopesJson ? (JSON.parse(row.scopesJson) as string[]) : [],
-        durationMs: row.durationMs,
-        success: row.success === 1,
-        tokenEstimate: row.tokenEstimate ?? undefined,
-        error: row.error ?? undefined,
-        args: row.argsJson
-          ? (JSON.parse(row.argsJson) as Record<string, unknown>)
-          : undefined,
-        backup: row.backupPath ?? undefined,
-      }));
+      return rows.map(rowToAuditEntry);
     } catch {
       return [];
     }
@@ -347,23 +370,7 @@ export class AuditLogger {
       const rawRows = db.prepare(sql).all(...params);
       const rows = parseAuditRows(rawRows);
 
-      const entries = rows.map((row) => ({
-        timestamp: row.timestamp,
-        requestId: row.requestId,
-        tool: row.tool,
-        category: row.category,
-        scope: row.scope,
-        user: row.user,
-        scopes: row.scopesJson ? (JSON.parse(row.scopesJson) as string[]) : [],
-        durationMs: row.durationMs,
-        success: row.success === 1,
-        tokenEstimate: row.tokenEstimate ?? undefined,
-        error: row.error ?? undefined,
-        args: row.argsJson
-          ? (JSON.parse(row.argsJson) as Record<string, unknown>)
-          : undefined,
-        backup: row.backupPath ?? undefined,
-      }));
+      const entries = rows.map(rowToAuditEntry);
 
       return { entries, totalCount };
     } catch {

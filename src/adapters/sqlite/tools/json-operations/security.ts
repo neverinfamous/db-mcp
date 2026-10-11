@@ -1,4 +1,4 @@
-import { buildWhereClause } from "../../../../utils/where-clause.js";
+import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
 
 import {
   JsonSecurityScanOutputSchema,
@@ -22,6 +22,7 @@ import { readOnly } from "../../../../utils/annotations.js";
 import { quoteIdentifier } from "../../../../utils/identifiers.js";
 import { validateColumnExists } from "../column-validation.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
+import { isRecord } from "../../../../utils/type-guards.js";
 
 // ---------------------------------------------------------------------------
 // Detection patterns (ported from postgres-mcp for cross-server parity)
@@ -118,7 +119,7 @@ export function createJsonSecurityScanTool(
         const queryParams: unknown[] = [];
         let sql = `SELECT CASE WHEN ${isValidExpr} THEN json(${column}) ELSE NULL END as json_data, CASE WHEN ${isValidExpr} THEN 1 ELSE 0 END as is_valid, ${column} as raw_data FROM ${table}`;
         if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
+          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
           if (whereSql !== "") {
             sql += ` WHERE ${whereSql}`;
             queryParams.push(...whereParams);
@@ -241,7 +242,7 @@ export function createJsonSecurityScanTool(
             if (typeof obj !== "object" || obj === null) return;
             if (Array.isArray(obj)) {
               for (let i = 0; i < obj.length; i++) {
-                const item = (obj as unknown[])[i];
+                const item: unknown = obj[i];
                 if (typeof item === "string") {
                   checkString(item, `${path}[${i}]`);
                 } else if (typeof item === "object" && item !== null) {
@@ -250,10 +251,11 @@ export function createJsonSecurityScanTool(
               }
               return;
             }
+            if (!isRecord(obj)) return;
 
             for (const key in obj) {
               if (!Object.prototype.hasOwnProperty.call(obj, key)) continue;
-              const value = (obj as Record<string, unknown>)[key];
+              const value = obj[key];
               const currentPath = path === "$" ? `$.${key}` : `${path}.${key}`;
 
               // 1. Sensitive key detection

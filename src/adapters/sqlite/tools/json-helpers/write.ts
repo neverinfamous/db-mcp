@@ -1,4 +1,4 @@
-import { buildWhereClause } from "../../../../utils/where-clause.js";
+import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
 import {
   JsonInsertOutputSchema,
   JsonUpdateOutputSchema,
@@ -186,7 +186,7 @@ export function createJsonUpdateTool(adapter: SqliteAdapter): ToolDefinition {
 
         const valueJson = serializeJson(input.value);
         // validateWhereClause() removed
-        const { sql: whereSqlBuilder, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
+        const { sql: whereSqlBuilder, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
         let whereSql = whereSqlBuilder;
 
         if (input.expectedVersion === undefined) {
@@ -309,7 +309,7 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
         const mergeJson = serializeJson(input.mergeData);
 
         // Use json_patch for deep merge (RFC 7396) or json_set for shallow merge
-        const { sql: whereSqlBuilder, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
+        const { sql: whereSqlBuilder, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
         let whereSql = whereSqlBuilder;
 
         if (input.expectedVersion === undefined) {

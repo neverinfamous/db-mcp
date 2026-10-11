@@ -5,6 +5,7 @@ import { cosmiconfigSync } from "cosmiconfig";
 import yaml from "yaml";
 import { resolveServerConfig } from "./start.js";
 import { loadEnvConfig } from "../env.js";
+import { isRecord } from "../../utils/type-guards.js";
 
 export const ConfigOptionsSchema = z.object({
   config: z.string().optional(),
@@ -21,8 +22,8 @@ export async function setConfigValue(key: string, value: string, options: Config
   let filepath = result?.filepath;
   let configObj: Record<string, unknown> = {};
 
-  if (result && !result.isEmpty && typeof result.config === "object" && result.config !== null) {
-    configObj = result.config as Record<string, unknown>;
+  if (result && !result.isEmpty && isRecord(result.config)) {
+    configObj = result.config;
   } else {
     filepath = options.config || path.join(process.cwd(), "db-mcp.config.json");
   }
@@ -37,10 +38,14 @@ export async function setConfigValue(key: string, value: string, options: Config
   for (let i = 0; i < parts.length - 1; i++) {
     const part = parts[i];
     if (part === undefined) continue;
-    if (typeof current[part] !== "object" || current[part] === null) {
-      current[part] = {};
+    const next = current[part];
+    if (isRecord(next)) {
+      current = next;
+    } else {
+      const created: Record<string, unknown> = {};
+      current[part] = created;
+      current = created;
     }
-    current = current[part] as Record<string, unknown>;
   }
   const lastPart = parts[parts.length - 1];
   if (lastPart !== undefined) {

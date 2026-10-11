@@ -1,4 +1,4 @@
-import { buildWhereClause } from "../../../../utils/where-clause.js";
+import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
 import {
   VALID_SEARCH_TECHNIQUES,
   validateColumnExists,
@@ -13,6 +13,7 @@ import { readOnly } from "../../../../utils/annotations.js";
 import { quoteIdentifier, parseTableReference } from "../../../../utils/index.js";
 import {
   formatHandlerError,
+  isRowidColumnNotFound,
   ValidationError,
 } from "../../../../utils/errors/index.js";
 import {
@@ -76,7 +77,7 @@ export function createAdvancedSearchTool(
         // Fetch candidate rows
         let conditions = "";
         if (input.conditions || input.whereClause) {
-          const whereResult = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
+          const whereResult = buildWhereClause(input.conditions, getWhereClause(input));
           if (whereResult.sql !== "") {
             conditions = ` AND ${whereResult.sql}`;
             queryParams.push(...whereResult.params);
@@ -88,7 +89,7 @@ export function createAdvancedSearchTool(
         try {
           result = await adapter.executeReadQuery(query, queryParams);
         } catch (err: unknown) {
-          const isColError = typeof err === "object" && err !== null && "code" in err && (err as Record<string, unknown>)["code"] === "COLUMN_NOT_FOUND" && ((err as Record<string, unknown>)["details"] as Record<string, unknown>)?.["resourceName"] === "rowid";
+          const isColError = isRowidColumnNotFound(err);
           if (isColError) {
             const parsedRef = parseTableReference(input.table);
             const pragmaQuery = parsedRef.schema ? `PRAGMA ${quoteIdentifier(parsedRef.schema)}.table_info(${quoteIdentifier(parsedRef.table)})` : `PRAGMA table_info(${quoteIdentifier(parsedRef.table)})`;

@@ -1,4 +1,4 @@
-import { buildWhereClause } from "../../../../utils/where-clause.js";
+import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
 import { getUniqueColumnNames, serializeJson } from "./helpers.js";
 import { parseJsonValue, isJsonbSupported } from "../../json-utils.js";
 import {
@@ -33,6 +33,30 @@ import {
 } from "../../schemas/json.js";
 
 import { Buffer } from "node:buffer";
+import { isRecord } from "../../../../utils/type-guards.js";
+
+/**
+ * Collect plain-object elements from an array, descending into nested arrays
+ * up to `maxDepth` levels. Samples at most 100 items per array level.
+ */
+function collectNestedObjects(
+  arr: unknown[],
+  maxDepth: number,
+  currentDepth = 1,
+  out: Record<string, unknown>[] = [],
+): Record<string, unknown>[] {
+  if (currentDepth > maxDepth) return out;
+  const len = Math.min(arr.length, 100);
+  for (let i = 0; i < len; i++) {
+    const item: unknown = arr[i];
+    if (Array.isArray(item)) {
+      collectNestedObjects(item, maxDepth, currentDepth + 1, out);
+    } else if (isRecord(item)) {
+      out.push(item);
+    }
+  }
+  return out;
+}
 
 /**
  * Select and extract JSON data
@@ -91,7 +115,7 @@ export function createJsonSelectTool(adapter: SqliteAdapter): ToolDefinition {
 
         let sql = `SELECT ${selectClause} FROM ${safeTable}`;
         if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
+          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
           if (whereSql !== "") {
             sql += ` WHERE ${whereSql}`;
             queryParams.push(...whereParams);
@@ -274,7 +298,7 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
         let sql = `SELECT ${selectClause} FROM ${safeTable}`;
         
         if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, ('whereClause' in input ? (input as {whereClause?: string}).whereClause : undefined));
+          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
           if (whereSql !== "") {
             conditions.push(whereSql);
             queryParams.push(...whereParams);
@@ -473,11 +497,12 @@ export function createAnalyzeJsonSchemaTool(
                     nextItemType = typeof parsed[j];
                   }
                   
-                  if (nextItemType === "string") {
+                  const rootItem: unknown = parsed[j];
+                  if (typeof rootItem === "string") {
                     const isoDateTimeRegex = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})?$/;
                     const isoDateRegex = /^\d{4}-\d{2}-\d{2}$/;
-                    if (isoDateTimeRegex.test(parsed[j] as string)) nextItemType = "datetime";
-                    else if (isoDateRegex.test(parsed[j] as string)) nextItemType = "date";
+                    if (isoDateTimeRegex.test(rootItem)) nextItemType = "datetime";
+                    else if (isoDateRegex.test(rootItem)) nextItemType = "date";
                   }
                   
                   if (currentItemType === "null") {
@@ -495,11 +520,11 @@ export function createAnalyzeJsonSchemaTool(
               }
             } else {
               currentRootType = typeof parsed;
-              if (currentRootType === "string") {
+              if (typeof parsed === "string") {
                 const isoDateTimeRegex = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})?$/;
                 const isoDateRegex = /^\d{4}-\d{2}-\d{2}$/;
-                if (isoDateTimeRegex.test(parsed as string)) currentRootType = "datetime";
-                else if (isoDateRegex.test(parsed as string)) currentRootType = "date";
+                if (isoDateTimeRegex.test(parsed)) currentRootType = "datetime";
+                else if (isoDateRegex.test(parsed)) currentRootType = "date";
               }
             }
 
@@ -555,11 +580,12 @@ export function createAnalyzeJsonSchemaTool(
                         nextItemType = typeof value[j];
                       }
                       
-                      if (nextItemType === "string") {
+                      const item: unknown = value[j];
+                      if (typeof item === "string") {
                         const isoDateTimeRegex = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})?$/;
                         const isoDateRegex = /^\d{4}-\d{2}-\d{2}$/;
-                        if (isoDateTimeRegex.test(value[j] as string)) nextItemType = "datetime";
-                        else if (isoDateRegex.test(value[j] as string)) nextItemType = "date";
+                        if (isoDateTimeRegex.test(item)) nextItemType = "datetime";
+                        else if (isoDateRegex.test(item)) nextItemType = "date";
                       }
                       
                       if (currentItemType === "null") {
@@ -577,13 +603,13 @@ export function createAnalyzeJsonSchemaTool(
                   }
                 } else {
                   valueType = typeof value;
-                  if (valueType === "string") {
+                  if (typeof value === "string") {
                     const isoDateTimeRegex = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})?$/;
-                    if (isoDateTimeRegex.test(value as string)) {
+                    if (isoDateTimeRegex.test(value)) {
                       valueType = "datetime";
                     } else {
                       const isoDateRegex = /^\d{4}-\d{2}-\d{2}$/;
-                      if (isoDateRegex.test(value as string)) {
+                      if (isoDateRegex.test(value)) {
                         valueType = "date";
                       }
                     }
@@ -599,28 +625,12 @@ export function createAnalyzeJsonSchemaTool(
                   targetProps[key].type = "mixed";
                 }
 
-                if (
-                  typeof value === "object" &&
-                  value !== null &&
-                  !Array.isArray(value)
-                ) {
+                if (isRecord(value)) {
                   targetProps[key].properties ??= {};
-                  analyzeObject(value as Record<string, unknown>, targetProps[key].properties, depth + 1);
+                  analyzeObject(value, targetProps[key].properties, depth + 1);
                 } else if (Array.isArray(value)) {
-                  const arrValue = value as unknown[];
-                  const objectsInArray: Record<string, unknown>[] = [];
-                  const collectObjects = (arr: unknown[], currentDepth: number): void => {
-                    if (currentDepth > 10) return; // relative depth from here
-                    const l = Math.min(arr.length, 100);
-                    for (let i = 0; i < l; i++) {
-                      if (Array.isArray(arr[i])) {
-                        collectObjects(arr[i] as unknown[], currentDepth + 1);
-                      } else if (typeof arr[i] === "object" && arr[i] !== null) {
-                        objectsInArray.push(arr[i] as Record<string, unknown>);
-                      }
-                    }
-                  };
-                  collectObjects(arrValue, 1);
+                  // relative depth from here
+                  const objectsInArray = collectNestedObjects(value, 10);
                   for (const item of objectsInArray) {
                     targetProps[key].properties ??= {};
                     analyzeObject(item, targetProps[key].properties, depth + 1);
@@ -629,27 +639,10 @@ export function createAnalyzeJsonSchemaTool(
               }
             };
 
-            if (
-              typeof parsed === "object" &&
-              parsed !== null &&
-              !Array.isArray(parsed)
-            ) {
-              analyzeObject(parsed as Record<string, unknown>, properties, 1);
+            if (isRecord(parsed)) {
+              analyzeObject(parsed, properties, 1);
             } else if (Array.isArray(parsed)) {
-              const arrParsed = parsed as unknown[];
-              const objectsInArray: Record<string, unknown>[] = [];
-              const collectObjects = (arr: unknown[], currentDepth: number): void => {
-                if (currentDepth > MAX_DEPTH) return;
-                const l = Math.min(arr.length, 100);
-                for (let i = 0; i < l; i++) {
-                  if (Array.isArray(arr[i])) {
-                    collectObjects(arr[i] as unknown[], currentDepth + 1);
-                  } else if (typeof arr[i] === "object" && arr[i] !== null) {
-                    objectsInArray.push(arr[i] as Record<string, unknown>);
-                  }
-                }
-              };
-              collectObjects(arrParsed, 1);
+              const objectsInArray = collectNestedObjects(parsed, MAX_DEPTH);
               for (const item of objectsInArray) {
                 analyzeObject(item, properties, 1);
               }
