@@ -1,5 +1,5 @@
 import { buildWhereClause } from "../../../../utils/where-clause.js";
-import { isJsonbSupported } from "../../json-utils.js";
+
 import {
   JsonSecurityScanOutputSchema,
   JsonSecurityScanSchema,
