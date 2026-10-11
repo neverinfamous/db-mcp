@@ -190,7 +190,7 @@ export function createRegexExtractTool(adapter: SqliteAdapter): ToolDefinition {
             if (rawValue === null || rawValue === undefined) {
               value = null;
             } else if (typeof rawValue === "string") {
-              value = rawValue;
+              value = rawValue.length > 500000 ? rawValue.substring(0, 500000) : rawValue;
             } else if (rawValue instanceof Uint8Array) {
               const slice = rawValue.length > 30000 ? rawValue.subarray(0, 30000) : rawValue;
               value = new TextDecoder().decode(slice);
@@ -217,11 +217,18 @@ export function createRegexExtractTool(adapter: SqliteAdapter): ToolDefinition {
               matchesFound++;
               if (matchesFound > targetOffset) {
                 const cleanRow = { ...row };
-                if (!input.includeRowData && cleanRow["__mcp_rowid__"] !== undefined) {
-                  cleanRow["rowid"] = cleanRow["__mcp_rowid__"];
+                if (cleanRow["__mcp_rowid__"] !== undefined) {
+                  if (cleanRow["rowid"] === undefined) {
+                    cleanRow["rowid"] = cleanRow["__mcp_rowid__"];
+                  }
                   delete cleanRow["__mcp_rowid__"];
-                } else if (cleanRow["__mcp_rowid__"] !== undefined) {
-                  delete cleanRow["__mcp_rowid__"];
+                }
+                if (input.includeRowData) {
+                  for (const k of Object.keys(cleanRow)) {
+                    if (typeof cleanRow[k] === "string" && cleanRow[k].length > 500000) {
+                      cleanRow[k] = cleanRow[k].substring(0, 500000);
+                    }
+                  }
                 }
                 extracts.push({ ...cleanRow, extracted });
               }
@@ -321,7 +328,7 @@ export function createRegexMatchTool(adapter: SqliteAdapter): ToolDefinition {
             if (rawValue === null || rawValue === undefined) {
               value = null;
             } else if (typeof rawValue === "string") {
-              value = rawValue;
+              value = rawValue.length > 500000 ? rawValue.substring(0, 500000) : rawValue;
             } else if (rawValue instanceof Uint8Array) {
               const slice = rawValue.length > 30000 ? rawValue.subarray(0, 30000) : rawValue;
               value = new TextDecoder().decode(slice);
@@ -347,11 +354,18 @@ export function createRegexMatchTool(adapter: SqliteAdapter): ToolDefinition {
               matchesFound++;
               if (matchesFound > targetOffset) {
                 const cleanRow = { ...row };
-                if (!input.includeRowData && cleanRow["__mcp_rowid__"] !== undefined) {
-                  cleanRow["rowid"] = cleanRow["__mcp_rowid__"];
+                if (cleanRow["__mcp_rowid__"] !== undefined) {
+                  if (cleanRow["rowid"] === undefined) {
+                    cleanRow["rowid"] = cleanRow["__mcp_rowid__"];
+                  }
                   delete cleanRow["__mcp_rowid__"];
-                } else if (cleanRow["__mcp_rowid__"] !== undefined) {
-                  delete cleanRow["__mcp_rowid__"];
+                }
+                if (input.includeRowData) {
+                  for (const k of Object.keys(cleanRow)) {
+                    if (typeof cleanRow[k] === "string" && cleanRow[k].length > 500000) {
+                      cleanRow[k] = cleanRow[k].substring(0, 500000);
+                    }
+                  }
                 }
                 matches.push(cleanRow);
               }
