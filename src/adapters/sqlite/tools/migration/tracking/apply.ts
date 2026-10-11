@@ -80,7 +80,7 @@ export function createMigrationApplyTool(
           if (existing?.["status"] === "applied") {
              return {
                success: false,
-               error: `Duplicate migration: SQL matches existing applied migration #${String(existing?.["id"])} (version: ${existing?.["version"]})`,
+               error: `Duplicate migration: SQL matches existing applied migration #${String(existing["id"])} (version: ${rowString(existing, "version")})`,
                code: "DUPLICATE_MIGRATION",
                category: "domain",
                recoverable: false,

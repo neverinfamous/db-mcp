@@ -141,7 +141,7 @@ export function createTextNormalizeTool(
                 original = "[unserializable]";
               }
             } else {
-              original = String(rawOriginal);
+              original = typeof rawOriginal === "string" ? rawOriginal : (typeof rawOriginal === "number" || typeof rawOriginal === "boolean") ? String(rawOriginal) : (typeof rawOriginal === "bigint" ? rawOriginal.toString() : "");
             }
             let normalized: string;
 
@@ -305,7 +305,7 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
               value = "[unserializable]";
             }
           } else {
-            value = String(rawValue);
+            value = typeof rawValue === "string" ? rawValue : (typeof rawValue === "number" || typeof rawValue === "boolean") ? String(rawValue) : (typeof rawValue === "bigint" ? rawValue.toString() : "");
           }
           // Do not truncate the string here, so regex validation runs on the full value
           return value;

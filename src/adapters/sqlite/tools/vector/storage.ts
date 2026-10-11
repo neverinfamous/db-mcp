@@ -506,7 +506,7 @@ export function createVectorBatchStoreTool(
         
         try {
           for (const [groupKey, items] of groups.entries()) {
-            const rawKeys = JSON.parse(groupKey);
+            const rawKeys: unknown = JSON.parse(groupKey);
             const metadataKeysArr = Array.isArray(rawKeys) ? rawKeys.filter((k): k is string => typeof k === "string") : [];
             for (const key of metadataKeysArr) {
               if (coreCols.has(key.toLowerCase())) {

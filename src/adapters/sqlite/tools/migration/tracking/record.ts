@@ -75,7 +75,7 @@ export function createMigrationRecordTool(
           if (existing?.["status"] === "applied" || existing?.["status"] === "recorded") {
             return {
               success: false,
-              error: `Duplicate migration: SQL matches existing ${existing?.["status"]} migration #${String(existing?.["id"])} (version: ${existing?.["version"]})`,
+              error: `Duplicate migration: SQL matches existing ${rowString(existing, "status")} migration #${String(existing["id"])} (version: ${rowString(existing, "version")})`,
               code: "DUPLICATE_MIGRATION",
               category: "domain",
               recoverable: false,
@@ -95,13 +95,13 @@ export function createMigrationRecordTool(
           if (existing?.["status"] === "applied" || existing?.["status"] === "recorded") {
             return {
               success: false,
-              error: `Duplicate version: '${input.version}' already exists (id=${String(existing?.["id"])}, status=${existing?.["status"]}). Use a unique version identifier.`,
+              error: `Duplicate version: '${input.version}' already exists (id=${String(existing?.["id"])}, status=${existing !== undefined ? rowString(existing, "status") : "unknown"}). Use a unique version identifier.`,
               code: "DUPLICATE_VERSION",
               category: "domain",
               recoverable: false,
             };
           }
-          existingId = existing ? rowNumber(existing, "id", 0) : undefined;
+          existingId = existing !== undefined ? rowNumber(existing, "id", 0) : undefined;
         }
 
         const formattedAppliedAt = input.appliedAt ? new Date(input.appliedAt).toISOString() : undefined;

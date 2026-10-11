@@ -201,7 +201,7 @@ export function createRegexExtractTool(adapter: SqliteAdapter): ToolDefinition {
                 value = "[unserializable]";
               }
             } else {
-              value = String(rawValue);
+              value = typeof rawValue === "string" ? rawValue : (typeof rawValue === "number" || typeof rawValue === "boolean") ? String(rawValue) : (typeof rawValue === "bigint" ? rawValue.toString() : "");
             }
             return value;
           });
@@ -339,7 +339,7 @@ export function createRegexMatchTool(adapter: SqliteAdapter): ToolDefinition {
                 value = "[unserializable]";
               }
             } else {
-              value = String(rawValue);
+              value = typeof rawValue === "string" ? rawValue : (typeof rawValue === "number" || typeof rawValue === "boolean") ? String(rawValue) : (typeof rawValue === "bigint" ? rawValue.toString() : "");
             }
             return value;
           });
@@ -485,7 +485,7 @@ export function createTextSplitTool(adapter: SqliteAdapter): ToolDefinition {
                   original = "[unserializable]";
                 }
               } else {
-                original = String(rawValue);
+                original = typeof rawValue === "string" ? rawValue : (typeof rawValue === "number" || typeof rawValue === "boolean") ? String(rawValue) : (typeof rawValue === "bigint" ? rawValue.toString() : "");
               }
               if (original.length > 500000) {
                 original = original.substring(0, 500000);

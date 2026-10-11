@@ -338,11 +338,11 @@ function processAdditionalData(
           return { success: false, error: `Invalid buffer data format for column: '${key}'` };
         }
       } else if (finalValue instanceof Date || Object.prototype.toString.call(finalValue) === "[object Date]") {
-        const timeValue = finalValue instanceof Date ? finalValue.getTime() : new Date(String(finalValue)).getTime();
+        const timeValue = finalValue instanceof Date ? finalValue.getTime() : Date.prototype.getTime.call(finalValue);
         if (isNaN(timeValue)) {
           return { success: false, error: `Invalid date value for column: '${key}'` };
         }
-        finalValue = new Date(String(finalValue)).toISOString();
+        finalValue = finalValue instanceof Date ? finalValue.toISOString() : Date.prototype.toISOString.call(finalValue);
       } else {
         try {
           finalValue = JSON.stringify(finalValue);
