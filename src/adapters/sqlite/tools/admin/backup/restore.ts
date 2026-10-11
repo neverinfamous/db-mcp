@@ -128,7 +128,10 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
           assertSafeIoPath(input.sourcePath, allowedIoRoots);
           const resolvedPath = nodePath.resolve(input.sourcePath);
           const configuredPath = nodePath.resolve(adapter.getConfiguredPath());
-          if (resolvedPath === configuredPath) {
+          const isSamePath = process.platform === "win32" 
+            ? resolvedPath.toLowerCase() === configuredPath.toLowerCase()
+            : resolvedPath === configuredPath;
+          if (isSamePath) {
             return {
               ...formatHandlerError(
                 new ValidationError(
@@ -177,7 +180,10 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
         const resolvedPath = nodePath.resolve(input.sourcePath);
 
         const configuredPath = nodePath.resolve(adapter.getConfiguredPath());
-        if (resolvedPath === configuredPath) {
+        const isSamePath = process.platform === "win32" 
+          ? resolvedPath.toLowerCase() === configuredPath.toLowerCase()
+          : resolvedPath === configuredPath;
+        if (isSamePath) {
           return {
             ...formatHandlerError(
               new ValidationError(
