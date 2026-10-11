@@ -15,6 +15,7 @@ import {
 import { cosineSimilarity, euclideanDistance, dotProduct, parseVector } from "../vector/helpers.js";
 import { validateDimensions } from "../vector/storage.js";
 import { sanitizeFtsQuery } from "./helpers.js";
+import { isJsonbSupported } from "../../json-utils.js";
 
 /**
  * Hybrid Search combining FTS and Vector similarity via RRF
@@ -112,7 +113,8 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
           // FTS5 might not be available or table is not FTS, we will gracefully fallback to just vector search
         }
 
-        let vecSql = `SELECT rowid as id, CASE WHEN json_valid(${vectorColumn}, 9) THEN json(${vectorColumn}) ELSE ${vectorColumn} END as vec FROM ${table} WHERE ${vectorColumn} IS NOT NULL LIMIT 10000`;
+        const jsonValidCond = isJsonbSupported() ? `(json_valid(${vectorColumn}) = 1 OR typeof(${vectorColumn}) = 'blob')` : `json_valid(${vectorColumn}) = 1`;
+        let vecSql = `SELECT rowid as id, CASE WHEN ${jsonValidCond} THEN json(${vectorColumn}) ELSE ${vectorColumn} END as vec FROM ${table} WHERE ${vectorColumn} IS NOT NULL LIMIT 10000`;
         let vecResult;
         try {
           vecResult = await adapter.executeReadQuery(vecSql, []);
@@ -127,10 +129,10 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
               const pkExpr = pkCols.length === 1
                 ? quoteIdentifier(typeof pkCols[0]?.["name"] === "string" ? pkCols[0]["name"] : "")
                 : `json_array(${pkCols.map(c => `quote(${quoteIdentifier(typeof c["name"] === "string" ? c["name"] : "")})`).join(", ")})`;
-              vecSql = `SELECT ${pkExpr} as id, CASE WHEN json_valid(${vectorColumn}, 9) THEN json(${vectorColumn}) ELSE ${vectorColumn} END as vec FROM ${table} WHERE ${vectorColumn} IS NOT NULL LIMIT 10000`;
+              vecSql = `SELECT ${pkExpr} as id, CASE WHEN ${jsonValidCond} THEN json(${vectorColumn}) ELSE ${vectorColumn} END as vec FROM ${table} WHERE ${vectorColumn} IS NOT NULL LIMIT 10000`;
               vecResult = await adapter.executeReadQuery(vecSql, []);
             } else {
-              vecSql = `SELECT row_number() OVER () as id, CASE WHEN json_valid(${vectorColumn}, 9) THEN json(${vectorColumn}) ELSE ${vectorColumn} END as vec FROM ${table} WHERE ${vectorColumn} IS NOT NULL LIMIT 10000`;
+              vecSql = `SELECT row_number() OVER () as id, CASE WHEN ${jsonValidCond} THEN json(${vectorColumn}) ELSE ${vectorColumn} END as vec FROM ${table} WHERE ${vectorColumn} IS NOT NULL LIMIT 10000`;
               vecResult = await adapter.executeReadQuery(vecSql, []);
             }
           } else {

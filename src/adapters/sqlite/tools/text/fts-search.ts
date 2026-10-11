@@ -83,7 +83,7 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
 
-        let selectClause = input.includeRowData ? "*" : "rowid";
+        let selectClause = input.includeRowData ? "rowid, *" : "rowid";
         if (input.highlight) {
           selectClause += `, snippet(${safeTableBaseName}, -1, '<b>', '</b>', '...', 15) as snippet`;
         }
@@ -298,7 +298,7 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Handle wildcard/list-all query - skip MATCH and return all rows with 0 score
         if (input.query.trim() === "*") {
-          const selectCols = input.includeRowData ? "*" : "rowid";
+          const selectCols = input.includeRowData ? "rowid, *" : "rowid";
           const sql = `SELECT ${selectCols}, 0 as ${rankAlias} FROM ${safeTable} ORDER BY rowid LIMIT ${String(input.limit)}`;
           const result = await adapter.executeReadQuery(sql, queryParams);
           return {
@@ -330,7 +330,7 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
           rankExpr = "rank";
         }
 
-        const selectCols = input.includeRowData ? "*" : "rowid";
+        const selectCols = input.includeRowData ? "rowid, *" : "rowid";
         const sql = `SELECT ${selectCols}, ${rankExpr} as ${rankAlias} FROM ${safeTable} WHERE ${safeTableBaseName} MATCH '${queryEscaped}' ORDER BY ${rankAlias} LIMIT ${String(input.limit)}`;
         const result = await adapter.executeReadQuery(sql, queryParams);
 
@@ -436,13 +436,13 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
         const highlightExpr = `highlight(${safeTableBaseName}, ${String(columnIndex)}, '${startSel}', '${stopSel}')`;
         const snippetExpr = `snippet(${safeTableBaseName}, ${String(snippetColumnIndex)}, '${startSel}', '${stopSel}', '...', ${String(input.snippetWords)})`;
         const selectCols = input.includeRowData
-          ? `*, ${highlightExpr} as headline, ${snippetExpr} as snippet, rank`
+          ? `rowid, *, ${highlightExpr} as headline, ${snippetExpr} as snippet, rank`
           : `rowid, ${highlightExpr} as headline, ${snippetExpr} as snippet, rank`;
 
         // Handle wildcard query — return all rows without MATCH
         if (input.query.trim() === "*") {
           const wildcardSelect = input.includeRowData
-            ? "*, NULL as headline, NULL as snippet, NULL as rank"
+            ? `rowid, *, NULL as headline, NULL as snippet, NULL as rank`
             : "rowid, NULL as headline, NULL as snippet, NULL as rank";
           const sql = `SELECT ${wildcardSelect} FROM ${safeTable} ORDER BY rowid LIMIT ${String(input.limit)}`;
           const result = await adapter.executeReadQuery(sql, queryParams);
