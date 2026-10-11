@@ -100,7 +100,8 @@ export function createJsonKeysTool(adapter: SqliteAdapter): ToolDefinition {
           queryParams.push(path);
         }
 
-        sql += ` LIMIT ${input.limit}`;
+        sql += ` LIMIT ? OFFSET ?`;
+        queryParams.push(input.limit, input.offset);
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 

@@ -150,8 +150,8 @@ export function createJsonExtractTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
         
-        sql += ` LIMIT ?`;
-        queryParams.push(input.limit);
+        sql += ` LIMIT ? OFFSET ?`;
+        queryParams.push(input.limit, input.offset);
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 
@@ -495,8 +495,8 @@ export function createJsonTypeTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
         
-        sql += ` LIMIT ?`;
-        queryParams.push(input.limit);
+        sql += ` LIMIT ? OFFSET ?`;
+        queryParams.push(input.limit, input.offset);
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 
@@ -569,8 +569,8 @@ export function createJsonArrayLengthTool(
           }
         }
         
-        sql += ` LIMIT ?`;
-        queryParams.push(input.limit);
+        sql += ` LIMIT ? OFFSET ?`;
+        queryParams.push(input.limit, input.offset);
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 
