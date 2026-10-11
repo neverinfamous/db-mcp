@@ -85,12 +85,12 @@ const coerceBoolean = (val: unknown): unknown => {
 };
 
 export const CreateTableSchema = z.object({
-  table: z.string().min(1, "Table name cannot be empty").regex(/^[a-zA-Z_][a-zA-Z0-9_]*$/, "Invalid table name format").optional().describe("Name of the table to create"),
-  tableName: z.string().min(1, "Table name cannot be empty").regex(/^[a-zA-Z_][a-zA-Z0-9_]*$/, "Invalid table name format").optional().describe("Alias for table"),
+  table: z.string().min(1, "Table name cannot be empty").optional().describe("Name of the table to create"),
+  tableName: z.string().min(1, "Table name cannot be empty").optional().describe("Alias for table"),
   columns: z
     .array(
       z.object({
-        name: z.string().regex(/^[a-zA-Z_][a-zA-Z0-9_]*$/, "Invalid column name format"),
+        name: z.string().min(1, "Column name cannot be empty"),
         type: z.string().regex(/^[a-zA-Z0-9_]+(?:[ \t]+[a-zA-Z0-9_]+)*(?:\s*(?:\(|\[)\s*[0-9]+(?:\s*,\s*[0-9]+)?\s*(?:\)|\]))?$/, "Invalid data type format"),
         nullable: z.preprocess(coerceBoolean, z.boolean().optional().default(true)),
         primaryKey: z.preprocess(coerceBoolean, z.boolean().optional().default(false)),
