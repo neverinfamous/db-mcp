@@ -47,6 +47,7 @@ const coerceNumberArray = (val: unknown): unknown => {
         if (Array.isArray(parsed)) {
           return (parsed as unknown[]).map(toNum);
         }
+        return val;
       } catch {
         // If JSON parsing fails, check if it's clearly a text string before falling back to binary.
         // Pure printable ASCII text without nulls or control chars is unlikely to be valid Float32 binary data.
