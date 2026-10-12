@@ -124,6 +124,9 @@ export function createDetectSchemaRisksTool(
               virtualTableNames.add(`${baseName}_stat`);
               virtualTableNames.add(`${baseName}_segments`);
               virtualTableNames.add(`${baseName}_segdir`);
+              virtualTableNames.add(`${baseName}_node`);
+              virtualTableNames.add(`${baseName}_parent`);
+              virtualTableNames.add(`${baseName}_rowid`);
             }
           }
         } catch {
