@@ -78,7 +78,7 @@ export function createJsonKeysTool(adapter: SqliteAdapter): ToolDefinition {
           if (major > 3 || (major === 3 && minor >= 46)) {
             jsonValidCond = `json_valid(${column}, 5) = 1`;
           } else if (major === 3 && minor === 45) {
-            jsonValidCond = `(json_valid(${column}) = 1 OR typeof(${column}) = 'blob')`;
+            jsonValidCond = `json_error_position(${column}) = 0`;
           }
         }
 
@@ -159,7 +159,7 @@ export function createJsonEachTool(adapter: SqliteAdapter): ToolDefinition {
           if (major > 3 || (major === 3 && minor >= 46)) {
             jsonValidCond = `json_valid(${column}, 5) = 1`;
           } else if (major === 3 && minor === 45) {
-            jsonValidCond = `(json_valid(${column}) = 1 OR typeof(${column}) = 'blob')`;
+            jsonValidCond = `json_error_position(${column}) = 0`;
           }
         }
         

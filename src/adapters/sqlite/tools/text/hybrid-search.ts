@@ -113,7 +113,7 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
           // FTS5 might not be available or table is not FTS, we will gracefully fallback to just vector search
         }
 
-        const jsonValidCond = isJsonbSupported() ? `(json_valid(${vectorColumn}) = 1 OR typeof(${vectorColumn}) = 'blob')` : `json_valid(${vectorColumn}) = 1`;
+        const jsonValidCond = isJsonbSupported() ? `json_error_position(${vectorColumn}) = 0` : `json_valid(${vectorColumn}) = 1`;
         let vecSql = `SELECT rowid as id, CASE WHEN ${jsonValidCond} THEN json(${vectorColumn}) ELSE ${vectorColumn} END as vec FROM ${table} WHERE ${vectorColumn} IS NOT NULL LIMIT 10000`;
         let vecResult;
         try {

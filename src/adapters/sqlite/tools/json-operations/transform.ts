@@ -180,7 +180,7 @@ export function createJsonbConvertTool(adapter: SqliteAdapter): ToolDefinition {
 
         const health = typeof adapter.getHealth === 'function' ? await adapter.getHealth() : { version: '3.46.0' };
         const version = health.version || '0.0.0';
-        let isValidExpr = `(json_valid(${column}) = 1 OR typeof(${column}) = 'blob')`;
+        let isValidExpr = `json_error_position(${column}) = 0`;
         let textJsonCheck = `json_valid(${column}) = 1`;
         const match = /^(\d+)\.(\d+)/.exec(version);
         if (match) {
@@ -285,7 +285,7 @@ export function createJsonStorageInfoTool(
             jsonbCheck = `json_valid(${col}, 12) != 0`;
             blobTextCheck = `json_valid(${col}, 3) != 0`;
           } else if (major === 3 && minor === 45) {
-            isValidExpr = `(json_valid(${col}) = 1 OR typeof(${col}) = 'blob')`;
+            isValidExpr = `json_error_position(${col}) = 0`;
             jsonbCheck = `typeof(${col}) = 'blob'`;
             blobTextCheck = `json_valid(${col}) = 1`;
           }
@@ -452,7 +452,7 @@ export function createJsonNormalizeColumnTool(
           if (major > 3 || (major === 3 && minor >= 46)) {
             isValidExpr = `json_valid(${column}, 15)`;
           } else if (major === 3 && minor === 45) {
-            isValidExpr = `(json_valid(${column}) = 1 OR typeof(${column}) = 'blob')`;
+            isValidExpr = `json_error_position(${column}) = 0`;
           }
         }
         

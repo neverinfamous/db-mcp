@@ -136,7 +136,7 @@ export function createJsonExtractTool(adapter: SqliteAdapter): ToolDefinition {
           if (major > 3 || (major === 3 && minor >= 46)) {
             jsonValidCheck = `json_valid(${column}, 5)`;
           } else if (major === 3 && minor === 45) {
-            jsonValidCheck = `(json_valid(${column}) = 1 OR typeof(${column}) = 'blob')`;
+            jsonValidCheck = `json_error_position(${column}) = 0`;
           }
         }
 
@@ -278,7 +278,7 @@ export function createJsonSetTool(adapter: SqliteAdapter): ToolDefinition {
           if (major > 3 || (major === 3 && minor >= 46)) {
             jsonValidCheck = `(json_valid(${safeCol}, 5) = 1)`;
           } else if (major === 3 && minor === 45) {
-            jsonValidCheck = `(json_valid(${safeCol}) = 1 OR typeof(${safeCol}) = 'blob')`;
+            jsonValidCheck = `json_error_position(${safeCol}) = 0`;
           }
         }
 
@@ -415,7 +415,7 @@ export function createJsonRemoveTool(adapter: SqliteAdapter): ToolDefinition {
           if (major > 3 || (major === 3 && minor >= 46)) {
             jsonValidCheck = `(json_valid(${safeCol}, 5) = 1)`;
           } else if (major === 3 && minor === 45) {
-            jsonValidCheck = `(json_valid(${safeCol}) = 1 OR typeof(${safeCol}) = 'blob')`;
+            jsonValidCheck = `json_error_position(${safeCol}) = 0`;
           }
         }
 
@@ -510,7 +510,7 @@ export function createJsonTypeTool(adapter: SqliteAdapter): ToolDefinition {
           if (major > 3 || major === 3 && minor >= 46) {
             jsonValidCheck = `json_valid(${column}, 5)`;
           } else if (major === 3 && minor === 45) {
-            jsonValidCheck = `(json_valid(${column}) = 1 OR typeof(${column}) = 'blob')`;
+            jsonValidCheck = `json_error_position(${column}) = 0`;
           }
         }
 
@@ -584,7 +584,7 @@ export function createJsonArrayLengthTool(
           if (major > 3 || (major === 3 && minor >= 46)) {
             jsonValidCheck = `json_valid(${column}, 5)`;
           } else if (major === 3 && minor === 45) {
-            jsonValidCheck = `(json_valid(${column}) = 1 OR typeof(${column}) = 'blob')`;
+            jsonValidCheck = `json_error_position(${column}) = 0`;
           }
         }
 
@@ -710,7 +710,7 @@ export function createJsonArrayAppendTool(
           if (major > 3 || (major === 3 && minor >= 46)) {
             jsonValidCheck = `(json_valid(${safeCol}, 5) = 1)`;
           } else if (major === 3 && minor === 45) {
-            jsonValidCheck = `(json_valid(${safeCol}) = 1 OR typeof(${safeCol}) = 'blob')`;
+            jsonValidCheck = `json_error_position(${safeCol}) = 0`;
           }
         }
 

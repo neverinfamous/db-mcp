@@ -83,7 +83,7 @@ export function createAdvancedSearchTool(
             queryParams.push(...whereResult.params);
           }
         }
-        const jsonValidCond = isJsonbSupported() ? `(json_valid(${column}) = 1 OR typeof(${column}) = 'blob')` : `json_valid(${column}) = 1`;
+        const jsonValidCond = isJsonbSupported() ? `json_error_position(${column}) = 0` : `json_valid(${column}) = 1`;
         let query = `SELECT rowid as __mcp_rowid__, CASE WHEN ${jsonValidCond} THEN json(${column}) ELSE ${column} END AS value FROM ${table} WHERE ${column} IS NOT NULL${conditions} LIMIT 10000`;
         let result;
         try {

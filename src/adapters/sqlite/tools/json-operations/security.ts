@@ -112,7 +112,7 @@ export function createJsonSecurityScanTool(
           if (major > 3 || (major === 3 && minor >= 46)) {
             isValidExpr = `json_valid(${column}, 5) != 0`;
           } else if (major === 3 && minor === 45) {
-            isValidExpr = `(json_valid(${column}) != 0 OR typeof(${column}) = 'blob')`;
+            isValidExpr = `json_error_position(${column}) = 0`;
           }
         }
         

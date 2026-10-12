@@ -60,7 +60,7 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
         const column = quoteIdentifier(input.column);
         await validateColumnExists(adapter, input.table, input.column);
 
-        const jsonValidCond = isJsonbSupported() ? `(json_valid(${column}) = 1 OR typeof(${column}) = 'blob')` : `json_valid(${column}) = 1`;
+        const jsonValidCond = isJsonbSupported() ? `json_error_position(${column}) = 0` : `json_valid(${column}) = 1`;
         let query = `SELECT rowid as __mcp_rowid__, CASE WHEN ${jsonValidCond} THEN json(${column}) ELSE ${column} END AS ${column} FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
         let result;
         try {
@@ -265,7 +265,7 @@ export function createPhoneticMatchTool(
         // against individual words (consistent with advanced_search behavior).
         // SQLite's native soundex() computes on the full string, which doesn't
         // support per-word matching.
-        const jsonValidCond = isJsonbSupported() ? `(json_valid(${column}) = 1 OR typeof(${column}) = 'blob')` : `json_valid(${column}) = 1`;
+        const jsonValidCond = isJsonbSupported() ? `json_error_position(${column}) = 0` : `json_valid(${column}) = 1`;
         const selectCols = input.includeRowData ? `*, CASE WHEN ${jsonValidCond} THEN json(${column}) ELSE ${column} END AS __mcp_phonetic_value__` : `CASE WHEN ${jsonValidCond} THEN json(${column}) ELSE ${column} END AS __mcp_phonetic_value__`;
         let query = `SELECT rowid as __mcp_rowid__, ${selectCols} FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
         let result;
