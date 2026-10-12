@@ -64,6 +64,8 @@ export async function buildForeignKeyGraph(
   nodes: GraphNode[];
   edges: GraphEdge[];
   fkInfo: ForeignKeyInfo[];
+  safeTables: string[];
+  virtualTables: string[];
 }> {
   const excludeSystem = options.excludeSystemTables !== false;
   // Get all user tables (exclude internal/system)
@@ -255,79 +257,86 @@ export async function buildForeignKeyGraph(
   const safeTables = targetTables.filter(t => !virtualTableNames.has(t));
   const virtualTables = targetTables.filter(t => virtualTableNames.has(t));
 
-  // Handle nodes and row counts
-  if (options.includeRowCounts && targetTables.length > 0) {
-    const BATCH_SIZE = 50;
-    
-    // 1. Process safe tables in batches
-    for (let i = 0; i < safeTables.length; i += BATCH_SIZE) {
-      const batch = safeTables.slice(i, i + BATCH_SIZE);
-      const queryParts = batch.map(
-        (t) =>
-          `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as count FROM ${quoteSingleIdentifier(t)}`
-      );
-      const query = queryParts.join(" UNION ALL ");
-      try {
-        const batchResult = await adapter.executeReadQuery(query);
-        for (const row of batchResult.rows ?? []) {
-          nodes.push({
-            table: rowString(row, "tableName"),
-            rowCount: Number(row["count"]) || 0,
-          });
-        }
-      } catch {
-        // Fallback to individual counts if the batch fails
-        for (const t of batch) {
-          try {
-            const res = await adapter.executeReadQuery(
-              `SELECT COUNT(*) as count FROM ${quoteSingleIdentifier(t)}`
-            );
-            nodes.push({ table: t, rowCount: Number(res.rows?.[0]?.["count"]) || 0 });
-          } catch {
-            nodes.push({ table: t, rowCount: 0 });
-          }
+  for (const tableName of targetTables) {
+    nodes.push({ table: tableName, rowCount: 0 });
+  }
+
+  return { nodes, edges, fkInfo, safeTables, virtualTables };
+}
+
+/**
+ * Fetch row counts efficiently for a set of tables using batched UNION ALL queries.
+ */
+export async function fetchRowCounts(
+  adapter: SqliteAdapter,
+  targetTables: string[],
+  safeTables?: string[],
+  virtualTables?: string[]
+): Promise<Map<string, number>> {
+  const rowCounts = new Map<string, number>();
+  if (targetTables.length === 0) return rowCounts;
+
+  if (!safeTables || !virtualTables) {
+    // If not provided, we just assume all are safe, but it's safer to check
+    // Here we just use them as safeTables if not provided. In practice, they are provided.
+    safeTables = safeTables ?? targetTables;
+    virtualTables = virtualTables ?? [];
+  }
+
+  const BATCH_SIZE = 50;
+  for (let i = 0; i < safeTables.length; i += BATCH_SIZE) {
+    const batch = safeTables.slice(i, i + BATCH_SIZE);
+    const queryParts = batch.map(
+      (t) =>
+        `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as count FROM ${quoteSingleIdentifier(t)}`
+    );
+    const query = queryParts.join(" UNION ALL ");
+    try {
+      const batchResult = await adapter.executeReadQuery(query);
+      for (const row of batchResult.rows ?? []) {
+        rowCounts.set(rowString(row, "tableName"), Number(row["count"]) || 0);
+      }
+    } catch {
+      for (const t of batch) {
+        try {
+          const res = await adapter.executeReadQuery(
+            `SELECT COUNT(*) as count FROM ${quoteSingleIdentifier(t)}`
+          );
+          rowCounts.set(t, Number(res.rows?.[0]?.["count"]) || 0);
+        } catch {
+          rowCounts.set(t, 0);
         }
       }
-    }
-    
-    // 2. Process virtual tables in batches to prevent N+1, with sequential fallback
-    const V_BATCH_SIZE = 10;
-    for (let i = 0; i < virtualTables.length; i += V_BATCH_SIZE) {
-      const vBatch = virtualTables.slice(i, i + V_BATCH_SIZE);
-      const queryParts = vBatch.map(
-        (t) =>
-          `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as count FROM ${quoteSingleIdentifier(t)}`
-      );
-      
-      try {
-        const batchResult = await adapter.executeReadQuery(queryParts.join(" UNION ALL "));
-        for (const row of batchResult.rows ?? []) {
-          nodes.push({
-            table: rowString(row, "tableName"),
-            rowCount: Number(row["count"]) || 0,
-          });
-        }
-      } catch {
-        // Fallback to individual sequential queries if UNION ALL fails for these virtual tables
-        for (const t of vBatch) {
-          try {
-            const res = await adapter.executeReadQuery(
-              `SELECT COUNT(*) as count FROM ${quoteSingleIdentifier(t)}`
-            );
-            nodes.push({ table: t, rowCount: Number(res.rows?.[0]?.["count"]) || 0 });
-          } catch {
-            nodes.push({ table: t, rowCount: 0 });
-          }
-        }
-      }
-    }
-  } else if (!options.includeRowCounts) {
-    for (const tableName of targetTables) {
-      nodes.push({ table: tableName, rowCount: 0 });
     }
   }
 
-  return { nodes, edges, fkInfo };
+  const V_BATCH_SIZE = 10;
+  for (let i = 0; i < virtualTables.length; i += V_BATCH_SIZE) {
+    const vBatch = virtualTables.slice(i, i + V_BATCH_SIZE);
+    const queryParts = vBatch.map(
+      (t) =>
+        `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as count FROM ${quoteSingleIdentifier(t)}`
+    );
+    try {
+      const batchResult = await adapter.executeReadQuery(queryParts.join(" UNION ALL "));
+      for (const row of batchResult.rows ?? []) {
+        rowCounts.set(rowString(row, "tableName"), Number(row["count"]) || 0);
+      }
+    } catch {
+      for (const t of vBatch) {
+        try {
+          const res = await adapter.executeReadQuery(
+            `SELECT COUNT(*) as count FROM ${quoteSingleIdentifier(t)}`
+          );
+          rowCounts.set(t, Number(res.rows?.[0]?.["count"]) || 0);
+        } catch {
+          rowCounts.set(t, 0);
+        }
+      }
+    }
+  }
+
+  return rowCounts;
 }
 
 /**

@@ -1,4 +1,4 @@
-import { detectCycles, buildForeignKeyGraph } from "./helpers.js";
+import { detectCycles, buildForeignKeyGraph, fetchRowCounts } from "./helpers.js";
 import type { ForeignKeyInfo } from "./helpers.js";
 /**
  * Graph Tool Creators
@@ -88,9 +88,8 @@ export function createDependencyGraphTool(
         }
 
         const includeRowCounts = input.includeRowCounts !== false;
-        const { nodes, edges } = await buildForeignKeyGraph(adapter, {
+        const { nodes, edges, safeTables, virtualTables } = await buildForeignKeyGraph(adapter, {
           excludeSystemTables: input.excludeSystemTables,
-          includeRowCounts,
         });
 
         let finalNodes = [...nodes];
@@ -136,6 +135,12 @@ export function createDependencyGraphTool(
           }
         }
 
+        // Fetch row counts efficiently ONLY for the filtered final nodes
+        let rowCounts: Map<string, number> | undefined;
+        if (includeRowCounts) {
+          rowCounts = await fetchRowCounts(adapter, finalNodes.map(n => n.table), safeTables, virtualTables);
+        }
+
         // Build adjacency for cycle detection
         const adjacency = new Map<string, string[]>();
         for (const node of finalNodes) {
@@ -174,7 +179,7 @@ export function createDependencyGraphTool(
           success: true,
           nodes: finalNodes.map((n) => ({
             table: n.table,
-            ...(includeRowCounts ? { rowCount: n.rowCount } : {}),
+            ...(includeRowCounts ? { rowCount: rowCounts?.get(n.table) ?? 0 } : {}),
           })),
           ...(!nodesOnly ? { edges: finalEdges } : {}),
           circularDependencies: cycles.length > 0 ? cycles : undefined,
@@ -379,11 +384,9 @@ export function createCascadeSimulatorTool(
         const canonicalName = rowString(firstRow, "name");
         input.table = canonicalName;
 
-        const { nodes, fkInfo } = await buildForeignKeyGraph(adapter, {
+        const { fkInfo, safeTables, virtualTables } = await buildForeignKeyGraph(adapter, {
           excludeSystemTables: input.excludeSystemTables,
-          includeRowCounts: true,
         });
-        const rowCounts = new Map(nodes.map((n) => [n.table, n.rowCount]));
 
         // Build reverse adjacency: for each table, find what references it
         const reverseAdj = new Map<string, ForeignKeyInfo[]>();
@@ -459,7 +462,6 @@ export function createCascadeSimulatorTool(
             const entry: AffectedEntry = {
               table: fk.fromTable,
               action,
-              estimatedRows: rowCounts.get(fk.fromTable),
               path: [...current.path, fk.fromTable],
               depth,
             };
@@ -474,6 +476,13 @@ export function createCascadeSimulatorTool(
               });
             }
           }
+        }
+
+        const affectedTableNames = Array.from(new Set(affected.map((a) => a.table)));
+        const rowCounts = await fetchRowCounts(adapter, affectedTableNames, safeTables, virtualTables);
+
+        for (const entry of affected) {
+          entry.estimatedRows = rowCounts.get(entry.table) ?? 0;
         }
 
         // Calculate severity
