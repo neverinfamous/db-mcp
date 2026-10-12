@@ -286,20 +286,17 @@ export function createJsonSecurityScanTool(
           try {
             scanObject(parsed, "$");
           } catch (rowError: unknown) {
-            if (rowError instanceof Error && rowError.message === "Maximum call stack size exceeded") {
-              const mapKey = `malformed_json:_too_deep`;
-              const existing = issueMap.get(mapKey);
-              if (existing) {
-                existing.count++;
-              } else {
-                issueMap.set(mapKey, {
-                  type: "malformed_json",
-                  key: "_too_deep",
-                  count: 1,
-                });
-              }
+            const isTooDeep = rowError instanceof Error && rowError.message === "Maximum call stack size exceeded";
+            const mapKey = `malformed_json:${isTooDeep ? "_too_deep" : "_scan_error"}`;
+            const existing = issueMap.get(mapKey);
+            if (existing) {
+              existing.count++;
             } else {
-              throw rowError;
+              issueMap.set(mapKey, {
+                type: "malformed_json",
+                key: isTooDeep ? "_too_deep" : "_scan_error",
+                count: 1,
+              });
             }
           }
         }
