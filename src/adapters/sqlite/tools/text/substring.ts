@@ -9,7 +9,7 @@ import type {
 import { readOnly } from "../../../../utils/annotations.js";
 import { quoteIdentifier, parseTableReference } from "../../../../utils/identifiers.js";
 import {
-  formatHandlerError, isDbMcpError,
+  formatHandlerError, isDbMcpError, ValidationError
 } from "../../../../utils/errors/index.js";
 import {
   TextSubstringOutputSchema,
@@ -38,9 +38,12 @@ export function createTextSubstringTool(
         // start is strictly required by the schema
 
         // Validate and quote identifiers, then verify column exists
-        const table = quoteIdentifier(input.table);
-        const column = quoteIdentifier(input.column);
-        await validateColumnExists(adapter, input.table, input.column);
+        const tableStr = input.table || input.tableName || "";
+        const columnStr = input.column || input.columnName || "";
+        if (!tableStr || !columnStr) throw new ValidationError("Table and column are required");
+        const table = quoteIdentifier(tableStr);
+        const column = quoteIdentifier(columnStr);
+        await validateColumnExists(adapter, tableStr, columnStr);
 
         const valExpr = `CASE WHEN json_valid(${column}, 9) THEN json(${column}) ELSE ${column} END`;
         let substrExpr = "";
@@ -76,7 +79,7 @@ export function createTextSubstringTool(
             isRowidError = true;
           }
           if (isRowidError) {
-            const parsedRef = parseTableReference(input.table);
+            const parsedRef = parseTableReference(tableStr);
             const pragmaTable = quoteIdentifier(parsedRef.table);
             const pragmaSchema = parsedRef.schema ? quoteIdentifier(parsedRef.schema) + "." : "";
             const tableInfo = await adapter.executeReadQuery(`PRAGMA ${pragmaSchema}table_info(${pragmaTable})`);

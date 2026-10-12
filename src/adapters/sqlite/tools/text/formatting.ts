@@ -324,10 +324,14 @@ export function createTextCaseTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Validate and quote identifiers, then verify column exists
-        const table = quoteIdentifier(input.table);
-        const column = quoteIdentifier(input.column);
-        await validateColumnExists(adapter, input.table, input.column);
-        const valExpr = `CASE WHEN json_valid(${column}, 9) THEN json(${column}) ELSE ${column} END`;
+        const tableStr = input.table || input.tableName || "";
+        const columnStr = input.column || input.columnName || "";
+        if (!tableStr || !columnStr) throw new ValidationError("Table and column are required");
+        const table = quoteIdentifier(tableStr);
+        const column = quoteIdentifier(columnStr);
+        await validateColumnExists(adapter, tableStr, columnStr);
+
+        const valExpr = `CASE WHEN json_valid(${column}, 9) THEN json(${column}) ELSE ${column} END`;
         const sqlFunc = normalizedMode === "upper" ? "upper" : "lower";
         let sql = `SELECT rowid as __rowid, ${sqlFunc}(substr(${valExpr}, 1, 10000)) as transformed FROM ${table}`;
         if (input.conditions || input.whereClause) {
@@ -350,7 +354,7 @@ export function createTextCaseTool(adapter: SqliteAdapter): ToolDefinition {
             isRowidError = true;
           }
           if (isRowidError) {
-            const parsedRef = parseTableReference(input.table);
+            const parsedRef = parseTableReference(tableStr);
             const pragmaTable = quoteIdentifier(parsedRef.table);
             const pragmaSchema = parsedRef.schema ? quoteIdentifier(parsedRef.schema) + "." : "";
             const tableInfo = await adapter.executeReadQuery(`PRAGMA ${pragmaSchema}table_info(${pragmaTable})`);
