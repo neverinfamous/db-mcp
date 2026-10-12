@@ -6,6 +6,7 @@ import { WhereConditionSchema } from "./where.js";
 import { z } from "zod";
 import { RowRecordSchema } from "./common.js";
 import { ErrorFieldsMixin } from "./error-mixin.js";
+import { resolveAliases } from "../types.js";
 
 const coerceNumber = (val: unknown): unknown => {
   if (typeof val === "string") {
@@ -91,8 +92,10 @@ const coerceBoolean = (val: unknown): unknown => {
   return val;
 };
 
-export const ReadQuerySchema = z.object({
-  query: z.string().default("").describe("SELECT query to execute"), sql: z.string().optional().describe("Alias for query"),
+export const ReadQuerySchema = z.preprocess(
+  (val) => resolveAliases(val, { sql: "query" }),
+  z.object({
+    query: z.string().default("").describe("SELECT query to execute"), sql: z.string().optional().describe("Alias for query"),
   params: z
     .union([z.array(z.unknown()), z.record(z.string(), z.unknown())])
     .optional()
@@ -123,10 +126,12 @@ export const ReadQuerySchema = z.object({
       z.number().int().min(1).max(2000).optional().default(50)
     )
     .describe("Maximum number of rows to return (default: 50, max: 2000)"),
-});
+}));
 
-export const WriteQuerySchema = z.object({
-  query: z.string().default("").describe("INSERT/UPDATE/DELETE query to execute"), sql: z.string().optional().describe("Alias for query"),
+export const WriteQuerySchema = z.preprocess(
+  (val) => resolveAliases(val, { sql: "query" }),
+  z.object({
+    query: z.string().default("").describe("INSERT/UPDATE/DELETE query to execute"), sql: z.string().optional().describe("Alias for query"),
   params: z
     .union([z.array(z.unknown()), z.record(z.string(), z.unknown())])
     .optional()
@@ -137,7 +142,7 @@ export const WriteQuerySchema = z.object({
       "If set and rowsAffected is 0, throws ConflictError instead of returning silently. Use with manual WHERE _version = ? guards.",
     ),
   ),
-});
+}));
 
 
 
@@ -149,9 +154,11 @@ export const WriteQuerySchema = z.object({
 export type ReadQueryInput = z.infer<typeof ReadQuerySchema>;
 export type WriteQueryInput = z.infer<typeof WriteQuerySchema>;
 
-export const UpsertSchema = z.object({
-  table: z.string().min(1, "Table name is required").describe("Table name"),
-  tableName: z.string().optional().describe("Alias for table"),
+export const UpsertSchema = z.preprocess(
+  (val) => resolveAliases(val, { tableName: "table", values: "data", conflictColumn: "conflictColumns" }),
+  z.object({
+    table: z.string().min(1, "Table name is required").describe("Table name"),
+    tableName: z.string().optional().describe("Alias for table"),
   data: z
     .record(z.string(), z.unknown())
     .describe("Column-value pairs to insert"),
@@ -185,15 +192,17 @@ export const UpsertSchema = z.object({
   ).describe(
     "Expected _version value for optimistic concurrency control. Requires conflictColumns and a versioned table.",
   ),
-});
+}));
 
 // =============================================================================
 // BatchInsert Schema
 // =============================================================================
 
-export const BatchInsertSchema = z.object({
-  table: z.string().min(1, "Table name is required").describe("Table name"),
-  tableName: z.string().optional().describe("Alias for table"),
+export const BatchInsertSchema = z.preprocess(
+  (val) => resolveAliases(val, { tableName: "table" }),
+  z.object({
+    table: z.string().min(1, "Table name is required").describe("Table name"),
+    tableName: z.string().optional().describe("Alias for table"),
   rows: z
     .array(z.record(z.string(), z.unknown()))
     .describe("Array of row objects to insert"),
@@ -201,15 +210,17 @@ export const BatchInsertSchema = z.object({
     coerceBoolean,
     z.union([z.boolean(), z.array(z.string())]).optional()
   ).describe("Columns to return, or true for all columns"),
-});
+}));
 
 // =============================================================================
 // Count Schema
 // =============================================================================
 
-export const CountSchema = z.object({
-  table: z.string().min(1, "Table name is required").describe("Table name"),
-  tableName: z.string().optional().describe("Alias for table"),
+export const CountSchema = z.preprocess(
+  (val) => resolveAliases(val, { tableName: "table", columnName: "column" }),
+  z.object({
+    table: z.string().min(1, "Table name is required").describe("Table name"),
+    tableName: z.string().optional().describe("Alias for table"),
   conditions: z
     .array(WhereConditionSchema)
     .optional()
@@ -227,15 +238,17 @@ export const CountSchema = z.object({
     coerceBoolean,
     z.boolean().optional()
   ).describe("Count distinct values of the specified column"),
-});
+}));
 
 // =============================================================================
 // Exists Schema
 // =============================================================================
 
-export const ExistsSchema = z.object({
-  table: z.string().min(1, "Table name is required").describe("Table name"),
-  tableName: z.string().optional().describe("Alias for table"),
+export const ExistsSchema = z.preprocess(
+  (val) => resolveAliases(val, { tableName: "table" }),
+  z.object({
+    table: z.string().min(1, "Table name is required").describe("Table name"),
+    tableName: z.string().optional().describe("Alias for table"),
   conditions: z
     .array(WhereConditionSchema)
     .optional()
@@ -244,59 +257,66 @@ export const ExistsSchema = z.object({
     .string()
     .optional()
     .describe("Deprecated: Use conditions instead"),
-});
+}));
 
 // =============================================================================
 // Truncate Schema
 // =============================================================================
 
-export const TruncateSchema = z.object({
-  table: z.string().min(1, "Table name is required").describe("Table name"),
-  tableName: z.string().optional().describe("Alias for table"),
+export const TruncateSchema = z.preprocess(
+  (val) => resolveAliases(val, { tableName: "table" }),
+  z.object({
+    table: z.string().min(1, "Table name is required").describe("Table name"),
+    tableName: z.string().optional().describe("Alias for table"),
   restartIdentity: z.preprocess(
     coerceBoolean,
     z.boolean().optional()
   ).describe("Restart identity sequences (DELETE FROM sqlite_sequence)"),
-});
+}));
 
 // =============================================================================
 // Date and Time Math Schemas
 // =============================================================================
 
-export const DateAddSchema = z.object({
-  table: z.string().describe("Table name"),
-  tableName: z.string().optional().describe("Alias for table"),
-  column: z.string().describe("Column containing date/time values"),
-  columnName: z.string().optional().describe("Alias for column"),
-  amount: z.preprocess(
-    coerceNumber,
-    z.number().describe("Amount of time to add (use negative to subtract)"),
-  ),
-  unit: z
-    .enum(["days", "months", "years", "hours", "minutes", "seconds"])
-    .describe("Time unit"),
-  conditions: z
-    .array(WhereConditionSchema)
-    .optional()
-    .describe("Optional WHERE conditions"),
-  whereClause: z
-    .string()
-    .optional()
-    .describe("Deprecated: Use conditions instead"),
-  limit: z
-    .preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(50))
-    .describe("Maximum number of rows to return (default: 50)"),
-  selectColumns: z
-    .array(z.string())
-    .optional()
-    .describe(
-      "Specific columns to return in addition to the computed result. By default, only the computed result is returned.",
+export const DateAddSchema = z.preprocess(
+  (val) => resolveAliases(val, { tableName: "table", columnName: "column" }),
+  z.object({
+    table: z.string().describe("Table name"),
+    tableName: z.string().optional().describe("Alias for table"),
+    column: z.string().describe("Column containing date/time values"),
+    columnName: z.string().optional().describe("Alias for column"),
+    amount: z.preprocess(
+      coerceNumber,
+      z.number().describe("Amount of time to add (use negative to subtract)"),
     ),
-});
+    unit: z
+      .enum(["days", "months", "years", "hours", "minutes", "seconds"])
+      .describe("Time unit"),
+    conditions: z
+      .array(WhereConditionSchema)
+      .optional()
+      .describe("Optional WHERE conditions"),
+    whereClause: z
+      .string()
+      .optional()
+      .describe("Deprecated: Use conditions instead"),
+    limit: z
+      .preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(50))
+      .describe("Maximum number of rows to return (default: 50)"),
+    selectColumns: z
+      .array(z.string())
+      .optional()
+      .describe(
+        "Specific columns to return in addition to the computed result. By default, only the computed result is returned.",
+      ),
+  })
+);
 
-export const DateDiffSchema = z.object({
-  table: z.string().describe("Table name"),
-  tableName: z.string().optional().describe("Alias for table"),
+export const DateDiffSchema = z.preprocess(
+  (val) => resolveAliases(val, { tableName: "table" }),
+  z.object({
+    table: z.string().describe("Table name"),
+    tableName: z.string().optional().describe("Alias for table"),
   column1: z.string().describe("First date/time column"),
   column2: z.string().describe("Second date/time column (column1 - column2)"),
   unit: z
@@ -319,7 +339,8 @@ export const DateDiffSchema = z.object({
     .describe(
       "Specific columns to return in addition to the computed result. By default, only the computed result is returned.",
     ),
-});
+  })
+);
 
 
 
@@ -327,10 +348,13 @@ export const DateDiffSchema = z.object({
 // OCC / Versioning Schemas
 // =============================================================================
 
-export const EnableVersioningSchema = z.object({
-  table: z.string().describe("Name of the table to enable versioning for"),
-  tableName: z.string().optional().describe("Alias for table"),
-});
+export const EnableVersioningSchema = z.preprocess(
+  (val) => resolveAliases(val, { tableName: "table" }),
+  z.object({
+    table: z.string().describe("Name of the table to enable versioning for"),
+    tableName: z.string().optional().describe("Alias for table"),
+  })
+);
 
 export const EnableVersioningOutputSchema = z
   .object({
@@ -341,11 +365,14 @@ export const EnableVersioningOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-export const DisableVersioningSchema = z.object({
-  table: z.string().describe("Name of the table to disable versioning for"),
-  tableName: z.string().optional().describe("Alias for table"),
-  ifExists: z.preprocess(coerceBoolean, z.boolean().optional().default(false)),
-});
+export const DisableVersioningSchema = z.preprocess(
+  (val) => resolveAliases(val, { tableName: "table" }),
+  z.object({
+    table: z.string().describe("Name of the table to disable versioning for"),
+    tableName: z.string().optional().describe("Alias for table"),
+    ifExists: z.preprocess(coerceBoolean, z.boolean().optional().default(false)),
+  })
+);
 
 export const DisableVersioningOutputSchema = z
   .object({
@@ -355,28 +382,31 @@ export const DisableVersioningOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-export const CheckVersionSchema = z.object({
-  table: z.string().describe("Table name"),
-  tableName: z.string().optional().describe("Alias for table"),
-  conditions: z
-    .array(WhereConditionSchema)
-    .optional()
-    .describe("WHERE conditions to locate the row (e.g. for composite keys)"),
-  rowId: z
-    .union([z.number(), z.string()])
-    .optional()
-    .describe("Primary key or rowid value of the row"),
-  idColumn: z
-    .string()
-    .optional()
-    .describe("Name of the primary key column (default: 'rowid')"),
-}).refine(data => {
-  const hasConditions = (data.conditions?.length ?? 0) > 0;
-  const hasRowId = data.rowId !== undefined;
-  return (hasConditions && !hasRowId) || (!hasConditions && hasRowId);
-}, {
-  message: "Provide exactly one of non-empty 'conditions' or 'rowId' to identify the row, but not both"
-});
+export const CheckVersionSchema = z.preprocess(
+  (val) => resolveAliases(val, { tableName: "table" }),
+  z.object({
+    table: z.string().describe("Table name"),
+    tableName: z.string().optional().describe("Alias for table"),
+    conditions: z
+      .array(WhereConditionSchema)
+      .optional()
+      .describe("WHERE conditions to locate the row (e.g. for composite keys)"),
+    rowId: z
+      .union([z.number(), z.string()])
+      .optional()
+      .describe("Primary key or rowid value of the row"),
+    idColumn: z
+      .string()
+      .optional()
+      .describe("Name of the primary key column (default: 'rowid')"),
+  }).refine(data => {
+    const hasConditions = (data.conditions?.length ?? 0) > 0;
+    const hasRowId = data.rowId !== undefined;
+    return (hasConditions && !hasRowId) || (!hasConditions && hasRowId);
+  }, {
+    message: "Provide exactly one of non-empty 'conditions' or 'rowId' to identify the row, but not both"
+  })
+);
 
 export const CheckVersionOutputSchema = z
   .object({
@@ -386,9 +416,11 @@ export const CheckVersionOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-export const ConditionalUpdateSchema = z.object({
-  table: z.string().describe("Table name"),
-  tableName: z.string().optional().describe("Alias for table"),
+export const ConditionalUpdateSchema = z.preprocess(
+  (val) => resolveAliases(val, { tableName: "table" }),
+  z.object({
+    table: z.string().describe("Table name"),
+    tableName: z.string().optional().describe("Alias for table"),
   data: z
     .record(z.string(), z.unknown())
     .describe("Column-value pairs to update"),
@@ -401,7 +433,7 @@ export const ConditionalUpdateSchema = z.object({
   ).describe(
     "The _version value expected to be currently in the database"
   ),
-});
+}));
 
 export const ConditionalUpdateOutputSchema = z
   .object({

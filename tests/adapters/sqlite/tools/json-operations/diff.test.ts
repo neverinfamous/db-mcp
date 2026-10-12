@@ -224,10 +224,7 @@ describe("createJsonDiffTool", () => {
       context,
     )) as any;
 
-    expect(result.success).toBe(true);
-    const row10 = result.diffs.find((d: any) => d.rowid === 10);
-    expect(row10).toBeDefined();
-    expect(row10.identical).toBe(true);
-    expect(row10.path1Value).toBeUndefined();
+    expect(result.success).toBe(false);
+    expect(result.code).toBe("MALFORMED_JSON");
   });
 });

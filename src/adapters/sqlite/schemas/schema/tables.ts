@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
+import { resolveAliases } from "../../types.js";
 
 /**
  * sqlite_create_table output
@@ -84,9 +85,11 @@ const coerceBoolean = (val: unknown): unknown => {
   return val;
 };
 
-export const CreateTableSchema = z.object({
-  table: z.string().min(1, "Table name cannot be empty").describe("Name of the table to create"),
-  tableName: z.string().min(1, "Table name cannot be empty").optional().describe("Alias for table"),
+export const CreateTableSchema = z.preprocess(
+  (val) => resolveAliases(val, { tableName: "table" }),
+  z.object({
+    table: z.string().min(1, "Table name cannot be empty").describe("Name of the table to create"),
+    tableName: z.string().min(1, "Table name cannot be empty").optional().describe("Alias for table"),
   columns: z
     .array(
       z.object({
@@ -144,18 +147,25 @@ export const CreateTableSchema = z.object({
 }, {
   message: "Multiple primary keys cannot be defined at the column level, and column-level primary keys cannot be mixed with table-level primary keys. Use table-level constraints for composite primary keys.",
   path: ["columns"]
-});
+}));
 
-export const DescribeTableSchema = z.object({
-  table: z.string().min(1, "Table name cannot be empty").describe("Name of the table to describe"),
-  tableName: z.string().min(1, "Table name cannot be empty").optional().describe("Alias for table"),
-});
 
-export const DropTableSchema = z.object({
-  table: z.string().min(1, "Table name cannot be empty").describe("Name of the table to drop"),
-  tableName: z.string().min(1, "Table name cannot be empty").optional().describe("Alias for table"),
-  ifExists: z.preprocess(coerceBoolean, z.boolean().optional().default(false).describe("Add IF EXISTS clause")),
-});
+export const DescribeTableSchema = z.preprocess(
+  (val) => resolveAliases(val, { tableName: "table" }),
+  z.object({
+    table: z.string().min(1, "Table name cannot be empty").describe("Name of the table to describe"),
+    tableName: z.string().min(1, "Table name cannot be empty").optional().describe("Alias for table"),
+  })
+);
+
+export const DropTableSchema = z.preprocess(
+  (val) => resolveAliases(val, { tableName: "table" }),
+  z.object({
+    table: z.string().min(1, "Table name cannot be empty").describe("Name of the table to drop"),
+    tableName: z.string().min(1, "Table name cannot be empty").optional().describe("Alias for table"),
+    ifExists: z.preprocess(coerceBoolean, z.boolean().optional().default(false).describe("Add IF EXISTS clause")),
+  })
+);
 
 export const ListTablesSchema = z.object({
   excludeSystemTables: z.preprocess(coerceBoolean, z.boolean().optional().default(true).describe("Exclude SpatiaLite system tables (geometry_columns, spatial_ref_sys, etc.)")),

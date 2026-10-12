@@ -17,7 +17,7 @@ vi.mock("../../../../../src/adapters/sqlite/tools/virtual/analysis.js", () => ({
 vi.mock("node:fs", () => ({
   realpathSync: vi.fn((p) => p),
   existsSync: vi.fn(() => true),
-  statSync: vi.fn(() => ({ isFile: () => true })),
+  statSync: vi.fn(() => ({ isFile: () => true, size: 1024 })),
   promises: {
     readFile: vi.fn(),
   }
@@ -58,7 +58,7 @@ describe("createListVirtualTablesTool", () => {
 
   it("should list virtual tables", async () => {
     const adapter = createMockAdapter();
-    adapter.executeQuery.mockImplementation(async (sql: string) => {
+    adapter.executeWriteQuery.mockImplementation(async (sql: string) => {
       if (sql === "PRAGMA database_list") {
         return { rows: [{ name: "main" }] };
       }
@@ -85,7 +85,7 @@ describe("createListVirtualTablesTool", () => {
 
   it("should filter by pattern", async () => {
     const adapter = createMockAdapter();
-    adapter.executeQuery.mockImplementation(async (sql: string) => {
+    adapter.executeWriteQuery.mockImplementation(async (sql: string) => {
       if (sql === "PRAGMA database_list") {
         return { rows: [{ name: "main" }] };
       }
@@ -101,7 +101,7 @@ describe("createListVirtualTablesTool", () => {
     const tool = createListVirtualTablesTool(adapter);
     const result = (await tool.handler({ pattern: "fts_%" }, ctx)) as any;
     expect(result.success).toBe(true);
-    expect(adapter.executeQuery).toHaveBeenCalledWith(
+    expect(adapter.executeWriteQuery).toHaveBeenCalledWith(
       expect.stringContaining("AND name LIKE ?"),
       ["fts_%"],
     );
@@ -109,7 +109,7 @@ describe("createListVirtualTablesTool", () => {
 
   it("should handle empty result", async () => {
     const adapter = createMockAdapter();
-    adapter.executeQuery.mockResolvedValue({ rows: [] });
+    adapter.executeWriteQuery.mockResolvedValue({ rows: [] });
     const tool = createListVirtualTablesTool(adapter);
     const result = (await tool.handler({}, ctx)) as any;
     expect(result.success).toBe(true);
