@@ -1,5 +1,5 @@
 import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
-import { validateTableExists } from "./helpers.js";
+import { validateTableExists, formatCellValue } from "./helpers.js";
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import { resolveAliases } from "../../types.js";
@@ -131,17 +131,7 @@ export function createWindowRankTool(
         }
 
         const result = await adapter.executeReadQuery(sql, queryParams);
-
-        const response: Record<string, unknown> = {
-          success: true,
-          rankType: input.rankType,
-          rowCount: result.rows?.length ?? 0,
-          rows: result.rows ?? [],
-        };
-        if (hint) {
-          response["hint"] = hint;
-        }
-        return response;
+        return { success: true, rankType: input.rankType, rowCount: result.rows?.length ?? 0, rows: result.rows?.map(row => { const formatted: Record<string, unknown> = {}; for (const k in row) { formatted[k] = formatCellValue(row[k]); } return formatted; }) ?? [], ...(hint ? { hint } : {}) };
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
@@ -207,18 +197,7 @@ export function createWindowLagLeadTool(
         }
 
         const result = await adapter.executeReadQuery(sql, queryParams);
-
-        const response: Record<string, unknown> = {
-          success: true,
-          direction: input.direction,
-          offset: input.offset,
-          rowCount: result.rows?.length ?? 0,
-          rows: result.rows ?? [],
-        };
-        if (hint) {
-          response["hint"] = hint;
-        }
-        return response;
+        return { success: true, direction: input.direction, offset: input.offset, rowCount: result.rows?.length ?? 0, rows: result.rows?.map(row => { const formatted: Record<string, unknown> = {}; for (const k in row) { formatted[k] = formatCellValue(row[k]); } return formatted; }) ?? [], ...(hint ? { hint } : {}) };
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
@@ -259,7 +238,7 @@ export function createWindowRowNumberTool(adapter: SqliteAdapter): ToolDefinitio
         if (input.limit) sql += ` LIMIT ${input.limit}`;
 
         const result = await adapter.executeReadQuery(sql, queryParams);
-        return { success: true, rowCount: result.rows?.length ?? 0, rows: result.rows ?? [], ...(hint ? { hint } : {}) };
+        return { success: true, rowCount: result.rows?.length ?? 0, rows: result.rows?.map(row => { const formatted: Record<string, unknown> = {}; for (const k in row) { formatted[k] = formatCellValue(row[k]); } return formatted; }) ?? [], ...(hint ? { hint } : {}) };
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
@@ -301,7 +280,7 @@ export function createWindowRunningTotalTool(adapter: SqliteAdapter): ToolDefini
         if (input.limit) sql += ` LIMIT ${input.limit}`;
 
         const result = await adapter.executeReadQuery(sql, queryParams);
-        return { success: true, valueColumn: input.column, rowCount: result.rows?.length ?? 0, rows: result.rows ?? [], ...(hint ? { hint } : {}) };
+        return { success: true, valueColumn: input.column, rowCount: result.rows?.length ?? 0, rows: result.rows?.map(row => { const formatted: Record<string, unknown> = {}; for (const k in row) { formatted[k] = formatCellValue(row[k]); } return formatted; }) ?? [], ...(hint ? { hint } : {}) };
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
@@ -343,7 +322,7 @@ export function createWindowMovingAvgTool(adapter: SqliteAdapter): ToolDefinitio
         if (input.limit) sql += ` LIMIT ${input.limit}`;
 
         const result = await adapter.executeReadQuery(sql, queryParams);
-        return { success: true, valueColumn: input.column, windowSize: input.windowSize, rowCount: result.rows?.length ?? 0, rows: result.rows ?? [], ...(hint ? { hint } : {}) };
+        return { success: true, valueColumn: input.column, windowSize: input.windowSize, rowCount: result.rows?.length ?? 0, rows: result.rows?.map(row => { const formatted: Record<string, unknown> = {}; for (const k in row) { formatted[k] = formatCellValue(row[k]); } return formatted; }) ?? [], ...(hint ? { hint } : {}) };
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
@@ -384,7 +363,7 @@ export function createWindowNtileTool(adapter: SqliteAdapter): ToolDefinition {
         if (input.limit) sql += ` LIMIT ${input.limit}`;
 
         const result = await adapter.executeReadQuery(sql, queryParams);
-        return { success: true, buckets: input.buckets, rowCount: result.rows?.length ?? 0, rows: result.rows ?? [], ...(hint ? { hint } : {}) };
+        return { success: true, buckets: input.buckets, rowCount: result.rows?.length ?? 0, rows: result.rows?.map(row => { const formatted: Record<string, unknown> = {}; for (const k in row) { formatted[k] = formatCellValue(row[k]); } return formatted; }) ?? [], ...(hint ? { hint } : {}) };
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
