@@ -75,9 +75,6 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
         input = CreateTableSchema.parse(
           resolveAliases(params, { tableName: "table" }),
         );
-        if (!input.table) {
-          throw new ValidationError("Table name cannot be empty");
-        }
       } catch (error: unknown) {
         return { ...formatHandlerError(error), sql: "" };
       }
@@ -458,9 +455,6 @@ export function createDescribeTableTool(
         input = DescribeTableSchema.parse(
           resolveAliases(params, { tableName: "table" }),
         );
-        if (!input.table) {
-          throw new ValidationError("Table name cannot be empty");
-        }
       } catch (error: unknown) {
         return {
           ...formatHandlerError(error),

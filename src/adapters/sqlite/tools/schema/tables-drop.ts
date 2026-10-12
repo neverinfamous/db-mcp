@@ -28,9 +28,6 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
         input = DropTableSchema.parse(
           resolveAliases(params, { tableName: "table" }),
         );
-        if (!input.table) {
-          throw new ValidationError("Table name cannot be empty");
-        }
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
