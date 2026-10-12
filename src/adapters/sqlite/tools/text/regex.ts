@@ -227,6 +227,8 @@ export function createRegexExtractTool(adapter: SqliteAdapter): ToolDefinition {
                   for (const k of Object.keys(cleanRow)) {
                     if (typeof cleanRow[k] === "string" && cleanRow[k].length > 500000) {
                       cleanRow[k] = cleanRow[k].substring(0, 500000);
+                    } else if (cleanRow[k] instanceof Uint8Array || (typeof Buffer !== "undefined" && Buffer.isBuffer(cleanRow[k]))) {
+                      cleanRow[k] = "[Blob: " + cleanRow[k].length + " bytes]";
                     }
                   }
                 }
@@ -364,6 +366,8 @@ export function createRegexMatchTool(adapter: SqliteAdapter): ToolDefinition {
                   for (const k of Object.keys(cleanRow)) {
                     if (typeof cleanRow[k] === "string" && cleanRow[k].length > 500000) {
                       cleanRow[k] = cleanRow[k].substring(0, 500000);
+                    } else if (cleanRow[k] instanceof Uint8Array || (typeof Buffer !== "undefined" && Buffer.isBuffer(cleanRow[k]))) {
+                      cleanRow[k] = "[Blob: " + cleanRow[k].length + " bytes]";
                     }
                   }
                 }
