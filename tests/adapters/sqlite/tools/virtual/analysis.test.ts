@@ -10,6 +10,7 @@ function createMockAdapter() {
   return {
     isNativeBackend: vi.fn().mockReturnValue(true),
     executeReadQuery: vi.fn().mockResolvedValue({ rows: [] }),
+    executeWriteQuery: vi.fn().mockResolvedValue(undefined),
     executeQuery: vi.fn().mockResolvedValue(undefined),
     getAllowedIoRoots: vi.fn().mockReturnValue(undefined),
     getConfiguredPath: vi.fn().mockReturnValue(process.cwd() + "/db.sqlite"),
@@ -97,6 +98,9 @@ describe("Analysis Tools", () => {
 
     it("should handle vacuum errors", async () => {
       const adapter = createMockAdapter();
+      (adapter.executeWriteQuery as any).mockRejectedValue(
+        new Error("Vacuum failed"),
+      );
       (adapter.executeQuery as any).mockRejectedValue(
         new Error("Vacuum failed"),
       );
