@@ -149,7 +149,7 @@ function normalizeParams(
 
   // Array mapping — map positional args to named params
   const result: Record<string, unknown> = {};
-  const objectParams = new Set(["data", "mergeData", "metadata", "json", "filterPaths"]);
+  const objectParams = new Set(["data", "mergeData", "metadata", "json", "filterPaths", "parameters", "params"]);
 
   let posCount = 0;
   for (let i = 0; i < paramMapping.length && i < args.length; i++) {
