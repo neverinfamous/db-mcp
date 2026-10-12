@@ -127,15 +127,11 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
           const truncatedName =
             input.viewName.substring(0, 50) +
             (input.viewName.length > 50 ? "..." : "");
-          return {
-            ...formatHandlerError(
+          return formatHandlerError(
               new ValidationError(
                 `Invalid view name '${truncatedName}': ${err instanceof Error ? err.message : String(err)}`,
               ),
-            ),
-            message: "",
-            sql: "",
-          };
+            );
         }
 
         const parsed = parseTableReference(input.viewName);
@@ -147,65 +143,48 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
           isSpatialiteSystemView(actualViewName) ||
           actualViewName.toLowerCase().startsWith("sqlite_")
         ) {
-          return {
-            ...formatHandlerError(
+          return formatHandlerError(
               new ValidationError(
                 `Cannot create or replace system view '${input.viewName}'`,
                 "SYSTEM_VIEW_PROTECTED",
               ),
-            ),
-            message: "",
-            sql: "",
-          };
+            );
         }
 
         if (input.temporary && schemaPrefix && schemaPrefix.toLowerCase() !== "temp") {
-          return {
-            ...formatHandlerError(
+          return formatHandlerError(
               new ValidationError(
                 "Temporary views cannot have a schema prefix other than 'temp'",
                 "VALIDATION_ERROR"
               )
-            ),
-            message: "",
-            sql: "",
-          };
+            );
         }
 
         // Basic validation that it's a SELECT, WITH, or VALUES, ignoring leading comments
         const isValid = /^\s*(?:(?:--[^\n]*\n|\/\*[\s\S]*?\*\/)\s*)*(?:SELECT|WITH|VALUES)\b/i.test(input.selectQuery);
         if (!isValid) {
-          return {
-            ...formatHandlerError(
+          return formatHandlerError(
               new ValidationError(
                 "View definition must be a SELECT, WITH, or VALUES query",
                 "VALIDATION_ERROR"
               )
-            ),
-            message: "",
-            sql: "",
-          };
+            );
         }
 
         if (input.replace && input.ifNotExists) {
-          return {
-            ...formatHandlerError(
+          return formatHandlerError(
               new ValidationError(
                 "Cannot use both 'replace' and 'ifNotExists' flags together",
                 "VALIDATION_ERROR"
               )
-            ),
-            message: "",
-            sql: "",
-          };
+            );
         }
 
         if (schemaPrefix) {
           const dbListRes = await adapter.executeQuery("PRAGMA database_list");
           const dbNames = dbListRes.rows?.map((r) => String(r["name"]).toLowerCase()) ?? ["main", "temp"];
           if (!dbNames.includes(schemaPrefix.toLowerCase())) {
-            return {
-              ...formatHandlerError(
+            return formatHandlerError(
                 new ResourceNotFoundError(
                   `unknown database "${schemaPrefix}"`,
                   "DATABASE_NOT_FOUND",
@@ -215,10 +194,7 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
                     suggestion: "Database alias not found. Check if the database was attached.",
                   }
                 )
-              ),
-              message: "",
-              sql: "",
-            };
+              );
           }
         }
 
@@ -230,11 +206,7 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
         try {
           validateQuery(sql, false);
         } catch (error: unknown) {
-          return {
-            ...formatHandlerError(error),
-            message: "",
-            sql: "",
-          };
+          return formatHandlerError(error);
         }
 
         let originalSql: string | null = null;
@@ -337,11 +309,7 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
           sql,
         };
       } catch (error: unknown) {
-        return {
-          ...formatHandlerError(error),
-          message: "",
-          sql: "",
-        };
+        return formatHandlerError(error);
       }
     },
   };
