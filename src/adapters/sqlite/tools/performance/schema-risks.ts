@@ -300,7 +300,7 @@ export function createDetectSchemaRisksTool(
 
           for (const fk of foreignKeys) {
             const fkCol = fk["from"];
-            const fkSeq = fk["fkSeq"];
+            const fkSeq = rowNumber(fk, "fkSeq");
             if (fkSeq !== 0) continue; // Only check the leading column of the foreign key constraint
             if (typeof fkCol === "string") {
               const colLower = fkCol.toLowerCase();
@@ -335,10 +335,10 @@ export function createDetectSchemaRisksTool(
 
           // Factor 4: Large unindexed table (25%)
           let largeUnindexedScore = 0;
-          if (indexCount === 0 && rowCount >= 10000) largeUnindexedScore = 100;
-          else if (indexCount === 0 && rowCount >= 1000)
+          if (indexCount === 0 && !hasPrimaryKey && rowCount >= 10000) largeUnindexedScore = 100;
+          else if (indexCount === 0 && !hasPrimaryKey && rowCount >= 1000)
             largeUnindexedScore = 60;
-          else if (indexCount <= 1 && rowCount >= 50000)
+          else if ((indexCount === 0 || indexCount <= 1) && rowCount >= 50000)
             largeUnindexedScore = 50;
 
           const riskScore = Math.round(
