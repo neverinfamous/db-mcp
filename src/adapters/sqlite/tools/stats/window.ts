@@ -14,6 +14,58 @@ import {
   ValidationError,
 } from "../../../../utils/errors/index.js";
 
+function sanitizePartitionBy(partitionBy: string): string {
+  const columns = (partitionBy.match(/(?:[^,`"[]|"[^"]*"|`[^`]*`|\[[^\]]*\])+/g) ?? [])
+    .map((c) => c.trim())
+    .filter(Boolean);
+  
+  const sanitized: string[] = [];
+  for (const col of columns) {
+    const colName = col.replace(/^["`[]|["`\]]$/g, "");
+    if (colName.includes(".")) {
+      const segments = colName.split(".");
+      sanitized.push(segments.map(s => quoteIdentifier(s.replace(/^["`[]|["`\]]$/g, ""))).join("."));
+    } else {
+      sanitized.push(quoteIdentifier(colName));
+    }
+  }
+  return sanitized.join(", ");
+}
+
+function sanitizeOrderByExpr(orderBy: string): string {
+  const parts = orderBy.match(/(?:[^,`"[]|"[^"]*"|`[^`]*`|\[[^\]]*\])+/g) ?? [];
+  const sanitized: string[] = [];
+  for (const part of parts) {
+    const tokens = part.trim().match(/(?:"[^"]*"|`[^`]*`|\[[^\]]*\]|\S)+/g) ?? [];
+    const colToken = tokens[0];
+    if (!colToken) continue;
+    const colName = colToken.replace(/^["`[]|["`\]]$/g, "");
+    
+    let sanitizedColName: string;
+    if (colName.includes(".")) {
+      const segments = colName.split(".");
+      sanitizedColName = segments.map(s => quoteIdentifier(s.replace(/^["`[]|["`\]]$/g, ""))).join(".");
+    } else {
+      sanitizedColName = quoteIdentifier(colName);
+    }
+
+    const keywords = [];
+    for (let i = 1; i < tokens.length; i++) {
+      const token = tokens[i]?.toUpperCase();
+      if (token && ["ASC", "DESC", "NULLS", "FIRST", "LAST"].includes(token)) {
+        keywords.push(token);
+      }
+    }
+    
+    if (keywords.length > 0) {
+      sanitized.push(`${sanitizedColName} ${keywords.join(" ")}`);
+    } else {
+      sanitized.push(sanitizedColName);
+    }
+  }
+  return sanitized.join(", ");
+}
+
 import {
   WindowRankSchema,
   WindowLagLeadSchema,
@@ -106,10 +158,10 @@ export function createWindowRankTool(
         
         let partitionSql = "";
         if (input.partitionBy) {
-           partitionSql = `PARTITION BY ${input.partitionBy}`;
+           partitionSql = `PARTITION BY ${sanitizePartitionBy(input.partitionBy)}`;
         }
         
-        const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${input.orderBy})`;
+        const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${sanitizeOrderByExpr(input.orderBy)})`;
 
         const { columnList, hint } = await getWindowColumnList(adapter, input.table, input.selectColumns);
 
@@ -165,10 +217,10 @@ export function createWindowLagLeadTool(
         
         let partitionSql = "";
         if (input.partitionBy) {
-           partitionSql = `PARTITION BY ${input.partitionBy}`;
+           partitionSql = `PARTITION BY ${sanitizePartitionBy(input.partitionBy)}`;
         }
         
-        const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${input.orderBy})`;
+        const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${sanitizeOrderByExpr(input.orderBy)})`;
 
         const { columnList, hint } = await getWindowColumnList(adapter, input.table, input.selectColumns);
 
@@ -222,8 +274,8 @@ export function createWindowRowNumberTool(adapter: SqliteAdapter): ToolDefinitio
         await validateTableExists(adapter, input.table);
 
         const table = quoteIdentifier(input.table);
-        const partitionSql = input.partitionBy ? `PARTITION BY ${input.partitionBy}` : "";
-        const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${input.orderBy})`;
+        const partitionSql = input.partitionBy ? `PARTITION BY ${sanitizePartitionBy(input.partitionBy)}` : "";
+        const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${sanitizeOrderByExpr(input.orderBy)})`;
 
         const { columnList, hint } = await getWindowColumnList(adapter, input.table, input.selectColumns);
 
@@ -264,8 +316,8 @@ export function createWindowRunningTotalTool(adapter: SqliteAdapter): ToolDefini
 
         const table = quoteIdentifier(input.table);
         const col = quoteIdentifier(input.column);
-        const partitionSql = input.partitionBy ? `PARTITION BY ${input.partitionBy}` : "";
-        const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${input.orderBy})`;
+        const partitionSql = input.partitionBy ? `PARTITION BY ${sanitizePartitionBy(input.partitionBy)}` : "";
+        const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${sanitizeOrderByExpr(input.orderBy)})`;
 
         const { columnList, hint } = await getWindowColumnList(adapter, input.table, input.selectColumns);
 
@@ -306,8 +358,8 @@ export function createWindowMovingAvgTool(adapter: SqliteAdapter): ToolDefinitio
 
         const table = quoteIdentifier(input.table);
         const col = quoteIdentifier(input.column);
-        const partitionSql = input.partitionBy ? `PARTITION BY ${input.partitionBy}` : "";
-        const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${input.orderBy} ROWS BETWEEN ${input.windowSize - 1} PRECEDING AND CURRENT ROW)`;
+        const partitionSql = input.partitionBy ? `PARTITION BY ${sanitizePartitionBy(input.partitionBy)}` : "";
+        const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${sanitizeOrderByExpr(input.orderBy)} ROWS BETWEEN ${input.windowSize - 1} PRECEDING AND CURRENT ROW)`;
 
         const { columnList, hint } = await getWindowColumnList(adapter, input.table, input.selectColumns);
 
@@ -347,8 +399,8 @@ export function createWindowNtileTool(adapter: SqliteAdapter): ToolDefinition {
         await validateTableExists(adapter, input.table);
 
         const table = quoteIdentifier(input.table);
-        const partitionSql = input.partitionBy ? `PARTITION BY ${input.partitionBy}` : "";
-        const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${input.orderBy})`;
+        const partitionSql = input.partitionBy ? `PARTITION BY ${sanitizePartitionBy(input.partitionBy)}` : "";
+        const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${sanitizeOrderByExpr(input.orderBy)})`;
 
         const { columnList, hint } = await getWindowColumnList(adapter, input.table, input.selectColumns);
 
