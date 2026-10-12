@@ -13,7 +13,7 @@ import { validateDimensions } from "./storage.js";
  */
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
-import { parseTableReference } from "../../../../utils/identifiers.js";
+import { parseTableReference, unquoteIdentifier } from "../../../../utils/identifiers.js";
 import type {
   ToolDefinition,
   RequestContext,
@@ -36,7 +36,7 @@ function omitVectorColumns(
   vectorAlias: string,
   vectorColumn: string,
 ): Record<string, unknown> {
-  const expectedVectorCol = parseTableReference(vectorColumn).table.toLowerCase();
+  const expectedVectorCol = unquoteIdentifier(vectorColumn).toLowerCase();
   const vectorKey = Object.keys(row).find(
     (k) => k !== vectorAlias && k.toLowerCase() === expectedVectorCol,
   );
@@ -206,7 +206,7 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
               const colKey = Object.keys(rowData).find(k => k.toLowerCase() === expectedCol.toLowerCase());
               if (colKey) {
                 // If this is the vector column, return the parsed array instead of the raw string
-                const expectedVectorCol = parseTableReference(input.vectorColumn).table;
+                const expectedVectorCol = unquoteIdentifier(input.vectorColumn);
                 if (expectedCol.toLowerCase() === expectedVectorCol.toLowerCase() && rowData[vectorAlias] !== undefined) {
                   filtered[colKey] = parseVector(rowData[vectorAlias]);
                 } else {
