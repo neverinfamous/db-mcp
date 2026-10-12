@@ -506,9 +506,6 @@ export function createJsonTypeTool(adapter: SqliteAdapter): ToolDefinition {
 
         const health = typeof adapter.getHealth === 'function' ? await adapter.getHealth() : { version: '3.46.0' };
         const version = health.version || "0.0.0";
-        if (input.table === "debug_health") {
-          throw new Error("DEBUG VERSION: " + JSON.stringify(health));
-        }
         let jsonValidCheck = `json_valid(${column})`;
         const match = /^(\d+)\.(\d+)/.exec(version);
         if (match) {
@@ -595,8 +592,8 @@ export function createJsonArrayLengthTool(
           }
         }
 
-        let sql = `SELECT CASE WHEN ${jsonValidCheck} = 0 THEN NULL WHEN json_type(${column}, ?) = 'array' THEN json_array_length(${column}, ?) ELSE NULL END as length FROM ${table}`;
-        queryParams.push(path, path);
+        let sql = `SELECT CASE WHEN ${jsonValidCheck} = 0 THEN NULL ELSE json_array_length(${column}, ?) END as length FROM ${table}`;
+        queryParams.push(path);
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
           if (whereSql !== "") {
