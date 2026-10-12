@@ -11,7 +11,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly, admin } from "../../../../utils/annotations.js";
-import { quoteIdentifier, parseTableReference } from "../../../../utils/index.js";
+import { quoteIdentifier, quoteSingleIdentifier, parseTableReference } from "../../../../utils/index.js";
 import { formatHandlerError, ResourceNotFoundError, ValidationError } from "../../../../utils/errors/index.js";
 import { DbstatOutputSchema } from "../../schemas/virtual.js";
 import {
@@ -151,7 +151,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
               MAX(mx_payload) as max_payload
             FROM dbstat('${dbNameEscaped}')`;
             
-            const schemaPrefix = dbName === "main" ? "" : `${quoteIdentifier(dbName)}.`;
+            const schemaPrefix = dbName === "main" ? "" : `${quoteSingleIdentifier(dbName)}.`;
             const vtCheck = await adapter.executeReadQuery(`SELECT sql FROM ${schemaPrefix}sqlite_master WHERE type='table' AND name='${dbstatName.replace(/'/g, "''")}'`);
             const vtSql = rowStringOrNull(vtCheck?.rows?.[0], "sql");
             const isFts = vtSql?.toUpperCase().includes("FTS") ?? false;
@@ -199,7 +199,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
             const isSys = tableName === 'sqlite_master' || tableName === 'sqlite_schema' || tableName === 'sqlite_temp_master' || tableName === 'sqlite_temp_schema';
             let exists = isSys;
             if (!exists) {
-              const schemaPrefix = dbName === "main" ? "" : `${quoteIdentifier(dbName)}.`;
+              const schemaPrefix = dbName === "main" ? "" : `${quoteSingleIdentifier(dbName)}.`;
               try {
                 const tableCheck = await adapter.executeReadQuery(
                   `SELECT name FROM ${schemaPrefix}sqlite_master WHERE type IN ('table', 'index') AND name='${tableName.replace(/'/g, "''")}'`
@@ -248,7 +248,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
           if (tableName === 'sqlite_master') dbstatName = 'sqlite_schema';
           if (tableName === 'sqlite_temp_master') dbstatName = 'sqlite_temp_schema';
           
-          const schemaPrefix = dbName === "main" ? "" : `${quoteIdentifier(dbName)}.`;
+          const schemaPrefix = dbName === "main" ? "" : `${quoteSingleIdentifier(dbName)}.`;
           const vtCheck = await adapter.executeReadQuery(`SELECT sql FROM ${schemaPrefix}sqlite_master WHERE type='table' AND name='${dbstatName.replace(/'/g, "''")}'`);
           const vtSql = rowStringOrNull(vtCheck?.rows?.[0], "sql");
           const isFts = vtSql?.toUpperCase().includes("FTS") ?? false;
@@ -278,7 +278,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
           const isSys = tableName === 'sqlite_master' || tableName === 'sqlite_schema' || tableName === 'sqlite_temp_master' || tableName === 'sqlite_temp_schema';
           let exists = isSys;
           if (!exists) {
-            const schemaPrefix = dbName === "main" ? "" : `${quoteIdentifier(dbName)}.`;
+            const schemaPrefix = dbName === "main" ? "" : `${quoteSingleIdentifier(dbName)}.`;
             try {
               const tableCheck = await adapter.executeReadQuery(
                 `SELECT name FROM ${schemaPrefix}sqlite_master WHERE type IN ('table', 'index') AND name='${tableName.replace(/'/g, "''")}'`
@@ -320,7 +320,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
         // dbstat may not be available
         // Fallback to basic stats with optional table-specific estimates
         const pageCountResult =
-          await adapter.executeReadQuery(dbName === "main" ? "PRAGMA page_count" : `PRAGMA ${quoteIdentifier(dbName)}.page_count`);
+          await adapter.executeReadQuery(dbName === "main" ? "PRAGMA page_count" : `PRAGMA ${quoteSingleIdentifier(dbName)}.page_count`);
         const totalPageCount =
           pageCountResult?.rows?.[0]?.["page_count"] ??
           pageCountResult?.rows?.[0]?.[0];
@@ -332,7 +332,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
         // If a specific table is requested, provide table-specific estimate
         if (typeof tableName === "string") {
           const escapedTable = tableName.replace(/'/g, "''");
-          const schemaPrefix = typeof dbName === "string" && dbName !== "main" ? `${quoteIdentifier(dbName)}.` : "";
+          const schemaPrefix = typeof dbName === "string" && dbName !== "main" ? `${quoteSingleIdentifier(dbName)}.` : "";
 
           // Check if table exists
           const isSys = escapedTable === 'sqlite_master' || escapedTable === 'sqlite_schema' || escapedTable === 'sqlite_temp_master' || escapedTable === 'sqlite_temp_schema';
@@ -367,7 +367,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
           if (objType === "table") {
             // Get row count for the specific table
             const countResult = await adapter.executeReadQuery(
-              `SELECT COUNT(*) as count FROM ${schemaPrefix}${quoteIdentifier(tableName)}`,
+              `SELECT COUNT(*) as count FROM ${schemaPrefix}${quoteSingleIdentifier(tableName)}`,
             );
             rowCount = Number(countResult?.rows?.[0]?.["count"] ?? 0);
           }
@@ -386,7 +386,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Get table count for additional context
-        const countSchemaPrefix = dbName === "main" ? "" : `${quoteIdentifier(dbName)}.`;
+        const countSchemaPrefix = dbName === "main" ? "" : `${quoteSingleIdentifier(dbName)}.`;
         const tableCountResult = await adapter.executeReadQuery(
           `SELECT COUNT(*) as cnt FROM ${countSchemaPrefix}sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'`,
         );
