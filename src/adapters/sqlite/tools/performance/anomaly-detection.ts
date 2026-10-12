@@ -339,7 +339,21 @@ async function analyzeColumns(
       const topDeviations: { rowid: number | string | null; value: number; zScore: number }[] = [];
       for (const r of deviations.slice(0, limit)) {
         const rawRowid = r["rowid"];
-        const rowid = typeof rawRowid === "number" || typeof rawRowid === "string" ? rawRowid : (rawRowid === null || rawRowid === undefined ? null : toNum(rawRowid));
+        let rowid: number | string | null = null;
+        if (typeof rawRowid === "number" || typeof rawRowid === "string") {
+          rowid = rawRowid;
+        } else if (typeof rawRowid === "bigint") {
+          rowid = rawRowid.toString();
+        } else if (rawRowid !== null && rawRowid !== undefined) {
+          if (rawRowid instanceof Uint8Array || (typeof Buffer !== "undefined" && Buffer.isBuffer(rawRowid))) {
+            rowid = Buffer.from(rawRowid).toString("hex");
+          } else if (typeof rawRowid === "object") {
+            rowid = JSON.stringify(rawRowid);
+          } else {
+            rowid = null; // Unreachable for valid SQLite returns
+          }
+        }
+        
         topDeviations.push({
           rowid,
           value: toNum(r["value"]),
