@@ -13,8 +13,8 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { quoteIdentifier, quoteSingleIdentifier } from "../../../../utils/index.js";
-import { formatHandlerError, ValidationError } from "../../../../utils/errors/index.js";
+import { quoteIdentifier, quoteSingleIdentifier, parseTableReference } from "../../../../utils/index.js";
+import { formatHandlerError, ValidationError, ResourceNotFoundError } from "../../../../utils/errors/index.js";
 import {
   VectorCountOutputSchema,
   VectorStatsOutputSchema,
@@ -206,10 +206,30 @@ export function createVectorDimensionsTool(
         const input = VectorDimensionsSchema.parse(params);
 
         // Validate table and column exist before returning inferred dimensions
-        const quotedTable = quoteIdentifier(input.table);
-        const quotedCol = quoteSingleIdentifier(input.vectorColumn);
-        await adapter.executeReadQuery(`SELECT ${quotedCol} FROM ${quotedTable} LIMIT 0`);
-
+        const { schema, table } = parseTableReference(input.table);
+        const schemaPrefix = schema ? `${quoteSingleIdentifier(schema)}.` : "";
+        const pragmaResult = await adapter.executeReadQuery(
+          `PRAGMA ${schemaPrefix}table_info(${quoteSingleIdentifier(table)})`
+        );
+        
+        if (!pragmaResult.rows || pragmaResult.rows.length === 0) {
+          throw new ResourceNotFoundError(
+            `Table '${input.table}' not found`,
+            "TABLE_NOT_FOUND",
+            { resourceType: "table", resourceName: input.table }
+          );
+        }
+        
+        const colExists = pragmaResult.rows.some((r: unknown) => 
+          typeof r === 'object' && r !== null && 'name' in r && typeof r.name === 'string' && r.name.toLowerCase() === input.vectorColumn.toLowerCase()
+        );
+        if (!colExists) {
+           throw new ResourceNotFoundError(
+            `Column '${input.vectorColumn}' not found in table '${input.table}'`,
+            "COLUMN_NOT_FOUND",
+            { resourceType: "column", resourceName: input.vectorColumn }
+          );
+        }
 
         const { expectedDims, uniform } = await validateDimensions(
           adapter,
