@@ -77,6 +77,7 @@ export const DateMathOutputSchema = z
     success: z.boolean(),
     rows: z.array(z.record(z.string(), z.unknown())).optional(),
     count: z.number().optional(),
+    executionTimeMs: z.number().optional(),
   })
   .extend(ErrorFieldsMixin.shape);
 

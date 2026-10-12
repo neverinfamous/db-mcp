@@ -132,6 +132,7 @@ export function createDateAddTool(adapter: SqliteAdapter): ToolDefinition {
           success: true,
           rows: result.rows,
           count: result.rows?.length ?? 0,
+          executionTimeMs: result.executionTimeMs,
         };
       } catch (error: unknown) {
         return formatHandlerError(error);
@@ -262,6 +263,7 @@ export function createDateDiffTool(adapter: SqliteAdapter): ToolDefinition {
           success: true,
           rows: result.rows,
           count: result.rows?.length ?? 0,
+          executionTimeMs: result.executionTimeMs,
         };
       } catch (error: unknown) {
         return formatHandlerError(error);
