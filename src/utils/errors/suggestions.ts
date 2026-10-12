@@ -204,7 +204,7 @@ const ERROR_SUGGESTIONS: {
     code: "FILE_ALREADY_EXISTS",
   },
   {
-    pattern: /table .* already exists/i,
+    pattern: /table[:\s]*(['"]?)(.+?)\1 already exists/i,
     suggestion:
       "Table already exists. Use CREATE TABLE IF NOT EXISTS or drop the existing table first.",
     category: ErrorCategory.RESOURCE,
@@ -218,7 +218,7 @@ const ERROR_SUGGESTIONS: {
     code: "TABLE_ALREADY_EXISTS",
   },
   {
-    pattern: /view .* already exists/i,
+    pattern: /view[:\s]*(['"]?)(.+?)\1 already exists/i,
     suggestion:
       "View already exists. Use replace: true or drop the existing view first.",
     category: ErrorCategory.RESOURCE,
@@ -239,14 +239,14 @@ const ERROR_SUGGESTIONS: {
     code: "CSV_PARSE_FAILED",
   },
   {
-    pattern: /index .* already exists/i,
+    pattern: /index[:\s]*(['"]?)(.+?)\1 already exists/i,
     suggestion:
       "Index already exists. Use CREATE INDEX IF NOT EXISTS or drop the existing index first.",
     category: ErrorCategory.RESOURCE,
     code: "INDEX_ALREADY_EXISTS",
   },
   {
-    pattern: /trigger .* already exists/i,
+    pattern: /trigger[:\s]*(['"]?)(.+?)\1 already exists/i,
     suggestion:
       "Trigger already exists. Use IF NOT EXISTS or drop the existing trigger first.",
     category: ErrorCategory.RESOURCE,

@@ -74,12 +74,19 @@ export function translateSqliteError(
   }
 
   if (match?.category === ErrorCategory.RESOURCE) {
+    let resourceType = "resource";
+    if (match.code?.startsWith("TABLE_")) resourceType = "table";
+    else if (match.code?.startsWith("VIEW_")) resourceType = "view";
+    else if (match.code?.startsWith("INDEX_")) resourceType = "index";
+    else if (match.code?.startsWith("TRIGGER_")) resourceType = "trigger";
+    else if (match.code?.startsWith("DATABASE_")) resourceType = "database";
+
     throw new ResourceNotFoundError(
       improvedMessage,
       match?.code ?? "RESOURCE_NOT_FOUND",
       {
-        resourceType: "resource",
-        resourceName: "unknown",
+        resourceType,
+        resourceName: match.match?.[2] ?? match.match?.[1] ?? "unknown",
         details,
         suggestion: match.suggestion,
         cause: error instanceof Error ? error : undefined,
