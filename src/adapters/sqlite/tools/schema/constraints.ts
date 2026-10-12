@@ -216,6 +216,7 @@ export function createListConstraintsTool(
         let quotedTableStr = `'${parsed.table.replace(/'/g, "''")}'`;
         let resolvedSchema = parsed.schema;
         let actualTableName = parsed.table;
+        let resourceType = "table";
 
         // Determine actual schema
         const dbListRes = await adapter.executeReadQuery("PRAGMA database_list");
@@ -224,13 +225,14 @@ export function createListConstraintsTool(
 
         if (parsed.schema !== undefined) {
           const res = await adapter.executeReadQuery(
-            `SELECT name FROM ${schemaPrefix}sqlite_master WHERE type = 'table' AND name COLLATE NOCASE = ?`,
+            `SELECT name, type FROM ${schemaPrefix}sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
             [parsed.table],
           );
           if (res.rows && res.rows.length > 0) {
             const row = res.rows[0];
             if (row) {
               actualTableName = rowString(row, "name");
+              resourceType = rowString(row, "type");
               tableStr = quoteSingleIdentifier(actualTableName);
               quotedTableStr = `'${actualTableName.replace(/'/g, "''")}'`;
               found = true;
@@ -240,7 +242,7 @@ export function createListConstraintsTool(
           const searchOrder = dbs.includes("temp") ? ["temp", ...dbs.filter((d) => d !== "temp")] : dbs;
           for (const db of searchOrder) {
             const res = await adapter.executeReadQuery(
-              `SELECT name FROM ${quoteSingleIdentifier(db)}.sqlite_master WHERE type = 'table' AND name COLLATE NOCASE = ?`,
+              `SELECT name, type FROM ${quoteSingleIdentifier(db)}.sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
               [parsed.table],
             );
             if (res.rows && res.rows.length > 0) {
@@ -249,6 +251,7 @@ export function createListConstraintsTool(
                 resolvedSchema = db;
                 schemaPrefix = `${quoteSingleIdentifier(db)}.`;
                 actualTableName = rowString(row, "name");
+                resourceType = rowString(row, "type");
                 tableStr = quoteSingleIdentifier(actualTableName);
                 quotedTableStr = `'${actualTableName.replace(/'/g, "''")}'`;
                 found = true;
@@ -269,6 +272,17 @@ export function createListConstraintsTool(
               resourceName: input.table,
             },
           );
+        }
+        
+        if (resourceType === "view") {
+          return {
+            success: true,
+            table: input.table,
+            primaryKey: [],
+            foreignKeys: [],
+            uniqueIndexes: [],
+            checkConstraints: [],
+          };
         }
         
         const tableCheck = await adapter.executeReadQuery(
