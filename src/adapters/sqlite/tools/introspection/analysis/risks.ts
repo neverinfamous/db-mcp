@@ -542,6 +542,19 @@ export function createMigrationRisksTool(
                     createdInBatch.add(newLower);
                     createdInBatch.delete(oldLower);
                   }
+                  if (dependentMap.has(oldLower)) {
+                    const deps = dependentMap.get(oldLower);
+                    if (deps) {
+                      dependentMap.set(newLower, deps);
+                    }
+                    dependentMap.delete(oldLower);
+                  }
+                  for (const deps of dependentMap.values()) {
+                    if (deps.has(oldLower)) {
+                      deps.delete(oldLower);
+                      deps.add(newLower);
+                    }
+                  }
                 }
               }
             }
