@@ -288,6 +288,7 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
         const result = await adapter.executeQuery(sql, queryParams);
 
         const indexes: {
+          schema: string;
           name: string;
           table: string;
           unique: boolean;
@@ -418,6 +419,7 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
           const meta = indexMetadata.get(key) ?? { unique: false, partial: false };
 
           indexes.push({
+            schema: schemaName,
             name: indexName,
             table: tableName,
             unique: meta.unique,

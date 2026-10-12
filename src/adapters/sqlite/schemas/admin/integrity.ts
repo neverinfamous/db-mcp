@@ -29,6 +29,7 @@ const IndexColumnSchema = z.object({
 });
 
 const IndexStatsEntrySchema = z.object({
+  schema: z.string(),
   name: z.string(),
   table: z.string(),
   unique: z.boolean(),
