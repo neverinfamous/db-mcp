@@ -94,7 +94,10 @@ export function createConstraintAnalysisTool(
         }
 
         if (input.table !== undefined && tables.length === 0) {
-          throw new ResourceNotFoundError("Table", input.table);
+          throw new ResourceNotFoundError(`Table '${input.table}' not found`, "TABLE_NOT_FOUND", {
+            resourceType: "table",
+            resourceName: input.table,
+          });
         }
 
         interface Finding {

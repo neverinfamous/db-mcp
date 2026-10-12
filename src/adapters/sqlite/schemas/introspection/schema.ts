@@ -152,8 +152,7 @@ export const SchemaSnapshotSchema = z
         )
     ),
   })
-  .strict()
-  .default({ compact: true });
+  .strict();
 
 export type SchemaSnapshotInput = z.infer<typeof SchemaSnapshotSchema>;
 
