@@ -74,6 +74,23 @@ describe("Text Transform Tools", () => {
       expect(result.rows[0]?.parts).toContain("alice");
       expect(result.rows[0]?.parts).toContain("example.com");
     });
+
+    it("should support object conditions in sqlite_text_split", async () => {
+      const result = (await tools.get("sqlite_text_split")?.({
+        table: "texts",
+        column: "email",
+        delimiter: "@",
+        conditions: { id: 1 },
+      })) as {
+        success: boolean;
+        rowCount: number;
+        rows: { parts: string[] }[];
+      };
+
+      expect(result.success).toBe(true);
+      expect(result.rowCount).toBe(1);
+      expect(result.rows[0]?.parts).toContain("alice");
+    });
   });
 
   describe("sqlite_text_concat", () => {
@@ -93,6 +110,23 @@ describe("Text Transform Tools", () => {
       expect(result.rowCount).toBe(1);
       expect(result.rows[0].value).toContain("Alice Smith");
       expect(result.rows[0].value).toContain("alice@example.com");
+    });
+
+    it("should support object conditions in sqlite_text_concat", async () => {
+      const result = (await tools.get("sqlite_text_concat")?.({
+        table: "texts",
+        columns: ["name", "email"],
+        separator: " - ",
+        conditions: { id: 1 },
+      })) as {
+        success: boolean;
+        rowCount: number;
+        rows: { rowid: number; value: string }[];
+      };
+
+      expect(result.success).toBe(true);
+      expect(result.rowCount).toBe(1);
+      expect(result.rows[0]?.value).toContain("Alice Smith");
     });
   });
 

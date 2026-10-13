@@ -1,4 +1,4 @@
-import { WhereConditionSchema } from "../where.js";
+import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 
@@ -48,8 +48,10 @@ export const TextValidateSchema = z.object({
     .optional()
     .describe("Regex flags for custom pattern (e.g., 'i')"),
   conditions: z
-    .array(WhereConditionSchema)
-    .optional()
+    .preprocess(
+      normalizeConditions,
+      z.array(WhereConditionSchema).optional(),
+    )
     .describe("Optional WHERE conditions"),
   whereClause: z
     .string()

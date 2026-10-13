@@ -1,4 +1,4 @@
-import { WhereConditionSchema } from "../where.js";
+import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import { z } from "zod";
 import { RowRecordSchema } from "../common.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
@@ -87,8 +87,10 @@ export const TextSplitSchema = z.object({
   column: z.string().describe("Column to split"),
   delimiter: z.string().max(1000).describe("Delimiter string"),
   conditions: z
-    .array(WhereConditionSchema)
-    .optional()
+    .preprocess(
+      normalizeConditions,
+      z.array(WhereConditionSchema).optional(),
+    )
     .describe("Optional WHERE conditions"),
   whereClause: z
     .string()
@@ -107,8 +109,10 @@ export const TextConcatSchema = z.object({
     .default("")
     .describe("Separator between values"),
   conditions: z
-    .array(WhereConditionSchema)
-    .optional()
+    .preprocess(
+      normalizeConditions,
+      z.array(WhereConditionSchema).optional(),
+    )
     .describe("Optional WHERE conditions"),
   whereClause: z
     .string()
@@ -127,8 +131,10 @@ export const TextReplaceSchema = z.object({
   searchPattern: z.string().max(1000).optional().describe("Legacy alias for search"),
   replaceWith: z.string().optional().describe("Legacy alias for replacement"),
   conditions: z
-    .array(WhereConditionSchema)
-    .optional()
+    .preprocess(
+      normalizeConditions,
+      z.array(WhereConditionSchema).optional(),
+    )
     .describe("Optional WHERE conditions"),
   whereClause: z
     .string()
@@ -151,8 +157,10 @@ export const TextTrimSchema = z.object({
     .optional()
     .describe("Characters to remove (default: whitespace)"),
   conditions: z
-    .array(WhereConditionSchema)
-    .optional()
+    .preprocess(
+      normalizeConditions,
+      z.array(WhereConditionSchema).optional(),
+    )
     .describe("Optional WHERE conditions"),
   whereClause: z
     .string()
@@ -168,8 +176,10 @@ export const TextCaseSchema = z.object({
   columnName: z.string().optional().describe("Legacy alias for column"),
   mode: z.string().describe("Case transformation: 'upper' or 'lower'"),
   conditions: z
-    .array(WhereConditionSchema)
-    .optional()
+    .preprocess(
+      normalizeConditions,
+      z.array(WhereConditionSchema).optional(),
+    )
     .describe("Optional WHERE conditions"),
   whereClause: z
     .string()
@@ -192,8 +202,10 @@ export const TextSubstringSchema = z.object({
     z.number().int().optional().describe("Number of characters"),
   ),
   conditions: z
-    .array(WhereConditionSchema)
-    .optional()
+    .preprocess(
+      normalizeConditions,
+      z.array(WhereConditionSchema).optional(),
+    )
     .describe("Optional WHERE conditions"),
   whereClause: z
     .string()
@@ -211,8 +223,10 @@ export const TextNormalizeSchema = z.object({
       "Normalization mode: 'nfc', 'nfd', 'nfkc', 'nfkd', or 'strip_accents'",
     ),
   conditions: z
-    .array(WhereConditionSchema)
-    .optional()
+    .preprocess(
+      normalizeConditions,
+      z.array(WhereConditionSchema).optional(),
+    )
     .describe("Optional WHERE conditions"),
   whereClause: z
     .string()
