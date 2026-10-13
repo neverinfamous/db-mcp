@@ -7,6 +7,7 @@
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 
 import { ValidationError } from "../../../../utils/errors/index.js";
+import { parseTableReference, unquoteIdentifier } from "../../../../utils/index.js";
 
 /**
  * Valid enum values for handler-side validation.
@@ -67,7 +68,9 @@ export async function validateNumericColumn(
       (c.type ?? "").toLowerCase(),
     ]),
   );
-  const colType = columnMap.get(columnName.toLowerCase()) ?? "";
+  const unquotedCol = unquoteIdentifier(columnName).toLowerCase();
+  const parsedCol = parseTableReference(columnName).table.toLowerCase();
+  const colType = columnMap.get(columnName.toLowerCase()) ?? columnMap.get(unquotedCol) ?? columnMap.get(parsedCol) ?? "";
 
   if (!isNumericType(colType)) {
     throw new ValidationError(

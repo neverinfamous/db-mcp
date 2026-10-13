@@ -13,7 +13,7 @@ import type {
   ColumnInfo,
 } from "../../types/index.js";
 import { DbMcpError, ErrorCategory, suggestTableName } from "../../utils/errors/index.js";
-import { quoteIdentifier, quoteSingleIdentifier, parseTableReference } from "../../utils/index.js";
+import { quoteIdentifier, quoteSingleIdentifier, parseTableReference, unquoteIdentifier } from "../../utils/index.js";
 import { metrics } from "../../observability/metrics.js";
 import { rowNumber, rowString, rowStringOrNull } from "../../utils/row-accessors.js";
 
@@ -364,22 +364,23 @@ export class SchemaManager {
     let parsed = parseTableReference(tableName);
     if (parsed.schema && parsed.schema !== "main") {
       try {
+        const unquoted = unquoteIdentifier(tableName);
         const mainCheck = await this.executor.executeReadQuery(
           "SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name = ? COLLATE NOCASE",
-          [tableName],
+          [unquoted],
         );
         if ((mainCheck.rows?.length ?? 0) > 0) {
-          parsed = { table: tableName };
+          parsed = { table: unquoted };
         }
       } catch {
         // ignore
       }
     }
 
-    const safeTable = quoteIdentifier(parsed.table);
+    const safeTable = quoteSingleIdentifier(parsed.table);
     let pragmaQuery = `PRAGMA table_xinfo(${safeTable})`;
     if (parsed.schema) {
-      pragmaQuery = `PRAGMA ${quoteIdentifier(parsed.schema)}.table_xinfo(${safeTable})`;
+      pragmaQuery = `PRAGMA ${quoteSingleIdentifier(parsed.schema)}.table_xinfo(${safeTable})`;
     }
     let result = await this.executor.executeReadQuery(pragmaQuery);
     
@@ -387,7 +388,7 @@ export class SchemaManager {
     if (!result.rows || result.rows.length === 0) {
       let fallbackQuery = `PRAGMA table_info(${safeTable})`;
       if (parsed.schema) {
-        fallbackQuery = `PRAGMA ${quoteIdentifier(parsed.schema)}.table_info(${safeTable})`;
+        fallbackQuery = `PRAGMA ${quoteSingleIdentifier(parsed.schema)}.table_info(${safeTable})`;
       }
       result = await this.executor.executeReadQuery(fallbackQuery);
     }
@@ -395,7 +396,7 @@ export class SchemaManager {
     if (!result.rows || result.rows.length === 0) {
       let checkQuery = "SELECT name FROM sqlite_master WHERE type IN ('table', 'view')";
       if (parsed.schema) {
-        checkQuery = `SELECT name FROM ${quoteIdentifier(parsed.schema)}.sqlite_master WHERE type IN ('table', 'view')`;
+        checkQuery = `SELECT name FROM ${quoteSingleIdentifier(parsed.schema)}.sqlite_master WHERE type IN ('table', 'view')`;
       }
       const tablesResult = await this.executor.executeReadQuery(checkQuery);
       const allTables = (tablesResult.rows ?? []).map((r) => rowString(r, "name"));

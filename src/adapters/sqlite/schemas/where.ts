@@ -35,28 +35,42 @@ const coerceOperator = (val: unknown): unknown => {
   return val;
 };
 
-export const WhereConditionSchema = z.object({
-  column: z.string().describe("Column name or expression to apply the condition against"),
-  operator: z.preprocess(
-    coerceOperator,
-    z.enum([
-      "=",
-      "!=",
-      ">",
-      ">=",
-      "<",
-      "<=",
-      "LIKE",
-      "IN",
-      "NOT IN",
-      "IS",
-      "IS NOT",
-      "NOT LIKE",
-    ]),
-  ).describe("SQL operator to use for the condition"),
-  value: z.unknown().describe("Value to compare against. Use arrays for IN/NOT IN operators"),
-  isExpression: z.boolean().optional().describe("If true, the column is treated as an expression (e.g., json_extract(...)) and is not quoted"),
-});
+const normalizeConditionItem = (item: unknown): unknown => {
+  if (typeof item === "object" && item !== null && !Array.isArray(item)) {
+    const record = item as Record<string, unknown>;
+    if ("field" in record && !("column" in record) && typeof record["field"] === "string") {
+      const { field, ...rest } = record;
+      return { column: field, ...rest };
+    }
+  }
+  return item;
+};
+
+export const WhereConditionSchema = z.preprocess(
+  normalizeConditionItem,
+  z.object({
+    column: z.string().describe("Column name or expression to apply the condition against"),
+    operator: z.preprocess(
+      coerceOperator,
+      z.enum([
+        "=",
+        "!=",
+        ">",
+        ">=",
+        "<",
+        "<=",
+        "LIKE",
+        "IN",
+        "NOT IN",
+        "IS",
+        "IS NOT",
+        "NOT LIKE",
+      ]),
+    ).describe("SQL operator to use for the condition"),
+    value: z.unknown().describe("Value to compare against. Use arrays for IN/NOT IN operators"),
+    isExpression: z.boolean().optional().describe("If true, the column is treated as an expression (e.g., json_extract(...)) and is not quoted"),
+  }),
+);
 
 export type WhereCondition = z.infer<typeof WhereConditionSchema>;
 
@@ -76,12 +90,15 @@ export const normalizeConditions = (val: unknown): unknown => {
       return val;
     }
   }
+  if (Array.isArray(parsed)) {
+    return parsed.map(normalizeConditionItem);
+  }
   if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-    if ("column" in parsed && "operator" in parsed) {
-      return [parsed];
+    const normalized = normalizeConditionItem(parsed) as Record<string, unknown>;
+    if ("column" in normalized && "operator" in normalized) {
+      return [normalized];
     }
-    const record = parsed as Record<string, unknown>;
-    return Object.entries(record).map(([column, value]) => ({
+    return Object.entries(normalized).map(([column, value]) => ({
       column,
       operator: "=",
       value,

@@ -363,6 +363,7 @@ catch (error) {
 | **Module Logger**       | `createModuleLogger("moduleName")` → structured logs with `[module]` prefix.                                                                                                                                                                                                                                                                            |
 | **Help Resources**      | Pull-based `sqlite://help` + `sqlite://help/{group}` replace the old push-based `--instruction-level` flag. Per-group `.md` sources in `server-instructions/`.                                                                                                                                                                                          |
 | **DNS Rebinding Guard** | `localhostHostValidation()` middleware from MCP SDK on HTTP transport.                                                                                                                                                                                                                                                                                  |
+| **Dotted Identifiers**   | Tables and columns containing literal dots (e.g., `"dot.test"`, `"my.col"`) are safely quoted with `quoteSingleIdentifier()` after validation to prevent dot-splitting into spurious schema prefixes. Where conditions accept `field` as an alias for `column`. |
 
 ---
 

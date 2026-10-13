@@ -132,7 +132,19 @@ export async function validateColumnExists(
     params.push(table, schema, colNameToCheck);
   }
 
-  const result = await adapter.executeQuery(pragmaQuery, params);
+  let result = await adapter.executeQuery(pragmaQuery, params);
+  if ((!result.rows || result.rows.length === 0) && colParsed.schema) {
+    const unquotedCol = unquoteIdentifier(columnName);
+    const fallbackParams: unknown[] = schema ? [table, schema, unquotedCol] : [table, unquotedCol];
+    const fallbackQuery = schema
+      ? "SELECT name FROM pragma_table_xinfo(?, ?) WHERE LOWER(name) = LOWER(?) LIMIT 1"
+      : "SELECT name FROM pragma_table_xinfo(?) WHERE LOWER(name) = LOWER(?) LIMIT 1";
+    const fallbackResult = await adapter.executeQuery(fallbackQuery, fallbackParams);
+    if (fallbackResult.rows && fallbackResult.rows.length > 0) {
+      result = fallbackResult;
+    }
+  }
+
   if (!result.rows || result.rows.length === 0) {
     throw new ResourceNotFoundError(
       `Column '${colNameToCheck}' not found in table '${tableName}'`,
@@ -193,7 +205,8 @@ export async function validateColumnsExist(
       );
     }
 
-    if (!existingColumns.has(colNameToCheck.toLowerCase())) {
+    const unquoted = unquoteIdentifier(col).toLowerCase();
+    if (!existingColumns.has(colNameToCheck.toLowerCase()) && !existingColumns.has(unquoted)) {
       throw new ResourceNotFoundError(
         `Column '${colNameToCheck}' not found in table '${tableName}'`,
         "COLUMN_NOT_FOUND",

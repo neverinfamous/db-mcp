@@ -20,7 +20,7 @@ import type {
 } from "../../../../types/index.js";
 import { resolveAliases } from "../../types.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { quoteIdentifier } from "../../../../utils/index.js";
+import { quoteSingleIdentifier, parseTableReference, unquoteIdentifier } from "../../../../utils/index.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -58,11 +58,18 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
         });
         const input = BasicStatsSchema.parse(aliasedParams);
 
+        const tableCheck = await validateTableExists(adapter, input.table);
         await validateColumnExists(adapter, input.table, input.column);
         await validateNumericColumn(adapter, input.table, input.column);
 
-        const table = quoteIdentifier(input.table);
-        const column = quoteIdentifier(input.column);
+        const table = tableCheck.schema && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
+          ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}`
+          : quoteSingleIdentifier(tableCheck.table);
+
+        const colParsed = parseTableReference(input.column);
+        const column = (colParsed.schema?.toLowerCase() === tableCheck.table.toLowerCase())
+          ? quoteSingleIdentifier(colParsed.table)
+          : quoteSingleIdentifier(unquoteIdentifier(input.column));
 
         let sql = `SELECT
                   COUNT(CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN ${column} END) as count,
@@ -135,13 +142,14 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
         const input = StatsCountSchema.parse(aliasedParams);
         const queryParams: unknown[] = [];
 
+        const tableCheck = await validateTableExists(adapter, input.table);
         if (input.column && input.column !== "*") {
           await validateColumnExists(adapter, input.table, input.column);
-        } else {
-          await validateTableExists(adapter, input.table);
         }
 
-        const table = quoteIdentifier(input.table);
+        const table = tableCheck.schema && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
+          ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}`
+          : quoteSingleIdentifier(tableCheck.table);
 
         if (input.distinct && (input.column === undefined || input.column === null || input.column === "*")) {
           throw new ValidationError(
@@ -153,10 +161,13 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
 
         let countExpr: string;
         if (input.column !== undefined && input.column !== null && input.column !== "*") {
-          const column = quoteIdentifier(input.column);
+          const colParsed = parseTableReference(input.column);
+          const colIdentifier = (colParsed.schema?.toLowerCase() === tableCheck.table.toLowerCase())
+            ? quoteSingleIdentifier(colParsed.table)
+            : quoteSingleIdentifier(unquoteIdentifier(input.column));
           countExpr = input.distinct
-            ? `COUNT(DISTINCT ${column})`
-            : `COUNT(${column})`;
+            ? `COUNT(DISTINCT ${colIdentifier})`
+            : `COUNT(${colIdentifier})`;
         } else {
           countExpr = "COUNT(*)";
         }
@@ -231,6 +242,7 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
+        const tableCheck = await validateTableExists(adapter, tableName);
         const colsToValidate = [groupByCol];
         if (valueCol !== "*") {
           colsToValidate.push(valueCol);
@@ -248,9 +260,21 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
           await validateNumericColumn(adapter, tableName, valueCol);
         }
 
-        const table = quoteIdentifier(tableName);
-        const valueColumn = valueCol === "*" ? "*" : quoteIdentifier(valueCol);
-        const groupByColumn = quoteIdentifier(groupByCol);
+        const table = tableCheck.schema && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
+          ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}`
+          : quoteSingleIdentifier(tableCheck.table);
+
+        const formatCol = (colStr: string): string => {
+          if (colStr === "*") return "*";
+          const parsed = parseTableReference(colStr);
+          if (parsed.schema?.toLowerCase() === tableCheck.table.toLowerCase()) {
+            return quoteSingleIdentifier(parsed.table);
+          }
+          return quoteSingleIdentifier(unquoteIdentifier(colStr));
+        };
+
+        const valueColumn = formatCol(valueCol);
+        const groupByColumn = formatCol(groupByCol);
 
         const statFunc = statType.toUpperCase();
         const orderCol =
