@@ -194,6 +194,7 @@ Files that provide shared logic but do **not** register tools:
 | `json-operations/helpers.ts`     | JSON path/value normalization                                                                                                                                              |
 | `json-helpers/helpers.ts`        | JSON helper utilities                                                                                                                                                      |
 | `text/helpers.ts`                | Text processing shared logic                                                                                                                                               |
+| `text/fts-utils.ts`              | FTS5 availability check (`isFts5Available`) and error formatting (`createFts5UnavailableError`)                                                                            |
 | `stats/helpers.ts`               | Stats calculation utilities                                                                                                                                                |
 | `stats/inference.ts`             | Statistical type inference engine                                                                                                                                          |
 | `stats/math-helpers.ts`          | Math utility functions (median, std dev)                                                                                                                                   |

@@ -171,7 +171,12 @@ function normalizeParams(
   // - sentiment("text", { returnWords: true }) -> { text: "text", returnWords: true }
   // - sentiment("table", "column") -> { table: "table", column: "column" }
   // - sentiment("table", "column", { limit: 5 }) -> { table: "table", column: "column", limit: 5 }
-  if (methodName === "sentiment" || scopedKey === "text.sentiment") {
+  if (
+    methodName === "sentiment" ||
+    scopedKey === "text.sentiment" ||
+    methodName === "textSentiment" ||
+    scopedKey === "text.textSentiment"
+  ) {
     if (args.length >= 2 && typeof args[0] === "string" && typeof args[1] === "string") {
       const result: Record<string, unknown> = {
         table: args[0],
@@ -220,7 +225,14 @@ function normalizeParams(
 
   let effectiveParamMapping = paramMapping;
   if (
-    (methodName === "ftsCreate" || scopedKey === "text.ftsCreate") &&
+    (methodName === "ftsCreate" ||
+      scopedKey === "text.ftsCreate" ||
+      methodName === "createFts" ||
+      scopedKey === "text.createFts" ||
+      methodName === "createFtsTable" ||
+      scopedKey === "text.createFtsTable" ||
+      methodName === "fts" ||
+      scopedKey === "text.fts") &&
     args.length >= 2 &&
     Array.isArray(args[1])
   ) {

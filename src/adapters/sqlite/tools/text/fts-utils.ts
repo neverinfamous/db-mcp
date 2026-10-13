@@ -21,13 +21,20 @@ export function isFts5UnavailableError(error: unknown): boolean {
 }
 
 /**
- * Throws an ExtensionNotAvailableError for FTS5 unavailability in WASM mode.
+ * Creates an ExtensionNotAvailableError for FTS5 unavailability in WASM mode.
  */
-export function throwFts5UnavailableError(): never {
-  throw new ExtensionNotAvailableError("FTS5", {
+export function createFts5UnavailableError(): ExtensionNotAvailableError {
+  return new ExtensionNotAvailableError("FTS5", {
     wasmLimitation: true,
     suggestion: "FTS5 requires native SQLite backend (--sqlite-native). WASM mode (sql.js) does not include this module."
   });
+}
+
+/**
+ * Throws an ExtensionNotAvailableError for FTS5 unavailability in WASM mode.
+ */
+export function throwFts5UnavailableError(): never {
+  throw createFts5UnavailableError();
 }
 
 /**

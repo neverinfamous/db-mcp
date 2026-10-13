@@ -1,5 +1,5 @@
 import { buildWhereClause } from "../../../../utils/where-clause.js";
-import { validateColumnExists } from "./helpers.js";
+import { validateTableExists, validateColumnExists } from "./helpers.js";
 /**
  * Text Sentiment Analysis Tool
  *
@@ -17,7 +17,7 @@ import {
   isRowidColumnNotFound,
   ValidationError,
 } from "../../../../utils/errors/index.js";
-import { quoteIdentifier, parseTableReference } from "../../../../utils/index.js";
+import { quoteSingleIdentifier, parseTableReference, unquoteIdentifier } from "../../../../utils/index.js";
 import { TextSentimentOutputSchema } from "../../schemas/text.js";
 import { TextSentimentSchema } from "../../schemas/text.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
@@ -184,9 +184,17 @@ export function createTextSentimentTool(
         }
 
         // Table mode
-        const table = quoteIdentifier(parsed.table);
-        const column = quoteIdentifier(parsed.column);
+        const tableCheck = await validateTableExists(adapter, parsed.table);
         await validateColumnExists(adapter, parsed.table, parsed.column);
+
+        const table = tableCheck.schema && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
+          ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}`
+          : quoteSingleIdentifier(tableCheck.table);
+
+        const colParsed = parseTableReference(parsed.column);
+        const column = colParsed.schema?.toLowerCase() === tableCheck.table.toLowerCase()
+          ? quoteSingleIdentifier(colParsed.table)
+          : quoteSingleIdentifier(unquoteIdentifier(parsed.column));
 
         const valExpr = `CASE WHEN json_valid(${column}, 9) THEN json(${column}) ELSE CAST(${column} AS TEXT) END`;
         const baseQuery = `SUBSTR(${valExpr}, 1, 10000) as value FROM ${table}`;
@@ -212,14 +220,15 @@ export function createTextSentimentTool(
         } catch (err: unknown) {
           const isColError = isRowidColumnNotFound(err);
           if (isColError) {
-            const parsedRef = parseTableReference(parsed.table);
-            const pragmaQuery = parsedRef.schema ? `PRAGMA ${quoteIdentifier(parsedRef.schema)}.table_info(${quoteIdentifier(parsedRef.table)})` : `PRAGMA table_info(${quoteIdentifier(parsedRef.table)})`;
+            const pragmaQuery = tableCheck.schema && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
+              ? `PRAGMA ${quoteSingleIdentifier(tableCheck.schema)}.table_info(${quoteSingleIdentifier(tableCheck.table)})`
+              : `PRAGMA table_info(${quoteSingleIdentifier(tableCheck.table)})`;
             const tableInfo = await adapter.executeReadQuery(pragmaQuery);
             const pkCols = tableInfo.rows?.filter((r) => "pk" in r && Number(r['pk']) > 0).sort((a, b) => Number(a['pk']) - Number(b['pk'])) ?? [];
             if (pkCols.length > 0) {
               const pkExpr = pkCols.length === 1
-                ? quoteIdentifier(typeof pkCols[0]?.["name"] === "string" ? pkCols[0]["name"] : "")
-                : `json_array(${pkCols.map(c => `quote(${quoteIdentifier(typeof c["name"] === "string" ? c["name"] : "")})`).join(", ")})`;
+                ? quoteSingleIdentifier(typeof pkCols[0]?.["name"] === "string" ? pkCols[0]["name"] : "")
+                : `json_array(${pkCols.map(c => `quote(${quoteSingleIdentifier(typeof c["name"] === "string" ? c["name"] : "")})`).join(", ")})`;
               sql = `SELECT ${pkExpr} as __mcp_rowid__, ${baseQuery}${conditionsSql} LIMIT ${parsed.limit}`;
               result = await adapter.executeReadQuery(sql, queryParams);
             } else {

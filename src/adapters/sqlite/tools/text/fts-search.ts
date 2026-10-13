@@ -15,6 +15,7 @@ import { sanitizeFtsQuery } from "./helpers.js";
 import {
   isFts5Available,
   isFts5UnavailableError,
+  createFts5UnavailableError,
   throwFts5UnavailableError,
   verifyFts5Table,
 } from "./fts-utils.js";
@@ -237,7 +238,7 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
         };
       } catch (error: unknown) {
         if (isFts5UnavailableError(error)) {
-          throwFts5UnavailableError();
+          return formatHandlerError(createFts5UnavailableError());
         }
         return formatHandlerError(error);
       }
@@ -341,7 +342,7 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
         };
       } catch (error: unknown) {
         if (isFts5UnavailableError(error)) {
-          throwFts5UnavailableError();
+          return formatHandlerError(createFts5UnavailableError());
         }
         return formatHandlerError(error);
       }
@@ -464,7 +465,7 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
         };
       } catch (error: unknown) {
         if (isFts5UnavailableError(error)) {
-          throwFts5UnavailableError();
+          return formatHandlerError(createFts5UnavailableError());
         }
         return formatHandlerError(error);
       }

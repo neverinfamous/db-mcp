@@ -10,8 +10,8 @@ import type { ToolDefinition, RequestContext } from "../../../types/index.js";
 import { idempotent } from "../../../utils/annotations.js";
 import { 
   parseTableReference,
-  quoteIdentifier,
-  quoteSingleIdentifier
+  quoteSingleIdentifier,
+  unquoteIdentifier
 } from "../../../utils/index.js";
 import {
   formatHandlerError,
@@ -22,7 +22,7 @@ import {
   FtsCreateOutputSchema,
 } from "../schemas/fts.js";
 
-import { validateColumnsExist } from "./column-validation.js";
+import { validateTableExists, validateColumnsExist } from "./column-validation.js";
 
 import {
   createFtsSearchTool,
@@ -30,7 +30,7 @@ import {
   createFtsHeadlineTool,
 } from "./text/fts-search.js";
 import { createFtsRebuildTool } from "./text/fts-rebuild.js";
-import { isFts5UnavailableError, throwFts5UnavailableError } from "./text/fts-utils.js";
+import { isFts5Available, isFts5UnavailableError, createFts5UnavailableError } from "./text/fts-utils.js";
 
 // Utils have been extracted to fts-utils.ts
 
@@ -63,6 +63,10 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         const input = FtsCreateSchema.parse(params);
 
+        if (!isFts5Available(adapter)) {
+          return formatHandlerError(createFts5UnavailableError());
+        }
+
         const targetTableName = input.tableName || input.ftsTable;
         if (!targetTableName) {
           throw new ValidationError("Must provide either tableName or ftsTable");
@@ -84,22 +88,40 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
-        // Quote identifiers to properly support schema.table notation and prevent injection
-        const safeTargetTable = quoteIdentifier(targetTableName);
-        
-        const parsedColumns = input.columns.map(c => parseTableReference(c).table);
-        const safeColumns = parsedColumns.map(c => quoteSingleIdentifier(c));
-
         const targetParsed = parseTableReference(targetTableName);
-        const tSchema = targetParsed.schema ?? null;
-        const targetTableBaseName = targetParsed.table;
-        
+        let tSchema: string | null = null;
+        let targetTableBaseName = targetParsed.table;
+        let safeTargetTable = quoteSingleIdentifier(targetTableBaseName);
+
+        if (targetParsed.schema) {
+          const dbList = await adapter.executeReadQuery("PRAGMA database_list");
+          const isRealSchema = (dbList.rows ?? []).some(
+            (r) => String(r["name"]).toLowerCase() === targetParsed.schema?.toLowerCase(),
+          );
+          if (isRealSchema) {
+            tSchema = targetParsed.schema;
+            safeTargetTable = `${quoteSingleIdentifier(tSchema)}.${quoteSingleIdentifier(targetTableBaseName)}`;
+          } else {
+            targetTableBaseName = unquoteIdentifier(targetTableName);
+            safeTargetTable = quoteSingleIdentifier(targetTableBaseName);
+          }
+        }
+
+        const contentBaseLower = effectiveContentTable ? parseTableReference(effectiveContentTable).table.toLowerCase() : "";
+        const safeColumns = input.columns.map((c) => {
+          const colParsed = parseTableReference(c);
+          const colName = (contentBaseLower && colParsed.schema?.toLowerCase() === contentBaseLower)
+            ? colParsed.table
+            : unquoteIdentifier(c);
+          return quoteSingleIdentifier(colName);
+        });
+
         let pragmaQuery = "SELECT type FROM pragma_table_list WHERE LOWER(name) = LOWER(?)";
         const pragmaParams: unknown[] = [targetTableBaseName];
         if (tSchema) {
-           pragmaQuery = "SELECT type FROM pragma_table_list WHERE LOWER(schema) = LOWER(?) AND LOWER(name) = LOWER(?)";
-           pragmaParams.length = 0;
-           pragmaParams.push(tSchema, targetTableBaseName);
+          pragmaQuery = "SELECT type FROM pragma_table_list WHERE LOWER(schema) = LOWER(?) AND LOWER(name) = LOWER(?)";
+          pragmaParams.length = 0;
+          pragmaParams.push(tSchema, targetTableBaseName);
         }
 
         const existingTableQuery = await adapter.executeReadQuery(pragmaQuery, pragmaParams);
@@ -112,9 +134,8 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
             );
           }
           // Clean up existing FTS table and its sync triggers before recreating
-          const dropParsed = parseTableReference(targetTableName);
-          const dropSchemaStr = dropParsed.schema ? `${quoteSingleIdentifier(dropParsed.schema)}.` : "";
-          const dropBaseName = dropParsed.table;
+          const dropSchemaStr = tSchema ? `${quoteSingleIdentifier(tSchema)}.` : "";
+          const dropBaseName = targetTableBaseName;
           await adapter.executeQuery(`DROP TRIGGER IF EXISTS ${dropSchemaStr}${quoteSingleIdentifier(`${dropBaseName}_ai`)}`);
           await adapter.executeQuery(`DROP TRIGGER IF EXISTS ${dropSchemaStr}${quoteSingleIdentifier(`${dropBaseName}_ad`)}`);
           await adapter.executeQuery(`DROP TRIGGER IF EXISTS ${dropSchemaStr}${quoteSingleIdentifier(`${dropBaseName}_au`)}`);
@@ -134,25 +155,29 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         let resolvedContentTable: string | undefined;
+        let safeContentTable: string | undefined;
         let triggersCreated: string[] = [];
 
         if (effectiveContentTable) {
-          const contentParsed = parseTableReference(effectiveContentTable);
+          const resolvedContent = await validateTableExists(adapter, effectiveContentTable);
+          const cSchema = resolvedContent.schema;
+          const baseContentName = resolvedContent.table;
           resolvedContentTable = effectiveContentTable;
-          
+
           const effectiveTSchema = tSchema || "main";
-          const effectiveCSchema = contentParsed.schema || "main";
-          
+          const effectiveCSchema = cSchema || "main";
+
           if (effectiveCSchema.toLowerCase() !== effectiveTSchema.toLowerCase()) {
             throw new ValidationError(`FTS table '${targetTableName}' and content table '${effectiveContentTable}' must be in the same schema.`);
           }
-          
-          if (!contentParsed.schema && tSchema) {
-            resolvedContentTable = `${tSchema}.${contentParsed.table}`;
+
+          safeContentTable = cSchema && cSchema.toLowerCase() !== "main" && cSchema.toLowerCase() !== "temp"
+            ? `${quoteSingleIdentifier(cSchema)}.${quoteSingleIdentifier(baseContentName)}`
+            : quoteSingleIdentifier(baseContentName);
+
+          if (!parseTableReference(effectiveContentTable).schema && tSchema) {
+            resolvedContentTable = `${tSchema}.${baseContentName}`;
           }
-          
-          const cSchema = contentParsed.schema ?? tSchema;
-          const baseContentName = contentParsed.table;
 
           // Pre-validate that the content table and columns exist before mutating
           await validateColumnsExist(adapter, resolvedContentTable, input.columns);
@@ -163,16 +188,16 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
           let contentPragmaQuery = "SELECT type, wr FROM pragma_table_list WHERE LOWER(name) = LOWER(?)";
           const contentPragmaParams: unknown[] = [baseContentName];
           if (cSchema) {
-             contentPragmaQuery = "SELECT type, wr FROM pragma_table_list WHERE LOWER(schema) = LOWER(?) AND LOWER(name) = LOWER(?)";
-             contentPragmaParams.length = 0;
-             contentPragmaParams.push(cSchema, baseContentName);
+            contentPragmaQuery = "SELECT type, wr FROM pragma_table_list WHERE LOWER(schema) = LOWER(?) AND LOWER(name) = LOWER(?)";
+            contentPragmaParams.length = 0;
+            contentPragmaParams.push(cSchema, baseContentName);
           }
 
           const contentTableQuery = await adapter.executeReadQuery(
             contentPragmaQuery,
             contentPragmaParams,
           );
-          
+
           if (contentTableQuery.rows && contentTableQuery.rows.length > 0) {
             const firstRow = contentTableQuery.rows[0];
             const type = firstRow ? firstRow["type"] : "";
@@ -206,6 +231,9 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
               targetTableName,
               resolvedContentTable,
               input.columns,
+              tSchema,
+              targetTableBaseName,
+              safeContentTable,
             );
           }
 
@@ -229,7 +257,7 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
         };
       } catch (error: unknown) {
         if (isFts5UnavailableError(error)) {
-          throwFts5UnavailableError();
+          return formatHandlerError(createFts5UnavailableError());
         }
         return formatHandlerError(error);
       }
@@ -245,21 +273,38 @@ async function createSyncTriggers(
   ftsTable: string,
   contentTable: string,
   columns: string[],
+  tSchema?: string | null,
+  targetTableBaseName?: string,
+  safeContentTableArg?: string,
 ): Promise<string[]> {
   const triggersCreated: string[] = [];
-  
-  const safeContentTable = quoteIdentifier(contentTable);
+
   const ftsParsed = parseTableReference(ftsTable);
-  const ftsTableBaseName = ftsParsed.table;
-  const schemaPrefix = ftsParsed.schema ? `${ftsParsed.schema}.` : "";
-  const safeSchemaPrefix = ftsParsed.schema ? `${quoteSingleIdentifier(ftsParsed.schema)}.` : "";
+  const ftsTableBaseName = targetTableBaseName ?? ftsParsed.table;
+  const effectiveTSchema = tSchema !== undefined ? tSchema : (ftsParsed.schema ?? null);
+  const schemaPrefix = effectiveTSchema ? `${effectiveTSchema}.` : "";
+  const safeSchemaPrefix = effectiveTSchema ? `${quoteSingleIdentifier(effectiveTSchema)}.` : "";
   const safeFtsTableTriggerBody = quoteSingleIdentifier(ftsTableBaseName);
   const safeFtsTableCol = quoteSingleIdentifier(ftsTableBaseName);
-  
-  const parsedColumns = columns.map(c => parseTableReference(c).table);
-  const colList = parsedColumns.map((c) => quoteSingleIdentifier(c)).join(", ");
-  const newColList = parsedColumns.map((c) => `NEW.${quoteSingleIdentifier(c)}`).join(", ");
-  const oldColList = parsedColumns.map((c) => `OLD.${quoteSingleIdentifier(c)}`).join(", ");
+
+  let safeContentTable = safeContentTableArg;
+  if (!safeContentTable) {
+    const cParsed = parseTableReference(contentTable);
+    safeContentTable = cParsed.schema
+      ? `${quoteSingleIdentifier(cParsed.schema)}.${quoteSingleIdentifier(cParsed.table)}`
+      : quoteSingleIdentifier(cParsed.table);
+  }
+
+  const contentBaseLower = parseTableReference(contentTable).table.toLowerCase();
+  const cleanColumns = columns.map((c) => {
+    const colParsed = parseTableReference(c);
+    return (contentBaseLower && colParsed.schema?.toLowerCase() === contentBaseLower)
+      ? colParsed.table
+      : unquoteIdentifier(c);
+  });
+  const colList = cleanColumns.map((c) => quoteSingleIdentifier(c)).join(", ");
+  const newColList = cleanColumns.map((c) => `NEW.${quoteSingleIdentifier(c)}`).join(", ");
+  const oldColList = cleanColumns.map((c) => `OLD.${quoteSingleIdentifier(c)}`).join(", ");
 
   // INSERT trigger - add new row to FTS index
   const insertTriggerName = `${schemaPrefix}${ftsTableBaseName}_ai`;

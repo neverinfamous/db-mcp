@@ -11,6 +11,7 @@ import {
 import {
   isFts5Available,
   isFts5UnavailableError,
+  createFts5UnavailableError,
   throwFts5UnavailableError,
   verifyFts5Table,
 } from "./fts-utils.js";
@@ -54,7 +55,7 @@ export function createFtsRebuildTool(adapter: SqliteAdapter): ToolDefinition {
         };
       } catch (error: unknown) {
         if (isFts5UnavailableError(error)) {
-          throwFts5UnavailableError();
+          return formatHandlerError(createFts5UnavailableError());
         }
         return formatHandlerError(error);
       }
