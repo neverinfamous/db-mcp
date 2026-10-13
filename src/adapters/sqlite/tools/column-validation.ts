@@ -9,7 +9,7 @@
 
 import type { SqliteAdapter } from "../sqlite-adapter.js";
 import { ResourceNotFoundError } from "../../../utils/errors/index.js";
-import { parseTableReference } from "../../../utils/identifiers.js";
+import { parseTableReference, unquoteIdentifier } from "../../../utils/identifiers.js";
 
 /**
  * Validate that a table (or view) exists.
@@ -36,7 +36,20 @@ export async function validateTableExists(
     params.push(schema);
   }
 
-  const tableCheck = await adapter.executeQuery(pragmaQuery, params);
+  let tableCheck = await adapter.executeQuery(pragmaQuery, params);
+
+  if ((!tableCheck.rows || tableCheck.rows.length === 0) && schema) {
+    // If schema-qualified lookup failed, fall back to checking if tableName itself
+    // is a table name containing literal dots in the available schemas (e.g. "dot.test")
+    const unquoted = unquoteIdentifier(tableName);
+    const fallbackCheck = await adapter.executeQuery(
+      "SELECT schema, name FROM pragma_table_list WHERE type IN ('table', 'view', 'virtual', 'shadow') AND LOWER(name) = LOWER(?)",
+      [unquoted],
+    );
+    if (fallbackCheck.rows && fallbackCheck.rows.length > 0) {
+      tableCheck = fallbackCheck;
+    }
+  }
 
   if (!tableCheck.rows || tableCheck.rows.length === 0) {
     throw new ResourceNotFoundError(
@@ -88,11 +101,9 @@ export async function validateColumnExists(
   columnName: string,
 ): Promise<void> {
   // First check if the table exists
-  await validateTableExists(adapter, tableName);
-
-  const parsed = parseTableReference(tableName);
-  const schema: string | null = parsed.schema ?? null;
-  const table = parsed.table;
+  const resolved = await validateTableExists(adapter, tableName);
+  const schema: string | null = resolved.schema;
+  const table = resolved.table;
 
   const colParsed = parseTableReference(columnName);
   const colNameToCheck = colParsed.table;
@@ -142,11 +153,9 @@ export async function validateColumnsExist(
   columnNames: string[],
 ): Promise<void> {
   // Validate table existence once
-  await validateTableExists(adapter, tableName);
-
-  const parsed = parseTableReference(tableName);
-  const schema: string | null = parsed.schema ?? null;
-  const table = parsed.table;
+  const resolved = await validateTableExists(adapter, tableName);
+  const schema: string | null = resolved.schema;
+  const table = resolved.table;
 
   let pragmaQuery = "SELECT name FROM pragma_table_xinfo(?)";
   const params: unknown[] = [table];

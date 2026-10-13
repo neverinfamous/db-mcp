@@ -19,7 +19,7 @@ import {
   idempotent,
   destructive,
 } from "../../../../utils/annotations.js";
-import { quoteIdentifier, parseTableReference } from "../../../../utils/index.js";
+import { quoteIdentifier, quoteSingleIdentifier, parseTableReference } from "../../../../utils/index.js";
 import { validateTableExists } from "../column-validation.js";
 import {
   formatHandlerError,
@@ -282,8 +282,8 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
       const targetSchema = schemaPrefix || resolvedSchema;
 
       const fullIndexName = schemaPrefix 
-        ? `${quoteIdentifier(schemaPrefix)}.${quoteIdentifier(actualIndexName)}`
-        : quoteIdentifier(actualIndexName);
+        ? `${quoteSingleIdentifier(schemaPrefix)}.${quoteSingleIdentifier(actualIndexName)}`
+        : quoteSingleIdentifier(actualIndexName);
 
       const unique = input.unique ? "UNIQUE " : "";
       const ifNotExists = input.ifNotExists ? "IF NOT EXISTS " : "";
@@ -342,7 +342,7 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
         }
       }
 
-      const sql = `CREATE ${unique}INDEX ${ifNotExists}${fullIndexName} ON ${quoteIdentifier(actualTableName)} (${columns})${condition}`;
+      const sql = `CREATE ${unique}INDEX ${ifNotExists}${fullIndexName} ON ${quoteSingleIdentifier(actualTableName)} (${columns})${condition}`;
 
       try {
         await adapter.executeQuery(sql);
