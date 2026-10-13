@@ -26,6 +26,8 @@ Tools for managing database schema and structure safely.
 2. **Migrations**: For complex multi-step schema changes, prefer using the \`migration\` group tools if tracking is enabled.
 3. **Indexes**: When adding indexes, verify usage using \`performance\` group tools (\`sqlite_index_hit_rate\`).
 4. **Views**: Use views to encapsulate complex queries rather than hardcoding them into application code.
+   - **System Protection**: System views (prefixed with \`sqlite_\` or SpatiaLite system views/prefixes like \`views_geometry_columns\`, \`v_spatial_...\`) are protected and cannot be created or dropped.
+   - **Idempotency**: \`sqlite_create_view\` with \`ifNotExists: true\` returns an idempotent \`(no changes made)\` message when the view already exists.
 5. **Triggers**: Use triggers for audit logging (e.g., tracking \`updated_at\` or creating history tables) and complex validation.
    - **Timing & Targets**: \`INSTEAD OF\` triggers are only valid on views. \`BEFORE\` and \`AFTER\` triggers are only valid on tables.
    - **Event Columns**: The \`columns\` (or \`updateColumns\`) parameter can only be specified for \`UPDATE\` triggers (\`UPDATE OF ...\`).

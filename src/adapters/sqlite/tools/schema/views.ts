@@ -198,6 +198,23 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
 
+        let viewExisted = false;
+        if (input.ifNotExists) {
+          const targetDb = schemaPrefix ? schemaPrefix : (input.temporary ? "temp" : "main");
+          const targetMaster = targetDb.toLowerCase() === "temp" ? "sqlite_temp_master" : (targetDb.toLowerCase() === "main" ? "sqlite_master" : `${quoteIdentifier(targetDb)}.sqlite_master`);
+          try {
+            const existsRes = await adapter.executeQuery(
+              `SELECT 1 FROM ${targetMaster} WHERE type='view' AND name=? COLLATE NOCASE`,
+              [actualViewName],
+            );
+            if ((existsRes.rows?.length ?? 0) > 0) {
+              viewExisted = true;
+            }
+          } catch {
+            // ignore
+          }
+        }
+
         const tempKeyword = input.temporary ? "TEMP " : "";
         const sql = `CREATE ${tempKeyword}VIEW ${input.ifNotExists && !input.replace ? "IF NOT EXISTS " : ""}${viewName} AS ${input.selectQuery}`;
 
@@ -305,7 +322,9 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
 
         return {
           success: true,
-          message: `View '${input.viewName}' created`,
+          message: viewExisted
+            ? `View '${input.viewName}' already exists (no changes made)`
+            : `View '${input.viewName}' created`,
           sql,
         };
       } catch (error: unknown) {

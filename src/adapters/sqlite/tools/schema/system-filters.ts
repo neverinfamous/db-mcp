@@ -72,10 +72,21 @@ const SPATIALITE_SYSTEM_VIEWS = [
 ];
 
 /**
+ * SpatiaLite system view prefixes to exclude when filtering
+ */
+const SPATIALITE_SYSTEM_VIEW_PREFIXES = [
+  "v_spatial_",
+];
+
+/**
  * Check if a view name is a SpatiaLite system view
  */
 export function isSpatialiteSystemView(name: string): boolean {
-  return SPATIALITE_SYSTEM_VIEWS.includes(extractBaseIdentifier(name));
+  const baseName = extractBaseIdentifier(name);
+  return (
+    SPATIALITE_SYSTEM_VIEWS.includes(baseName) ||
+    SPATIALITE_SYSTEM_VIEW_PREFIXES.some((prefix) => baseName.startsWith(prefix))
+  );
 }
 
 /**
