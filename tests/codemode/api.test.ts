@@ -202,6 +202,55 @@ describe("codemode api", () => {
       );
     });
 
+    it("should handle listVirtualTables positional argument", async () => {
+      const vtableTool: ToolDefinition = {
+        name: "sqlite_list_virtual_tables",
+        description: "List virtual tables",
+        group: "admin",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const api = createSqliteApi([vtableTool]);
+      await api.admin.listVirtualTables("fts_%");
+
+      expect(vtableTool.handler).toHaveBeenCalledWith(
+        { pattern: "fts_%" },
+        expect.any(Object),
+      );
+    });
+
+    it("should handle vacuum positional arguments", async () => {
+      const vacuumTool: ToolDefinition = {
+        name: "sqlite_vacuum",
+        description: "Vacuum",
+        group: "admin",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const api = createSqliteApi([vacuumTool]);
+
+      // string positional arg -> schema
+      await api.admin.vacuum("main");
+      expect(vacuumTool.handler).toHaveBeenCalledWith(
+        { schema: "main" },
+        expect.any(Object),
+      );
+
+      // boolean positional arg -> analyze
+      await api.admin.vacuum(false);
+      expect(vacuumTool.handler).toHaveBeenCalledWith(
+        { analyze: false },
+        expect.any(Object),
+      );
+
+      // multi-arg -> schema and analyze
+      await api.admin.vacuum("archive", false);
+      expect(vacuumTool.handler).toHaveBeenCalledWith(
+        { schema: "archive", analyze: false },
+        expect.any(Object),
+      );
+    });
+
     it("should handle zero arguments", async () => {
       const noArgTool: ToolDefinition = {
         name: "sqlite_list_tables",

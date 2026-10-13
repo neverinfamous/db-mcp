@@ -142,6 +142,7 @@ export const GROUP_EXAMPLES: Record<string, string[]> = {
     "sqlite.admin.integrityCheck({ maxErrors: 10 })",
     'sqlite.admin.analyze({ table: "orders" })',
     'sqlite.admin.backup({ targetPath: "/path/to/backup.db" })',
+    'sqlite.admin.listVirtualTables({ pattern: "fts_%" })',
   ],
   transactions: [
     'sqlite.transactions.begin({ mode: "immediate" })',
@@ -348,6 +349,8 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
   createView: ["viewName", "selectQuery", "replace", "ifNotExists", "temporary"],
   dropView: ["viewName", "ifExists"],
   listViews: ["pattern", "excludeSystemViews"],
+  listVirtualTables: "pattern",
+  vacuum: ["schema", "analyze"],
   createSeriesTable: ["tableName", "start", "stop", "step"],
   virtualTableInfo: "tableName",
   dropVirtualTable: ["tableName", "ifExists"],

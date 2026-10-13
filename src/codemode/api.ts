@@ -107,6 +107,9 @@ function normalizeParams(
         return { [paramMapping]: arg };
       }
       if (Array.isArray(paramMapping) && paramMapping[0] !== undefined) {
+        if (methodName === "vacuum" && typeof arg === "boolean") {
+          return { analyze: arg };
+        }
         return { [paramMapping[0]]: arg };
       }
 
