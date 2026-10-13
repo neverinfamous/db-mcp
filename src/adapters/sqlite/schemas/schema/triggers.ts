@@ -52,7 +52,14 @@ export const ListTriggersOutputSchema = z
 // =============================================================================
 
 export const CreateTriggerSchema = z.preprocess(
-  (val) => resolveAliases(val, { triggerName: "name", trigger: "name", tableName: "table" }),
+  (val) =>
+    resolveAliases(val, {
+      triggerName: "name",
+      trigger: "name",
+      tableName: "table",
+      updateColumns: "columns",
+      when: "whenClause",
+    }),
   z.object({
     name: z.string().describe("Trigger name"),
     triggerName: z.string().optional().describe("Alias for name"),
@@ -83,10 +90,18 @@ export const CreateTriggerSchema = z.preprocess(
       .describe(
         "Specific columns for UPDATE triggers (e.g. ['name', 'email'] → UPDATE OF name, email)",
       ),
+    updateColumns: z
+      .array(z.string())
+      .optional()
+      .describe("Alias for columns"),
     whenClause: z
       .string()
       .optional()
       .describe('Optional WHEN condition (e.g. "NEW.status != OLD.status")'),
+    when: z
+      .string()
+      .optional()
+      .describe("Alias for whenClause"),
     forEachRow: z.preprocess(
       coerceBoolean,
       z.boolean().optional().default(true)

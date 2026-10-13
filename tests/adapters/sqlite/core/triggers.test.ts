@@ -174,6 +174,33 @@ describe("Core Tools - Triggers", () => {
       expect(res.sql).toContain("FOR EACH ROW");
       expect(res.sql).toContain("WHEN NEW.ts IS NOT NULL");
     });
+
+    it("should support updateColumns and when parameter aliases", async () => {
+      const res = (await tools.get("sqlite_create_trigger")?.({
+        name: "test_trig_aliases",
+        table: "test_create",
+        event: "UPDATE",
+        timing: "AFTER",
+        updateColumns: ["ts"],
+        when: "NEW.ts IS NOT NULL",
+        body: "SELECT 1;",
+      })) as { success: boolean; sql: string };
+      expect(res.success).toBe(true);
+      expect(res.sql).toContain('UPDATE OF "ts"');
+      expect(res.sql).toContain("WHEN NEW.ts IS NOT NULL");
+    });
+
+    it("should return COLUMN_NOT_FOUND if column in updateColumns does not exist", async () => {
+      const res = (await tools.get("sqlite_create_trigger")?.({
+        name: "test_trig_bad_col",
+        table: "test_create",
+        event: "UPDATE",
+        updateColumns: ["nonexistent_col"],
+        body: "SELECT 1;",
+      })) as { success: boolean; code: string };
+      expect(res.success).toBe(false);
+      expect(res.code).toBe("COLUMN_NOT_FOUND");
+    });
   });
 
   describe("sqlite_drop_trigger", () => {

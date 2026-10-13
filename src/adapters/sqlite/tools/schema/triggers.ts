@@ -252,7 +252,12 @@ export function createCreateTriggerTool(
       let input;
       try {
         input = CreateTriggerSchema.parse(
-          resolveAliases(params, { triggerName: "name", tableName: "table" }),
+          resolveAliases(params, {
+            triggerName: "name",
+            tableName: "table",
+            updateColumns: "columns",
+            when: "whenClause",
+          }),
         );
       } catch (error: unknown) {
         return { ...formatHandlerError(error), sql: "" };

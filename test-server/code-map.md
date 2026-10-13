@@ -434,3 +434,4 @@ catch (error) {
 \n- \src/adapters/sqlite/tools/json-operations/query.ts\: Fixed hardcoded 'group_val' logic bug in groupArray/groupObject validation.
 - `src/adapters/sqlite/schemas/core.ts` & `datetime.ts`: Enforced strict non-empty table/column validation on date math and OCC tools; hardened datetime literal defense.
 - `src/adapters/sqlite/schemas/introspection/dependencies.ts` & `tools.ts`: Added `includeEstimatedRows` support to `sqlite_cascade_simulator` with conditional row count fetching; hardened positional args for `schemaSnapshot` and `cascadeSimulator`.
+- `src/adapters/sqlite/schemas/schema/triggers.ts` & `triggers.ts`: Added `updateColumns` and `when` alias support to `CreateTriggerSchema` and handler, ensuring column-specific UPDATE trigger validation and structured `COLUMN_NOT_FOUND` error reporting.
