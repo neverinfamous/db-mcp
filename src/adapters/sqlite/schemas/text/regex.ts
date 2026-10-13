@@ -92,6 +92,10 @@ export const RegexMatchSchema = z.object({
     { message: "Invalid regular expression pattern" }
   ),
   flags: z.string().max(10).regex(/^[gimsuy]*$/, { message: "Invalid flags. Only g, i, m, s, u, y are allowed." }).optional().describe("Regex flags (e.g., 'i', 'g', 'm')"),
+  invertMatch: z.preprocess(
+    coerceBoolean,
+    z.boolean().optional().default(false).describe("If true, return rows that do not match the regex pattern"),
+  ),
   conditions: z
     .preprocess(
       normalizeConditions,

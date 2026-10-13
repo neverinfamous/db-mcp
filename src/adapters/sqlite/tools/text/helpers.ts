@@ -32,6 +32,7 @@ export const VALID_SEARCH_TECHNIQUES = ["exact", "fuzzy", "phonetic"] as const;
 
 // Re-export validateColumnExists/validateColumnsExist from shared utility
 export {
+  validateTableExists,
   validateColumnExists,
   validateColumnsExist,
 } from "../column-validation.js";

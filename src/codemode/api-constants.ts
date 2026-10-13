@@ -39,7 +39,9 @@ export const METHOD_ALIASES: Record<string, Record<string, string>> = {
     collection: "createJsonCollection",
   },
   text: {
+    extract: "regexExtract",
     regex: "regexMatch",
+    match: "regexMatch",
     fuzzy: "fuzzyMatch",
     phonetic: "phoneticMatch",
     search: "advancedSearch",
@@ -153,6 +155,7 @@ export const GROUP_EXAMPLES: Record<string, string[]> = {
     'sqlite.json.analyzeSchema({ table: "docs", column: "data" })',
   ],
   text: [
+    'sqlite.text.regexExtract({ table: "users", column: "email", pattern: "@([a-zA-Z0-9.-]+)", groupIndex: 1 })',
     'sqlite.text.regexMatch({ table: "logs", column: "message", pattern: "ERROR" })',
     'sqlite.text.fuzzyMatch({ table: "products", column: "name", search: "laptop", maxDistance: 2 })',
     'sqlite.text.advancedSearch({ table: "products", column: "name", searchTerm: "laptop" })',
@@ -290,8 +293,10 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
 
   // Text
   sentiment: "text",
-  regexExtract: ["table", "column", "pattern"],
+  regexExtract: ["table", "column", "pattern", "groupIndex"],
+  "text.regexExtract": ["table", "column", "pattern", "groupIndex"],
   regexMatch: ["table", "column", "pattern"],
+  "text.regexMatch": ["table", "column", "pattern"],
   split: ["table", "column", "delimiter"],
   concat: ["table", "columns"],
   replace: ["table", "column", "searchPattern", "replaceWith", "whereClause"],

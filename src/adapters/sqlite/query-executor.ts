@@ -308,9 +308,41 @@ export function executeGeneral(
 
   try {
     const normalizedParams = normalizeSqliteParams(params) as SqlJsParams;
-    const results = normalizedParams
-      ? db.exec(sql, normalizedParams)
-      : db.exec(sql);
+    if (normalizedParams !== undefined) {
+      const stmt = db.prepare(sql, normalizedParams);
+      try {
+        if (!stmt.step()) {
+          return Promise.resolve({
+            rowsAffected: db.getRowsModified(),
+            executionTimeMs: Date.now() - start,
+          });
+        }
+
+        const rows: Record<string, unknown>[] = [];
+        const colNames = stmt.getColumnNames();
+        do {
+          const row = stmt.get();
+          const rowObj: Record<string, unknown> = {};
+          for (let j = 0; j < colNames.length; j++) {
+            const col = colNames[j];
+            if (col !== undefined) {
+              const val = row[j];
+              rowObj[col] = val instanceof Uint8Array ? Buffer.from(val) : val;
+            }
+          }
+          rows.push(rowObj);
+        } while (stmt.step());
+
+        return Promise.resolve({
+          rows,
+          executionTimeMs: Date.now() - start,
+        });
+      } finally {
+        stmt.free();
+      }
+    }
+
+    const results = db.exec(sql);
 
     if (results.length === 0) {
       return Promise.resolve({

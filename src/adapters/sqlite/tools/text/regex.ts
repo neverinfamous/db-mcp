@@ -1,5 +1,5 @@
 import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
-import { validateColumnExists } from "./helpers.js";
+import { validateColumnExists, validateTableExists } from "./helpers.js";
 /**
  * Regex and Split Tools
  *
@@ -12,7 +12,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { quoteIdentifier, parseTableReference } from "../../../../utils/identifiers.js";
+import { quoteSingleIdentifier, unquoteIdentifier, parseTableReference } from "../../../../utils/identifiers.js";
 import { formatHandlerError, isDbMcpError, TimeoutError, ValidationError } from "../../../../utils/errors/index.js";
 import vm from "node:vm";
 import {
@@ -31,7 +31,8 @@ export function executeRegexSafely(
   operation: "match" | "extract",
   groupIndex = 0,
   matchLimit = 100,
-  flags = ""
+  flags = "",
+  invertMatch = false,
 ): (boolean | string | null | undefined)[] {
   const context = vm.createContext({
     pattern,
@@ -39,6 +40,7 @@ export function executeRegexSafely(
     values,
     groupIndex,
     matchLimit,
+    invertMatch,
     results: []
   });
 
@@ -53,8 +55,9 @@ export function executeRegexSafely(
         }
         regex.lastIndex = 0;
         const isMatch = regex.test(values[i]);
-        results.push(isMatch);
-        if (isMatch) {
+        const finalMatch = invertMatch ? !isMatch : isMatch;
+        results.push(finalMatch);
+        if (finalMatch) {
           count++;
           if (count >= matchLimit) break;
         }
@@ -131,26 +134,37 @@ export function createRegexExtractTool(adapter: SqliteAdapter): ToolDefinition {
         const input = RegexExtractSchema.parse(params);
 
         // Validate and quote identifiers, then verify column exists
-        const table = quoteIdentifier(input.table);
+        const tableCheck = await validateTableExists(adapter, input.table);
         await validateColumnExists(adapter, input.table, input.column);
 
-        const quotedCol = quoteIdentifier(input.column);
+        const table = tableCheck.schema && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
+          ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}`
+          : quoteSingleIdentifier(tableCheck.table);
+
+        const colParsed = parseTableReference(input.column);
+        const colName = colParsed.schema?.toLowerCase() === tableCheck.table.toLowerCase()
+          ? colParsed.table
+          : unquoteIdentifier(input.column);
+        const quotedCol = quoteSingleIdentifier(colName);
         const selectCols = input.includeRowData ? "*" : quotedCol;
         let sql = `SELECT rowid as __mcp_rowid__, ${selectCols} FROM ${table}`;
         
         try {
           await adapter.executeReadQuery(`SELECT rowid FROM ${table} LIMIT 1`);
         } catch (err: unknown) {
-          const isRowidError = err instanceof Error && (err.message.includes("no such column: rowid") || err.message.includes("Column 'rowid' not found"));
+          const isRowidError =
+            (err instanceof Error && (err.message.includes("no such column: rowid") || err.message.includes("Column 'rowid' not found"))) ||
+            (isDbMcpError(err) && err.code === "COLUMN_NOT_FOUND" && err.details !== undefined && err.details !== null && "resourceName" in err.details && err.details["resourceName"] === "rowid");
           if (isRowidError) {
-            const parsedRef = parseTableReference(input.table);
-            const pragmaQuery = parsedRef.schema ? `PRAGMA ${quoteIdentifier(parsedRef.schema)}.table_info(${quoteIdentifier(parsedRef.table)})` : `PRAGMA table_info(${quoteIdentifier(parsedRef.table)})`;
+            const pragmaQuery = tableCheck.schema && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
+              ? `PRAGMA ${quoteSingleIdentifier(tableCheck.schema)}.table_info(${quoteSingleIdentifier(tableCheck.table)})`
+              : `PRAGMA table_info(${quoteSingleIdentifier(tableCheck.table)})`;
             const tableInfo = await adapter.executeReadQuery(pragmaQuery);
             const pkCols = tableInfo.rows?.filter((r) => "pk" in r && Number(r['pk']) > 0).sort((a, b) => Number(a['pk']) - Number(b['pk'])) ?? [];
             if (pkCols.length > 0) {
               const pkExpr = pkCols.length === 1
-                ? quoteIdentifier(typeof pkCols[0]?.["name"] === "string" ? pkCols[0]["name"] : "")
-                : `json_array(${pkCols.map(c => `quote(${quoteIdentifier(typeof c["name"] === "string" ? c["name"] : "")})`).join(", ")})`;
+                ? quoteSingleIdentifier(typeof pkCols[0]?.["name"] === "string" ? pkCols[0]["name"] : "")
+                : `json_array(${pkCols.map(c => `quote(${quoteSingleIdentifier(typeof c["name"] === "string" ? c["name"] : "")})`).join(", ")})`;
               sql = `SELECT ${pkExpr} as __mcp_rowid__, ${selectCols} FROM ${table}`;
             } else {
               sql = `SELECT ${selectCols} FROM ${table}`;
@@ -183,7 +197,7 @@ export function createRegexExtractTool(adapter: SqliteAdapter): ToolDefinition {
           if (rawRows.length === 0) break;
 
           const values = rawRows.map(row => {
-            const expectedCol = parseTableReference(input.column).table;
+            const expectedCol = colName;
             const colKey = Object.keys(row).find(k => k.toLowerCase() === expectedCol.toLowerCase()) || expectedCol;
             const rawValue = row[colKey];
             let value: string | null;
@@ -271,26 +285,37 @@ export function createRegexMatchTool(adapter: SqliteAdapter): ToolDefinition {
         const input = RegexMatchSchema.parse(params);
         const queryParams: unknown[] = [];
         // Validate and quote identifiers, then verify column exists
-        const table = quoteIdentifier(input.table);
+        const tableCheck = await validateTableExists(adapter, input.table);
         await validateColumnExists(adapter, input.table, input.column);
 
-        const quotedCol = quoteIdentifier(input.column);
+        const table = tableCheck.schema && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
+          ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}`
+          : quoteSingleIdentifier(tableCheck.table);
+
+        const colParsed = parseTableReference(input.column);
+        const colName = colParsed.schema?.toLowerCase() === tableCheck.table.toLowerCase()
+          ? colParsed.table
+          : unquoteIdentifier(input.column);
+        const quotedCol = quoteSingleIdentifier(colName);
         const selectCols = input.includeRowData ? "*" : quotedCol;
         let sql = `SELECT rowid as __mcp_rowid__, ${selectCols} FROM ${table}`;
         
         try {
           await adapter.executeReadQuery(`SELECT rowid FROM ${table} LIMIT 1`);
         } catch (err: unknown) {
-          const isRowidError = err instanceof Error && (err.message.includes("no such column: rowid") || err.message.includes("Column 'rowid' not found"));
+          const isRowidError =
+            (err instanceof Error && (err.message.includes("no such column: rowid") || err.message.includes("Column 'rowid' not found"))) ||
+            (isDbMcpError(err) && err.code === "COLUMN_NOT_FOUND" && err.details !== undefined && err.details !== null && "resourceName" in err.details && err.details["resourceName"] === "rowid");
           if (isRowidError) {
-            const parsedRef = parseTableReference(input.table);
-            const pragmaQuery = parsedRef.schema ? `PRAGMA ${quoteIdentifier(parsedRef.schema)}.table_info(${quoteIdentifier(parsedRef.table)})` : `PRAGMA table_info(${quoteIdentifier(parsedRef.table)})`;
+            const pragmaQuery = tableCheck.schema && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
+              ? `PRAGMA ${quoteSingleIdentifier(tableCheck.schema)}.table_info(${quoteSingleIdentifier(tableCheck.table)})`
+              : `PRAGMA table_info(${quoteSingleIdentifier(tableCheck.table)})`;
             const tableInfo = await adapter.executeReadQuery(pragmaQuery);
             const pkCols = tableInfo.rows?.filter((r) => "pk" in r && Number(r['pk']) > 0).sort((a, b) => Number(a['pk']) - Number(b['pk'])) ?? [];
             if (pkCols.length > 0) {
               const pkExpr = pkCols.length === 1
-                ? quoteIdentifier(typeof pkCols[0]?.["name"] === "string" ? pkCols[0]["name"] : "")
-                : `json_array(${pkCols.map(c => `quote(${quoteIdentifier(typeof c["name"] === "string" ? c["name"] : "")})`).join(", ")})`;
+                ? quoteSingleIdentifier(typeof pkCols[0]?.["name"] === "string" ? pkCols[0]["name"] : "")
+                : `json_array(${pkCols.map(c => `quote(${quoteSingleIdentifier(typeof c["name"] === "string" ? c["name"] : "")})`).join(", ")})`;
               sql = `SELECT ${pkExpr} as __mcp_rowid__, ${selectCols} FROM ${table}`;
             } else {
               sql = `SELECT ${selectCols} FROM ${table}`;
@@ -323,7 +348,7 @@ export function createRegexMatchTool(adapter: SqliteAdapter): ToolDefinition {
           if (rawRows.length === 0) break;
 
           const values = rawRows.map(row => {
-            const expectedCol = parseTableReference(input.column).table;
+            const expectedCol = colName;
             const colKey = Object.keys(row).find(k => k.toLowerCase() === expectedCol.toLowerCase()) || expectedCol;
             const rawValue = row[colKey];
             let value: string | null;
@@ -347,7 +372,7 @@ export function createRegexMatchTool(adapter: SqliteAdapter): ToolDefinition {
           });
 
           const remainingNeeded = totalMatchesNeeded - matchesFound;
-          const matchResults = executeRegexSafely(input.pattern, values, "match", 0, remainingNeeded, input.flags) as (boolean | undefined)[];
+          const matchResults = executeRegexSafely(input.pattern, values, "match", 0, remainingNeeded, input.flags, input.invertMatch) as (boolean | undefined)[];
 
           for (let i = 0; i < rawRows.length; i++) {
             if (matchesFound >= totalMatchesNeeded) break;
@@ -409,10 +434,18 @@ export function createTextSplitTool(adapter: SqliteAdapter): ToolDefinition {
         const input = TextSplitSchema.parse(params);
         const queryParams: unknown[] = [];
         // Validate and quote identifiers, then verify column exists
-        const table = quoteIdentifier(input.table);
+        const tableCheck = await validateTableExists(adapter, input.table);
         await validateColumnExists(adapter, input.table, input.column);
 
-        const quotedCol = quoteIdentifier(input.column);
+        const table = tableCheck.schema && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
+          ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}`
+          : quoteSingleIdentifier(tableCheck.table);
+
+        const colParsed = parseTableReference(input.column);
+        const colName = colParsed.schema?.toLowerCase() === tableCheck.table.toLowerCase()
+          ? colParsed.table
+          : unquoteIdentifier(input.column);
+        const quotedCol = quoteSingleIdentifier(colName);
         let sql = `SELECT rowid as __rowid, ${quotedCol} FROM ${table}`;
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
@@ -434,15 +467,16 @@ export function createTextSplitTool(adapter: SqliteAdapter): ToolDefinition {
             isRowidError = true;
           }
           if (isRowidError) {
-            const parsedRef = parseTableReference(input.table);
-            const pragmaQuery = parsedRef.schema ? `PRAGMA ${quoteIdentifier(parsedRef.schema)}.table_info(${quoteIdentifier(parsedRef.table)})` : `PRAGMA table_info(${quoteIdentifier(parsedRef.table)})`;
+            const pragmaQuery = tableCheck.schema && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
+              ? `PRAGMA ${quoteSingleIdentifier(tableCheck.schema)}.table_info(${quoteSingleIdentifier(tableCheck.table)})`
+              : `PRAGMA table_info(${quoteSingleIdentifier(tableCheck.table)})`;
             const tableInfo = await adapter.executeReadQuery(pragmaQuery);
             const pkCols = tableInfo.rows?.filter((r) => "pk" in r && Number(r['pk']) > 0).sort((a, b) => Number(a['pk']) - Number(b['pk'])) ?? [];
             let fallbackSql;
             if (pkCols.length > 0) {
               const pkExpr = pkCols.length === 1
-                ? quoteIdentifier(typeof pkCols[0]?.["name"] === "string" ? pkCols[0]["name"] : "")
-                : `json_array(${pkCols.map(c => `quote(${quoteIdentifier(typeof c["name"] === "string" ? c["name"] : "")})`).join(", ")})`;
+                ? quoteSingleIdentifier(typeof pkCols[0]?.["name"] === "string" ? pkCols[0]["name"] : "")
+                : `json_array(${pkCols.map(c => `quote(${quoteSingleIdentifier(typeof c["name"] === "string" ? c["name"] : "")})`).join(", ")})`;
               fallbackSql = sql.replace("rowid as id, ", `${pkExpr} as id, `).replace("rowid as __rowid, ", `${pkExpr} as __rowid, `);
             } else {
               fallbackSql = sql.replace("rowid as id, ", "").replace("rowid as __rowid, ", "");
@@ -469,7 +503,7 @@ export function createTextSplitTool(adapter: SqliteAdapter): ToolDefinition {
                   : typeof rawRowid === "string"
                     ? rawRowid
                     : i;
-            const expectedCol = parseTableReference(input.column).table;
+            const expectedCol = colName;
             const colKey = Object.keys(row).find(k => k.toLowerCase() === expectedCol.toLowerCase()) || expectedCol;
             const rawValue = row[colKey];
             let original: string;

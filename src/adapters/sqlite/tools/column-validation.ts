@@ -36,13 +36,13 @@ export async function validateTableExists(
     params.push(schema);
   }
 
-  let tableCheck = await adapter.executeQuery(pragmaQuery, params);
+  let tableCheck = await adapter.executeReadQuery(pragmaQuery, params);
 
   if ((!tableCheck.rows || tableCheck.rows.length === 0) && schema) {
     // If schema-qualified lookup failed, fall back to checking if tableName itself
     // is a table name containing literal dots in the available schemas (e.g. "dot.test")
     const unquoted = unquoteIdentifier(tableName);
-    const fallbackCheck = await adapter.executeQuery(
+    const fallbackCheck = await adapter.executeReadQuery(
       "SELECT schema, name FROM pragma_table_list WHERE type IN ('table', 'view', 'virtual', 'shadow') AND LOWER(name) = LOWER(?)",
       [unquoted],
     );
@@ -132,14 +132,14 @@ export async function validateColumnExists(
     params.push(table, schema, colNameToCheck);
   }
 
-  let result = await adapter.executeQuery(pragmaQuery, params);
+  let result = await adapter.executeReadQuery(pragmaQuery, params);
   if ((!result.rows || result.rows.length === 0) && colParsed.schema) {
     const unquotedCol = unquoteIdentifier(columnName);
     const fallbackParams: unknown[] = schema ? [table, schema, unquotedCol] : [table, unquotedCol];
     const fallbackQuery = schema
       ? "SELECT name FROM pragma_table_xinfo(?, ?) WHERE LOWER(name) = LOWER(?) LIMIT 1"
       : "SELECT name FROM pragma_table_xinfo(?) WHERE LOWER(name) = LOWER(?) LIMIT 1";
-    const fallbackResult = await adapter.executeQuery(fallbackQuery, fallbackParams);
+    const fallbackResult = await adapter.executeReadQuery(fallbackQuery, fallbackParams);
     if (fallbackResult.rows && fallbackResult.rows.length > 0) {
       result = fallbackResult;
     }
@@ -204,7 +204,7 @@ export async function validateColumnsExist(
 
   let pragmaResult;
   try {
-    pragmaResult = await adapter.executeQuery(pragmaQuery, params);
+    pragmaResult = await adapter.executeReadQuery(pragmaQuery, params);
   } catch {
     pragmaResult = { rows: [] };
   }
