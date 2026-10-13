@@ -1,4 +1,4 @@
-import { WhereConditionSchema } from "../where.js";
+import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 
@@ -108,8 +108,10 @@ export const BasicStatsSchema = z.object({
   column: z.string().trim().min(1).describe("Numeric column for statistics"),
   columnName: z.string().trim().min(1).optional().describe("Alias for column name"),
   conditions: z
-    .array(WhereConditionSchema)
-    .optional()
+    .preprocess(
+      normalizeConditions,
+      z.array(WhereConditionSchema).optional(),
+    )
     .describe("Optional WHERE conditions"),
   whereClause: z
     .string()
@@ -124,8 +126,10 @@ export const StatsCountSchema = z.object({
   columnName: z.string().trim().min(1).optional().describe("Alias for column name"),
   distinct: z.preprocess(coerceBoolean, z.boolean().optional().default(false).describe("Whether to count only distinct values")),
   conditions: z
-    .array(WhereConditionSchema)
-    .optional()
+    .preprocess(
+      normalizeConditions,
+      z.array(WhereConditionSchema).optional(),
+    )
     .describe("Optional WHERE conditions"),
   whereClause: z
     .string()
@@ -146,8 +150,10 @@ export const GroupByStatsSchema = z.object({
     .describe("Statistic type: 'sum', 'avg', 'min', 'max', or 'count' (default: 'count')"),
   statistic: z.string().optional().describe("Alias for stat"),
   conditions: z
-    .array(WhereConditionSchema)
-    .optional()
+    .preprocess(
+      normalizeConditions,
+      z.array(WhereConditionSchema).optional(),
+    )
     .describe("Optional WHERE conditions"),
   whereClause: z
     .string()
@@ -182,8 +188,10 @@ export const TopNSchema = z.object({
     z.enum(["asc", "desc"]).optional(),
   ).describe("Alias for orderDirection"),
   conditions: z
-    .array(WhereConditionSchema)
-    .optional()
+    .preprocess(
+      normalizeConditions,
+      z.array(WhereConditionSchema).optional(),
+    )
     .describe("Optional WHERE conditions"),
   whereClause: z
     .string()
@@ -203,8 +211,10 @@ export const DistinctValuesSchema = z.object({
   columnName: z.string().trim().min(1).optional().describe("Alias for column name"),
   limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(100).describe("Maximum number of distinct values to return")),
   conditions: z
-    .array(WhereConditionSchema)
-    .optional()
+    .preprocess(
+      normalizeConditions,
+      z.array(WhereConditionSchema).optional(),
+    )
     .describe("Optional WHERE conditions"),
   whereClause: z
     .string()
@@ -221,8 +231,10 @@ export const SummaryStatsSchema = z.object({
     .optional()
     .describe("Columns to summarize (default: all numeric)"),
   conditions: z
-    .array(WhereConditionSchema)
-    .optional()
+    .preprocess(
+      normalizeConditions,
+      z.array(WhereConditionSchema).optional(),
+    )
     .describe("Optional WHERE conditions"),
   whereClause: z
     .string()
