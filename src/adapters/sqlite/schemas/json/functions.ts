@@ -1,4 +1,4 @@
-import { WhereConditionSchema } from "../where.js";
+import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 export const JsonExtractOutputSchema = z
@@ -56,8 +56,10 @@ export const JsonExtractSchema = z.object({
   column: z.string().describe("JSON column name"),
   path: z.string().describe("JSON path to extract"),
   conditions: z
-    .array(WhereConditionSchema)
-    .optional()
+    .preprocess(
+      normalizeConditions,
+      z.array(WhereConditionSchema).optional(),
+    )
     .describe("Optional WHERE conditions"),
   whereClause: z
     .string()
@@ -94,8 +96,10 @@ export const JsonSetSchema = z.object({
   value: z.unknown().optional().describe("Value to set"),
   sets: z.array(z.object({ path: z.string(), value: z.unknown() })).optional().describe("Multiple path/value pairs to set"),
   conditions: z
-    .array(WhereConditionSchema)
-    .optional()
+    .preprocess(
+      normalizeConditions,
+      z.array(WhereConditionSchema).optional(),
+    )
     .describe("Optional WHERE conditions"),
   whereClause: z
     .string()
@@ -126,8 +130,10 @@ export const JsonRemoveSchema = z.object({
   path: z.string().optional().describe("JSON path to remove (use 'paths' for multiple)"),
   paths: z.array(z.string()).min(1).optional().describe("Multiple JSON paths to remove"),
   conditions: z
-    .array(WhereConditionSchema)
-    .optional()
+    .preprocess(
+      normalizeConditions,
+      z.array(WhereConditionSchema).optional(),
+    )
     .describe("Optional WHERE conditions"),
   whereClause: z
     .string()
@@ -162,8 +168,10 @@ export const JsonTypeSchema = z.object({
   column: z.string().describe("JSON column name"),
   path: z.string().optional().describe("JSON path (defaults to $)"),
   conditions: z
-    .array(WhereConditionSchema)
-    .optional()
+    .preprocess(
+      normalizeConditions,
+      z.array(WhereConditionSchema).optional(),
+    )
     .describe("Optional WHERE conditions"),
   whereClause: z
     .string()
@@ -198,8 +206,10 @@ export const JsonArrayLengthSchema = z.object({
   column: z.string().describe("JSON column name"),
   path: z.string().optional().describe("Path to array (defaults to $)"),
   conditions: z
-    .array(WhereConditionSchema)
-    .optional()
+    .preprocess(
+      normalizeConditions,
+      z.array(WhereConditionSchema).optional(),
+    )
     .describe("Optional WHERE conditions"),
   whereClause: z
     .string()
@@ -235,8 +245,10 @@ export const JsonArrayAppendSchema = z.object({
   path: z.string().optional().describe("Path to array (defaults to $)"),
   value: z.unknown().describe("Value to append"),
   conditions: z
-    .array(WhereConditionSchema)
-    .optional()
+    .preprocess(
+      normalizeConditions,
+      z.array(WhereConditionSchema).optional(),
+    )
     .describe("Optional WHERE conditions"),
   whereClause: z
     .string()
@@ -260,8 +272,10 @@ export const JsonKeysSchema = z.object({
   column: z.string().describe("JSON column name"),
   path: z.string().optional().describe("Path to object (defaults to $)"),
   conditions: z
-    .array(WhereConditionSchema)
-    .optional()
+    .preprocess(
+      normalizeConditions,
+      z.array(WhereConditionSchema).optional(),
+    )
     .describe("Optional WHERE conditions"),
   whereClause: z
     .string()

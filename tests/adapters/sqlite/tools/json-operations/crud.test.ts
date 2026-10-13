@@ -136,6 +136,32 @@ describe("createJsonExtractTool", () => {
     );
   });
 
+  it("should support object conditions", async () => {
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info") || sql.includes("pragma_table_xinfo")) {
+        return Promise.resolve({ rows: [{ 1: 1 }] });
+      }
+      return Promise.resolve({ rows: [{ value: "x" }] });
+    });
+    const tool = createJsonExtractTool(adapter);
+    const result = (await tool.handler(
+      {
+        table: "users",
+        column: "data",
+        path: "$.name",
+        conditions: { id: 1 },
+      },
+      ctx,
+    )) as any;
+    if (!result.success) console.error(result.error);
+    expect(result.success).toBe(true);
+    expect(adapter.executeReadQuery).toHaveBeenCalledWith(
+      expect.stringContaining('"id" = ?'),
+      expect.anything(),
+    );
+  });
+
   it("should handle query error", async () => {
     const adapter = createMockAdapter();
     adapter.executeReadQuery.mockRejectedValue(new Error("fail"));
