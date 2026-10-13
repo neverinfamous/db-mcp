@@ -1,5 +1,5 @@
 import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
-import { validateColumnExists } from "./helpers.js";
+import { validateTableExists, validateColumnExists } from "./helpers.js";
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
@@ -7,7 +7,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { quoteIdentifier, parseTableReference } from "../../../../utils/identifiers.js";
+import { quoteSingleIdentifier, unquoteIdentifier, parseTableReference } from "../../../../utils/identifiers.js";
 import {
   formatHandlerError, isDbMcpError, ValidationError
 } from "../../../../utils/errors/index.js";
@@ -41,9 +41,18 @@ export function createTextSubstringTool(
         const tableStr = input.table || input.tableName || "";
         const columnStr = input.column || input.columnName || "";
         if (!tableStr || !columnStr) throw new ValidationError("Table and column are required");
-        const table = quoteIdentifier(tableStr);
-        const column = quoteIdentifier(columnStr);
+        const tableCheck = await validateTableExists(adapter, tableStr);
         await validateColumnExists(adapter, tableStr, columnStr);
+
+        const table = tableCheck.schema && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
+          ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}`
+          : quoteSingleIdentifier(tableCheck.table);
+
+        const colParsed = parseTableReference(columnStr);
+        const colName = colParsed.schema?.toLowerCase() === tableCheck.table.toLowerCase()
+          ? colParsed.table
+          : unquoteIdentifier(columnStr);
+        const column = quoteSingleIdentifier(colName);
 
         const valExpr = `CASE WHEN json_valid(${column}, 9) THEN json(${column}) ELSE ${column} END`;
         let substrExpr = "";
@@ -67,6 +76,9 @@ export function createTextSubstringTool(
           }
         }
         sql += ` LIMIT ${input.limit}`;
+        if (input.offset !== undefined && input.offset > 0) {
+          sql += ` OFFSET ${input.offset}`;
+        }
 
         let result;
         try {
@@ -79,16 +91,16 @@ export function createTextSubstringTool(
             isRowidError = true;
           }
           if (isRowidError) {
-            const parsedRef = parseTableReference(tableStr);
-            const pragmaTable = quoteIdentifier(parsedRef.table);
-            const pragmaSchema = parsedRef.schema ? quoteIdentifier(parsedRef.schema) + "." : "";
-            const tableInfo = await adapter.executeReadQuery(`PRAGMA ${pragmaSchema}table_info(${pragmaTable})`);
+            const pragmaQuery = tableCheck.schema && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
+              ? `PRAGMA ${quoteSingleIdentifier(tableCheck.schema)}.table_info(${quoteSingleIdentifier(tableCheck.table)})`
+              : `PRAGMA table_info(${quoteSingleIdentifier(tableCheck.table)})`;
+            const tableInfo = await adapter.executeReadQuery(pragmaQuery);
             const pkCols = tableInfo.rows?.filter((r) => "pk" in r && Number(r['pk']) > 0).sort((a, b) => Number(a['pk']) - Number(b['pk'])) ?? [];
             let fallbackSql;
             if (pkCols.length > 0) {
               const pkExpr = pkCols.length === 1
-                ? quoteIdentifier(typeof pkCols[0]?.["name"] === "string" ? pkCols[0]["name"] : "")
-                : `json_array(${pkCols.map(c => `quote(${quoteIdentifier(typeof c["name"] === "string" ? c["name"] : "")})`).join(", ")})`;
+                ? quoteSingleIdentifier(typeof pkCols[0]?.["name"] === "string" ? pkCols[0]["name"] : "")
+                : `json_array(${pkCols.map(c => `quote(${quoteSingleIdentifier(typeof c["name"] === "string" ? c["name"] : "")})`).join(", ")})`;
               fallbackSql = sql.replace("rowid as id, ", `${pkExpr} as id, `).replace("rowid as __rowid, ", `${pkExpr} as __rowid, `);
             } else {
               fallbackSql = sql.replace("rowid as id, ", "").replace("rowid as __rowid, ", "");

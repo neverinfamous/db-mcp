@@ -81,8 +81,8 @@ sqlite_text_replace({
   replaceWith: "new",
 });
 sqlite_text_trim({ table: "users", column: "name" }); // trim whitespace
-sqlite_text_case({ table: "products", column: "name", mode: "upper" }); // or "lower"
-sqlite_text_substring({ table: "codes", column: "value", start: 1, length: 3 }); // extract substring
+sqlite_text_case({ table: "products", column: "name", mode: "upper", limit: 10, offset: 0 }); // or "lower"
+sqlite_text_substring({ table: "codes", column: "value", start: 1, length: 3, limit: 10, offset: 0 }); // extract substring
 sqlite_text_normalize({
   table: "docs",
   column: "content",

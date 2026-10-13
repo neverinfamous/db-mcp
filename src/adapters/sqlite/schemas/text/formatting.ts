@@ -199,6 +199,7 @@ export const TextCaseSchema = z.object({
     .optional()
     .describe("Deprecated: Use conditions instead"),
   limit: z.preprocess(coerceNumber, z.number().int().min(1).max(10000).optional().default(100)).describe("Maximum number of rows to return"),
+  offset: z.preprocess(coerceNumber, z.number().int().min(0).optional().describe("Offset for pagination")),
 });
 
 export const TextSubstringSchema = z.object({
@@ -225,6 +226,7 @@ export const TextSubstringSchema = z.object({
     .optional()
     .describe("Deprecated: Use conditions instead"),
   limit: z.preprocess(coerceNumber, z.number().int().min(1).max(10000).optional().default(100)).describe("Maximum number of rows to return"),
+  offset: z.preprocess(coerceNumber, z.number().int().min(0).optional().describe("Offset for pagination")),
 });
 
 export const TextNormalizeSchema = z.object({
