@@ -1,4 +1,4 @@
-import { WhereConditionSchema } from "../where.js";
+import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import { z } from "zod";
 import { RowRecordSchema } from "../common.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
@@ -59,8 +59,10 @@ export const JsonUpdateSchema = z.object({
   path: z.string().describe("JSON path (e.g., $.key.subkey)"),
   value: z.unknown().describe("New value"),
   conditions: z
-    .array(WhereConditionSchema)
-    .optional()
+    .preprocess(
+      normalizeConditions,
+      z.array(WhereConditionSchema).optional(),
+    )
     .describe("Optional WHERE conditions"),
   whereClause: z
     .string()
@@ -84,8 +86,10 @@ export const JsonSelectSchema = z.object({
   column: z.string().describe("JSON column name"),
   paths: z.array(z.string()).max(100).optional().describe("JSON paths to extract"),
   conditions: z
-    .array(WhereConditionSchema)
-    .optional()
+    .preprocess(
+      normalizeConditions,
+      z.array(WhereConditionSchema).optional(),
+    )
     .describe("Optional WHERE conditions"),
   whereClause: z
     .string()
@@ -119,8 +123,10 @@ export const JsonQuerySchema = z.object({
     .describe("Path-value filters"),
   selectPaths: z.array(z.string()).max(100).optional().describe("Paths to select"),
   conditions: z
-    .array(WhereConditionSchema)
-    .optional()
+    .preprocess(
+      normalizeConditions,
+      z.array(WhereConditionSchema).optional(),
+    )
     .describe("Optional WHERE conditions to combine with filterPaths"),
   whereClause: z
     .string()
