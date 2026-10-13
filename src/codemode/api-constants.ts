@@ -285,7 +285,7 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
   replace: ["table", "column", "searchPattern", "replaceWith", "whereClause"],
   trim: ["table", "column"],
   case: ["table", "column", "mode"],
-  substring: ["table", "column", "start"],
+  substring: ["table", "column", "start", "length"],
   validate: ["table", "column", "pattern"],
   normalize: ["table", "column", "mode"],
   fuzzyMatch: ["table", "column", "search"],

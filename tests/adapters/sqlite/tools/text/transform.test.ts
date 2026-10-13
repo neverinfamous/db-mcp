@@ -217,6 +217,21 @@ describe("Text Transform Tools", () => {
       expect(result.success).toBe(true);
       expect(result.results[0]?.transformed).toBe("alice smith");
     });
+
+    it("should support object conditions in sqlite_text_case", async () => {
+      const result = (await tools.get("sqlite_text_case")?.({
+        table: "texts",
+        column: "name",
+        mode: "upper",
+        conditions: { id: 1 },
+      })) as {
+        success: boolean;
+        results: { transformed: string }[];
+      };
+
+      expect(result.success).toBe(true);
+      expect(result.results[0]?.transformed).toBe("ALICE SMITH");
+    });
   });
 
   describe("sqlite_text_substring", () => {
@@ -227,6 +242,22 @@ describe("Text Transform Tools", () => {
         start: 1,
         length: 5,
         conditions: [{ column: "id", operator: "=", value: 1 }],
+      })) as {
+        success: boolean;
+        results: { substring: string }[];
+      };
+
+      expect(result.success).toBe(true);
+      expect(result.results[0]?.substring).toBe("alice");
+    });
+
+    it("should support object conditions in sqlite_text_substring", async () => {
+      const result = (await tools.get("sqlite_text_substring")?.({
+        table: "texts",
+        column: "email",
+        start: 1,
+        length: 5,
+        conditions: { id: 1 },
       })) as {
         success: boolean;
         results: { substring: string }[];

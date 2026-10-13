@@ -712,6 +712,45 @@ describe("codemode api", () => {
         expect.any(Object),
       );
     });
+
+    it("should handle text.case and text.substring positional arguments", async () => {
+      const caseTool: ToolDefinition = {
+        name: "sqlite_text_case",
+        description: "Case",
+        group: "text",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const substringTool: ToolDefinition = {
+        name: "sqlite_text_substring",
+        description: "Substring",
+        group: "text",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const api = createSqliteApi([caseTool, substringTool]);
+
+      await (api.text as any).case("test_users", "username", "upper");
+      expect(caseTool.handler).toHaveBeenCalledWith(
+        expect.objectContaining({
+          table: "test_users",
+          column: "username",
+          mode: "upper",
+        }),
+        expect.any(Object),
+      );
+
+      await (api.text as any).substring("test_users", "email", 1, 4);
+      expect(substringTool.handler).toHaveBeenCalledWith(
+        expect.objectContaining({
+          table: "test_users",
+          column: "email",
+          start: 1,
+          length: 4,
+        }),
+        expect.any(Object),
+      );
+    });
   });
 
   describe("getGroupMethods", () => {
