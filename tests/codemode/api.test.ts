@@ -249,7 +249,7 @@ describe("codemode api", () => {
       );
     });
 
-    it("should handle introspection positional arguments for cascadeSimulator and schemaSnapshot", async () => {
+    it("should handle introspection positional arguments for cascadeSimulator, schemaSnapshot, schemaDiff, and constraintAnalysis", async () => {
       const cascadeTool: ToolDefinition = {
         name: "sqlite_cascade_simulator",
         description: "Cascade simulator",
@@ -264,7 +264,21 @@ describe("codemode api", () => {
         handler: vi.fn().mockResolvedValue({ success: true }),
       };
 
-      const api = createSqliteApi([cascadeTool, snapshotTool]);
+      const diffTool: ToolDefinition = {
+        name: "sqlite_schema_diff",
+        description: "Schema diff",
+        group: "introspection",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const constraintTool: ToolDefinition = {
+        name: "sqlite_constraint_analysis",
+        description: "Constraint analysis",
+        group: "introspection",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const api = createSqliteApi([cascadeTool, snapshotTool, diffTool, constraintTool]);
 
       await api.introspection.cascadeSimulator("test_products");
       expect(cascadeTool.handler).toHaveBeenCalledWith(
@@ -275,6 +289,18 @@ describe("codemode api", () => {
       await api.introspection.schemaSnapshot(["tables", "indexes"]);
       expect(snapshotTool.handler).toHaveBeenCalledWith(
         { sections: ["tables", "indexes"] },
+        expect.any(Object),
+      );
+
+      await api.introspection.schemaDiff("current", "current");
+      expect(diffTool.handler).toHaveBeenCalledWith(
+        { baseline: "current", target: "current" },
+        expect.any(Object),
+      );
+
+      await api.introspection.constraintAnalysis("test_orders");
+      expect(constraintTool.handler).toHaveBeenCalledWith(
+        { table: "test_orders" },
         expect.any(Object),
       );
     });
