@@ -507,7 +507,7 @@ export function createConditionalUpdateTool(
             return formatHandlerError(
               new ResourceNotFoundError(
                 `Row not found in table '${input.table}' matching the provided conditions`,
-                "RESOURCE_NOT_FOUND",
+                "ROW_NOT_FOUND",
                 {
                   resourceType: "row",
                   resourceName: input.conditions.map(c => `${c.column}${c.operator}${String(c.value)}`).join(' AND ')
@@ -578,6 +578,7 @@ export function createConditionalUpdateTool(
           success: true,
           rowsAffected: result.rowsAffected,
           currentVersion,
+          newVersion: currentVersion,
           rows: updatedRows,
         };
       } catch (error: unknown) {

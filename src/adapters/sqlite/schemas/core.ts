@@ -424,9 +424,14 @@ export const ConditionalUpdateSchema = z.preprocess(
     tableName: z.string().optional().describe("Alias for table"),
   data: z
     .record(z.string(), z.unknown())
+    .refine(d => Object.keys(d).length > 0, { message: "Update data cannot be empty" })
+    .refine(d => !Object.keys(d).some(k => k.toLowerCase() === "_version"), {
+      message: "Cannot manually update _version column. It is managed automatically by OCC triggers.",
+    })
     .describe("Column-value pairs to update"),
   conditions: z
     .array(WhereConditionSchema)
+    .min(1, "Conditions are required to identify the row")
     .describe("WHERE conditions to locate the row (e.g. id = 1)"),
   expectedVersion: z.preprocess(
     coerceNumber,
@@ -441,6 +446,7 @@ export const ConditionalUpdateOutputSchema = z
     success: z.boolean(),
     rowsAffected: z.number().optional(),
     currentVersion: z.number().optional(),
+    newVersion: z.number().optional(),
     rows: z.array(RowRecordSchema).optional(),
   })
   .extend(ErrorFieldsMixin.shape);

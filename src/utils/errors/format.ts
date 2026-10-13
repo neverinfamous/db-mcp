@@ -88,6 +88,7 @@ const CATEGORY_DEFAULT_CODES: Record<ErrorCategory, string> = {
   [ErrorCategory.INTERNAL]: "UNKNOWN_ERROR",
   [ErrorCategory.TIMEOUT]: "TIMEOUT_ERROR",
   [ErrorCategory.RATE_LIMIT]: "RATE_LIMIT_ERROR",
+  [ErrorCategory.CONFLICT]: "CONFLICT_ERROR",
 };
 
 // =============================================================================

@@ -325,7 +325,7 @@ export class ConflictError extends DbMcpError {
       cause?: Error | undefined;
     },
   ) {
-    super(message, code, ErrorCategory.QUERY, {
+    super(message, code, ErrorCategory.CONFLICT, {
       ...options,
       details: {
         ...options?.details,

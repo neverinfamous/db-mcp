@@ -30,6 +30,8 @@ export const ErrorCategory = {
   TIMEOUT: "timeout",
   /** Rate limit enforcement errors */
   RATE_LIMIT: "rate_limit",
+  /** Version and concurrency conflict errors */
+  CONFLICT: "conflict",
 } as const;
 
 export type ErrorCategory = (typeof ErrorCategory)[keyof typeof ErrorCategory];
