@@ -19,7 +19,7 @@ import {
   idempotent,
   destructive,
 } from "../../../../utils/annotations.js";
-import { quoteIdentifier, quoteSingleIdentifier, parseTableReference } from "../../../../utils/index.js";
+import { quoteIdentifier, quoteSingleIdentifier, parseTableReference, unquoteIdentifier } from "../../../../utils/index.js";
 import { validateTableExists } from "../column-validation.js";
 import {
   formatHandlerError,
@@ -57,23 +57,42 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       let schemaPrefix: string | null = null;
-      let actualTableName: string | undefined = input.table;
+      let actualTableName: string | undefined = undefined;
 
       if (input.table !== undefined) {
-        const parsed = parseTableReference(input.table);
-        if (parsed.schema) {
-          schemaPrefix = parsed.schema;
+        // Validate table name (validate the original input to ensure it's a safe identifier pattern)
+        try {
+          quoteIdentifier(input.table);
+        } catch (err: unknown) {
+          const errorMsg =
+            err instanceof Error
+              ? err.message
+              : `Invalid table name '${input.table.length > 50 ? input.table.substring(0, 50) + "..." : input.table}': must be a non-empty string without null bytes`;
+          return formatHandlerError(new ValidationError(errorMsg));
         }
-        actualTableName = parsed.table;
+
+        // Check table existence when a specific table is requested
+        try {
+          const resolved = await validateTableExists(adapter, input.table);
+          schemaPrefix = resolved.schema;
+          actualTableName = resolved.table;
+        } catch (error: unknown) {
+          return formatHandlerError(error);
+        }
       }
 
       let sql: string;
-      
+      const queryParams: unknown[] = [];
+
       if (schemaPrefix) {
         if (schemaPrefix.toLowerCase() === "temp") {
           sql = `SELECT 'temp' AS schema_name, name, tbl_name, sql FROM sqlite_temp_master WHERE type = 'index'`;
         } else {
           sql = `SELECT '${schemaPrefix}' AS schema_name, name, tbl_name, sql FROM ${quoteIdentifier(schemaPrefix)}.sqlite_master WHERE type = 'index'`;
+        }
+        if (actualTableName !== undefined) {
+          sql += ` AND tbl_name = ? COLLATE NOCASE`;
+          queryParams.push(actualTableName);
         }
       } else {
         const dbsResult = await adapter.executeReadQuery("pragma database_list");
@@ -91,42 +110,8 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
         `;
       }
 
-      let addedSchemaParam = false;
-      if (input.table !== undefined) {
-        // Validate table name (validate the original input to ensure it's a safe identifier pattern)
-        try {
-          if (schemaPrefix) quoteIdentifier(schemaPrefix);
-          if (actualTableName) quoteIdentifier(actualTableName);
-        } catch (err: unknown) {
-          const errorMsg = err instanceof Error ? err.message : `Invalid table name '${input.table.length > 50 ? input.table.substring(0, 50) + "..." : input.table}': must be a non-empty string without null bytes`;
-          return formatHandlerError(
-            new ValidationError(errorMsg)
-          );
-        }
-
-        // Check table existence when a specific table is requested
-        try {
-          const resolved = await validateTableExists(adapter, input.table);
-          // If no schema was specified, filter by the resolved schema to avoid returning indexes for same-named tables in other schemas
-          if (!schemaPrefix) {
-            sql += ` AND schema_name = ? COLLATE NOCASE`;
-            schemaPrefix = resolved.schema;
-            addedSchemaParam = true;
-          }
-        } catch (error: unknown) {
-          return formatHandlerError(error);
-        }
-
-        sql += ` AND tbl_name = ? COLLATE NOCASE`;
-      }
-
       let result;
       try {
-        const queryParams = [];
-        if (input.table !== undefined && actualTableName !== undefined) {
-          if (addedSchemaParam && schemaPrefix) queryParams.push(schemaPrefix);
-          queryParams.push(actualTableName);
-        }
         result = await adapter.executeReadQuery(
           sql,
           queryParams.length > 0 ? queryParams : undefined,
@@ -233,7 +218,7 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
           }
           // Allow expressions or ASC/DESC modifiers by checking for spaces, parentheses, or JSON operators
           if (!col.includes("(") && !col.includes(" ") && !col.includes("->")) {
-            quoteIdentifier(col);
+            quoteSingleIdentifier(unquoteIdentifier(col));
           }
         }
       } catch (err: unknown) {
@@ -243,46 +228,30 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
         );
       }
 
-      // Extract schema from table if provided
-      const parsedTable = parseTableReference(input.table);
-      let schemaPrefix: string | null = null;
-      if (parsedTable.schema) {
-        schemaPrefix = parsedTable.schema;
-      }
-      const actualTableName = parsedTable.table;
-
-      // Extract schema from indexName if provided (overrides table schema if both provided)
+      // Extract schema from indexName if provided
       const parsedIndex = parseTableReference(input.indexName);
-      if (parsedIndex.schema) {
-        const indexSchema = parsedIndex.schema;
-        if (schemaPrefix !== null && schemaPrefix.toLowerCase() !== indexSchema.toLowerCase()) {
-          return formatHandlerError(
-            new ValidationError(
-              `Schema mismatch: table schema '${schemaPrefix}' does not match index schema '${indexSchema}'`,
-            ),
-          );
-        }
-        schemaPrefix = indexSchema;
-      }
       const actualIndexName = parsedIndex.table;
 
       // Validate table existence
-      let resolvedSchema: string;
+      let targetSchema: string;
+      let actualTableName: string;
       try {
-        const tableToValidate = schemaPrefix !== null ? `${schemaPrefix}.${actualTableName}` : actualTableName;
-        const resolved = await validateTableExists(adapter, tableToValidate);
-        resolvedSchema = resolved.schema;
+        const resolved = await validateTableExists(adapter, input.table);
+        targetSchema = resolved.schema;
+        actualTableName = resolved.table;
+        if (parsedIndex.schema && parsedIndex.schema.toLowerCase() !== targetSchema.toLowerCase()) {
+          return formatHandlerError(
+            new ValidationError(
+              `Schema mismatch: table schema '${targetSchema}' does not match index schema '${parsedIndex.schema}'`,
+            ),
+          );
+        }
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
 
-
-
-      // Use the resolved table schema for checking existence, ensuring index is created in the right DB
-      const targetSchema = schemaPrefix || resolvedSchema;
-
-      const fullIndexName = schemaPrefix 
-        ? `${quoteSingleIdentifier(schemaPrefix)}.${quoteSingleIdentifier(actualIndexName)}`
+      const fullIndexName = targetSchema.toLowerCase() !== "main"
+        ? `${quoteSingleIdentifier(targetSchema)}.${quoteSingleIdentifier(actualIndexName)}`
         : quoteSingleIdentifier(actualIndexName);
 
       const unique = input.unique ? "UNIQUE " : "";
@@ -297,7 +266,7 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
             validateSafeExpression(col, "index column");
             return col;
           }
-          return quoteIdentifier(col);
+          return quoteSingleIdentifier(unquoteIdentifier(col));
         }).join(", ");
 
         const trimmedCondition = input.condition !== undefined && input.condition !== null ? input.condition.trim() : "";
@@ -490,8 +459,8 @@ export function createDropIndexTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         const ifExistsClause = input.ifExists ? "IF EXISTS " : "";
         const fullIndexName = resolvedSchema !== null && resolvedSchema !== undefined 
-          ? `${quoteIdentifier(resolvedSchema)}.${quoteIdentifier(actualIndexName)}`
-          : quoteIdentifier(actualIndexName);
+          ? `${quoteIdentifier(resolvedSchema)}.${quoteSingleIdentifier(actualIndexName)}`
+          : quoteSingleIdentifier(actualIndexName);
         const sql = `DROP INDEX ${ifExistsClause}${fullIndexName}`;
         await adapter.executeQuery(sql);
 
