@@ -220,7 +220,7 @@ export const TextNormalizeSchema = z.object({
   mode: z
     .string()
     .describe(
-      "Normalization mode: 'nfc', 'nfd', 'nfkc', 'nfkd', or 'strip_accents'",
+      "Normalization mode: 'nfc', 'nfd', 'nfkc', 'nfkd', 'strip_accents', or 'accents'",
     ),
   conditions: z
     .preprocess(
@@ -233,6 +233,10 @@ export const TextNormalizeSchema = z.object({
     .optional()
     .describe("Deprecated: Use conditions instead"),
   limit: z.preprocess(coerceNumber, z.number().int().min(1).max(10000).optional().default(100)).describe("Maximum number of rows to return"),
+  offset: z.preprocess(
+    coerceNumber,
+    z.number().int().min(0).optional().describe("Offset for pagination"),
+  ),
 });
 
 export type TextSplitInput = z.infer<typeof TextSplitSchema>;

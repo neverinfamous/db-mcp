@@ -45,16 +45,17 @@ export function createTextNormalizeTool(
         const input = TextNormalizeSchema.parse(params);
 
         // Handler-side enum validation (schema uses z.string() to prevent raw MCP -32602)
-        const normalizedMode = input.mode?.toLowerCase() ?? "";
+        const inputMode = input.mode?.toLowerCase() ?? "";
         if (
           !VALID_NORMALIZE_MODES.includes(
-            normalizedMode as (typeof VALID_NORMALIZE_MODES)[number],
+            inputMode as (typeof VALID_NORMALIZE_MODES)[number],
           )
         ) {
           throw new ValidationError(
             `Invalid mode '${input.mode ?? ""}'. Must be one of: ${VALID_NORMALIZE_MODES.join(", ")}`,
           );
         }
+        const normalizedMode = inputMode === "accents" ? "strip_accents" : inputMode;
 
         // Validate and quote identifiers, then verify column exists
         const table = quoteIdentifier(input.table);
@@ -71,6 +72,9 @@ export function createTextNormalizeTool(
           }
         }
         sql += ` LIMIT ${input.limit}`;
+        if (input.offset !== undefined) {
+          sql += ` OFFSET ${input.offset}`;
+        }
 
         let result;
         try {
@@ -254,6 +258,9 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
         sql += ` LIMIT ${input.limit}`;
+        if (input.offset !== undefined) {
+          sql += ` OFFSET ${input.offset}`;
+        }
 
         let result;
         try {

@@ -77,7 +77,7 @@ sqlite_text_normalize({
   table: "docs",
   column: "content",
   mode: "strip_accents",
-}); // or nfc, nfd, nfkc, nfkd
+}); // or nfc, nfd, nfkc, nfkd, accents (alias for strip_accents)
 
 // Validation patterns: email, phone, url, uuid, ipv4, custom
 sqlite_text_validate({ table: "users", column: "email", pattern: "email" });

@@ -16,6 +16,7 @@ export const VALID_NORMALIZE_MODES = [
   "nfkc",
   "nfkd",
   "strip_accents",
+  "accents",
 ] as const;
 export const VALID_VALIDATE_PATTERNS = [
   "email",
