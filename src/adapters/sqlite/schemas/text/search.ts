@@ -21,12 +21,52 @@ const coerceBoolean = (val: unknown): unknown => {
   return val;
 };
 
-const coerceEnumValues =
-  (allowed: readonly string[]) =>
-  (val: unknown): unknown =>
-    typeof val === "string"
-      ? allowed.includes(val.toLowerCase()) ? val.toLowerCase() : val
-      : val;
+const coerceNumberArray = (val: unknown): unknown => {
+  if (Array.isArray(val)) {
+    return (val as unknown[]).map(coerceNumber);
+  }
+  if (typeof val === "string") {
+    try {
+      const parsed: unknown = JSON.parse(val);
+      if (Array.isArray(parsed)) {
+        return (parsed as unknown[]).map(coerceNumber);
+      }
+    } catch {
+      /* ignore */
+    }
+    if (val.includes(",")) {
+      const parts = val.split(",").map((s) => s.trim());
+      return parts.map(coerceNumber);
+    }
+  } else if (val instanceof Float32Array || val instanceof Float64Array) {
+    return Array.from(val);
+  }
+  return val;
+};
+
+const coerceTechniques = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    if (val.trim().startsWith("[") && val.trim().endsWith("]")) {
+      try {
+        const parsed: unknown = JSON.parse(val);
+        if (Array.isArray(parsed)) {
+          return (parsed as unknown[]).map((item) =>
+            typeof item === "string" ? item.toLowerCase() : String(item),
+          );
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+    return [val.toLowerCase()];
+  }
+  if (Array.isArray(val)) {
+    return (val as unknown[]).map((item) =>
+      typeof item === "string" ? item.toLowerCase() : String(item),
+    );
+  }
+  return val;
+};
 
 const FuzzyMatchResultSchema = z.object({
   rowid: z.union([z.number(), z.string()]).optional(),
@@ -178,9 +218,10 @@ export const AdvancedSearchSchema = z.object({
   column: z.string().describe("Column to search"),
   searchTerm: z.string().max(1000, "Search term is too long").describe("Search term"),
   techniques: z
-    .array(z.string())
-    .optional()
-    .default(["exact", "fuzzy", "phonetic"])
+    .preprocess(
+      coerceTechniques,
+      z.array(z.string()).optional().default(["exact", "fuzzy", "phonetic"]),
+    )
     .describe("Search techniques to use"),
   fuzzyThreshold: z.preprocess(
     coerceNumber,
@@ -219,14 +260,25 @@ export const HybridSearchSchema = z.object({
   table: z.string().describe("Table name"),
   query: z.string().max(1000, "Query is too long").optional().default("").describe("Text search query (FTS5)"),
   vectorColumn: z.string().describe("Vector column to search"),
-  queryVector: z.array(z.number()).min(1).describe("Vector embedding of the query"),
+  queryVector: z.preprocess(
+    coerceNumberArray,
+    z.array(z.number()).min(1).describe("Vector embedding of the query"),
+  ),
   limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(100)),
   rrfK: z.preprocess(
     coerceNumber,
     z.number().min(1).optional().default(60).describe("RRF k constant"),
   ),
   metric: z.preprocess(
-    coerceEnumValues(["cosine", "euclidean", "dot"]),
+    (val) => {
+      if (typeof val === "string") {
+        const lower = val.trim().toLowerCase();
+        if (lower === "l2" || lower === "euclidean_distance") return "euclidean";
+        if (lower === "inner_product" || lower === "innerproduct" || lower === "ip") return "dot";
+        return lower;
+      }
+      return val;
+    },
     z.enum(["cosine", "euclidean", "dot"])
     .optional()
     .default("cosine")

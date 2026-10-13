@@ -233,6 +233,18 @@ function normalizeParams(
     effectiveParamMapping = ["table", "buckets", "partitionBy", "orderBy"];
   }
 
+  if (
+    (methodName === "hybridSearch" || scopedKey === "text.hybridSearch" || methodName === "hybrid" || scopedKey === "text.hybrid") &&
+    args.length >= 3 &&
+    Array.isArray(args[2])
+  ) {
+    if (args.length >= 4 && typeof args[3] === "string") {
+      effectiveParamMapping = ["table", "vectorColumn", "queryVector", "query"];
+    } else {
+      effectiveParamMapping = ["table", "vectorColumn", "queryVector"];
+    }
+  }
+
   let posCount = 0;
   for (let i = 0; i < effectiveParamMapping.length && i < args.length; i++) {
     const key = effectiveParamMapping[i];
