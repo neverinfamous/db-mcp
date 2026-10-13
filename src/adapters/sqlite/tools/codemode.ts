@@ -377,12 +377,49 @@ function wrapReadonlyGuards(
     }
 
     const methodName = toolNameToMethodName(tool.name, tool.group);
-    const guard = createReadonlyGuard(methodName);
 
     // Replace on the group API object
     const groupApi = Reflect.get(api, tool.group) as
       | Record<string, unknown>
       | undefined;
+
+    let guard: (...args: unknown[]) => Promise<unknown>;
+    if (tool.name === "sqlite_pragma_settings" && groupApi !== undefined) {
+      const originalMethod = groupApi[methodName] as
+        | ((...args: unknown[]) => Promise<unknown>)
+        | undefined;
+      guard = (...args: unknown[]) => {
+        let isWrite = args.length > 1;
+        if (!isWrite && args.length === 1) {
+          const arg0 = args[0];
+          if (typeof arg0 === "object" && arg0 !== null && !Array.isArray(arg0)) {
+            if ("value" in arg0 && arg0.value !== undefined) {
+              isWrite = true;
+            } else if ("newValue" in arg0 && arg0.newValue !== undefined) {
+              isWrite = true;
+            }
+          }
+        }
+        if (isWrite) {
+          return Promise.resolve({
+            success: false,
+            error: `Method '${methodName}' is not available in readonly mode. Set readonly: false to use write operations.`,
+            code: "CODEMODE_READONLY_VIOLATION",
+            category: "permission",
+            suggestion:
+              "Remove readonly: true or set readonly: false to access write operations.",
+            recoverable: false,
+          });
+        }
+        if (originalMethod !== undefined) {
+          return originalMethod(...args);
+        }
+        return Promise.resolve(createReadonlyGuard(methodName)(...args));
+      };
+    } else {
+      guard = createReadonlyGuard(methodName);
+    }
+
     if (
       groupApi !== undefined &&
       typeof groupApi === "object"

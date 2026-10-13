@@ -220,6 +220,22 @@ describe("Security: PRAGMA Operations", () => {
   // ==========================================================================
 
   describe("edge cases", () => {
+    it("should reject negative optimization mask", async () => {
+      const result = (await getTool("sqlite_pragma_optimize")({
+        mask: -1,
+      })) as { success: boolean; error: string };
+      expect(result.success).toBe(false);
+      expect(result.error).toMatch(/Mask must be a non-negative integer/i);
+    });
+
+    it("should reject excessively long PRAGMA name", async () => {
+      const result = (await getTool("sqlite_pragma_settings")({
+        pragma: "a".repeat(101),
+      })) as { success: boolean; error: string };
+      expect(result.success).toBe(false);
+      expect(result.error).toMatch(/exceeds maximum allowed length/i);
+    });
+
     it("should handle empty PRAGMA name", async () => {
       const result = (await getTool("sqlite_pragma_settings")({
         pragma: "",

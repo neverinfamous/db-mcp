@@ -30,6 +30,7 @@ export const PragmaOptimizeSchema = z.object({
     z
       .number()
       .int("Mask must be an integer")
+      .min(0, "Mask must be a non-negative integer")
       .optional()
       .describe("Optional optimization mask (default: 0xfffe)"),
   ),
@@ -40,6 +41,7 @@ export const PragmaSettingsSchema = z.object({
     .string()
     .trim()
     .min(1, "PRAGMA name cannot be empty")
+    .max(100, "PRAGMA name exceeds maximum allowed length of 100 characters")
     .describe("PRAGMA name (e.g., 'cache_size', 'journal_mode')"),
   value: z
     .union([z.string(), z.number(), z.boolean()])

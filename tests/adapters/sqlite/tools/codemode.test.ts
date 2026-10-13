@@ -274,8 +274,16 @@ describe("sqlite_execute_code handler - readonly guards", () => {
       handler: vi.fn().mockResolvedValue({ success: true, rowsAffected: 1 }),
     };
 
+    const pragmaSettingsTool: ToolDefinition = {
+      name: "sqlite_pragma_settings",
+      description: "Pragma Settings",
+      group: "admin",
+      annotations: { readOnlyHint: false },
+      handler: vi.fn().mockResolvedValue({ success: true, pragma: "cache_size", value: -16000 }),
+    };
+
     const adapter = {
-      getToolDefinitions: vi.fn().mockReturnValue([readTool, writeTool]),
+      getToolDefinitions: vi.fn().mockReturnValue([readTool, writeTool, pragmaSettingsTool]),
     };
 
     const tool = getCodeModeTools(adapter as any)[0]!;
