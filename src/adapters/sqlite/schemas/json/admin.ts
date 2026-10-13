@@ -1,4 +1,4 @@
-import { WhereConditionSchema } from "../where.js";
+import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 
@@ -194,8 +194,10 @@ export const JsonSecurityScanSchema = z.object({
       .describe("Number of rows to sample"),
   ),
   conditions: z
-    .array(WhereConditionSchema)
-    .optional()
+    .preprocess(
+      normalizeConditions,
+      z.array(WhereConditionSchema).optional(),
+    )
     .describe("Optional WHERE conditions"),
   whereClause: z
     .string()
@@ -230,8 +232,10 @@ export const JsonStorageInfoSchema = z.object({
       .describe("Number of rows to sample"),
   ),
   conditions: z
-    .array(WhereConditionSchema)
-    .optional()
+    .preprocess(
+      normalizeConditions,
+      z.array(WhereConditionSchema).optional(),
+    )
     .describe("Optional WHERE conditions"),
   whereClause: z
     .string()
