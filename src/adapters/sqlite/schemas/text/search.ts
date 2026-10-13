@@ -172,46 +172,72 @@ export const TextSentimentOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-export const FuzzyMatchSchema = z.object({
-  table: z.string().describe("Table name"),
-  column: z.string().describe("Column to search"),
-  search: z.string().max(1000, "Search string is too long").describe("Search string"),
-  maxDistance: z.preprocess(
-    coerceNumber,
-    z.number().int().min(0).max(100).optional().default(3).describe("Maximum Levenshtein distance"),
-  ),
-  tokenize: z.preprocess(
-    coerceBoolean,
-    z
-      .boolean()
-      .optional()
-      .default(true)
-      .describe(
-        "Split column values into words and match against tokens (default: true). Set false to match entire column value.",
-      ),
-  ),
-  limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(10)),
-});
+const resolveTableColumnAliases = (val: unknown): unknown => {
+  if (isRecord(val)) {
+    const table = val["table"] ?? val["tableName"];
+    const column = val["column"] ?? val["columnName"];
+    const res: Record<string, unknown> = { ...val };
+    if (table !== undefined && val["table"] === undefined) {
+      res["table"] = table;
+    }
+    if (column !== undefined && val["column"] === undefined) {
+      res["column"] = column;
+    }
+    return res;
+  }
+  return val;
+};
 
-export const PhoneticMatchSchema = z.object({
-  table: z.string().describe("Table name"),
-  column: z.string().describe("Column to search"),
-  search: z.string().max(1000, "Search string is too long").describe("Search string"),
-  algorithm: z
-    .string()
-    .optional()
-    .default("soundex")
-    .describe("Phonetic algorithm: 'soundex' or 'metaphone'"),
-  limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(100)),
-  includeRowData: z.preprocess(
-    coerceBoolean,
-    z
-      .boolean()
+export const FuzzyMatchSchema = z.preprocess(
+  resolveTableColumnAliases,
+  z.object({
+    table: z.string().describe("Table name"),
+    tableName: z.string().optional().describe("Alias for table"),
+    column: z.string().describe("Column to search"),
+    columnName: z.string().optional().describe("Alias for column"),
+    search: z.string().max(1000, "Search string is too long").describe("Search string"),
+    maxDistance: z.preprocess(
+      coerceNumber,
+      z.number().int().min(0).max(100).optional().default(3).describe("Maximum Levenshtein distance"),
+    ),
+    tokenize: z.preprocess(
+      coerceBoolean,
+      z
+        .boolean()
+        .optional()
+        .default(true)
+        .describe(
+          "Split column values into words and match against tokens (default: true). Set false to match entire column value.",
+        ),
+    ),
+    limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(10)),
+  }),
+);
+
+export const PhoneticMatchSchema = z.preprocess(
+  resolveTableColumnAliases,
+  z.object({
+    table: z.string().describe("Table name"),
+    tableName: z.string().optional().describe("Alias for table"),
+    column: z.string().describe("Column to search"),
+    columnName: z.string().optional().describe("Alias for column"),
+    search: z.string().max(1000, "Search string is too long").describe("Search string"),
+    algorithm: z
+      .string()
       .optional()
-      .default(false)
-      .describe("Include full row data in results (default: false)"),
-  ),
-});
+      .default("soundex")
+      .describe("Phonetic algorithm: 'soundex' or 'metaphone'"),
+    limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(100)),
+    includeRowData: z.preprocess(
+      coerceBoolean,
+      z
+        .boolean()
+        .optional()
+        .default(false)
+        .describe("Include full row data in results (default: false)"),
+    ),
+  }),
+);
 
 export const AdvancedSearchSchema = z.object({
   table: z.string().describe("Table name"),
@@ -287,21 +313,7 @@ export const HybridSearchSchema = z.object({
   ftsTable: z.string().optional().describe("Optional FTS virtual table name. If provided, text search runs against this table and vector search against 'table' (assuming they share rowids)."),
 });
 
-const resolveSentimentAliases = (val: unknown): unknown => {
-  if (isRecord(val)) {
-    const table = val["table"] ?? val["tableName"];
-    const column = val["column"] ?? val["columnName"];
-    const res: Record<string, unknown> = { ...val };
-    if (table !== undefined && val["table"] === undefined) {
-      res["table"] = table;
-    }
-    if (column !== undefined && val["column"] === undefined) {
-      res["column"] = column;
-    }
-    return res;
-  }
-  return val;
-};
+const resolveSentimentAliases = resolveTableColumnAliases;
 
 export const TextSentimentSchema = z.preprocess(
   resolveSentimentAliases,

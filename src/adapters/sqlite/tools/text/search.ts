@@ -1,5 +1,6 @@
 import {
   VALID_PHONETIC_ALGORITHMS,
+  validateTableExists,
   validateColumnExists,
 } from "./helpers.js";
 /**
@@ -14,10 +15,15 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { quoteIdentifier, parseTableReference } from "../../../../utils/index.js";
+import {
+  quoteSingleIdentifier,
+  parseTableReference,
+  unquoteIdentifier,
+} from "../../../../utils/index.js";
 import {
   formatHandlerError,
   ValidationError,
+  isRowidColumnNotFound,
 } from "../../../../utils/errors/index.js";
 import {
   FuzzySearchOutputSchema,
@@ -56,31 +62,46 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Validate and quote identifiers, then verify column exists
-        const table = quoteIdentifier(input.table);
-        const column = quoteIdentifier(input.column);
+        const tableCheck = await validateTableExists(adapter, input.table);
         await validateColumnExists(adapter, input.table, input.column);
 
+        const table = tableCheck.schema && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
+          ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}`
+          : quoteSingleIdentifier(tableCheck.table);
+
+        const colParsed = parseTableReference(input.column);
+        const colName = colParsed.schema?.toLowerCase() === tableCheck.table.toLowerCase()
+          ? colParsed.table
+          : unquoteIdentifier(input.column);
+        const column = quoteSingleIdentifier(colName);
+
         const jsonValidCond = isJsonbSupported() ? `json_error_position(${column}) = 0` : `json_valid(${column}) = 1`;
-        let query = `SELECT rowid as __mcp_rowid__, CASE WHEN ${jsonValidCond} THEN json(${column}) ELSE ${column} END AS ${column} FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
+        let query = `SELECT rowid as __mcp_rowid__, CASE WHEN ${jsonValidCond} THEN json(${column}) ELSE ${column} END AS __mcp_fuzzy_value__ FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
         let result;
         try {
           result = await adapter.executeReadQuery(query, queryParams);
         } catch (err: unknown) {
-          const isColError = err instanceof Error && (err.message.includes("no such column: rowid") || err.message.includes("Column 'rowid' not found"));
+          const isColError = isRowidColumnNotFound(err);
           if (isColError) {
-            const parsedRef = parseTableReference(input.table);
-            const pragmaQuery = parsedRef.schema ? `PRAGMA ${quoteIdentifier(parsedRef.schema)}.table_info(${quoteIdentifier(parsedRef.table)})` : `PRAGMA table_info(${quoteIdentifier(parsedRef.table)})`;
+            const pragmaQuery = tableCheck.schema && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
+              ? `PRAGMA ${quoteSingleIdentifier(tableCheck.schema)}.table_info(${quoteSingleIdentifier(tableCheck.table)})`
+              : `PRAGMA table_info(${quoteSingleIdentifier(tableCheck.table)})`;
             const tableInfo = await adapter.executeReadQuery(pragmaQuery);
             const pkCols = tableInfo.rows?.filter(r => Number(r["pk"]) > 0).sort((a, b) => Number(a["pk"]) - Number(b["pk"])) ?? [];
             if (pkCols.length > 0) {
               const pkExpr = pkCols.length === 1 
-                ? quoteIdentifier(typeof pkCols[0]?.["name"] === "string" ? pkCols[0]["name"] : "")
-                : `json_array(${pkCols.map(c => `quote(${quoteIdentifier(typeof c["name"] === "string" ? c["name"] : "")})`).join(", ")})`;
-              query = `SELECT ${pkExpr} as __mcp_rowid__, CASE WHEN ${jsonValidCond} THEN json(${column}) ELSE ${column} END AS ${column} FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
+                ? quoteSingleIdentifier(typeof pkCols[0]?.["name"] === "string" ? pkCols[0]["name"] : "")
+                : `json_array(${pkCols.map(c => quoteSingleIdentifier(typeof c["name"] === "string" ? c["name"] : "")).join(", ")})`;
+              query = `SELECT ${pkExpr} as __mcp_rowid__, CASE WHEN ${jsonValidCond} THEN json(${column}) ELSE ${column} END AS __mcp_fuzzy_value__ FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
               result = await adapter.executeReadQuery(query, queryParams);
             } else {
-              query = `SELECT CASE WHEN ${jsonValidCond} THEN json(${column}) ELSE ${column} END AS ${column} FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
-              result = await adapter.executeReadQuery(query, queryParams);
+              try {
+                query = `SELECT row_number() OVER () as __mcp_rowid__, CASE WHEN ${jsonValidCond} THEN json(${column}) ELSE ${column} END AS __mcp_fuzzy_value__ FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
+                result = await adapter.executeReadQuery(query, queryParams);
+              } catch {
+                query = `SELECT CASE WHEN ${jsonValidCond} THEN json(${column}) ELSE ${column} END AS __mcp_fuzzy_value__ FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
+                result = await adapter.executeReadQuery(query, queryParams);
+              }
             }
           } else {
             throw err;
@@ -96,9 +117,7 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
         }[] = [];
 
         for (const row of result.rows ?? []) {
-          const expectedCol = parseTableReference(input.column).table;
-          const colKey = Object.keys(row).find((k) => k.toLowerCase() === expectedCol.toLowerCase()) || expectedCol;
-          const rawValue = row[colKey];
+          const rawValue = row["__mcp_fuzzy_value__"] ?? row[colName];
           
           const rawRowid = row["__mcp_rowid__"];
           const rowid = typeof rawRowid === "number" ? rawRowid : typeof rawRowid === "bigint" ? (rawRowid > BigInt(Number.MAX_SAFE_INTEGER) || rawRowid < BigInt(Number.MIN_SAFE_INTEGER) ? rawRowid.toString() : Number(rawRowid)) : typeof rawRowid === "string" ? rawRowid : undefined;
@@ -239,9 +258,18 @@ export function createPhoneticMatchTool(
         }
 
         // Validate and quote identifiers, then verify column exists
-        const table = quoteIdentifier(input.table);
-        const column = quoteIdentifier(input.column);
+        const tableCheck = await validateTableExists(adapter, input.table);
         await validateColumnExists(adapter, input.table, input.column);
+
+        const table = tableCheck.schema && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
+          ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}`
+          : quoteSingleIdentifier(tableCheck.table);
+
+        const colParsed = parseTableReference(input.column);
+        const colName = colParsed.schema?.toLowerCase() === tableCheck.table.toLowerCase()
+          ? colParsed.table
+          : unquoteIdentifier(input.column);
+        const column = quoteSingleIdentifier(colName);
 
         const searchWords = input.search.split(/[\s\p{P}]+/u).filter(w => w.length > 0);
         const searchCodes = Array.from(new Set(searchWords.map(w => 
@@ -272,21 +300,27 @@ export function createPhoneticMatchTool(
         try {
           result = await adapter.executeReadQuery(query, queryParams);
         } catch (err: unknown) {
-          const isColError = err instanceof Error && (err.message.includes("no such column: rowid") || err.message.includes("Column 'rowid' not found"));
+          const isColError = isRowidColumnNotFound(err);
           if (isColError) {
-            const parsedRef = parseTableReference(input.table);
-            const pragmaQuery = parsedRef.schema ? `PRAGMA ${quoteIdentifier(parsedRef.schema)}.table_info(${quoteIdentifier(parsedRef.table)})` : `PRAGMA table_info(${quoteIdentifier(parsedRef.table)})`;
+            const pragmaQuery = tableCheck.schema && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
+              ? `PRAGMA ${quoteSingleIdentifier(tableCheck.schema)}.table_info(${quoteSingleIdentifier(tableCheck.table)})`
+              : `PRAGMA table_info(${quoteSingleIdentifier(tableCheck.table)})`;
             const tableInfo = await adapter.executeReadQuery(pragmaQuery);
             const pkCols = tableInfo.rows?.filter(r => Number(r["pk"]) > 0).sort((a, b) => Number(a["pk"]) - Number(b["pk"])) ?? [];
             if (pkCols.length > 0) {
               const pkExpr = pkCols.length === 1 
-                ? quoteIdentifier(typeof pkCols[0]?.["name"] === "string" ? pkCols[0]["name"] : "")
-                : `json_array(${pkCols.map(c => `quote(${quoteIdentifier(typeof c["name"] === "string" ? c["name"] : "")})`).join(", ")})`;
+                ? quoteSingleIdentifier(typeof pkCols[0]?.["name"] === "string" ? pkCols[0]["name"] : "")
+                : `json_array(${pkCols.map(c => quoteSingleIdentifier(typeof c["name"] === "string" ? c["name"] : "")).join(", ")})`;
               query = `SELECT ${pkExpr} as __mcp_rowid__, ${selectCols} FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
               result = await adapter.executeReadQuery(query, queryParams);
             } else {
-              query = `SELECT ${selectCols} FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
-              result = await adapter.executeReadQuery(query, queryParams);
+              try {
+                query = `SELECT row_number() OVER () as __mcp_rowid__, ${selectCols} FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
+                result = await adapter.executeReadQuery(query, queryParams);
+              } catch {
+                query = `SELECT ${selectCols} FROM ${table} WHERE ${column} IS NOT NULL LIMIT 10000`;
+                result = await adapter.executeReadQuery(query, queryParams);
+              }
             }
           } else {
             throw err;
