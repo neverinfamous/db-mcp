@@ -29,6 +29,7 @@ export const ListConstraintsOutputSchema = z
     primaryKey: z.array(z.string()).optional(),
     foreignKeys: z.array(ForeignKeyEntrySchema).optional(),
     uniqueIndexes: z.array(UniqueIndexEntrySchema).optional(),
+    uniqueConstraints: z.array(UniqueIndexEntrySchema).optional(),
     checkConstraints: z.array(z.string()).optional(),
   })
   .extend(ErrorFieldsMixin.shape);

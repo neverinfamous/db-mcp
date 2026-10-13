@@ -108,6 +108,7 @@ export const METHOD_ALIASES: Record<string, Record<string, string>> = {
     triggers: "listTriggers",
     constraints: "listConstraints",
     views: "listViews",
+    alter: "alterTable",
   },
   monitoring: {
     locks: "activeLocks",
@@ -232,6 +233,7 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
   createTrigger: ["name", "table", "event", "body"],
   dropTrigger: "name",
   listConstraints: "table",
+  alterTable: ["table", "operation", "column", "newName", "type", "nullable", "defaultValue"],
   dateAdd: ["table", "column", "amount", "unit", "whereClause"],
   dateDiff: ["table", "column1", "column2", "unit", "whereClause"],
   enableVersioning: "table",

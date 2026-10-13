@@ -20,6 +20,7 @@ import {
   ConflictError,
   suggestColumnName,
 } from "../../../../utils/errors/index.js";
+import { isSpatialiteSystemTable } from "./system-filters.js";
 import { resolveAliases } from "../../types.js";
 import {
   AlterTableSchema,
@@ -120,6 +121,21 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       const parsed = parseTableReference(input.table);
+      const baseTableName = parsed.table;
+
+      // Protect SQLite internal and SpatiaLite system tables
+      if (isSpatialiteSystemTable(baseTableName) || baseTableName.toLowerCase().startsWith("sqlite_")) {
+        return {
+          ...formatHandlerError(
+            new ValidationError(
+              `Cannot alter system table '${input.table}'`,
+              "SYSTEM_TABLE_PROTECTED",
+            ),
+          ),
+          sql: "",
+        };
+      }
+
       let schemaPrefix = parsed.schema !== undefined ? `${quoteSingleIdentifier(parsed.schema)}.` : "";
       
       let actualTableName = parsed.table;
@@ -517,6 +533,18 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
             }
 
             const newTableNameStr = input.newName;
+            if (isSpatialiteSystemTable(newTableNameStr) || newTableNameStr.toLowerCase().startsWith("sqlite_")) {
+              return {
+                ...formatHandlerError(
+                  new ValidationError(
+                    `Cannot rename table to system table name '${newTableNameStr}'`,
+                    "SYSTEM_TABLE_PROTECTED",
+                  ),
+                ),
+                sql: "",
+              };
+            }
+
             // Check new name doesn't exist
             const newTableCheck = await adapter.executeReadQuery(
               `SELECT name FROM ${schemaPrefix}sqlite_master WHERE name COLLATE NOCASE = ?`,

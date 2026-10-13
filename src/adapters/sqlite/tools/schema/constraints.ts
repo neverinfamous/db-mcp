@@ -281,6 +281,7 @@ export function createListConstraintsTool(
             primaryKey: [],
             foreignKeys: [],
             uniqueIndexes: [],
+            uniqueConstraints: [],
             checkConstraints: [],
           };
         }
@@ -393,6 +394,7 @@ export function createListConstraintsTool(
           primaryKey,
           foreignKeys,
           uniqueIndexes,
+          uniqueConstraints: uniqueIndexes,
           checkConstraints,
         };
       } catch (error: unknown) {
