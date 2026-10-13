@@ -1,4 +1,4 @@
-import { WhereConditionSchema } from "../where.js";
+import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import { z } from "zod";
 import { RowRecordSchema } from "../common.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
@@ -54,8 +54,10 @@ export const RegexExtractSchema = z.object({
   ),
   flags: z.string().max(10).regex(/^[gimsuy]*$/, { message: "Invalid flags. Only g, i, m, s, u, y are allowed." }).optional().describe("Regex flags (e.g., 'i', 'g', 'm')"),
   conditions: z
-    .array(WhereConditionSchema)
-    .optional()
+    .preprocess(
+      normalizeConditions,
+      z.array(WhereConditionSchema).optional(),
+    )
     .describe("Optional WHERE conditions"),
   whereClause: z
     .string()
@@ -91,8 +93,10 @@ export const RegexMatchSchema = z.object({
   ),
   flags: z.string().max(10).regex(/^[gimsuy]*$/, { message: "Invalid flags. Only g, i, m, s, u, y are allowed." }).optional().describe("Regex flags (e.g., 'i', 'g', 'm')"),
   conditions: z
-    .array(WhereConditionSchema)
-    .optional()
+    .preprocess(
+      normalizeConditions,
+      z.array(WhereConditionSchema).optional(),
+    )
     .describe("Optional WHERE conditions"),
   whereClause: z
     .string()
