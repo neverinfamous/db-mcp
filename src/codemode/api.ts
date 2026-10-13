@@ -152,7 +152,7 @@ function normalizeParams(
 
   // Array mapping — map positional args to named params
   const result: Record<string, unknown> = {};
-  const objectParams = new Set(["data", "mergeData", "metadata", "json", "filterPaths", "parameters", "params"]);
+  const objectParams = new Set(["data", "mergeData", "metadata", "json", "filterPaths", "parameters", "params", "additionalData"]);
 
   let effectiveParamMapping = paramMapping;
   if (
@@ -173,6 +173,12 @@ function normalizeParams(
       // If the expected parameter is not typically an object, treat this as the options object
       if (key === undefined || !objectParams.has(key)) {
         break; // Stop positional mapping, handle as options
+      }
+      if (key === "additionalData") {
+        const argKeys = Object.keys(arg);
+        if (argKeys.length > 0 && argKeys.every(k => k === "srid" || k === "geometryColumn" || k === "additionalData")) {
+          break; // It only contains tool options, handle as options
+        }
       }
     }
     

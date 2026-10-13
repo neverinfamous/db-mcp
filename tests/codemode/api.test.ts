@@ -354,6 +354,73 @@ describe("codemode api", () => {
         expect.any(Object),
       );
     });
+
+    it("should support positional arguments for spatialiteImport", async () => {
+      const geoImportTool: ToolDefinition = {
+        name: "sqlite_spatialite_import",
+        description: "Import spatial data",
+        group: "geo",
+        handler: vi.fn().mockResolvedValue({ success: true, rowsAffected: 1 }),
+      };
+
+      const api = createSqliteApi([geoImportTool]);
+
+      // 4 positional args: tableName, format, data, additionalData
+      await api.geo.spatialiteImport(
+        "places",
+        "wkt",
+        "POINT(-73.9855 40.7580)",
+        { name: "Times Square", score: 9.5 },
+      );
+
+      expect(geoImportTool.handler).toHaveBeenCalledWith(
+        expect.objectContaining({
+          tableName: "places",
+          format: "wkt",
+          data: "POINT(-73.9855 40.7580)",
+          additionalData: { name: "Times Square", score: 9.5 },
+        }),
+        expect.any(Object),
+      );
+
+      // 4 args with options object (srid only)
+      await api.geo.spatialiteImport(
+        "places",
+        "wkt",
+        "POINT(-73.9855 40.7580)",
+        { srid: 4326 },
+      );
+
+      expect(geoImportTool.handler).toHaveBeenCalledWith(
+        expect.objectContaining({
+          tableName: "places",
+          format: "wkt",
+          data: "POINT(-73.9855 40.7580)",
+          srid: 4326,
+        }),
+        expect.any(Object),
+      );
+
+      // 5 positional args: tableName, format, data, additionalData, options
+      await api.geo.spatialiteImport(
+        "places",
+        "wkt",
+        "POINT(-73.9855 40.7580)",
+        { name: "Times Square" },
+        { srid: 4326 },
+      );
+
+      expect(geoImportTool.handler).toHaveBeenCalledWith(
+        expect.objectContaining({
+          tableName: "places",
+          format: "wkt",
+          data: "POINT(-73.9855 40.7580)",
+          additionalData: { name: "Times Square" },
+          srid: 4326,
+        }),
+        expect.any(Object),
+      );
+    });
   });
 
   describe("getGroupMethods", () => {
