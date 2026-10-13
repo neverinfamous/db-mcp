@@ -2,6 +2,7 @@ import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause
 import {
   validateColumnExists,
   validateNumericColumn,
+  validateTableExists,
 } from "./helpers.js";
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
@@ -10,7 +11,11 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { quoteIdentifier } from "../../../../utils/index.js";
+import {
+  quoteSingleIdentifier,
+  parseTableReference,
+  unquoteIdentifier,
+} from "../../../../utils/index.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -42,11 +47,18 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
         });
         const input = HistogramSchema.parse(aliasedParams);
         const queryParams1: unknown[] = [];
+        const tableCheck = await validateTableExists(adapter, input.table);
         await validateColumnExists(adapter, input.table, input.column);
         await validateNumericColumn(adapter, input.table, input.column);
 
-        const table = quoteIdentifier(input.table);
-        const column = quoteIdentifier(input.column);
+        const table = tableCheck.schema && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
+          ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}`
+          : quoteSingleIdentifier(tableCheck.table);
+
+        const colParsed = parseTableReference(input.column);
+        const column = (colParsed.schema?.toLowerCase() === tableCheck.table.toLowerCase())
+          ? quoteSingleIdentifier(colParsed.table)
+          : quoteSingleIdentifier(unquoteIdentifier(input.column));
 
         let minMaxSql = `SELECT 
           MIN(CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN ${column} END) as min_val, 
