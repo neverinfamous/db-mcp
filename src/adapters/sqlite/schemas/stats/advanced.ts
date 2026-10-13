@@ -230,7 +230,38 @@ export const HypothesisSchema = z.object({
     .describe("Deprecated: Use conditions instead"),
 });
 
-export const StatsSampleSchema = z.object({
+const SAMPLING_METHOD_MAP: Record<string, string> = {
+  random: "random",
+  systematic: "systematic",
+  stratified: "stratified",
+  bernoulli: "bernoulli",
+  reservoir: "reservoir",
+};
+
+const coerceSamplingMethod = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    const normalized = val.trim().toLowerCase();
+    return SAMPLING_METHOD_MAP[normalized] ?? val;
+  }
+  return val;
+};
+
+const resolveSampleAliases = (raw: unknown): unknown => {
+  if (typeof raw !== "object" || raw === null) return raw;
+  const obj = { ...(raw as Record<string, unknown>) };
+  if (obj["size"] !== undefined && obj["sampleSize"] === undefined) obj["sampleSize"] = obj["size"];
+  if (obj["tableName"] !== undefined && obj["table"] === undefined) obj["table"] = obj["tableName"];
+  if (obj["samplingMethod"] !== undefined && obj["method"] === undefined) obj["method"] = obj["samplingMethod"];
+  if (obj["strata"] !== undefined && obj["strataColumn"] === undefined) obj["strataColumn"] = obj["strata"];
+  if (obj["stratum"] !== undefined && obj["strataColumn"] === undefined) obj["strataColumn"] = obj["stratum"];
+  if (obj["ratio"] !== undefined && obj["fraction"] === undefined) obj["fraction"] = obj["ratio"];
+  if (obj["percent"] !== undefined && obj["percentage"] === undefined) obj["percentage"] = obj["percent"];
+  return obj;
+};
+
+export const StatsSampleSchema = z.preprocess(
+  resolveSampleAliases,
+  z.object({
   table: z.string().trim().min(1).describe("Table name"),
   sampleSize: z.preprocess(
     coerceNumber,
@@ -239,10 +270,40 @@ export const StatsSampleSchema = z.object({
       .int()
       .min(1)
       .optional()
-      .default(20)
       .describe(
-        "Number of random rows to return (default: 20, max: 50). WARNING: Uses ORDER BY RANDOM() which is O(N) — slow on very large tables.",
+        "Number of rows to return (default: 20, max: 50).",
       ),
+  ),
+  method: z.preprocess(
+    coerceSamplingMethod,
+    z
+      .enum(["random", "systematic", "stratified", "bernoulli", "reservoir"])
+      .optional()
+      .default("random")
+      .describe("Sampling method: 'random', 'systematic', 'stratified', 'bernoulli', or 'reservoir' (default: 'random')"),
+  ),
+  fraction: z.preprocess(
+    coerceNumber,
+    z
+      .number()
+      .gt(0)
+      .lte(1)
+      .optional()
+      .describe("Fraction of total rows to sample (0 < fraction <= 1)."),
+  ),
+  percentage: z.preprocess(
+    coerceNumber,
+    z
+      .number()
+      .gt(0)
+      .lte(100)
+      .optional()
+      .describe("Percentage of total rows to sample (0 < percentage <= 100)."),
+  ),
+  strataColumn: z.string().trim().min(1).optional().describe("Column to group by for stratified sampling (required for method='stratified')."),
+  seed: z.preprocess(
+    coerceNumber,
+    z.number().optional().describe("Random seed for deterministic repeatability."),
   ),
   conditions: z
     .preprocess(
@@ -258,14 +319,19 @@ export const StatsSampleSchema = z.object({
     .array(z.string())
     .optional()
     .describe("Columns to include in result (default: all columns)"),
-});
+}));
 
 export const StatsSampleOutputSchema = z
   .object({
     success: z.boolean(),
     table: z.string().optional(),
+    method: z.string().optional(),
     sampleSize: z.number().optional(),
     totalRows: z.number().optional(),
+    fraction: z.number().optional(),
+    percentage: z.number().optional(),
+    strataColumn: z.string().optional(),
+    seed: z.number().optional(),
     rows: z.array(StatsRowRecordSchema).optional(),
     hint: z.string().optional(),
   })
@@ -324,7 +390,20 @@ export const WindowLagLeadSchema = z.object({
   pageOffset: z.preprocess(coerceNumber, z.number().int().min(0).optional().describe("Number of rows to skip for pagination")),
 });
 
-export const WindowNtileSchema = z.object({
+const resolveNtileAliases = (raw: unknown): unknown => {
+  if (typeof raw !== "object" || raw === null) return raw;
+  const obj = { ...(raw as Record<string, unknown>) };
+  if (obj["numBuckets"] !== undefined && obj["buckets"] === undefined) obj["buckets"] = obj["numBuckets"];
+  if (obj["tiles"] !== undefined && obj["buckets"] === undefined) obj["buckets"] = obj["tiles"];
+  if (obj["n"] !== undefined && obj["buckets"] === undefined) obj["buckets"] = obj["n"];
+  if (obj["partition"] !== undefined && obj["partitionBy"] === undefined) obj["partitionBy"] = obj["partition"];
+  if (obj["order"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["order"];
+  return obj;
+};
+
+export const WindowNtileSchema = z.preprocess(
+  resolveNtileAliases,
+  z.object({
   table: z.string().trim().min(1).describe("Table name"),
   buckets: z.preprocess(coerceNumber, z.number().int().min(1).describe("Number of buckets (e.g. 4 for quartiles)")),
   orderBy: z.string().trim().min(1).describe("ORDER BY clause (e.g., 'revenue DESC')"),
@@ -338,7 +417,8 @@ export const WindowNtileSchema = z.object({
     .describe("Optional WHERE clause conditions"),
   whereClause: z.string().optional().describe("Deprecated: Use conditions instead"),
   limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(20).describe("Maximum rows to return")),
-});
+  offset: z.preprocess(coerceNumber, z.number().int().min(0).optional().describe("Number of rows to skip")),
+}));
 
 export type WindowRankInput = z.infer<typeof WindowRankSchema>;
 export type WindowLagLeadInput = z.infer<typeof WindowLagLeadSchema>;

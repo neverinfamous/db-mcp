@@ -442,12 +442,19 @@ export function createWindowNtileTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Window Ntile"),
     handler: async (params: unknown) => {
       try {
-        const aliasedParams = resolveAliases(params, { tableName: "table" });
+        const aliasedParams = resolveAliases(params, {
+          tableName: "table",
+          numBuckets: "buckets",
+          tiles: "buckets",
+          n: "buckets",
+        });
         const input = WindowNtileSchema.parse(aliasedParams);
         const queryParams: unknown[] = [];
         const tableCheck = await validateTableExists(adapter, input.table);
 
-        const table = quoteSingleIdentifier(tableCheck.table);
+        const table = tableCheck.schema && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
+          ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}`
+          : quoteSingleIdentifier(tableCheck.table);
         const partitionSql = input.partitionBy ? `PARTITION BY ${sanitizePartitionBy(input.partitionBy)}` : "";
         const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${sanitizeOrderByExpr(input.orderBy)})`;
 
@@ -465,6 +472,7 @@ export function createWindowNtileTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
         if (input.limit) sql += ` LIMIT ${input.limit}`;
+        if (input.offset !== undefined && input.offset > 0) sql += ` OFFSET ${input.offset}`;
 
         const result = await adapter.executeReadQuery(sql, queryParams);
         return { success: true, buckets: input.buckets, rowCount: result.rows?.length ?? 0, rows: result.rows?.map(row => { const formatted: Record<string, unknown> = {}; for (const k in row) { formatted[k] = formatCellValue(row[k]); } return formatted; }) ?? [], ...(hint ? { hint } : {}) };

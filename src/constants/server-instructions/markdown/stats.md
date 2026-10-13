@@ -14,7 +14,9 @@ sqlite.stats.statsPercentile({
 sqlite.stats.statsHistogram({ table: "products", column: "price", buckets: 10 });
 sqlite.stats.statsCorrelation({ table: "data", column1: "x", column2: "y" }); // Pearson coefficient
 sqlite.stats.statsDistinct({ table: "orders", column: "status" }); // distinct values
-sqlite.stats.statsSample({ table: "orders", sampleSize: 50 }); // random sample
+sqlite.stats.statsSample({ table: "orders", sampleSize: 50 }); // random sample (aliases: method, fraction, percentage, strataColumn, seed)
+sqlite.stats.statsSample({ table: "orders", fraction: 0.1, method: "systematic", seed: 42 }); // systematic sample with seed
+sqlite.stats.statsSample({ table: "orders", percentage: 25, method: "stratified", strataColumn: "status" }); // stratified sample
 sqlite.stats.statsSummary({
   table: "data",
   columns: ["price", "quantity", "discount"],
@@ -104,9 +106,11 @@ sqlite.stats.windowMovingAvg({
 sqlite.stats.windowNtile({
   table: "employees",
   orderBy: "salary DESC",
-  buckets: 4,
+  buckets: 4, // or numBuckets / tiles
   partitionBy: "department",
-}); // quartiles
+  limit: 50,
+  offset: 10,
+}); // quartiles with pagination
 ```
 
 ⚠️ **Payload Sizes**: Window functions retrieve all standard columns by default (up to the `limit`). When querying wide tables, this can result in large payloads. It is highly recommended to pass `selectColumns` to reduce token usage:

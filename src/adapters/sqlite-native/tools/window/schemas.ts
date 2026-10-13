@@ -192,30 +192,48 @@ export const MovingAverageSchema = z.object({
   ),
 });
 
-export const NtileSchema = z.object({
-  table: z.string().trim().min(1).describe("Table name"),
-  orderBy: z.string().trim().min(1).describe("Column(s) to order by"),
-  buckets: z.preprocess(
-    coerceNumber,
-    z.number().int().min(1).describe("Number of buckets (e.g., 4 for quartiles)"),
-  ),
-  partitionBy: z.string().trim().min(1).optional().describe("Column(s) to partition by"),
-  selectColumns: z
-    .array(z.string())
-    .optional()
-    .describe("Columns to include in result"),
-  conditions: z
-    .preprocess(
-      normalizeConditions,
-      z.array(WhereConditionSchema).optional(),
-    )
-    .describe("Optional WHERE clause conditions"),
-  whereClause: z
-    .string()
-    .optional()
-    .describe("Deprecated: Use conditions instead"),
-  limit: z.preprocess(
-    coerceNumber,
-    z.number().int().min(1).max(1000).optional().default(20).describe("Maximum rows to return"),
-  ),
-});
+const resolveNtileAliases = (raw: unknown): unknown => {
+  if (typeof raw !== "object" || raw === null) return raw;
+  const obj = { ...(raw as Record<string, unknown>) };
+  if (obj["numBuckets"] !== undefined && obj["buckets"] === undefined) obj["buckets"] = obj["numBuckets"];
+  if (obj["tiles"] !== undefined && obj["buckets"] === undefined) obj["buckets"] = obj["tiles"];
+  if (obj["n"] !== undefined && obj["buckets"] === undefined) obj["buckets"] = obj["n"];
+  if (obj["partition"] !== undefined && obj["partitionBy"] === undefined) obj["partitionBy"] = obj["partition"];
+  if (obj["order"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["order"];
+  return obj;
+};
+
+export const NtileSchema = z.preprocess(
+  resolveNtileAliases,
+  z.object({
+    table: z.string().trim().min(1).describe("Table name"),
+    orderBy: z.string().trim().min(1).describe("Column(s) to order by"),
+    buckets: z.preprocess(
+      coerceNumber,
+      z.number().int().min(1).describe("Number of buckets (e.g., 4 for quartiles)"),
+    ),
+    partitionBy: z.string().trim().min(1).optional().describe("Column(s) to partition by"),
+    selectColumns: z
+      .array(z.string())
+      .optional()
+      .describe("Columns to include in result"),
+    conditions: z
+      .preprocess(
+        normalizeConditions,
+        z.array(WhereConditionSchema).optional(),
+      )
+      .describe("Optional WHERE clause conditions"),
+    whereClause: z
+      .string()
+      .optional()
+      .describe("Deprecated: Use conditions instead"),
+    limit: z.preprocess(
+      coerceNumber,
+      z.number().int().min(1).max(1000).optional().default(20).describe("Maximum rows to return"),
+    ),
+    offset: z.preprocess(
+      coerceNumber,
+      z.number().int().min(0).optional().describe("Number of rows to skip"),
+    ),
+  }),
+);
