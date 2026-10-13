@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ErrorFieldsMixin } from "./error-mixin.js";
-import { WhereConditionSchema } from "./where.js";
+import { WhereConditionSchema, normalizeConditions } from "./where.js";
 
 const coerceNumber = (val: unknown): unknown => {
   if (typeof val === "string") {
@@ -117,8 +117,10 @@ export const DetectAnomaliesSchema = z.object({
       .describe("Maximum anomalies to return per column (default: 50)"),
   ),
   conditions: z
-    .array(WhereConditionSchema)
-    .optional()
+    .preprocess(
+      normalizeConditions,
+      z.array(WhereConditionSchema).optional(),
+    )
     .describe("Optional WHERE conditions"),
   whereClause: z
     .string()
