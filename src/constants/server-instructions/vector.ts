@@ -17,8 +17,8 @@ sqlite_vector_create_table({ tableName: "docs", dimensions: 384, additionalColum
 sqlite_vector_store({ table: "docs", idColumn: "id", vectorColumn: "vector", id: 1, vector: [...] });
 sqlite_vector_batch_store({ table: "docs", idColumn: "id", vectorColumn: "vector", items: [{ id: 1, vector: [...] }, { id: 2, vector: [...] }] });
 
-// Search vectors (returnColumns omits vector data from results for smaller payloads)
-sqlite_vector_search({ table: "docs", vectorColumn: "vector", queryVector: [...], limit: 10, returnColumns: ["id", "title"] }); // returns { rows: [...] }
+// Search vectors (supports minSimilarity, maxDistance, conditions, returnColumns, and includeVector)
+sqlite_vector_search({ table: "docs", vectorColumn: "vector", queryVector: [...], limit: 10, minSimilarity: 0.7, maxDistance: 0.5, returnColumns: ["id", "title"], includeVector: false }); // returns { rows: [...] }
 
 // Retrieve and delete vectors
 // Note: sqlite_vector_get returns parsed 'vector' array + additional columns in a 'metadata' object for flexibility

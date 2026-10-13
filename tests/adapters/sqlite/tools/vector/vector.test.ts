@@ -263,6 +263,125 @@ describe("createVectorSearchTool", () => {
     )) as any;
     expect(result.success).toBe(false);
   });
+
+  it("should accept conditions as an object", async () => {
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery.mockImplementation(async (sql) => {
+      const match = sql ? sql.match(/as (__mcp_vec_[a-z0-9]+)/) : null;
+      const alias = match ? match[1] : "__db_mcp_vector_data__";
+      return { rows: [] };
+    });
+    const tool = createVectorSearchTool(adapter);
+    const result = (await tool.handler(
+      {
+        table: "vectors",
+        vectorColumn: "vector",
+        queryVector: [1, 0],
+        metric: "cosine",
+        limit: 5,
+        conditions: { category: "tech" },
+      },
+      ctx,
+    )) as any;
+    expect(result.success).toBe(true);
+    expect(adapter.executeReadQuery).toHaveBeenCalledWith(
+      expect.stringContaining('"category" = ?'),
+      expect.anything(),
+    );
+  });
+
+  it("should filter by minSimilarity and maxDistance thresholds", async () => {
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery.mockImplementation(async (sql) => {
+      const match = sql ? sql.match(/as (__mcp_vec_[a-z0-9]+)/) : null;
+      const alias = match ? match[1] : "__db_mcp_vector_data__";
+      const rows = [
+        { id: 1, vector: "[1, 0]", [alias]: "[1, 0]" }, // sim = 1.0, dist = 0.0
+        { id: 2, vector: "[0, 1]", [alias]: "[0, 1]" }, // sim = 0.0, dist = 1.0
+      ];
+      return { rows };
+    });
+    const tool = createVectorSearchTool(adapter);
+    const resultMinSim = (await tool.handler(
+      {
+        table: "vectors",
+        vectorColumn: "vector",
+        queryVector: [1, 0],
+        metric: "cosine",
+        minSimilarity: 0.5,
+      },
+      ctx,
+    )) as any;
+    expect(resultMinSim.success).toBe(true);
+    expect(resultMinSim.count).toBe(1);
+    expect(resultMinSim.rows[0].id).toBe(1);
+
+    const resultMaxDist = (await tool.handler(
+      {
+        table: "vectors",
+        vectorColumn: "vector",
+        queryVector: [1, 0],
+        metric: "cosine",
+        maxDistance: 0.1,
+      },
+      ctx,
+    )) as any;
+    expect(resultMaxDist.success).toBe(true);
+    expect(resultMaxDist.count).toBe(1);
+    expect(resultMaxDist.rows[0].id).toBe(1);
+  });
+
+  it("should return parsed vector array when includeVector is true", async () => {
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery.mockImplementation(async (sql) => {
+      const match = sql ? sql.match(/as (__mcp_vec_[a-z0-9]+)/) : null;
+      const alias = match ? match[1] : "__db_mcp_vector_data__";
+      const rows = [{ id: 1, name: "item1", vector: "[1, 0]", [alias]: "[1, 0]" }];
+      return { rows };
+    });
+    const tool = createVectorSearchTool(adapter);
+    const result = (await tool.handler(
+      {
+        table: "vectors",
+        vectorColumn: "vector",
+        queryVector: [1, 0],
+        metric: "cosine",
+        includeVector: true,
+      },
+      ctx,
+    )) as any;
+    expect(result.success).toBe(true);
+    expect(result.rows[0].vector).toEqual([1, 0]);
+  });
+
+  it("should correctly rank euclidean metric results by lowest distance first", async () => {
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery.mockImplementation(async (sql) => {
+      const match = sql ? sql.match(/as (__mcp_vec_[a-z0-9]+)/) : null;
+      const alias = match ? match[1] : "__db_mcp_vector_data__";
+      const rows = [
+        { id: 1, vector: "[10, 0]", [alias]: "[10, 0]" }, // far: dist = 9
+        { id: 2, vector: "[2, 0]", [alias]: "[2, 0]" },   // close: dist = 1
+        { id: 3, vector: "[1, 0]", [alias]: "[1, 0]" },   // exact: dist = 0
+      ];
+      return { rows };
+    });
+    const tool = createVectorSearchTool(adapter);
+    const result = (await tool.handler(
+      {
+        table: "vectors",
+        vectorColumn: "vector",
+        queryVector: [1, 0],
+        metric: "euclidean",
+      },
+      ctx,
+    )) as any;
+    expect(result.success).toBe(true);
+    expect(result.rows[0].id).toBe(3); // closest first
+    expect(result.rows[1].id).toBe(2);
+    expect(result.rows[2].id).toBe(1);
+    expect(result.rows[0]._distance).toBe(0);
+  });
 });
 
 // =============================================================================

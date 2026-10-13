@@ -1,4 +1,4 @@
-import { WhereConditionSchema } from "./where.js";
+import { OptionalWhereConditionsSchema } from "./where.js";
 /**
  * Vector/Semantic Search Tool Output Schemas (11 tools + Legacy)
  */
@@ -106,6 +106,15 @@ const coerceNumber = (val: unknown): unknown => {
   return val;
 };
 
+const coerceBoolean = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    const lower = val.trim().toLowerCase();
+    if (lower === "true" || lower === "1") return true;
+    if (lower === "false" || lower === "0") return false;
+  }
+  return val;
+};
+
 // =============================================================================
 // Vector/Semantic Search Tool Output Schemas (11 tools)
 // =============================================================================
@@ -152,6 +161,7 @@ export const VectorGetOutputSchema = z
 const VectorSearchResultSchema = z
   .object({
     _similarity: z.number(),
+    _distance: z.number().optional(),
   })
   .loose();
 
@@ -290,18 +300,27 @@ export const VectorSearchSchema = z.preprocess(
       coerceNumber,
       z.number().int().min(1).max(100).optional().default(10).describe("Max results"),
     ),
-    conditions: z
-      .array(WhereConditionSchema)
-      .optional()
-      .describe("Optional WHERE conditions"),
+    conditions: OptionalWhereConditionsSchema.describe("Optional WHERE conditions"),
     whereClause: z
       .string()
       .optional()
       .describe("Deprecated: Use conditions instead"),
+    minSimilarity: z.preprocess(
+      coerceNumber,
+      z.number().optional().describe("Minimum similarity threshold"),
+    ),
+    maxDistance: z.preprocess(
+      coerceNumber,
+      z.number().optional().describe("Maximum distance threshold"),
+    ),
     returnColumns: z
       .array(z.string())
       .optional()
       .describe("Columns to return (default: all)"),
+    includeVector: z.preprocess(
+      coerceBoolean,
+      z.boolean().optional().default(false).describe("Include vector in returned rows"),
+    ),
   }),
 );
 

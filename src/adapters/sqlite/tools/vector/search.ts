@@ -141,21 +141,31 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
         // Calculate similarities in JavaScript
         const queryVector = input.queryVector;
         let skipped = 0;
-        const scored: (Record<string, unknown> & { _similarity: number })[] =
+        const scored: (Record<string, unknown> & { _similarity: number; _distance?: number })[] =
           [];
         const rows = result.rows ?? [];
 
         // Validate metric and select scoring function before the loop
-        let scoreFn: (v1: number[], v2: number[]) => number;
+        let scoreFn: (v1: number[], v2: number[]) => { similarity: number; distance: number };
         switch (input.metric) {
           case "euclidean":
-            scoreFn = (v1, v2) => 1 / (1 + euclideanDistance(v1, v2));
+            scoreFn = (v1, v2) => {
+              const dist = euclideanDistance(v1, v2);
+              return { similarity: 1 / (1 + dist), distance: dist };
+            };
             break;
           case "dot":
-            scoreFn = dotProduct;
+            scoreFn = (v1, v2) => {
+              const sim = dotProduct(v1, v2);
+              return { similarity: sim, distance: -sim };
+            };
             break;
           case "cosine":
-            scoreFn = cosineSimilarity;
+            scoreFn = (v1, v2) => {
+              const sim = cosineSimilarity(v1, v2);
+              const dist = Math.max(0, 1 - sim);
+              return { similarity: sim, distance: dist };
+            };
             break;
           default:
             throw new ValidationError(
@@ -175,14 +185,25 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
           try {
             const rawVector = row[vectorAlias];
             const storedVector = parseVector(rawVector);
-            const score = scoreFn(queryVector, storedVector);
-            if (!Number.isFinite(score)) {
+            const { similarity, distance } = scoreFn(queryVector, storedVector);
+            if (!Number.isFinite(similarity) || !Number.isFinite(distance)) {
               throw new Error("Score is not finite");
+            }
+
+            const roundedSimilarity = Math.round(similarity * 10000) / 10000;
+            const roundedDistance = Math.round(distance * 10000) / 10000;
+
+            if (input.minSimilarity !== undefined && roundedSimilarity < input.minSimilarity) {
+              continue;
+            }
+            if (input.maxDistance !== undefined && distance > input.maxDistance) {
+              continue;
             }
 
             scored.push({
               ...row,
-              _similarity: Math.round(score * 10000) / 10000,
+              _similarity: roundedSimilarity,
+              _distance: roundedDistance,
             });
           } catch {
             skipped++;
@@ -190,14 +211,15 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Sort by similarity (descending) and limit
+        // Note: For euclidean, similarity = 1 / (1 + distance), so descending similarity orders by lowest distance first.
         scored.sort((a, b) => b._similarity - a._similarity);
         const limited = scored.slice(0, input.limit);
 
-        // Apply returnColumns filtering (payload optimization)
-        // If returnColumns specified, only include those columns plus _similarity
+        // Apply returnColumns and includeVector filtering
         const results = limited.map((row) => {
-          // Cast row for proper indexing since it's a spread of result row + _similarity
           const rowData = row;
+          const expectedVectorCol = unquoteIdentifier(input.vectorColumn).toLowerCase();
+
           if (input.returnColumns && input.returnColumns.length > 0) {
             // Build filtered result with only requested columns
             const filtered: Record<string, unknown> = {};
@@ -206,18 +228,39 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
               const colKey = Object.keys(rowData).find(k => k.toLowerCase() === expectedCol.toLowerCase());
               if (colKey) {
                 // If this is the vector column, return the parsed array instead of the raw string
-                const expectedVectorCol = unquoteIdentifier(input.vectorColumn);
-                if (expectedCol.toLowerCase() === expectedVectorCol.toLowerCase() && rowData[vectorAlias] !== undefined) {
+                if (expectedCol.toLowerCase() === expectedVectorCol && rowData[vectorAlias] !== undefined) {
                   filtered[colKey] = parseVector(rowData[vectorAlias]);
                 } else {
                   filtered[colKey] = rowData[colKey];
                 }
               }
             }
+            if (input.includeVector) {
+              const vecKey = Object.keys(rowData).find(k => k.toLowerCase() === expectedVectorCol);
+              const targetKey = vecKey ?? input.vectorColumn;
+              if (filtered[targetKey] === undefined && rowData[vectorAlias] !== undefined) {
+                filtered[targetKey] = parseVector(rowData[vectorAlias]);
+              }
+            }
             filtered["_similarity"] = row._similarity;
+            if (row._distance !== undefined) {
+              filtered["_distance"] = row._distance;
+            }
             return filtered;
           }
-          // No returnColumns specified: include all except vector column (for cleaner output)
+
+          if (input.includeVector) {
+            const res = Object.fromEntries(
+              Object.entries(rowData).filter(([k]) => k !== vectorAlias),
+            );
+            const vecKey = Object.keys(res).find(k => k.toLowerCase() === expectedVectorCol);
+            if (vecKey && rowData[vectorAlias] !== undefined) {
+              res[vecKey] = parseVector(rowData[vectorAlias]);
+            }
+            return res;
+          }
+
+          // No returnColumns specified and includeVector is false: include all except vector column
           return omitVectorColumns(rowData, vectorAlias, input.vectorColumn);
         });
 
