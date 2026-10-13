@@ -76,6 +76,9 @@ export const METHOD_ALIASES: Record<string, Record<string, string>> = {
   geo: {
     near: "nearby",
     bbox: "boundingBox",
+    createTable: "spatialiteCreateTable",
+    load: "spatialiteLoad",
+    query: "spatialiteQuery",
   },
   introspection: {
     deps: "dependencyGraph",
@@ -153,6 +156,8 @@ export const GROUP_EXAMPLES: Record<string, string[]> = {
   geo: [
     "sqlite.geo.distance({ lat1: 40.7128, lon1: -74.006, lat2: 34.0522, lon2: -118.2437 })",
     'sqlite.geo.nearby({ table: "stores", latColumn: "lat", lonColumn: "lon", centerLat: 40.7, centerLon: -74, radius: 10 })',
+    "sqlite.geo.spatialiteLoad()",
+    'sqlite.geo.spatialiteCreateTable({ tableName: "places", geometryColumn: "geom", geometryType: "POINT", srid: 4326 })',
   ],
   introspection: [
     "sqlite.introspection.dependencyGraph()",
@@ -331,6 +336,34 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
   "geo.nearby": ["table", "latColumn", "lonColumn", "centerLat", "centerLon", "radius", "unit"],
   "geo.boundingBox": ["table", "latColumn", "lonColumn", "minLat", "maxLat", "minLon", "maxLon"],
   "geo.cluster": ["table", "latColumn", "lonColumn", "gridSize", "limit"],
+  "geo.spatialiteCreateTable": [
+    "tableName",
+    "geometryColumn",
+    "geometryType",
+    "srid",
+    "dimension",
+    "additionalColumns",
+  ],
+  spatialiteCreateTable: [
+    "tableName",
+    "geometryColumn",
+    "geometryType",
+    "srid",
+    "dimension",
+    "additionalColumns",
+  ],
+  "geo.spatialiteLoad": "forceReload",
+  spatialiteLoad: "forceReload",
+  "geo.spatialiteQuery": ["query", "params", "limit"],
+  spatialiteQuery: ["query", "params", "limit"],
+  "geo.spatialiteIndex": ["tableName", "geometryColumn", "action"],
+  spatialiteIndex: ["tableName", "geometryColumn", "action"],
+  "geo.spatialiteAnalyze": ["analysisType", "sourceTable", "targetTable", "geometryColumn"],
+  spatialiteAnalyze: ["analysisType", "sourceTable", "targetTable", "geometryColumn"],
+  "geo.spatialiteTransform": ["operation", "geometry1", "distance"],
+  spatialiteTransform: ["operation", "geometry1", "distance"],
+  "geo.spatialiteImport": ["tableName", "format", "data", "additionalData"],
+  spatialiteImport: ["tableName", "format", "data", "additionalData"],
 
   // Admin
   reindex: "target",

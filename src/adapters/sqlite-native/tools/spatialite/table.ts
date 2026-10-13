@@ -167,33 +167,27 @@ export function createSpatialTableTool(
               const normalizeDim = (d: string): string => d === "2D" ? "XY" : d === "3D" ? "XYZ" : d;
               
               if (existingSrid !== input.srid) {
-                return {
-                  success: false,
-                  error: `Table '${input.tableName}' already exists with SRID ${existingSrid} for column '${input.geometryColumn}', which differs from requested SRID ${input.srid}.`,
-                  code: "VALIDATION_ERROR",
-                  category: "validation" as const,
-                  recoverable: false,
-                };
+                return formatHandlerError(
+                  new Error(
+                    `Table '${input.tableName}' already exists with SRID ${existingSrid} for column '${input.geometryColumn}', which differs from requested SRID ${input.srid}.`,
+                  ),
+                );
               }
 
               if (existingGeomType !== geometryType && existingGeomType !== "GEOMETRY") {
-                return {
-                  success: false,
-                  error: `Table '${input.tableName}' already exists with geometry type ${existingGeomType} for column '${input.geometryColumn}', which differs from requested type ${geometryType}.`,
-                  code: "VALIDATION_ERROR",
-                  category: "validation" as const,
-                  recoverable: false,
-                };
+                return formatHandlerError(
+                  new Error(
+                    `Table '${input.tableName}' already exists with geometry type ${existingGeomType} for column '${input.geometryColumn}', which differs from requested type ${geometryType}.`,
+                  ),
+                );
               }
               
               if (normalizeDim(existingDim) !== normalizeDim(dimension) && existingGeomType !== "GEOMETRY") {
-                return {
-                  success: false,
-                  error: `Table '${input.tableName}' already exists with dimension ${existingDim} for column '${input.geometryColumn}', which differs from requested dimension ${dimension}.`,
-                  code: "VALIDATION_ERROR",
-                  category: "validation" as const,
-                  recoverable: false,
-                };
+                return formatHandlerError(
+                  new Error(
+                    `Table '${input.tableName}' already exists with dimension ${existingDim} for column '${input.geometryColumn}', which differs from requested dimension ${dimension}.`,
+                  ),
+                );
               }
               
               // Verify the geometry column ACTUALLY exists on the table
@@ -221,22 +215,16 @@ export function createSpatialTableTool(
                 srid: existingSrid,
               };
             } else {
-              return {
-                success: false,
-                error: `Table '${input.tableName}' already exists with geometry column(s) '${existingGeomCols.join(", ")}', which differs from requested '${input.geometryColumn}'.`,
-                code: "VALIDATION_ERROR",
-                category: "validation" as const,
-                recoverable: false,
-              };
+              return formatHandlerError(
+                new Error(
+                  `Table '${input.tableName}' already exists with geometry column(s) '${existingGeomCols.join(", ")}', which differs from requested '${input.geometryColumn}'.`,
+                ),
+              );
             }
           } else {
-            return {
-              success: false,
-              error: `Table '${input.tableName}' already exists but is not a spatial table.`,
-              code: "VALIDATION_ERROR",
-              category: "validation" as const,
-              recoverable: false,
-            };
+            return formatHandlerError(
+              new Error(`Table '${input.tableName}' already exists but is not a spatial table.`),
+            );
           }
         } else if (spatialRows && spatialRows.length > 0) {
           return {
@@ -306,7 +294,8 @@ export function createSpatialTableTool(
           // Add geometry column using SpatiaLite
           // NOTE: AddGeometryColumn is a SELECT function, must use executeReadQuery
           const addResult = await adapter.executeReadQuery(
-            `SELECT AddGeometryColumn('${input.tableName}', '${input.geometryColumn}', ${input.srid}, '${geometryType}', '${dimension}') as res`,
+            `SELECT AddGeometryColumn(?, ?, ?, ?, ?) as res`,
+            [input.tableName, input.geometryColumn, input.srid, geometryType, dimension],
           );
           
           const successVal = addResult.rows?.[0]?.["res"];
@@ -323,7 +312,8 @@ export function createSpatialTableTool(
 
           // Verify the geometry column was created
           const verifyResult = await adapter.executeReadQuery(
-            `SELECT name FROM pragma_table_info('${input.tableName}') WHERE name = '${input.geometryColumn}'`,
+            `SELECT name FROM pragma_table_info(?) WHERE name = ?`,
+            [input.tableName, input.geometryColumn],
           );
           if (!verifyResult.rows || verifyResult.rows.length === 0) {
             adapter.rollbackTransaction();
