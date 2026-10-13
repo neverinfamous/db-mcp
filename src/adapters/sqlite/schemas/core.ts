@@ -282,9 +282,9 @@ export const TruncateSchema = z.preprocess(
 export const DateAddSchema = z.preprocess(
   (val) => resolveAliases(val, { tableName: "table", columnName: "column" }),
   z.object({
-    table: z.string().describe("Table name"),
+    table: z.string().min(1, "Table name is required").describe("Table name"),
     tableName: z.string().optional().describe("Alias for table"),
-    column: z.string().describe("Column containing date/time values"),
+    column: z.string().min(1, "Column name is required").describe("Column containing date/time values"),
     columnName: z.string().optional().describe("Alias for column"),
     amount: z.preprocess(
       coerceNumber,
@@ -316,10 +316,10 @@ export const DateAddSchema = z.preprocess(
 export const DateDiffSchema = z.preprocess(
   (val) => resolveAliases(val, { tableName: "table" }),
   z.object({
-    table: z.string().describe("Table name"),
+    table: z.string().min(1, "Table name is required").describe("Table name"),
     tableName: z.string().optional().describe("Alias for table"),
-  column1: z.string().describe("First date/time column"),
-  column2: z.string().describe("Second date/time column (column1 - column2)"),
+  column1: z.string().min(1, "First date/time column is required").describe("First date/time column"),
+  column2: z.string().min(1, "Second date/time column is required").describe("Second date/time column (column1 - column2)"),
   unit: z
     .enum(["days", "hours", "minutes", "seconds"])
     .describe("Unit for the difference result"),
@@ -352,7 +352,7 @@ export const DateDiffSchema = z.preprocess(
 export const EnableVersioningSchema = z.preprocess(
   (val) => resolveAliases(val, { tableName: "table" }),
   z.object({
-    table: z.string().describe("Name of the table to enable versioning for"),
+    table: z.string().min(1, "Table name is required").describe("Name of the table to enable versioning for"),
     tableName: z.string().optional().describe("Alias for table"),
   })
 );
@@ -369,7 +369,7 @@ export const EnableVersioningOutputSchema = z
 export const DisableVersioningSchema = z.preprocess(
   (val) => resolveAliases(val, { tableName: "table" }),
   z.object({
-    table: z.string().describe("Name of the table to disable versioning for"),
+    table: z.string().min(1, "Table name is required").describe("Name of the table to disable versioning for"),
     tableName: z.string().optional().describe("Alias for table"),
     ifExists: z.preprocess(coerceBoolean, z.boolean().optional().default(false)),
   })
@@ -386,7 +386,7 @@ export const DisableVersioningOutputSchema = z
 export const CheckVersionSchema = z.preprocess(
   (val) => resolveAliases(val, { tableName: "table" }),
   z.object({
-    table: z.string().describe("Table name"),
+    table: z.string().min(1, "Table name is required").describe("Table name"),
     tableName: z.string().optional().describe("Alias for table"),
     conditions: z
       .array(WhereConditionSchema)
@@ -420,7 +420,7 @@ export const CheckVersionOutputSchema = z
 export const ConditionalUpdateSchema = z.preprocess(
   (val) => resolveAliases(val, { tableName: "table" }),
   z.object({
-    table: z.string().describe("Table name"),
+    table: z.string().min(1, "Table name is required").describe("Table name"),
     tableName: z.string().optional().describe("Alias for table"),
   data: z
     .record(z.string(), z.unknown())

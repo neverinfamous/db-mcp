@@ -14,7 +14,7 @@ import { quoteIdentifier } from "../../../../utils/index.js";
 import { resolveAliases } from "../../types.js";
 import { DateAddSchema, DateDiffSchema } from "../../schemas/core.js";
 import { DateMathOutputSchema } from "../../schemas/core.js";
-import { validateColumnExists, validateColumnsExist } from "../column-validation.js";
+import { validateColumnExists, validateColumnsExist, validateTableExists } from "../column-validation.js";
 
 /**
  * Add time to a date column
@@ -62,18 +62,21 @@ export function createDateAddTool(adapter: SqliteAdapter): ToolDefinition {
 
       const formatOperand = (val: string): string => {
         if (!val || val.trim() === "") return quoteIdentifier(val);
-        if (val.startsWith("'") && val.endsWith("'")) {
-          return val;
-        }
-        if (!isNaN(Number(val))) return val;
-        const upper = val.toUpperCase();
-        if (upper === "CURRENT_TIMESTAMP" || upper === "CURRENT_DATE" || upper === "CURRENT_TIME") {
-          return upper;
+        if (isLiteral(val)) {
+          if (val.startsWith("'") && val.endsWith("'")) {
+            return val;
+          }
+          if (!isNaN(Number(val))) return val;
+          const upper = val.toUpperCase();
+          if (upper === "CURRENT_TIMESTAMP" || upper === "CURRENT_DATE" || upper === "CURRENT_TIME") {
+            return upper;
+          }
         }
         return quoteIdentifier(val);
       };
 
       try {
+        await validateTableExists(adapter, table);
         if (!isLiteral(column)) {
           await validateColumnExists(adapter, table, column);
         }
@@ -183,6 +186,7 @@ export function createDateDiffTool(adapter: SqliteAdapter): ToolDefinition {
       };
 
       try {
+        await validateTableExists(adapter, table);
         const colsToValidate: string[] = [];
         if (!isLiteral(column1)) colsToValidate.push(column1);
         if (!isLiteral(column2)) colsToValidate.push(column2);
@@ -199,15 +203,17 @@ export function createDateDiffTool(adapter: SqliteAdapter): ToolDefinition {
 
       const formatOperand = (val: string): string => {
         if (!val || val.trim() === "") return quoteIdentifier(val);
-        if (val.startsWith("'") && val.endsWith("'")) {
-          // It's already a string literal, return it as-is
-          // SQLite literals are expected to have internal quotes properly escaped (as '') by the caller
-          return val;
-        }
-        if (!isNaN(Number(val))) return val;
-        const upper = val.toUpperCase();
-        if (upper === "CURRENT_TIMESTAMP" || upper === "CURRENT_DATE" || upper === "CURRENT_TIME") {
-          return upper;
+        if (isLiteral(val)) {
+          if (val.startsWith("'") && val.endsWith("'")) {
+            // It's already a string literal, return it as-is
+            // SQLite literals are expected to have internal quotes properly escaped (as '') by the caller
+            return val;
+          }
+          if (!isNaN(Number(val))) return val;
+          const upper = val.toUpperCase();
+          if (upper === "CURRENT_TIMESTAMP" || upper === "CURRENT_DATE" || upper === "CURRENT_TIME") {
+            return upper;
+          }
         }
         return quoteIdentifier(val);
       };
