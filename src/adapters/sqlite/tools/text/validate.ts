@@ -2,6 +2,7 @@ import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause
 import {
   VALID_NORMALIZE_MODES,
   VALID_VALIDATE_PATTERNS,
+  validateTableExists,
   validateColumnExists,
 } from "./helpers.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
@@ -10,7 +11,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { quoteIdentifier, parseTableReference } from "../../../../utils/index.js";
+import { quoteSingleIdentifier, unquoteIdentifier, parseTableReference } from "../../../../utils/identifiers.js";
 import {
   formatHandlerError,
   isDbMcpError,
@@ -58,9 +59,18 @@ export function createTextNormalizeTool(
         const normalizedMode = inputMode === "accents" ? "strip_accents" : inputMode;
 
         // Validate and quote identifiers, then verify column exists
-        const table = quoteIdentifier(input.table);
-        const column = quoteIdentifier(input.column);
+        const tableCheck = await validateTableExists(adapter, input.table);
         await validateColumnExists(adapter, input.table, input.column);
+
+        const table = tableCheck.schema && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
+          ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}`
+          : quoteSingleIdentifier(tableCheck.table);
+
+        const colParsed = parseTableReference(input.column);
+        const colName = colParsed.schema?.toLowerCase() === tableCheck.table.toLowerCase()
+          ? colParsed.table
+          : unquoteIdentifier(input.column);
+        const column = quoteSingleIdentifier(colName);
 
         const valExpr = `CASE WHEN json_valid(${column}, 9) THEN json(${column}) ELSE ${column} END`;
         let sql = `SELECT rowid as id, ${valExpr} as value FROM ${table}`;
@@ -87,15 +97,16 @@ export function createTextNormalizeTool(
             isRowidError = true;
           }
           if (isRowidError) {
-            const parsedRef = parseTableReference(input.table);
-            const pragmaQuery = parsedRef.schema ? `PRAGMA ${quoteIdentifier(parsedRef.schema)}.table_info(${quoteIdentifier(parsedRef.table)})` : `PRAGMA table_info(${quoteIdentifier(parsedRef.table)})`;
+            const pragmaQuery = tableCheck.schema && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
+              ? `PRAGMA ${quoteSingleIdentifier(tableCheck.schema)}.table_info(${quoteSingleIdentifier(tableCheck.table)})`
+              : `PRAGMA table_info(${quoteSingleIdentifier(tableCheck.table)})`;
             const tableInfo = await adapter.executeReadQuery(pragmaQuery);
             const pkCols = tableInfo.rows?.filter(r => "pk" in r && Number(r["pk"]) > 0).sort((a, b) => Number(a["pk"]) - Number(b["pk"])) ?? [];
             let fallbackSql;
             if (pkCols.length > 0) {
               const pkExpr = pkCols.length === 1 
-                ? quoteIdentifier(typeof pkCols[0]?.["name"] === "string" ? pkCols[0]["name"] : "")
-                : `json_array(${pkCols.map(c => `quote(${quoteIdentifier(typeof c["name"] === "string" ? c["name"] : "")})`).join(", ")})`;
+                ? quoteSingleIdentifier(typeof pkCols[0]?.["name"] === "string" ? pkCols[0]["name"] : "")
+                : `json_array(${pkCols.map(c => `quote(${quoteSingleIdentifier(typeof c["name"] === "string" ? c["name"] : "")})`).join(", ")})`;
               fallbackSql = sql.replace("rowid as id, ", `${pkExpr} as id, `).replace("rowid as __rowid, ", `${pkExpr} as __rowid, `);
             } else {
               fallbackSql = sql.replace("rowid as id, ", "").replace("rowid as __rowid, ", "");
@@ -201,10 +212,11 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
         const queryParams: unknown[] = [];
 
         // Handler-side enum validation (schema uses z.string() to prevent raw MCP -32602)
+        const inputPattern = input.pattern ? input.pattern.trim().toLowerCase() : "";
         if (
-          !input.pattern ||
+          !inputPattern ||
           !VALID_VALIDATE_PATTERNS.includes(
-            input.pattern as (typeof VALID_VALIDATE_PATTERNS)[number],
+            inputPattern as (typeof VALID_VALIDATE_PATTERNS)[number],
           )
         ) {
           throw new ValidationError(
@@ -213,14 +225,23 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Validate and quote identifiers, then verify column exists
-        const table = quoteIdentifier(input.table);
-        const column = quoteIdentifier(input.column);
+        const tableCheck = await validateTableExists(adapter, input.table);
         await validateColumnExists(adapter, input.table, input.column);
+
+        const table = tableCheck.schema && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
+          ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}`
+          : quoteSingleIdentifier(tableCheck.table);
+
+        const colParsed = parseTableReference(input.column);
+        const colName = colParsed.schema?.toLowerCase() === tableCheck.table.toLowerCase()
+          ? colParsed.table
+          : unquoteIdentifier(input.column);
+        const column = quoteSingleIdentifier(colName);
 
         // Get validation pattern
         let patternStr: string;
         let flagsStr = "";
-        if (input.pattern === "custom") {
+        if (inputPattern === "custom") {
           if (!input.customPattern) {
             throw new ValidationError(
               "customPattern is required when pattern='custom'",
@@ -240,7 +261,7 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
           }
           patternStr = normalizedPattern;
         } else {
-          const foundPattern = VALIDATION_PATTERNS[input.pattern];
+          const foundPattern = VALIDATION_PATTERNS[inputPattern];
           if (!foundPattern) {
             throw new ValidationError(`Unknown pattern: ${input.pattern}`);
           }
@@ -273,15 +294,16 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
             isRowidError = true;
           }
           if (isRowidError) {
-            const parsedRef = parseTableReference(input.table);
-            const pragmaQuery = parsedRef.schema ? `PRAGMA ${quoteIdentifier(parsedRef.schema)}.table_info(${quoteIdentifier(parsedRef.table)})` : `PRAGMA table_info(${quoteIdentifier(parsedRef.table)})`;
+            const pragmaQuery = tableCheck.schema && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
+              ? `PRAGMA ${quoteSingleIdentifier(tableCheck.schema)}.table_info(${quoteSingleIdentifier(tableCheck.table)})`
+              : `PRAGMA table_info(${quoteSingleIdentifier(tableCheck.table)})`;
             const tableInfo = await adapter.executeReadQuery(pragmaQuery);
             const pkCols = tableInfo.rows?.filter(r => "pk" in r && Number(r["pk"]) > 0).sort((a, b) => Number(a["pk"]) - Number(b["pk"])) ?? [];
             let fallbackSql;
             if (pkCols.length > 0) {
               const pkExpr = pkCols.length === 1 
-                ? quoteIdentifier(typeof pkCols[0]?.["name"] === "string" ? pkCols[0]["name"] : "")
-                : `json_array(${pkCols.map(c => `quote(${quoteIdentifier(typeof c["name"] === "string" ? c["name"] : "")})`).join(", ")})`;
+                ? quoteSingleIdentifier(typeof pkCols[0]?.["name"] === "string" ? pkCols[0]["name"] : "")
+                : `json_array(${pkCols.map(c => `quote(${quoteSingleIdentifier(typeof c["name"] === "string" ? c["name"] : "")})`).join(", ")})`;
               fallbackSql = sql.replace("rowid as id, ", `${pkExpr} as id, `).replace("rowid as __rowid, ", `${pkExpr} as __rowid, `);
             } else {
               fallbackSql = sql.replace("rowid as id, ", "").replace("rowid as __rowid, ", "");
