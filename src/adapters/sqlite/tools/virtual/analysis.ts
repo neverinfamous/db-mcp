@@ -49,7 +49,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
       
       if (typeof input.table === "string") {
         const exactCheck = await adapter.executeReadQuery(
-          `SELECT name FROM sqlite_master WHERE type IN ('table', 'index') AND name='${input.table.replace(/'/g, "''")}'`
+          `SELECT name FROM sqlite_master WHERE type IN ('table', 'index', 'view') AND name='${input.table.replace(/'/g, "''")}'`
         );
         if (exactCheck?.rows && exactCheck.rows.length > 0) {
           tableName = input.table;
@@ -202,7 +202,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
               const schemaPrefix = dbName === "main" ? "" : `${quoteSingleIdentifier(dbName)}.`;
               try {
                 const tableCheck = await adapter.executeReadQuery(
-                  `SELECT name FROM ${schemaPrefix}sqlite_master WHERE type IN ('table', 'index') AND name='${tableName.replace(/'/g, "''")}'`
+                  `SELECT name FROM ${schemaPrefix}sqlite_master WHERE type IN ('table', 'index', 'view') AND name='${tableName.replace(/'/g, "''")}'`
                 );
                 exists = !!(tableCheck?.rows && tableCheck.rows.length > 0);
               } catch {
@@ -211,7 +211,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
             }
             if (!exists) {
               throw new ResourceNotFoundError(
-                `Table '${input.table}' not found (summarize)`,
+                `Table '${input.table}' not found`,
                 "TABLE_NOT_FOUND",
                 {
                   suggestion: "Run sqlite_list_tables to see available tables",
@@ -281,7 +281,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
             const schemaPrefix = dbName === "main" ? "" : `${quoteSingleIdentifier(dbName)}.`;
             try {
               const tableCheck = await adapter.executeReadQuery(
-                `SELECT name FROM ${schemaPrefix}sqlite_master WHERE type IN ('table', 'index') AND name='${tableName.replace(/'/g, "''")}'`
+                `SELECT name FROM ${schemaPrefix}sqlite_master WHERE type IN ('table', 'index', 'view') AND name='${tableName.replace(/'/g, "''")}'`
               );
               exists = !!(tableCheck?.rows && tableCheck.rows.length > 0);
             } catch {
@@ -290,7 +290,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
           }
           if (!exists) {
             throw new ResourceNotFoundError(
-              `Table '${input.table}' not found (raw)`,
+              `Table '${input.table}' not found`,
               "TABLE_NOT_FOUND",
               {
                 suggestion: "Run sqlite_list_tables to see available tables",
@@ -341,7 +341,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
           if (!exists) {
             try {
               tableCheck = await adapter.executeReadQuery(
-                `SELECT name, type FROM ${schemaPrefix}sqlite_master WHERE type IN ('table', 'index') AND name='${escapedTable}'`,
+                `SELECT name, type FROM ${schemaPrefix}sqlite_master WHERE type IN ('table', 'index', 'view') AND name='${escapedTable}'`,
               );
               exists = !!(tableCheck?.rows && tableCheck.rows.length > 0);
             } catch {
@@ -352,7 +352,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
           }
           if (!exists) {
             throw new ResourceNotFoundError(
-              `Table '${input.table}' not found (fallback)`,
+              `Table '${input.table}' not found`,
               "TABLE_NOT_FOUND",
               {
                 suggestion: "Run sqlite_list_tables to see available tables",
