@@ -447,7 +447,11 @@ export function createMigrationRisksTool(
 
             // ALTER TABLE limitations
             if (/^ALTER\s+TABLE/i.test(analyzedPart)) {
-              if (/\b(?:ALTER|MODIFY|CHANGE)\s+COLUMN\b/i.test(analyzedPart)) {
+              if (
+                /\b(?:MODIFY|CHANGE)\s+(?:COLUMN\s+)?(?:\w+|["'`[\]])/i.test(analyzedPart) ||
+                /\bALTER\s+COLUMN\b/i.test(analyzedPart) ||
+                /\bALTER\s+TABLE\s+(?:(?:\w+|"(?:[^"]|"")+"|'(?:[^']|'')+'|`(?:[^`]|``)+`|\[[^\]]+\])\.)?(?:"(?:[^"]|"")+"|'(?:[^']|'')*'|`(?:[^`]|``)+`|\[[^\]]+\]|\w+)\s+ALTER\s+(?:COLUMN\s+)?(?:\w+|["'`[\]])/i.test(analyzedPart)
+              ) {
                 addRisk(
                   "critical",
                   "alter_limitation",
@@ -455,7 +459,7 @@ export function createMigrationRisksTool(
                   "Use the copy-table strategy: create new table, copy data, drop old, rename.",
                 );
               }
-              if (/\bDROP\s+COLUMN\b/i.test(analyzedPart)) {
+              if (/\bDROP\s+(?:COLUMN\s+)?(?:\w+|["'`[\]])/i.test(analyzedPart)) {
                 addRisk(
                   "high",
                   "alter_limitation",
@@ -704,7 +708,7 @@ export function createMigrationRisksTool(
           }
 
           // PRAGMA writable_schema
-          if (/^PRAGMA\s+['"`[]?writable_schema['"`\]]?\s*=\s*['"`]?(?:1|ON|TRUE)['"`]?(?:\s|$|;)/i.test(cleanedPart)) {
+          if (/^PRAGMA\s+(?:['"`[]?\w+['"`\]]?\.)?['"`[]?writable_schema['"`\]]?(?:\s*=\s*|\s*\(\s*)['"`]?(?:1|ON|TRUE)['"`]?(?:\s*\)|(?:\s|$|;))/i.test(cleanedPart)) {
             addRisk(
               "critical",
               "corruption",
@@ -714,7 +718,7 @@ export function createMigrationRisksTool(
           }
 
           // sqlite_master direct modification
-          if (/^(?:UPDATE|DELETE|INSERT)\s+(?:INTO\s+)?['"`[]?(?:sqlite_master|sqlite_schema)['"`\]]?(?:\s|$)/i.test(cleanedPart)) {
+          if (/^(?:UPDATE\s+(?:OR\s+\w+\s+)?|(?:INSERT|REPLACE)\s+(?:OR\s+\w+\s+)?(?:INTO\s+)?|DELETE\s+(?:FROM\s+)?)['"`[]?(?:sqlite_master|sqlite_schema)['"`\]]?(?:\s|$)/i.test(cleanedPart)) {
             addRisk(
               "critical",
               "corruption",
