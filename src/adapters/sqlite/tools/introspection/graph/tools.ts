@@ -478,11 +478,17 @@ export function createCascadeSimulatorTool(
           }
         }
 
-        const affectedTableNames = Array.from(new Set(affected.map((a) => a.table)));
-        const rowCounts = await fetchRowCounts(adapter, affectedTableNames, safeTables, virtualTables);
+        const includeEstimatedRows = input.includeEstimatedRows !== false;
+        let rowCounts: Map<string, number> | undefined;
+        if (includeEstimatedRows) {
+          const affectedTableNames = Array.from(new Set(affected.map((a) => a.table)));
+          rowCounts = await fetchRowCounts(adapter, affectedTableNames, safeTables, virtualTables);
+        }
 
         for (const entry of affected) {
-          entry.estimatedRows = rowCounts.get(entry.table) ?? 0;
+          if (includeEstimatedRows) {
+            entry.estimatedRows = rowCounts?.get(entry.table) ?? 0;
+          }
         }
 
         // Calculate severity

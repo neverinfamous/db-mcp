@@ -186,6 +186,15 @@ export const CascadeSimulatorSchema = z
           "Exclude SpatiaLite system tables from results (default: true)",
         )
     ),
+    includeEstimatedRows: z.preprocess(
+      coerceBoolean,
+      z
+        .boolean()
+        .optional()
+        .describe(
+          "Include estimated row counts for affected tables (default: true)",
+        )
+    ),
   })
   .strict();
 

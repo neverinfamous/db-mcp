@@ -25,6 +25,7 @@ sqlite_topological_sort({ direction: "drop" }); // safe DROP order
 // Simulate DELETE/DROP/TRUNCATE impact — shows affected tables, cascade paths, severity scoring
 sqlite_cascade_simulator({ table: "users", operation: "DELETE" });
 sqlite_cascade_simulator({ table: "users", operation: "DROP", compact: true }); // compact omits path arrays
+sqlite_cascade_simulator({ table: "users", includeEstimatedRows: false }); // omits row counts for faster execution
 \`\`\`
 
 ## Schema Analysis (4 tools)

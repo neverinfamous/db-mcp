@@ -206,6 +206,30 @@ describe("Introspection Schema Tools", () => {
       expect(result.success).toBe(false);
       expect(result.error).toBeDefined();
     });
+
+    it("should support includeEstimatedRows option", async () => {
+      const withRows = (await tools.get("sqlite_cascade_simulator")?.({
+        table: "departments",
+        includeEstimatedRows: true,
+      })) as {
+        success: boolean;
+        affectedTables: { table: string; estimatedRows?: number }[];
+      };
+      expect(withRows.success).toBe(true);
+      expect(withRows.affectedTables.length).toBeGreaterThan(0);
+      expect(withRows.affectedTables[0]?.estimatedRows).toBeDefined();
+
+      const withoutRows = (await tools.get("sqlite_cascade_simulator")?.({
+        table: "departments",
+        includeEstimatedRows: false,
+      })) as {
+        success: boolean;
+        affectedTables: { table: string; estimatedRows?: number }[];
+      };
+      expect(withoutRows.success).toBe(true);
+      expect(withoutRows.affectedTables.length).toBeGreaterThan(0);
+      expect(withoutRows.affectedTables[0]?.estimatedRows).toBeUndefined();
+    });
   });
 
   // ===========================================================================
@@ -275,6 +299,19 @@ describe("Introspection Schema Tools", () => {
       const compactFirstTable = compact.snapshot.tables[0];
       expect(fullFirstTable?.columns).toBeDefined();
       expect(compactFirstTable?.columns).toBeUndefined();
+    });
+
+    it("should return validation error for invalid section name", async () => {
+      const result = (await tools.get("sqlite_schema_snapshot")?.({
+        sections: ["invalid_section"],
+      })) as {
+        success: boolean;
+        error?: string;
+        code?: string;
+      };
+
+      expect(result.success).toBe(false);
+      expect(result.code).toBe("VALIDATION_ERROR");
     });
   });
 

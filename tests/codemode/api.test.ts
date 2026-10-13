@@ -249,6 +249,36 @@ describe("codemode api", () => {
       );
     });
 
+    it("should handle introspection positional arguments for cascadeSimulator and schemaSnapshot", async () => {
+      const cascadeTool: ToolDefinition = {
+        name: "sqlite_cascade_simulator",
+        description: "Cascade simulator",
+        group: "introspection",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const snapshotTool: ToolDefinition = {
+        name: "sqlite_schema_snapshot",
+        description: "Schema snapshot",
+        group: "introspection",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const api = createSqliteApi([cascadeTool, snapshotTool]);
+
+      await api.introspection.cascadeSimulator("test_products");
+      expect(cascadeTool.handler).toHaveBeenCalledWith(
+        { table: "test_products" },
+        expect.any(Object),
+      );
+
+      await api.introspection.schemaSnapshot(["tables", "indexes"]);
+      expect(snapshotTool.handler).toHaveBeenCalledWith(
+        { sections: ["tables", "indexes"] },
+        expect.any(Object),
+      );
+    });
+
     it("should handle vacuum positional arguments", async () => {
       const vacuumTool: ToolDefinition = {
         name: "sqlite_vacuum",
