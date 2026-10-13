@@ -37,6 +37,7 @@ describe("Text Helpers", () => {
     it("should replace consecutive operators with AND", () => {
       expect(sanitizeFtsQuery("hello AND OR world")).toBe("hello AND world");
       expect(sanitizeFtsQuery("hello OR NOT world")).toBe("hello AND world");
+      expect(sanitizeFtsQuery("hello AND NOT world")).toBe("hello NOT world");
       // The improved regex now correctly reduces 3+ consecutive operators down to a single AND.
       expect(sanitizeFtsQuery("hello NOT AND OR world")).toBe(
         "hello AND world",

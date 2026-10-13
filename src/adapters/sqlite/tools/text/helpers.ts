@@ -91,6 +91,8 @@ export function sanitizeFtsQuery(query: string, validColumns?: string[]): string
   clean = clean.replace(/\*(?=[^\s])/g, "");
 
   // 5. Remove stray or invalid operators (AND, OR, NOT)
+  // Normalize "AND NOT" to "NOT" (in FTS5, NOT is a binary operator: "A NOT B" means A and not B)
+  clean = clean.replace(/\bAND\s+NOT\b/gi, "NOT");
   // Remove if they appear at the start or end
   clean = clean.replace(/^(?:\s*(?:AND|OR|NOT))+(?=\s|$)/i, "");
   clean = clean.replace(/(?:^|\s)(?:AND|OR|NOT)(?:\s+(?:AND|OR|NOT))*\s*$/i, "");
