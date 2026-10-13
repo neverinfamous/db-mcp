@@ -135,7 +135,13 @@ export const MovingAverageSchema = z.object({
   orderBy: z.string().trim().min(1).describe("Column(s) to order by"),
   windowSize: z.preprocess(
     coerceNumber,
-    z.number().int().min(1).describe("Number of rows in the moving window"),
+    z
+      .number()
+      .int()
+      .min(1)
+      .optional()
+      .default(7)
+      .describe("Number of rows in the moving window (default: 7)"),
   ),
   partitionBy: z.string().trim().min(1).optional().describe("Column(s) to partition by"),
   selectColumns: z

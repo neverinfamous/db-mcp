@@ -87,6 +87,20 @@ function applyConditionPolymorphism(target: Record<string, unknown>): void {
   } else if (target["whereClause"] !== undefined && Array.isArray(target["whereClause"])) {
     target["conditions"] = target["whereClause"];
     delete target["whereClause"];
+  } else if (
+    target["conditions"] !== undefined &&
+    typeof target["conditions"] === "object" &&
+    target["conditions"] !== null &&
+    !Array.isArray(target["conditions"])
+  ) {
+    const cond = target["conditions"] as Record<string, unknown>;
+    if (!("column" in cond && "operator" in cond)) {
+      target["conditions"] = Object.entries(cond).map(([column, value]) => ({
+        column,
+        operator: "=",
+        value,
+      }));
+    }
   }
 }
 
@@ -185,6 +199,28 @@ function normalizeParams(
     ["intersection", "union", "difference"].includes(args[0].toLowerCase().trim())
   ) {
     effectiveParamMapping = ["operation", "geometry1", "geometry2"];
+  }
+
+  if (
+    (methodName === "windowRunningTotal" || scopedKey === "stats.windowRunningTotal") &&
+    args.length >= 4 &&
+    typeof args[3] === "string" &&
+    /\b(asc|desc)\b/i.test(args[3]) &&
+    typeof args[2] === "string" &&
+    !/\b(asc|desc)\b/i.test(args[2])
+  ) {
+    effectiveParamMapping = ["table", "column", "partitionBy", "orderBy"];
+  }
+
+  if (
+    ["windowRowNumber", "windowRank", "windowDenseRank", "windowPercentRank", "windowCumeDist"].includes(methodName) &&
+    args.length >= 3 &&
+    typeof args[2] === "string" &&
+    /\b(asc|desc)\b/i.test(args[2]) &&
+    typeof args[1] === "string" &&
+    !/\b(asc|desc)\b/i.test(args[1])
+  ) {
+    effectiveParamMapping = ["table", "partitionBy", "orderBy"];
   }
 
   let posCount = 0;

@@ -169,6 +169,27 @@ describe("Window Function Tools - Aggregate", () => {
       expect(result.rows[0]).toHaveProperty("moving_avg");
     });
 
+    it("should calculate moving average with default windowSize 7", async () => {
+      const result = (await getTool().handler(
+        {
+          table: "sales",
+          column: "amount",
+          orderBy: "id",
+        },
+        mockContext,
+      )) as {
+        success: boolean;
+        valueColumn: string;
+        windowSize: number;
+        rows: { moving_avg: number }[];
+      };
+
+      expect(result.success).toBe(true);
+      expect(result.valueColumn).toBe("amount");
+      expect(result.windowSize).toBe(7);
+      expect(result.rows[0]).toHaveProperty("moving_avg");
+    });
+
     it("should accept partition", async () => {
       const result = (await getTool().handler(
         {

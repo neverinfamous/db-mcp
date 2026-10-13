@@ -528,6 +528,90 @@ describe("codemode api", () => {
         expect.any(Object),
       );
     });
+
+    it("should correctly map windowRunningTotal and windowMovingAvg positional arguments", async () => {
+      const runningTotalTool: ToolDefinition = {
+        name: "sqlite_window_running_total",
+        description: "Running total",
+        group: "stats",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const movingAvgTool: ToolDefinition = {
+        name: "sqlite_window_moving_avg",
+        description: "Moving avg",
+        group: "stats",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const api = createSqliteApi([runningTotalTool, movingAvgTool]);
+
+      // 3 args for windowRunningTotal: table, column, orderBy
+      await (api.stats as any).windowRunningTotal(
+        "test_measurements",
+        "temperature",
+        "id ASC",
+      );
+      expect(runningTotalTool.handler).toHaveBeenCalledWith(
+        expect.objectContaining({
+          table: "test_measurements",
+          column: "temperature",
+          orderBy: "id ASC",
+        }),
+        expect.any(Object),
+      );
+
+      // 4 args for windowRunningTotal: table, column, partitionBy, orderBy
+      await (api.stats as any).windowRunningTotal(
+        "test_measurements",
+        "temperature",
+        "sensor_id",
+        "id ASC",
+      );
+      expect(runningTotalTool.handler).toHaveBeenCalledWith(
+        expect.objectContaining({
+          table: "test_measurements",
+          column: "temperature",
+          partitionBy: "sensor_id",
+          orderBy: "id ASC",
+        }),
+        expect.any(Object),
+      );
+
+      // 4 args for windowMovingAvg: table, column, orderBy, windowSize
+      await (api.stats as any).windowMovingAvg(
+        "test_measurements",
+        "temperature",
+        "id ASC",
+        5,
+      );
+      expect(movingAvgTool.handler).toHaveBeenCalledWith(
+        expect.objectContaining({
+          table: "test_measurements",
+          column: "temperature",
+          orderBy: "id ASC",
+          windowSize: 5,
+        }),
+        expect.any(Object),
+      );
+
+      // Condition polymorphism for plain object
+      await (api.stats as any).windowRunningTotal({
+        table: "test_measurements",
+        column: "temperature",
+        orderBy: "id ASC",
+        conditions: { sensor_id: 1 },
+      });
+      expect(runningTotalTool.handler).toHaveBeenCalledWith(
+        expect.objectContaining({
+          table: "test_measurements",
+          column: "temperature",
+          orderBy: "id ASC",
+          conditions: [{ column: "sensor_id", operator: "=", value: 1 }],
+        }),
+        expect.any(Object),
+      );
+    });
   });
 
   describe("getGroupMethods", () => {
