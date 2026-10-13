@@ -26,7 +26,10 @@ export const StatsCorrelationOutputSchema = z
     column1: z.string().optional(),
     column2: z.string().optional(),
     n: z.number().optional(),
+    sampleSize: z.number().optional(),
     correlation: z.number().nullable().optional(),
+    strength: z.string().optional(),
+    direction: z.string().optional(),
     message: z.string().optional(),
   })
   .extend(ErrorFieldsMixin.shape);
@@ -93,6 +96,7 @@ export const StatsHypothesisOutputSchema = z
 
 export const CorrelationSchema = z.object({
   table: z.string().trim().min(1).describe("Table name"),
+  tableName: z.string().trim().min(1).optional().describe("Alias for table name"),
   column1: z.string().trim().min(1).describe("First numeric column"),
   column2: z.string().trim().min(1).describe("Second numeric column"),
   conditions: z

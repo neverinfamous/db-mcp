@@ -98,11 +98,13 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
         const avgRow = avgResult.rows?.[0];
 
         if (!avgRow || Number(avgRow["n"]) < 2) {
+          const sampleCount = avgRow ? Number(avgRow["n"]) : 0;
           return {
             success: true,
             column1: input.column1,
             column2: input.column2,
-            n: avgRow ? Number(avgRow["n"]) : 0,
+            n: sampleCount,
+            sampleSize: sampleCount,
             correlation: null,
             message: "Need at least 2 data points",
           };
@@ -146,12 +148,30 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
           ? null
           : Math.round(correlation * 10000) / 10000;
 
+        let strength: string | undefined;
+        let direction: string | undefined;
+        if (roundedCorrelation !== null) {
+          const abs = Math.abs(roundedCorrelation);
+          if (abs >= 0.8) strength = "very strong";
+          else if (abs >= 0.6) strength = "strong";
+          else if (abs >= 0.4) strength = "moderate";
+          else if (abs >= 0.2) strength = "weak";
+          else strength = "very weak";
+
+          if (roundedCorrelation > 0) direction = "positive";
+          else if (roundedCorrelation < 0) direction = "negative";
+          else direction = "none";
+        }
+
         return {
           success: true,
           column1: input.column1,
           column2: input.column2,
           n,
+          sampleSize: n,
           correlation: roundedCorrelation,
+          strength,
+          direction,
         };
       } catch (error: unknown) {
         return formatHandlerError(error);
