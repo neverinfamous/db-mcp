@@ -68,6 +68,29 @@ export function toolNameToMethodName(
 // =============================================================================
 
 /**
+ * Handle polymorphism for conditions vs whereClause:
+ * - If conditions is a raw SQL string (not a JSON array or object), map to whereClause
+ * - If whereClause is an array of conditions, map to conditions
+ */
+function applyConditionPolymorphism(target: Record<string, unknown>): void {
+  if (target["conditions"] !== undefined && typeof target["conditions"] === "string") {
+    try {
+      const parsed = JSON.parse(target["conditions"]) as unknown;
+      if (!Array.isArray(parsed) && (typeof parsed !== "object" || parsed === null)) {
+        target["whereClause"] = target["conditions"];
+        delete target["conditions"];
+      }
+    } catch {
+      target["whereClause"] = target["conditions"];
+      delete target["conditions"];
+    }
+  } else if (target["whereClause"] !== undefined && Array.isArray(target["whereClause"])) {
+    target["conditions"] = target["whereClause"];
+    delete target["whereClause"];
+  }
+}
+
+/**
  * Normalize parameters to support positional arguments.
  * Handles both single positional args and multiple positional args.
  */
@@ -93,6 +116,7 @@ function normalizeParams(
         const camelKey = key.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase());
         normalized[camelKey] = value;
       }
+      applyConditionPolymorphism(normalized);
       return normalized;
     }
 
@@ -209,13 +233,7 @@ function normalizeParams(
   }
 
   // Handle polymorphism for conditions vs whereClause
-  if (result['conditions'] !== undefined && typeof result['conditions'] === "string") {
-    result['whereClause'] = result['conditions'];
-    delete result['conditions'];
-  } else if (result['whereClause'] !== undefined && Array.isArray(result['whereClause'])) {
-    result['conditions'] = result['whereClause'];
-    delete result['whereClause'];
-  }
+  applyConditionPolymorphism(result);
 
   return result;
 }
