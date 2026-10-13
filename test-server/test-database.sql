@@ -493,6 +493,7 @@ CREATE TABLE "dot.test" ("my.col" TEXT);
 CREATE TABLE "stress_dot.test" ("my.col" TEXT);
 
 CREATE VIEW IF NOT EXISTS test_view_jsonb_docs AS SELECT * FROM test_jsonb_docs;
+CREATE VIEW IF NOT EXISTS test_json_docs AS SELECT id, doc AS data, metadata, tags, created_at FROM test_jsonb_docs;
 CREATE TABLE IF NOT EXISTS test_without_rowid (
   id TEXT PRIMARY KEY,
   data TEXT

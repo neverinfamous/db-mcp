@@ -13,9 +13,9 @@ export const JSON_HELP = `# db-mcp Help — JSON Operations (25 tools)
 
 - \`sqlite_create_json_collection({ tableName, indexes: [{ path: "$.type" }, { path: "$.author" }] })\` — creates table with JSON indexes
 - \`sqlite_json_insert({ table, column, data: { type: "article", title: "Hello", tags: ["news"] }, otherColumns?: { user_id: 123 } })\` — insert a new row with a JSON document (creates new table row). Use \`otherColumns\` to provide values for \`NOT NULL\` columns.
-- \`sqlite_json_select({ table, column, paths? })\` — select rows, optionally extract specific JSON paths
+- \`sqlite_json_select({ table, column, paths?, conditions?, whereClause?, limit?, offset? })\` — select rows, optionally extract specific JSON paths (supports condition arrays/objects and whereClause)
 - \`sqlite_json_update({ table, column, path, value, conditions })\` — update value at JSON path (only if path already exists)
-- \`sqlite_json_query({ table, column, filterPaths: { "$.type": "article" }, selectPaths: ["$.title"] })\` — query with path-based filters and projections
+- \`sqlite_json_query({ table, column, filterPaths: { "$.type": "article" }, selectPaths?: ["$.title"], conditions?, whereClause?, limit?, offset? })\` — query with path-based filters (up to 50 keys), projections, and conditions
 
 ## Path Operations
 
