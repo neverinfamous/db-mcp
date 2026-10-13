@@ -154,9 +154,18 @@ function normalizeParams(
   const result: Record<string, unknown> = {};
   const objectParams = new Set(["data", "mergeData", "metadata", "json", "filterPaths", "parameters", "params"]);
 
+  let effectiveParamMapping = paramMapping;
+  if (
+    (methodName === "spatialiteTransform" || scopedKey === "geo.spatialiteTransform") &&
+    typeof args[0] === "string" &&
+    ["intersection", "union", "difference"].includes(args[0].toLowerCase().trim())
+  ) {
+    effectiveParamMapping = ["operation", "geometry1", "geometry2"];
+  }
+
   let posCount = 0;
-  for (let i = 0; i < paramMapping.length && i < args.length; i++) {
-    const key = paramMapping[i];
+  for (let i = 0; i < effectiveParamMapping.length && i < args.length; i++) {
+    const key = effectiveParamMapping[i];
     const arg = args[i];
     
     // Check if this argument is the last one and is a plain object

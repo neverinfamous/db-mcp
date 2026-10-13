@@ -213,36 +213,48 @@ export const SpatialIndexSchema = z.object({
     .describe("Action to perform: create, drop, check"),
 });
 
-export const GeometryTransformSchema = z.object({
-  operation: z
-    .string()
-    .describe(
-      "Geometry operation: buffer, intersection, union, difference, centroid, envelope, simplify",
-    ),
-  geometry1: z.string().max(50000, "WKT geometry exceeds maximum length of 50,000 characters").describe("First geometry (WKT format)"),
-  geometry2: z.string().max(50000, "WKT geometry exceeds maximum length of 50,000 characters").optional().describe("Second geometry for binary ops"),
-  distance: z.preprocess(
-    coerceNumber,
-    z
-      .number()
-      .optional()
-      .default(0.001)
-      .describe("Distance for buffer or simplify tolerance"),
-  ),
-  srid: z.preprocess(
-    coerceNumber,
-    z.number().int().min(-1).max(9999999).optional().default(4326).describe("SRID for result"),
-  ),
-  simplifyTolerance: z.preprocess(
-    coerceNumber,
-    z
-      .number()
-      .optional()
+export const GeometryTransformSchema = z.preprocess(
+  (raw: unknown) => {
+    if (typeof raw === "object" && raw !== null && !Array.isArray(raw)) {
+      const record: Record<string, unknown> = { ...raw };
+      if (!("distance" in record) && "tolerance" in record) {
+        record["distance"] = record["tolerance"];
+      }
+      return record;
+    }
+    return raw;
+  },
+  z.object({
+    operation: z
+      .string()
       .describe(
-        "For buffer operation: apply ST_Simplify to reduce vertices in output polygon. Recommended: 0.0001-0.001 for lat/lon",
+        "Geometry operation: buffer, intersection, union, difference, centroid, envelope, simplify",
       ),
-  ),
-});
+    geometry1: z.string().max(50000, "WKT geometry exceeds maximum length of 50,000 characters").describe("First geometry (WKT format)"),
+    geometry2: z.string().max(50000, "WKT geometry exceeds maximum length of 50,000 characters").optional().describe("Second geometry for binary ops"),
+    distance: z.preprocess(
+      coerceNumber,
+      z
+        .number()
+        .optional()
+        .default(0.001)
+        .describe("Distance for buffer or simplify tolerance"),
+    ),
+    srid: z.preprocess(
+      coerceNumber,
+      z.number().int().min(-1).max(9999999).optional().default(4326).describe("SRID for result"),
+    ),
+    simplifyTolerance: z.preprocess(
+      coerceNumber,
+      z
+        .number()
+        .optional()
+        .describe(
+          "For buffer operation: apply ST_Simplify to reduce vertices in output polygon. Recommended: 0.0001-0.001 for lat/lon",
+        ),
+    ),
+  }),
+);
 
 export const SpatialImportSchema = z.object({
   tableName: z.string().describe("Target table name"),

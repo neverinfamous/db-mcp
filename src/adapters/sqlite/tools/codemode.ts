@@ -453,6 +453,43 @@ function wrapReadonlyGuards(
         }
         return Promise.resolve(createReadonlyGuard(methodName)(...args));
       };
+    } else if (tool.name === "sqlite_spatialite_index" && groupApi !== undefined) {
+      const originalMethod = groupApi[methodName] as
+        | ((...args: unknown[]) => Promise<unknown>)
+        | undefined;
+      guard = (...args: unknown[]) => {
+        let action: unknown = undefined;
+        if (args.length > 0) {
+          const arg0 = args[0];
+          if (
+            typeof arg0 === "object" &&
+            arg0 !== null &&
+            !Array.isArray(arg0) &&
+            "action" in arg0
+          ) {
+            action = arg0.action;
+          } else if (args.length >= 3 && typeof args[2] === "string") {
+            action = args[2];
+          }
+        }
+        const isWrite =
+          typeof action !== "string" || action.toLowerCase().trim() !== "check";
+        if (isWrite) {
+          return Promise.resolve({
+            success: false,
+            error: `Method '${methodName}' is not available in readonly mode. Set readonly: false to use write operations.`,
+            code: "CODEMODE_READONLY_VIOLATION",
+            category: "permission",
+            suggestion:
+              "Remove readonly: true or set readonly: false to access write operations.",
+            recoverable: false,
+          });
+        }
+        if (originalMethod !== undefined) {
+          return originalMethod(...args);
+        }
+        return Promise.resolve(createReadonlyGuard(methodName)(...args));
+      };
     } else {
       guard = createReadonlyGuard(methodName);
     }

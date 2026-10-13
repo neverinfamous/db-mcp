@@ -90,6 +90,7 @@ sqlite_spatialite_analyze({
 // Geometry transforms
 // buffer: 'distance' = radius; simplify: 'distance' = tolerance (0.0001 for lat/lon)
 // ⚠️ Buffer auto-simplifies output by default (scales with distance). Use simplifyTolerance: 0 to disable
+// Binary operations (intersection, union, difference) require 'geometry2'
 sqlite_spatialite_transform({
   operation: "buffer",
   geometry1: "POINT(-73.99 40.75)",
@@ -98,10 +99,16 @@ sqlite_spatialite_transform({
 sqlite_spatialite_transform({
   operation: "simplify",
   geometry1: "...",
-  distance: 0.001,
+  distance: 0.001, // or tolerance: 0.001
+});
+sqlite_spatialite_transform({
+  operation: "intersection",
+  geometry1: "POLYGON((0 0, 0 2, 2 2, 2 0, 0 0))",
+  geometry2: "POLYGON((1 1, 1 3, 3 3, 3 1, 1 1))",
 });
 
 // Spatial index (R-Tree)
+// action: "create" | "drop" | "check" ("check" is permitted in readonly mode)
 sqlite_spatialite_index({
   tableName: "places",
   geometryColumn: "geom",

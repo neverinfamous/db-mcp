@@ -63,9 +63,11 @@ export function createSpatialIndexTool(
           );
         }
 
+        const normalizedAction = input.action.toLowerCase().trim();
+
         // Handler-level enum validation (schema uses z.string() to avoid silent coercion)
         if (
-          !VALID_INDEX_ACTIONS.some((action) => action === input.action)
+          !VALID_INDEX_ACTIONS.some((action) => action === normalizedAction)
         ) {
           throw new ValidationError(
             `Invalid action: '${input.action.substring(0, 50)}'. Must be one of: ${VALID_INDEX_ACTIONS.join(", ")}`,
@@ -117,7 +119,7 @@ export function createSpatialIndexTool(
           return val === 1 || val === "1";
         };
 
-        switch (input.action) {
+        switch (normalizedAction) {
           case "create": {
             if (indexExists()) {
               return {
