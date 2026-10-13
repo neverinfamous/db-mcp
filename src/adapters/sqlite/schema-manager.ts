@@ -360,24 +360,37 @@ export class SchemaManager {
     const cached = this.getCached(cacheKey) as TableInfo | undefined;
     if (cached) return cached;
 
-    // Use quoteIdentifier to safely construct queries
-    let pragmaQuery = `PRAGMA table_xinfo(${quoteIdentifier(tableName)})`;
-    const parsed = parseTableReference(tableName);
+    // Check if table exists in main schema first if parsed.schema is not main
+    let parsed = parseTableReference(tableName);
+    if (parsed.schema && parsed.schema !== "main") {
+      try {
+        const mainCheck = await this.executor.executeReadQuery(
+          "SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name = ? COLLATE NOCASE",
+          [tableName],
+        );
+        if ((mainCheck.rows?.length ?? 0) > 0) {
+          parsed = { table: tableName };
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    const safeTable = quoteIdentifier(parsed.table);
+    let pragmaQuery = `PRAGMA table_xinfo(${safeTable})`;
     if (parsed.schema) {
-      pragmaQuery = `PRAGMA ${quoteIdentifier(parsed.schema)}.table_xinfo(${quoteIdentifier(parsed.table)})`;
+      pragmaQuery = `PRAGMA ${quoteIdentifier(parsed.schema)}.table_xinfo(${safeTable})`;
     }
     let result = await this.executor.executeReadQuery(pragmaQuery);
     
     // Fallback to table_info for older SQLite versions (< 3.26.0) where table_xinfo might be unavailable
     if (!result.rows || result.rows.length === 0) {
-      let fallbackQuery = `PRAGMA table_info(${quoteIdentifier(tableName)})`;
+      let fallbackQuery = `PRAGMA table_info(${safeTable})`;
       if (parsed.schema) {
-        fallbackQuery = `PRAGMA ${quoteIdentifier(parsed.schema)}.table_info(${quoteIdentifier(parsed.table)})`;
+        fallbackQuery = `PRAGMA ${quoteIdentifier(parsed.schema)}.table_info(${safeTable})`;
       }
       result = await this.executor.executeReadQuery(fallbackQuery);
     }
-    
-    const safeTable = quoteIdentifier(tableName);
 
     if (!result.rows || result.rows.length === 0) {
       let checkQuery = "SELECT name FROM sqlite_master WHERE type IN ('table', 'view')";
@@ -425,7 +438,7 @@ export class SchemaManager {
     try {
       let listQuery = `PRAGMA table_list(${safeTable})`;
       if (parsed.schema) {
-        listQuery = `PRAGMA ${quoteIdentifier(parsed.schema)}.table_list(${quoteIdentifier(parsed.table)})`;
+        listQuery = `PRAGMA ${quoteIdentifier(parsed.schema)}.table_list(${safeTable})`;
       }
       const listResult = await this.executor.executeReadQuery(listQuery);
       if (listResult.rows && listResult.rows.length > 0) {
@@ -435,7 +448,7 @@ export class SchemaManager {
     } catch {
       try {
         let masterQuery = "SELECT sql FROM sqlite_master WHERE type IN ('table', 'view') AND name = ?";
-        let masterArgs = [tableName];
+        let masterArgs = [parsed.table];
         if (parsed.schema) {
            masterQuery = `SELECT sql FROM ${quoteIdentifier(parsed.schema)}.sqlite_master WHERE type IN ('table', 'view') AND name = ?`;
            masterArgs = [parsed.table];

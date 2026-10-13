@@ -45,7 +45,20 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
         );
       }
 
-      const parsed = parseTableReference(input.table);
+      let parsed = parseTableReference(input.table);
+      if (parsed.schema && parsed.schema !== "main") {
+        try {
+          const mainCheck = await adapter.executeQuery(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=? COLLATE NOCASE",
+            [input.table],
+          );
+          if ((mainCheck.rows?.length ?? 0) > 0) {
+            parsed = { table: input.table };
+          }
+        } catch {
+          // ignore
+        }
+      }
       const baseTableName = parsed.table;
 
       // Protect SQLite internal and SpatiaLite system tables

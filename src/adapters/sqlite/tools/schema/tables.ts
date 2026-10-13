@@ -100,7 +100,20 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
       // Check if table already exists (when using IF NOT EXISTS)
       let tableExisted = false;
       if (input.ifNotExists) {
-        const parsed = parseTableReference(input.table);
+        let parsed = parseTableReference(input.table);
+        if (parsed.schema && parsed.schema !== "main") {
+          try {
+            const mainCheck = await adapter.executeQuery(
+              "SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name=? COLLATE NOCASE",
+              [input.table],
+            );
+            if ((mainCheck.rows?.length ?? 0) > 0) {
+              parsed = { table: input.table };
+            }
+          } catch {
+            // ignore
+          }
+        }
         let checkQuery = `SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name=? COLLATE NOCASE`;
         const tableNameToCheck = parsed.table;
         
@@ -507,7 +520,20 @@ export function createDescribeTableTool(
         // Enrich with generated column info from PRAGMA table_xinfo
         // table_xinfo returns 'hidden' field: 0=normal, 2=virtual generated, 3=stored generated
         try {
-          const parsed = parseTableReference(input.table);
+          let parsed = parseTableReference(input.table);
+          if (parsed.schema && parsed.schema !== "main") {
+            try {
+              const mainCheck = await adapter.executeReadQuery(
+                "SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name = ? COLLATE NOCASE",
+                [input.table],
+              );
+              if ((mainCheck.rows?.length ?? 0) > 0) {
+                parsed = { table: input.table };
+              }
+            } catch {
+              // ignore
+            }
+          }
           let pragmaQuery = `PRAGMA table_xinfo(${quoteSingleIdentifier(parsed.table)})`;
           if (parsed.schema) {
             pragmaQuery = `PRAGMA ${quoteSingleIdentifier(parsed.schema)}.table_xinfo(${quoteSingleIdentifier(parsed.table)})`;
@@ -527,7 +553,6 @@ export function createDescribeTableTool(
 
             if (hasGenerated) {
               // Parse DDL to extract generated column expressions
-              const parsed = parseTableReference(input.table);
               const schemaName = parsed.schema ? parsed.schema : null;
               const baseName = parsed.table;
               const safeLiteral = `'${baseName.replace(/'/g, "''")}'`;

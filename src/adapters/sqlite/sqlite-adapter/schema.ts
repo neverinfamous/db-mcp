@@ -87,7 +87,17 @@ export async function fallBackDescribeTable(
   let pragmaQuery = `PRAGMA table_info(${safeTable})`;
   const parts = tableName.split(".");
   if (parts.length === 2 && parts[0] && parts[1]) {
-    pragmaQuery = `PRAGMA ${quoteIdentifier(parts[0])}.table_info(${quoteIdentifier(parts[1])})`;
+    try {
+      const mainCheck = await adapter.executeReadQuery(
+        "SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name = ? COLLATE NOCASE",
+        [tableName],
+      );
+      if ((mainCheck.rows?.length ?? 0) === 0) {
+        pragmaQuery = `PRAGMA ${quoteIdentifier(parts[0])}.table_info(${quoteIdentifier(parts[1])})`;
+      }
+    } catch {
+      pragmaQuery = `PRAGMA ${quoteIdentifier(parts[0])}.table_info(${quoteIdentifier(parts[1])})`;
+    }
   } else if (parts.length > 2) {
     throw new DbMcpError(`Invalid table identifier: ${tableName}`, "INVALID_TABLE", ErrorCategory.VALIDATION);
   }
