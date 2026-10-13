@@ -1,5 +1,5 @@
 import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
-import { validateColumnExists } from "./helpers.js";
+import { validateTableExists, validateColumnExists } from "./helpers.js";
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
@@ -7,7 +7,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { write } from "../../../../utils/annotations.js";
-import { quoteIdentifier } from "../../../../utils/identifiers.js";
+import { quoteSingleIdentifier, unquoteIdentifier, parseTableReference } from "../../../../utils/identifiers.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -47,9 +47,18 @@ export function createTextReplaceTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Validate and quote identifiers, then verify column exists
-        const table = quoteIdentifier(tableStr);
-        const column = quoteIdentifier(columnStr);
+        const tableCheck = await validateTableExists(adapter, tableStr);
         await validateColumnExists(adapter, tableStr, columnStr);
+
+        const table = tableCheck.schema && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
+          ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}`
+          : quoteSingleIdentifier(tableCheck.table);
+
+        const colParsed = parseTableReference(columnStr);
+        const colName = colParsed.schema?.toLowerCase() === tableCheck.table.toLowerCase()
+          ? colParsed.table
+          : unquoteIdentifier(columnStr);
+        const column = quoteSingleIdentifier(colName);
 
         const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
         let sql = `UPDATE ${table} SET ${column} = replace(${column}, ?, ?)`;
