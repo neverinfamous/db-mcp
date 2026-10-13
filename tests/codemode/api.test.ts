@@ -337,6 +337,27 @@ describe("codemode api", () => {
       );
     });
 
+    it("should handle json.diff positional arguments", async () => {
+      const diffTool: ToolDefinition = {
+        name: "sqlite_json_diff",
+        description: "Diff",
+        group: "json",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const api = createSqliteApi([diffTool]);
+      await api.json.diff("test_jsonb_docs", "doc", "$", "$");
+      expect(diffTool.handler).toHaveBeenCalledWith(
+        {
+          table: "test_jsonb_docs",
+          column: "doc",
+          path1: "$",
+          path2: "$",
+        },
+        expect.any(Object),
+      );
+    });
+
     it("should handle zero arguments", async () => {
       const noArgTool: ToolDefinition = {
         name: "sqlite_list_tables",

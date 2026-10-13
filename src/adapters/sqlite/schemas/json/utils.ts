@@ -111,6 +111,7 @@ export const JsonDiffSchema = z.object({
     z
       .number()
       .int()
+      .min(1, "limit must be at least 1")
       .optional()
       .default(50)
       .describe("Maximum rows to compare (default: 50, max: 100)"),

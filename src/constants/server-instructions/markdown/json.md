@@ -63,7 +63,7 @@ sqlite_json_group_object({
 - `sqlite_json_pretty({ json: "{\"name\": \"Alice\"}" })` — format JSON string with indentation for readability
 - `sqlite_json_valid({ json: "{\"name\": \"Alice\"}" })` — check if a string is valid JSON (returns exact error position in SQLite 3.45+)
 - `sqlite_json_analyze_schema({ table, column })` — infer schema types
-- `sqlite_json_diff({ table, column, path1, path2 })` — compare two JSON paths within the same row
+- `sqlite_json_diff({ table, column, path1, path2, conditions?, whereClause?, limit?, onlyDifferences? })` — compare two JSON paths within the same row
 
 ## Security
 

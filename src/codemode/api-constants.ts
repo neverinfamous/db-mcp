@@ -231,6 +231,7 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
   analyzeSchema: ["table", "column"],
   valid: "json",
   type: ["table", "column", "path", "whereClause"],
+  diff: ["table", "column", "path1", "path2", "whereClause"],
   arrayLength: ["table", "column", "path", "whereClause"],
   arrayAppend: ["table", "column", "path", "value", "whereClause"],
   keys: ["table", "column", "path", "whereClause"],
