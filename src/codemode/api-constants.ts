@@ -109,6 +109,12 @@ export const METHOD_ALIASES: Record<string, Record<string, string>> = {
     constraints: "listConstraints",
     views: "listViews",
   },
+  monitoring: {
+    locks: "activeLocks",
+    wal: "walSize",
+    stats: "databaseStats",
+    memory: "memoryUsage",
+  },
 };
 
 // =============================================================================
@@ -182,6 +188,20 @@ export const GROUP_EXAMPLES: Record<string, string[]> = {
     'sqlite.schema.describeTable({ table: "users" })',
     'sqlite.schema.createTable({ table: "test", columns: [{ name: "id", type: "INTEGER", primaryKey: true }] })',
     'sqlite.schema.dropTable({ table: "test" })',
+  ],
+  monitoring: [
+    "sqlite.monitoring.activeLocks()",
+    'sqlite.monitoring.walSize({ database: "main" })',
+    'sqlite.monitoring.memoryUsage({ database: "main" })',
+    'sqlite.monitoring.databaseStats({ database: "main" })',
+    'sqlite.monitoring.pragmaCompileOptions({ filter: "THREADSAFE" })',
+  ],
+  performance: [
+    'sqlite.performance.explainQuery({ query: "SELECT * FROM users" })',
+    'sqlite.performance.queryCost({ query: "SELECT * FROM users" })',
+    'sqlite.performance.indexHitRate({ table: "users" })',
+    "sqlite.performance.detectBloatRisk()",
+    "sqlite.performance.detectSchemaRisks()",
   ],
 };
 
