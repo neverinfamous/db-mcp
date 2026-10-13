@@ -280,8 +280,11 @@ export function createWindowRowNumberTool(adapter: SqliteAdapter): ToolDefinitio
         const { columnList, hint } = await getWindowColumnList(adapter, input.table, input.selectColumns);
 
         let sql = `SELECT ${columnList}, ROW_NUMBER() ${overClause} as row_number FROM ${table}`;
-        if (input.conditions) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions);
+        if (input.conditions || input.whereClause) {
+          const { sql: whereSql, params: whereParams } = buildWhereClause(
+            input.conditions,
+            getWhereClause(input),
+          );
           if (whereSql) {
             sql += ` WHERE ${whereSql}`;
             queryParams.push(...whereParams);
@@ -322,8 +325,11 @@ export function createWindowRunningTotalTool(adapter: SqliteAdapter): ToolDefini
         const { columnList, hint } = await getWindowColumnList(adapter, input.table, input.selectColumns);
 
         let sql = `SELECT ${columnList}, SUM(${col}) ${overClause} as running_total FROM ${table}`;
-        if (input.conditions) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions);
+        if (input.conditions || input.whereClause) {
+          const { sql: whereSql, params: whereParams } = buildWhereClause(
+            input.conditions,
+            getWhereClause(input),
+          );
           if (whereSql) {
             sql += ` WHERE ${whereSql}`;
             queryParams.push(...whereParams);
@@ -364,8 +370,11 @@ export function createWindowMovingAvgTool(adapter: SqliteAdapter): ToolDefinitio
         const { columnList, hint } = await getWindowColumnList(adapter, input.table, input.selectColumns);
 
         let sql = `SELECT ${columnList}, AVG(${col}) ${overClause} as moving_avg FROM ${table}`;
-        if (input.conditions) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions);
+        if (input.conditions || input.whereClause) {
+          const { sql: whereSql, params: whereParams } = buildWhereClause(
+            input.conditions,
+            getWhereClause(input),
+          );
           if (whereSql) {
             sql += ` WHERE ${whereSql}`;
             queryParams.push(...whereParams);
@@ -405,8 +414,11 @@ export function createWindowNtileTool(adapter: SqliteAdapter): ToolDefinition {
         const { columnList, hint } = await getWindowColumnList(adapter, input.table, input.selectColumns);
 
         let sql = `SELECT ${columnList}, NTILE(${input.buckets}) ${overClause} as ntile FROM ${table}`;
-        if (input.conditions) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions);
+        if (input.conditions || input.whereClause) {
+          const { sql: whereSql, params: whereParams } = buildWhereClause(
+            input.conditions,
+            getWhereClause(input),
+          );
           if (whereSql) {
             sql += ` WHERE ${whereSql}`;
             queryParams.push(...whereParams);

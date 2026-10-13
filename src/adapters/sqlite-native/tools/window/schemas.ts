@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { WhereConditionSchema } from "../../../sqlite/schemas/where.js";
+import { WhereConditionSchema, normalizeConditions } from "../../../sqlite/schemas/where.js";
 import { coerceNumber, coerceEnumValues } from "./helpers.js";
 
 // Schemas
@@ -12,8 +12,10 @@ export const RowNumberSchema = z.object({
     .optional()
     .describe("Columns to include in result"),
   conditions: z
-    .array(WhereConditionSchema)
-    .optional()
+    .preprocess(
+      normalizeConditions,
+      z.array(WhereConditionSchema).optional(),
+    )
     .describe("Optional WHERE clause conditions"),
   whereClause: z
     .string()
@@ -42,8 +44,10 @@ export const RankSchema = z.object({
       .describe("Rank function type"),
   ),
   conditions: z
-    .array(WhereConditionSchema)
-    .optional()
+    .preprocess(
+      normalizeConditions,
+      z.array(WhereConditionSchema).optional(),
+    )
     .describe("Optional WHERE clause conditions"),
   whereClause: z
     .string()
@@ -80,8 +84,10 @@ export const LagLeadSchema = z.object({
     .optional()
     .describe("Columns to include in result"),
   conditions: z
-    .array(WhereConditionSchema)
-    .optional()
+    .preprocess(
+      normalizeConditions,
+      z.array(WhereConditionSchema).optional(),
+    )
     .describe("Optional WHERE clause conditions"),
   whereClause: z
     .string()
@@ -108,8 +114,10 @@ export const RunningTotalSchema = z.object({
     .optional()
     .describe("Columns to include in result"),
   conditions: z
-    .array(WhereConditionSchema)
-    .optional()
+    .preprocess(
+      normalizeConditions,
+      z.array(WhereConditionSchema).optional(),
+    )
     .describe("Optional WHERE clause conditions"),
   whereClause: z
     .string()
@@ -135,8 +143,10 @@ export const MovingAverageSchema = z.object({
     .optional()
     .describe("Columns to include in result"),
   conditions: z
-    .array(WhereConditionSchema)
-    .optional()
+    .preprocess(
+      normalizeConditions,
+      z.array(WhereConditionSchema).optional(),
+    )
     .describe("Optional WHERE clause conditions"),
   whereClause: z
     .string()
@@ -161,8 +171,10 @@ export const NtileSchema = z.object({
     .optional()
     .describe("Columns to include in result"),
   conditions: z
-    .array(WhereConditionSchema)
-    .optional()
+    .preprocess(
+      normalizeConditions,
+      z.array(WhereConditionSchema).optional(),
+    )
     .describe("Optional WHERE clause conditions"),
   whereClause: z
     .string()

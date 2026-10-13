@@ -260,7 +260,12 @@ export const WindowRankSchema = z.object({
     coerceEnumValues(["rank", "dense_rank", "percent_rank", "cume_dist"]),
     z.enum(["rank", "dense_rank", "percent_rank", "cume_dist"]).optional().default("rank").describe("Rank function type")
   ),
-  conditions: z.array(WhereConditionSchema).optional().describe("Optional WHERE clause conditions"),
+  conditions: z
+    .preprocess(
+      normalizeConditions,
+      z.array(WhereConditionSchema).optional(),
+    )
+    .describe("Optional WHERE clause conditions"),
   whereClause: z.string().optional().describe("Deprecated: Use conditions instead"),
   limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(20).describe("Maximum rows to return")),
 });
@@ -277,7 +282,12 @@ export const WindowLagLeadSchema = z.object({
   defaultValue: z.union([z.string(), z.number(), z.boolean(), z.null()]).optional().describe("Default value if no row exists"),
   partitionBy: z.string().trim().min(1).optional().describe("Column(s) to partition by"),
   selectColumns: z.array(z.string()).optional().describe("Columns to include in result"),
-  conditions: z.array(WhereConditionSchema).optional().describe("Optional WHERE clause conditions"),
+  conditions: z
+    .preprocess(
+      normalizeConditions,
+      z.array(WhereConditionSchema).optional(),
+    )
+    .describe("Optional WHERE clause conditions"),
   whereClause: z.string().optional().describe("Deprecated: Use conditions instead"),
   limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(20).describe("Maximum rows to return")),
 });
@@ -288,7 +298,12 @@ export const WindowNtileSchema = z.object({
   orderBy: z.string().trim().min(1).describe("ORDER BY clause (e.g., 'revenue DESC')"),
   partitionBy: z.string().trim().min(1).optional().describe("Optional PARTITION BY clause"),
   selectColumns: z.array(z.string()).optional().describe("Columns to include in result (default: all non-blob columns)"),
-  conditions: z.array(WhereConditionSchema).optional().describe("Optional WHERE clause conditions"),
+  conditions: z
+    .preprocess(
+      normalizeConditions,
+      z.array(WhereConditionSchema).optional(),
+    )
+    .describe("Optional WHERE clause conditions"),
   whereClause: z.string().optional().describe("Deprecated: Use conditions instead"),
   limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(20).describe("Maximum rows to return")),
 });
@@ -302,7 +317,13 @@ export const WindowRowNumberSchema = z.object({
   orderBy: z.string().trim().min(1).describe("Column(s) to order by (determines row number)"),
   partitionBy: z.string().trim().min(1).optional().describe("Column(s) to partition by"),
   selectColumns: z.array(z.string()).optional().describe("Columns to include in result"),
-  conditions: z.array(WhereConditionSchema).optional().describe("Optional WHERE clause conditions"),
+  conditions: z
+    .preprocess(
+      normalizeConditions,
+      z.array(WhereConditionSchema).optional(),
+    )
+    .describe("Optional WHERE clause conditions"),
+  whereClause: z.string().optional().describe("Deprecated: Use conditions instead"),
   limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(20).describe("Maximum rows to return")),
 });
 
@@ -312,7 +333,13 @@ export const WindowRunningTotalSchema = z.object({
   orderBy: z.string().trim().min(1).describe("Column(s) to order by (usually date/time)"),
   partitionBy: z.string().trim().min(1).optional().describe("Column(s) to partition by"),
   selectColumns: z.array(z.string()).optional().describe("Columns to include in result"),
-  conditions: z.array(WhereConditionSchema).optional().describe("Optional WHERE clause conditions"),
+  conditions: z
+    .preprocess(
+      normalizeConditions,
+      z.array(WhereConditionSchema).optional(),
+    )
+    .describe("Optional WHERE clause conditions"),
+  whereClause: z.string().optional().describe("Deprecated: Use conditions instead"),
   limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(20).describe("Maximum rows to return")),
 });
 
@@ -323,7 +350,13 @@ export const WindowMovingAvgSchema = z.object({
   windowSize: z.preprocess(coerceNumber, z.number().int().min(1).optional().default(7).describe("Number of rows for moving average window (including current row)")),
   partitionBy: z.string().trim().min(1).optional().describe("Column(s) to partition by"),
   selectColumns: z.array(z.string()).optional().describe("Columns to include in result"),
-  conditions: z.array(WhereConditionSchema).optional().describe("Optional WHERE clause conditions"),
+  conditions: z
+    .preprocess(
+      normalizeConditions,
+      z.array(WhereConditionSchema).optional(),
+    )
+    .describe("Optional WHERE clause conditions"),
+  whereClause: z.string().optional().describe("Deprecated: Use conditions instead"),
   limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(20).describe("Maximum rows to return")),
 });
 
