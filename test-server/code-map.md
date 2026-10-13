@@ -436,3 +436,5 @@ catch (error) {
 - `src/adapters/sqlite/schemas/introspection/dependencies.ts` & `tools.ts`: Added `includeEstimatedRows` support to `sqlite_cascade_simulator` with conditional row count fetching; hardened positional args for `schemaSnapshot` and `cascadeSimulator`.
 - `src/adapters/sqlite/schemas/schema/triggers.ts` & `triggers.ts`: Added `updateColumns` and `when` alias support to `CreateTriggerSchema` and handler, ensuring column-specific UPDATE trigger validation and structured `COLUMN_NOT_FOUND` error reporting.
 - `src/adapters/sqlite/tools/introspection/analysis/risks.ts`: Hardened `sqlite_migration_risks` regexes to detect `ALTER TABLE ... DROP` without `COLUMN` keyword, `ALTER/MODIFY/CHANGE` without `COLUMN` keyword, `PRAGMA writable_schema` parenthesized/schema-qualified syntax, and `DELETE FROM sqlite_master/sqlite_schema` direct schema modifications.
+- `src/adapters/sqlite/tools/introspection/diagnostics/indexes.ts`: Hardened `sqlite_index_audit` to support unquoted table names containing dots (e.g. `dot.test`) by checking main schema fallback before treating prefix as attached database.
+

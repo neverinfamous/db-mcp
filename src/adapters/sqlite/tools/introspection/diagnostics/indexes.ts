@@ -47,6 +47,7 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
         let schemaPrefix = "";
         let schemaParam = "main";
         
+        let targetTable: string | undefined;
         let indexQuery = `SELECT name, tbl_name, sql FROM sqlite_master WHERE type = 'index'`;
         if (input.table !== undefined) {
           const trimmedTable = input.table.trim();
@@ -60,7 +61,17 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
             };
           }
 
-          const { schema = "main", table } = parseTableReference(trimmedTable);
+          let { schema = "main", table } = parseTableReference(trimmedTable);
+          if (schema !== "main") {
+            const mainCheck = await adapter.executeQuery(
+              `SELECT type, name FROM sqlite_master WHERE type IN ('table', 'view') AND name = '${trimmedTable.replace(/'/g, "''")}'`,
+            );
+            if ((mainCheck.rows?.length ?? 0) > 0) {
+              schema = "main";
+              table = trimmedTable;
+            }
+          }
+          targetTable = table;
           schemaParam = schema;
           schemaPrefix = schema === "main" ? "" : `${quoteIdentifier(schema)}.`;
           const escaped = table.replace(/'/g, "''");
@@ -279,9 +290,8 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Check 2: Missing FK indexes
         let tableFilter = `SELECT name, sql FROM ${schemaPrefix}sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`;
-        if (input.table !== undefined) {
-          const { table: baseTable } = parseTableReference(input.table);
-          const escaped = baseTable.replace(/'/g, "''");
+        if (targetTable !== undefined) {
+          const escaped = targetTable.replace(/'/g, "''");
           tableFilter += ` AND name = '${escaped}'`;
         }
         const tableList = await adapter.executeQuery(tableFilter);
