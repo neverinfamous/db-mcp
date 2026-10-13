@@ -156,6 +156,13 @@ export function parseVector(value: unknown): number[] {
     } catch {
       // Not valid JSON
     }
+    if (result === undefined && value.includes(",")) {
+      const cleaned = value.trim().replace(/^\[|\]$/g, "");
+      const parts = cleaned.split(",").map((s) => s.trim()).filter((s) => s.length > 0);
+      if (parts.length > 0) {
+        result = parts.map(strictNum);
+      }
+    }
   } else if (value instanceof Float32Array || value instanceof Float64Array) {
     result = Array.from(value);
   } else if (value !== null && typeof value === "object" && ((typeof Buffer !== "undefined" && Buffer.isBuffer(value)) || value instanceof Uint8Array || value instanceof ArrayBuffer)) {

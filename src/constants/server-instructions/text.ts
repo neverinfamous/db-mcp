@@ -147,7 +147,10 @@ sqlite_hybrid_search({
   query: "machine learning",
   vectorColumn: "embedding",
   queryVector: [0.1, 0.2, 0.3], // vector data from external embedding API
-  metric: "cosine",
+  metric: "cosine", // "cosine", "euclidean", or "dot"
+  rrfK: 60, // RRF ranking constant k (default: 60)
+  ftsWeight: 1.0, // weight for FTS rank in RRF score (default: 1.0)
+  vectorWeight: 1.0, // weight for vector rank in RRF score (default: 1.0)
   limit: 10,
 });
 // ⚠️ Requires an FTS5 table (Native only) and a vector column in the source table

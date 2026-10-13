@@ -358,6 +358,8 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
   phonetic: ["table", "column", "search", "algorithm"],
   "text.phonetic": ["table", "column", "search", "algorithm"],
   advancedSearch: ["table", "column", "searchTerm"],
+  "text.advancedSearch": ["table", "column", "searchTerm"],
+  "text.search": ["table", "column", "searchTerm"],
   hybridSearch: ["table", "query", "vectorColumn", "queryVector"],
   "text.hybridSearch": ["table", "query", "vectorColumn", "queryVector"],
   hybrid: ["table", "query", "vectorColumn", "queryVector"],

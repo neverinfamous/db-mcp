@@ -1,4 +1,4 @@
-import { validateColumnExists } from "./helpers.js";
+import { validateColumnExists, validateTableExists } from "./helpers.js";
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
@@ -6,7 +6,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { quoteIdentifier, quoteSingleIdentifier, parseTableReference } from "../../../../utils/index.js";
+import { quoteSingleIdentifier, parseTableReference, unquoteIdentifier } from "../../../../utils/index.js";
 import { formatHandlerError, getErrorCode, isRowidColumnNotFound, ValidationError } from "../../../../utils/errors/index.js";
 import {
   HybridSearchOutputSchema,
@@ -33,9 +33,17 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       try {
         const input = HybridSearchSchema.parse(params);
-        const table = quoteIdentifier(input.table);
-        const vectorColumn = quoteIdentifier(input.vectorColumn);
+        const tableCheck = await validateTableExists(adapter, input.table);
         await validateColumnExists(adapter, input.table, input.vectorColumn);
+
+        const table = tableCheck.schema && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
+          ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}`
+          : quoteSingleIdentifier(tableCheck.table);
+
+        const colParsed = parseTableReference(input.vectorColumn);
+        const vectorColumn = (colParsed.schema?.toLowerCase() === tableCheck.table.toLowerCase())
+          ? quoteSingleIdentifier(colParsed.table)
+          : quoteSingleIdentifier(unquoteIdentifier(input.vectorColumn));
 
         if (input.queryVector.length === 0) {
           throw new ValidationError(
@@ -75,12 +83,21 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
 
         let textResults: { id: number | string; rank: number }[] = [];
         try {
-          const ftsTableName = input.ftsTable ? quoteIdentifier(input.ftsTable) : table;
-          const rawFtsTableName = input.ftsTable ? input.ftsTable : input.table;
+          let ftsTableName = table;
+          let rawFtsTableName = tableCheck.table;
+          if (input.ftsTable) {
+            const ftsTableCheck = await validateTableExists(adapter, input.ftsTable);
+            ftsTableName = ftsTableCheck.schema && ftsTableCheck.schema.toLowerCase() !== "main" && ftsTableCheck.schema.toLowerCase() !== "temp"
+              ? `${quoteSingleIdentifier(ftsTableCheck.schema)}.${quoteSingleIdentifier(ftsTableCheck.table)}`
+              : quoteSingleIdentifier(ftsTableCheck.table);
+            rawFtsTableName = ftsTableCheck.table;
+          }
           // Fetch valid columns for sanitizeFtsQuery
           let pragmaQueryValidCols = `PRAGMA table_info(${quoteSingleIdentifier(rawFtsTableName)})`;
           const parsedValidCols = parseTableReference(rawFtsTableName);
-          if (parsedValidCols.schema) pragmaQueryValidCols = `PRAGMA ${quoteIdentifier(parsedValidCols.schema)}.table_info(${quoteSingleIdentifier(parsedValidCols.table)})`;
+          if (parsedValidCols.schema && parsedValidCols.schema.toLowerCase() !== "main" && parsedValidCols.schema.toLowerCase() !== "temp") {
+            pragmaQueryValidCols = `PRAGMA ${quoteSingleIdentifier(parsedValidCols.schema)}.table_info(${quoteSingleIdentifier(parsedValidCols.table)})`;
+          }
           const colResultValidCols = await adapter.executeReadQuery(pragmaQueryValidCols, []);
           const validColumnsSearch = (colResultValidCols.rows ?? []).map((r) => String(r["name"]));
 
@@ -121,14 +138,15 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
         } catch (err: unknown) {
           const isColError = isRowidColumnNotFound(err);
           if (isColError) {
-            const parsedRef = parseTableReference(input.table);
-            const pragmaQuery = parsedRef.schema ? `PRAGMA ${quoteIdentifier(parsedRef.schema)}.table_info(${quoteIdentifier(parsedRef.table)})` : `PRAGMA table_info(${quoteIdentifier(parsedRef.table)})`;
+            const pragmaQuery = tableCheck.schema && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
+              ? `PRAGMA ${quoteSingleIdentifier(tableCheck.schema)}.table_info(${quoteSingleIdentifier(tableCheck.table)})`
+              : `PRAGMA table_info(${quoteSingleIdentifier(tableCheck.table)})`;
             const tableInfo = await adapter.executeReadQuery(pragmaQuery);
             const pkCols = tableInfo.rows?.filter((r) => "pk" in r && Number(r['pk']) > 0).sort((a, b) => Number(a['pk']) - Number(b['pk'])) ?? [];
             if (pkCols.length > 0) {
               const pkExpr = pkCols.length === 1
-                ? quoteIdentifier(typeof pkCols[0]?.["name"] === "string" ? pkCols[0]["name"] : "")
-                : `json_array(${pkCols.map(c => `quote(${quoteIdentifier(typeof c["name"] === "string" ? c["name"] : "")})`).join(", ")})`;
+                ? quoteSingleIdentifier(typeof pkCols[0]?.["name"] === "string" ? pkCols[0]["name"] : "")
+                : `json_array(${pkCols.map(c => `quote(${quoteSingleIdentifier(typeof c["name"] === "string" ? c["name"] : "")})`).join(", ")})`;
               vecSql = `SELECT ${pkExpr} as id, CASE WHEN ${jsonValidCond} THEN json(${vectorColumn}) ELSE ${vectorColumn} END as vec FROM ${table} WHERE ${vectorColumn} IS NOT NULL LIMIT 10000`;
               vecResult = await adapter.executeReadQuery(vecSql, []);
             } else {
@@ -185,6 +203,8 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
           }
         >();
         const k = input.rrfK;
+        const ftsWeight = input.ftsWeight ?? 1.0;
+        const vectorWeight = input.vectorWeight ?? 1.0;
 
         for (const f of textResults) {
           if (!combined.has(f.id)) {
@@ -198,7 +218,7 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
           const entry = combined.get(f.id);
           if (entry) {
             entry.ftsRank = f.rank;
-            entry.rrfScore += 1 / (k + f.rank);
+            entry.rrfScore += ftsWeight / (k + f.rank);
           }
         }
 
@@ -214,7 +234,7 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
           const entry = combined.get(v.id);
           if (entry) {
             entry.vectorSimilarity = v.score;
-            entry.rrfScore += 1 / (k + v.rank);
+            entry.rrfScore += vectorWeight / (k + v.rank);
           }
         }
 

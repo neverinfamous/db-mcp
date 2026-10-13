@@ -46,9 +46,10 @@ const coerceNumberArray = (val: unknown): unknown => {
 
 const coerceTechniques = (val: unknown): unknown => {
   if (typeof val === "string") {
-    if (val.trim().startsWith("[") && val.trim().endsWith("]")) {
+    const trimmed = val.trim();
+    if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
       try {
-        const parsed: unknown = JSON.parse(val);
+        const parsed: unknown = JSON.parse(trimmed);
         if (Array.isArray(parsed)) {
           return (parsed as unknown[]).map((item) =>
             typeof item === "string" ? item.toLowerCase() : String(item),
@@ -58,7 +59,13 @@ const coerceTechniques = (val: unknown): unknown => {
         /* ignore */
       }
     }
-    return [val.toLowerCase()];
+    if (trimmed.includes(",")) {
+      return trimmed
+        .split(",")
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean);
+    }
+    return [trimmed.toLowerCase()];
   }
   if (Array.isArray(val)) {
     return (val as unknown[]).map((item) =>
@@ -239,79 +246,163 @@ export const PhoneticMatchSchema = z.preprocess(
   }),
 );
 
-export const AdvancedSearchSchema = z.object({
-  table: z.string().describe("Table name"),
-  column: z.string().describe("Column to search"),
-  searchTerm: z.string().max(1000, "Search term is too long").describe("Search term"),
-  techniques: z
-    .preprocess(
-      coerceTechniques,
-      z.array(z.string()).optional().default(["exact", "fuzzy", "phonetic"]),
-    )
-    .describe("Search techniques to use"),
-  fuzzyThreshold: z.preprocess(
-    coerceNumber,
-    z
-      .number()
-      .min(0)
-      .max(1)
-      .optional()
-      .default(0.6)
-      .describe(
-        "Fuzzy match similarity threshold (0-1). Lower values are more lenient: 0.3-0.4 for loose matching (e.g., 'laptob' matches 'laptop'), 0.6-0.8 for strict matching.",
-      ),
-  ),
-  conditions: z
-    .preprocess(
-      normalizeConditions,
-      z.array(WhereConditionSchema).optional(),
-    )
-    .describe("Optional WHERE conditions"),
-  whereClause: z
-    .string()
-    .optional()
-    .describe("Deprecated: Use conditions instead"),
-  limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(100)),
-  includeFacets: z.preprocess(
-    coerceBoolean,
-    z
-      .boolean()
-      .optional()
-      .default(false)
-      .describe("Return match counts per type"),
-  ),
-});
+const resolveAdvancedSearchAliases = (val: unknown): unknown => {
+  if (isRecord(val)) {
+    const table = val["table"] ?? val["tableName"];
+    const column = val["column"] ?? val["columnName"];
+    const searchTerm = val["searchTerm"] ?? val["query"] ?? val["search"];
+    const res: Record<string, unknown> = { ...val };
+    if (table !== undefined && val["table"] === undefined) {
+      res["table"] = table;
+    }
+    if (column !== undefined && val["column"] === undefined) {
+      res["column"] = column;
+    }
+    if (searchTerm !== undefined && val["searchTerm"] === undefined) {
+      res["searchTerm"] = searchTerm;
+    }
+    return res;
+  }
+  return val;
+};
 
-export const HybridSearchSchema = z.object({
-  table: z.string().describe("Table name"),
-  query: z.string().max(1000, "Query is too long").optional().default("").describe("Text search query (FTS5)"),
-  vectorColumn: z.string().describe("Vector column to search"),
-  queryVector: z.preprocess(
-    coerceNumberArray,
-    z.array(z.number()).min(1).describe("Vector embedding of the query"),
-  ),
-  limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(100)),
-  rrfK: z.preprocess(
-    coerceNumber,
-    z.number().min(1).optional().default(60).describe("RRF k constant"),
-  ),
-  metric: z.preprocess(
-    (val) => {
-      if (typeof val === "string") {
-        const lower = val.trim().toLowerCase();
-        if (lower === "l2" || lower === "euclidean_distance") return "euclidean";
-        if (lower === "inner_product" || lower === "innerproduct" || lower === "ip") return "dot";
-        return lower;
+export const AdvancedSearchSchema = z.preprocess(
+  resolveAdvancedSearchAliases,
+  z.object({
+    table: z.string().describe("Table name"),
+    tableName: z.string().optional().describe("Alias for table"),
+    column: z.string().describe("Column to search"),
+    columnName: z.string().optional().describe("Alias for column"),
+    searchTerm: z.string().max(1000, "Search term is too long").describe("Search term"),
+    query: z.string().optional().describe("Alias for searchTerm"),
+    search: z.string().optional().describe("Alias for searchTerm"),
+    techniques: z
+      .preprocess(
+        coerceTechniques,
+        z.array(z.string()).optional().default(["exact", "fuzzy", "phonetic"]),
+      )
+      .describe("Search techniques to use"),
+    fuzzyThreshold: z.preprocess(
+      coerceNumber,
+      z
+        .number()
+        .min(0)
+        .max(1)
+        .optional()
+        .default(0.6)
+        .describe(
+          "Fuzzy match similarity threshold (0-1). Lower values are more lenient: 0.3-0.4 for loose matching (e.g., 'laptob' matches 'laptop'), 0.6-0.8 for strict matching.",
+        ),
+    ),
+    conditions: z
+      .preprocess(
+        normalizeConditions,
+        z.array(WhereConditionSchema).optional(),
+      )
+      .describe("Optional WHERE conditions"),
+    whereClause: z
+      .string()
+      .optional()
+      .describe("Deprecated: Use conditions instead"),
+    limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(100)),
+    includeFacets: z.preprocess(
+      coerceBoolean,
+      z
+        .boolean()
+        .optional()
+        .default(false)
+        .describe("Return match counts per type"),
+    ),
+  }),
+);
+
+const resolveHybridSearchAliases = (val: unknown): unknown => {
+  if (isRecord(val)) {
+    const table = val["table"] ?? val["tableName"];
+    const query = val["query"] ?? val["searchTerm"] ?? val["search"] ?? val["text"];
+    let vectorColumn = val["vectorColumn"] ?? val["vector_column"] ?? val["embeddingColumn"];
+    let queryVector = val["queryVector"] ?? val["query_vector"];
+    if (val["vector"] !== undefined) {
+      if (typeof val["vector"] === "string" && vectorColumn === undefined) {
+        vectorColumn = val["vector"];
+      } else if (
+        (Array.isArray(val["vector"]) ||
+          val["vector"] instanceof Float32Array ||
+          (typeof val["vector"] === "string" && val["vector"].trim().startsWith("["))) &&
+        queryVector === undefined
+      ) {
+        queryVector = val["vector"];
       }
-      return val;
-    },
-    z.enum(["cosine", "euclidean", "dot"])
-    .optional()
-    .default("cosine")
-    .describe("Vector similarity metric")
-  ),
-  ftsTable: z.string().optional().describe("Optional FTS virtual table name. If provided, text search runs against this table and vector search against 'table' (assuming they share rowids)."),
-});
+    }
+    const ftsTable = val["ftsTable"] ?? val["fts_table"];
+    const rrfK = val["rrfK"] ?? val["k"] ?? val["rrf_k"];
+    const ftsWeight = val["ftsWeight"] ?? val["fts_weight"] ?? val["textWeight"] ?? val["text_weight"];
+    const vectorWeight = val["vectorWeight"] ?? val["vector_weight"];
+
+    const res: Record<string, unknown> = { ...val };
+    if (table !== undefined && val["table"] === undefined) res["table"] = table;
+    if (query !== undefined && val["query"] === undefined) res["query"] = query;
+    if (vectorColumn !== undefined && val["vectorColumn"] === undefined) res["vectorColumn"] = vectorColumn;
+    if (queryVector !== undefined && val["queryVector"] === undefined) res["queryVector"] = queryVector;
+    if (ftsTable !== undefined && val["ftsTable"] === undefined) res["ftsTable"] = ftsTable;
+    if (rrfK !== undefined && val["rrfK"] === undefined) res["rrfK"] = rrfK;
+    if (ftsWeight !== undefined && val["ftsWeight"] === undefined) res["ftsWeight"] = ftsWeight;
+    if (vectorWeight !== undefined && val["vectorWeight"] === undefined) res["vectorWeight"] = vectorWeight;
+    return res;
+  }
+  return val;
+};
+
+export const HybridSearchSchema = z.preprocess(
+  resolveHybridSearchAliases,
+  z.object({
+    table: z.string().describe("Table name"),
+    tableName: z.string().optional().describe("Alias for table"),
+    query: z.string().max(1000, "Query is too long").optional().default("").describe("Text search query (FTS5)"),
+    searchTerm: z.string().optional().describe("Alias for query"),
+    vectorColumn: z.string().describe("Vector column to search"),
+    vector_column: z.string().optional().describe("Alias for vectorColumn"),
+    embeddingColumn: z.string().optional().describe("Alias for vectorColumn"),
+    queryVector: z.preprocess(
+      coerceNumberArray,
+      z.array(z.number()).min(1).describe("Vector embedding of the query"),
+    ),
+    query_vector: z.unknown().optional().describe("Alias for queryVector"),
+    limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(100)),
+    rrfK: z.preprocess(
+      coerceNumber,
+      z.number().min(1).optional().default(60).describe("RRF k constant"),
+    ),
+    k: z.preprocess(coerceNumber, z.number().optional()).describe("Alias for rrfK"),
+    metric: z.preprocess(
+      (val) => {
+        if (typeof val === "string") {
+          const lower = val.trim().toLowerCase();
+          if (lower === "l2" || lower === "euclidean_distance") return "euclidean";
+          if (lower === "inner_product" || lower === "innerproduct" || lower === "ip") return "dot";
+          return lower;
+        }
+        return val;
+      },
+      z.enum(["cosine", "euclidean", "dot"])
+      .optional()
+      .default("cosine")
+      .describe("Vector similarity metric")
+    ),
+    ftsTable: z.string().optional().describe("Optional FTS virtual table name. If provided, text search runs against this table and vector search against 'table' (assuming they share rowids)."),
+    fts_table: z.string().optional().describe("Alias for ftsTable"),
+    ftsWeight: z.preprocess(
+      coerceNumber,
+      z.number().min(0).optional().default(1.0).describe("Weight for FTS score in RRF (default: 1.0)"),
+    ),
+    fts_weight: z.preprocess(coerceNumber, z.number().optional()).describe("Alias for ftsWeight"),
+    vectorWeight: z.preprocess(
+      coerceNumber,
+      z.number().min(0).optional().default(1.0).describe("Weight for vector score in RRF (default: 1.0)"),
+    ),
+    vector_weight: z.preprocess(coerceNumber, z.number().optional()).describe("Alias for vectorWeight"),
+  }),
+);
 
 const resolveSentimentAliases = resolveTableColumnAliases;
 
