@@ -4,7 +4,7 @@ import type {
 } from "../../../../types/index.js";
 import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
 import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
-import { quoteIdentifier } from "../../../../utils/index.js";
+import { quoteSingleIdentifier } from "../../../../utils/index.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
 
@@ -41,7 +41,7 @@ export function createRowNumberTool(
       try {
         const input = RowNumberSchema.parse(resolveAliases(params, { tableName: "table" }));
 
-        await validateWindowTableExists(adapter, input.table);
+        const tableCheck = await validateWindowTableExists(adapter, input.table);
         await validateOrderByColumns(adapter, input.table, input.orderBy);
         if (input.partitionBy) {
           await validatePartitionByColumns(adapter, input.table, input.partitionBy);
@@ -60,7 +60,7 @@ export function createRowNumberTool(
         let sql = `
                 SELECT ${columns},
                     ROW_NUMBER() OVER (${partition} ORDER BY ${orderByExpr}) as row_number
-                FROM ${quoteIdentifier(input.table)}
+                FROM ${tableCheck.schema ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}` : quoteSingleIdentifier(tableCheck.table)}
             `;
 
         if (input.conditions || ('whereClause' in input && input.whereClause)) {
@@ -78,6 +78,9 @@ export function createRowNumberTool(
           ? `ORDER BY ${sanitizePartitionBy(input.partitionBy)}, ${orderByExpr}`
           : `ORDER BY ${orderByExpr}`;
         sql += ` ${outerOrderBy} LIMIT ${input.limit}`;
+        if (input.offset !== undefined && input.offset > 0) {
+          sql += ` OFFSET ${input.offset}`;
+        }
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 

@@ -31,6 +31,7 @@ export function normalCDF(x: number): number {
  * Approximate t-distribution p-value (two-tailed)
  */
 export function tDistPValue(t: number, df: number): number {
+  if (!Number.isFinite(t) || !Number.isFinite(df) || df <= 0) return 1;
   if (df > 30) {
     return 2 * (1 - normalCDF(Math.abs(t)));
   }
@@ -43,7 +44,7 @@ export function tDistPValue(t: number, df: number): number {
  * Approximate chi-square p-value
  */
 export function chiSquarePValue(chiSquare: number, df: number): number {
-  if (df <= 0 || chiSquare < 0) return 1;
+  if (!Number.isFinite(chiSquare) || !Number.isFinite(df) || df <= 0 || chiSquare < 0) return 1;
   if (df === 1) {
     return 2 * (1 - normalCDF(Math.sqrt(chiSquare)));
   }

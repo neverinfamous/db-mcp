@@ -25,6 +25,10 @@ export const RowNumberSchema = z.object({
     coerceNumber,
     z.number().int().min(1).max(1000).optional().default(20).describe("Maximum rows to return"),
   ),
+  offset: z.preprocess(
+    coerceNumber,
+    z.number().int().min(0).optional().describe("Number of rows to skip"),
+  ),
 });
 
 export const RankSchema = z.object({

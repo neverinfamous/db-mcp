@@ -1,8 +1,8 @@
 import { buildWhereClause, getWhereClause } from "../../../../../utils/where-clause.js";
 import {
-
   validateColumnsExist,
   validateNumericColumn,
+  validateTableExists,
 } from "../helpers.js";
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
 import type {
@@ -10,7 +10,11 @@ import type {
   RequestContext,
 } from "../../../../../types/index.js";
 import { readOnly } from "../../../../../utils/annotations.js";
-import { quoteIdentifier } from "../../../../../utils/index.js";
+import {
+  quoteSingleIdentifier,
+  parseTableReference,
+  unquoteIdentifier,
+} from "../../../../../utils/index.js";
 import {
   formatHandlerError,
   DbMcpError,
@@ -43,6 +47,7 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
         const input = HypothesisSchema.parse(aliasedParams);
 
 
+        const tableCheck = await validateTableExists(adapter, input.table);
         const colsToValidate = [input.column];
         if (input.testType === "ttest_two" && input.column2) {
           colsToValidate.push(input.column2);
@@ -51,8 +56,30 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
         }
         await validateColumnsExist(adapter, input.table, colsToValidate);
 
-        const safeTable = quoteIdentifier(input.table);
-        const safeColumn = quoteIdentifier(input.column);
+        const safeTable = tableCheck.schema && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
+          ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}`
+          : quoteSingleIdentifier(tableCheck.table);
+
+        const colParsed = parseTableReference(input.column);
+        const safeColumn = (colParsed.schema?.toLowerCase() === tableCheck.table.toLowerCase())
+          ? quoteSingleIdentifier(colParsed.table)
+          : quoteSingleIdentifier(unquoteIdentifier(input.column));
+
+        const inputCol2 = input.column2;
+        const col2Parsed = inputCol2 ? parseTableReference(inputCol2) : undefined;
+        const safeColumn2 = inputCol2 && col2Parsed
+          ? (col2Parsed.schema?.toLowerCase() === tableCheck.table.toLowerCase()
+              ? quoteSingleIdentifier(col2Parsed.table)
+              : quoteSingleIdentifier(unquoteIdentifier(inputCol2)))
+          : "";
+
+        const inputGroupCol = input.groupColumn;
+        const groupColParsed = inputGroupCol ? parseTableReference(inputGroupCol) : undefined;
+        const safeGroupColumn = inputGroupCol && groupColParsed
+          ? (groupColParsed.schema?.toLowerCase() === tableCheck.table.toLowerCase()
+              ? quoteSingleIdentifier(groupColParsed.table)
+              : quoteSingleIdentifier(unquoteIdentifier(inputGroupCol)))
+          : "";
 
         // Only validate numeric column for t-tests — chi-square operates on categorical data
         if (input.testType !== "chi_square") {
@@ -92,9 +119,17 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
           );
 
           const n = Number(statsResult.rows?.[0]?.["n"] ?? 0);
+          if (n < 2) {
+            throw new DbMcpError(
+              "Insufficient sample size for t-test",
+              "STATS_INSUFFICIENT_SAMPLE",
+              ErrorCategory.VALIDATION,
+            );
+          }
+
           const mean = Number(statsResult.rows?.[0]?.["mean"] ?? 0);
           const sumSqDiffVal = statsResult.rows?.[0]?.["sum_sq_diff"];
-          if (n > 0 && sumSqDiffVal === null) {
+          if (sumSqDiffVal === null) {
             throw new DbMcpError(
               `Cannot compute t-statistic: stdDev is infinite (variance overflow). ` +
                 `This indicates the data contains extreme values that overflow standard floating-point calculations.`,
@@ -103,17 +138,9 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
             );
           }
           const sumSqDiff = Number(sumSqDiffVal ?? 0);
-          const variance = n > 1 ? sumSqDiff / (n - 1) : 0;
+          const variance = sumSqDiff / (n - 1);
           const stdDev = Math.sqrt(variance);
           const df = n - 1;
-
-          if (n < 2) {
-            throw new DbMcpError(
-              "Insufficient sample size for t-test",
-              "STATS_INSUFFICIENT_SAMPLE",
-              ErrorCategory.VALIDATION,
-            );
-          }
 
           if (!Number.isFinite(stdDev)) {
             throw new DbMcpError(
@@ -124,7 +151,17 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
             );
           }
 
-          const tStatistic = (mean - expectedMean) / (stdDev / Math.sqrt(n));
+          const denom = stdDev / Math.sqrt(n);
+          if (denom === 0 || !Number.isFinite(denom)) {
+            throw new DbMcpError(
+              `Cannot compute t-statistic: stdDev=${stdDev.toFixed(4)}, n=${n}. ` +
+                `This may indicate zero variance, non-numeric data, or that column "${input.column}" does not exist.`,
+              "STATS_COMPUTATION_FAILED",
+              ErrorCategory.VALIDATION,
+            );
+          }
+
+          const tStatistic = (mean - expectedMean) / denom;
 
           if (!Number.isFinite(tStatistic)) {
             throw new DbMcpError(
@@ -160,8 +197,6 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
             );
           }
 
-          const safeColumn2 = quoteIdentifier(input.column2);
-
           const statsResult = await adapter.executeReadQuery(
             `WITH data AS (
                SELECT
@@ -186,12 +221,21 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
 
           const n1 = Number(statsResult.rows?.[0]?.["n1"] ?? 0);
           const n2 = Number(statsResult.rows?.[0]?.["n2"] ?? 0);
+
+          if (n1 < 2 || n2 < 2) {
+            throw new DbMcpError(
+              "Insufficient sample size for t-test",
+              "STATS_INSUFFICIENT_SAMPLE",
+              ErrorCategory.VALIDATION,
+            );
+          }
+
           const mean1 = Number(statsResult.rows?.[0]?.["mean1"] ?? 0);
           const mean2 = Number(statsResult.rows?.[0]?.["mean2"] ?? 0);
           const sumSqDiff1Val = statsResult.rows?.[0]?.["sum_sq_diff1"];
           const sumSqDiff2Val = statsResult.rows?.[0]?.["sum_sq_diff2"];
           
-          if ((n1 > 0 && sumSqDiff1Val === null) || (n2 > 0 && sumSqDiff2Val === null)) {
+          if (sumSqDiff1Val === null || sumSqDiff2Val === null) {
             throw new DbMcpError(
               `Cannot compute t-statistic: variance is infinite (variance overflow). ` +
                 `This indicates the data contains extreme values that overflow standard floating-point calculations.`,
@@ -203,16 +247,8 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
           const sumSqDiff1 = Number(sumSqDiff1Val ?? 0);
           const sumSqDiff2 = Number(sumSqDiff2Val ?? 0);
           
-          const var1 = n1 > 1 ? sumSqDiff1 / (n1 - 1) : 0;
-          const var2 = n2 > 1 ? sumSqDiff2 / (n2 - 1) : 0;
-
-          if (n1 < 2 || n2 < 2) {
-            throw new DbMcpError(
-              "Insufficient sample size for t-test",
-              "STATS_INSUFFICIENT_SAMPLE",
-              ErrorCategory.VALIDATION,
-            );
-          }
+          const var1 = sumSqDiff1 / (n1 - 1);
+          const var2 = sumSqDiff2 / (n2 - 1);
 
           if (!Number.isFinite(var1) || !Number.isFinite(var2)) {
             throw new DbMcpError(
@@ -223,7 +259,17 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
             );
           }
 
-          const tStatistic = (mean1 - mean2) / Math.sqrt(var1 / n1 + var2 / n2);
+          const denom = Math.sqrt(var1 / n1 + var2 / n2);
+          if (denom === 0 || !Number.isFinite(denom)) {
+            throw new DbMcpError(
+              `Cannot compute t-statistic: var1=${var1.toFixed(4)}, var2=${var2.toFixed(4)}. ` +
+                `This may indicate zero variance or non-numeric data.`,
+              "STATS_COMPUTATION_FAILED",
+              ErrorCategory.VALIDATION,
+            );
+          }
+
+          const tStatistic = (mean1 - mean2) / denom;
 
           if (!Number.isFinite(tStatistic)) {
             throw new DbMcpError(
@@ -264,8 +310,6 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
               ErrorCategory.VALIDATION,
             );
           }
-
-          const safeGroupColumn = quoteIdentifier(input.groupColumn);
 
           const freqResult = await adapter.executeReadQuery(
             `SELECT ${safeColumn} as col1, ${safeGroupColumn} as col2, COUNT(*) as observed
@@ -315,6 +359,14 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
             throw new DbMcpError(
               `Insufficient categories for chi-square test: "${input.column}" has ${rowTotals.size} category(s), "${input.groupColumn}" has ${colTotals.size} category(s). Both columns must have at least 2 distinct values.`,
               "STATS_INSUFFICIENT_CATEGORIES",
+              ErrorCategory.VALIDATION,
+            );
+          }
+
+          if (!Number.isFinite(chiSquare)) {
+            throw new DbMcpError(
+              "Cannot compute chi-square statistic: calculation resulted in a non-finite value.",
+              "STATS_COMPUTATION_FAILED",
               ErrorCategory.VALIDATION,
             );
           }

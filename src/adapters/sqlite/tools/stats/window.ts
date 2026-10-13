@@ -8,7 +8,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { quoteIdentifier } from "../../../../utils/index.js";
+import { quoteIdentifier, quoteSingleIdentifier, unquoteIdentifier } from "../../../../utils/index.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -21,12 +21,17 @@ function sanitizePartitionBy(partitionBy: string): string {
   
   const sanitized: string[] = [];
   for (const col of columns) {
-    const colName = col.replace(/^["`[]|["`\]]$/g, "");
-    if (colName.includes(".")) {
-      const segments = colName.split(".");
-      sanitized.push(segments.map(s => quoteIdentifier(s.replace(/^["`[]|["`\]]$/g, ""))).join("."));
+    const isQuoted = /^["`[].*["`\]]$/.test(col);
+    if (isQuoted) {
+      sanitized.push(quoteSingleIdentifier(unquoteIdentifier(col)));
     } else {
-      sanitized.push(quoteIdentifier(colName));
+      const colName = col.replace(/^["`[]|["`\]]$/g, "");
+      if (colName.includes(".")) {
+        const segments = colName.split(".");
+        sanitized.push(segments.map(s => quoteIdentifier(s.replace(/^["`[]|["`\]]$/g, ""))).join("."));
+      } else {
+        sanitized.push(quoteIdentifier(colName));
+      }
     }
   }
   return sanitized.join(", ");
@@ -39,14 +44,19 @@ function sanitizeOrderByExpr(orderBy: string): string {
     const tokens = part.trim().match(/(?:"[^"]*"|`[^`]*`|\[[^\]]*\]|\S)+/g) ?? [];
     const colToken = tokens[0];
     if (!colToken) continue;
-    const colName = colToken.replace(/^["`[]|["`\]]$/g, "");
+    const isQuoted = /^["`[].*["`\]]$/.test(colToken);
     
     let sanitizedColName: string;
-    if (colName.includes(".")) {
-      const segments = colName.split(".");
-      sanitizedColName = segments.map(s => quoteIdentifier(s.replace(/^["`[]|["`\]]$/g, ""))).join(".");
+    if (isQuoted) {
+      sanitizedColName = quoteSingleIdentifier(unquoteIdentifier(colToken));
     } else {
-      sanitizedColName = quoteIdentifier(colName);
+      const colName = colToken.replace(/^["`[]|["`\]]$/g, "");
+      if (colName.includes(".")) {
+        const segments = colName.split(".");
+        sanitizedColName = segments.map(s => quoteIdentifier(s.replace(/^["`[]|["`\]]$/g, ""))).join(".");
+      } else {
+        sanitizedColName = quoteIdentifier(colName);
+      }
     }
 
     const keywords = [];
@@ -90,7 +100,13 @@ async function getWindowColumnList(adapter: SqliteAdapter, table: string, select
 
   if (selectColumns && selectColumns.length > 0) {
     columnList = selectColumns
-      .map((col) => (col === "*" ? "*" : quoteIdentifier(col)))
+      .map((col) => {
+        if (col === "*") return "*";
+        if (/^["`[].*["`\]]$/.test(col)) {
+          return quoteSingleIdentifier(unquoteIdentifier(col));
+        }
+        return quoteIdentifier(col);
+      })
       .join(", ");
   } else {
     // Auto-limit: exclude TEXT/BLOB columns likely to hold long content
@@ -151,9 +167,9 @@ export function createWindowRankTool(
         const input = WindowRankSchema.parse(aliasedParams);
         const queryParams: unknown[] = [];
 
-        await validateTableExists(adapter, input.table);
+        const tableCheck = await validateTableExists(adapter, input.table);
 
-        const table = quoteIdentifier(input.table);
+        const table = quoteSingleIdentifier(tableCheck.table);
         const rankFunc = input.rankType.toUpperCase();
         
         let partitionSql = "";
@@ -210,9 +226,9 @@ export function createWindowLagLeadTool(
         const input = WindowLagLeadSchema.parse(aliasedParams);
         const queryParams: unknown[] = [];
 
-        await validateTableExists(adapter, input.table);
+        const tableCheck = await validateTableExists(adapter, input.table);
 
-        const table = quoteIdentifier(input.table);
+        const table = quoteSingleIdentifier(tableCheck.table);
         const func = input.direction.toUpperCase();
         
         let partitionSql = "";
@@ -224,7 +240,7 @@ export function createWindowLagLeadTool(
 
         const { columnList, hint } = await getWindowColumnList(adapter, input.table, input.selectColumns);
 
-        const col = quoteIdentifier(input.column);
+        const col = quoteSingleIdentifier(unquoteIdentifier(input.column));
         let funcCall = `${func}(${col}, ${input.offset})`;
         if (input.defaultValue !== undefined) {
            funcCall = `${func}(${col}, ${input.offset}, ?)`;
@@ -271,9 +287,9 @@ export function createWindowRowNumberTool(adapter: SqliteAdapter): ToolDefinitio
         const aliasedParams = resolveAliases(params, { tableName: "table" });
         const input = WindowRowNumberSchema.parse(aliasedParams);
         const queryParams: unknown[] = [];
-        await validateTableExists(adapter, input.table);
+        const tableCheck = await validateTableExists(adapter, input.table);
 
-        const table = quoteIdentifier(input.table);
+        const table = quoteSingleIdentifier(tableCheck.table);
         const partitionSql = input.partitionBy ? `PARTITION BY ${sanitizePartitionBy(input.partitionBy)}` : "";
         const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${sanitizeOrderByExpr(input.orderBy)})`;
 
@@ -291,6 +307,7 @@ export function createWindowRowNumberTool(adapter: SqliteAdapter): ToolDefinitio
           }
         }
         if (input.limit) sql += ` LIMIT ${input.limit}`;
+        if (input.offset !== undefined && input.offset > 0) sql += ` OFFSET ${input.offset}`;
 
         const result = await adapter.executeReadQuery(sql, queryParams);
         return { success: true, rowCount: result.rows?.length ?? 0, rows: result.rows?.map(row => { const formatted: Record<string, unknown> = {}; for (const k in row) { formatted[k] = formatCellValue(row[k]); } return formatted; }) ?? [], ...(hint ? { hint } : {}) };
@@ -315,10 +332,10 @@ export function createWindowRunningTotalTool(adapter: SqliteAdapter): ToolDefini
         const aliasedParams = resolveAliases(params, { tableName: "table" });
         const input = WindowRunningTotalSchema.parse(aliasedParams);
         const queryParams: unknown[] = [];
-        await validateTableExists(adapter, input.table);
+        const tableCheck = await validateTableExists(adapter, input.table);
 
-        const table = quoteIdentifier(input.table);
-        const col = quoteIdentifier(input.column);
+        const table = quoteSingleIdentifier(tableCheck.table);
+        const col = quoteSingleIdentifier(unquoteIdentifier(input.column));
         const partitionSql = input.partitionBy ? `PARTITION BY ${sanitizePartitionBy(input.partitionBy)}` : "";
         const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${sanitizeOrderByExpr(input.orderBy)})`;
 
@@ -360,10 +377,10 @@ export function createWindowMovingAvgTool(adapter: SqliteAdapter): ToolDefinitio
         const aliasedParams = resolveAliases(params, { tableName: "table" });
         const input = WindowMovingAvgSchema.parse(aliasedParams);
         const queryParams: unknown[] = [];
-        await validateTableExists(adapter, input.table);
+        const tableCheck = await validateTableExists(adapter, input.table);
 
-        const table = quoteIdentifier(input.table);
-        const col = quoteIdentifier(input.column);
+        const table = quoteSingleIdentifier(tableCheck.table);
+        const col = quoteSingleIdentifier(unquoteIdentifier(input.column));
         const partitionSql = input.partitionBy ? `PARTITION BY ${sanitizePartitionBy(input.partitionBy)}` : "";
         const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${sanitizeOrderByExpr(input.orderBy)} ROWS BETWEEN ${input.windowSize - 1} PRECEDING AND CURRENT ROW)`;
 
@@ -405,9 +422,9 @@ export function createWindowNtileTool(adapter: SqliteAdapter): ToolDefinition {
         const aliasedParams = resolveAliases(params, { tableName: "table" });
         const input = WindowNtileSchema.parse(aliasedParams);
         const queryParams: unknown[] = [];
-        await validateTableExists(adapter, input.table);
+        const tableCheck = await validateTableExists(adapter, input.table);
 
-        const table = quoteIdentifier(input.table);
+        const table = quoteSingleIdentifier(tableCheck.table);
         const partitionSql = input.partitionBy ? `PARTITION BY ${sanitizePartitionBy(input.partitionBy)}` : "";
         const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${sanitizeOrderByExpr(input.orderBy)})`;
 

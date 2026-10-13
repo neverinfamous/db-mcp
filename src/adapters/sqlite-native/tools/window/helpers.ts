@@ -1,6 +1,8 @@
 import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
 import {
   quoteIdentifier,
+  quoteSingleIdentifier,
+  unquoteIdentifier,
 } from "../../../../utils/index.js";
 import { rowString } from "../../../../utils/row-accessors.js";
 import {
@@ -41,29 +43,51 @@ export const coerceEnumValues =
 export async function validateWindowTableExists(
   adapter: NativeSqliteAdapter,
   table: string,
-): Promise<void> {
-  const { parseTableReference } = await import("../../../../utils/identifiers.js");
+): Promise<{ schema?: string; table: string }> {
+  const { parseTableReference, unquoteIdentifier } = await import("../../../../utils/identifiers.js");
   const { schema, table: tableName } = parseTableReference(table);
   // Use quoteIdentifier to validate length and basic safety
   quoteIdentifier(tableName);
   if (schema) quoteIdentifier(schema);
 
-  const result = await adapter.executeReadQuery(
+  let result = await adapter.executeReadQuery(
     `SELECT 1 FROM pragma_table_info(?, ?) LIMIT 1`,
     [tableName, schema ?? null]
   );
-  if (!result.rows || result.rows.length === 0) {
-    throw new ResourceNotFoundError(
-      `Table '${table}' does not exist`,
-      "TABLE_NOT_FOUND",
-      {
-        suggestion:
-          "Table not found. Run sqlite_list_tables to see available tables.",
-        resourceType: "table",
-        resourceName: table,
-      },
-    );
+  if (result.rows && result.rows.length > 0) {
+    return schema ? { schema, table: tableName } : { table: tableName };
   }
+
+  // Fallback: check if table contains literal dots or unquoted lookup in pragma_table_info
+  const unquoted = unquoteIdentifier(table);
+  result = await adapter.executeReadQuery(
+    `SELECT 1 FROM pragma_table_info(?) LIMIT 1`,
+    [unquoted]
+  );
+  if (result.rows && result.rows.length > 0) {
+    return { table: unquoted };
+  }
+
+  // Fallback: check sqlite_master
+  const checkMaster = await adapter.executeReadQuery(
+    `SELECT name FROM sqlite_master WHERE type IN ('table', 'view') AND (LOWER(name) = LOWER(?) OR LOWER(name) = LOWER(?)) LIMIT 1`,
+    [tableName, unquoted]
+  );
+  const firstRow = checkMaster.rows?.[0];
+  if (firstRow) {
+    return { table: String(firstRow["name"]) };
+  }
+
+  throw new ResourceNotFoundError(
+    `Table '${table}' does not exist`,
+    "TABLE_NOT_FOUND",
+    {
+      suggestion:
+        "Table not found. Run sqlite_list_tables to see available tables.",
+      resourceType: "table",
+      resourceName: table,
+    },
+  );
 }
 
 /**
@@ -74,15 +98,23 @@ export async function validateColumnInTable(
   table: string,
   column: string,
 ): Promise<void> {
-  const { parseTableReference } = await import("../../../../utils/identifiers.js");
+  const { parseTableReference, unquoteIdentifier } = await import("../../../../utils/identifiers.js");
   const { schema, table: tableName } = parseTableReference(table);
+  const unquotedTable = unquoteIdentifier(table);
+  const unquotedCol = unquoteIdentifier(column);
   // Use quoteIdentifier to validate length and basic safety
-  quoteIdentifier(column);
+  quoteIdentifier(unquotedCol);
 
-  const tableInfo = await adapter.executeReadQuery(
-    `SELECT name FROM pragma_table_info(?, ?) WHERE name COLLATE NOCASE = ?`,
-    [tableName, schema ?? null, column]
+  let tableInfo = await adapter.executeReadQuery(
+    `SELECT name FROM pragma_table_info(?, ?) WHERE name COLLATE NOCASE = ? OR name COLLATE NOCASE = ?`,
+    [tableName, schema ?? null, column, unquotedCol]
   );
+  if (!tableInfo.rows || tableInfo.rows.length === 0) {
+    tableInfo = await adapter.executeReadQuery(
+      `SELECT name FROM pragma_table_info(?) WHERE name COLLATE NOCASE = ? OR name COLLATE NOCASE = ?`,
+      [unquotedTable, column, unquotedCol]
+    );
+  }
   if (!tableInfo.rows || tableInfo.rows.length === 0) {
     throw new ResourceNotFoundError(
       `Column '${column}' not found in table '${table}'`,
@@ -114,6 +146,7 @@ export async function validateOrderByColumns(
     const firstToken = tokens[0];
     if (!firstToken) continue;
     validColumnCount++;
+    const isQuoted = /^["`[].*["`\]]$/.test(firstToken);
     const colName = firstToken.replace(/^["`[]|["`\]]$/g, "");
     // Reject expression-like tokens instead of skipping them (CWE-89 remediation)
     if (/[;()+*/]/.test(colName)) {
@@ -135,14 +168,14 @@ export async function validateOrderByColumns(
       }
     }
 
-    // Allow dotted references (table.column) by validating each segment
-    if (colName.includes(".")) {
+    // Allow dotted references (table.column) by validating each segment UNLESS it was quoted
+    if (!isQuoted && colName.includes(".")) {
       for (const segment of colName.split(".")) {
         quoteIdentifier(segment.replace(/^["`[]|["`\]]$/g, ""));
       }
       continue;
     }
-    await validateColumnInTable(adapter, table, colName);
+    await validateColumnInTable(adapter, table, firstToken);
   }
   
   if (validColumnCount === 0) {
@@ -173,6 +206,7 @@ export async function validatePartitionByColumns(
   }
 
   for (const col of columns) {
+    const isQuoted = /^["`[].*["`\]]$/.test(col);
     const colName = col.replace(/^["`[]|["`\]]$/g, "");
     
     // Reject expression-like tokens (CWE-89 remediation parity with validateOrderByColumns)
@@ -183,14 +217,14 @@ export async function validatePartitionByColumns(
       );
     }
 
-    if (colName.includes(".")) {
+    if (!isQuoted && colName.includes(".")) {
       const segments = colName.split(".");
       for (const segment of segments) {
         quoteIdentifier(segment.replace(/^["`[]|["`\]]$/g, ""));
       }
       continue;
     }
-    await validateColumnInTable(adapter, table, colName);
+    await validateColumnInTable(adapter, table, col);
   }
 }
 
@@ -206,19 +240,34 @@ export async function resolveSelectColumns(
   if (selectColumns && selectColumns.length > 0) {
     // Use canonical sanitization instead of manual quoting (CWE-89 remediation)
     return {
-      columnList: selectColumns.map((c) => c === "*" ? "*" : quoteIdentifier(c)).join(", "),
+      columnList: selectColumns
+        .map((c) => {
+          if (c === "*") return "*";
+          if (/^["`[].*["`\]]$/.test(c)) {
+            return quoteSingleIdentifier(unquoteIdentifier(c));
+          }
+          return quoteIdentifier(c);
+        })
+        .join(", "),
     };
   }
 
-  const { parseTableReference } = await import("../../../../utils/identifiers.js");
+  const { parseTableReference, unquoteIdentifier } = await import("../../../../utils/identifiers.js");
   const { schema, table: tableName } = parseTableReference(table);
+  const unquotedTable = unquoteIdentifier(table);
 
   // PRAGMA arguments need string values, not double-quoted identifiers
   // validateIdentifier already confirmed table is safe
-  const tableInfo = await adapter.executeReadQuery(
+  let tableInfo = await adapter.executeReadQuery(
     `SELECT * FROM pragma_table_info(?, ?)`,
     [tableName, schema ?? null]
   );
+  if (!tableInfo.rows || tableInfo.rows.length === 0) {
+    tableInfo = await adapter.executeReadQuery(
+      `SELECT * FROM pragma_table_info(?)`,
+      [unquotedTable]
+    );
+  }
 
   const TEXT_TYPES = new Set([
     "text",
@@ -315,16 +364,21 @@ export function sanitizePartitionBy(partitionBy: string): string {
   
   const sanitized: string[] = [];
   for (const col of columns) {
-    const colName = col.replace(/^["`[]|["`\]]$/g, "");
-    if (colName.includes(".")) {
-      const segments = colName.split(".");
-      for (const segment of segments) {
-        quoteIdentifier(segment.replace(/^["`[]|["`\]]$/g, ""));
-      }
-      sanitized.push(segments.map(s => quoteIdentifier(s.replace(/^["`[]|["`\]]$/g, ""))).join("."));
+    const isQuoted = /^["`[].*["`\]]$/.test(col);
+    if (isQuoted) {
+      sanitized.push(quoteSingleIdentifier(unquoteIdentifier(col)));
     } else {
-      quoteIdentifier(colName);
-      sanitized.push(quoteIdentifier(colName));
+      const colName = col.replace(/^["`[]|["`\]]$/g, "");
+      if (colName.includes(".")) {
+        const segments = colName.split(".");
+        for (const segment of segments) {
+          quoteIdentifier(segment.replace(/^["`[]|["`\]]$/g, ""));
+        }
+        sanitized.push(segments.map(s => quoteIdentifier(s.replace(/^["`[]|["`\]]$/g, ""))).join("."));
+      } else {
+        quoteIdentifier(colName);
+        sanitized.push(quoteIdentifier(colName));
+      }
     }
   }
   return sanitized.join(", ");
@@ -341,18 +395,23 @@ export function sanitizeOrderByExpr(orderBy: string): string {
     const tokens = part.trim().match(/(?:"[^"]*"|`[^`]*`|\[[^\]]*\]|\S)+/g) ?? [];
     const colToken = tokens[0];
     if (!colToken) continue;
-    const colName = colToken.replace(/^["`[]|["`\]]$/g, "");
+    const isQuoted = /^["`[].*["`\]]$/.test(colToken);
     
     let sanitizedColName: string;
-    if (colName.includes(".")) {
-      const segments = colName.split(".");
-      for (const segment of segments) {
-        quoteIdentifier(segment.replace(/^["`[]|["`\]]$/g, ""));
-      }
-      sanitizedColName = segments.map(s => quoteIdentifier(s.replace(/^["`[]|["`\]]$/g, ""))).join(".");
+    if (isQuoted) {
+      sanitizedColName = quoteSingleIdentifier(unquoteIdentifier(colToken));
     } else {
-      quoteIdentifier(colName);
-      sanitizedColName = quoteIdentifier(colName);
+      const colName = colToken.replace(/^["`[]|["`\]]$/g, "");
+      if (colName.includes(".")) {
+        const segments = colName.split(".");
+        for (const segment of segments) {
+          quoteIdentifier(segment.replace(/^["`[]|["`\]]$/g, ""));
+        }
+        sanitizedColName = segments.map(s => quoteIdentifier(s.replace(/^["`[]|["`\]]$/g, ""))).join(".");
+      } else {
+        quoteIdentifier(colName);
+        sanitizedColName = quoteIdentifier(colName);
+      }
     }
 
     const keywords = [];

@@ -173,11 +173,41 @@ export const RegressionSchema = z.object({
     .describe("Deprecated: Use conditions instead"),
 });
 
+const TEST_TYPE_MAP: Record<string, string> = {
+  "ttest_one": "ttest_one",
+  "one_sample_t": "ttest_one",
+  "one_sample": "ttest_one",
+  "ttest-one": "ttest_one",
+  "ttest1": "ttest_one",
+  "t_one": "ttest_one",
+  "ttest_two": "ttest_two",
+  "two_sample_t": "ttest_two",
+  "two_sample": "ttest_two",
+  "ttest-two": "ttest_two",
+  "ttest2": "ttest_two",
+  "t_two": "ttest_two",
+  "chi_square": "chi_square",
+  "chi_squared": "chi_square",
+  "chisquare": "chi_square",
+  "chisquared": "chi_square",
+};
+
+const coerceTestType = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    const normalized = val.trim().toLowerCase();
+    return TEST_TYPE_MAP[normalized] ?? val;
+  }
+  return val;
+};
+
 export const HypothesisSchema = z.object({
   table: z.string().trim().min(1).describe("Table name"),
-  testType: z
-    .enum(["ttest_one", "ttest_two", "chi_square"])
-    .describe("Test type: 'ttest_one', 'ttest_two', or 'chi_square'"),
+  testType: z.preprocess(
+    coerceTestType,
+    z
+      .enum(["ttest_one", "ttest_two", "chi_square"])
+      .describe("Test type: 'ttest_one', 'ttest_two', or 'chi_square'"),
+  ),
   column: z.string().trim().min(1).describe("Primary column for analysis"),
   column2: z
     .string()
@@ -325,6 +355,7 @@ export const WindowRowNumberSchema = z.object({
     .describe("Optional WHERE clause conditions"),
   whereClause: z.string().optional().describe("Deprecated: Use conditions instead"),
   limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(20).describe("Maximum rows to return")),
+  offset: z.preprocess(coerceNumber, z.number().int().min(0).optional().describe("Number of rows to skip")),
 });
 
 export const WindowRunningTotalSchema = z.object({

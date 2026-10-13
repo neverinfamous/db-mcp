@@ -145,6 +145,26 @@ export async function validateColumnExists(
     }
   }
 
+  // Fallback to adapter.describeTable if pragma returned nothing
+  if (!result.rows || result.rows.length === 0) {
+    try {
+      const desc = await adapter.describeTable(tableName);
+      const exists = (desc.columns ?? []).some((c) => {
+        const cName = c.name.toLowerCase();
+        return (
+          cName === colNameToCheck.toLowerCase() ||
+          cName === unquoteIdentifier(columnName).toLowerCase() ||
+          cName === columnName.toLowerCase()
+        );
+      });
+      if (exists) {
+        return;
+      }
+    } catch {
+      // Ignore describeTable error and throw the not found below
+    }
+  }
+
   if (!result.rows || result.rows.length === 0) {
     throw new ResourceNotFoundError(
       `Column '${colNameToCheck}' not found in table '${tableName}'`,
@@ -182,11 +202,28 @@ export async function validateColumnsExist(
     params.push(table, schema);
   }
 
-  const pragmaResult = await adapter.executeQuery(pragmaQuery, params);
+  let pragmaResult;
+  try {
+    pragmaResult = await adapter.executeQuery(pragmaQuery, params);
+  } catch {
+    pragmaResult = { rows: [] };
+  }
   const existingColumns = new Set<string>();
   for (const row of pragmaResult.rows ?? []) {
     if (typeof row["name"] === "string") {
       existingColumns.add(row["name"].toLowerCase());
+    }
+  }
+
+  // If pragma returned no columns, try describeTable as fallback
+  if (existingColumns.size === 0) {
+    try {
+      const desc = await adapter.describeTable(tableName);
+      for (const col of desc.columns ?? []) {
+        existingColumns.add(col.name.toLowerCase());
+      }
+    } catch {
+      // ignore
     }
   }
 
@@ -206,7 +243,22 @@ export async function validateColumnsExist(
     }
 
     const unquoted = unquoteIdentifier(col).toLowerCase();
-    if (!existingColumns.has(colNameToCheck.toLowerCase()) && !existingColumns.has(unquoted)) {
+    if (!existingColumns.has(colNameToCheck.toLowerCase()) && !existingColumns.has(unquoted) && !existingColumns.has(col.toLowerCase())) {
+      // One last check: try describeTable if we haven't already
+      try {
+        const desc = await adapter.describeTable(tableName);
+        const exists = (desc.columns ?? []).some((c) => {
+          const cName = c.name.toLowerCase();
+          return cName === colNameToCheck.toLowerCase() || cName === unquoted || cName === col.toLowerCase();
+        });
+        if (exists) {
+          existingColumns.add(colNameToCheck.toLowerCase());
+          continue;
+        }
+      } catch {
+        // ignore
+      }
+
       throw new ResourceNotFoundError(
         `Column '${colNameToCheck}' not found in table '${tableName}'`,
         "COLUMN_NOT_FOUND",
