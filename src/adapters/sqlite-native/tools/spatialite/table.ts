@@ -294,7 +294,7 @@ export function createSpatialTableTool(
           // Add geometry column using SpatiaLite
           // NOTE: AddGeometryColumn is a SELECT function, must use executeReadQuery
           const addResult = await adapter.executeReadQuery(
-            `SELECT AddGeometryColumn(?, ?, ?, ?, ?) as res`,
+            `SELECT AddGeometryColumn(?, ?, CAST(? AS INTEGER), ?, ?) as res`,
             [input.tableName, input.geometryColumn, input.srid, geometryType, dimension],
           );
           

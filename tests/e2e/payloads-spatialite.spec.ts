@@ -71,8 +71,6 @@ test.describe("Payload Contracts: SpatiaLite", () => {
         },
       );
 
-      console.log("PAYLOAD CREATION FAILED WITH:", payload);
-
       expectSuccess(payload);
       expect(typeof payload.message).toBe("string");
       expect(payload.tableName).toBe("_e2e_spatial_test");
