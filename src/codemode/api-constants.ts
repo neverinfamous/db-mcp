@@ -54,6 +54,9 @@ export const METHOD_ALIASES: Record<string, Record<string, string>> = {
     detectBloat: "statsDetectBloat",
     detectSchemaRisks: "statsDetectSchemaRisks",
     sample: "statsSample",
+    windowLag: "windowLagLead",
+    windowLead: "windowLagLead",
+    windowMovingAverage: "windowMovingAvg",
   },
   vector: {
     find: "search",
@@ -330,12 +333,14 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
   windowPercentRank: ["table", "partitionBy", "orderBy"],
   windowCumeDist: ["table", "partitionBy", "orderBy"],
   windowNtile: ["table", "buckets", "partitionBy", "orderBy"],
-  windowLag: ["table", "column", "offset", "default", "partitionBy", "orderBy"],
-  windowLead: ["table", "column", "offset", "default", "partitionBy", "orderBy"],
+  windowLagLead: ["table", "column", "orderBy", "direction", "offset", "defaultValue", "partitionBy"],
+  windowLag: ["table", "column", "orderBy", "direction", "offset", "defaultValue", "partitionBy"],
+  windowLead: ["table", "column", "orderBy", "direction", "offset", "defaultValue", "partitionBy"],
   windowFirstValue: ["table", "column", "partitionBy", "orderBy"],
   windowLastValue: ["table", "column", "partitionBy", "orderBy"],
   windowNthValue: ["table", "column", "n", "partitionBy", "orderBy"],
-  windowMovingAverage: ["table", "column", "preceding", "following", "partitionBy", "orderBy"],
+  windowMovingAverage: ["table", "column", "orderBy", "windowSize", "partitionBy"],
+  windowMovingAvg: ["table", "column", "orderBy", "windowSize", "partitionBy"],
   windowRunningTotal: ["table", "column", "partitionBy", "orderBy"],
 
   // Vector
