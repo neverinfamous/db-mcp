@@ -446,7 +446,7 @@ export function createTextSplitTool(adapter: SqliteAdapter): ToolDefinition {
           ? colParsed.table
           : unquoteIdentifier(input.column);
         const quotedCol = quoteSingleIdentifier(colName);
-        let sql = `SELECT rowid as __rowid, ${quotedCol} FROM ${table}`;
+        let sql = `SELECT rowid as __rowid, ${quotedCol} as __col__ FROM ${table}`;
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
           if (whereSql !== "") {
@@ -455,6 +455,9 @@ export function createTextSplitTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
         sql += ` LIMIT ${input.limit}`;
+        if (input.offset !== undefined && input.offset > 0) {
+          sql += ` OFFSET ${input.offset}`;
+        }
 
         let result;
         try {
@@ -505,7 +508,7 @@ export function createTextSplitTool(adapter: SqliteAdapter): ToolDefinition {
                     : i;
             const expectedCol = colName;
             const colKey = Object.keys(row).find(k => k.toLowerCase() === expectedCol.toLowerCase()) || expectedCol;
-            const rawValue = row[colKey];
+            const rawValue = row["__col__"] !== undefined ? row["__col__"] : row[colKey];
             let original: string;
             let parts: string[];
             if (rawValue === null || rawValue === undefined) {
@@ -513,7 +516,7 @@ export function createTextSplitTool(adapter: SqliteAdapter): ToolDefinition {
             } else {
               if (typeof rawValue === "string") {
                 original = rawValue;
-              } else if (rawValue instanceof Uint8Array) {
+              } else if (rawValue instanceof Uint8Array || (typeof Buffer !== "undefined" && Buffer.isBuffer(rawValue))) {
                 const slice = rawValue.length > 30000 ? rawValue.subarray(0, 30000) : rawValue;
                 original = new TextDecoder().decode(slice);
               } else if (typeof rawValue === "object") {
@@ -528,10 +531,14 @@ export function createTextSplitTool(adapter: SqliteAdapter): ToolDefinition {
               if (original.length > 500000) {
                 original = original.substring(0, 500000);
               }
+              const maxSplits = input.maxSplits ?? 100;
               if (input.delimiter === "") {
-                parts = Array.from(original.substring(0, 200)).slice(0, 100);
+                parts = Array.from(original.substring(0, 200)).slice(0, maxSplits);
               } else {
-                parts = original.split(input.delimiter, 100);
+                parts = original.split(input.delimiter, maxSplits);
+              }
+              if (input.trim || input.trimParts) {
+                parts = parts.map(p => p.trim());
               }
               parts = parts.map(p => p.length > 1000 ? p.substring(0, 1000) : p);
             }

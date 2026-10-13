@@ -2,6 +2,7 @@ import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause
 import {
   VALID_TEXT_CASE_MODES,
   VALID_TRIM_MODES,
+  validateTableExists,
   validateColumnExists,
   validateColumnsExist,
 } from "./helpers.js";
@@ -17,7 +18,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { quoteIdentifier, parseTableReference } from "../../../../utils/identifiers.js";
+import { quoteIdentifier, quoteSingleIdentifier, unquoteIdentifier, parseTableReference } from "../../../../utils/identifiers.js";
 import {
   formatHandlerError, isDbMcpError,
   ValidationError,
@@ -48,11 +49,28 @@ export function createTextConcatTool(adapter: SqliteAdapter): ToolDefinition {
         const input = TextConcatSchema.parse(params);
 
         // Validate and quote identifiers, then verify columns exist
-        const table = quoteIdentifier(input.table);
-        const quotedCols = input.columns.map((c) => quoteIdentifier(c));
+        const tableCheck = await validateTableExists(adapter, input.table);
         await validateColumnsExist(adapter, input.table, input.columns);
 
-        const valExprs = quotedCols.map(c => `CASE WHEN json_valid(${c}, 9) THEN json(${c}) ELSE ${c} END AS ${c}`);
+        const table = tableCheck.schema && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
+          ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}`
+          : quoteSingleIdentifier(tableCheck.table);
+
+        const colInfo = input.columns.map((col, idx) => {
+          const colParsed = parseTableReference(col);
+          const colName = colParsed.schema?.toLowerCase() === tableCheck.table.toLowerCase()
+            ? colParsed.table
+            : unquoteIdentifier(col);
+          const quotedCol = quoteSingleIdentifier(colName);
+          const colAlias = `__mcp_concat_${idx}__`;
+          return {
+            colName,
+            quotedCol,
+            colAlias,
+          };
+        });
+
+        const valExprs = colInfo.map(c => `CASE WHEN json_valid(${c.quotedCol}, 9) THEN json(${c.quotedCol}) ELSE ${c.quotedCol} END AS ${quoteSingleIdentifier(c.colAlias)}`);
         let sql = `SELECT rowid as __rowid, ${valExprs.join(", ")} FROM ${table}`;
         if (input.conditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
@@ -62,6 +80,9 @@ export function createTextConcatTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
         sql += ` LIMIT ${input.limit}`;
+        if (input.offset !== undefined && input.offset > 0) {
+          sql += ` OFFSET ${input.offset}`;
+        }
 
         let result;
         try {
@@ -74,16 +95,16 @@ export function createTextConcatTool(adapter: SqliteAdapter): ToolDefinition {
             isRowidError = true;
           }
           if (isRowidError) {
-            const parsedRef = parseTableReference(input.table);
-            const pragmaTable = quoteIdentifier(parsedRef.table);
-            const pragmaSchema = parsedRef.schema ? quoteIdentifier(parsedRef.schema) + "." : "";
-            const tableInfo = await adapter.executeReadQuery(`PRAGMA ${pragmaSchema}table_info(${pragmaTable})`);
+            const pragmaQuery = tableCheck.schema && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
+              ? `PRAGMA ${quoteSingleIdentifier(tableCheck.schema)}.table_info(${quoteSingleIdentifier(tableCheck.table)})`
+              : `PRAGMA table_info(${quoteSingleIdentifier(tableCheck.table)})`;
+            const tableInfo = await adapter.executeReadQuery(pragmaQuery);
             const pkCols = tableInfo.rows?.filter((r) => "pk" in r && Number(r['pk']) > 0).sort((a, b) => Number(a['pk']) - Number(b['pk'])) ?? [];
             let fallbackSql;
             if (pkCols.length > 0) {
               const pkExpr = pkCols.length === 1
-                ? quoteIdentifier(typeof pkCols[0]?.["name"] === "string" ? pkCols[0]["name"] : "")
-                : `json_array(${pkCols.map(c => `quote(${quoteIdentifier(typeof c["name"] === "string" ? c["name"] : "")})`).join(", ")})`;
+                ? quoteSingleIdentifier(typeof pkCols[0]?.["name"] === "string" ? pkCols[0]["name"] : "")
+                : `json_array(${pkCols.map(c => `quote(${quoteSingleIdentifier(typeof c["name"] === "string" ? c["name"] : "")})`).join(", ")})`;
               fallbackSql = sql.replace("rowid as id, ", `${pkExpr} as id, `).replace("rowid as __rowid, ", `${pkExpr} as __rowid, `);
             } else {
               fallbackSql = sql.replace("rowid as id, ", "").replace("rowid as __rowid, ", "");
@@ -96,15 +117,13 @@ export function createTextConcatTool(adapter: SqliteAdapter): ToolDefinition {
         const rows = result.rows ?? [];
         const outputRows = rows.map((r, i) => {
           const parts = [];
-          for (const col of input.columns) {
-            const expectedCol = parseTableReference(col).table;
-            const colKey = Object.keys(r).find(k => k.toLowerCase() === expectedCol.toLowerCase()) || expectedCol;
-            const val = r[colKey];
+          for (const c of colInfo) {
+            const val = r[c.colAlias] !== undefined ? r[c.colAlias] : r[c.colName];
             if (val !== null && val !== undefined) {
               let strVal: string;
               if (typeof val === "string") {
                 strVal = val;
-              } else if (val instanceof Uint8Array) {
+              } else if (val instanceof Uint8Array || (typeof Buffer !== "undefined" && Buffer.isBuffer(val))) {
                 const slice = val.length > 300000 ? val.subarray(0, 300000) : val;
                 strVal = new TextDecoder().decode(slice);
               } else if (typeof val === "object") {

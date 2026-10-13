@@ -11,6 +11,13 @@ const coerceNumber = (val: unknown): unknown => {
   }
   return val;
 };
+const coerceBoolean = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    if (val.toLowerCase() === "true") return true;
+    if (val.toLowerCase() === "false") return false;
+  }
+  return val;
+};
 export const TextNormalizeOutputSchema = z
   .object({
     success: z.boolean(),
@@ -97,6 +104,10 @@ export const TextSplitSchema = z.object({
     .optional()
     .describe("Deprecated: Use conditions instead"),
   limit: z.preprocess(coerceNumber, z.number().int().min(1).max(10000).optional().default(100)).describe("Maximum number of rows to return"),
+  offset: z.preprocess(coerceNumber, z.number().int().min(0).optional().describe("Offset for pagination")),
+  maxSplits: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().describe("Maximum number of splits per text value")),
+  trim: z.preprocess(coerceBoolean, z.boolean().optional().default(false).describe("Whether to trim whitespace from split parts")),
+  trimParts: z.preprocess(coerceBoolean, z.boolean().optional().describe("Alias for trim")),
 });
 
 export const TextConcatSchema = z.object({
@@ -119,6 +130,7 @@ export const TextConcatSchema = z.object({
     .optional()
     .describe("Deprecated: Use conditions instead"),
   limit: z.preprocess(coerceNumber, z.number().int().min(1).max(10000).optional().default(100)).describe("Maximum number of rows to return"),
+  offset: z.preprocess(coerceNumber, z.number().int().min(0).optional().describe("Offset for pagination")),
 });
 
 export const TextReplaceSchema = z.object({
