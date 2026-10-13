@@ -217,6 +217,8 @@ export const WindowMovingAvgOutputSchema = z
     success: z.boolean(),
     valueColumn: z.string().optional(),
     windowSize: z.number().optional(),
+    preceding: z.number().optional(),
+    following: z.number().optional(),
     rowCount: z.number().optional(),
     rows: z.array(MovingAvgResultSchema).optional(),
     hint: z.string().optional(),

@@ -4,7 +4,7 @@ import type {
 } from "../../../../types/index.js";
 import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
 import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
-import { quoteIdentifier } from "../../../../utils/index.js";
+import { quoteSingleIdentifier, unquoteIdentifier } from "../../../../utils/index.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import { resolveAliases } from "../../../sqlite/types.js";
@@ -41,10 +41,10 @@ export function createRunningTotalTool(
       const queryParams: unknown[] = [];
       try {
         const input = RunningTotalSchema.parse(
-          resolveAliases(params, { valueColumn: "column", tableName: "table" }),
+          resolveAliases(params, { valueColumn: "column", targetColumn: "column", tableName: "table" }),
         );
 
-        await validateWindowTableExists(adapter, input.table);
+        const tableCheck = await validateWindowTableExists(adapter, input.table);
         await validateColumnInTable(adapter, input.table, input.column);
         await validateNumericColumn(adapter, input.table, input.column);
         await validateOrderByColumns(adapter, input.table, input.orderBy);
@@ -65,8 +65,8 @@ export function createRunningTotalTool(
 
         let sql = `
                 SELECT ${columns},
-                    SUM(${quoteIdentifier(input.column)}) OVER (${partition} ORDER BY ${orderByExpr} ROWS UNBOUNDED PRECEDING) as running_total
-                FROM ${quoteIdentifier(input.table)}
+                    SUM(${quoteSingleIdentifier(unquoteIdentifier(input.column))}) OVER (${partition} ORDER BY ${orderByExpr} ROWS UNBOUNDED PRECEDING) as running_total
+                FROM ${tableCheck.schema ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}` : quoteSingleIdentifier(tableCheck.table)}
             `;
 
         if (input.conditions || ('whereClause' in input && input.whereClause)) {
@@ -83,6 +83,9 @@ export function createRunningTotalTool(
           ? `ORDER BY ${sanitizePartitionBy(input.partitionBy)}, ${orderByExpr}`
           : `ORDER BY ${orderByExpr}`;
         sql += ` ${outerOrderBy} LIMIT ${input.limit}`;
+        if (input.offset !== undefined && input.offset > 0) {
+          sql += ` OFFSET ${input.offset}`;
+        }
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 

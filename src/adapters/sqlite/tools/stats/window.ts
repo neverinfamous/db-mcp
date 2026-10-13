@@ -338,15 +338,15 @@ export function createWindowRunningTotalTool(adapter: SqliteAdapter): ToolDefini
     annotations: readOnly("Window Running Total"),
     handler: async (params: unknown) => {
       try {
-        const aliasedParams = resolveAliases(params, { tableName: "table" });
+        const aliasedParams = resolveAliases(params, { valueColumn: "column", targetColumn: "column", tableName: "table" });
         const input = WindowRunningTotalSchema.parse(aliasedParams);
         const queryParams: unknown[] = [];
         const tableCheck = await validateTableExists(adapter, input.table);
 
-        const table = quoteSingleIdentifier(tableCheck.table);
+        const table = tableCheck.schema ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}` : quoteSingleIdentifier(tableCheck.table);
         const col = quoteSingleIdentifier(unquoteIdentifier(input.column));
         const partitionSql = input.partitionBy ? `PARTITION BY ${sanitizePartitionBy(input.partitionBy)}` : "";
-        const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${sanitizeOrderByExpr(input.orderBy)})`;
+        const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${sanitizeOrderByExpr(input.orderBy)} ROWS UNBOUNDED PRECEDING)`;
 
         const { columnList, hint } = await getWindowColumnList(adapter, input.table, input.selectColumns);
 
@@ -362,6 +362,7 @@ export function createWindowRunningTotalTool(adapter: SqliteAdapter): ToolDefini
           }
         }
         if (input.limit) sql += ` LIMIT ${input.limit}`;
+        if (input.offset !== undefined && input.offset > 0) sql += ` OFFSET ${input.offset}`;
 
         const result = await adapter.executeReadQuery(sql, queryParams);
         return { success: true, valueColumn: input.column, rowCount: result.rows?.length ?? 0, rows: result.rows?.map(row => { const formatted: Record<string, unknown> = {}; for (const k in row) { formatted[k] = formatCellValue(row[k]); } return formatted; }) ?? [], ...(hint ? { hint } : {}) };
@@ -383,15 +384,27 @@ export function createWindowMovingAvgTool(adapter: SqliteAdapter): ToolDefinitio
     annotations: readOnly("Window Moving Average"),
     handler: async (params: unknown) => {
       try {
-        const aliasedParams = resolveAliases(params, { tableName: "table" });
+        const aliasedParams = resolveAliases(params, { valueColumn: "column", targetColumn: "column", tableName: "table" });
         const input = WindowMovingAvgSchema.parse(aliasedParams);
         const queryParams: unknown[] = [];
         const tableCheck = await validateTableExists(adapter, input.table);
 
-        const table = quoteSingleIdentifier(tableCheck.table);
+        const table = tableCheck.schema ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}` : quoteSingleIdentifier(tableCheck.table);
         const col = quoteSingleIdentifier(unquoteIdentifier(input.column));
         const partitionSql = input.partitionBy ? `PARTITION BY ${sanitizePartitionBy(input.partitionBy)}` : "";
-        const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${sanitizeOrderByExpr(input.orderBy)} ROWS BETWEEN ${input.windowSize - 1} PRECEDING AND CURRENT ROW)`;
+        const preceding = input.preceding ?? (input.windowSize - 1);
+        const following = input.following ?? 0;
+        let frameClause = "";
+        if (preceding > 0 && following > 0) {
+          frameClause = `ROWS BETWEEN ${preceding} PRECEDING AND ${following} FOLLOWING`;
+        } else if (preceding > 0 && following === 0) {
+          frameClause = `ROWS BETWEEN ${preceding} PRECEDING AND CURRENT ROW`;
+        } else if (preceding === 0 && following > 0) {
+          frameClause = `ROWS BETWEEN CURRENT ROW AND ${following} FOLLOWING`;
+        } else {
+          frameClause = `ROWS BETWEEN CURRENT ROW AND CURRENT ROW`;
+        }
+        const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${sanitizeOrderByExpr(input.orderBy)} ${frameClause})`;
 
         const { columnList, hint } = await getWindowColumnList(adapter, input.table, input.selectColumns);
 
@@ -407,9 +420,10 @@ export function createWindowMovingAvgTool(adapter: SqliteAdapter): ToolDefinitio
           }
         }
         if (input.limit) sql += ` LIMIT ${input.limit}`;
+        if (input.offset !== undefined && input.offset > 0) sql += ` OFFSET ${input.offset}`;
 
         const result = await adapter.executeReadQuery(sql, queryParams);
-        return { success: true, valueColumn: input.column, windowSize: input.windowSize, rowCount: result.rows?.length ?? 0, rows: result.rows?.map(row => { const formatted: Record<string, unknown> = {}; for (const k in row) { formatted[k] = formatCellValue(row[k]); } return formatted; }) ?? [], ...(hint ? { hint } : {}) };
+        return { success: true, valueColumn: input.column, windowSize: input.windowSize, ...(input.preceding !== undefined ? { preceding: input.preceding } : {}), ...(input.following !== undefined ? { following: input.following } : {}), rowCount: result.rows?.length ?? 0, rows: result.rows?.map(row => { const formatted: Record<string, unknown> = {}; for (const k in row) { formatted[k] = formatCellValue(row[k]); } return formatted; }) ?? [], ...(hint ? { hint } : {}) };
       } catch (error: unknown) {
         return formatHandlerError(error);
       }

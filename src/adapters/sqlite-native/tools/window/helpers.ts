@@ -45,6 +45,28 @@ export async function validateWindowTableExists(
   table: string,
 ): Promise<{ schema?: string; table: string }> {
   const { parseTableReference, unquoteIdentifier } = await import("../../../../utils/identifiers.js");
+  const unquoted = unquoteIdentifier(table);
+
+  // Check pragma_table_list first for exact table name match (handles tables with dots like "dot.test")
+  try {
+    const listCheck = await adapter.executeReadQuery(
+      `SELECT schema, name FROM pragma_table_list WHERE type IN ('table', 'view', 'virtual', 'shadow') AND (LOWER(name) = LOWER(?) OR LOWER(name) = LOWER(?))`,
+      [table, unquoted]
+    );
+    if (listCheck.rows !== undefined && listCheck.rows.length > 0) {
+      const firstRow = listCheck.rows[0];
+      if (typeof firstRow === "object" && firstRow !== null) {
+        const rawSchema = "schema" in firstRow ? firstRow["schema"] : undefined;
+        const rawName = "name" in firstRow ? firstRow["name"] : undefined;
+        const schemaName = typeof rawSchema === "string" && rawSchema.length > 0 ? rawSchema : undefined;
+        const tableName = typeof rawName === "string" && rawName.length > 0 ? rawName : unquoted;
+        return schemaName !== undefined ? { schema: schemaName, table: tableName } : { table: tableName };
+      }
+    }
+  } catch {
+    // pragma_table_list may not exist on older SQLite versions
+  }
+
   const { schema, table: tableName } = parseTableReference(table);
   // Use quoteIdentifier to validate length and basic safety
   quoteIdentifier(tableName);
@@ -64,13 +86,16 @@ export async function validateWindowTableExists(
   }
 
   // Fallback: check if table contains literal dots or unquoted lookup in pragma_table_info
-  const unquoted = unquoteIdentifier(table);
-  result = await adapter.executeReadQuery(
-    `SELECT 1 FROM pragma_table_info(?) LIMIT 1`,
-    [unquoted]
-  );
-  if (result.rows && result.rows.length > 0) {
-    return { table: unquoted };
+  try {
+    result = await adapter.executeReadQuery(
+      `SELECT 1 FROM pragma_table_info(?) LIMIT 1`,
+      [unquoted]
+    );
+    if (result?.rows && result.rows.length > 0) {
+      return { table: unquoted };
+    }
+  } catch {
+    // Ignore error
   }
 
   // Fallback: check sqlite_master
@@ -107,25 +132,30 @@ export async function validateColumnInTable(
   const { schema, table: tableName } = parseTableReference(table);
   const unquotedTable = unquoteIdentifier(table);
   const unquotedCol = unquoteIdentifier(column);
+  const colNameToCheck = parseTableReference(column).table;
   // Use quoteIdentifier to validate length and basic safety
   quoteIdentifier(unquotedCol);
 
   let tableInfo: { rows?: unknown[] } | undefined;
   try {
     tableInfo = await adapter.executeReadQuery(
-      `SELECT name FROM pragma_table_info(?, ?) WHERE name COLLATE NOCASE = ? OR name COLLATE NOCASE = ?`,
-      [tableName, schema ?? null, column, unquotedCol]
+      `SELECT name FROM pragma_table_info(?, ?) WHERE name COLLATE NOCASE = ? OR name COLLATE NOCASE = ? OR name COLLATE NOCASE = ?`,
+      [tableName, schema ?? null, column, unquotedCol, colNameToCheck]
     );
   } catch {
     // Schema may not exist (e.g., table with literal dot)
   }
   if (!tableInfo?.rows || tableInfo.rows.length === 0) {
-    tableInfo = await adapter.executeReadQuery(
-      `SELECT name FROM pragma_table_info(?) WHERE name COLLATE NOCASE = ? OR name COLLATE NOCASE = ?`,
-      [unquotedTable, column, unquotedCol]
-    );
+    try {
+      tableInfo = await adapter.executeReadQuery(
+        `SELECT name FROM pragma_table_info(?) WHERE name COLLATE NOCASE = ? OR name COLLATE NOCASE = ? OR name COLLATE NOCASE = ?`,
+        [unquotedTable, column, unquotedCol, colNameToCheck]
+      );
+    } catch {
+      // Ignore
+    }
   }
-  if (!tableInfo.rows || tableInfo.rows.length === 0) {
+  if (!tableInfo?.rows || tableInfo.rows.length === 0) {
     throw new ResourceNotFoundError(
       `Column '${column}' not found in table '${table}'`,
       "COLUMN_NOT_FOUND",
@@ -278,10 +308,14 @@ export async function resolveSelectColumns(
     // Schema may not exist (e.g., table with literal dot)
   }
   if (!tableInfo?.rows || tableInfo.rows.length === 0) {
-    tableInfo = await adapter.executeReadQuery(
-      `SELECT * FROM pragma_table_info(?)`,
-      [unquotedTable]
-    );
+    try {
+      tableInfo = await adapter.executeReadQuery(
+        `SELECT * FROM pragma_table_info(?)`,
+        [unquotedTable]
+      );
+    } catch {
+      // Ignore
+    }
   }
 
   const TEXT_TYPES = new Set([
@@ -322,7 +356,7 @@ export async function resolveSelectColumns(
   const excluded: string[] = [];
   const included: string[] = [];
 
-  for (const c of tableInfo.rows ?? []) {
+  for (const c of tableInfo?.rows ?? []) {
     const colName = rowString(c, "name");
     const colType = rowString(c, "type").toLowerCase();
     const nameLower = colName.toLowerCase();
@@ -522,10 +556,14 @@ export async function validateNumericColumn(
     // Schema may not exist (e.g., table with literal dot)
   }
   if (!tableInfo?.rows || tableInfo.rows.length === 0) {
-    tableInfo = await adapter.executeReadQuery(
-      `SELECT * FROM pragma_table_info(?)`,
-      [unquotedTable]
-    );
+    try {
+      tableInfo = await adapter.executeReadQuery(
+        `SELECT * FROM pragma_table_info(?)`,
+        [unquotedTable]
+      );
+    } catch {
+      // Ignore
+    }
   }
   const columnMap = new Map(
     (tableInfo?.rows ?? []).map((c) => [
@@ -533,7 +571,9 @@ export async function validateNumericColumn(
       rowString(c, 'type').toLowerCase(),
     ]),
   );
-  const colType = columnMap.get(columnName.toLowerCase()) ?? '';
+  const unquotedCol = unquoteIdentifier(columnName).toLowerCase();
+  const parsedCol = parseTableReference(columnName).table.toLowerCase();
+  const colType = columnMap.get(columnName.toLowerCase()) ?? columnMap.get(unquotedCol) ?? columnMap.get(parsedCol) ?? '';
 
   if (!isNumericType(colType)) {
     throw new ValidationError(

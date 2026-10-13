@@ -139,6 +139,10 @@ export const RunningTotalSchema = z.object({
     coerceNumber,
     z.number().int().min(1).max(1000).optional().default(20).describe("Maximum rows to return"),
   ),
+  offset: z.preprocess(
+    coerceNumber,
+    z.number().int().min(0).optional().describe("Number of rows to skip"),
+  ),
 });
 
 export const MovingAverageSchema = z.object({
@@ -154,6 +158,14 @@ export const MovingAverageSchema = z.object({
       .optional()
       .default(7)
       .describe("Number of rows in the moving window (default: 7)"),
+  ),
+  preceding: z.preprocess(
+    coerceNumber,
+    z.number().int().min(0).optional().describe("Number of preceding rows in the moving window"),
+  ),
+  following: z.preprocess(
+    coerceNumber,
+    z.number().int().min(0).optional().describe("Number of following rows in the moving window"),
   ),
   partitionBy: z.string().trim().min(1).optional().describe("Column(s) to partition by"),
   selectColumns: z
@@ -173,6 +185,10 @@ export const MovingAverageSchema = z.object({
   limit: z.preprocess(
     coerceNumber,
     z.number().int().min(1).max(1000).optional().default(20).describe("Maximum rows to return"),
+  ),
+  offset: z.preprocess(
+    coerceNumber,
+    z.number().int().min(0).optional().describe("Number of rows to skip"),
   ),
 });
 

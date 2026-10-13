@@ -64,6 +64,9 @@ export const METHOD_ALIASES: Record<string, Record<string, string>> = {
     windowLag: "windowLagLead",
     windowLead: "windowLagLead",
     windowMovingAverage: "windowMovingAvg",
+    runningTotal: "windowRunningTotal",
+    movingAvg: "windowMovingAvg",
+    movingAverage: "windowMovingAvg",
   },
   vector: {
     find: "search",
@@ -366,7 +369,10 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
   windowNthValue: ["table", "column", "n", "orderBy", "partitionBy"],
   windowMovingAverage: ["table", "column", "orderBy", "windowSize", "partitionBy"],
   windowMovingAvg: ["table", "column", "orderBy", "windowSize", "partitionBy"],
+  movingAverage: ["table", "column", "orderBy", "windowSize", "partitionBy"],
+  movingAvg: ["table", "column", "orderBy", "windowSize", "partitionBy"],
   windowRunningTotal: ["table", "column", "orderBy", "partitionBy"],
+  runningTotal: ["table", "column", "orderBy", "partitionBy"],
 
   // Vector
   "vector.createTable": ["tableName", "dimensions", "additionalColumns"],
