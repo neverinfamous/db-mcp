@@ -2,6 +2,7 @@ import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause
 import {
   validateColumnExists,
   validateColumnsExist,
+  validateTableExists,
   formatCellValue,
 } from "./helpers.js";
 
@@ -12,7 +13,11 @@ import type {
 } from "../../../../types/index.js";
 import { resolveAliases } from "../../types.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { quoteIdentifier } from "../../../../utils/index.js";
+import {
+  quoteSingleIdentifier,
+  parseTableReference,
+  unquoteIdentifier,
+} from "../../../../utils/index.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -49,6 +54,7 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
         if (tableName === undefined || tableName === null) throw new ValidationError("table is required");
         if (columnName === undefined || columnName === null) throw new ValidationError("column is required");
 
+        const tableCheck = await validateTableExists(adapter, tableName);
         await validateColumnExists(adapter, tableName, columnName);
         if (input.selectColumns && input.selectColumns.length > 0) {
           const colsToValidate = input.selectColumns.filter(c => c !== "*");
@@ -57,8 +63,14 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
 
-        const table = quoteIdentifier(tableName);
-        const column = quoteIdentifier(columnName);
+        const table = tableCheck.schema && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
+          ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}`
+          : quoteSingleIdentifier(tableCheck.table);
+
+        const colParsed = parseTableReference(columnName);
+        const column = (colParsed.schema?.toLowerCase() === tableCheck.table.toLowerCase())
+          ? quoteSingleIdentifier(colParsed.table)
+          : quoteSingleIdentifier(unquoteIdentifier(columnName));
         const order = (input.direction ?? input.orderDirection).toUpperCase();
 
         let columnList: string;
@@ -67,7 +79,14 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
         if (input.selectColumns && input.selectColumns.length > 0) {
           // Explicit column selection — use as-is
           columnList = input.selectColumns
-            .map((col) => (col === "*" ? "*" : quoteIdentifier(col)))
+            .map((col) => {
+              if (col === "*") return "*";
+              const parsed = parseTableReference(col);
+              if (parsed.schema?.toLowerCase() === tableCheck.table.toLowerCase()) {
+                return quoteSingleIdentifier(parsed.table);
+              }
+              return quoteSingleIdentifier(unquoteIdentifier(col));
+            })
             .join(", ");
         } else {
           // Auto-limit: exclude TEXT/BLOB columns likely to hold long content
@@ -147,7 +166,13 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
               );
             }
             columnList = included
-              .map((col) => quoteIdentifier(col))
+              .map((col) => {
+                const parsed = parseTableReference(col);
+                if (parsed.schema?.toLowerCase() === tableCheck.table.toLowerCase()) {
+                  return quoteSingleIdentifier(parsed.table);
+                }
+                return quoteSingleIdentifier(unquoteIdentifier(col));
+              })
               .join(", ");
             hint = `Excluded ${excluded.length} long-content column(s) (${excluded.join(", ")}) to reduce payload. Use selectColumns to override.`;
           } else {

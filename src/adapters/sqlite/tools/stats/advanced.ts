@@ -18,7 +18,12 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { quoteIdentifier } from "../../../../utils/index.js";
+import {
+  quoteIdentifier,
+  quoteSingleIdentifier,
+  parseTableReference,
+  unquoteIdentifier,
+} from "../../../../utils/index.js";
 import {
   formatHandlerError,
   ResourceNotFoundError,
@@ -67,10 +72,17 @@ export function createDistinctValuesTool(
         if (tableName === undefined || tableName === null) throw new ValidationError("table is required");
         if (columnName === undefined || columnName === null) throw new ValidationError("column is required");
 
+        const tableCheck = await validateTableExists(adapter, tableName);
         await validateColumnExists(adapter, tableName, columnName);
 
-        const table = quoteIdentifier(tableName);
-        const column = quoteIdentifier(columnName);
+        const table = tableCheck.schema && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
+          ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}`
+          : quoteSingleIdentifier(tableCheck.table);
+
+        const colParsed = parseTableReference(columnName);
+        const column = (colParsed.schema?.toLowerCase() === tableCheck.table.toLowerCase())
+          ? quoteSingleIdentifier(colParsed.table)
+          : quoteSingleIdentifier(unquoteIdentifier(columnName));
 
         let sql = `SELECT DISTINCT ${column} as value FROM ${table}`;
         let whereSqlStr = "";
@@ -268,10 +280,17 @@ export function createFrequencyTool(adapter: SqliteAdapter): ToolDefinition {
         const input = FrequencySchema.parse(aliasedParams);
         const queryParams: unknown[] = [];
 
+        const tableCheck = await validateTableExists(adapter, input.table);
         await validateColumnExists(adapter, input.table, input.column);
 
-        const table = quoteIdentifier(input.table);
-        const column = quoteIdentifier(input.column);
+        const table = tableCheck.schema && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
+          ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}`
+          : quoteSingleIdentifier(tableCheck.table);
+
+        const colParsed = parseTableReference(input.column);
+        const column = (colParsed.schema?.toLowerCase() === tableCheck.table.toLowerCase())
+          ? quoteSingleIdentifier(colParsed.table)
+          : quoteSingleIdentifier(unquoteIdentifier(input.column));
 
         let sql = `SELECT ${column} as value, COUNT(*) as frequency
                   FROM ${table}`;
