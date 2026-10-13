@@ -403,10 +403,18 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
   execute: "statements",
 
   // Introspection
+  dependencyGraph: "table",
+  deps: "table",
+  topologicalSort: "direction",
+  toposort: "direction",
   cascadeSimulator: "table",
   constraintAnalysis: "table",
   migrationRisks: "statements",
   storageAnalysis: "limit",
+  indexAudit: "table",
+  queryPlan: ["sql", "parameters"],
+  schemaSnapshot: "sections",
+  schemaDiff: ["baseline", "target"],
 
   // Migration
   migrationRollback: "id",

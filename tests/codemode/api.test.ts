@@ -219,6 +219,36 @@ describe("codemode api", () => {
       );
     });
 
+    it("should handle introspection positional arguments for dependencyGraph and topologicalSort", async () => {
+      const depGraphTool: ToolDefinition = {
+        name: "sqlite_dependency_graph",
+        description: "Dependency graph",
+        group: "introspection",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const topoTool: ToolDefinition = {
+        name: "sqlite_topological_sort",
+        description: "Topological sort",
+        group: "introspection",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const api = createSqliteApi([depGraphTool, topoTool]);
+
+      await api.introspection.dependencyGraph("test_orders");
+      expect(depGraphTool.handler).toHaveBeenCalledWith(
+        { table: "test_orders" },
+        expect.any(Object),
+      );
+
+      await api.introspection.topologicalSort("drop");
+      expect(topoTool.handler).toHaveBeenCalledWith(
+        { direction: "drop" },
+        expect.any(Object),
+      );
+    });
+
     it("should handle vacuum positional arguments", async () => {
       const vacuumTool: ToolDefinition = {
         name: "sqlite_vacuum",
