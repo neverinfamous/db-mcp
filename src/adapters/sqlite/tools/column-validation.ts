@@ -85,9 +85,14 @@ export async function validateTableExists(
     );
   }
 
+  const rowSchema =
+    typeof resolvedRow["schema"] === "string" ? resolvedRow["schema"] : "";
+  const rowName =
+    typeof resolvedRow["name"] === "string" ? resolvedRow["name"] : "";
+
   return {
-    schema: String(resolvedRow["schema"]),
-    table: String(resolvedRow["name"])
+    schema: rowSchema !== "" && rowSchema !== "undefined" ? rowSchema : (schema ?? ""),
+    table: rowName !== "" && rowName !== "undefined" ? rowName : table,
   };
 }
 

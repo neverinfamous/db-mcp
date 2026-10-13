@@ -31,19 +31,23 @@ function createMockAdapter(columns: Array<{ name: string; type: string }>) {
     (sql: string, params?: unknown[]) => {
       // Table existence check (validateTableExists)
       if (sql.includes("pragma_table_list")) {
-        return Promise.resolve({ rows: [{ "1": 1 }] });
+        return Promise.resolve({ rows: [{ schema: "main", name: "test" }] });
       }
-      // Column existence check (validateColumnExists → pragma_table_info)
+      // Column existence check (validateColumnExists / validateColumnsExist → pragma_table_info)
       if (sql.includes("pragma_table_info") || sql.includes("pragma_table_xinfo")) {
-        // With param binding, the column name is in params[1]
+        // If query does not filter by name (e.g. validateColumnsExist), return all columns
+        if (!sql.includes("WHERE") && !sql.includes("where")) {
+          return Promise.resolve({ rows: columns.map((c) => ({ name: c.name })) });
+        }
+        // With param binding in WHERE LOWER(name) = LOWER(?), the column name is the last parameter
         const requestedCol =
-          params?.[1] ??
+          (params && params.length > 0 ? (params[params.length - 1] as string) : undefined) ??
           // Fallback: extract from SQL if not using params
           /name\s*=\s*'([^']+)'/i.exec(sql)?.[1];
         
         if (!requestedCol) {
           // Return all columns if no specific column is requested
-          return Promise.resolve({ rows: columns.map(c => ({ name: c.name })) });
+          return Promise.resolve({ rows: columns.map((c) => ({ name: c.name })) });
         }
         
         const found = columns.find((c) => c.name === requestedCol);
