@@ -424,6 +424,43 @@ export function createCreateTriggerTool(
 
 
 
+      // Check if trigger already exists (when using IF NOT EXISTS)
+      let triggerExisted = false;
+      if (input.ifNotExists) {
+        try {
+          const triggerTargetSchema = input.temporary ? "temp" : (parsedName.schema ?? schemaPrefix ?? null);
+          let checkQuery: string;
+          let checkParams: string[];
+
+          if (triggerTargetSchema) {
+            if (triggerTargetSchema.toLowerCase() === "temp") {
+              checkQuery = `SELECT tbl_name FROM sqlite_temp_master WHERE type='trigger' AND name=? COLLATE NOCASE`;
+            } else {
+              checkQuery = `SELECT tbl_name FROM ${quoteIdentifier(triggerTargetSchema)}.sqlite_master WHERE type='trigger' AND name=? COLLATE NOCASE`;
+            }
+            checkParams = [actualTriggerName];
+          } else {
+            const dbsResult = await adapter.executeReadQuery("pragma database_list");
+            const schemas = (dbsResult.rows ?? []).map((row) => rowString(row, "name"));
+            const queries = schemas.map((schema) => {
+              if (schema.toLowerCase() === "temp") {
+                return `SELECT tbl_name FROM sqlite_temp_master WHERE type='trigger' AND name=? COLLATE NOCASE`;
+              }
+              return `SELECT tbl_name FROM ${quoteIdentifier(schema)}.sqlite_master WHERE type='trigger' AND name=? COLLATE NOCASE`;
+            });
+            checkQuery = queries.join(" UNION ALL ");
+            checkParams = Array.from({ length: schemas.length }, () => actualTriggerName);
+          }
+
+          const existsResult = await adapter.executeReadQuery(checkQuery, checkParams);
+          if (existsResult.rows !== undefined && existsResult.rows.length > 0) {
+            triggerExisted = true;
+          }
+        } catch {
+          // If existence check query fails, continue to executeQuery
+        }
+      }
+
       try {
         // Build CREATE TRIGGER SQL
         const parts: string[] = ["CREATE"];
@@ -496,7 +533,9 @@ export function createCreateTriggerTool(
 
         return {
           success: true,
-          message: `Trigger '${input.name}' created on table '${input.table}'`,
+          message: triggerExisted
+            ? `Trigger '${input.name}' already exists (no changes made)`
+            : `Trigger '${input.name}' created on table '${input.table}'`,
           sql,
         };
       } catch (error: unknown) {
@@ -522,7 +561,7 @@ export function createDropTriggerTool(adapter: SqliteAdapter): ToolDefinition {
       let input;
       try {
         input = DropTriggerSchema.parse(
-          resolveAliases(params, { triggerName: "name" }),
+          resolveAliases(params, { triggerName: "name", trigger: "name" }),
         );
       } catch (error: unknown) {
         return formatHandlerError(error);

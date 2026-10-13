@@ -130,6 +130,7 @@ export const DropTriggerSchema = z.preprocess(
   z.object({
     name: z.string().describe("Trigger name to drop"),
     triggerName: z.string().optional().describe("Alias for name"),
+    trigger: z.string().optional().describe("Alias for name"),
     ifExists: z.preprocess(
       coerceBoolean,
       z.boolean().optional().default(false)
