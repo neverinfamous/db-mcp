@@ -612,6 +612,106 @@ describe("codemode api", () => {
         expect.any(Object),
       );
     });
+
+    it("should correctly map windowNtile and statsSample positional arguments", async () => {
+      const ntileTool: ToolDefinition = {
+        name: "sqlite_window_ntile",
+        description: "Window Ntile",
+        group: "stats",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const sampleTool: ToolDefinition = {
+        name: "sqlite_stats_sample",
+        description: "Random sample",
+        group: "stats",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const api = createSqliteApi([ntileTool, sampleTool]);
+
+      // 3 args for windowNtile: table, buckets, orderBy
+      await (api.stats as any).windowNtile(
+        "test_products",
+        4,
+        "price DESC",
+      );
+      expect(ntileTool.handler).toHaveBeenCalledWith(
+        expect.objectContaining({
+          table: "test_products",
+          buckets: 4,
+          orderBy: "price DESC",
+        }),
+        expect.any(Object),
+      );
+
+      // 4 args for windowNtile: table, buckets, partitionBy, orderBy
+      await (api.stats as any).windowNtile(
+        "test_products",
+        4,
+        "category",
+        "price DESC",
+      );
+      expect(ntileTool.handler).toHaveBeenCalledWith(
+        expect.objectContaining({
+          table: "test_products",
+          buckets: 4,
+          partitionBy: "category",
+          orderBy: "price DESC",
+        }),
+        expect.any(Object),
+      );
+
+      // 4 args for windowNtile with orderBy first: table, buckets, orderBy, partitionBy
+      await (api.stats as any).windowNtile(
+        "test_products",
+        4,
+        "price DESC",
+        "category",
+      );
+      expect(ntileTool.handler).toHaveBeenCalledWith(
+        expect.objectContaining({
+          table: "test_products",
+          buckets: 4,
+          orderBy: "price DESC",
+          partitionBy: "category",
+        }),
+        expect.any(Object),
+      );
+
+      // 2 args for statsSample: table, sampleSize
+      await (api.stats as any).statsSample("test_products", 5);
+      expect(sampleTool.handler).toHaveBeenCalledWith(
+        expect.objectContaining({
+          table: "test_products",
+          sampleSize: 5,
+        }),
+        expect.any(Object),
+      );
+
+      // sample alias: table, sampleSize
+      await (api.stats as any).sample("test_products", 10);
+      expect(sampleTool.handler).toHaveBeenCalledWith(
+        expect.objectContaining({
+          table: "test_products",
+          sampleSize: 10,
+        }),
+        expect.any(Object),
+      );
+
+      // Condition polymorphism for plain object
+      await (api.stats as any).statsSample({
+        table: "test_products",
+        conditions: { category: "electronics" },
+      });
+      expect(sampleTool.handler).toHaveBeenCalledWith(
+        expect.objectContaining({
+          table: "test_products",
+          conditions: [{ column: "category", operator: "=", value: "electronics" }],
+        }),
+        expect.any(Object),
+      );
+    });
   });
 
   describe("getGroupMethods", () => {

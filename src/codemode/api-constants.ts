@@ -327,6 +327,7 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
   statsDetectBloat: "limit",
   statsDetectSchemaRisks: "limit",
   statsSample: ["table", "sampleSize", "whereClause"],
+  sample: ["table", "sampleSize", "whereClause"],
   windowRowNumber: ["table", "orderBy", "partitionBy"],
   windowRank: ["table", "orderBy", "partitionBy"],
   windowDenseRank: ["table", "orderBy", "partitionBy"],

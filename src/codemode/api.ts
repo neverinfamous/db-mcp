@@ -223,6 +223,16 @@ function normalizeParams(
     effectiveParamMapping = ["table", "partitionBy", "orderBy"];
   }
 
+  if (
+    (methodName === "windowNtile" || scopedKey === "stats.windowNtile") &&
+    args.length >= 4 &&
+    typeof args[2] === "string" &&
+    typeof args[3] === "string" &&
+    !/\b(asc|desc)\b/i.test(args[2])
+  ) {
+    effectiveParamMapping = ["table", "buckets", "partitionBy", "orderBy"];
+  }
+
   let posCount = 0;
   for (let i = 0; i < effectiveParamMapping.length && i < args.length; i++) {
     const key = effectiveParamMapping[i];
