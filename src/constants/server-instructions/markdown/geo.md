@@ -65,6 +65,12 @@ sqlite_spatialite_import({
   format: "geojson",
   data: '{"type":"Point","coordinates":[-73.99,40.75]}',
 });
+// GeoJSON also accepts parsed objects (Point, Polygon, Feature, FeatureCollection)
+sqlite_spatialite_import({
+  tableName: "places",
+  format: "geojson",
+  data: { type: "Point", coordinates: [-73.99, 40.75] },
+});
 
 // Spatial queries (SELECT only)
 sqlite_spatialite_query({

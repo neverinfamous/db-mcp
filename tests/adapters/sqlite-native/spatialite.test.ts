@@ -915,6 +915,86 @@ describe("createSpatialImportTool", () => {
     expect(result.success).toBe(true);
   });
 
+  it("should import parsed GeoJSON objects (Point, Polygon, Feature, FeatureCollection)", async () => {
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery.mockResolvedValue({ rows: [{ valid: 1 }] });
+    adapter.executeWriteQuery.mockResolvedValue({ rowsAffected: 1 });
+    const tool = createSpatialImportTool(adapter);
+
+    // 1. Parsed Point object
+    const ptResult = (await tool.handler(
+      {
+        tableName: "places",
+        data: { type: "Point", coordinates: [-73.99, 40.75] },
+        format: "geojson",
+        srid: 4326,
+      },
+      ctx,
+    )) as any;
+    expect(ptResult.success).toBe(true);
+    expect(ptResult.rowsAffected).toBe(1);
+
+    // 2. Parsed Polygon object
+    const polyResult = (await tool.handler(
+      {
+        tableName: "places",
+        data: {
+          type: "Polygon",
+          coordinates: [[[-73.99, 40.75], [-73.98, 40.75], [-73.98, 40.76], [-73.99, 40.76], [-73.99, 40.75]]],
+        },
+        format: "geojson",
+        srid: 4326,
+      },
+      ctx,
+    )) as any;
+    expect(polyResult.success).toBe(true);
+    expect(polyResult.rowsAffected).toBe(1);
+
+    // 3. Parsed Feature object
+    const featResult = (await tool.handler(
+      {
+        tableName: "places",
+        data: {
+          type: "Feature",
+          geometry: { type: "Point", coordinates: [-73.99, 40.75] },
+          properties: { name: "Parsed Feature" },
+        },
+        format: "geojson",
+        srid: 4326,
+      },
+      ctx,
+    )) as any;
+    expect(featResult.success).toBe(true);
+    expect(featResult.rowsAffected).toBe(1);
+
+    // 4. Parsed FeatureCollection object
+    const fcResult = (await tool.handler(
+      {
+        tableName: "places",
+        data: {
+          type: "FeatureCollection",
+          features: [
+            {
+              type: "Feature",
+              geometry: { type: "Point", coordinates: [-73.99, 40.75] },
+              properties: { name: "Feature 1" },
+            },
+            {
+              type: "Feature",
+              geometry: { type: "Point", coordinates: [-73.98, 40.76] },
+              properties: { name: "Feature 2" },
+            },
+          ],
+        },
+        format: "geojson",
+        srid: 4326,
+      },
+      ctx,
+    )) as any;
+    expect(fcResult.success).toBe(true);
+    expect(fcResult.rowsAffected).toBe(2);
+  });
+
   it("should reject invalid GeoJSON", async () => {
     const tool = createSpatialImportTool(createMockAdapter());
     const result = (await tool.handler(

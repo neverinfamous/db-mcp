@@ -256,10 +256,27 @@ export const GeometryTransformSchema = z.preprocess(
   }),
 );
 
+/**
+ * Coerce object-typed GeoJSON to JSON string for SpatiaLite import.
+ */
+const coerceGeometryData = (val: unknown): unknown => {
+  if (typeof val === "object" && val !== null) {
+    try {
+      return JSON.stringify(val);
+    } catch {
+      return val;
+    }
+  }
+  return val;
+};
+
 export const SpatialImportSchema = z.object({
   tableName: z.string().describe("Target table name"),
   format: z.string().describe("Input format: wkt or geojson"),
-  data: z.string().describe("Geometry data (WKT string or GeoJSON)"),
+  data: z.preprocess(
+    coerceGeometryData,
+    z.string().describe("Geometry data (WKT string or GeoJSON)"),
+  ),
   geometryColumn: z
     .string()
     .optional()
