@@ -94,6 +94,12 @@ export const METHOD_ALIASES: Record<string, Record<string, string>> = {
     log: "migrationHistory",
     run: "migrationApply",
     undo: "migrationRollback",
+    init: "migrationInit",
+    record: "migrationRecord",
+    apply: "migrationApply",
+    rollback: "migrationRollback",
+    history: "migrationHistory",
+    status: "migrationStatus",
   },
   schema: {
     tables: "listTables",
@@ -418,7 +424,10 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
   schemaDiff: ["baseline", "target"],
 
   // Migration
-  migrationRollback: "id",
+  migrationRecord: ["version", "sql", "description", "rollbackSql"],
+  migrationApply: ["version", "sql", "description", "rollbackSql"],
+  migrationRollback: ["id", "version", "dryRun"],
+  migrationHistory: ["status", "limit", "offset"],
 
   // Performance
   explainQuery: ["query", "parameters"],
