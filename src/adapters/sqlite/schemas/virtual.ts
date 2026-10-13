@@ -182,16 +182,16 @@ export const ListVirtualTablesSchema = z.object({
 }).strict();
 
 export const VirtualTableInfoSchema = z.object({
-  tableName: z.string().trim().min(1, "Table name cannot be empty").describe("Name of the virtual table"),
+  tableName: z.string().trim().min(1, "Table name cannot be empty").max(100, "Table name exceeds maximum allowed length of 100 characters").describe("Name of the virtual table"),
 }).strict();
 
 export const DropVirtualTableSchema = z.object({
-  tableName: z.string().trim().min(1, "Table name cannot be empty").describe("Name of the virtual table to drop"),
+  tableName: z.string().trim().min(1, "Table name cannot be empty").max(100, "Table name exceeds maximum allowed length of 100 characters").describe("Name of the virtual table to drop"),
   ifExists: z.preprocess(coerceBoolean, z.boolean().optional().default(false)),
 }).strict();
 
 export const CreateCsvTableSchema = z.object({
-  tableName: z.string().trim().min(1, "Table name cannot be empty").describe("Name for the virtual table"),
+  tableName: z.string().trim().min(1, "Table name cannot be empty").max(100, "Table name exceeds maximum allowed length of 100 characters").describe("Name for the virtual table"),
   filePath: z.string().trim().min(1, "File path cannot be empty").describe("Path to the CSV file"),
   header: z.preprocess(coerceBoolean, z.boolean().optional().default(true).describe("First row is header")),
   delimiter: z
