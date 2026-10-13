@@ -584,6 +584,27 @@ describe("Introspection Schema Tools", () => {
       expect(result.summary.totalStatements).toBe(3);
       expect(result.risks.length).toBeGreaterThanOrEqual(1);
     });
+
+    it("should assess DROP TABLE on pre-existing table as critical even if preceded by CREATE TABLE", async () => {
+      const result = (await tools.get("sqlite_migration_risks")?.({
+        statements: [
+          "CREATE TABLE departments (id INT)",
+          "DROP TABLE departments",
+        ],
+      })) as {
+        success: boolean;
+        risks: { statementIndex: number; riskLevel: string; category: string }[];
+        summary: { highestRisk: string };
+      };
+
+      expect(result.success).toBe(true);
+      expect(result.summary.highestRisk).toBe("critical");
+      const dropRisk = result.risks.find(
+        (r) => r.statementIndex === 1 && r.category === "destructive",
+      );
+      expect(dropRisk).toBeDefined();
+      expect(dropRisk?.riskLevel).toBe("critical");
+    });
   });
 
   // ===========================================================================

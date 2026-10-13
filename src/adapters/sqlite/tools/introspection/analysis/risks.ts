@@ -402,8 +402,10 @@ export function createMigrationRisksTool(
                     "Add IF NOT EXISTS or verify the table name.",
                   );
                 }
-                
-                createdInBatch.add(lowerName);
+
+                if (!existingTables.has(lowerName)) {
+                  createdInBatch.add(lowerName);
+                }
               }
             }
 
