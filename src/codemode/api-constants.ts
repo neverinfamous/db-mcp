@@ -441,7 +441,10 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
   savepoint: "name",
   release: "name",
   rollbackTo: "name",
-  execute: "statements",
+  execute: ["statements", "rollbackOnError"],
+  exec: ["statements", "rollbackOnError"],
+  "transactions.execute": ["statements", "rollbackOnError"],
+  "transactions.exec": ["statements", "rollbackOnError"],
 
   // Introspection
   dependencyGraph: "table",

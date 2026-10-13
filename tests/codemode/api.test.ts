@@ -751,6 +751,47 @@ describe("codemode api", () => {
         expect.any(Object),
       );
     });
+
+    it("should handle transactions.execute and exec positional arguments", async () => {
+      const executeTool: ToolDefinition = {
+        name: "sqlite_transaction_execute",
+        description: "Execute",
+        group: "transactions",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const api = createSqliteApi([executeTool]);
+      const txApi = api.transactions as Record<string, (...args: unknown[]) => Promise<unknown>>;
+
+      // 1 positional arg: statements
+      await txApi["execute"]?.(["SELECT 1"]);
+      expect(executeTool.handler).toHaveBeenCalledWith(
+        expect.objectContaining({
+          statements: ["SELECT 1"],
+        }),
+        expect.any(Object),
+      );
+
+      // 2 positional args: statements, rollbackOnError
+      await txApi["execute"]?.(["SELECT 1", "SELECT 2"], false);
+      expect(executeTool.handler).toHaveBeenCalledWith(
+        expect.objectContaining({
+          statements: ["SELECT 1", "SELECT 2"],
+          rollbackOnError: false,
+        }),
+        expect.any(Object),
+      );
+
+      // Positional args via alias 'exec'
+      await txApi["exec"]?.(["SELECT 1"], false);
+      expect(executeTool.handler).toHaveBeenCalledWith(
+        expect.objectContaining({
+          statements: ["SELECT 1"],
+          rollbackOnError: false,
+        }),
+        expect.any(Object),
+      );
+    });
   });
 
   describe("getGroupMethods", () => {
