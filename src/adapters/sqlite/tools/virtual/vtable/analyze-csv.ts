@@ -5,7 +5,7 @@ import type {
   ToolDefinition,
   RequestContext,
 } from "../../../../../types/index.js";
-import { adminFs } from "../../../../../utils/annotations.js";
+import { readOnlyFs } from "../../../../../utils/annotations.js";
 import {
   formatHandlerError,
   ExtensionNotAvailableError,
@@ -32,7 +32,7 @@ export function createAnalyzeCsvSchemaTool(
     inputSchema: AnalyzeCsvSchemaSchema,
     outputSchema: AnalyzeCsvSchemaOutputSchema,
     requiredScopes: ["admin"],
-    annotations: adminFs("Analyze CSV Schema"),
+    annotations: readOnlyFs("Analyze CSV Schema"),
     handler: async (params: unknown, _context: RequestContext) => {
       // Enforce admin scope at handler level for defense-in-depth against Code Mode bypass
       const authCtx = getAuthContext();

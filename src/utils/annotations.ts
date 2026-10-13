@@ -120,6 +120,14 @@ export const WRITE_FS: ToolAnnotations = {
   sensitiveHint: true,
 };
 
+/** Read-only tools that interact with the filesystem (Analyze CSV) */
+export const READ_ONLY_FS: ToolAnnotations = {
+  readOnlyHint: true,
+  destructiveHint: false,
+  openWorldHint: true,
+  sensitiveHint: true,
+};
+
 /**
  * Create admin-filesystem annotations with title
  */
@@ -132,6 +140,13 @@ export function adminFs(title: string): ToolAnnotations {
  */
 export function writeFs(title: string): ToolAnnotations {
   return { title, ...WRITE_FS };
+}
+
+/**
+ * Create read-only filesystem annotations with title
+ */
+export function readOnlyFs(title: string): ToolAnnotations {
+  return { title, ...READ_ONLY_FS };
 }
 
 /** Code Mode tools (can invoke any tool group internally) */
