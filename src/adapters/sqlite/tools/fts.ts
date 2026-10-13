@@ -71,7 +71,7 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
         // Use contentTable if specified, otherwise use sourceTable
         const effectiveContentTable = input.contentTable ?? input.sourceTable;
 
-        if (targetTableName.toLowerCase() === effectiveContentTable.toLowerCase()) {
+        if (effectiveContentTable?.toLowerCase() === targetTableName.toLowerCase()) {
           throw new ValidationError(
             "FTS table name cannot be the same as the source table or content table",
           );
@@ -123,86 +123,103 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
 
         const columnList = safeColumns.join(", ");
         let options = `tokenize="${input.tokenizer}"`;
-
-        const contentParsed = parseTableReference(effectiveContentTable);
-        let resolvedContentTable = effectiveContentTable;
-        
-        const effectiveTSchema = tSchema || "main";
-        const effectiveCSchema = contentParsed.schema || "main";
-        
-        if (effectiveCSchema.toLowerCase() !== effectiveTSchema.toLowerCase()) {
-          throw new ValidationError(`FTS table '${targetTableName}' and content table '${effectiveContentTable}' must be in the same schema.`);
+        if (input.prefix) {
+          options += `, prefix='${input.prefix}'`;
         }
-        
-        if (!contentParsed.schema && tSchema) {
-          resolvedContentTable = `${tSchema}.${contentParsed.table}`;
+        if (input.detail && input.detail !== "full") {
+          options += `, detail=${input.detail}`;
         }
-        
-        const cSchema = contentParsed.schema ?? tSchema;
-        const baseContentName = contentParsed.table;
-
-        // Pre-validate that the content table and columns exist before mutating
-        await validateColumnsExist(adapter, resolvedContentTable, input.columns);
-
-        // FTS5 external content tables must be in the same schema as the FTS table, and the content= argument takes just the table name without schema prefix.
-        options += `, content=${quoteSingleIdentifier(baseContentName)}`;
-
-        let contentPragmaQuery = "SELECT type, wr FROM pragma_table_list WHERE LOWER(name) = LOWER(?)";
-        const contentPragmaParams: unknown[] = [baseContentName];
-        if (cSchema) {
-           contentPragmaQuery = "SELECT type, wr FROM pragma_table_list WHERE LOWER(schema) = LOWER(?) AND LOWER(name) = LOWER(?)";
-           contentPragmaParams.length = 0;
-           contentPragmaParams.push(cSchema, baseContentName);
+        if (input.columnsize !== undefined && input.columnsize !== 1) {
+          options += `, columnsize=${input.columnsize}`;
         }
 
-        const contentTableQuery = await adapter.executeReadQuery(
-          contentPragmaQuery,
-          contentPragmaParams,
-        );
-        
-        if (contentTableQuery.rows && contentTableQuery.rows.length > 0) {
-          const firstRow = contentTableQuery.rows[0];
-          const type = firstRow ? firstRow["type"] : "";
-          const wr = firstRow ? firstRow["wr"] : 0;
-          if (wr === 1) {
-            throw new ValidationError(
-              `Source table '${effectiveContentTable}' must have a rowid. WITHOUT ROWID tables are not supported for FTS5 external content.`,
-            );
+        let resolvedContentTable: string | undefined;
+        let triggersCreated: string[] = [];
+
+        if (effectiveContentTable) {
+          const contentParsed = parseTableReference(effectiveContentTable);
+          resolvedContentTable = effectiveContentTable;
+          
+          const effectiveTSchema = tSchema || "main";
+          const effectiveCSchema = contentParsed.schema || "main";
+          
+          if (effectiveCSchema.toLowerCase() !== effectiveTSchema.toLowerCase()) {
+            throw new ValidationError(`FTS table '${targetTableName}' and content table '${effectiveContentTable}' must be in the same schema.`);
           }
-          if (type === "view") {
-            throw new ValidationError(
-              `Views are not supported for FTS5 external content (views lack a native rowid required for the rebuild step).`,
-            );
+          
+          if (!contentParsed.schema && tSchema) {
+            resolvedContentTable = `${tSchema}.${contentParsed.table}`;
           }
-          if (type === "virtual") {
-            throw new ValidationError(
-              `Virtual tables are not supported for FTS5 external content (cannot create triggers on virtual tables).`,
-            );
+          
+          const cSchema = contentParsed.schema ?? tSchema;
+          const baseContentName = contentParsed.table;
+
+          // Pre-validate that the content table and columns exist before mutating
+          await validateColumnsExist(adapter, resolvedContentTable, input.columns);
+
+          // FTS5 external content tables must be in the same schema as the FTS table, and the content= argument takes just the table name without schema prefix.
+          options += `, content=${quoteSingleIdentifier(baseContentName)}`;
+
+          let contentPragmaQuery = "SELECT type, wr FROM pragma_table_list WHERE LOWER(name) = LOWER(?)";
+          const contentPragmaParams: unknown[] = [baseContentName];
+          if (cSchema) {
+             contentPragmaQuery = "SELECT type, wr FROM pragma_table_list WHERE LOWER(schema) = LOWER(?) AND LOWER(name) = LOWER(?)";
+             contentPragmaParams.length = 0;
+             contentPragmaParams.push(cSchema, baseContentName);
+          }
+
+          const contentTableQuery = await adapter.executeReadQuery(
+            contentPragmaQuery,
+            contentPragmaParams,
+          );
+          
+          if (contentTableQuery.rows && contentTableQuery.rows.length > 0) {
+            const firstRow = contentTableQuery.rows[0];
+            const type = firstRow ? firstRow["type"] : "";
+            const wr = firstRow ? firstRow["wr"] : 0;
+            if (wr === 1) {
+              throw new ValidationError(
+                `Source table '${effectiveContentTable}' must have a rowid. WITHOUT ROWID tables are not supported for FTS5 external content.`,
+              );
+            }
+            if (type === "view") {
+              throw new ValidationError(
+                `Views are not supported for FTS5 external content (views lack a native rowid required for the rebuild step).`,
+              );
+            }
+            if (type === "virtual") {
+              throw new ValidationError(
+                `Virtual tables are not supported for FTS5 external content (cannot create triggers on virtual tables).`,
+              );
+            }
           }
         }
 
         const sql = `CREATE VIRTUAL TABLE IF NOT EXISTS ${safeTargetTable} USING fts5(${columnList}, ${options})`;
         await adapter.executeQuery(sql);
 
-        // Create sync triggers for external content FTS tables
-        let triggersCreated: string[] = [];
-        if (input.createTriggers) {
-          triggersCreated = await createSyncTriggers(
-            adapter,
-            targetTableName,
-            resolvedContentTable,
-            input.columns,
+        if (effectiveContentTable && resolvedContentTable) {
+          // Create sync triggers for external content FTS tables
+          if (input.createTriggers) {
+            triggersCreated = await createSyncTriggers(
+              adapter,
+              targetTableName,
+              resolvedContentTable,
+              input.columns,
+            );
+          }
+
+          // Populate the FTS index with existing data
+          await adapter.executeQuery(
+            `INSERT INTO ${safeTargetTable}(${quoteSingleIdentifier(targetTableBaseName)}) VALUES('rebuild')`,
           );
         }
 
-        // Populate the FTS index with existing data
-        await adapter.executeQuery(
-          `INSERT INTO ${safeTargetTable}(${quoteSingleIdentifier(targetTableBaseName)}) VALUES('rebuild')`,
-        );
-
-        const message = triggersCreated.length
-          ? `FTS5 table '${targetTableName}' created with ${triggersCreated.length} sync triggers`
-          : `FTS5 table '${targetTableName}' created`;
+        const message = !effectiveContentTable
+          ? `Standalone FTS5 table '${targetTableName}' created`
+          : triggersCreated.length
+            ? `FTS5 table '${targetTableName}' created with ${triggersCreated.length} sync triggers`
+            : `FTS5 table '${targetTableName}' created`;
 
         return {
           success: true,

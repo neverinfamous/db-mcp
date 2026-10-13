@@ -101,34 +101,75 @@ export const FtsHeadlineOutputSchema = z
 
 
 
-export const FtsCreateSchema = z.object({
-  tableName: z.string().optional().describe("Name of the FTS table to create. Must provide either tableName or ftsTable."),
-  ftsTable: z
-    .string()
-    .optional()
-    .describe("Name of the FTS table to create (alias). Must provide either tableName or ftsTable."),
-  sourceTable: z.string().describe("Source table to index"),
-  columns: z.array(z.string()).min(1, "Must provide at least one column").describe("Columns to include in the index"),
-  contentTable: z
-    .string()
-    .optional()
-    .describe("Content table for external content FTS"),
-  tokenizer: z.preprocess(
-    coerceEnumValues(["unicode61", "ascii", "porter", "trigram"]),
-    z.enum(["unicode61", "ascii", "porter", "trigram"]).optional().default("unicode61")
-  ),
-  createTriggers: z.preprocess(
-    coerceBoolean,
-    z
-      .boolean()
+const resolveFtsCreateAliases = (val: unknown): unknown => {
+  if (isRecord(val)) {
+    const table = val["tableName"] ?? val["ftsTable"];
+    const source = val["sourceTable"] ?? val["contentTable"];
+    const tokenizer = val["tokenizer"] ?? val["tokenize"];
+    const res: Record<string, unknown> = { ...val };
+    if (table !== undefined && val["tableName"] === undefined) {
+      res["tableName"] = table;
+    }
+    if (source !== undefined && val["sourceTable"] === undefined) {
+      res["sourceTable"] = source;
+    }
+    if (tokenizer !== undefined && val["tokenizer"] === undefined) {
+      res["tokenizer"] = tokenizer;
+    }
+    return res;
+  }
+  return val;
+};
+
+export const FtsCreateSchema = z.preprocess(
+  resolveFtsCreateAliases,
+  z.object({
+    tableName: z.string().optional().describe("Name of the FTS table to create. Must provide either tableName or ftsTable."),
+    ftsTable: z
+      .string()
       .optional()
-      .default(true)
-      .describe("Create triggers")
-  ),
-}).refine(data => data.tableName || data.ftsTable, {
-  message: "Must provide either tableName or ftsTable",
-  path: []
-});
+      .describe("Name of the FTS table to create (alias). Must provide either tableName or ftsTable."),
+    sourceTable: z.string().optional().describe("Source table to index (optional for standalone FTS tables)"),
+    columns: z.array(z.string()).min(1, "Must provide at least one column").describe("Columns to include in the index"),
+    contentTable: z
+      .string()
+      .optional()
+      .describe("Content table for external content FTS (alias for sourceTable)"),
+    tokenizer: z.preprocess(
+      coerceEnumValues(["unicode61", "ascii", "porter", "trigram"]),
+      z.enum(["unicode61", "ascii", "porter", "trigram"]).optional().default("unicode61")
+    ),
+    tokenize: z.string().optional().describe("Alias for tokenizer"),
+    prefix: z.preprocess(
+      (val) => {
+        if (typeof val === "number") return String(val);
+        if (Array.isArray(val)) return val.join(" ");
+        if (typeof val === "string") return val.replace(/,/g, " ").trim();
+        return val;
+      },
+      z.string().optional().describe("Prefix indexing parameter (e.g. '2 3' or [2, 3])")
+    ),
+    detail: z.preprocess(
+      coerceEnumValues(["full", "column", "none"]),
+      z.enum(["full", "column", "none"]).optional().default("full").describe("FTS5 detail level: 'full', 'column', or 'none'")
+    ),
+    columnsize: z.preprocess(
+      coerceNumber,
+      z.union([z.literal(0), z.literal(1)]).optional().default(1).describe("Whether to record column sizes: 0 or 1")
+    ),
+    createTriggers: z.preprocess(
+      coerceBoolean,
+      z
+        .boolean()
+        .optional()
+        .default(true)
+        .describe("Create triggers")
+    ),
+  }).refine(data => data.tableName || data.ftsTable, {
+    message: "Must provide either tableName or ftsTable",
+    path: []
+  })
+);
 export type FtsCreateInput = z.infer<typeof FtsCreateSchema>;
 
 const resolveTableAlias = (val: unknown): unknown => {

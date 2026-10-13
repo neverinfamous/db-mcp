@@ -166,6 +166,32 @@ function normalizeParams(
     );
   }
 
+  // Dynamic handling for sentiment:
+  // - sentiment("text") -> { text: "text" }
+  // - sentiment("text", { returnWords: true }) -> { text: "text", returnWords: true }
+  // - sentiment("table", "column") -> { table: "table", column: "column" }
+  // - sentiment("table", "column", { limit: 5 }) -> { table: "table", column: "column", limit: 5 }
+  if (methodName === "sentiment" || scopedKey === "text.sentiment") {
+    if (args.length >= 2 && typeof args[0] === "string" && typeof args[1] === "string") {
+      const result: Record<string, unknown> = {
+        table: args[0],
+        column: args[1],
+      };
+      if (args.length >= 3 && typeof args[2] === "object" && args[2] !== null && !Array.isArray(args[2])) {
+        const options: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(args[2] as Record<string, unknown>)) {
+          const camelKey = k.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase());
+          options[camelKey] = v;
+        }
+        applyConditionPolymorphism(options);
+        delete options["table"];
+        delete options["column"];
+        Object.assign(result, options);
+      }
+      return result;
+    }
+  }
+
   if (typeof paramMapping === "string") {
     const result: Record<string, unknown> = { [paramMapping]: args[0] };
     if (args.length > 1) {
@@ -193,6 +219,14 @@ function normalizeParams(
   const objectParams = new Set(["data", "mergeData", "metadata", "json", "filterPaths", "parameters", "params", "additionalData"]);
 
   let effectiveParamMapping = paramMapping;
+  if (
+    (methodName === "ftsCreate" || scopedKey === "text.ftsCreate") &&
+    args.length >= 2 &&
+    Array.isArray(args[1])
+  ) {
+    effectiveParamMapping = ["tableName", "columns"];
+  }
+
   if (
     (methodName === "spatialiteTransform" || scopedKey === "geo.spatialiteTransform") &&
     typeof args[0] === "string" &&

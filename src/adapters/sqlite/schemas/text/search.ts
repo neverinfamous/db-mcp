@@ -287,37 +287,58 @@ export const HybridSearchSchema = z.object({
   ftsTable: z.string().optional().describe("Optional FTS virtual table name. If provided, text search runs against this table and vector search against 'table' (assuming they share rowids)."),
 });
 
-export const TextSentimentSchema = z.object({
-  table: z.string().optional().describe("Table name. Must provide EITHER 'text' OR both 'table' and 'column', but not both."),
-  column: z.string().optional().describe("Column to analyze. Must provide EITHER 'text' OR both 'table' and 'column', but not both."),
-  text: z.string().max(10000, "Text is too long for sentiment analysis").optional().describe("Text to analyze. Must provide EITHER 'text' OR both 'table' and 'column', but not both."),
-  returnWords: z.preprocess(
-    coerceBoolean,
-    z
-      .boolean()
+const resolveSentimentAliases = (val: unknown): unknown => {
+  if (isRecord(val)) {
+    const table = val["table"] ?? val["tableName"];
+    const column = val["column"] ?? val["columnName"];
+    const res: Record<string, unknown> = { ...val };
+    if (table !== undefined && val["table"] === undefined) {
+      res["table"] = table;
+    }
+    if (column !== undefined && val["column"] === undefined) {
+      res["column"] = column;
+    }
+    return res;
+  }
+  return val;
+};
+
+export const TextSentimentSchema = z.preprocess(
+  resolveSentimentAliases,
+  z.object({
+    table: z.string().optional().describe("Table name. Must provide EITHER 'text' OR both 'table' and 'column', but not both."),
+    tableName: z.string().optional().describe("Alias for table"),
+    column: z.string().optional().describe("Column to analyze. Must provide EITHER 'text' OR both 'table' and 'column', but not both."),
+    columnName: z.string().optional().describe("Alias for column"),
+    text: z.string().max(10000, "Text is too long for sentiment analysis").optional().describe("Text to analyze. Must provide EITHER 'text' OR both 'table' and 'column', but not both."),
+    returnWords: z.preprocess(
+      coerceBoolean,
+      z
+        .boolean()
+        .optional()
+        .default(false)
+        .describe("Return matched positive/negative words"),
+    ),
+    conditions: z
+      .preprocess(
+        normalizeConditions,
+        z.array(WhereConditionSchema).optional(),
+      )
+      .describe("Optional WHERE conditions"),
+    whereClause: z
+      .string()
       .optional()
-      .default(false)
-      .describe("Return matched positive/negative words"),
-  ),
-  conditions: z
-    .preprocess(
-      normalizeConditions,
-      z.array(WhereConditionSchema).optional(),
-    )
-    .describe("Optional WHERE conditions"),
-  whereClause: z
-    .string()
-    .optional()
-    .describe("Deprecated: Use conditions instead"),
-  limit: z.preprocess(coerceNumber, z.number().int().nonnegative().max(1000).optional().default(100)),
-}).refine(data => {
-  const hasText = data.text !== undefined;
-  const hasTableAndColumn = Boolean(data.table && data.column);
-  return (hasText && !hasTableAndColumn) || (!hasText && hasTableAndColumn);
-}, {
-  message: "Must provide EITHER 'text' OR both 'table' and 'column', but not both",
-  path: []
-});
+      .describe("Deprecated: Use conditions instead"),
+    limit: z.preprocess(coerceNumber, z.number().int().nonnegative().max(1000).optional().default(100)),
+  }).refine(data => {
+    const hasText = data.text !== undefined;
+    const hasTableAndColumn = Boolean(data.table && data.column);
+    return (hasText && !hasTableAndColumn) || (!hasText && hasTableAndColumn);
+  }, {
+    message: "Must provide EITHER 'text' OR both 'table' and 'column', but not both",
+    path: []
+  })
+);
 
 const resolveTableAlias = (val: unknown): unknown => {
   if (isRecord(val)) {

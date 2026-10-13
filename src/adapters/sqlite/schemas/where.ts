@@ -1,21 +1,59 @@
 import { z } from "zod";
 
+const OPERATOR_ALIASES: Record<string, string> = {
+  eq: "=",
+  "==": "=",
+  ne: "!=",
+  "<>": "!=",
+  gt: ">",
+  gte: ">=",
+  ge: ">=",
+  lt: "<",
+  lte: "<=",
+  le: "<=",
+  like: "LIKE",
+  in: "IN",
+  "not in": "NOT IN",
+  is: "IS",
+  "is not": "IS NOT",
+  "not like": "NOT LIKE",
+};
+
+const coerceOperator = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    const trimmed = val.trim();
+    const lower = trimmed.toLowerCase();
+    if (OPERATOR_ALIASES[lower]) {
+      return OPERATOR_ALIASES[lower];
+    }
+    const upper = trimmed.toUpperCase();
+    if (["LIKE", "IN", "NOT IN", "IS", "IS NOT", "NOT LIKE"].includes(upper)) {
+      return upper;
+    }
+    return trimmed;
+  }
+  return val;
+};
+
 export const WhereConditionSchema = z.object({
   column: z.string().describe("Column name or expression to apply the condition against"),
-  operator: z.enum([
-    "=",
-    "!=",
-    ">",
-    ">=",
-    "<",
-    "<=",
-    "LIKE",
-    "IN",
-    "NOT IN",
-    "IS",
-    "IS NOT",
-    "NOT LIKE",
-  ]).describe("SQL operator to use for the condition"),
+  operator: z.preprocess(
+    coerceOperator,
+    z.enum([
+      "=",
+      "!=",
+      ">",
+      ">=",
+      "<",
+      "<=",
+      "LIKE",
+      "IN",
+      "NOT IN",
+      "IS",
+      "IS NOT",
+      "NOT LIKE",
+    ]),
+  ).describe("SQL operator to use for the condition"),
   value: z.unknown().describe("Value to compare against. Use arrays for IN/NOT IN operators"),
   isExpression: z.boolean().optional().describe("If true, the column is treated as an expression (e.g., json_extract(...)) and is not quoted"),
 });
@@ -51,4 +89,14 @@ export const normalizeConditions = (val: unknown): unknown => {
   }
   return parsed;
 };
+
+export const WhereConditionsSchema = z.preprocess(
+  normalizeConditions,
+  z.array(WhereConditionSchema),
+);
+
+export const OptionalWhereConditionsSchema = z.preprocess(
+  normalizeConditions,
+  z.array(WhereConditionSchema).optional(),
+);
 

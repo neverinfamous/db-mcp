@@ -1,4 +1,4 @@
-import { WhereConditionSchema } from "./where.js";
+import { WhereConditionSchema, OptionalWhereConditionsSchema, normalizeConditions } from "./where.js";
 /**
  * Core Tool Output Schemas (9 tools)
  */
@@ -222,10 +222,7 @@ export const CountSchema = z.preprocess(
   z.object({
     table: z.string().min(1, "Table name is required").describe("Table name"),
     tableName: z.string().optional().describe("Alias for table"),
-  conditions: z
-    .array(WhereConditionSchema)
-    .optional()
-    .describe("Optional WHERE conditions"),
+  conditions: OptionalWhereConditionsSchema.describe("Optional WHERE conditions"),
   whereClause: z
     .string()
     .optional()
@@ -250,10 +247,7 @@ export const ExistsSchema = z.preprocess(
   z.object({
     table: z.string().min(1, "Table name is required").describe("Table name"),
     tableName: z.string().optional().describe("Alias for table"),
-  conditions: z
-    .array(WhereConditionSchema)
-    .optional()
-    .describe("Optional WHERE conditions"),
+  conditions: OptionalWhereConditionsSchema.describe("Optional WHERE conditions"),
   whereClause: z
     .string()
     .optional()
@@ -293,10 +287,7 @@ export const DateAddSchema = z.preprocess(
     unit: z
       .enum(["days", "months", "years", "hours", "minutes", "seconds"])
       .describe("Time unit"),
-    conditions: z
-      .array(WhereConditionSchema)
-      .optional()
-      .describe("Optional WHERE conditions"),
+    conditions: OptionalWhereConditionsSchema.describe("Optional WHERE conditions"),
     whereClause: z
       .string()
       .optional()
@@ -323,10 +314,7 @@ export const DateDiffSchema = z.preprocess(
   unit: z
     .enum(["days", "hours", "minutes", "seconds"])
     .describe("Unit for the difference result"),
-  conditions: z
-    .array(WhereConditionSchema)
-    .optional()
-    .describe("Optional WHERE conditions"),
+  conditions: OptionalWhereConditionsSchema.describe("Optional WHERE conditions"),
   whereClause: z
     .string()
     .optional()
@@ -388,10 +376,7 @@ export const CheckVersionSchema = z.preprocess(
   z.object({
     table: z.string().min(1, "Table name is required").describe("Table name"),
     tableName: z.string().optional().describe("Alias for table"),
-    conditions: z
-      .array(WhereConditionSchema)
-      .optional()
-      .describe("WHERE conditions to locate the row (e.g. for composite keys)"),
+    conditions: OptionalWhereConditionsSchema.describe("WHERE conditions to locate the row (e.g. for composite keys)"),
     rowId: z
       .union([z.number(), z.string()])
       .optional()
@@ -430,8 +415,10 @@ export const ConditionalUpdateSchema = z.preprocess(
     })
     .describe("Column-value pairs to update"),
   conditions: z
-    .array(WhereConditionSchema)
-    .min(1, "Conditions are required to identify the row")
+    .preprocess(
+      normalizeConditions,
+      z.array(WhereConditionSchema).min(1, "Conditions are required to identify the row"),
+    )
     .describe("WHERE conditions to locate the row (e.g. id = 1)"),
   expectedVersion: z.preprocess(
     coerceNumber,
