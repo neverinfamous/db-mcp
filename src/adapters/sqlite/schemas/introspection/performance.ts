@@ -116,6 +116,11 @@ export const IndexAuditOutputSchema = z
         missingComposite: z.number().optional(),
         invalidQuery: z.number().optional(),
         total: z.number(),
+        totalIndexes: z.number().optional(),
+        redundantIndexes: z.number().optional(),
+        missingFkIndexes: z.number().optional(),
+        unindexedLargeTables: z.number().optional(),
+        healthScore: z.number().optional(),
       })
       .optional(),
   })

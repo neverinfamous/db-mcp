@@ -68,7 +68,7 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
 
           // Verify table exists before proceeding
           const tableCheck = await adapter.executeQuery(
-            `SELECT name FROM ${schemaPrefix}sqlite_master WHERE type IN ('table', 'view') AND name = '${escaped}'`,
+            `SELECT type, name FROM ${schemaPrefix}sqlite_master WHERE type IN ('table', 'view') AND name = '${escaped}'`,
           );
           if ((tableCheck.rows?.length ?? 0) === 0) {
             return {
@@ -78,6 +78,16 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
               category: "resource",
               suggestion:
                 "Table not found. Run sqlite_list_tables to see available tables.",
+              recoverable: false,
+            };
+          }
+          if (tableCheck.rows?.[0]?.["type"] === "view") {
+            return {
+              success: false,
+              error: `Cannot audit indexes on '${trimmedTable}': '${trimmedTable}' is a view, not a table. Views cannot have indexes.`,
+              code: "VALIDATION_ERROR",
+              category: "validation",
+              suggestion: "Views do not have indexes. Provide a table name instead.",
               recoverable: false,
             };
           }
@@ -575,6 +585,10 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
           (f) => f.type === "invalid_query",
         ).length;
 
+        const penalty =
+          redundantCount * 10 + missingFkCount * 15 + unindexedCount * 20;
+        const healthScore = Math.max(0, 100 - penalty);
+
         return {
           success: true,
           totalIndexes: indexes.length,
@@ -586,6 +600,11 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
             missingComposite: missingCompositeCount,
             invalidQuery: invalidQueryCount,
             total: filteredFindings.length,
+            totalIndexes: indexes.length,
+            redundantIndexes: redundantCount,
+            missingFkIndexes: missingFkCount,
+            unindexedLargeTables: unindexedCount,
+            healthScore,
           },
         };
       } catch (error: unknown) {
