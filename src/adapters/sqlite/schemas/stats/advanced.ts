@@ -298,6 +298,7 @@ export const WindowRankSchema = z.object({
     .describe("Optional WHERE clause conditions"),
   whereClause: z.string().optional().describe("Deprecated: Use conditions instead"),
   limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(20).describe("Maximum rows to return")),
+  offset: z.preprocess(coerceNumber, z.number().int().min(0).optional().describe("Number of rows to skip")),
 });
 
 export const WindowLagLeadSchema = z.object({
@@ -320,6 +321,7 @@ export const WindowLagLeadSchema = z.object({
     .describe("Optional WHERE clause conditions"),
   whereClause: z.string().optional().describe("Deprecated: Use conditions instead"),
   limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(20).describe("Maximum rows to return")),
+  pageOffset: z.preprocess(coerceNumber, z.number().int().min(0).optional().describe("Number of rows to skip for pagination")),
 });
 
 export const WindowNtileSchema = z.object({

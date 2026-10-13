@@ -169,7 +169,7 @@ export function createWindowRankTool(
 
         const tableCheck = await validateTableExists(adapter, input.table);
 
-        const table = quoteSingleIdentifier(tableCheck.table);
+        const table = tableCheck.schema ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}` : quoteSingleIdentifier(tableCheck.table);
         const rankFunc = input.rankType.toUpperCase();
         
         let partitionSql = "";
@@ -197,6 +197,9 @@ export function createWindowRankTool(
         if (input.limit) {
           sql += ` LIMIT ${input.limit}`;
         }
+        if (input.offset !== undefined && input.offset > 0) {
+          sql += ` OFFSET ${input.offset}`;
+        }
 
         const result = await adapter.executeReadQuery(sql, queryParams);
         return { success: true, rankType: input.rankType, rowCount: result.rows?.length ?? 0, rows: result.rows?.map(row => { const formatted: Record<string, unknown> = {}; for (const k in row) { formatted[k] = formatCellValue(row[k]); } return formatted; }) ?? [], ...(hint ? { hint } : {}) };
@@ -222,13 +225,16 @@ export function createWindowLagLeadTool(
       try {
         const aliasedParams = resolveAliases(params, {
           tableName: "table",
+          targetColumn: "column",
+          valueColumn: "column",
+          operation: "direction",
         });
         const input = WindowLagLeadSchema.parse(aliasedParams);
         const queryParams: unknown[] = [];
 
         const tableCheck = await validateTableExists(adapter, input.table);
 
-        const table = quoteSingleIdentifier(tableCheck.table);
+        const table = tableCheck.schema ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}` : quoteSingleIdentifier(tableCheck.table);
         const func = input.direction.toUpperCase();
         
         let partitionSql = "";
@@ -262,6 +268,9 @@ export function createWindowLagLeadTool(
         
         if (input.limit) {
           sql += ` LIMIT ${input.limit}`;
+        }
+        if (input.pageOffset !== undefined && input.pageOffset > 0) {
+          sql += ` OFFSET ${input.pageOffset}`;
         }
 
         const result = await adapter.executeReadQuery(sql, queryParams);

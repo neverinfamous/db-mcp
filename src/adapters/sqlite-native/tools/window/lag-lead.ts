@@ -4,7 +4,7 @@ import type {
 } from "../../../../types/index.js";
 import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
 import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
-import { quoteIdentifier } from "../../../../utils/index.js";
+import { quoteSingleIdentifier, unquoteIdentifier } from "../../../../utils/index.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import { resolveAliases } from "../../../sqlite/types.js";
@@ -39,14 +39,19 @@ export function createLagLeadTool(
     handler: async (params: unknown, _context: RequestContext) => {
       try {
         const input = LagLeadSchema.parse(
-          resolveAliases(params, { valueColumn: "column", tableName: "table" }),
+          resolveAliases(params, {
+            valueColumn: "column",
+            targetColumn: "column",
+            tableName: "table",
+            operation: "direction",
+          }),
         );
         const queryParams: unknown[] = [];
 
         // Normalize direction to lowercase (schema describes as LAG/LEAD uppercase)
         const normalizedDirection = input.direction.toLowerCase();
 
-        await validateWindowTableExists(adapter, input.table);
+        const tableCheck = await validateWindowTableExists(adapter, input.table);
         await validateColumnInTable(adapter, input.table, input.column);
         await validateOrderByColumns(adapter, input.table, input.orderBy);
         if (input.partitionBy) {
@@ -73,8 +78,8 @@ export function createLagLeadTool(
 
         let sql = `
                 SELECT ${columns},
-                    ${func}(${quoteIdentifier(input.column)}, ${input.offset}${defaultVal}) OVER (${partition} ORDER BY ${orderByExpr}) as ${normalizedDirection}_value
-                FROM ${quoteIdentifier(input.table)}
+                    ${func}(${quoteSingleIdentifier(unquoteIdentifier(input.column))}, ${input.offset}${defaultVal}) OVER (${partition} ORDER BY ${orderByExpr}) as ${normalizedDirection}_value
+                FROM ${tableCheck.schema ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}` : quoteSingleIdentifier(tableCheck.table)}
             `;
 
         if (input.conditions || ('whereClause' in input && input.whereClause)) {
@@ -91,6 +96,9 @@ export function createLagLeadTool(
           ? `ORDER BY ${sanitizePartitionBy(input.partitionBy)}, ${orderByExpr}`
           : `ORDER BY ${orderByExpr}`;
         sql += ` ${outerOrderBy} LIMIT ${input.limit}`;
+        if (input.pageOffset !== undefined && input.pageOffset > 0) {
+          sql += ` OFFSET ${input.pageOffset}`;
+        }
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 
