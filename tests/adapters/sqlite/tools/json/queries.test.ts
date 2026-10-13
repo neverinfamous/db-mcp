@@ -280,6 +280,20 @@ describe("JSON Query Tools", () => {
       expect(result.valid).toBe(true);
     });
 
+    it("should validate quoted keys", async () => {
+      const doubleQuoted = (await tools.get("sqlite_json_validate_path")?.({
+        path: '$."special key"',
+      })) as { success: boolean; valid: boolean };
+      expect(doubleQuoted.success).toBe(true);
+      expect(doubleQuoted.valid).toBe(true);
+
+      const singleQuoted = (await tools.get("sqlite_json_validate_path")?.({
+        path: "$.'another key'",
+      })) as { success: boolean; valid: boolean };
+      expect(singleQuoted.success).toBe(true);
+      expect(singleQuoted.valid).toBe(true);
+    });
+
     it("should reject paths not starting with $", async () => {
       const result = (await tools.get("sqlite_json_validate_path")?.({
         path: "user.name",

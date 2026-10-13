@@ -27,12 +27,13 @@ import { ValidationError } from "./errors/index.js";
  * - `$[0]`                 — array index access
  * - `$[#]`                 — array append (used by json_insert)
  * - `$.key[0].subkey[#]`   — mixed access patterns
+ * - `$."key"` or `$.'key'` — quoted member access
  *
  * Member names: letters, digits, underscores, hyphens, spaces
  * (covers common JSON property naming conventions).
  */
 const VALID_JSON_PATH_PATTERN =
-  /^\$(\.[\p{L}\p{N}_$@-][\p{L}\p{N}_ $@-]*|\."(?:[^"\\]|\\.)*"|\[-?\d+\]|\[\*\]|\[#\]|\[#-\d+\])*$/u;
+  /^\$(\.[\p{L}\p{N}_$@-][\p{L}\p{N}_ $@-]*|\."(?:[^"\\]|\\.)*"|\.'(?:[^'\\]|\\.)*'|\[-?\d+\]|\[\*\]|\[#\]|\[#-\d+\])*$/u;
 
 
 /**
