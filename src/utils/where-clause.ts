@@ -347,10 +347,16 @@ export function buildWhereClause(
       "NOT LIKE",
     ]);
 
+    const isDateInstance = (v: unknown): v is Date =>
+      v instanceof Date || Object.prototype.toString.call(v) === "[object Date]";
+    const isArrayBufferInstance = (v: unknown): v is ArrayBuffer =>
+      v instanceof ArrayBuffer ||
+      Object.prototype.toString.call(v) === "[object ArrayBuffer]";
+
     const serializeParam = (val: unknown): unknown => {
       if (val === null || val === undefined) return null;
       if (typeof val === "object") {
-        if (val instanceof Date) {
+        if (isDateInstance(val)) {
           if (isNaN(val.getTime())) {
             throw new ValidationError("Invalid Date object provided in conditions");
           }
@@ -358,24 +364,51 @@ export function buildWhereClause(
         }
         if (
           val instanceof Uint8Array ||
-          val instanceof ArrayBuffer ||
           (typeof Buffer !== "undefined" && Buffer.isBuffer(val))
         ) {
           return val;
         }
+        if (ArrayBuffer.isView(val)) {
+          return new Uint8Array(val.buffer, val.byteOffset, val.byteLength);
+        }
+        if ("buffer" in val && "byteLength" in val && "byteOffset" in val) {
+          if (isArrayBufferInstance(val.buffer)) {
+            return new Uint8Array(
+              val.buffer,
+              Number(val.byteOffset),
+              Number(val.byteLength),
+            );
+          }
+        }
+        if (isArrayBufferInstance(val)) {
+          return new Uint8Array(val);
+        }
         // Handle JSON-serialized Buffers from MCP transport
-        if ('type' in val && val.type === 'Buffer' && 'data' in val) {
+        if ("type" in val && val.type === "Buffer" && "data" in val) {
           const data = val.data;
           if (Array.isArray(data)) {
-            const isValid = data.every(n => typeof n === 'number' && n >= 0 && n <= 255 && Number.isInteger(n));
-            if (!isValid) throw new ValidationError("Malformed buffer object: 'data' array contains invalid integers (must be 0-255).");
+            const isValid = data.every(
+              (n) =>
+                typeof n === "number" &&
+                n >= 0 &&
+                n <= 255 &&
+                Number.isInteger(n),
+            );
+            if (!isValid)
+              throw new ValidationError(
+                "Malformed buffer object: 'data' array contains invalid integers (must be 0-255).",
+              );
             try {
               return new Uint8Array(data);
             } catch {
-              throw new ValidationError("Malformed buffer data array provided.");
+              throw new ValidationError(
+                "Malformed buffer data array provided.",
+              );
             }
           } else {
-             throw new ValidationError("Malformed buffer object: 'data' must be an array of integers.");
+            throw new ValidationError(
+              "Malformed buffer object: 'data' must be an array of integers.",
+            );
           }
         }
         return JSON.stringify(val);

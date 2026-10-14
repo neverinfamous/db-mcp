@@ -594,6 +594,141 @@ describe("Core Tools - Versioning", () => {
       expect(posMap.success).toBe(true);
       expect(posMap.version).toBe(1);
     });
+
+    it("should harden conditionalUpdate against partial NULL/corrupt _version updates, _version key bypasses, DataView conditions, whereClause/rowId, and Code Mode positional args", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE cu_edge (id INTEGER PRIMARY KEY, grp TEXT, name TEXT, raw BLOB, gen_col TEXT GENERATED ALWAYS AS (name || '_gen') VIRTUAL, _version INTEGER)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO cu_edge (id, grp, name, raw, _version) VALUES (1, 'g1', 'Alice', X'01020304', 1), (2, 'g1', 'Bob', NULL, NULL), (3, 'g2', 'StrVer', NULL, 'not_an_int'), (4, 'g3', 'FloatVer', NULL, 1.5)",
+      );
+
+      // 1. Multi-row condition where one row has NULL _version must NOT partially update and must return CONFIG_ERROR
+      const partialNullRes = (await tools.get("sqlite_conditional_update")?.({
+        table: "cu_edge",
+        conditions: [{ column: "grp", operator: "=", value: "g1" }],
+        expectedVersion: 1,
+        data: { name: "PartialShouldNotHappen" },
+      })) as { success: boolean; code?: string };
+      expect(partialNullRes.success).toBe(false);
+      expect(partialNullRes.code).toBe("CONFIG_ERROR");
+
+      const row1Check = await adapter.executeReadQuery(
+        "SELECT name, _version FROM cu_edge WHERE id = 1",
+      );
+      expect(row1Check.rows?.[0]?.["name"]).toBe("Alice");
+      expect(row1Check.rows?.[0]?.["_version"]).toBe(1);
+
+      // 2. Corrupted string or float _version must return CONFIG_ERROR instead of CONFLICT_ERROR (version NaN / 1.5)
+      const strVerRes = (await tools.get("sqlite_conditional_update")?.({
+        table: "cu_edge",
+        rowId: 3,
+        expectedVersion: 1,
+        data: { name: "Updated" },
+      })) as { success: boolean; code?: string };
+      expect(strVerRes.success).toBe(false);
+      expect(strVerRes.code).toBe("CONFIG_ERROR");
+
+      const floatVerRes = (await tools.get("sqlite_conditional_update")?.({
+        table: "cu_edge",
+        rowId: 4,
+        expectedVersion: 1,
+        data: { name: "Updated" },
+      })) as { success: boolean; code?: string };
+      expect(floatVerRes.success).toBe(false);
+      expect(floatVerRes.code).toBe("CONFIG_ERROR");
+
+      // 3. Reject quoted, bracketed, or table-qualified _version in data
+      for (const badData of [
+        { '"_version"': 99, name: "X" },
+        { "[_version]": 99, name: "X" },
+        { "cu_edge._version": 99, name: "X" },
+      ]) {
+        const bypassRes = (await tools.get("sqlite_conditional_update")?.({
+          table: "cu_edge",
+          rowId: 1,
+          expectedVersion: 1,
+          data: badData,
+        })) as { success: boolean; code?: string };
+        expect(bypassRes.success).toBe(false);
+        expect(bypassRes.code).toBe("VALIDATION_ERROR");
+      }
+
+      // 4. Support DataView in conditions, whereClause/where, and rowId
+      const dv = new DataView(new Uint8Array([1, 2, 3, 4]).buffer);
+      const dvRes = (await tools.get("sqlite_conditional_update")?.({
+        table: "cu_edge",
+        conditions: [{ column: "raw", operator: "=", value: dv }],
+        expectedVersion: 1,
+        data: { name: "Alice_v2" },
+      })) as { success: boolean; currentVersion?: number };
+      expect(dvRes.success).toBe(true);
+      expect(dvRes.currentVersion).toBe(2);
+
+      const whereRes = (await tools.get("sqlite_conditional_update")?.({
+        table: "cu_edge",
+        where: "id = 1",
+        expectedVersion: 2,
+        data: { name: "Alice_v3" },
+      })) as { success: boolean; currentVersion?: number };
+      expect(whereRes.success).toBe(true);
+      expect(whereRes.currentVersion).toBe(3);
+
+      const rowIdRes = (await tools.get("sqlite_conditional_update")?.({
+        table: "cu_edge",
+        rowId: 1,
+        expectedVersion: 3,
+        data: { name: "Alice_v4" },
+      })) as { success: boolean; currentVersion?: number };
+      expect(rowIdRes.success).toBe(true);
+      expect(rowIdRes.currentVersion).toBe(4);
+
+      // 5. Generated column update should return GENERATED_COLUMN_MODIFICATION
+      const genColRes = (await tools.get("sqlite_conditional_update")?.({
+        table: "cu_edge",
+        rowId: 1,
+        expectedVersion: 4,
+        data: { gen_col: "illegal" },
+      })) as { success: boolean; code?: string };
+      expect(genColRes.success).toBe(false);
+      expect(genColRes.code).toBe("GENERATED_COLUMN_MODIFICATION");
+
+      // 6. Code Mode positional disambiguation for conditionalUpdate
+      const api = createSqliteApi(adapter.getToolDefinitions(), {
+        timestamp: new Date(),
+        requestId: "test",
+        scopes: ["read", "write", "admin"],
+      } as never);
+
+      // (table, conditionsObject, expectedVersion, data)
+      const posObjCond = (await api.core["conditionalUpdate"]?.(
+        "cu_edge",
+        { id: 1 },
+        4,
+        { name: "Alice_v5" },
+      )) as { success: boolean; currentVersion?: number };
+      expect(posObjCond.success).toBe(true);
+      expect(posObjCond.currentVersion).toBe(5);
+
+      // (table, data, conditionsMapWithNameKey, expectedVersion)
+      const posNameCond = (await api.core["conditionalUpdate"]?.(
+        "cu_edge",
+        { grp: "g1_updated" },
+        { name: "Alice_v5" },
+        "5",
+      )) as { success: boolean; currentVersion?: number };
+      expect(posNameCond.success).toBe(true);
+      expect(posNameCond.currentVersion).toBe(6);
+
+      // (table, optionsObject)
+      const posOpts = (await api.core["conditionalUpdate"]?.("cu_edge", {
+        rowId: 1,
+        expectedVersion: 6,
+        data: { name: "Alice_v7" },
+      })) as { success: boolean; currentVersion?: number };
+      expect(posOpts.success).toBe(true);
+      expect(posOpts.currentVersion).toBe(7);
+    });
   });
 });
 

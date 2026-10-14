@@ -399,6 +399,13 @@ const ERROR_SUGGESTIONS: {
     code: "CONSTRAINT_VIOLATION",
   },
   {
+    pattern: /cannot (?:UPDATE|INSERT into) generated column/i,
+    suggestion:
+      "Generated columns are computed automatically from their expression and cannot be directly inserted or updated. Modify the underlying source columns instead.",
+    category: ErrorCategory.VALIDATION,
+    code: "GENERATED_COLUMN_MODIFICATION",
+  },
+  {
     pattern: /cannot drop (?:(PRIMARY KEY|UNIQUE|generated) )?column/i,
     suggestion:
       "Cannot drop a column that is the only remaining column in the table, or is part of a PRIMARY KEY, UNIQUE, or foreign key constraint.",

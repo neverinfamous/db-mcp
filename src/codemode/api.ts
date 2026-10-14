@@ -530,12 +530,28 @@ function normalizeParams(
     methodName === "conditionalUpdate" ||
     scopedKey === "core.conditionalUpdate"
   ) {
-    if (args.length >= 4 && Array.isArray(args[1])) {
-      if (typeof args[2] === "number") {
-        effectiveParamMapping = ["table", "conditions", "expectedVersion", "data"];
-      } else {
+    const isNumericVersionArg = (v: unknown): boolean =>
+      typeof v === "number" ||
+      (typeof v === "string" && v.trim() !== "" && !isNaN(Number(v)));
+    const isExplicitCondArg = (v: unknown): boolean =>
+      Array.isArray(v) ||
+      typeof v === "string" ||
+      (isRecord(v) && ("column" in v || "field" in v) && "operator" in v);
+
+    if (args.length >= 4) {
+      if (isNumericVersionArg(args[2])) {
+        effectiveParamMapping = isExplicitCondArg(args[3])
+          ? ["table", "data", "expectedVersion", "conditions"]
+          : ["table", "conditions", "expectedVersion", "data"];
+      } else if (isNumericVersionArg(args[1])) {
+        effectiveParamMapping = isExplicitCondArg(args[2])
+          ? ["table", "expectedVersion", "conditions", "data"]
+          : ["table", "expectedVersion", "data", "conditions"];
+      } else if (isExplicitCondArg(args[1])) {
         effectiveParamMapping = ["table", "conditions", "data", "expectedVersion"];
       }
+    } else if (args.length === 3 && isExplicitCondArg(args[1])) {
+      effectiveParamMapping = ["table", "conditions", "data"];
     }
   }
 
@@ -549,6 +565,32 @@ function normalizeParams(
       // If the expected parameter is not typically an object, treat this as the options object
       if (key === undefined || !objectParams.has(key)) {
         break; // Stop positional mapping, handle as options
+      }
+      if (
+        key === "data" &&
+        (methodName === "conditionalUpdate" ||
+          scopedKey === "core.conditionalUpdate" ||
+          methodName === "upsert" ||
+          scopedKey === "core.upsert")
+      ) {
+        if (
+          ("data" in arg || "values" in arg || "set" in arg || "updates" in arg) &&
+          ("conditions" in arg ||
+            "condition" in arg ||
+            "filter" in arg ||
+            "where" in arg ||
+            "whereClause" in arg ||
+            "expectedVersion" in arg ||
+            "expected_version" in arg ||
+            "version" in arg ||
+            "conflictColumns" in arg ||
+            "conflict_columns" in arg ||
+            "conflictColumn" in arg ||
+            "rowId" in arg ||
+            "row_id" in arg)
+        ) {
+          break; // It contains tool options rather than update data
+        }
       }
       if (key === "additionalData") {
         const argKeys = Object.keys(arg);
@@ -564,9 +606,6 @@ function normalizeParams(
           const conditionOptionKeys =
             methodName === "exists" || scopedKey === "core.exists"
               ? new Set([
-                  "table",
-                  "tableName",
-                  "name",
                   "conditions",
                   "condition",
                   "filter",
@@ -576,23 +615,17 @@ function normalizeParams(
               : methodName === "checkVersion" ||
                   scopedKey === "core.checkVersion"
                 ? new Set([
-                    "table",
-                    "tableName",
                     "conditions",
                     "condition",
                     "filter",
                     "where",
                     "whereClause",
                     "rowId",
-                    "id",
                     "idColumn",
                     "pk",
                     "primaryKey",
                   ])
                 : new Set([
-                    "table",
-                    "tableName",
-                    "name",
                     "conditions",
                     "condition",
                     "filter",
@@ -611,8 +644,13 @@ function normalizeParams(
                     "queryVector",
                     "selectColumns",
                     "expectedVersion",
+                    "version",
                     "data",
                     "values",
+                    "set",
+                    "updates",
+                    "rowId",
+                    "idColumn",
                   ]);
           if (
             argKeys.length > 0 &&

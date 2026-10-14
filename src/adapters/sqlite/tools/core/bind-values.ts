@@ -17,6 +17,11 @@ function isArrayBuffer(value: unknown): value is ArrayBuffer {
   return value instanceof ArrayBuffer || toStringTag(value) === "[object ArrayBuffer]";
 }
 
+/** Date check that also accepts cross-realm instances (e.g. from the Code Mode sandbox) */
+function isDate(value: unknown): value is Date {
+  return value instanceof Date || toStringTag(value) === "[object Date]";
+}
+
 /** True when every element is an integer byte value (0–255) */
 function isByteValues(data: unknown[]): data is number[] {
   return data.every(
@@ -65,7 +70,7 @@ function stringifyObject(value: object): string {
  */
 export function normalizeBindValue(v: unknown): unknown {
   if (v === null || v === undefined) return null;
-  if (v instanceof Date) {
+  if (isDate(v)) {
     if (isNaN(v.getTime())) throw new ValidationError("Invalid Date provided to normalizeValue");
     return v.toISOString();
   }

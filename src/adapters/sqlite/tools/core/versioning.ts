@@ -622,10 +622,14 @@ export function createConditionalUpdateTool(
         }
       }
 
-      const hasVersionKey = Object.keys(input.data).some((k) => k.toLowerCase() === "_version");
+      const hasVersionKey = Object.keys(input.data).some(
+        (k) => k.toLowerCase() === "_version",
+      );
       if (hasVersionKey) {
         return formatHandlerError(
-          new ValidationError("Cannot manually update _version column. It is managed automatically by OCC triggers."),
+          new ValidationError(
+            "Cannot manually update _version column. It is managed automatically by OCC triggers.",
+          ),
         );
       }
 
@@ -636,7 +640,13 @@ export function createConditionalUpdateTool(
         );
       }
 
-      if (input.conditions.length === 0) {
+      const hasWhereClause =
+        input.whereClause !== undefined && input.whereClause.trim().length > 0;
+      const hasConditions =
+        input.conditions !== undefined && input.conditions.length > 0;
+      const hasRowId = input.rowId !== undefined;
+
+      if (!hasConditions && !hasWhereClause && !hasRowId) {
         return formatHandlerError(
           new ValidationError("Conditions are required to identify the row"),
         );
@@ -648,8 +658,10 @@ export function createConditionalUpdateTool(
           `SELECT * FROM pragma_table_info(?, ?)`,
           [table, schema],
         );
-        const versionColObj = (pragmaCheck.rows ?? []).find(
-          (col: Record<string, unknown>) => String(col["name"]).toLowerCase() === "_version",
+        const pragmaRows = pragmaCheck.rows ?? [];
+        const versionColObj = pragmaRows.find(
+          (col: Record<string, unknown>) =>
+            String(col["name"]).toLowerCase() === "_version",
         );
 
         if (!versionColObj) {
@@ -660,8 +672,15 @@ export function createConditionalUpdateTool(
           );
         }
 
-        const colType = String(versionColObj["type"]).toUpperCase();
-        if (!colType.includes("INT") && colType !== "NUMERIC") {
+        const colType =
+          typeof versionColObj["type"] === "string"
+            ? versionColObj["type"].toUpperCase()
+            : "";
+        if (
+          colType !== "" &&
+          !colType.includes("INT") &&
+          colType !== "NUMERIC"
+        ) {
           return formatHandlerError(
             new ConfigurationError(
               `Table '${input.table}' has a corrupted _version column (type is '${colType}', expected 'INTEGER').`,
@@ -672,23 +691,80 @@ export function createConditionalUpdateTool(
         const versionColName = String(versionColObj["name"]);
         const safeVersionCol = quoteSingleIdentifier(versionColName);
 
+        const quotedColumns = columns.map((c) => quoteTableColumn(c, table));
+        if (
+          quotedColumns.some(
+            (qc) => qc.toLowerCase() === safeVersionCol.toLowerCase(),
+          )
+        ) {
+          return formatHandlerError(
+            new ValidationError(
+              "Cannot manually update _version column. It is managed automatically by OCC triggers.",
+            ),
+          );
+        }
+
         const queryParams: unknown[] = [];
         const setClauses =
-          columns.map((c) => `${quoteTableColumn(c, table)} = ?`).join(", ") +
+          quotedColumns.map((qc) => `${qc} = ?`).join(", ") +
           `, ${safeVersionCol} = ?`;
         queryParams.push(...Object.values(input.data).map(normalizeValue));
 
         // Append new version for the SET clause
         queryParams.push(input.expectedVersion + 1);
 
-        const normalizedConditions = normalizeConvenienceConditions(
-          input.conditions,
-          table,
-        );
-        const { sql: whereSql, params: whereParams } = buildWhereClause(
-          normalizedConditions,
-        );
-        const normalizedWhereParams = whereParams.map(normalizeValue);
+        let whereSql = "";
+        const normalizedWhereParams: unknown[] = [];
+
+        if (hasConditions || hasWhereClause) {
+          const clauses: string[] = [];
+          if (hasWhereClause && input.whereClause !== undefined) {
+            clauses.push(`(${sanitizeWhereClause(input.whereClause)})`);
+          }
+          if (hasConditions && input.conditions !== undefined) {
+            const normalizedConditions = normalizeConvenienceConditions(
+              input.conditions,
+              table,
+            );
+            const clause = buildWhereClause(normalizedConditions);
+            if (clause.sql !== "") {
+              clauses.push(`(${clause.sql})`);
+              normalizedWhereParams.push(
+                ...clause.params.map(normalizeValue),
+              );
+            }
+          }
+          whereSql = clauses.join(" AND ");
+        } else {
+          let defaultIdColumn = "rowid";
+          if (!input.idColumn) {
+            const pkColumns = pragmaRows
+              .filter((col: Record<string, unknown>) => Number(col["pk"]) > 0)
+              .sort(
+                (a: Record<string, unknown>, b: Record<string, unknown>) =>
+                  Number(a["pk"]) - Number(b["pk"]),
+              )
+              .map((col: Record<string, unknown>) => String(col["name"]));
+
+            if (pkColumns.length > 1) {
+              return formatHandlerError(
+                new ValidationError(
+                  `Table '${input.table}' has a composite primary key. You must use 'conditions' instead of 'rowId' to specify the row, or explicitly provide 'idColumn'.`,
+                ),
+              );
+            }
+            if (pkColumns.length === 1 && pkColumns[0] !== undefined) {
+              defaultIdColumn = pkColumns[0];
+            }
+          }
+          const idCol = quoteTableColumn(
+            input.idColumn || defaultIdColumn,
+            table,
+          );
+          whereSql = `${idCol} = ?`;
+          normalizedWhereParams.push(normalizeValue(input.rowId));
+        }
+
         queryParams.push(...normalizedWhereParams);
 
         // Append version guard for the WHERE clause
@@ -698,7 +774,7 @@ export function createConditionalUpdateTool(
         queryParams.push(...normalizedWhereParams);
         queryParams.push(input.expectedVersion);
 
-        const updateSql = `UPDATE ${safeTable} SET ${setClauses} WHERE (${whereSql}) AND ${safeVersionCol} = ? AND NOT EXISTS (SELECT 1 FROM ${safeTable} WHERE (${whereSql}) AND ${safeVersionCol} != ?) RETURNING *`;
+        const updateSql = `UPDATE ${safeTable} SET ${setClauses} WHERE (${whereSql}) AND ${safeVersionCol} = ? AND typeof(${safeVersionCol}) = 'integer' AND NOT EXISTS (SELECT 1 FROM ${safeTable} WHERE (${whereSql}) AND (${safeVersionCol} IS NULL OR ${safeVersionCol} != ? OR typeof(${safeVersionCol}) != 'integer')) RETURNING *`;
         const result = await adapter.executeWriteQuery(updateSql, queryParams);
 
         if (result.rowsAffected === 0) {
@@ -709,6 +785,15 @@ export function createConditionalUpdateTool(
             normalizedWhereParams,
           );
 
+          const missingResourceName =
+            input.rowId !== undefined
+              ? String(input.rowId)
+              : input.conditions && input.conditions.length > 0
+                ? input.conditions
+                    .map((c) => `${c.column}${c.operator}${String(c.value)}`)
+                    .join(" AND ")
+                : input.whereClause ?? "unknown";
+
           if (!checkResult.rows || checkResult.rows.length === 0) {
             return formatHandlerError(
               new ResourceNotFoundError(
@@ -716,40 +801,62 @@ export function createConditionalUpdateTool(
                 "ROW_NOT_FOUND",
                 {
                   resourceType: "row",
-                  resourceName: input.conditions.map(c => `${c.column}${c.operator}${String(c.value)}`).join(' AND ')
-                }
+                  resourceName: missingResourceName,
+                },
               ),
             );
+          }
+
+          for (const r of checkResult.rows) {
+            const vk = Object.keys(r).find(
+              (k) => k.toLowerCase() === "_version",
+            );
+            const rawVer = vk !== undefined ? r[vk] : undefined;
+            if (rawVer === undefined) {
+              return formatHandlerError(
+                new ConfigurationError(
+                  `Table '${input.table}' does not appear to have versioning enabled (missing _version column).`,
+                ),
+              );
+            }
+            if (rawVer === null) {
+              return formatHandlerError(
+                new ConfigurationError(
+                  `Table '${input.table}' has a corrupted _version column (value is NULL).`,
+                ),
+              );
+            }
+            if (typeof rawVer !== "number" || !Number.isInteger(rawVer)) {
+              return formatHandlerError(
+                new ConfigurationError(
+                  `Table '${input.table}' has a corrupted _version column (expected integer number).`,
+                ),
+              );
+            }
           }
 
           let checkRow = checkResult.rows[0];
           if (checkResult.rows.length > 1) {
-            const conflictingRow = checkResult.rows.find((r: Record<string, unknown>) => {
-              const vk = Object.keys(r).find(k => k.toLowerCase() === "_version");
-              return vk !== undefined && Number(r[vk]) !== input.expectedVersion;
-            });
+            const conflictingRow = checkResult.rows.find(
+              (r: Record<string, unknown>) => {
+                const vk = Object.keys(r).find(
+                  (k) => k.toLowerCase() === "_version",
+                );
+                return (
+                  vk !== undefined && Number(r[vk]) !== input.expectedVersion
+                );
+              },
+            );
             if (conflictingRow) {
               checkRow = conflictingRow;
             }
           }
-          
-          const checkVersionKey = checkRow ? Object.keys(checkRow).find(k => k.toLowerCase() === "_version") : undefined;
-          const currentVersionRaw = checkVersionKey && checkRow ? checkRow[checkVersionKey] : undefined;
-          if (currentVersionRaw === undefined) {
-            return formatHandlerError(
-              new ConfigurationError(
-                `Table '${input.table}' does not appear to have versioning enabled (missing _version column).`,
-              ),
-            );
-          }
-          if (currentVersionRaw === null) {
-            return formatHandlerError(
-              new ConfigurationError(
-                `Table '${input.table}' has a corrupted _version column (value is NULL).`,
-              ),
-            );
-          }
 
+          const checkVersionKey = checkRow
+            ? Object.keys(checkRow).find((k) => k.toLowerCase() === "_version")
+            : undefined;
+          const currentVersionRaw =
+            checkVersionKey && checkRow ? checkRow[checkVersionKey] : undefined;
           const currentVersion = Number(currentVersionRaw);
           return formatHandlerError(
             new ConflictError(
@@ -770,11 +877,13 @@ export function createConditionalUpdateTool(
         }
 
         const updatedRows = result.rows ?? [];
-        
+
         let currentVersion: number | undefined;
         if (updatedRows.length > 0) {
           const firstRow = updatedRows[0];
-          const versionKey = firstRow ? Object.keys(firstRow).find(k => k.toLowerCase() === "_version") : undefined;
+          const versionKey = firstRow
+            ? Object.keys(firstRow).find((k) => k.toLowerCase() === "_version")
+            : undefined;
           if (versionKey && firstRow) {
             currentVersion = Number(firstRow[versionKey]);
           }
