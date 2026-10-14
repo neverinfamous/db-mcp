@@ -115,6 +115,28 @@ describe("createListVirtualTablesTool", () => {
     expect(result.success).toBe(true);
     expect(result.count).toBe(0);
   });
+
+  it("should parse module name when SQL contains adjacent block comments", async () => {
+    const adapter = createMockAdapter();
+    adapter.executeWriteQuery.mockImplementation(async (sql: string) => {
+      if (sql === "PRAGMA database_list") {
+        return { rows: [{ name: "main" }] };
+      }
+      return {
+        rows: [
+          {
+            name: "vt_nospace",
+            sql: "CREATE VIRTUAL TABLE vt_nospace/*c1*/USING/*c2*/fts5(content)",
+          },
+        ],
+      };
+    });
+    const tool = createListVirtualTablesTool(adapter);
+    const result = (await tool.handler({}, ctx)) as any;
+    expect(result.success).toBe(true);
+    expect(result.count).toBe(1);
+    expect(result.virtualTables[0].module).toBe("fts5");
+  });
 });
 
 // =============================================================================

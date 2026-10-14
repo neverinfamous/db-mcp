@@ -110,5 +110,20 @@ describe("Analysis Tools", () => {
       expect(result.success).toBe(false);
       expect(result.error).toContain("Vacuum failed");
     });
+
+    it("should reject null bytes in schema name and quoted temp schema", async () => {
+      const adapter = createMockAdapter();
+      const tool = createVacuumTool(adapter);
+
+      const nullRes = (await tool.handler({ schema: "main\x00evil" }, mockContext)) as any;
+      expect(nullRes.success).toBe(false);
+      expect(nullRes.code).toBe("INVALID_IDENTIFIER");
+
+      const tempRes = (await tool.handler({ schema: '"temp"' }, mockContext)) as any;
+      expect(tempRes.success).toBe(false);
+      expect(tempRes.code).toBe("VALIDATION_ERROR");
+      expect(tempRes.error).toContain("Cannot vacuum the temp database");
+    });
   });
 });
+

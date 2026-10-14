@@ -535,12 +535,15 @@ export function createVacuumTool(adapter: SqliteAdapter): ToolDefinition {
       let input: VacuumInput;
       try {
         input = VacuumSchema.parse(params);
+        if (input.schema) {
+          quoteSingleIdentifier(input.schema);
+        }
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
       const progress = buildProgressContext(context);
 
-      if (input.schema?.toLowerCase() === "temp") {
+      if (input.schema && unquoteIdentifier(input.schema).toLowerCase() === "temp") {
         return formatHandlerError(new ValidationError(
           "Cannot vacuum the temp database.",
           "VALIDATION_ERROR",

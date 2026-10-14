@@ -36,6 +36,7 @@ export function stripSqlComments(sql: string): string {
     if (inBlockComment) {
       if (c === "*" && nextC === "/") {
         inBlockComment = false;
+        result += " ";
         i++; // skip "/"
       }
       continue;
