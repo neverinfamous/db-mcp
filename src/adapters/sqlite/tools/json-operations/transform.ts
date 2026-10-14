@@ -17,8 +17,7 @@ import type {
 } from "../../../../types/index.js";
 import { readOnly, write } from "../../../../utils/annotations.js";
 import {
-  quoteIdentifier,
-  parseTableReference,
+  quoteSingleIdentifier,
   unquoteIdentifier,
 } from "../../../../utils/identifiers.js";
 import { validateColumnExists } from "../column-validation.js";
@@ -664,7 +663,23 @@ export function createJsonNormalizeColumnTool(
       const queryParams: unknown[] = [];
       let input;
       try {
-        input = JsonNormalizeColumnSchema.parse(params);
+        const aliasedParams = resolveConditionsPolymorphism(
+          resolveAliases(params, {
+            tableName: "table",
+            name: "table",
+            columnName: "column",
+            col: "column",
+            jsonColumn: "column",
+            format: "outputFormat",
+            targetFormat: "outputFormat",
+            mode: "outputFormat",
+            condition: "conditions",
+            filter: "conditions",
+            where: "whereClause",
+            version: "expectedVersion",
+          }),
+        );
+        input = JsonNormalizeColumnSchema.parse(aliasedParams);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
@@ -677,93 +692,182 @@ export function createJsonNormalizeColumnTool(
           );
         }
 
-        // Validate and quote identifiers
-        const table = quoteIdentifier(input.table);
-        const column = quoteIdentifier(input.column);
+        const tableError = await validateConvenienceTableExists(
+          adapter,
+          input.table,
+        );
+        if (tableError) return tableError;
+
+        const resolvedTarget = await resolveConvenienceTableTarget(
+          adapter,
+          input.table,
+        );
+        const table = resolvedTarget.safeTable;
+        const column = quoteTableColumn(input.column, resolvedTarget.table);
         await validateColumnExists(adapter, input.table, input.column);
 
-        // Check if the table is a view
-        const parsed = parseTableReference(input.table);
-        const schema = parsed.schema;
-        const tableName = parsed.table;
-        
-        let pragmaQuery = "SELECT type, schema FROM pragma_table_list WHERE LOWER(name) = LOWER(?)";
-        const pragmaParams: unknown[] = [tableName];
-        if (schema) {
-          pragmaQuery += " AND LOWER(schema) = LOWER(?)";
-          pragmaParams.push(schema);
-        }
-        const tableTypeInfo = await adapter.executeReadQuery(pragmaQuery, pragmaParams);
+        const tableName = resolvedTarget.table;
+        const schema = resolvedTarget.schema;
         if (tableName.toLowerCase().startsWith("sqlite_")) {
           throw new ValidationError(
-            `Cannot modify system tables`,
-            "VALIDATION_ERROR"
+            "Cannot modify system tables",
+            "VALIDATION_ERROR",
           );
-        }
-        
-        let resolvedRow = tableTypeInfo.rows?.[0];
-        if (tableTypeInfo.rows && tableTypeInfo.rows.length > 1) {
-          const tempRow = tableTypeInfo.rows.find((r) => String(r["schema"]).toLowerCase() === "temp");
-          const mainRow = tableTypeInfo.rows.find((r) => String(r["schema"]).toLowerCase() === "main");
-          resolvedRow = tempRow ?? mainRow ?? tableTypeInfo.rows[0];
         }
 
-        const isView = resolvedRow?.["type"] === "view";
-        if (isView) {
+        if (unquoteIdentifier(column).toLowerCase() === "_version") {
           throw new ValidationError(
-            `Cannot normalize columns in a view`,
-            "VALIDATION_ERROR"
+            "Cannot normalize _version column. It is managed automatically by OCC triggers.",
+            "VALIDATION_ERROR",
           );
+        }
+
+        const tableTypeInfo = await adapter.executeReadQuery(
+          "SELECT type, schema FROM pragma_table_list WHERE LOWER(name) = LOWER(?) AND LOWER(schema) = LOWER(?)",
+          [tableName, schema],
+        );
+        const resolvedRow = tableTypeInfo.rows?.[0];
+        const tableType = resolvedRow?.["type"];
+        if (tableType === "view") {
+          throw new ValidationError(
+            "Cannot normalize columns in a view",
+            "VALIDATION_ERROR",
+          );
+        }
+        if (tableType === "virtual" || tableType === "shadow") {
+          throw new ValidationError(
+            `Cannot normalize columns in a ${tableType} table`,
+            "VALIDATION_ERROR",
+          );
+        }
+
+        if (input.conditions) {
+          for (const cond of input.conditions) {
+            if (!cond.isExpression) {
+              quoteTableColumn(cond.column, resolvedTarget.table);
+              await validateColumnExists(adapter, input.table, cond.column);
+            }
+          }
+        }
+        const normalizedConditions = input.conditions
+          ? normalizeConvenienceConditions(
+              input.conditions,
+              resolvedTarget.table,
+            )
+          : undefined;
+
+        if (input.expectedVersion === undefined) {
+          const isVersioned = await hasOccVersionColumn(
+            adapter,
+            resolvedTarget.table,
+            resolvedTarget.schema,
+          );
+          if (isVersioned) {
+            return formatHandlerError(
+              new ConflictError(
+                `expectedVersion is required when updating versioned table '${input.table}'`,
+                "CONFLICT_ERROR",
+                {
+                  conflictType: "missing_expected_version",
+                  suggestion:
+                    "Use sqlite_check_version to get the current version, then include expectedVersion in your request.",
+                },
+              ),
+            );
+          }
+        } else {
+          try {
+            await validateColumnExists(adapter, input.table, "_version");
+          } catch {
+            throw new ValidationError(
+              `expectedVersion was provided, but table '${input.table}' is not versioned (missing _version column)`,
+              "VALIDATION_ERROR",
+              {
+                suggestion:
+                  "Remove expectedVersion from your request, or add a _version column to the table.",
+              },
+            );
+          }
         }
 
         // Select both the raw column value (to detect JSONB format) and the text
-        // representation via json(). This allows us to:
-        // 1. Detect if original storage is JSONB (binary blob)
-        // 2. Get text JSON for normalization processing
-        const health = typeof adapter.getHealth === 'function' ? await adapter.getHealth() : { version: '3.46.0' };
-        const version = health.version || '0.0.0';
-        let isValidExpr = `json_valid(${column})`;
+        // representation via json(). Use strict json_valid(..., 9) so corrupt JSONB
+        // blobs (X'CC04FFFFFFFF') and JSON5 do not crash json().
+        const health =
+          typeof adapter.getHealth === "function"
+            ? await adapter.getHealth()
+            : { version: "3.46.0" };
+        const version = health.version || "0.0.0";
+        let isValidExpr = `typeof(${column}) IN ('text', 'blob') AND json_valid(${column}) != 0`;
+        let isJsonbExpr = `0`;
         const match = /^(\d+)\.(\d+)/.exec(version);
         if (match) {
-          const major = parseInt(match[1] || '0', 10);
-          const minor = parseInt(match[2] || '0', 10);
-          if (major > 3 || (major === 3 && minor >= 46)) {
-            isValidExpr = `json_valid(${column}, 15)`;
-          } else if (major === 3 && minor === 45) {
-            isValidExpr = `json_error_position(${column}) = 0`;
+          const major = parseInt(match[1] || "0", 10);
+          const minor = parseInt(match[2] || "0", 10);
+          if (major > 3 || (major === 3 && minor >= 45)) {
+            isValidExpr = `typeof(${column}) IN ('text', 'blob') AND COALESCE(json_valid(${column}, 9), 0) != 0`;
+            isJsonbExpr = `typeof(${column}) = 'blob' AND COALESCE(json_valid(${column}, 8), 0) != 0`;
           }
         }
-        
+
         // Fetch table info to check for primary keys
-        let tableInfoSql = "SELECT * FROM pragma_table_info(?)";
-        const tableInfoParams: unknown[] = [tableName];
-        if (schema) {
-          tableInfoSql = "SELECT * FROM pragma_table_info(?, ?)";
-          tableInfoParams.push(schema);
-        }
-        const tableInfo = await adapter.executeReadQuery(tableInfoSql, tableInfoParams);
+        const tableInfo = await adapter.executeReadQuery(
+          "SELECT * FROM pragma_table_info(?, ?)",
+          [tableName, schema],
+        );
         const pkColumns = (tableInfo.rows ?? [])
           .filter((r) => Number(r["pk"]) > 0)
           .sort((a, b) => Number(a["pk"]) - Number(b["pk"]))
           .map((r) => String(r["name"]));
-          
-        const useRowId = pkColumns.length === 0;
-        const idColumns = useRowId ? ["_rowid_"] : pkColumns.map(c => quoteIdentifier(c));
-        const selectCols = idColumns.map((c, i) => `${c} AS _id_${i}_`).join(", ");
 
-        let selectSql = `SELECT ${selectCols}, ${column} as raw_data, CASE WHEN ${isValidExpr} != 0 THEN json(${column}) ELSE NULL END as json_data, CASE WHEN ${isValidExpr} != 0 THEN 1 ELSE 0 END as is_valid FROM ${table}`;
-        if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
+        const useRowId = pkColumns.length === 0;
+        const idColumns = useRowId
+          ? ["_rowid_"]
+          : pkColumns.map((c) => quoteSingleIdentifier(c));
+        const selectCols = idColumns
+          .map((c, i) => `${c} AS _id_${i}_`)
+          .join(", ");
+
+        let selectSql = `SELECT ${selectCols}, ${column} as raw_data, typeof(${column}) as raw_type, CASE WHEN ${isValidExpr} THEN json(${column}) ELSE NULL END as json_data, CASE WHEN ${isValidExpr} THEN 1 ELSE 0 END as is_valid, CASE WHEN ${isJsonbExpr} THEN 1 ELSE 0 END as is_jsonb FROM ${table}`;
+        const whereClauses: string[] = [];
+        if (normalizedConditions || input.whereClause) {
+          const { sql: whereSql, params: whereParams } = buildWhereClause(
+            normalizedConditions,
+            getWhereClause(input),
+          );
           if (whereSql !== "") {
-            selectSql += ` WHERE ${whereSql}`;
+            whereClauses.push(`(${whereSql})`);
             queryParams.push(...whereParams);
           }
+        }
+        if (input.expectedVersion !== undefined) {
+          whereClauses.push(`_version = ?`);
+          queryParams.push(input.expectedVersion);
+        }
+        if (whereClauses.length > 0) {
+          selectSql += ` WHERE ${whereClauses.join(" AND ")}`;
         }
 
         const selectResult = await adapter.executeReadQuery(
           selectSql,
           queryParams,
         );
+        if (
+          (selectResult.rows?.length ?? 0) === 0 &&
+          input.expectedVersion !== undefined
+        ) {
+          return formatHandlerError(
+            new ConflictError(
+              `Version conflict or row not found. expectedVersion ${input.expectedVersion} was provided but 0 rows were affected.`,
+              "CONFLICT_ERROR",
+              {
+                conflictType: "version_mismatch_or_not_found",
+                suggestion: "Verify the row exists and the version matches.",
+              },
+            ),
+          );
+        }
+
         let normalizedCount = 0;
         let unchangedCount = 0;
         let errorCount = 0;
@@ -776,12 +880,20 @@ export function createJsonNormalizeColumnTool(
         for (const row of selectResult.rows ?? []) {
           const idValues = idColumns.map((_, i) => row[`_id_${i}_`]);
           const rawData = row["raw_data"];
+          const rawType = row["raw_type"];
           const jsonData = row["json_data"];
-
-          const is_valid = row["is_valid"];
+          const isValid = row["is_valid"];
+          const isJsonbCol = row["is_jsonb"];
 
           if (jsonData === null || jsonData === undefined) {
-            if (is_valid === 0 && rawData !== null && rawData !== undefined) {
+            if (
+              isValid === 0 &&
+              rawData !== null &&
+              rawData !== undefined &&
+              (rawType === undefined ||
+                rawType === "text" ||
+                rawType === "blob")
+            ) {
               errorCount++;
               if (errorCount === 1) {
                 firstError = "Malformed JSON data in column";
@@ -795,11 +907,10 @@ export function createJsonNormalizeColumnTool(
           try {
             const { normalized, wasModified } = normalizeJson(jsonData);
 
-            // Detect if original was stored as JSONB (binary blob)
-            // If rawData is not a string, it's likely JSONB binary data
-            // better-sqlite3 returns JSONB blobs as Buffer objects
-            const format = detectJsonStorageFormat(rawData);
-            const wasJsonb = format === "jsonb";
+            const wasJsonb =
+              isJsonbCol !== undefined
+                ? Number(isJsonbCol) === 1
+                : detectJsonStorageFormat(rawData) === "jsonb";
 
             // Determine target format based on outputFormat parameter
             const targetFormat = input.outputFormat ?? "preserve";
@@ -807,17 +918,22 @@ export function createJsonNormalizeColumnTool(
               targetFormat === "jsonb" ||
               (targetFormat === "preserve" && wasJsonb);
 
-            // Determine if update is needed:
-            // - Content was modified (keys reordered, normalized)
-            // - Converting from JSONB to text (when outputFormat is 'text')
-            // - Converting from text to JSONB (when outputFormat is 'jsonb')
             const needsFormatChange =
               (wasJsonb && targetFormat === "text") ||
               (!wasJsonb && targetFormat === "jsonb");
-            
-            // If it's stored as text, we must also check if the raw text differs from normalized text
-            // (e.g. if the raw text had extra spaces but SQLite's json() already stripped them)
-            const isTextButMismatched = !wasJsonb && typeof rawData === "string" && rawData !== normalized;
+
+            const rawTextStr =
+              !wasJsonb &&
+              (rawData instanceof Buffer || rawData instanceof Uint8Array)
+                ? Buffer.from(rawData).toString("utf8")
+                : typeof rawData === "string"
+                  ? rawData
+                  : undefined;
+            const isTextButMismatched =
+              !wasJsonb &&
+              ((rawTextStr !== undefined && rawTextStr !== normalized) ||
+                rawData instanceof Buffer ||
+                rawData instanceof Uint8Array);
 
             if (wasModified || needsFormatChange || isTextButMismatched) {
               if (shouldOutputJsonb) {
@@ -837,6 +953,9 @@ export function createJsonNormalizeColumnTool(
           }
         }
 
+        const versionUpdate =
+          input.expectedVersion !== undefined ? ", _version = _version + 1" : "";
+
         const executeBatch = async (
           batchUpdates: { idValues: unknown[]; normalized: string }[],
           isJsonb: boolean,
@@ -844,8 +963,11 @@ export function createJsonNormalizeColumnTool(
           const BATCH_SIZE = 50;
           for (let i = 0; i < batchUpdates.length; i += BATCH_SIZE) {
             const batch = batchUpdates.slice(i, i + BATCH_SIZE);
-            
-            if (idColumns.length === 1) {
+            const hasNullId = batch.some((u) =>
+              u.idValues.some((v) => v === null),
+            );
+
+            if (idColumns.length === 1 && !hasNullId) {
               const pkCol = idColumns[0];
               const params: unknown[] = [];
               let sql = `UPDATE ${table} SET ${column} = CASE ${pkCol} `;
@@ -853,10 +975,14 @@ export function createJsonNormalizeColumnTool(
                 sql += `WHEN ? THEN ${isJsonb ? "jsonb(?)" : "?"} `;
                 params.push(u.idValues[0], u.normalized);
               }
-              sql += `ELSE ${column} END WHERE ${pkCol} IN (`;
+              sql += `ELSE ${column} END${versionUpdate} WHERE ${pkCol} IN (`;
               sql += "?,".repeat(batch.length).slice(0, -1) + `)`;
               for (const u of batch) params.push(u.idValues[0]);
-              
+              if (input.expectedVersion !== undefined) {
+                sql += ` AND _version = ?`;
+                params.push(input.expectedVersion);
+              }
+
               try {
                 await adapter.executeWriteQuery(sql, params);
                 normalizedCount += batch.length;
@@ -865,20 +991,41 @@ export function createJsonNormalizeColumnTool(
                 // Fallback to sequential to isolate the error
               }
             }
-            
-            // Sequential fallback (also used natively for composite PKs)
+
+            // Sequential fallback (also used natively for composite PKs and NULL PKs)
             for (const u of batch) {
               try {
-                const whereClauseStr = idColumns.map(c => `${c} = ?`).join(" AND ");
+                const whereParts: string[] = [];
+                const whereBindParams: unknown[] = [];
+                idColumns.forEach((c, idx) => {
+                  const val = u.idValues[idx];
+                  if (val === null) {
+                    whereParts.push(`${c} IS NULL`);
+                  } else {
+                    whereParts.push(`${c} = ?`);
+                    whereBindParams.push(val);
+                  }
+                });
+                if (input.expectedVersion !== undefined) {
+                  whereParts.push(`_version = ?`);
+                  whereBindParams.push(input.expectedVersion);
+                }
+                const whereClauseStr = whereParts.join(" AND ");
                 const updateSql = isJsonb
-                  ? `UPDATE ${table} SET ${column} = jsonb(?) WHERE ${whereClauseStr}`
-                  : `UPDATE ${table} SET ${column} = ? WHERE ${whereClauseStr}`;
-                await adapter.executeWriteQuery(updateSql, [u.normalized, ...u.idValues]);
+                  ? `UPDATE ${table} SET ${column} = jsonb(?)${versionUpdate} WHERE ${whereClauseStr}`
+                  : `UPDATE ${table} SET ${column} = ?${versionUpdate} WHERE ${whereClauseStr}`;
+                await adapter.executeWriteQuery(updateSql, [
+                  u.normalized,
+                  ...whereBindParams,
+                ]);
                 normalizedCount++;
               } catch (rowError) {
                 errorCount++;
                 if (errorCount === 1) {
-                  firstError = rowError instanceof Error ? rowError.message : String(rowError);
+                  firstError =
+                    rowError instanceof Error
+                      ? rowError.message
+                      : String(rowError);
                 }
               }
             }

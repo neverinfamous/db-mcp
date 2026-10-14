@@ -69,9 +69,33 @@ export function normalizeJson(
 
   // Parse if string
   let parsed: unknown;
+  let bigIntMarker: string | undefined;
   if (typeof value === "string") {
     try {
-      parsed = JSON.parse(value);
+      if (!opts.typeCoercion) {
+        const marker = `__BIGINT_${Math.random().toString(36).slice(2)}_${Date.now()}_`;
+        let usedMarker = false;
+        parsed = JSON.parse(
+          value,
+          (_key: string, val: unknown, context?: { source?: string }) => {
+            if (
+              typeof val === "number" &&
+              context?.source !== undefined &&
+              /^-?\d+$/.test(context.source) &&
+              !Number.isSafeInteger(val)
+            ) {
+              usedMarker = true;
+              return `${marker}${context.source}__`;
+            }
+            return val;
+          },
+        );
+        if (usedMarker) {
+          bigIntMarker = marker;
+        }
+      } else {
+        parsed = JSON.parse(value);
+      }
     } catch {
       changes.push("Input is not valid JSON");
       return {
@@ -88,9 +112,14 @@ export function normalizeJson(
   const normalized = normalizeValue(parsed, opts, changes, "");
 
   // Stringify with appropriate formatting
-  const normalizedStr = opts.compact
+  let normalizedStr = opts.compact
     ? JSON.stringify(normalized)
     : JSON.stringify(normalized, null, 2);
+
+  if (bigIntMarker !== undefined) {
+    const regex = new RegExp(`"${bigIntMarker}(-?\\d+)__"`, "g");
+    normalizedStr = normalizedStr.replace(regex, "$1");
+  }
 
   // Check if modified
   const originalStr = typeof value === "string" ? value : JSON.stringify(value);

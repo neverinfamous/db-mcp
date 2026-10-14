@@ -19,10 +19,19 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { quoteIdentifier } from "../../../../utils/identifiers.js";
 import { validateColumnExists } from "../column-validation.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
 import { isRecord } from "../../../../utils/type-guards.js";
+import { resolveAliases } from "../../types.js";
+import { resolveConditionsPolymorphism } from "./helpers.js";
+import {
+  resolveConvenienceTableTarget,
+  validateConvenienceTableExists,
+} from "../core/convenience-schemas.js";
+import {
+  quoteTableColumn,
+  normalizeConvenienceConditions,
+} from "../core/convenience.js";
 
 // ---------------------------------------------------------------------------
 // Detection patterns (ported from postgres-mcp for cross-server parity)
@@ -50,7 +59,7 @@ const SENSITIVE_KEYS = new Set([
  * Equivalent to the postgres-mcp `~*` regex, translated to JS RegExp.
  */
 const SQL_INJECTION_PATTERN =
-  /\bSELECT\s+.+\bFROM\b|\bINSERT\s+INTO\b|\bUPDATE\s+.+\bSET\b|\bDELETE\s+FROM\b|\bDROP\s+(?:TABLE|DATABASE|INDEX)\b|\bUNION\s+(?:ALL\s+)?SELECT\b|--\s*$|;\s*(?:SELECT|INSERT|UPDATE|DELETE)\b|'\s*OR\s+\d+\s*=\s*\d+/i;
+  /\bSELECT\s+[\s\S]{1,500}?\bFROM\b|\bINSERT\s+INTO\b|\bUPDATE\s+[\s\S]{1,500}?\bSET\b|\bDELETE\s+FROM\b|\bDROP\s+(?:TABLE|DATABASE|INDEX|VIEW|TRIGGER)\b|\bUNION\s+(?:ALL\s+)?SELECT\b|--\s*$|;\s*(?:SELECT|INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|ATTACH|PRAGMA)\b|'\s*OR\s+(?:\d+\s*=\s*\d+|'[^']*'\s*=\s*'[^']*')/i;
 
 /**
  * XSS patterns — matches common cross-site scripting attack vectors.
@@ -62,7 +71,8 @@ const XSS_PATTERN =
 /**
  * Command injection patterns — matches common shell/template injection vectors.
  */
-const CMD_INJECTION_PATTERN = /\$\{.*?\}/;
+const CMD_INJECTION_PATTERN =
+  /\$\{[^}]*\}|(?:;|\|\||&&|\|)\s*(?:cat|ls|rm|wget|curl|sh|bash|nc|whoami|chmod|chown)\b/i;
 
 // ---------------------------------------------------------------------------
 // Tool factory
@@ -91,35 +101,80 @@ export function createJsonSecurityScanTool(
       let input;
 
       try {
-        input = JsonSecurityScanSchema.parse(params);
+        const aliasedParams = resolveConditionsPolymorphism(
+          resolveAliases(params, {
+            tableName: "table",
+            name: "table",
+            columnName: "column",
+            col: "column",
+            jsonColumn: "column",
+            sample: "sampleSize",
+            limit: "sampleSize",
+            maxRows: "sampleSize",
+            condition: "conditions",
+            filter: "conditions",
+            where: "whereClause",
+          }),
+        );
+        input = JsonSecurityScanSchema.parse(aliasedParams);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
 
       try {
-        const table = quoteIdentifier(input.table);
-        const column = quoteIdentifier(input.column);
+        const tableError = await validateConvenienceTableExists(
+          adapter,
+          input.table,
+        );
+        if (tableError) return tableError;
+
+        const resolvedTarget = await resolveConvenienceTableTarget(
+          adapter,
+          input.table,
+        );
+        const table = resolvedTarget.safeTable;
+        const column = quoteTableColumn(input.column, resolvedTarget.table);
         await validateColumnExists(adapter, input.table, input.column);
 
-        // Build query — wrap column with json() to handle both text and JSONB
-        const health = typeof adapter.getHealth === 'function' ? await adapter.getHealth() : { version: '3.46.0' };
-        const version = health.version || '0.0.0';
-        let isValidExpr = `json_valid(${column}) != 0`;
-        const match = /^(\d+)\.(\d+)/.exec(version);
-        if (match) {
-          const major = parseInt(match[1] || '0', 10);
-          const minor = parseInt(match[2] || '0', 10);
-          if (major > 3 || (major === 3 && minor >= 46)) {
-            isValidExpr = `json_valid(${column}, 5) != 0`;
-          } else if (major === 3 && minor === 45) {
-            isValidExpr = `json_error_position(${column}) = 0`;
+        if (input.conditions) {
+          for (const cond of input.conditions) {
+            if (!cond.isExpression) {
+              quoteTableColumn(cond.column, resolvedTarget.table);
+              await validateColumnExists(adapter, input.table, cond.column);
+            }
           }
         }
-        
+        const normalizedConditions = input.conditions
+          ? normalizeConvenienceConditions(
+              input.conditions,
+              resolvedTarget.table,
+            )
+          : undefined;
+
+        // Build query — wrap column with json() to handle both text and JSONB
+        // Use strict json_valid(..., 9) so corrupt JSONB blobs do not crash json()
+        const health =
+          typeof adapter.getHealth === "function"
+            ? await adapter.getHealth()
+            : { version: "3.46.0" };
+        const version = health.version || "0.0.0";
+        let isValidExpr = `typeof(${column}) IN ('text', 'blob') AND json_valid(${column}) != 0`;
+        const match = /^(\d+)\.(\d+)/.exec(version);
+        if (match) {
+          const major = parseInt(match[1] || "0", 10);
+          const minor = parseInt(match[2] || "0", 10);
+          if (major > 3 || (major === 3 && minor >= 45)) {
+            isValidExpr = `typeof(${column}) IN ('text', 'blob') AND COALESCE(json_valid(${column}, 9), 0) != 0`;
+          }
+        }
+
         const queryParams: unknown[] = [];
-        let sql = `SELECT CASE WHEN ${isValidExpr} THEN json(${column}) ELSE NULL END as json_data, CASE WHEN ${isValidExpr} THEN 1 ELSE 0 END as is_valid, ${column} as raw_data FROM ${table}`;
-        if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
+        let sql = `SELECT CASE WHEN ${isValidExpr} THEN json(${column}) ELSE NULL END as json_data, CASE WHEN ${isValidExpr} THEN 1 ELSE 0 END as is_valid, ${column} as raw_data, typeof(${column}) as raw_type FROM ${table}`;
+        if (normalizedConditions || input.whereClause) {
+          const { sql: whereSql, params: whereParams } = buildWhereClause(
+            normalizedConditions,
+            getWhereClause(input),
+          );
           if (whereSql !== "") {
             sql += ` WHERE ${whereSql}`;
             queryParams.push(...whereParams);
@@ -144,24 +199,30 @@ export function createJsonSecurityScanTool(
 
           const row = rows[i];
           if (!row) continue;
-          
+
           const jsonData = row["json_data"];
           const isValid = row["is_valid"];
           const rawData = row["raw_data"];
+          const rawType = row["raw_type"];
 
-          if (isValid === 0 && rawData !== null && rawData !== undefined) {
-             const mapKey = `malformed_json:_global`;
-             const existing = issueMap.get(mapKey);
-             if (existing) {
-               existing.count++;
-             } else {
-               issueMap.set(mapKey, {
-                 type: "malformed_json",
-                 key: "_global",
-                 count: 1,
-               });
-             }
-             continue;
+          if (
+            isValid === 0 &&
+            rawData !== null &&
+            rawData !== undefined &&
+            (rawType === undefined || rawType === "text" || rawType === "blob")
+          ) {
+            const mapKey = `malformed_json:_global`;
+            const existing = issueMap.get(mapKey);
+            if (existing) {
+              existing.count++;
+            } else {
+              issueMap.set(mapKey, {
+                type: "malformed_json",
+                key: "_global",
+                count: 1,
+              });
+            }
+            continue;
           }
 
           if (jsonData === null || jsonData === undefined) continue;

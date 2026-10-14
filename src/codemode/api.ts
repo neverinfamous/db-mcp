@@ -1452,7 +1452,11 @@ function normalizeParams(
     methodName === "storageInfo" ||
     scopedKey === "json.storageInfo" ||
     (groupName === "json" && methodName === "storage") ||
-    scopedKey === "json.storage"
+    scopedKey === "json.storage" ||
+    methodName === "securityScan" ||
+    scopedKey === "json.securityScan" ||
+    (groupName === "json" && methodName === "scan") ||
+    scopedKey === "json.scan"
   ) {
     const dynamicMapping: string[] = ["table", "column"];
     const restKeys = ["sampleSize", "conditions"];
@@ -1466,6 +1470,37 @@ function normalizeParams(
         !dynamicMapping.includes("sampleSize")
       ) {
         dynamicMapping.push("sampleSize");
+      } else if (!dynamicMapping.includes("conditions")) {
+        dynamicMapping.push("conditions");
+      } else {
+        const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+        if (fallback !== undefined) dynamicMapping.push(fallback);
+      }
+    }
+    effectiveParamMapping = dynamicMapping;
+  }
+
+  if (
+    methodName === "normalizeColumn" ||
+    scopedKey === "json.normalizeColumn" ||
+    (groupName === "json" && methodName === "normalize") ||
+    scopedKey === "json.normalize"
+  ) {
+    const dynamicMapping: string[] = ["table", "column"];
+    const restKeys = ["outputFormat", "conditions", "expectedVersion"];
+    for (let i = 2; i < args.length; i++) {
+      const arg = args[i];
+      if (
+        typeof arg === "string" &&
+        ["text", "jsonb", "preserve"].includes(arg.trim().toLowerCase()) &&
+        !dynamicMapping.includes("outputFormat")
+      ) {
+        dynamicMapping.push("outputFormat");
+      } else if (
+        typeof arg === "number" &&
+        !dynamicMapping.includes("expectedVersion")
+      ) {
+        dynamicMapping.push("expectedVersion");
       } else if (!dynamicMapping.includes("conditions")) {
         dynamicMapping.push("conditions");
       } else {
@@ -1839,6 +1874,9 @@ function normalizeParams(
                     "maxRows",
                     "outputFormat",
                     "format",
+                    "targetFormat",
+                    "mode",
+                    "expectedVersion",
                   ]);
           if (
             argKeys.length > 0 &&

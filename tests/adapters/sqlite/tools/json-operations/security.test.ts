@@ -421,4 +421,49 @@ describe("createJsonSecurityScanTool", () => {
     expect(types).toContain("xss_pattern");
     expect(types).toContain("sql_injection_pattern");
   });
+
+  it("should detect multiline SQL and command injection and handle ReDoS-like inputs rapidly", async () => {
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (
+        sql.includes("pragma_table_list") ||
+        sql.includes("pragma_table_info") ||
+        sql.includes("pragma_table_xinfo")
+      ) {
+        return Promise.resolve({
+          rows: [{ name: "dot.scan_tbl", cid: 0 }],
+        });
+      }
+      return Promise.resolve({
+        rows: [
+          {
+            json_data: JSON.stringify({
+              sqlMulti: "SELECT *\nFROM users",
+              cmdMulti: ";\ncat /etc/passwd",
+              longUnion: `UNION ${"A".repeat(5000)}`,
+              longSelect: `SELECT ${"B".repeat(5000)}`,
+            }),
+          },
+        ],
+      });
+    });
+    const tool = createJsonSecurityScanTool(adapter);
+    const start = Date.now();
+    const result = (await tool.handler(
+      {
+        tableName: "dot.scan_tbl",
+        col: "dot.scan_tbl.my_doc",
+        limit: 25,
+        filter: { id: 1 },
+      },
+      ctx,
+    )) as any;
+    const elapsed = Date.now() - start;
+    expect(result.success).toBe(true);
+    expect(elapsed).toBeLessThan(500);
+    const types = result.issues.map((i: any) => i.type);
+    expect(types).toContain("sql_injection_pattern");
+    expect(types).toContain("cmd_injection_pattern");
+  });
 });
+

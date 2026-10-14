@@ -248,24 +248,58 @@ export const JsonbConvertSchema = z.object({
 export type JsonbConvertInput = z.infer<typeof JsonbConvertSchema>;
 
 export const JsonNormalizeColumnSchema = z.object({
-  table: z.string().describe("Table name"),
-  column: z.string().describe("JSON column to normalize"),
+  table: z
+    .string()
+    .min(1, "Table name is required")
+    .refine((t) => t.trim().length > 0, {
+      message: "Table name cannot be empty",
+    })
+    .describe("Table name"),
+  column: z
+    .string()
+    .min(1, "Column name is required")
+    .refine((c) => c.trim().length > 0, {
+      message: "Column name cannot be empty",
+    })
+    .describe("JSON column to normalize"),
   conditions: z
     .preprocess(
       normalizeConditions,
-      z.array(WhereConditionSchema).optional(),
+      z
+        .array(WhereConditionSchema)
+        .min(1, "conditions cannot be empty when provided")
+        .optional(),
     )
     .describe("Optional WHERE conditions"),
   whereClause: z
     .string()
+    .refine((w) => w.trim().length > 0, {
+      message: "WHERE clause cannot be empty",
+    })
     .optional()
     .describe("Deprecated: Use conditions instead"),
-  outputFormat: z
-    .enum(["preserve", "text", "jsonb"])
-    .optional()
-    .default("preserve")
-    .describe(
-      "Output format: 'preserve' original format (default), 'text', or 'jsonb'",
-    ),
+  outputFormat: z.preprocess(
+    (val) => (typeof val === "string" ? val.trim().toLowerCase() : val),
+    z
+      .enum(["preserve", "text", "jsonb"])
+      .optional()
+      .default("preserve")
+      .describe(
+        "Output format: 'preserve' original format (default), 'text', or 'jsonb'",
+      ),
+  ),
+  expectedVersion: z.preprocess(
+    coerceDecimalInteger,
+    z
+      .number()
+      .int({ message: "Must be an integer" })
+      .min(1, { message: "expectedVersion must be at least 1" })
+      .refine((n) => Number.isSafeInteger(n) && n < Number.MAX_SAFE_INTEGER, {
+        message:
+          "expectedVersion must be a safe integer less than MAX_SAFE_INTEGER",
+      })
+      .optional()
+      .describe("Expected version for optimistic concurrency control"),
+  ),
 });
 

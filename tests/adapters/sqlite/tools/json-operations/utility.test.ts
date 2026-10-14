@@ -549,5 +549,116 @@ describe("JSON Operations Tools - Utility", () => {
 
       expect(result.success).toBe(true);
     });
+
+    it("should preserve 64-bit integer precision during normalization", async () => {
+      await adapter.executeWriteQuery(`
+        INSERT INTO json_docs (id, data) VALUES
+        (10, '{"z": 1, "big": 9007199254740993, "neg": -9007199254740993, "arr": [9007199254740995, {"k": 9007199254740997}]}')
+      `);
+      const result = (await tools.get("sqlite_json_normalize_column")?.({
+        table: "json_docs",
+        column: "data",
+        conditions: [{ column: "id", operator: "=", value: 10 }],
+      })) as {
+        success: boolean;
+        normalized: number;
+      };
+      expect(result.success).toBe(true);
+      expect(result.normalized).toBe(1);
+
+      const check = await adapter.executeReadQuery(
+        "SELECT data FROM json_docs WHERE id = 10",
+      );
+      expect(check.rows?.[0]?.["data"]).toBe(
+        '{"arr":[9007199254740995,{"k":9007199254740997}],"big":9007199254740993,"neg":-9007199254740993,"z":1}',
+      );
+    });
+
+    it("should safely record corrupt JSONB blobs and malformed text as errors without crashing", async () => {
+      await adapter.executeWriteQuery(`
+        INSERT INTO json_docs (id, data) VALUES
+        (20, X'CC04FFFFFFFF'),
+        (21, '{invalid json'),
+        (22, '{"b": 1, "a": 2}')
+      `);
+      const result = (await tools.get("sqlite_json_normalize_column")?.({
+        table: "json_docs",
+        column: "data",
+        whereClause: "id IN (20, 21, 22)",
+      })) as {
+        success: boolean;
+        normalized: number;
+        errors: number;
+      };
+      expect(result.success).toBe(true);
+      expect(result.normalized).toBe(1);
+      expect(result.errors).toBe(2);
+    });
+
+    it("should support dotted tables/columns, OCC expectedVersion, NULL text PKs, and Code Mode aliases", async () => {
+      await adapter.executeWriteQuery(`
+        CREATE TABLE "dot.norm_tbl" (
+          "pk.id" TEXT PRIMARY KEY,
+          "my.doc" TEXT,
+          _version INTEGER DEFAULT 1
+        )
+      `);
+      await adapter.executeWriteQuery(`
+        INSERT INTO "dot.norm_tbl" ("pk.id", "my.doc", _version) VALUES
+        ('r1', '{"b": 1, "a": 2}', 1),
+        (NULL, '{"y": 1, "x": 2}', 1)
+      `);
+
+      // OCC conflict check
+      const conflict = (await tools.get("sqlite_json_normalize_column")?.({
+        table: "dot.norm_tbl",
+        column: "my.doc",
+        conditions: { "pk.id": "r1" },
+        expectedVersion: 99,
+      })) as {
+        success: boolean;
+        code?: string;
+      };
+      expect(conflict.success).toBe(false);
+      expect(conflict.code).toBe("CONFLICT_ERROR");
+
+      // OCC success + _version increment
+      const ok = (await tools.get("sqlite_json_normalize_column")?.({
+        table: "dot.norm_tbl",
+        column: "my.doc",
+        conditions: { "pk.id": "r1" },
+        expectedVersion: 1,
+      })) as {
+        success: boolean;
+        normalized: number;
+      };
+      expect(ok.success).toBe(true);
+      expect(ok.normalized).toBe(1);
+
+      const verCheck = await adapter.executeReadQuery(
+        'SELECT _version FROM "dot.norm_tbl" WHERE "pk.id" = \'r1\'',
+      );
+      expect(verCheck.rows?.[0]?.["_version"]).toBe(2);
+
+      // NULL PK row via Code Mode normalize alias with positional outputFormat, conditions, and expectedVersion
+      const api = new SqliteApi(adapter.getToolDefinitions());
+      const cmRes = (await (
+        api.json as Record<string, (...args: unknown[]) => Promise<unknown>>
+      )["normalize"]?.(
+        "dot.norm_tbl",
+        "my.doc",
+        "TEXT",
+        '"pk.id" IS NULL',
+        1,
+      )) as {
+        success: boolean;
+        normalized: number;
+        unchanged: number;
+      };
+      expect(cmRes.success).toBe(true);
+      expect(cmRes.normalized).toBe(1);
+      expect(cmRes.unchanged).toBe(0);
+    });
   });
 });
+
