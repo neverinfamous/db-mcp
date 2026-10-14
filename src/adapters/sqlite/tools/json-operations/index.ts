@@ -46,7 +46,7 @@ export function getJsonOperationTools(
     createJsonEachTool(adapter),
     createJsonGroupArrayTool(adapter),
     createJsonGroupObjectTool(adapter),
-    createJsonPrettyTool(),
+    createJsonPrettyTool(adapter),
     createJsonbConvertTool(adapter),
     createJsonStorageInfoTool(adapter),
     createJsonNormalizeColumnTool(adapter),

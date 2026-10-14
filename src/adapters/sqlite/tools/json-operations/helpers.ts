@@ -5,6 +5,7 @@
  */
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
+import { Buffer } from "node:buffer";
 import {
   validateIdentifier,
   parseTableReference,
@@ -15,6 +16,87 @@ import { validateColumnExists } from "../column-validation.js";
 import { ValidationError } from "../../../../utils/errors/index.js";
 import { quoteTableColumn } from "../core/convenience.js";
 import { isRecord } from "../../../../utils/type-guards.js";
+import { isDateObject } from "../json-helpers/helpers.js";
+
+export function toBinaryOrStringInput(
+  val: unknown,
+): string | Uint8Array | Buffer | undefined {
+  if (
+    typeof val === "string" ||
+    Buffer.isBuffer(val) ||
+    val instanceof Uint8Array
+  ) {
+    return val;
+  }
+  if (val instanceof ArrayBuffer) {
+    return new Uint8Array(val);
+  }
+  if (ArrayBuffer.isView(val)) {
+    return new Uint8Array(val.buffer, val.byteOffset, val.byteLength);
+  }
+  if (val !== null && typeof val === "object") {
+    const tag = Object.prototype.toString.call(val);
+    if (tag === "[object ArrayBuffer]" || tag === "[object SharedArrayBuffer]") {
+      return new Uint8Array(val as ArrayBuffer);
+    }
+    if (
+      tag === "[object Uint8Array]" ||
+      tag === "[object DataView]" ||
+      /^\[object (?:Int|Uint|Float)(?:8|16|32|64)(?:Clamped)?Array\]$/.test(tag)
+    ) {
+      const view = val as ArrayBufferView;
+      return new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
+    }
+    if (
+      isRecord(val) &&
+      val["type"] === "Buffer" &&
+      Array.isArray(val["data"]) &&
+      val["data"].every((n) => typeof n === "number")
+    ) {
+      return Buffer.from(val["data"]);
+    }
+  }
+  return undefined;
+}
+
+export function findInvalidJsonJsValue(
+  val: unknown,
+  seen = new WeakSet(),
+): string | null {
+  if (typeof val === "number" && !Number.isFinite(val)) {
+    return "Invalid JSON: NaN and Infinity are not valid JSON values";
+  }
+  if (typeof val === "function" || typeof val === "symbol") {
+    return `Invalid JSON: ${typeof val} is not a valid JSON value`;
+  }
+  if (isDateObject(val)) {
+    if (isNaN(val.getTime())) {
+      return "Invalid JSON: Invalid Date is not a valid JSON value";
+    }
+    return null;
+  }
+  if (val !== null && typeof val === "object") {
+    if (toBinaryOrStringInput(val) !== undefined) {
+      return null;
+    }
+    if (seen.has(val)) {
+      return null;
+    }
+    seen.add(val);
+    if (Array.isArray(val)) {
+      for (const item of val) {
+        const err = findInvalidJsonJsValue(item, seen);
+        if (err !== null) return err;
+      }
+    } else if (isRecord(val)) {
+      for (const item of Object.values(val)) {
+        const err = findInvalidJsonJsValue(item, seen);
+        if (err !== null) return err;
+      }
+    }
+  }
+  return null;
+}
 
 export function resolveConditionsPolymorphism(params: unknown): unknown {
   if (!isRecord(params)) return params;
@@ -146,4 +228,52 @@ export async function resolveAndValidateGroupColumn(
     throw err;
   }
   return quoteTableColumn(stripped, resolvedTableName);
+}
+
+export async function resolveAndValidateAggregateExpression(
+  adapter: SqliteAdapter,
+  rawTable: string,
+  resolvedTableName: string,
+  aggExpr: string,
+): Promise<string> {
+  const match = /^(\w+)\s*\(\s*(DISTINCT\s+)?(.+?)\s*\)$/i.exec(
+    aggExpr.trim(),
+  );
+  if (!match?.[1] || !match[3]) {
+    return aggExpr;
+  }
+  const funcName = match[1].toUpperCase();
+  const distinctPart = match[2] ? "DISTINCT " : "";
+  const innerArgs = match[3].trim();
+  if (innerArgs === "*") {
+    return `${funcName}(*)`;
+  }
+  const jsonExtractMatch =
+    /^json_extract\(\s*("(?:[^"]|"")+"|[a-zA-Z_]\w*(?:\.[a-zA-Z_]\w*)?)\s*,\s*'((?:[^']|'')*)'\s*\)$/i.exec(
+      innerArgs,
+    );
+  if (
+    jsonExtractMatch?.[1] !== undefined &&
+    jsonExtractMatch[2] !== undefined
+  ) {
+    const resolvedCol = await resolveAndValidateGroupColumn(
+      adapter,
+      rawTable,
+      resolvedTableName,
+      jsonExtractMatch[1].trim(),
+    );
+    return `${funcName}(${distinctPart}json_extract(${resolvedCol}, '${jsonExtractMatch[2]}'))`;
+  }
+  const argParts = innerArgs.split(/\s*,\s*(?=(?:[^']*'[^']*')*[^']*$)/);
+  const colArg = argParts[0]?.trim() ?? "";
+  const resolvedCol = await resolveAndValidateGroupColumn(
+    adapter,
+    rawTable,
+    resolvedTableName,
+    colArg,
+  );
+  if (argParts.length > 1 && argParts[1] !== undefined) {
+    return `${funcName}(${distinctPart}${resolvedCol}, ${argParts[1].trim()})`;
+  }
+  return `${funcName}(${distinctPart}${resolvedCol})`;
 }

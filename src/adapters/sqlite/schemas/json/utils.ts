@@ -196,7 +196,7 @@ export type JsonMergeInput = z.infer<typeof JsonMergeSchema>;
 export type JsonDiffInput = z.infer<typeof JsonDiffSchema>;
 
 export const JsonPrettySchema = z.object({
-  json: z.string().describe("JSON string to pretty print"),
+  json: z.unknown().describe("JSON string, object, or buffer to pretty print"),
 });
 
 export const JsonbConvertSchema = z.object({

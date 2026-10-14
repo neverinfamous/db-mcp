@@ -7,6 +7,7 @@
 
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { setJsonbSupported } from "../../../../../src/adapters/sqlite/json-utils.js";
+import { SqliteApi } from "../../../../../src/codemode/api.js";
 import {
   createTestAdapter,
   type TestAdapter,
@@ -194,5 +195,83 @@ describe("JSON Operations Tools - Aggregation", () => {
       expect(obj.theme).toBe("dark");
       expect(obj.lang).toBe("en");
     });
+
+    it("should support dotted identifiers, aliases, DISTINCT/json_extract aggregates, group_val shadowing prevention, and Code Mode positional args", async () => {
+      await adapter.executeWriteQuery(`
+        CREATE TABLE "dot.obj" (
+          id INTEGER PRIMARY KEY,
+          "my.key" TEXT,
+          "my.val" INTEGER,
+          cat TEXT,
+          group_val TEXT,
+          doc TEXT
+        )
+      `);
+      await adapter.executeWriteQuery(`
+        INSERT INTO "dot.obj" VALUES
+        (1, 'k1', 10, 'A', 'constant_shadow', '{"views": 5}'),
+        (2, 'k2', 20, 'A', 'constant_shadow', '{"views": 15}'),
+        (3, 'k1', 30, 'B', 'constant_shadow', '{"views": 25}')
+      `);
+
+      // 1. Dotted table, dotted keyColumn/valueColumn, table-qualified groupByColumn, and aliases
+      const dottedRes = (await tools.get("sqlite_json_group_object")?.({
+        tableName: "dot.obj",
+        key: "my.key",
+        value: "my.val",
+        groupBy: "dot.obj.cat",
+      })) as { success: boolean; rows: Record<string, unknown>[] };
+      expect(dottedRes.success).toBe(true);
+      expect(dottedRes.rows.length).toBe(2);
+
+      // 2. Expression groupBy should not be shadowed when table has a column named group_val
+      const shadowGroupRes = (await tools.get("sqlite_json_group_object")?.({
+        table: "dot.obj",
+        keyColumn: '"my.key"',
+        valueColumn: '"my.val"',
+        groupByColumn: "UPPER(cat)",
+        allowExpressions: true,
+      })) as { success: boolean; rows: Record<string, unknown>[] };
+      expect(shadowGroupRes.success).toBe(true);
+      expect(shadowGroupRes.rows.length).toBe(2);
+
+      // 3. Aggregate functions with DISTINCT, dotted columns, and json_extract
+      const distinctAgg = (await tools.get("sqlite_json_group_object")?.({
+        table: "dot.obj",
+        keyColumn: "cat",
+        aggregateFunction: "COUNT(DISTINCT cat)",
+      })) as { success: boolean; rows: Record<string, unknown>[] };
+      expect(distinctAgg.success).toBe(true);
+      expect(distinctAgg.rows[0]?.object_result).toEqual({ A: 1, B: 1 });
+
+      const jsonExtractAgg = (await tools.get("sqlite_json_group_object")?.({
+        table: "dot.obj",
+        keyColumn: "cat",
+        aggregateFunction: "SUM(json_extract(doc, '$.views'))",
+      })) as { success: boolean; rows: Record<string, unknown>[] };
+      expect(jsonExtractAgg.success).toBe(true);
+      expect(jsonExtractAgg.rows[0]?.object_result).toEqual({ A: 20, B: 25 });
+
+      // 4. Code Mode positional arguments (both valueColumn and aggregateFunction)
+      const api = new SqliteApi(adapter.getToolDefinitions());
+      const groupObjFn = (api.json as Record<string, (...args: unknown[]) => Promise<unknown>>)["groupObject"];
+      const posValRes = (await groupObjFn?.(
+        "dot.obj",
+        "my.key",
+        "my.val",
+        "cat",
+      )) as { success: boolean; rows: Record<string, unknown>[] };
+      expect(posValRes.success).toBe(true);
+      expect(posValRes.rows.length).toBe(2);
+
+      const posAggRes = (await groupObjFn?.(
+        "dot.obj",
+        "cat",
+        "SUM(my.val)",
+      )) as { success: boolean; rows: Record<string, unknown>[] };
+      expect(posAggRes.success).toBe(true);
+      expect(posAggRes.rows[0]?.object_result).toEqual({ A: 30, B: 30 });
+    });
   });
 });
+

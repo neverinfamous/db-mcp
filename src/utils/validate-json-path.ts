@@ -126,8 +126,13 @@ const ALLOWED_AGGREGATE_FUNCTIONS = new Set([
  * Column names: alphanumeric + underscores, optionally double-quoted.
  * Rejects arbitrary SQL expressions, subqueries, and nested function calls.
  */
-const AGGREGATE_FUNCTION_PATTERN =
-  /^([A-Za-z_]+)\(\s*(\*|"[a-zA-Z_][a-zA-Z0-9_]*"|[a-zA-Z_][a-zA-Z0-9_]*)(?:\s*,\s*'[^']*')?\s*\)$/;
+const AGGREGATE_IDENT_PART = `(?:[a-zA-Z_][a-zA-Z0-9_]*|"(?:[^"\\x00]|"")+")`;
+const AGGREGATE_COL_REF = `${AGGREGATE_IDENT_PART}(?:\\.${AGGREGATE_IDENT_PART})*`;
+const AGGREGATE_JSON_EXTRACT = `json_extract\\(\\s*(${AGGREGATE_COL_REF})\\s*,\\s*'((?:[^'\\x00]|'')*)'\\s*\\)`;
+const AGGREGATE_FUNCTION_PATTERN = new RegExp(
+  `^([A-Za-z_]+)\\(\\s*(\\*|(?:(DISTINCT)\\s+)?(?:${AGGREGATE_JSON_EXTRACT}|(${AGGREGATE_COL_REF})))(\\s*,\\s*'(?:[^'\\x00]|'')*')?\\s*\\)$`,
+  "i",
+);
 
 /**
  * Validate an aggregate function expression for safe interpolation into SQL.
@@ -144,6 +149,12 @@ const AGGREGATE_FUNCTION_PATTERN =
  * ```
  */
 export function validateAggregateFunction(fn: string): void {
+  if (fn.includes("\x00")) {
+    throw new ValidationError(
+      `Invalid aggregate function syntax: ${fn}`,
+      "INVALID_AGGREGATE_FUNCTION",
+    );
+  }
   const match = AGGREGATE_FUNCTION_PATTERN.exec(fn.trim());
 
   if (!match) {
@@ -165,6 +176,21 @@ export function validateAggregateFunction(fn: string): void {
         `Allowed: ${[...ALLOWED_AGGREGATE_FUNCTIONS].join(", ").toUpperCase()}`,
       "INVALID_AGGREGATE_FUNCTION",
     );
+  }
+
+  if (match[7] !== undefined && funcName !== "group_concat") {
+    throw new ValidationError(
+      `Invalid aggregate function syntax: ${fn}`,
+      "INVALID_AGGREGATE_FUNCTION",
+      {
+        suggestion:
+          "Only GROUP_CONCAT supports a second separator argument.",
+      },
+    );
+  }
+
+  if (match[5] !== undefined) {
+    validateJsonPath(match[5].replace(/''/g, "'"), "aggregateFunction path");
   }
 }
 

@@ -181,7 +181,11 @@ function normalizeParams(
         (methodName === "valid" ||
           scopedKey === "json.valid" ||
           methodName === "pretty" ||
-          scopedKey === "json.pretty") &&
+          scopedKey === "json.pretty" ||
+          methodName === "format" ||
+          scopedKey === "json.format" ||
+          methodName === "prettyPrint" ||
+          scopedKey === "json.prettyPrint") &&
         Object.keys(normalized).length > 0
       ) {
         const jsonOptionKeys = new Set([
@@ -377,6 +381,23 @@ function normalizeParams(
   const objectParams = new Set(["data", "value", "sets", "otherColumns", "mergeData", "metadata", "json", "filterPaths", "parameters", "params", "additionalData", "conditions", "baseline", "target"]);
 
   let effectiveParamMapping = paramMapping;
+  if (
+    (methodName === "groupObject" || scopedKey === "json.groupObject") &&
+    args.length >= 3 &&
+    typeof args[2] === "string" &&
+    /^(count|sum|avg|min|max|group_concat|total)\s*\(/i.test(args[2].trim())
+  ) {
+    effectiveParamMapping = [
+      "table",
+      "keyColumn",
+      "aggregateFunction",
+      "groupByColumn",
+      "conditions",
+      "allowExpressions",
+      "limit",
+      "offset",
+    ];
+  }
   if (methodName === "dbstat" && typeof args[0] === "boolean") {
     effectiveParamMapping = ["summarize", "limit"];
   }

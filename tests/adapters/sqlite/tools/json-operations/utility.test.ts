@@ -283,6 +283,39 @@ describe("JSON Operations Tools - Utility", () => {
       expect(result.formatted).toContain("outer");
       expect(result.formatted).toContain("inner");
     });
+
+    it("should support parameter aliases, plain JS objects/arrays, Buffers, and reject NaN/Infinity", async () => {
+      // Parameter alias 'data' with plain JS object
+      const objRes = (await tools.get("sqlite_json_pretty")?.({
+        data: { x: 1, y: [2, 3] },
+      })) as { success: boolean; formatted: string };
+      expect(objRes.success).toBe(true);
+      expect(JSON.parse(objRes.formatted)).toEqual({ x: 1, y: [2, 3] });
+
+      // Buffer input
+      const bufRes = (await tools.get("sqlite_json_pretty")?.({
+        value: Buffer.from('{"buf":true}'),
+      })) as { success: boolean; formatted: string };
+      expect(bufRes.success).toBe(true);
+      expect(JSON.parse(bufRes.formatted)).toEqual({ buf: true });
+
+      // Reject NaN inside JS object with MALFORMED_JSON
+      const nanRes = (await tools.get("sqlite_json_pretty")?.({
+        json: { bad: Number.NaN },
+      })) as { success: boolean; code?: string };
+      expect(nanRes.success).toBe(false);
+      expect(nanRes.code).toBe("MALFORMED_JSON");
+
+      // Code Mode format/prettyPrint alias and raw object input
+      const api = new SqliteApi(adapter.getToolDefinitions());
+      const formatFn = (api.json as Record<string, (...args: unknown[]) => Promise<unknown>>)["format"];
+      const codeModeRes = (await formatFn?.({ hello: "world" })) as {
+        success: boolean;
+        formatted: string;
+      };
+      expect(codeModeRes.success).toBe(true);
+      expect(JSON.parse(codeModeRes.formatted)).toEqual({ hello: "world" });
+    });
   });
 
   describe("sqlite_jsonb_convert", () => {
