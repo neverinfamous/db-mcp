@@ -113,6 +113,7 @@ export const METHOD_ALIASES: Record<string, Record<string, string>> = {
     save: "savepoint",
     exec: "execute",
     state: "status",
+    abort: "rollback",
   },
   geo: {
     near: "nearby",
