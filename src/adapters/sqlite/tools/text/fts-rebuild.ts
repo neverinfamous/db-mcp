@@ -1,7 +1,7 @@
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type { ToolDefinition, RequestContext } from "../../../../types/index.js";
 import { admin } from "../../../../utils/annotations.js";
-import { quoteIdentifier } from "../../../../utils/index.js";
+import { quoteSingleIdentifier } from "../../../../utils/index.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
 import { validateTableExists } from "../column-validation.js";
 import {
@@ -38,11 +38,11 @@ export function createFtsRebuildTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Validate FTS table name and existence
-        const safeTable = quoteIdentifier(input.table);
-        const { parseTableReference, quoteSingleIdentifier } = await import("../../../../utils/identifiers.js");
-        const safeTableBaseName = quoteSingleIdentifier(parseTableReference(input.table).table);
-        await validateTableExists(adapter, input.table);
-        await verifyFts5Table(adapter, input.table);
+        const resolved = await validateTableExists(adapter, input.table);
+        await verifyFts5Table(adapter, input.table, resolved);
+        const safeTableBaseName = quoteSingleIdentifier(resolved.table);
+        const safeTable = resolved.schema ? `${quoteSingleIdentifier(resolved.schema)}.${safeTableBaseName}` : safeTableBaseName;
+
 
         // Rebuild = drop shadow tables and recreate
         const sql = `INSERT INTO ${safeTable}(${safeTableBaseName}) VALUES('rebuild')`;

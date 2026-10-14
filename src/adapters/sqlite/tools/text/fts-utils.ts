@@ -41,11 +41,36 @@ export function throwFts5UnavailableError(): never {
  * Verify a table is actually an FTS5 virtual table
  * @throws ValidationError if it is not an FTS5 table
  */
-export async function verifyFts5Table(adapter: SqliteAdapter, tableName: string): Promise<void> {
-  const { parseTableReference } = await import("../../../../utils/identifiers.js");
-  const parsed = parseTableReference(tableName);
-  const schema = parsed.schema;
-  const tableBaseName = parsed.table;
+export async function verifyFts5Table(
+  adapter: SqliteAdapter,
+  tableName: string,
+  resolved?: { schema: string; table: string },
+): Promise<void> {
+  let schema: string | null = null;
+  let tableBaseName: string;
+
+  if (resolved) {
+    schema = resolved.schema !== "" ? resolved.schema : null;
+    tableBaseName = resolved.table;
+  } else {
+    const { parseTableReference, unquoteIdentifier } = await import("../../../../utils/identifiers.js");
+    const parsed = parseTableReference(tableName);
+    if (parsed.schema) {
+      const dbList = await adapter.executeReadQuery("PRAGMA database_list");
+      const isRealSchema = (dbList.rows ?? []).some(
+        (r) => String(r["name"]).toLowerCase() === parsed.schema?.toLowerCase(),
+      );
+      if (isRealSchema) {
+        schema = parsed.schema;
+        tableBaseName = parsed.table;
+      } else {
+        tableBaseName = unquoteIdentifier(tableName);
+      }
+    } else {
+      tableBaseName = parsed.table;
+    }
+  }
+
   const masterTable = schema ? `"${schema.replace(/"/g, '""')}".sqlite_schema` : "sqlite_schema";
   const sql = `SELECT sql FROM ${masterTable} WHERE type='table' AND LOWER(name)=LOWER(?)`;
   const result = await adapter.executeReadQuery(sql, [tableBaseName]);

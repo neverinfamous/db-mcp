@@ -1,7 +1,7 @@
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type { ToolDefinition, RequestContext } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { quoteIdentifier, quoteSingleIdentifier, parseTableReference } from "../../../../utils/index.js";
+import { quoteSingleIdentifier, unquoteIdentifier } from "../../../../utils/index.js";
 import { formatHandlerError, ResourceNotFoundError, ValidationError } from "../../../../utils/errors/index.js";
 import { validateTableExists, validateColumnsExist } from "../column-validation.js";
 import {
@@ -43,10 +43,10 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Validate FTS table name and existence
-        const safeTable = quoteIdentifier(input.table);
-        const safeTableBaseName = quoteSingleIdentifier(parseTableReference(input.table).table);
-        await validateTableExists(adapter, input.table);
-        await verifyFts5Table(adapter, input.table);
+        const resolved = await validateTableExists(adapter, input.table);
+        await verifyFts5Table(adapter, input.table, resolved);
+        const safeTableBaseName = quoteSingleIdentifier(resolved.table);
+        const safeTable = resolved.schema ? `${quoteSingleIdentifier(resolved.schema)}.${safeTableBaseName}` : safeTableBaseName;
 
         // Validate columns if specified
         if (input.columns) {
@@ -59,7 +59,7 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
             };
           }
           for (const col of input.columns) {
-            quoteIdentifier(col);
+            quoteSingleIdentifier(unquoteIdentifier(col));
           }
           await validateColumnsExist(adapter, input.table, input.columns);
         }
@@ -104,14 +104,14 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
           let emptyFacets: Record<string, number> | undefined;
           if (input.includeFacets) {
             emptyFacets = {};
-            let pragmaQuery = `PRAGMA table_info(${safeTableBaseName})`;
-            const parsed = parseTableReference(input.table);
-            if (parsed.schema) pragmaQuery = `PRAGMA ${quoteIdentifier(parsed.schema)}.table_info(${safeTableBaseName})`;
+            const pragmaSchema = resolved.schema ? `${quoteSingleIdentifier(resolved.schema)}.` : "";
+            const pragmaQuery = `PRAGMA ${pragmaSchema}table_info(${safeTableBaseName})`;
+
             const colResult = await adapter.executeReadQuery(pragmaQuery, []);
-            const lowerInputCols = input.columns ? input.columns.map(c => c.toLowerCase()) : [];
+            const lowerInputCols = input.columns ? input.columns.map(c => unquoteIdentifier(c).toLowerCase()) : [];
             for (const r of colResult.rows ?? []) {
               const name = String(r["name"]);
-              if (name !== parseTableReference(input.table).table && name !== "rank") {
+              if (name !== resolved.table && name !== "rank") {
                 if (!input.columns || input.columns.length === 0 || lowerInputCols.includes(name.toLowerCase())) {
                   emptyFacets[name] = 0;
                 }
@@ -129,9 +129,9 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Fetch valid columns for sanitizeFtsQuery
-        let pragmaQueryValidCols = `PRAGMA table_info(${safeTableBaseName})`;
-        const parsedValidCols = parseTableReference(input.table);
-        if (parsedValidCols.schema) pragmaQueryValidCols = `PRAGMA ${quoteIdentifier(parsedValidCols.schema)}.table_info(${safeTableBaseName})`;
+        const pragmaSchemaValid = resolved.schema ? `${quoteSingleIdentifier(resolved.schema)}.` : "";
+        const pragmaQueryValidCols = `PRAGMA ${pragmaSchemaValid}table_info(${safeTableBaseName})`;
+
         const colResultValidCols = await adapter.executeReadQuery(pragmaQueryValidCols, []);
         const validColumnsSearch = (colResultValidCols.rows ?? []).map((r) => String(r["name"]));
 
@@ -141,9 +141,9 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
           let emptyFacets: Record<string, number> | undefined;
           if (input.includeFacets) {
             emptyFacets = {};
-            const lowerInputCols = input.columns ? input.columns.map(c => c.toLowerCase()) : [];
+            const lowerInputCols = input.columns ? input.columns.map(c => unquoteIdentifier(c).toLowerCase()) : [];
             for (const col of validColumnsSearch) {
-              if (col !== parseTableReference(input.table).table && col !== "rank") {
+              if (col !== resolved.table && col !== "rank") {
                 if (!input.columns || input.columns.length === 0 || lowerInputCols.includes(col.toLowerCase())) {
                   emptyFacets[col] = 0;
                 }
@@ -163,7 +163,7 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
         // If specific columns, use column filters
         if (input.columns && input.columns.length > 0) {
           const sanitizedColumns = input.columns.map((c) =>
-            quoteIdentifier(c),
+            quoteSingleIdentifier(unquoteIdentifier(c)),
           );
           await validateColumnsExist(adapter, input.table, input.columns);
 
@@ -176,9 +176,9 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
         // Faceting logic
         let columnsToFacet: { name: string; index: number }[] = [];
         if (input.includeFacets) {
-          let pragmaQuery = `PRAGMA table_info(${safeTableBaseName})`;
-          const parsed = parseTableReference(input.table);
-          if (parsed.schema) pragmaQuery = `PRAGMA ${quoteIdentifier(parsed.schema)}.table_info(${safeTableBaseName})`;
+          const pragmaSchema = resolved.schema ? `${quoteSingleIdentifier(resolved.schema)}.` : "";
+          const pragmaQuery = `PRAGMA ${pragmaSchema}table_info(${safeTableBaseName})`;
+
           const colResult = await adapter.executeReadQuery(pragmaQuery, []);
           const allCols = (colResult.rows ?? []).map((r, i) => ({
             name: String(r["name"]),
@@ -186,13 +186,13 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
           }));
 
           if (input.columns && input.columns.length > 0) {
-            const lowerInputCols = input.columns.map(c => c.toLowerCase());
+            const lowerInputCols = input.columns.map(c => unquoteIdentifier(c).toLowerCase());
             columnsToFacet = allCols.filter((c) =>
               lowerInputCols.includes(c.name.toLowerCase()),
             );
           } else {
             columnsToFacet = allCols.filter(
-              (c) => c.name !== parseTableReference(input.table).table && c.name !== "rank",
+              (c) => c.name !== resolved.table && c.name !== "rank",
             );
           }
 
@@ -269,15 +269,15 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Validate FTS table name
-        const safeTable = quoteIdentifier(input.table);
-        const safeTableBaseName = quoteSingleIdentifier(parseTableReference(input.table).table);
-        await validateTableExists(adapter, input.table);
-        await verifyFts5Table(adapter, input.table);
+        const resolved = await validateTableExists(adapter, input.table);
+        await verifyFts5Table(adapter, input.table, resolved);
+        const safeTableBaseName = quoteSingleIdentifier(resolved.table);
+        const safeTable = resolved.schema ? `${quoteSingleIdentifier(resolved.schema)}.${safeTableBaseName}` : safeTableBaseName;
 
         // Fetch valid columns for sanitizeFtsQuery
-        let pragmaQueryValidCols = `PRAGMA table_info(${safeTableBaseName})`;
-        const parsedValidCols = parseTableReference(input.table);
-        if (parsedValidCols.schema) pragmaQueryValidCols = `PRAGMA ${quoteIdentifier(parsedValidCols.schema)}.table_info(${safeTableBaseName})`;
+        const pragmaSchemaValid = resolved.schema ? `${quoteSingleIdentifier(resolved.schema)}.` : "";
+        const pragmaQueryValidCols = `PRAGMA ${pragmaSchemaValid}table_info(${safeTableBaseName})`;
+
         const colResultValidCols = await adapter.executeReadQuery(pragmaQueryValidCols, []);
         const validColumnsSearch = (colResultValidCols.rows ?? []).map((r) => String(r["name"]));
 
@@ -374,15 +374,15 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Validate FTS table name and existence
-        const safeTable = quoteIdentifier(input.table);
-        const safeTableBaseName = quoteSingleIdentifier(parseTableReference(input.table).table);
-        await validateTableExists(adapter, input.table);
-        await verifyFts5Table(adapter, input.table);
+        const resolved = await validateTableExists(adapter, input.table);
+        await verifyFts5Table(adapter, input.table, resolved);
+        const safeTableBaseName = quoteSingleIdentifier(resolved.table);
+        const safeTable = resolved.schema ? `${quoteSingleIdentifier(resolved.schema)}.${safeTableBaseName}` : safeTableBaseName;
 
         // Fetch valid columns for sanitizeFtsQuery
-        let pragmaQueryValidCols = `PRAGMA table_info(${safeTableBaseName})`;
-        const parsedValidCols = parseTableReference(input.table);
-        if (parsedValidCols.schema) pragmaQueryValidCols = `PRAGMA ${quoteIdentifier(parsedValidCols.schema)}.table_info(${safeTableBaseName})`;
+        const pragmaSchemaValid = resolved.schema ? `${quoteSingleIdentifier(resolved.schema)}.` : "";
+        const pragmaQueryValidCols = `PRAGMA ${pragmaSchemaValid}table_info(${safeTableBaseName})`;
+
         const colResultValidCols = await adapter.executeReadQuery(pragmaQueryValidCols, []);
         const validColumnsSearch = (colResultValidCols.rows ?? []).map((r) => String(r["name"]));
 
@@ -405,9 +405,9 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
         let snippetColumnIndex = -1;
         if (input.column) {
           // Look up column index from FTS table structure
-          let pragmaQuery = `PRAGMA table_info(${safeTableBaseName})`;
-          const parsed = parseTableReference(input.table);
-          if (parsed.schema) pragmaQuery = `PRAGMA ${quoteIdentifier(parsed.schema)}.table_info(${safeTableBaseName})`;
+          const pragmaQuery = `PRAGMA ${pragmaSchemaValid}table_info(${safeTableBaseName})`;
+
+
           const colResult = await adapter.executeReadQuery(pragmaQuery, queryParams);
           const colRows = colResult.rows ?? [];
           const found = colRows.findIndex(
