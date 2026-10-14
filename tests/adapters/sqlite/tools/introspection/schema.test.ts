@@ -111,6 +111,58 @@ describe("Introspection Schema Tools", () => {
       );
       expect(intersection).toHaveLength(0);
     });
+
+    it("should resolve literal dotted table names and reject nonexistent schema prefixes", async () => {
+      await adapter.executeWriteQuery(
+        `CREATE TABLE "org.parent" (id INTEGER PRIMARY KEY)`,
+      );
+      await adapter.executeWriteQuery(
+        `CREATE TABLE "org.child" (id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES "org.parent"(id))`,
+      );
+
+      const unquotedRes = (await tools.get("sqlite_dependency_graph")?.({
+        table: "org.child",
+      })) as {
+        success: boolean;
+        nodes: { table: string }[];
+        stats: { rootTables: string[]; leafTables: string[] };
+      };
+      expect(unquotedRes.success).toBe(true);
+      expect(unquotedRes.nodes.map((n) => n.table)).toEqual([
+        "org.child",
+        "org.parent",
+      ]);
+      expect(unquotedRes.stats.rootTables).toEqual(["org.parent"]);
+      expect(unquotedRes.stats.leafTables).toEqual(["org.child"]);
+
+      const bogusSchemaRes = (await tools.get("sqlite_dependency_graph")?.({
+        table: "nonexistent_schema.departments",
+      })) as {
+        success: boolean;
+        code?: string;
+      };
+      expect(bogusSchemaRes.success).toBe(false);
+      expect(bogusSchemaRes.code).toBe("TABLE_NOT_FOUND");
+    });
+
+    it("should identify root tables even when they have a self-referencing FK", async () => {
+      await adapter.executeWriteQuery(
+        `CREATE TABLE categories (id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES categories(id))`,
+      );
+      await adapter.executeWriteQuery(
+        `CREATE TABLE category_items (id INTEGER PRIMARY KEY, cat_id INTEGER REFERENCES categories(id))`,
+      );
+
+      const result = (await tools.get("sqlite_dependency_graph")?.({
+        table: "categories",
+      })) as {
+        success: boolean;
+        stats: { rootTables: string[]; leafTables: string[] };
+      };
+      expect(result.success).toBe(true);
+      expect(result.stats.rootTables).toEqual(["categories"]);
+      expect(result.stats.leafTables).toEqual(["category_items"]);
+    });
   });
 
   // ===========================================================================
@@ -156,6 +208,67 @@ describe("Introspection Schema Tools", () => {
       const deptIdx = tableNames.indexOf("departments");
       const empIdx = tableNames.indexOf("employees");
       expect(empIdx).toBeLessThan(deptIdx);
+    });
+
+    it("should deduplicate dependencies when multiple FKs reference the same table", async () => {
+      await adapter.executeWriteQuery(
+        `CREATE TABLE messages (
+          id INTEGER PRIMARY KEY,
+          sender_id INTEGER REFERENCES employees(id),
+          receiver_id INTEGER REFERENCES employees(id)
+        )`,
+      );
+
+      const result = (await tools.get("sqlite_topological_sort")?.({
+        direction: "create",
+      })) as {
+        success: boolean;
+        order: { table: string; dependencies: string[] }[];
+      };
+
+      expect(result.success).toBe(true);
+      const msgEntry = result.order.find((o) => o.table === "messages");
+      expect(msgEntry?.dependencies).toEqual(["employees"]);
+    });
+
+    it("should report cycles in dependency direction and place downstream leaves after broken cycles", async () => {
+      await adapter.executeWriteQuery("PRAGMA foreign_keys = OFF");
+      await adapter.executeWriteQuery(
+        `CREATE TABLE cyc_a (id INTEGER PRIMARY KEY, b_id INTEGER REFERENCES cyc_b(id))`,
+      );
+      await adapter.executeWriteQuery(
+        `CREATE TABLE cyc_b (id INTEGER PRIMARY KEY, c_id INTEGER REFERENCES cyc_c(id))`,
+      );
+      await adapter.executeWriteQuery(
+        `CREATE TABLE cyc_c (id INTEGER PRIMARY KEY, a_id INTEGER REFERENCES cyc_a(id))`,
+      );
+      // Named 'a_downstream' so it sorts alphabetically before 'cyc_a'
+      await adapter.executeWriteQuery(
+        `CREATE TABLE a_downstream (id INTEGER PRIMARY KEY, a_id INTEGER REFERENCES cyc_a(id))`,
+      );
+      await adapter.executeWriteQuery("PRAGMA foreign_keys = ON");
+
+      const dgResult = (await tools.get("sqlite_dependency_graph")?.({
+        table: "cyc_a",
+      })) as {
+        success: boolean;
+        circularDependencies?: string[][];
+      };
+      const tsResult = (await tools.get("sqlite_topological_sort")?.({
+        direction: "create",
+      })) as {
+        success: boolean;
+        hasCycles: boolean;
+        cycles?: string[][];
+        order: { table: string; level: number }[];
+      };
+
+      expect(tsResult.success).toBe(true);
+      expect(tsResult.hasCycles).toBe(true);
+      expect(tsResult.cycles).toEqual(dgResult.circularDependencies);
+
+      const names = tsResult.order.map((o) => o.table);
+      expect(names.indexOf("cyc_a")).toBeLessThan(names.indexOf("a_downstream"));
     });
   });
 

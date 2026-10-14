@@ -45,12 +45,21 @@ export function createDependencyGraphTool(
         const input = DependencyGraphSchema.parse(params);
 
         if (input.table) {
-          const { parseTableReference } = await import("../../../../../utils/identifiers.js");
-          const parsedName = parseTableReference(input.table).table;
-          const entityCheck = await adapter.executeReadQuery(
+          const { parseTableReference, unquoteIdentifier } = await import("../../../../../utils/identifiers.js");
+          const rawUnquoted = unquoteIdentifier(input.table.trim());
+          let entityCheck = await adapter.executeReadQuery(
             `SELECT name, type FROM sqlite_master WHERE name=? COLLATE NOCASE`,
-            [parsedName],
+            [rawUnquoted],
           );
+          if ((entityCheck.rows?.length ?? 0) === 0) {
+            const parsed = parseTableReference(input.table.trim());
+            if (!parsed.schema || parsed.schema.toLowerCase() === "main") {
+              entityCheck = await adapter.executeReadQuery(
+                `SELECT name, type FROM sqlite_master WHERE name=? COLLATE NOCASE`,
+                [parsed.table],
+              );
+            }
+          }
           if ((entityCheck.rows?.length ?? 0) === 0) {
             const tableNameStr = input.table.length > 100 ? input.table.substring(0, 97) + "..." : input.table;
             return {
@@ -147,7 +156,10 @@ export function createDependencyGraphTool(
           adjacency.set(node.table, []);
         }
         for (const edge of finalEdges) {
-          adjacency.get(edge.from)?.push(edge.to);
+          const neighbors = adjacency.get(edge.from);
+          if (neighbors && !neighbors.includes(edge.to)) {
+            neighbors.push(edge.to);
+          }
         }
 
         const cycles = detectCycles(
@@ -155,12 +167,14 @@ export function createDependencyGraphTool(
           finalNodes.map((n) => n.table),
         );
 
-        // Identify root tables (referenced by others but don't reference anything)
-        // and leaf tables (reference others but aren't referenced themselves).
-        // Isolated tables (no FK relationships at all) are excluded from both
-        // to keep the sets disjoint and semantically meaningful.
-        const referencedTables = new Set(finalEdges.map((e) => e.to));
-        const referencingTables = new Set(finalEdges.map((e) => e.from));
+        // Identify root tables (referenced by other tables but don't reference other tables)
+        // and leaf tables (reference other tables but aren't referenced by other tables).
+        // Self-referencing edges (e.from === e.to) are ignored for root/leaf classification
+        // so hierarchical root/leaf tables are still recognized, while isolated tables
+        // (no inter-table FK relationships) are excluded from both sets.
+        const interTableEdges = finalEdges.filter((e) => e.from !== e.to);
+        const referencedTables = new Set(interTableEdges.map((e) => e.to));
+        const referencingTables = new Set(interTableEdges.map((e) => e.from));
         const rootTables = finalNodes
           .filter(
             (n) =>
@@ -233,10 +247,13 @@ export function createTopologicalSortTool(
           if (!adjacency.has(edge.from)) continue; // ignore edges from excluded/missing nodes
           if (edge.from === edge.to) continue; // Self-referencing FKs do not affect topological ordering
 
-          // from depends on to: from -> to is a dependency
-          adjacency.get(edge.to)?.push(edge.from);
-          inDegree.set(edge.from, (inDegree.get(edge.from) ?? 0) + 1);
-          deps.get(edge.from)?.push(edge.to);
+          // from depends on to: from -> to is a dependency (deduplicate parallel FKs between same tables)
+          const fromDeps = deps.get(edge.from);
+          if (fromDeps && !fromDeps.includes(edge.to)) {
+            fromDeps.push(edge.to);
+            adjacency.get(edge.to)?.push(edge.from);
+            inDegree.set(edge.from, (inDegree.get(edge.from) ?? 0) + 1);
+          }
         }
 
         // Kahn's algorithm
@@ -259,15 +276,26 @@ export function createTopologicalSortTool(
           if (queue.length === 0) {
             // Cycle detected. To proceed and still topologically sort any non-cyclic
             // downstream nodes, we artificially break the cycle by picking a node
-            // with the minimum non-zero in-degree.
+            // with the minimum non-zero in-degree that has remaining dependents.
             let bestNode: string | null = null;
             let minDegree = Infinity;
+            let bestHasDependents = false;
             for (const node of remainingNodes) {
               const deg = inDegree.get(node) ?? 0;
               if (deg > 0) {
-                if (deg < minDegree || (deg === minDegree && (bestNode === null || node < bestNode))) {
+                const hasDependents = (adjacency.get(node) ?? []).some((n) =>
+                  remainingNodes.has(n),
+                );
+                const isBetter =
+                  (hasDependents && !bestHasDependents) ||
+                  (hasDependents === bestHasDependents &&
+                    (deg < minDegree ||
+                      (deg === minDegree &&
+                        (bestNode === null || node < bestNode))));
+                if (isBetter) {
                   minDegree = deg;
                   bestNode = node;
+                  bestHasDependents = hasDependents;
                 }
               }
             }
@@ -299,7 +327,7 @@ export function createTopologicalSortTool(
         }
 
         const cycles = detectCycles(
-          adjacency,
+          deps,
           nodes.map((n) => n.table),
         );
         const hasCycles = cycles.length > 0;
@@ -342,12 +370,21 @@ export function createCascadeSimulatorTool(
         const input = CascadeSimulatorSchema.parse(params);
         const operation = input.operation ?? "DELETE";
         // Verify table exists
-        const { parseTableReference } = await import("../../../../../utils/identifiers.js");
-        const parsedName = parseTableReference(input.table).table;
-        const entityCheck = await adapter.executeReadQuery(
+        const { parseTableReference, unquoteIdentifier } = await import("../../../../../utils/identifiers.js");
+        const rawUnquoted = unquoteIdentifier(input.table.trim());
+        let entityCheck = await adapter.executeReadQuery(
           `SELECT name, type FROM sqlite_master WHERE name=? COLLATE NOCASE`,
-          [parsedName],
+          [rawUnquoted],
         );
+        if ((entityCheck.rows?.length ?? 0) === 0) {
+          const parsed = parseTableReference(input.table.trim());
+          if (!parsed.schema || parsed.schema.toLowerCase() === "main") {
+            entityCheck = await adapter.executeReadQuery(
+              `SELECT name, type FROM sqlite_master WHERE name=? COLLATE NOCASE`,
+              [parsed.table],
+            );
+          }
+        }
         if ((entityCheck.rows?.length ?? 0) === 0) {
           const tableNameStr = input.table.length > 100 ? input.table.substring(0, 97) + "..." : input.table;
           return {

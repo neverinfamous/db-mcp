@@ -363,7 +363,7 @@ export function detectCycles(
       {
         node: startNode,
         path: [startNode],
-        neighbors: adjacency.get(startNode) ?? [],
+        neighbors: Array.from(new Set(adjacency.get(startNode) ?? [])),
         neighborIndex: 0,
       },
     ];
@@ -395,7 +395,7 @@ export function detectCycles(
           stack.push({
             node: neighbor,
             path: [...current.path, neighbor],
-            neighbors: adjacency.get(neighbor) ?? [],
+            neighbors: Array.from(new Set(adjacency.get(neighbor) ?? [])),
             neighborIndex: 0,
           });
         }
