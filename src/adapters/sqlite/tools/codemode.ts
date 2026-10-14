@@ -486,19 +486,39 @@ function wrapReadonlyGuards(
       const originalMethod = groupApi[methodName] as
         | ((...args: unknown[]) => Promise<unknown>)
         | undefined;
+      const extractActionProp = (obj: object): unknown => {
+        if ("action" in obj && obj.action !== undefined) return obj.action;
+        if ("operation" in obj && obj.operation !== undefined) return obj.operation;
+        if ("mode" in obj && obj.mode !== undefined) return obj.mode;
+        if ("type" in obj && obj.type !== undefined) return obj.type;
+        return undefined;
+      };
       guard = (...args: unknown[]) => {
         let action: unknown = undefined;
         if (args.length > 0) {
           const arg0 = args[0];
+          const lastArg = args[args.length - 1];
           if (
             typeof arg0 === "object" &&
             arg0 !== null &&
-            !Array.isArray(arg0) &&
-            "action" in arg0
+            !Array.isArray(arg0)
           ) {
-            action = arg0.action;
+            action = extractActionProp(arg0);
           } else if (args.length >= 3 && typeof args[2] === "string") {
             action = args[2];
+          } else if (
+            args.length === 2 &&
+            typeof args[1] === "string" &&
+            ["create", "drop", "check"].includes(args[1].toLowerCase().trim())
+          ) {
+            action = args[1];
+          } else if (
+            args.length >= 2 &&
+            typeof lastArg === "object" &&
+            lastArg !== null &&
+            !Array.isArray(lastArg)
+          ) {
+            action = extractActionProp(lastArg);
           }
         }
         const isWrite =

@@ -525,6 +525,51 @@ describe("createSpatialIndexTool", () => {
     )) as any;
     expect(result.success).toBe(false);
     expect(result.code).toBe("TABLE_NOT_FOUND");
+    expect(result.details?.resourceName).toBe("nonexistent");
+  });
+
+  it("should support parameter aliases, quoted/main-qualified names, and detect/recover missing R-Tree table", async () => {
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery.mockImplementation((sql: string, params?: unknown[]) => {
+      if (sql.includes("geometry_columns")) {
+        return Promise.resolve({ rows: [{ spatial_index_enabled: 1 }] });
+      }
+      if (sql.includes("sqlite_master")) {
+        if (Array.isArray(params) && String(params[0]).startsWith("idx_")) {
+          return Promise.resolve({ rows: [] }); // R-Tree virtual table is missing
+        }
+        return Promise.resolve({ rows: [{ name: "places" }] });
+      }
+      if (sql.includes("CheckSpatialIndex")) {
+        return Promise.resolve({ rows: [{ CheckSpatialIndex: null }] });
+      }
+      if (sql.includes("DisableSpatialIndex")) {
+        return Promise.resolve({ rows: [{ res: 1 }] });
+      }
+      if (sql.includes("CreateSpatialIndex")) {
+        return Promise.resolve({ rows: [{ res: 1 }] });
+      }
+      return Promise.resolve({ rows: [] });
+    });
+
+    const tool = createSpatialIndexTool(adapter);
+    // 1. Check when idx_ table is missing -> valid: false
+    const checkRes = (await tool.handler(
+      { table: '"places"', column: '"geom"', mode: "CHECK" },
+      ctx,
+    )) as any;
+    expect(checkRes.success).toBe(true);
+    expect(checkRes.indexed).toBe(true);
+    expect(checkRes.valid).toBe(false);
+
+    // 2. Create when idx_ table is missing -> resets and recreates instead of alreadyExists
+    const createRes = (await tool.handler(
+      { name: "main.places", geomColumn: "places.geom", operation: "create" },
+      ctx,
+    )) as any;
+    expect(createRes.success).toBe(true);
+    expect(createRes.alreadyExists).toBeUndefined();
+    expect(createRes.indexed).toBe(true);
   });
 });
 
@@ -949,6 +994,76 @@ describe("createGeometryTransformTool", () => {
     )) as any;
     expect(result.success).toBe(false);
     expect(String(result.error)).toContain("Invalid geometry");
+  });
+
+  it("should report topological errors, support EWKT/GeoJSON/aliases/ST_ prefixes, and fall back to SimplifyPreserveTopology", async () => {
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery
+      .mockResolvedValueOnce({ rows: [{ result: null }] })
+      .mockResolvedValueOnce({
+        rows: [
+          {
+            g1_invalid: 0,
+            g2_invalid: 0,
+            g1_topo_invalid: 1,
+            g2_topo_invalid: 0,
+            g1_reason: "Self-intersection[1 1]",
+            g2_reason: "Valid Geometry",
+          },
+        ],
+      });
+    const tool = createGeometryTransformTool(adapter);
+    const topoErr = (await tool.handler(
+      {
+        op: "ST_Union",
+        geom1: "POLYGON((0 0, 2 2, 2 0, 0 2, 0 0))",
+        geom2: "POLYGON((1 1, 1 3, 3 3, 3 1, 1 1))",
+      },
+      ctx,
+    )) as any;
+    expect(topoErr.success).toBe(false);
+    expect(topoErr.code).toBe("VALIDATION_ERROR");
+    expect(String(topoErr.error)).toContain("Self-intersection[1 1]");
+
+    // SimplifyPreserveTopology fallback when Simplify collapses polygon to null
+    adapter.executeReadQuery
+      .mockResolvedValueOnce({ rows: [{ result: null }] })
+      .mockResolvedValueOnce({
+        rows: [{ g1_invalid: 0, g1_topo_invalid: 0, g1_reason: "Valid Geometry" }],
+      })
+      .mockResolvedValueOnce({ rows: [{ result: "POLYGON((0 0, 1 1, 1 0, 0 0))" }] });
+    const simpFallback = (await tool.handler(
+      {
+        operation: "SIMPLIFY",
+        wkt: "SRID=3857;POLYGON((0 0, 0 1, 1 1, 1 0, 0 0))",
+        tolerance: 5,
+      },
+      ctx,
+    )) as any;
+    expect(simpFallback.success).toBe(true);
+    expect(simpFallback.operation).toBe("simplify");
+    expect(simpFallback.result).toBe("POLYGON((0 0, 1 1, 1 0, 0 0))");
+
+    // GeoJSON Feature object input with radius alias
+    adapter.executeReadQuery.mockResolvedValueOnce({
+      rows: [{ result: "POLYGON((1 0, 0 -1, -1 0, 0 1, 1 0))" }],
+    });
+    const geojsonRes = (await tool.handler(
+      {
+        type: "BUFFER",
+        geometry: {
+          type: "Feature",
+          geometry: { type: "Point", coordinates: [0, 0] },
+          properties: {},
+        },
+        radius: "1",
+        simplify: "0.1",
+      },
+      ctx,
+    )) as any;
+    expect(geojsonRes.success).toBe(true);
+    expect(geojsonRes.operation).toBe("buffer");
+    expect(geojsonRes.result).toContain("POLYGON");
   });
 });
 

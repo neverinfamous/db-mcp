@@ -2,16 +2,80 @@ import type { RequestContext, ToolDefinition } from "../../../../types/index.js"
 import { readOnly } from "../../../../utils/annotations.js";
 import { formatHandlerError, ValidationError } from "../../../../utils/errors/index.js";
 import { SpatialiteTransformOutputSchema } from "../../../sqlite/schemas/index.js";
+import { resolveAliases } from "../../../sqlite/types.js";
 import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
 import { ensureSpatialite } from "./loader.js";
 import { rowStringOrNull } from "../../../../utils/row-accessors.js";
+import { isRecord } from "../../../../utils/type-guards.js";
 import { GeometryTransformSchema, VALID_OPERATIONS } from "./schemas.js";
+
+interface PreparedGeometryInput {
+  sqlExpr: string;
+  parseExpr: string;
+  textParam: string;
+  sridParam: number;
+}
+
+function prepareGeometryInput(
+  rawGeom: string,
+  defaultSrid: number,
+  sridWasExplicit: boolean,
+): PreparedGeometryInput {
+  const trimmed = rawGeom.trim();
+  if (trimmed.startsWith("{")) {
+    let geoJsonStr = trimmed;
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (
+        isRecord(parsed) &&
+        parsed["type"] === "Feature" &&
+        isRecord(parsed["geometry"])
+      ) {
+        geoJsonStr = JSON.stringify(parsed["geometry"]);
+      }
+    } catch {
+      // Let SpatiaLite GeomFromGeoJSON reject invalid JSON
+    }
+    return {
+      sqlExpr: "SetSRID(GeomFromGeoJSON(?), CAST(? AS INTEGER))",
+      parseExpr: "GeomFromGeoJSON(?)",
+      textParam: geoJsonStr,
+      sridParam: defaultSrid,
+    };
+  }
+
+  const ewktMatch = /^SRID\s*=\s*(-?\d+)\s*;\s*([\s\S]+)$/i.exec(trimmed);
+  if (ewktMatch !== null) {
+    const embeddedSrid = Number(ewktMatch[1]);
+    const wktBody = (ewktMatch[2] ?? "").trim();
+    const effectiveSrid =
+      !sridWasExplicit &&
+      Number.isInteger(embeddedSrid) &&
+      embeddedSrid >= -1 &&
+      embeddedSrid <= 9999999
+        ? embeddedSrid
+        : defaultSrid;
+    return {
+      sqlExpr: "GeomFromText(?, CAST(? AS INTEGER))",
+      parseExpr: "GeomFromText(?)",
+      textParam: wktBody,
+      sridParam: effectiveSrid,
+    };
+  }
+
+  return {
+    sqlExpr: "GeomFromText(?, CAST(? AS INTEGER))",
+    parseExpr: "GeomFromText(?)",
+    textParam: rawGeom,
+    sridParam: defaultSrid,
+  };
+}
 
 /**
  * Geometry transformation operations
  */
 export function createGeometryTransformTool(adapter: NativeSqliteAdapter): ToolDefinition {
-    return {
+  return {
     name: "sqlite_spatialite_transform",
     description:
       "Perform geometry operations: buffer, intersection, union, centroid, simplify.",
@@ -23,13 +87,37 @@ export function createGeometryTransformTool(adapter: NativeSqliteAdapter): ToolD
     handler: async (params: unknown, _context: RequestContext) => {
       const queryParams: unknown[] = [];
       try {
-        const input = GeometryTransformSchema.parse(params);
+        const aliased = resolveAliases(params, {
+          op: "operation",
+          type: "operation",
+          action: "operation",
+          geometry: "geometry1",
+          geom: "geometry1",
+          geom1: "geometry1",
+          wkt: "geometry1",
+          wkt1: "geometry1",
+          geom2: "geometry2",
+          wkt2: "geometry2",
+          otherGeometry: "geometry2",
+          targetGeometry: "geometry2",
+          tolerance: "distance",
+          radius: "distance",
+          simplify: "simplifyTolerance",
+        });
+        const sridWasExplicit =
+          isRecord(aliased) && aliased["srid"] !== undefined;
+        const input = GeometryTransformSchema.parse(aliased);
 
         ensureSpatialite(adapter);
 
+        const rawOp = input.operation.trim().toLowerCase();
+        const normalizedOp = rawOp.startsWith("st_")
+          ? rawOp.slice(3)
+          : rawOp;
+
         // Handler-level enum validation (schema uses z.string() to avoid SDK raw MCP errors)
         if (
-          !VALID_OPERATIONS.some((operation) => operation === input.operation)
+          !VALID_OPERATIONS.some((operation) => operation === normalizedOp)
         ) {
           throw new ValidationError(
             `Invalid operation: '${input.operation.substring(0, 50)}'. Must be one of: ${VALID_OPERATIONS.join(", ")}`,
@@ -38,17 +126,32 @@ export function createGeometryTransformTool(adapter: NativeSqliteAdapter): ToolD
         }
 
         const binaryOps = ["intersection", "union", "difference"];
-        if (binaryOps.includes(input.operation) && !input.geometry2) {
+        if (binaryOps.includes(normalizedOp) && !input.geometry2) {
           throw new ValidationError(
-            `Operation '${input.operation.substring(0, 50)}' requires 'geometry2'`,
+            `Operation '${normalizedOp}' requires 'geometry2'`,
             "VALIDATION_ERROR"
           );
         }
 
+        const g1 = prepareGeometryInput(
+          input.geometry1,
+          input.srid,
+          sridWasExplicit,
+        );
+        const g2 =
+          input.geometry2 !== undefined
+            ? prepareGeometryInput(
+                input.geometry2,
+                input.srid,
+                sridWasExplicit,
+              )
+            : undefined;
+
         // M-1b: Use parameterized queries for WKT geometry strings (CWE-89 remediation)
         let query: string;
+        let bufferTolerance = 0;
 
-        switch (input.operation) {
+        switch (normalizedOp) {
           case "buffer": {
             if (input.distance > 1e6 || input.distance < -1e6) {
               throw new ValidationError(
@@ -56,16 +159,17 @@ export function createGeometryTransformTool(adapter: NativeSqliteAdapter): ToolD
                 "VALIDATION_ERROR"
               );
             }
-            const bufferGeom = `Buffer(GeomFromText(?, CAST(? AS INTEGER)), ?)`;
+            const bufferGeom = `Buffer(${g1.sqlExpr}, ?)`;
             // Auto-simplify buffer output with adaptive tolerance based on buffer distance
             // Tolerance scales with distance (1% of buffer distance) for effective vertex reduction
             // Use simplifyTolerance: 0 to disable, or specify custom tolerance
             const defaultTolerance = Math.abs(input.distance) * 0.01;
             const tolerance = input.simplifyTolerance ?? defaultTolerance;
-            
-            if (tolerance < 0) {
+            bufferTolerance = tolerance;
+
+            if (tolerance < 0 || tolerance > 1e6) {
               throw new ValidationError(
-                `Invalid simplifyTolerance: '${tolerance}'. Simplify tolerance must be non-negative.`,
+                `Invalid simplifyTolerance: '${tolerance}'. Simplify tolerance must be between 0 and 1e6.`,
                 "VALIDATION_ERROR"
               );
             }
@@ -75,7 +179,7 @@ export function createGeometryTransformTool(adapter: NativeSqliteAdapter): ToolD
                 ? `Simplify(${bufferGeom}, ?)`
                 : bufferGeom;
             query = `SELECT AsText(${finalGeom}) as result`;
-            queryParams.push(input.geometry1, input.srid, input.distance);
+            queryParams.push(g1.textParam, g1.sridParam, input.distance);
             if (tolerance > 0) {
               queryParams.push(tolerance);
             }
@@ -83,65 +187,68 @@ export function createGeometryTransformTool(adapter: NativeSqliteAdapter): ToolD
           }
 
           case "intersection": {
-            const intersectionGeom = `Intersection(GeomFromText(?, CAST(? AS INTEGER)), GeomFromText(?, CAST(? AS INTEGER)))`;
+            const g2Prepared = g2 ?? g1;
+            const intersectionGeom = `Intersection(${g1.sqlExpr}, ${g2Prepared.sqlExpr})`;
             query = `SELECT AsText(${intersectionGeom}) as result`;
             queryParams.push(
-              input.geometry1,
-              input.srid,
-              input.geometry2,
-              input.srid,
+              g1.textParam,
+              g1.sridParam,
+              g2Prepared.textParam,
+              g2Prepared.sridParam,
             );
             break;
           }
 
           case "union": {
-            const unionGeom = `GUnion(GeomFromText(?, CAST(? AS INTEGER)), GeomFromText(?, CAST(? AS INTEGER)))`;
+            const g2Prepared = g2 ?? g1;
+            const unionGeom = `GUnion(${g1.sqlExpr}, ${g2Prepared.sqlExpr})`;
             query = `SELECT AsText(${unionGeom}) as result`;
             queryParams.push(
-              input.geometry1,
-              input.srid,
-              input.geometry2,
-              input.srid,
+              g1.textParam,
+              g1.sridParam,
+              g2Prepared.textParam,
+              g2Prepared.sridParam,
             );
             break;
           }
 
           case "difference": {
-            const differenceGeom = `Difference(GeomFromText(?, CAST(? AS INTEGER)), GeomFromText(?, CAST(? AS INTEGER)))`;
+            const g2Prepared = g2 ?? g1;
+            const differenceGeom = `Difference(${g1.sqlExpr}, ${g2Prepared.sqlExpr})`;
             query = `SELECT AsText(${differenceGeom}) as result`;
             queryParams.push(
-              input.geometry1,
-              input.srid,
-              input.geometry2,
-              input.srid,
+              g1.textParam,
+              g1.sridParam,
+              g2Prepared.textParam,
+              g2Prepared.sridParam,
             );
             break;
           }
 
           case "centroid": {
-            const centroidGeom = `Centroid(GeomFromText(?, CAST(? AS INTEGER)))`;
+            const centroidGeom = `Centroid(${g1.sqlExpr})`;
             query = `SELECT AsText(${centroidGeom}) as result`;
-            queryParams.push(input.geometry1, input.srid);
+            queryParams.push(g1.textParam, g1.sridParam);
             break;
           }
 
           case "envelope": {
-            const envelopeGeom = `Envelope(GeomFromText(?, CAST(? AS INTEGER)))`;
+            const envelopeGeom = `Envelope(${g1.sqlExpr})`;
             query = `SELECT AsText(${envelopeGeom}) as result`;
-            queryParams.push(input.geometry1, input.srid);
+            queryParams.push(g1.textParam, g1.sridParam);
             break;
           }
 
           case "simplify": {
-            if (input.distance < 0) {
+            if (input.distance < 0 || input.distance > 1e6) {
               throw new ValidationError(
-                `Invalid distance: '${input.distance}'. Simplify tolerance must be non-negative.`,
+                `Invalid distance: '${input.distance}'. Simplify tolerance must be between 0 and 1e6.`,
                 "VALIDATION_ERROR"
               );
             }
-            const simplifyGeom = `Simplify(GeomFromText(?, CAST(? AS INTEGER)), ?)`;
+            const simplifyGeom = `Simplify(${g1.sqlExpr}, ?)`;
             query = `SELECT AsText(${simplifyGeom}) as result`;
-            queryParams.push(input.geometry1, input.srid, input.distance);
+            queryParams.push(g1.textParam, g1.sridParam, input.distance);
             break;
           }
 
@@ -155,21 +262,30 @@ export function createGeometryTransformTool(adapter: NativeSqliteAdapter): ToolD
 
         // Check for null result which can mean invalid geometry OR empty spatial result (e.g., disjoint intersection)
         if (wktResult === null || wktResult === undefined) {
-          // Verify if the input geometries were actually invalid
-          const validityQuery = binaryOps.includes(input.operation)
-            ? `SELECT GeomFromText(?) IS NULL as g1_invalid, GeomFromText(?) IS NULL as g2_invalid`
-            : `SELECT GeomFromText(?) IS NULL as g1_invalid`;
-          const validityParams = binaryOps.includes(input.operation)
-            ? [input.geometry1, input.geometry2]
-            : [input.geometry1];
+          const g2Prepared = g2 ?? g1;
+          // Verify if the input geometries were actually invalid (parse failure or topological error)
+          const validityQuery = binaryOps.includes(normalizedOp)
+            ? `SELECT ${g1.parseExpr} IS NULL as g1_invalid, ${g2Prepared.parseExpr} IS NULL as g2_invalid, ST_IsValid(${g1.parseExpr}) = 0 as g1_topo_invalid, ST_IsValid(${g2Prepared.parseExpr}) = 0 as g2_topo_invalid, ST_IsValidReason(${g1.parseExpr}) as g1_reason, ST_IsValidReason(${g2Prepared.parseExpr}) as g2_reason`
+            : `SELECT ${g1.parseExpr} IS NULL as g1_invalid, ST_IsValid(${g1.parseExpr}) = 0 as g1_topo_invalid, ST_IsValidReason(${g1.parseExpr}) as g1_reason`;
+          const validityParams = binaryOps.includes(normalizedOp)
+            ? [
+                g1.textParam,
+                g2Prepared.textParam,
+                g1.textParam,
+                g2Prepared.textParam,
+                g1.textParam,
+                g2Prepared.textParam,
+              ]
+            : [g1.textParam, g1.textParam, g1.textParam];
 
           const validityCheck = await adapter.executeReadQuery(validityQuery, validityParams);
-          const g1Invalid = validityCheck.rows?.[0]?.["g1_invalid"] === 1;
-          const g2Invalid = binaryOps.includes(input.operation) && validityCheck.rows?.[0]?.["g2_invalid"] === 1;
+          const validityRow = validityCheck.rows?.[0];
+          const g1Invalid = validityRow?.["g1_invalid"] === 1;
+          const g2Invalid = binaryOps.includes(normalizedOp) && validityRow?.["g2_invalid"] === 1;
 
           if (g1Invalid || g2Invalid) {
             const g1Trunc = input.geometry1.length > 50 ? input.geometry1.substring(0, 50) + "..." : input.geometry1;
-            const errorMsg = binaryOps.includes(input.operation)
+            const errorMsg = binaryOps.includes(normalizedOp)
               ? `Invalid geometry: Could not parse '${g1Trunc}' or '${input.geometry2 && input.geometry2.length > 50 ? input.geometry2.substring(0, 50) + "..." : input.geometry2}' as WKT`
               : `Invalid geometry: '${g1Trunc}' could not be parsed as WKT`;
 
@@ -179,21 +295,65 @@ export function createGeometryTransformTool(adapter: NativeSqliteAdapter): ToolD
             );
           }
 
+          const g1TopoInvalid = validityRow?.["g1_topo_invalid"] === 1;
+          const g2TopoInvalid = binaryOps.includes(normalizedOp) && validityRow?.["g2_topo_invalid"] === 1;
+          if (g1TopoInvalid || g2TopoInvalid) {
+            const reason =
+              rowStringOrNull(
+                validityRow,
+                g1TopoInvalid ? "g1_reason" : "g2_reason",
+              ) ?? "Topologically invalid geometry";
+            throw new ValidationError(
+              `Invalid geometry topology: ${reason}`,
+              "VALIDATION_ERROR",
+            );
+          }
+
+          // If Simplify collapsed a valid polygon ring to NULL due to a large tolerance,
+          // fall back to SimplifyPreserveTopology so valid polygons are not lost.
+          if (normalizedOp === "simplify") {
+            const fallbackRes = await adapter.executeReadQuery(
+              `SELECT AsText(SimplifyPreserveTopology(${g1.sqlExpr}, ?)) as result`,
+              [g1.textParam, g1.sridParam, input.distance],
+            );
+            const fallbackWkt = rowStringOrNull(fallbackRes.rows?.[0], "result");
+            if (fallbackWkt !== null && fallbackWkt !== undefined) {
+              return {
+                success: true,
+                operation: normalizedOp,
+                result: fallbackWkt,
+              };
+            }
+          } else if (normalizedOp === "buffer" && bufferTolerance > 0) {
+            const fallbackRes = await adapter.executeReadQuery(
+              `SELECT AsText(SimplifyPreserveTopology(Buffer(${g1.sqlExpr}, ?), ?)) as result`,
+              [g1.textParam, g1.sridParam, input.distance, bufferTolerance],
+            );
+            const fallbackWkt = rowStringOrNull(fallbackRes.rows?.[0], "result");
+            if (fallbackWkt !== null && fallbackWkt !== undefined) {
+              return {
+                success: true,
+                operation: normalizedOp,
+                result: fallbackWkt,
+              };
+            }
+          }
+
           // If geometries are valid but result is null, it's a valid empty result (e.g., disjoint intersection, negative buffer shrinking to nothing)
           return {
             success: true,
-            operation: input.operation,
+            operation: normalizedOp,
           };
         }
 
         return {
           success: true,
-          operation: input.operation,
+          operation: normalizedOp,
           result: wktResult,
         };
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
     },
-    };
+  };
 }

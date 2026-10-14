@@ -15,10 +15,17 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
-import { formatHandlerError, ValidationError, ResourceNotFoundError, InternalError } from "../../../../utils/errors/index.js";
+import {
+  formatHandlerError,
+  ValidationError,
+  ResourceNotFoundError,
+  InternalError,
+} from "../../../../utils/errors/index.js";
 import { write } from "../../../../utils/annotations.js";
 import {
   validateIdentifier,
+  parseTableReference,
+  unquoteIdentifier,
 } from "../../../../utils/index.js";
 import {
   SpatialIndexSchema,
@@ -30,6 +37,36 @@ import {
 import {
   SpatialiteIndexOutputSchema,
 } from "../../../sqlite/schemas/index.js";
+import { resolveAliases } from "../../../sqlite/types.js";
+
+function normalizeSpatialTableName(raw: string): string {
+  const trimmed = raw.trim();
+  const parsedRef = parseTableReference(trimmed);
+  if (parsedRef.schema !== undefined) {
+    if (parsedRef.schema.toLowerCase() === "main") {
+      return parsedRef.table;
+    }
+    return trimmed;
+  }
+  const unquoted = unquoteIdentifier(trimmed);
+  if (unquoted !== trimmed && unquoted.trim() !== "") {
+    return unquoted;
+  }
+  return trimmed;
+}
+
+function normalizeSpatialColumnName(raw: string, tableName: string): string {
+  const trimmed = raw.trim();
+  const parsedRef = parseTableReference(trimmed);
+  if (parsedRef.schema?.toLowerCase() === tableName.toLowerCase()) {
+    return parsedRef.table;
+  }
+  const unquoted = unquoteIdentifier(trimmed);
+  if (unquoted !== trimmed && unquoted.trim() !== "") {
+    return unquoted;
+  }
+  return trimmed;
+}
 
 /**
  * Spatial index management
@@ -48,14 +85,29 @@ export function createSpatialIndexTool(
     annotations: write("SpatiaLite Index"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = SpatialIndexSchema.parse(params);
+        const aliased = resolveAliases(params, {
+          table: "tableName",
+          name: "tableName",
+          geomColumn: "geometryColumn",
+          column: "geometryColumn",
+          operation: "action",
+          mode: "action",
+          type: "action",
+        });
+        const input = SpatialIndexSchema.parse(aliased);
 
         ensureSpatialite(adapter);
+
+        const tableName = normalizeSpatialTableName(input.tableName);
+        const geometryColumn = normalizeSpatialColumnName(
+          input.geometryColumn,
+          tableName,
+        );
 
         // Validate names
         // Use canonical identifier validation (CWE-89 remediation)
         try {
-          validateIdentifier(input.tableName);
+          validateIdentifier(tableName);
         } catch (e) {
           throw new ValidationError(
             e instanceof Error ? e.message : "Invalid identifier",
@@ -77,7 +129,7 @@ export function createSpatialIndexTool(
 
         // Validate geometry column name (CWE-89 remediation — M-1a)
         try {
-          validateIdentifier(input.geometryColumn);
+          validateIdentifier(geometryColumn);
         } catch (e) {
           throw new ValidationError(
             e instanceof Error ? e.message : "Invalid identifier",
@@ -88,12 +140,16 @@ export function createSpatialIndexTool(
         // Validate table exists before attempting index operations
         const tableCheck = await adapter.executeReadQuery(
           `SELECT name FROM sqlite_master WHERE type='table' AND LOWER(name) = LOWER(?)`,
-          [input.tableName],
+          [tableName],
         );
         if (!tableCheck.rows || tableCheck.rows.length === 0) {
           throw new ResourceNotFoundError(
-            `Table '${input.tableName}' does not exist`,
-            "TABLE_NOT_FOUND"
+            `Table '${tableName}' does not exist`,
+            "TABLE_NOT_FOUND",
+            {
+              resourceType: "table",
+              resourceName: tableName,
+            },
           );
         }
 
@@ -101,7 +157,7 @@ export function createSpatialIndexTool(
         const getGeoColumn = async (): Promise<Record<string, unknown> | undefined> => {
           const check = await adapter.executeReadQuery(
             `SELECT spatial_index_enabled FROM geometry_columns WHERE LOWER(f_table_name) = LOWER(?) AND LOWER(f_geometry_column) = LOWER(?)`,
-            [input.tableName, input.geometryColumn]
+            [tableName, geometryColumn]
           );
           return check.rows?.[0];
         };
@@ -109,8 +165,12 @@ export function createSpatialIndexTool(
         const geoCol = await getGeoColumn();
         if (!geoCol) {
           throw new ResourceNotFoundError(
-            `Geometry column '${input.geometryColumn}' not found in table '${input.tableName}' or not registered as a spatial column`,
-            "COLUMN_NOT_FOUND"
+            `Geometry column '${geometryColumn}' not found in table '${tableName}' or not registered as a spatial column`,
+            "COLUMN_NOT_FOUND",
+            {
+              resourceType: "column",
+              resourceName: geometryColumn,
+            },
           );
         }
 
@@ -119,25 +179,41 @@ export function createSpatialIndexTool(
           return val === 1 || val === "1";
         };
 
+        const virtualTableName = `idx_${tableName}_${geometryColumn}`;
+        const hasVirtualTable = async (): Promise<boolean> => {
+          const vtCheck = await adapter.executeReadQuery(
+            `SELECT name FROM sqlite_master WHERE type='table' AND LOWER(name) = LOWER(?)`,
+            [virtualTableName],
+          );
+          return (vtCheck.rows?.length ?? 0) > 0;
+        };
+
         switch (normalizedAction) {
           case "create": {
             if (indexExists()) {
-              return {
-                success: true,
-                message: `Spatial index already exists on ${input.tableName}.${input.geometryColumn}`,
-                alreadyExists: true,
-                action: "create",
-                indexed: true,
-              };
+              if (await hasVirtualTable()) {
+                return {
+                  success: true,
+                  message: `Spatial index already exists on ${tableName}.${geometryColumn}`,
+                  alreadyExists: true,
+                  action: "create",
+                  indexed: true,
+                };
+              }
+              // Reset orphaned spatial index metadata when the underlying R-Tree table is missing
+              await adapter.executeReadQuery(
+                `SELECT DisableSpatialIndex(?, ?) as res`,
+                [tableName, geometryColumn],
+              );
             }
             // NOTE: CreateSpatialIndex is a SELECT function, must use executeReadQuery
             const createRes = await adapter.executeReadQuery(
               `SELECT CreateSpatialIndex(?, ?) as res`,
-              [input.tableName, input.geometryColumn]
+              [tableName, geometryColumn]
             );
             if (createRes.rows?.[0]?.["res"] === 0) {
               throw new InternalError(
-                `Failed to create spatial index on ${input.tableName}.${input.geometryColumn}`,
+                `Failed to create spatial index on ${tableName}.${geometryColumn}`,
                 "SPATIAL_INDEX_CREATE_FAILED"
               );
             }
@@ -146,7 +222,7 @@ export function createSpatialIndexTool(
             adapter.emit("schemaChanged");
             return {
               success: true,
-              message: `Spatial index created on ${input.tableName}.${input.geometryColumn}`,
+              message: `Spatial index created on ${tableName}.${geometryColumn}`,
               action: "create",
               indexed: true,
             };
@@ -154,9 +230,14 @@ export function createSpatialIndexTool(
 
           case "drop": {
             if (!(indexExists())) {
+              try {
+                await adapter.executeWriteQuery(`DROP TABLE IF EXISTS "${virtualTableName}"`);
+              } catch {
+                // Silently ignore
+              }
               return {
                 success: true,
-                message: `No spatial index exists on ${input.tableName}.${input.geometryColumn}`,
+                message: `No spatial index exists on ${tableName}.${geometryColumn}`,
                 alreadyDropped: true,
                 action: "drop",
                 indexed: false,
@@ -165,17 +246,16 @@ export function createSpatialIndexTool(
             // NOTE: DisableSpatialIndex is a SELECT function, must use executeReadQuery
             const dropRes = await adapter.executeReadQuery(
               `SELECT DisableSpatialIndex(?, ?) as res`,
-              [input.tableName, input.geometryColumn]
+              [tableName, geometryColumn]
             );
             if (dropRes.rows?.[0]?.["res"] === 0) {
               throw new InternalError(
-                `Failed to drop spatial index on ${input.tableName}.${input.geometryColumn}`,
+                `Failed to drop spatial index on ${tableName}.${geometryColumn}`,
                 "SPATIAL_INDEX_DROP_FAILED"
               );
             }
             
             // Also drop the underlying virtual table to reclaim space and fully remove the index
-            const virtualTableName = `idx_${input.tableName}_${input.geometryColumn}`;
             try {
               // Ignore errors if table doesn't exist or is locked
               await adapter.executeWriteQuery(`DROP TABLE IF EXISTS "${virtualTableName}"`);
@@ -188,7 +268,7 @@ export function createSpatialIndexTool(
             adapter.emit("schemaChanged");
             return {
               success: true,
-              message: `Spatial index dropped from ${input.tableName}.${input.geometryColumn}`,
+              message: `Spatial index dropped from ${tableName}.${geometryColumn}`,
               action: "drop",
               indexed: false,
             };
@@ -206,14 +286,14 @@ export function createSpatialIndexTool(
             }
             const checkResult = await adapter.executeReadQuery(
               `SELECT CheckSpatialIndex(?, ?)`,
-              [input.tableName, input.geometryColumn]
+              [tableName, geometryColumn]
             );
             const checkValue = checkResult.rows?.[0];
             const rawResult =
               checkValue != null ? Object.values(checkValue)[0] : null;
 
             // CheckSpatialIndex returns: 1 = valid, 0 = invalid, null = inconclusive
-            // null is common in SpatiaLite 5.x and means the check couldn't be performed
+            // null is common in SpatiaLite 5.x or when the underlying idx_ table was dropped
             if (rawResult === 1) {
               return {
                 success: true,
@@ -232,6 +312,16 @@ export function createSpatialIndexTool(
                 valid: false,
               };
             } else {
+              if (!(await hasVirtualTable())) {
+                return {
+                  success: true,
+                  message:
+                    "Spatial index exists in metadata but R-Tree table is missing (rebuild recommended)",
+                  action: "check",
+                  indexed: true,
+                  valid: false,
+                };
+              }
               return {
                 success: true,
                 message:

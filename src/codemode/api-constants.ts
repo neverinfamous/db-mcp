@@ -147,6 +147,9 @@ export const METHOD_ALIASES: Record<string, Record<string, string>> = {
     load: "spatialiteLoad",
     query: "spatialiteQuery",
     analyze: "spatialiteAnalyze",
+    index: "spatialiteIndex",
+    transform: "spatialiteTransform",
+    import: "spatialiteImport",
   },
   introspection: {
     deps: "dependencyGraph",
@@ -745,6 +748,7 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
   "geo.query": ["query", "params", "limit"],
   "geo.spatialiteIndex": ["tableName", "geometryColumn", "action"],
   spatialiteIndex: ["tableName", "geometryColumn", "action"],
+  "geo.index": ["tableName", "geometryColumn", "action"],
   "geo.spatialiteAnalyze": [
     "analysisType",
     "sourceTable",
@@ -775,10 +779,13 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
     "excludeSelf",
     "includeGeometry",
   ],
-  "geo.spatialiteTransform": ["operation", "geometry1", "distance"],
-  spatialiteTransform: ["operation", "geometry1", "distance"],
+  "geo.spatialiteTransform": ["operation", "geometry1", "distance", "srid", "simplifyTolerance"],
+  spatialiteTransform: ["operation", "geometry1", "distance", "srid", "simplifyTolerance"],
+  "geo.transform": ["operation", "geometry1", "distance", "srid", "simplifyTolerance"],
+  transform: ["operation", "geometry1", "distance", "srid", "simplifyTolerance"],
   "geo.spatialiteImport": ["tableName", "format", "data", "additionalData"],
   spatialiteImport: ["tableName", "format", "data", "additionalData"],
+  "geo.import": ["tableName", "format", "data", "additionalData"],
 
   // Admin
   integrityCheck: ["tableName", "maxErrors"],

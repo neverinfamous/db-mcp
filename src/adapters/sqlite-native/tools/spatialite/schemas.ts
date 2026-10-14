@@ -230,12 +230,30 @@ export const SpatialIndexSchema = z.object({
     .describe("Action to perform: create, drop, check"),
 });
 
+/**
+ * Coerce object-typed GeoJSON to JSON string for SpatiaLite import/transform.
+ */
+const coerceGeometryData = (val: unknown): unknown => {
+  if (typeof val === "object" && val !== null && !Array.isArray(val)) {
+    try {
+      return JSON.stringify(val);
+    } catch {
+      return val;
+    }
+  }
+  return val;
+};
+
 export const GeometryTransformSchema = z.preprocess(
   (raw: unknown) => {
     if (typeof raw === "object" && raw !== null && !Array.isArray(raw)) {
       const record: Record<string, unknown> = { ...raw };
-      if (!("distance" in record) && "tolerance" in record) {
-        record["distance"] = record["tolerance"];
+      if (!("distance" in record)) {
+        if ("tolerance" in record) {
+          record["distance"] = record["tolerance"];
+        } else if ("radius" in record) {
+          record["distance"] = record["radius"];
+        }
       }
       return record;
     }
@@ -247,8 +265,21 @@ export const GeometryTransformSchema = z.preprocess(
       .describe(
         "Geometry operation: buffer, intersection, union, difference, centroid, envelope, simplify",
       ),
-    geometry1: z.string().max(50000, "WKT geometry exceeds maximum length of 50,000 characters").describe("First geometry (WKT format)"),
-    geometry2: z.string().max(50000, "WKT geometry exceeds maximum length of 50,000 characters").optional().describe("Second geometry for binary ops"),
+    geometry1: z.preprocess(
+      coerceGeometryData,
+      z
+        .string()
+        .max(50000, "WKT geometry exceeds maximum length of 50,000 characters")
+        .describe("First geometry (WKT format)"),
+    ),
+    geometry2: z.preprocess(
+      coerceGeometryData,
+      z
+        .string()
+        .max(50000, "WKT geometry exceeds maximum length of 50,000 characters")
+        .optional()
+        .describe("Second geometry for binary ops"),
+    ),
     distance: z.preprocess(
       coerceNumber,
       z
@@ -272,20 +303,6 @@ export const GeometryTransformSchema = z.preprocess(
     ),
   }),
 );
-
-/**
- * Coerce object-typed GeoJSON to JSON string for SpatiaLite import.
- */
-const coerceGeometryData = (val: unknown): unknown => {
-  if (typeof val === "object" && val !== null) {
-    try {
-      return JSON.stringify(val);
-    } catch {
-      return val;
-    }
-  }
-  return val;
-};
 
 export const SpatialImportSchema = z.object({
   tableName: z.string().describe("Target table name"),

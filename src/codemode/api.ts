@@ -391,11 +391,35 @@ function normalizeParams(
   }
 
   if (
-    (methodName === "spatialiteTransform" || scopedKey === "geo.spatialiteTransform") &&
-    typeof args[0] === "string" &&
-    ["intersection", "union", "difference"].includes(args[0].toLowerCase().trim())
+    methodName === "spatialiteTransform" ||
+    scopedKey === "geo.spatialiteTransform" ||
+    methodName === "transform" ||
+    scopedKey === "geo.transform"
   ) {
-    effectiveParamMapping = ["operation", "geometry1", "geometry2"];
+    const rawOp =
+      typeof args[0] === "string" ? args[0].toLowerCase().trim() : "";
+    const normOp = rawOp.startsWith("st_") ? rawOp.slice(3) : rawOp;
+    if (["intersection", "union", "difference"].includes(normOp)) {
+      effectiveParamMapping = ["operation", "geometry1", "geometry2", "srid"];
+    } else if (["centroid", "envelope"].includes(normOp)) {
+      effectiveParamMapping = ["operation", "geometry1", "srid"];
+    }
+  }
+
+  if (
+    (methodName === "spatialiteIndex" ||
+      scopedKey === "geo.spatialiteIndex" ||
+      (groupName === "geo" && methodName === "index")) &&
+    args.length >= 2 &&
+    typeof args[1] === "string" &&
+    ["create", "drop", "check"].includes(args[1].toLowerCase().trim()) &&
+    (args.length === 2 ||
+      (args.length === 3 &&
+        typeof args[2] === "object" &&
+        args[2] !== null &&
+        !Array.isArray(args[2])))
+  ) {
+    effectiveParamMapping = ["tableName", "action"];
   }
 
   if (
