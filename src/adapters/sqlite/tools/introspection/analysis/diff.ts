@@ -20,6 +20,7 @@ import {
   SchemaDiffOutputSchema,
 } from "../../../schemas/introspection.js";
 import { captureSchemaSnapshot } from "./snapshot.js";
+import { mapStrictAliases } from "../graph/helpers.js";
 
 // =============================================================================
 // Types
@@ -128,7 +129,7 @@ function diffTableColumns(
     const targetCol = targetMap.get(lowerName);
     if (!targetCol) continue;
 
-    if (baseCol.type.toLowerCase() !== targetCol.type.toLowerCase()) {
+    if (baseCol.type.trim().toLowerCase() !== targetCol.type.trim().toLowerCase()) {
       changes.push({
         type: "column_type_changed",
         column: baseCol.name,
@@ -202,7 +203,14 @@ export function createSchemaDiffTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Schema Diff"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = SchemaDiffSchema.parse(params);
+        const input = SchemaDiffSchema.parse(
+          mapStrictAliases(params, {
+            section: "sections",
+            from: "baseline",
+            to: "target",
+            source: "baseline",
+          }),
+        );
         if (input.baseline === undefined || input.target === undefined) {
           throw new ValidationError("'baseline' and 'target' are required");
         }
@@ -239,8 +247,8 @@ export function createSchemaDiffTool(adapter: SqliteAdapter): ToolDefinition {
         if (sections.includes("tables")) {
           interface TableEntry {
             name: string;
-            columnCount: number;
-            columns?: TableColumn[];
+            columnCount?: number | undefined;
+            columns?: TableColumn[] | undefined;
           }
           const baseTables = (baselineData.tables ?? []) as TableEntry[];
           const targetTables = (targetData.tables ?? []) as TableEntry[];
@@ -253,6 +261,10 @@ export function createSchemaDiffTool(adapter: SqliteAdapter): ToolDefinition {
           for (const [baseTable, targetTable] of common) {
             const baseColumns = baseTable.columns;
             const targetColumns = targetTable.columns;
+            const baseColCount =
+              baseTable.columnCount ?? baseColumns?.length ?? 0;
+            const targetColCount =
+              targetTable.columnCount ?? targetColumns?.length ?? 0;
             
             // Only diff columns if both snapshots included column data (not compact)
             if (baseColumns !== undefined && targetColumns !== undefined) {
@@ -260,13 +272,13 @@ export function createSchemaDiffTool(adapter: SqliteAdapter): ToolDefinition {
               if (changes.length > 0) {
                 modified.push({ name: baseTable.name, changes });
               }
-            } else if (baseTable.columnCount !== targetTable.columnCount) {
+            } else if (baseColCount !== targetColCount) {
               modified.push({
                 name: baseTable.name,
                 changes: [{
                   type: "column_count_changed",
-                  baseline: String(baseTable.columnCount),
-                  target: String(targetTable.columnCount),
+                  baseline: String(baseColCount),
+                  target: String(targetColCount),
                 }]
               });
             }

@@ -201,6 +201,17 @@ function normalizeParams(
         ) {
           return { excludeSystemTables: arg };
         }
+        if (
+          methodName === "constraintAnalysis" ||
+          methodName === "constraints"
+        ) {
+          if (typeof arg === "boolean") {
+            return { excludeSystemTables: arg };
+          }
+          if (Array.isArray(arg)) {
+            return { checks: arg };
+          }
+        }
         return { [paramMapping[0]]: arg };
       }
 
@@ -277,7 +288,7 @@ function normalizeParams(
 
   // Array mapping — map positional args to named params
   const result: Record<string, unknown> = {};
-  const objectParams = new Set(["data", "mergeData", "metadata", "json", "filterPaths", "parameters", "params", "additionalData", "conditions"]);
+  const objectParams = new Set(["data", "mergeData", "metadata", "json", "filterPaths", "parameters", "params", "additionalData", "conditions", "baseline", "target"]);
 
   let effectiveParamMapping = paramMapping;
   if (methodName === "dbstat" && typeof args[0] === "boolean") {
@@ -288,6 +299,39 @@ function normalizeParams(
     typeof args[0] === "boolean"
   ) {
     effectiveParamMapping = ["compact", "excludeSystemTables"];
+  }
+  if (
+    (methodName === "schemaDiff" ||
+      scopedKey === "introspection.schemaDiff" ||
+      scopedKey === "introspection.diff") &&
+    args.length === 3 &&
+    typeof args[2] === "boolean"
+  ) {
+    effectiveParamMapping = ["baseline", "target", "excludeSystemTables"];
+  }
+  if (
+    methodName === "constraintAnalysis" ||
+    methodName === "constraints" ||
+    scopedKey === "introspection.constraintAnalysis" ||
+    scopedKey === "introspection.constraints"
+  ) {
+    const dynamicMapping: string[] = [];
+    for (const arg of args) {
+      if (Array.isArray(arg) && !dynamicMapping.includes("checks")) {
+        dynamicMapping.push("checks");
+      } else if (typeof arg === "boolean" && !dynamicMapping.includes("excludeSystemTables")) {
+        dynamicMapping.push("excludeSystemTables");
+      } else if (typeof arg === "string") {
+        if (!dynamicMapping.includes("table")) {
+          dynamicMapping.push("table");
+        } else if (!dynamicMapping.includes("checks")) {
+          dynamicMapping.push("checks");
+        }
+      }
+    }
+    if (dynamicMapping.length > 0) {
+      effectiveParamMapping = dynamicMapping;
+    }
   }
   if (
     (methodName === "cascadeSimulator" || methodName === "cascade") &&
@@ -927,6 +971,12 @@ function normalizeParams(
       // If the expected parameter is not typically an object, treat this as the options object
       if (key === undefined || !objectParams.has(key)) {
         break; // Stop positional mapping, handle as options
+      }
+      if (
+        key === "target" &&
+        ("target" in arg || "baseline" in arg || "to" in arg || "from" in arg)
+      ) {
+        break; // It contains tool options rather than an inline target snapshot
       }
       if (
         key === "data" &&

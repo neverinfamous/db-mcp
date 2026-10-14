@@ -558,6 +558,104 @@ describe("Introspection Schema Tools", () => {
         expect(finding.type).toBe("unindexed_fk");
       }
     });
+
+    it("should resolve case-insensitive, quoted, and dotted table names, and reject views or excluded tables", async () => {
+      await adapter.executeWriteQuery(
+        `CREATE TABLE "org.child" (id INTEGER PRIMARY KEY, "parent.ref_id" INTEGER REFERENCES departments(id))`,
+      );
+      await adapter.executeWriteQuery(
+        `CREATE VIEW v_depts AS SELECT * FROM departments`,
+      );
+      await adapter.executeWriteQuery(
+        `CREATE TABLE spatial_ref_sys (srid INTEGER PRIMARY KEY, auth_id INTEGER)`,
+      );
+
+      const caseRes = (await tools.get("sqlite_constraint_analysis")?.({
+        tableName: "EMPLOYEES",
+        check: "UNINDEXED_FK, missing_not_null,",
+      })) as {
+        success: boolean;
+        findings: { type: string; table: string }[];
+      };
+      expect(caseRes.success).toBe(true);
+      expect(caseRes.findings.every((f) => f.table === "employees")).toBe(true);
+
+      const dotRes = (await tools.get("sqlite_constraint_analysis")?.({
+        table: "org.child",
+      })) as {
+        success: boolean;
+        findings: { type: string; suggestion?: string }[];
+      };
+      expect(dotRes.success).toBe(true);
+      const unindexedFk = dotRes.findings.find((f) => f.type === "unindexed_fk");
+      expect(unindexedFk?.suggestion).toBe(
+        `CREATE INDEX "idx_org.child_parent.ref_id" ON "org.child"("parent.ref_id")`,
+      );
+
+      const viewRes = (await tools.get("sqlite_constraint_analysis")?.({
+        table: "v_depts",
+      })) as { success: boolean; code?: string };
+      expect(viewRes.success).toBe(false);
+      expect(viewRes.code).toBe("VALIDATION_ERROR");
+
+      const sysExcluded = (await tools.get("sqlite_constraint_analysis")?.({
+        table: "spatial_ref_sys",
+      })) as { success: boolean; code?: string };
+      expect(sysExcluded.success).toBe(false);
+      expect(sysExcluded.code).toBe("VALIDATION_ERROR");
+
+      const sysIncluded = (await tools.get("sqlite_constraint_analysis")?.({
+        table: "spatial_ref_sys",
+        excludeSystemTables: false,
+      })) as { success: boolean; findings: { table: string }[] };
+      expect(sysIncluded.success).toBe(true);
+    });
+
+    it("should handle composite foreign keys and skip generated columns", async () => {
+      await adapter.executeWriteQuery(
+        `CREATE TABLE comp_parent (a INT, b INT, PRIMARY KEY (a, b))`,
+      );
+      await adapter.executeWriteQuery(
+        `CREATE TABLE comp_child (
+          id INTEGER PRIMARY KEY,
+          a_id INT NOT NULL,
+          b_id INT NOT NULL,
+          gen_id INT GENERATED ALWAYS AS (a_id) VIRTUAL,
+          FOREIGN KEY (a_id, b_id) REFERENCES comp_parent(a, b)
+        )`,
+      );
+
+      // Index only on leading column (a_id) does NOT cover composite FK (a_id, b_id)
+      await adapter.executeWriteQuery(
+        `CREATE INDEX idx_comp_child_a_only ON comp_child(a_id)`,
+      );
+
+      const partialIdxRes = (await tools.get("sqlite_constraint_analysis")?.({
+        table: "comp_child",
+      })) as {
+        success: boolean;
+        findings: { type: string; description: string; suggestion?: string }[];
+      };
+      expect(partialIdxRes.success).toBe(true);
+      // Should flag composite FK as unindexed, and NOT flag generated column gen_id
+      expect(partialIdxRes.findings.map((f) => f.type)).toEqual(["unindexed_fk"]);
+      expect(partialIdxRes.findings[0]?.suggestion).toBe(
+        `CREATE INDEX "idx_comp_child_a_id_b_id" ON "comp_child"("a_id", "b_id")`,
+      );
+
+      // Composite index on (b_id, a_id) covers composite FK (a_id, b_id)
+      await adapter.executeWriteQuery(
+        `CREATE INDEX idx_comp_child_ba ON comp_child(b_id, a_id)`,
+      );
+      const coveredRes = (await tools.get("sqlite_constraint_analysis")?.({
+        table: "comp_child",
+      })) as {
+        success: boolean;
+        findings: unknown[];
+      };
+      expect(coveredRes.success).toBe(true);
+      expect(coveredRes.findings).toHaveLength(0);
+    });
   });
 
   // ===========================================================================

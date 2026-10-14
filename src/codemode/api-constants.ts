@@ -156,6 +156,7 @@ export const METHOD_ALIASES: Record<string, Record<string, string>> = {
     toposort: "topologicalSort",
     cascade: "cascadeSimulator",
     snapshot: "schemaSnapshot",
+    diff: "schemaDiff",
     constraints: "constraintAnalysis",
     risks: "migrationRisks",
     storage: "storageAnalysis",
@@ -868,6 +869,8 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
   schemaSnapshot: ["sections", "compact", "excludeSystemTables"],
   snapshot: ["sections", "compact", "excludeSystemTables"],
   schemaDiff: ["baseline", "target", "sections", "excludeSystemTables"],
+  "introspection.schemaDiff": ["baseline", "target", "sections", "excludeSystemTables"],
+  "introspection.diff": ["baseline", "target", "sections", "excludeSystemTables"],
 
   // Migration
   migrationRecord: ["version", "sql", "description", "rollbackSql"],

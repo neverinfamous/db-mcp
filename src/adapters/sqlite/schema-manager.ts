@@ -217,7 +217,8 @@ export class SchemaManager {
                p.type as dataType, 
                p."notnull", 
                p.pk, 
-               p.dflt_value
+               p.dflt_value,
+               p.hidden
              FROM sqlite_master m
              LEFT JOIN pragma_table_xinfo(m.name) p
              WHERE m.name IN (${placeholders})
@@ -232,6 +233,7 @@ export class SchemaManager {
               const tableInfo = tableMap.get(tableName);
               if (tableInfo) {
                 tableInfo.columns ??= [];
+                const hidden = rowNumber(row, "hidden");
                 tableInfo.columns.push({
                   name: columnName,
                   type: rowString(row, "dataType", "UNKNOWN"),
@@ -239,6 +241,7 @@ export class SchemaManager {
                   primaryKey: rowNumber(row, "pk") > 0,
                   pkIndex: rowNumber(row, "pk"),
                   defaultValue: row["dflt_value"],
+                  ...(hidden === 2 || hidden === 3 ? { generated: true } : {}),
                 });
               }
             }
@@ -254,6 +257,7 @@ export class SchemaManager {
               if (tableInfo) {
                 tableInfo.columns ??= [];
                 for (const row of result.rows ?? []) {
+                  const hidden = rowNumber(row, "hidden");
                   tableInfo.columns.push({
                     name: rowString(row, "name"),
                     type: rowString(row, "type", "UNKNOWN"),
@@ -261,6 +265,7 @@ export class SchemaManager {
                     primaryKey: rowNumber(row, "pk") > 0,
                     pkIndex: rowNumber(row, "pk"),
                     defaultValue: row["dflt_value"],
+                    ...(hidden === 2 || hidden === 3 ? { generated: true } : {}),
                   });
                 }
               }

@@ -71,6 +71,7 @@ export interface ColumnInfo {
   primaryKey?: boolean;
   pkIndex?: number;
   defaultValue?: unknown;
+  generated?: boolean;
 }
 
 /**

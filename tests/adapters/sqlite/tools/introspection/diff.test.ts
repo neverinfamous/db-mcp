@@ -172,5 +172,55 @@ describe("Introspection Tools - Schema Diff", () => {
         "idx_partial",
       );
     });
+
+    it("should support parameter aliases, optional columnCount on inline snapshots, and trimmed column types", async () => {
+      const res = (await tools.get("sqlite_schema_diff")?.({
+        from: {
+          tables: [
+            {
+              name: "users",
+              columns: [
+                { name: "id", type: " INTEGER ", nullable: false, primaryKey: true },
+                { name: "name", type: "TEXT", nullable: true, primaryKey: false },
+              ],
+            },
+          ],
+        },
+        to: {
+          tables: [
+            {
+              name: "users",
+              columns: [
+                { name: "id", type: "integer", nullable: false, primaryKey: true },
+                { name: "name", type: "VARCHAR(100)", nullable: false, primaryKey: false },
+              ],
+            },
+          ],
+        },
+        section: "TABLES, ",
+      })) as {
+        success: boolean;
+        sections: {
+          tables: {
+            modified: { name: string; changes: { type: string; column?: string }[] }[];
+          };
+        };
+        summary: { severity: string; modified: number };
+      };
+
+      expect(res.success).toBe(true);
+      expect(res.summary.modified).toBe(1);
+      expect(res.summary.severity).toBe("medium");
+      const changes = res.sections.tables.modified[0]?.changes ?? [];
+      // 'id' type (" INTEGER " vs "integer") should NOT be flagged after trim
+      expect(changes.some((c) => c.column === "id")).toBe(false);
+      // 'name' type and nullable should be flagged
+      expect(
+        changes.some((c) => c.column === "name" && c.type === "column_type_changed"),
+      ).toBe(true);
+      expect(
+        changes.some((c) => c.column === "name" && c.type === "column_nullable_changed"),
+      ).toBe(true);
+    });
   });
 });

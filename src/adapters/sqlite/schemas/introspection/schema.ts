@@ -45,7 +45,7 @@ export const SchemaSnapshotShape = z.object({
     .array(
       z.object({
         name: z.string(),
-        columnCount: z.number(),
+        columnCount: z.number().optional(),
         rowCount: z.number().optional(),
         columns: z
           .array(
@@ -127,7 +127,11 @@ const normalizeSections = (val: unknown): unknown => {
   if (typeof val === "string") {
     const trimmed = val.trim().toLowerCase();
     if (trimmed.includes(",")) {
-      return trimmed.split(",").map((s) => s.trim());
+      const parts = trimmed
+        .split(",")
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0);
+      return parts.length > 0 ? parts : [trimmed];
     }
     return [trimmed];
   }
@@ -183,7 +187,7 @@ export const ConstraintAnalysisSchema = z
       .describe("Analyze constraints for a specific table only"),
     checks: z
       .preprocess(
-        (val) => (typeof val === "string" ? [val] : val),
+        normalizeSections,
         z.array(
           z.enum([
             "missing_pk",

@@ -1016,6 +1016,62 @@ describe("codemode api", () => {
         expect.any(Object),
       );
     });
+
+    it("should disambiguate introspection.schemaDiff and introspection.constraintAnalysis positional args", async () => {
+      const diffTool: ToolDefinition = {
+        name: "sqlite_schema_diff",
+        description: "Diff",
+        group: "introspection",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const constraintsTool: ToolDefinition = {
+        name: "sqlite_constraint_analysis",
+        description: "Constraints",
+        group: "introspection",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const api = createSqliteApi([diffTool, constraintsTool]);
+      const introApi = api.introspection as Record<string, (...args: unknown[]) => Promise<unknown>>;
+
+      const snapA = { tables: [{ name: "t1", columnCount: 1 }] };
+      const snapB = { tables: [{ name: "t1", columnCount: 2 }] };
+
+      // 2 object snapshots: schemaDiff(snapA, snapB)
+      await introApi["schemaDiff"]?.(snapA, snapB);
+      expect(diffTool.handler).toHaveBeenCalledWith(
+        { baseline: snapA, target: snapB },
+        expect.any(Object),
+      );
+
+      // diff alias with "current", snapB, boolean excludeSystemTables
+      await introApi["diff"]?.("current", snapB, false);
+      expect(diffTool.handler).toHaveBeenCalledWith(
+        { baseline: "current", target: snapB, excludeSystemTables: false },
+        expect.any(Object),
+      );
+
+      // constraintAnalysis with single array arg -> { checks }
+      await introApi["constraintAnalysis"]?.(["missing_pk", "unindexed_fk"]);
+      expect(constraintsTool.handler).toHaveBeenCalledWith(
+        { checks: ["missing_pk", "unindexed_fk"] },
+        expect.any(Object),
+      );
+
+      // constraints alias with single boolean arg -> { excludeSystemTables }
+      await introApi["constraints"]?.(false);
+      expect(constraintsTool.handler).toHaveBeenCalledWith(
+        { excludeSystemTables: false },
+        expect.any(Object),
+      );
+
+      // constraintAnalysis(table, excludeSystemTables) -> { table, excludeSystemTables }
+      await introApi["constraintAnalysis"]?.("orders", false);
+      expect(constraintsTool.handler).toHaveBeenCalledWith(
+        { table: "orders", excludeSystemTables: false },
+        expect.any(Object),
+      );
+    });
   });
 
   describe("getGroupMethods", () => {

@@ -437,7 +437,7 @@ export type TargetTableResolution =
 export async function resolveGraphTargetTable(
   adapter: SqliteAdapter,
   rawTable: string,
-  toolLabel: "Dependency graph" | "Cascade simulation",
+  toolLabel: "Dependency graph" | "Cascade simulation" | "Constraint analysis",
 ): Promise<TargetTableResolution> {
   const trimmed = rawTable.trim();
   const rawUnquoted = unquoteIdentifier(trimmed);
