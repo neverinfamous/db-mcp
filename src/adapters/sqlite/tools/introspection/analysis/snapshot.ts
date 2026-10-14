@@ -21,7 +21,9 @@ import {
   SchemaSnapshotOutputSchema,
   SchemaSnapshotSchema,
 } from "../../../schemas/introspection.js";
+import { mapStrictAliases } from "../graph/helpers.js";
 import { isSpatialiteSystemTable, isSpatialiteSystemView, isSpatialiteSystemIndex } from "../../schema/tables.js";
+import { extractVirtualTableModule } from "../../virtual/helpers.js";
 import { quoteSingleIdentifier } from "../../../../../utils/index.js";
 import { rowString, rowNumber } from "../../../../../utils/row-accessors.js";
 
@@ -82,20 +84,24 @@ export async function captureSchemaSnapshot(
       const sqlResult = await adapter.executeReadQuery(sqlQuery);
       for (const r of sqlResult.rows ?? []) {
         const sql = rowString(r, "sql");
-        if (sql && /^\s*CREATE\s+VIRTUAL\s+TABLE/i.test(sql)) {
+        if (sql && /^\s*CREATE\s+VIRTUAL\s+TABLE\b/i.test(sql)) {
           const v = rowString(r, "name");
           virtualTableNames.add(v);
-          shadowTables.add(`${v}_data`);
-          shadowTables.add(`${v}_idx`);
-          shadowTables.add(`${v}_content`);
-          shadowTables.add(`${v}_docsize`);
-          shadowTables.add(`${v}_config`);
-          shadowTables.add(`${v}_segments`);
-          shadowTables.add(`${v}_segdir`);
-          shadowTables.add(`${v}_stat`);
-          shadowTables.add(`${v}_node`);
-          shadowTables.add(`${v}_parent`);
-          shadowTables.add(`${v}_rowid`);
+          const moduleName = extractVirtualTableModule(sql).toLowerCase();
+          if (moduleName.startsWith("fts")) {
+            shadowTables.add(`${v}_data`);
+            shadowTables.add(`${v}_idx`);
+            shadowTables.add(`${v}_content`);
+            shadowTables.add(`${v}_docsize`);
+            shadowTables.add(`${v}_config`);
+            shadowTables.add(`${v}_segments`);
+            shadowTables.add(`${v}_segdir`);
+            shadowTables.add(`${v}_stat`);
+          } else if (moduleName === "rtree" || moduleName === "rtree_i32") {
+            shadowTables.add(`${v}_node`);
+            shadowTables.add(`${v}_parent`);
+            shadowTables.add(`${v}_rowid`);
+          }
         }
       }
     } catch {
@@ -142,9 +148,11 @@ export async function captureSchemaSnapshot(
         for (const t of batch) columnsByTable.set(t, []);
         for (const row of rows) {
           const tName = rowString(row, "tableName");
-          const existing = columnsByTable.get(tName) ?? [];
-          existing.push(row);
-          columnsByTable.set(tName, existing);
+          if (row["name"] !== null && row["name"] !== undefined) {
+            const existing = columnsByTable.get(tName) ?? [];
+            existing.push(row);
+            columnsByTable.set(tName, existing);
+          }
         }
       }
     } catch {
@@ -242,6 +250,7 @@ export async function captureSchemaSnapshot(
     const views: { name: string; sql: string }[] = [];
     for (const v of viewsResult.rows ?? []) {
       const name = rowString(v, "name");
+      if (name.startsWith("sqlite_") || name.startsWith("_mcp_")) continue;
       if (excludeSystem && isSpatialiteSystemView(name)) continue;
       views.push({ name, sql: rowString(v, "sql") });
     }
@@ -257,12 +266,20 @@ export async function captureSchemaSnapshot(
     for (const idx of indexResult.rows ?? []) {
       const name = rowString(idx, "name");
       const table = rowString(idx, "tbl_name");
+      if (
+        name.startsWith("sqlite_") ||
+        name.startsWith("_mcp_") ||
+        table.startsWith("sqlite_") ||
+        table.startsWith("_mcp_")
+      ) {
+        continue;
+      }
       if (excludeSystem && (isSpatialiteSystemIndex(name) || isSpatialiteSystemTable(table))) continue;
       
       indexes.push({
         name,
         table,
-        unique: /CREATE\s+UNIQUE\s+INDEX/i.test(rowString(idx, "sql")),
+        unique: /^\s*CREATE\s+UNIQUE\s+INDEX\b/i.test(rowString(idx, "sql")),
         sql: rowString(idx, "sql"),
       });
     }
@@ -278,6 +295,14 @@ export async function captureSchemaSnapshot(
     for (const t of trigResult.rows ?? []) {
       const name = rowString(t, "name");
       const table = rowString(t, "tbl_name");
+      if (
+        name.startsWith("sqlite_") ||
+        name.startsWith("_mcp_") ||
+        table.startsWith("sqlite_") ||
+        table.startsWith("_mcp_")
+      ) {
+        continue;
+      }
       if (excludeSystem && isSpatialiteSystemTable(table)) continue;
       
       triggers.push({
@@ -311,7 +336,9 @@ export function createSchemaSnapshotTool(
     annotations: readOnly("Schema Snapshot"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = SchemaSnapshotSchema.parse(params);
+        const input = SchemaSnapshotSchema.parse(
+          mapStrictAliases(params, { section: "sections" }),
+        );
         const { snapshot, stats } = await captureSchemaSnapshot(adapter, {
           sections: input.sections,
           compact: input.compact,

@@ -286,9 +286,33 @@ describe("codemode api", () => {
         expect.any(Object),
       );
 
+      await api.introspection.cascadeSimulator("test_products", "DROP", true);
+      expect(cascadeTool.handler).toHaveBeenCalledWith(
+        { table: "test_products", operation: "DROP", compact: true },
+        expect.any(Object),
+      );
+
+      await api.introspection.cascade("test_products", true);
+      expect(cascadeTool.handler).toHaveBeenCalledWith(
+        { table: "test_products", compact: true },
+        expect.any(Object),
+      );
+
       await api.introspection.schemaSnapshot(["tables", "indexes"]);
       expect(snapshotTool.handler).toHaveBeenCalledWith(
         { sections: ["tables", "indexes"] },
+        expect.any(Object),
+      );
+
+      await api.introspection.schemaSnapshot(["tables"], true);
+      expect(snapshotTool.handler).toHaveBeenCalledWith(
+        { sections: ["tables"], compact: true },
+        expect.any(Object),
+      );
+
+      await api.introspection.schemaSnapshot(true);
+      expect(snapshotTool.handler).toHaveBeenCalledWith(
+        { compact: true },
         expect.any(Object),
       );
 

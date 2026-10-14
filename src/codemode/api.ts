@@ -183,6 +183,24 @@ function normalizeParams(
             return { limit: arg };
           }
         }
+        if (
+          (methodName === "schemaSnapshot" || methodName === "snapshot") &&
+          typeof arg === "boolean"
+        ) {
+          return { compact: arg };
+        }
+        if (
+          (methodName === "dependencyGraph" || methodName === "deps") &&
+          typeof arg === "boolean"
+        ) {
+          return { includeRowCounts: arg };
+        }
+        if (
+          (methodName === "topologicalSort" || methodName === "toposort") &&
+          typeof arg === "boolean"
+        ) {
+          return { excludeSystemTables: arg };
+        }
         return { [paramMapping[0]]: arg };
       }
 
@@ -264,6 +282,18 @@ function normalizeParams(
   let effectiveParamMapping = paramMapping;
   if (methodName === "dbstat" && typeof args[0] === "boolean") {
     effectiveParamMapping = ["summarize", "limit"];
+  }
+  if (
+    (methodName === "schemaSnapshot" || methodName === "snapshot") &&
+    typeof args[0] === "boolean"
+  ) {
+    effectiveParamMapping = ["compact", "excludeSystemTables"];
+  }
+  if (
+    (methodName === "cascadeSimulator" || methodName === "cascade") &&
+    typeof args[1] === "boolean"
+  ) {
+    effectiveParamMapping = ["table", "compact", "excludeSystemTables", "includeEstimatedRows"];
   }
   if (methodName === "analyzeCsvSchema" || scopedKey === "admin.analyzeCsvSchema") {
     const dynamicMapping: string[] = ["filePath"];

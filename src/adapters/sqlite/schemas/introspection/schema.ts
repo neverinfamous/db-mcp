@@ -123,11 +123,27 @@ export const ConstraintAnalysisOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
+const normalizeSections = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    const trimmed = val.trim().toLowerCase();
+    if (trimmed.includes(",")) {
+      return trimmed.split(",").map((s) => s.trim());
+    }
+    return [trimmed];
+  }
+  if (Array.isArray(val)) {
+    return val.map((item: unknown) =>
+      typeof item === "string" ? item.trim().toLowerCase() : item,
+    );
+  }
+  return val;
+};
+
 export const SchemaSnapshotSchema = z
   .object({
     sections: z
       .preprocess(
-        (val) => (typeof val === "string" ? [val] : val),
+        normalizeSections,
         z.array(z.enum(["tables", "views", "indexes", "triggers"]))
       )
       .optional()
@@ -152,7 +168,8 @@ export const SchemaSnapshotSchema = z
         )
     ),
   })
-  .strict();
+  .strict()
+  .default({ compact: false });
 
 export type SchemaSnapshotInput = z.infer<typeof SchemaSnapshotSchema>;
 
@@ -160,6 +177,8 @@ export const ConstraintAnalysisSchema = z
   .object({
     table: z
       .string()
+      .trim()
+      .min(1, "Table name cannot be empty")
       .optional()
       .describe("Analyze constraints for a specific table only"),
     checks: z
@@ -270,7 +289,7 @@ export const SchemaDiffSchema = z
       ),
     sections: z
       .preprocess(
-        (val) => (typeof val === "string" ? [val] : val),
+        normalizeSections,
         z.array(z.enum(["tables", "views", "indexes", "triggers"]))
       )
       .optional()

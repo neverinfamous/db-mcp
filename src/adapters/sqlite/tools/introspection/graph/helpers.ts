@@ -7,7 +7,12 @@
 
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
 import { isSpatialiteSystemTable } from "../../schema/tables.js";
-import { quoteSingleIdentifier } from "../../../../../utils/index.js";
+import { extractVirtualTableModule } from "../../virtual/helpers.js";
+import {
+  quoteSingleIdentifier,
+  parseTableReference,
+  unquoteIdentifier,
+} from "../../../../../utils/index.js";
 import { rowString, rowStringOrNull } from "../../../../../utils/row-accessors.js";
 
 // =============================================================================
@@ -99,27 +104,24 @@ export async function buildForeignKeyGraph(
     const sqlResult = await adapter.executeReadQuery(`SELECT name, sql FROM sqlite_master WHERE type='table'`);
     for (const row of sqlResult.rows ?? []) {
       const sql = rowString(row, "sql");
-      if (sql) {
-        const match = /^\s*CREATE\s+VIRTUAL\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:(?:(?:`[^`]+`)|(?:"(?:[^"]|"")*")|(?:\[[^\]]+\])|(?:[a-zA-Z0-9_]+))\.)?(?:(?:`[^`]+`)|(?:"(?:[^"]|"")*")|(?:\[[^\]]+\])|(?:[a-zA-Z0-9_]+))\s+USING\s+([a-zA-Z0-9_]+)/i.exec(sql);
-        if (match?.[1]) {
-          const v = rowString(row, "name");
-          virtualTableNames.add(v);
-          const moduleName = match[1].toLowerCase();
+      if (sql && /^\s*CREATE\s+VIRTUAL\s+TABLE\b/i.test(sql)) {
+        const v = rowString(row, "name");
+        virtualTableNames.add(v);
+        const moduleName = extractVirtualTableModule(sql).toLowerCase();
 
-          if (moduleName.startsWith("fts")) {
-            shadowTables.add(`${v}_data`);
-            shadowTables.add(`${v}_idx`);
-            shadowTables.add(`${v}_content`);
-            shadowTables.add(`${v}_docsize`);
-            shadowTables.add(`${v}_config`);
-            shadowTables.add(`${v}_segments`);
-            shadowTables.add(`${v}_segdir`);
-            shadowTables.add(`${v}_stat`);
-          } else if (moduleName === "rtree") {
-            shadowTables.add(`${v}_node`);
-            shadowTables.add(`${v}_parent`);
-            shadowTables.add(`${v}_rowid`);
-          }
+        if (moduleName.startsWith("fts")) {
+          shadowTables.add(`${v}_data`);
+          shadowTables.add(`${v}_idx`);
+          shadowTables.add(`${v}_content`);
+          shadowTables.add(`${v}_docsize`);
+          shadowTables.add(`${v}_config`);
+          shadowTables.add(`${v}_segments`);
+          shadowTables.add(`${v}_segdir`);
+          shadowTables.add(`${v}_stat`);
+        } else if (moduleName === "rtree" || moduleName === "rtree_i32") {
+          shadowTables.add(`${v}_node`);
+          shadowTables.add(`${v}_parent`);
+          shadowTables.add(`${v}_rowid`);
         }
       }
     }
@@ -409,3 +411,97 @@ export function detectCycles(
 
   return cycles;
 }
+
+export function mapStrictAliases(
+  params: unknown,
+  aliasMap: Record<string, string>,
+): unknown {
+  if (typeof params !== "object" || params === null || Array.isArray(params)) return params;
+  const obj: Record<string, unknown> = { ...params };
+  for (const [alias, canonical] of Object.entries(aliasMap)) {
+    if (alias in obj) {
+      if (obj[canonical] === undefined || obj[canonical] === "") obj[canonical] = obj[alias];
+      Reflect.deleteProperty(obj, alias);
+    }
+  }
+  return obj;
+}
+
+export type TargetTableResolution =
+  | { ok: true; canonicalName: string }
+  | { ok: false; response: Record<string, unknown> };
+
+/**
+ * Validate and resolve a target table name for graph tools (`dependency_graph` and `cascade_simulator`).
+ */
+export async function resolveGraphTargetTable(
+  adapter: SqliteAdapter,
+  rawTable: string,
+  toolLabel: "Dependency graph" | "Cascade simulation",
+): Promise<TargetTableResolution> {
+  const trimmed = rawTable.trim();
+  const rawUnquoted = unquoteIdentifier(trimmed);
+  const parsed = parseTableReference(trimmed);
+
+  if (
+    trimmed.includes("\x00") ||
+    rawUnquoted.trim() === "" ||
+    rawUnquoted.length > 255 ||
+    (Boolean(parsed.schema) && parsed.table.trim() === "")
+  ) {
+    const truncated = trimmed.length > 50 ? `${trimmed.substring(0, 50)}...` : trimmed;
+    return {
+      ok: false,
+      response: { success: false, error: `Invalid table name '${truncated}'`, code: "VALIDATION_ERROR", category: "validation", recoverable: false },
+    };
+  }
+
+  let entityCheck = await adapter.executeReadQuery(
+    `SELECT name, type FROM sqlite_master WHERE name=? COLLATE NOCASE`,
+    [rawUnquoted],
+  );
+  if ((entityCheck.rows?.length ?? 0) === 0 && (!parsed.schema || parsed.schema.toLowerCase() === "main")) {
+    entityCheck = await adapter.executeReadQuery(
+      `SELECT name, type FROM sqlite_master WHERE name=? COLLATE NOCASE`,
+      [parsed.table],
+    );
+  }
+  if ((entityCheck.rows?.length ?? 0) === 0) {
+    const tableNameStr = trimmed.length > 100 ? `${trimmed.substring(0, 97)}...` : trimmed;
+    return {
+      ok: false,
+      response: {
+        success: false,
+        error: `Table '${tableNameStr}' does not exist`,
+        code: "TABLE_NOT_FOUND",
+        category: "resource",
+        suggestion: "Table not found. Run sqlite_list_tables to see available tables.",
+        recoverable: false,
+      },
+    };
+  }
+  const firstRow = entityCheck.rows?.[0];
+  if (!firstRow) {
+    return {
+      ok: false,
+      response: { success: false, error: "Unexpected missing row from entity check", code: "INTERNAL_ERROR", category: "internal", recoverable: false },
+    };
+  }
+
+  const entityType = rowString(firstRow, "type");
+  if (entityType !== "table") {
+    return {
+      ok: false,
+      response: {
+        success: false,
+        error: `Entity '${trimmed}' is a ${entityType}. ${toolLabel} only supports tables.`,
+        code: "VALIDATION_ERROR",
+        category: "validation",
+        recoverable: false,
+      },
+    };
+  }
+
+  return { ok: true, canonicalName: rowString(firstRow, "name") };
+}
+

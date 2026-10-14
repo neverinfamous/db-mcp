@@ -95,6 +95,7 @@ export const DependencyGraphSchema = z
   .object({
     table: z
       .string()
+      .trim()
       .min(1, "Table name cannot be empty")
       .optional()
       .describe("Optional table name to filter the graph"),
@@ -133,7 +134,7 @@ export const TopologicalSortSchema = z
   .object({
     direction: z
       .preprocess(
-        (val) => (typeof val === "string" ? val.toLowerCase() : val),
+        (val) => (typeof val === "string" ? val.trim().toLowerCase() : val),
         z.enum(["create", "drop"])
       )
       .optional()
@@ -159,11 +160,12 @@ export const CascadeSimulatorSchema = z
   .object({
     table: z
       .string()
+      .trim()
       .min(1, "Table name is required")
       .describe("Table name to simulate deletion from"),
     operation: z
       .preprocess(
-        (val) => (typeof val === "string" ? val.toUpperCase() : val),
+        (val) => (typeof val === "string" ? val.trim().toUpperCase() : val),
         z.enum(["DELETE", "DROP", "TRUNCATE", "UPDATE"])
       )
       .optional()

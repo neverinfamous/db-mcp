@@ -1,4 +1,10 @@
-import { detectCycles, buildForeignKeyGraph, fetchRowCounts } from "./helpers.js";
+import {
+  detectCycles,
+  buildForeignKeyGraph,
+  fetchRowCounts,
+  resolveGraphTargetTable,
+  mapStrictAliases,
+} from "./helpers.js";
 import type { ForeignKeyInfo } from "./helpers.js";
 /**
  * Graph Tool Creators
@@ -14,7 +20,6 @@ import type {
 } from "../../../../../types/index.js";
 import { readOnly } from "../../../../../utils/annotations.js";
 import { formatHandlerError } from "../../../../../utils/errors/index.js";
-import { rowString } from "../../../../../utils/row-accessors.js";
 import {
   DependencyGraphOutputSchema,
   TopologicalSortOutputSchema,
@@ -42,58 +47,18 @@ export function createDependencyGraphTool(
     annotations: readOnly("Dependency Graph"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = DependencyGraphSchema.parse(params);
+        const input = DependencyGraphSchema.parse(
+          mapStrictAliases(params, { tableName: "table" }),
+        );
 
         if (input.table) {
-          const { parseTableReference, unquoteIdentifier } = await import("../../../../../utils/identifiers.js");
-          const rawUnquoted = unquoteIdentifier(input.table.trim());
-          let entityCheck = await adapter.executeReadQuery(
-            `SELECT name, type FROM sqlite_master WHERE name=? COLLATE NOCASE`,
-            [rawUnquoted],
+          const resolved = await resolveGraphTargetTable(
+            adapter,
+            input.table,
+            "Dependency graph",
           );
-          if ((entityCheck.rows?.length ?? 0) === 0) {
-            const parsed = parseTableReference(input.table.trim());
-            if (!parsed.schema || parsed.schema.toLowerCase() === "main") {
-              entityCheck = await adapter.executeReadQuery(
-                `SELECT name, type FROM sqlite_master WHERE name=? COLLATE NOCASE`,
-                [parsed.table],
-              );
-            }
-          }
-          if ((entityCheck.rows?.length ?? 0) === 0) {
-            const tableNameStr = input.table.length > 100 ? input.table.substring(0, 97) + "..." : input.table;
-            return {
-              success: false,
-              error: `Table '${tableNameStr}' does not exist`,
-              code: "TABLE_NOT_FOUND",
-              category: "resource",
-              suggestion:
-                "Table not found. Run sqlite_list_tables to see available tables.",
-              recoverable: false,
-            };
-          }
-          const firstRow = entityCheck.rows?.[0];
-          if (!firstRow) {
-            return {
-              success: false,
-              error: "Unexpected missing row from entity check",
-              code: "INTERNAL_ERROR",
-              category: "internal",
-              recoverable: false,
-            };
-          }
-          const entityType = rowString(firstRow, "type");
-          if (entityType !== "table") {
-            return {
-              success: false,
-              error: `Entity '${input.table}' is a ${entityType}. Dependency graph only supports tables.`,
-              code: "VALIDATION_ERROR",
-              category: "validation",
-              recoverable: false,
-            };
-          }
-          const canonicalName = rowString(firstRow, "name");
-          input.table = canonicalName;
+          if (!resolved.ok) return resolved.response;
+          input.table = resolved.canonicalName;
         }
 
         const includeRowCounts = input.includeRowCounts !== false;
@@ -367,63 +332,36 @@ export function createCascadeSimulatorTool(
     annotations: readOnly("Cascade Simulator"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = CascadeSimulatorSchema.parse(params);
-        const operation = input.operation ?? "DELETE";
-        // Verify table exists
-        const { parseTableReference, unquoteIdentifier } = await import("../../../../../utils/identifiers.js");
-        const rawUnquoted = unquoteIdentifier(input.table.trim());
-        let entityCheck = await adapter.executeReadQuery(
-          `SELECT name, type FROM sqlite_master WHERE name=? COLLATE NOCASE`,
-          [rawUnquoted],
+        const input = CascadeSimulatorSchema.parse(
+          mapStrictAliases(params, {
+            tableName: "table",
+            sourceTable: "table",
+            action: "operation",
+          }),
         );
-        if ((entityCheck.rows?.length ?? 0) === 0) {
-          const parsed = parseTableReference(input.table.trim());
-          if (!parsed.schema || parsed.schema.toLowerCase() === "main") {
-            entityCheck = await adapter.executeReadQuery(
-              `SELECT name, type FROM sqlite_master WHERE name=? COLLATE NOCASE`,
-              [parsed.table],
-            );
-          }
-        }
-        if ((entityCheck.rows?.length ?? 0) === 0) {
-          const tableNameStr = input.table.length > 100 ? input.table.substring(0, 97) + "..." : input.table;
+        const operation = input.operation ?? "DELETE";
+        const resolved = await resolveGraphTargetTable(
+          adapter,
+          input.table,
+          "Cascade simulation",
+        );
+        if (!resolved.ok) return resolved.response;
+        input.table = resolved.canonicalName;
+
+        const { nodes, fkInfo, safeTables, virtualTables } = await buildForeignKeyGraph(adapter, {
+          excludeSystemTables: input.excludeSystemTables,
+        });
+
+        const validTables = new Set(nodes.map((n) => n.table));
+        if (!validTables.has(input.table)) {
           return {
             success: false,
-            error: `Table '${tableNameStr}' does not exist`,
-            code: "TABLE_NOT_FOUND",
-            category: "resource",
-            suggestion:
-              "Table not found. Run sqlite_list_tables to see available tables.",
-            recoverable: false,
-          };
-        }
-        const firstRow = entityCheck.rows?.[0];
-        if (!firstRow) {
-          return {
-            success: false,
-            error: "Unexpected missing row from entity check",
-            code: "INTERNAL_ERROR",
-            category: "internal",
-            recoverable: false,
-          };
-        }
-        
-        const entityType = rowString(firstRow, "type");
-        if (entityType !== "table") {
-          return {
-            success: false,
-            error: `Entity '${input.table}' is a ${entityType}. Cascade simulation only supports tables.`,
+            error: `Table '${input.table}' is excluded from results (likely because it is a system or shadow table). SQLite internal tables are always excluded. For SpatiaLite tables, pass excludeSystemTables: false to include them.`,
             code: "VALIDATION_ERROR",
             category: "validation",
             recoverable: false,
           };
         }
-        const canonicalName = rowString(firstRow, "name");
-        input.table = canonicalName;
-
-        const { fkInfo, safeTables, virtualTables } = await buildForeignKeyGraph(adapter, {
-          excludeSystemTables: input.excludeSystemTables,
-        });
 
         // Build reverse adjacency: for each table, find what references it
         const reverseAdj = new Map<string, ForeignKeyInfo[]>();

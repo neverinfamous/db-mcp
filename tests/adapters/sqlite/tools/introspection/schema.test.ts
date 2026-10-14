@@ -343,6 +343,50 @@ describe("Introspection Schema Tools", () => {
       expect(withoutRows.affectedTables.length).toBeGreaterThan(0);
       expect(withoutRows.affectedTables[0]?.estimatedRows).toBeUndefined();
     });
+
+    it("should support parameter aliases and reject invalid or excluded table identifiers", async () => {
+      const aliased = (await tools.get("sqlite_cascade_simulator")?.({
+        tableName: "departments",
+        action: "drop",
+        compact: true,
+      })) as {
+        success: boolean;
+        sourceTable: string;
+        operation: string;
+        affectedTables: { table: string; action: string; path?: string[] }[];
+      };
+      expect(aliased.success).toBe(true);
+      expect(aliased.sourceTable).toBe("departments");
+      expect(aliased.operation).toBe("DROP");
+      expect(aliased.affectedTables[0]?.action).toBe(
+        "BLOCKED (Schema dependency)",
+      );
+      expect(aliased.affectedTables[0]?.path).toBeUndefined();
+
+      for (const badTable of ["   ", '""', "''", "main.", "users\x00"]) {
+        const badRes = (await tools.get("sqlite_cascade_simulator")?.({
+          table: badTable,
+        })) as { success: boolean; code?: string };
+        expect(badRes.success).toBe(false);
+        expect(badRes.code).toBe("VALIDATION_ERROR");
+      }
+
+      await adapter.executeWriteQuery(
+        "CREATE TABLE spatial_ref_sys (srid INTEGER PRIMARY KEY)",
+      );
+      const excludedSys = (await tools.get("sqlite_cascade_simulator")?.({
+        table: "spatial_ref_sys",
+      })) as { success: boolean; code?: string };
+      expect(excludedSys.success).toBe(false);
+      expect(excludedSys.code).toBe("VALIDATION_ERROR");
+
+      const includedSys = (await tools.get("sqlite_cascade_simulator")?.({
+        table: "spatial_ref_sys",
+        excludeSystemTables: false,
+      })) as { success: boolean; sourceTable?: string };
+      expect(includedSys.success).toBe(true);
+      expect(includedSys.sourceTable).toBe("spatial_ref_sys");
+    });
   });
 
   // ===========================================================================
@@ -425,6 +469,41 @@ describe("Introspection Schema Tools", () => {
 
       expect(result.success).toBe(false);
       expect(result.code).toBe("VALIDATION_ERROR");
+    });
+
+    it("should accurately detect unique vs partial indexes with 'CREATE UNIQUE INDEX' in WHERE clause and support section alias", async () => {
+      await adapter.executeWriteQuery(
+        `CREATE INDEX idx_partial_nonunique ON employees(name) WHERE name != 'CREATE UNIQUE INDEX'`,
+      );
+      await adapter.executeWriteQuery(
+        `CREATE UNIQUE INDEX idx_real_unique ON departments(name)`,
+      );
+      await adapter.executeWriteQuery(
+        `CREATE VIEW _mcp_internal_view AS SELECT 1`,
+      );
+
+      const result = (await tools.get("sqlite_schema_snapshot")?.({
+        section: "INDEXES, VIEWS",
+      })) as {
+        success: boolean;
+        snapshot: {
+          indexes: { name: string; unique: boolean }[];
+          views: { name: string }[];
+        };
+      };
+
+      expect(result.success).toBe(true);
+      const nonUnique = result.snapshot.indexes.find(
+        (i) => i.name === "idx_partial_nonunique",
+      );
+      const realUnique = result.snapshot.indexes.find(
+        (i) => i.name === "idx_real_unique",
+      );
+      expect(nonUnique?.unique).toBe(false);
+      expect(realUnique?.unique).toBe(true);
+      expect(
+        result.snapshot.views.some((v) => v.name === "_mcp_internal_view"),
+      ).toBe(false);
     });
   });
 
