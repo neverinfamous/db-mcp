@@ -112,6 +112,7 @@ export const METHOD_ALIASES: Record<string, Record<string, string>> = {
     start: "begin",
     save: "savepoint",
     exec: "execute",
+    state: "status",
   },
   geo: {
     near: "nearby",
@@ -572,6 +573,9 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
 
   // Transactions
   begin: "mode",
+  start: "mode",
+  "transactions.begin": "mode",
+  "transactions.start": "mode",
   savepoint: "name",
   release: "name",
   rollbackTo: "name",

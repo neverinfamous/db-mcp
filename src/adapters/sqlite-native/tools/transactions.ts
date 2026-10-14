@@ -80,7 +80,7 @@ function createBeginTransactionTool(
     requiredScopes: ["write"],
     handler: (params: unknown, _context: RequestContext) => {
       try {
-        const input = BeginTransactionSchema.parse(params);
+        const input = BeginTransactionSchema.parse(params ?? {});
 
         const mode = input.mode.toUpperCase();
         adapter.beginTransaction(mode);
@@ -115,7 +115,7 @@ function createTransactionStatusTool(
     requiredScopes: ["read"],
     handler: (params: unknown, _context: RequestContext) => {
       try {
-        z.object({}).strict().parse(params);
+        z.object({}).strict().parse(params ?? {});
         const db = adapter.getDatabase();
         const active = db.inTransaction;
 
@@ -151,7 +151,7 @@ function createCommitTransactionTool(
     requiredScopes: ["write"],
     handler: (params: unknown, _context: RequestContext) => {
       try {
-        z.object({}).strict().parse(params);
+        z.object({}).strict().parse(params ?? {});
         adapter.commitTransaction();
 
         return Promise.resolve({
@@ -181,7 +181,7 @@ function createRollbackTransactionTool(
     requiredScopes: ["write"],
     handler: (params: unknown, _context: RequestContext) => {
       try {
-        z.object({}).strict().parse(params);
+        z.object({}).strict().parse(params ?? {});
         adapter.rollbackTransaction();
 
         return Promise.resolve({
