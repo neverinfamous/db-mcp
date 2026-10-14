@@ -125,12 +125,46 @@ describe("Admin Tools - WAL Management", () => {
 
       const res = (await tools.get("sqlite_wal")?.({
         action: "checkpoint",
-          checkpointMode: "PASSIVE",
-          schema: "main",
-        })) as { success: boolean; error: string; code: string };
+        checkpointMode: "PASSIVE",
+        schema: "main",
+      })) as {
+        success: boolean;
+        error: string;
+        code: string;
+        suggestion?: string;
+      };
       expect(res.success).toBe(false);
       expect(res.code).toBe("VALIDATION_ERROR");
       expect(res.error).toContain("is not in WAL mode");
+      expect(res.suggestion).toContain("Enable WAL mode first");
+    });
+
+    it("should support database/alias/mode aliases, whitespace-padded enums, and quoted schemas", async () => {
+      await adapter.rawQuery("PRAGMA journal_mode=WAL");
+
+      const statusRes = (await tools.get("sqlite_wal")?.({
+        action: "  STATUS  ",
+        database: '"main"',
+      })) as { success: boolean; journalMode: string };
+      expect(statusRes.success).toBe(true);
+      expect(statusRes.journalMode.toLowerCase()).toBe("wal");
+
+      const cpRes = (await tools.get("sqlite_wal")?.({
+        action: "checkpoint",
+        mode: "  passive  ",
+        alias: "main",
+      })) as { success: boolean; journalMode: string };
+      expect(cpRes.success).toBe(true);
+      expect(cpRes.journalMode.toLowerCase()).toBe("wal");
+    });
+
+    it("should reject quoted empty schema with INVALID_IDENTIFIER", async () => {
+      const res = (await tools.get("sqlite_wal")?.({
+        action: "status",
+        schema: '""',
+      })) as { success: boolean; code: string };
+      expect(res.success).toBe(false);
+      expect(res.code).toBe("INVALID_IDENTIFIER");
     });
   });
 });

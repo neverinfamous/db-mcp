@@ -129,17 +129,49 @@ export const VacuumIntoCopyOutputSchema = z
   })
   .extend(ErrorResponseFields.shape);
 
-export const ReindexSchema = z.object({
-  target: z
-    .string()
-    .trim()
-    .min(1, "Target cannot be empty")
-    .max(100, "Target name exceeds maximum allowed length of 100 characters")
-    .optional()
-    .describe(
-      "Index name, table name, or collation name to reindex. Omit to reindex the entire database.",
-    ),
-}).strict();
+const reindexTargetField = z
+  .string()
+  .trim()
+  .min(1, "Target cannot be empty")
+  .max(100, "Target name exceeds maximum allowed length of 100 characters");
+
+const reindexSchemaField = z
+  .string()
+  .trim()
+  .min(1, "Schema cannot be empty")
+  .max(100, "Schema name exceeds maximum allowed length of 100 characters");
+
+export const ReindexSchema = z.preprocess(
+  (val) =>
+    resolveAliases(val, {
+      table: "target",
+      tableName: "target",
+      index: "target",
+      indexName: "target",
+      name: "target",
+      database: "schema",
+    }),
+  z
+    .object({
+      target: reindexTargetField
+        .optional()
+        .describe(
+          "Index name, table name, or collation name to reindex. Omit to reindex the entire database.",
+        ),
+      table: reindexTargetField.optional().describe("Alias for target"),
+      tableName: reindexTargetField.optional().describe("Alias for target"),
+      index: reindexTargetField.optional().describe("Alias for target"),
+      indexName: reindexTargetField.optional().describe("Alias for target"),
+      name: reindexTargetField.optional().describe("Alias for target"),
+      schema: reindexSchemaField
+        .optional()
+        .describe(
+          "Specific schema to reindex within (e.g., 'main', 'temp', or an attached database name).",
+        ),
+      database: reindexSchemaField.optional().describe("Alias for schema"),
+    })
+    .strict(),
+);
 
 export const ReindexOutputSchema = z
   .object({
@@ -150,21 +182,53 @@ export const ReindexOutputSchema = z
   })
   .extend(ErrorResponseFields.shape);
 
-export const WalSchema = z.object({
-  schema: z.string().trim().min(1, "Schema cannot be empty").max(100, "Schema name exceeds maximum allowed length of 100 characters").optional().describe("Specific schema to manage WAL for (e.g., 'main' or an attached database name). Defaults to all attached databases for checkpoint, and 'main' for others."),
-  action: z.preprocess(
-    (val) => (typeof val === "string" ? val.toLowerCase() : val),
-    z.enum(["status", "enable", "disable", "checkpoint"])
-  ).describe(
-    "WAL action: 'status' = check journal_mode, 'enable' = switch to WAL, 'disable' = switch to DELETE (default journal mode), 'checkpoint' = force WAL checkpoint",
-  ),
-  checkpointMode: z.preprocess(
-    (val) => (typeof val === "string" ? val.toUpperCase() : val),
-    z.enum(["PASSIVE", "FULL", "RESTART", "TRUNCATE"]).optional().default("PASSIVE")
-  ).describe(
-    "Checkpoint mode (only used with 'checkpoint' action). PASSIVE = checkpoint without blocking readers (default). FULL = wait for readers to finish. RESTART = same as FULL but restart WAL file. TRUNCATE = same as RESTART but truncate WAL file to zero bytes.",
-  ),
-}).strict();
+const walSchemaField = z
+  .string()
+  .trim()
+  .min(1, "Schema cannot be empty")
+  .max(100, "Schema name exceeds maximum allowed length of 100 characters");
+
+const walCheckpointModeField = z.preprocess(
+  (val) => (typeof val === "string" ? val.trim().toUpperCase() : val),
+  z.enum(["PASSIVE", "FULL", "RESTART", "TRUNCATE"]),
+);
+
+export const WalSchema = z.preprocess(
+  (val) =>
+    resolveAliases(val, {
+      database: "schema",
+      alias: "schema",
+      mode: "checkpointMode",
+    }),
+  z
+    .object({
+      schema: walSchemaField
+        .optional()
+        .describe(
+          "Specific schema to manage WAL for (e.g., 'main' or an attached database name). Defaults to all attached databases for checkpoint, and 'main' for others.",
+        ),
+      database: walSchemaField.optional().describe("Alias for schema"),
+      alias: walSchemaField.optional().describe("Alias for schema"),
+      action: z
+        .preprocess(
+          (val) => (typeof val === "string" ? val.trim().toLowerCase() : val),
+          z.enum(["status", "enable", "disable", "checkpoint"]),
+        )
+        .describe(
+          "WAL action: 'status' = check journal_mode, 'enable' = switch to WAL, 'disable' = switch to DELETE (default journal mode), 'checkpoint' = force WAL checkpoint",
+        ),
+      checkpointMode: walCheckpointModeField
+        .optional()
+        .default("PASSIVE")
+        .describe(
+          "Checkpoint mode (only used with 'checkpoint' action). PASSIVE = checkpoint without blocking readers (default). FULL = wait for readers to finish. RESTART = same as FULL but restart WAL file. TRUNCATE = same as RESTART but truncate WAL file to zero bytes.",
+        ),
+      mode: walCheckpointModeField
+        .optional()
+        .describe("Alias for checkpointMode"),
+    })
+    .strict(),
+);
 
 export const WalOutputSchema = z
   .object({

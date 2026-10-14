@@ -12,7 +12,10 @@ import type {
 } from "../../../../types/index.js";
 import { admin } from "../../../../utils/annotations.js";
 import { formatHandlerError, ValidationError } from "../../../../utils/errors/index.js";
-import { quoteSingleIdentifier } from "../../../../utils/index.js";
+import {
+  quoteSingleIdentifier,
+  unquoteIdentifier,
+} from "../../../../utils/index.js";
 import { WalSchema, WalOutputSchema } from "../../schemas/admin.js";
 import { rowNumber, rowString } from "../../../../utils/row-accessors.js";
 
@@ -30,8 +33,15 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         const start = Date.now();
         const input = WalSchema.parse(params);
-        
-        const prefix = input.schema ? `${quoteSingleIdentifier(input.schema)}.` : "";
+
+        const cleanSchema =
+          input.schema !== undefined
+            ? unquoteIdentifier(input.schema).trim()
+            : undefined;
+        const prefix =
+          cleanSchema !== undefined
+            ? `${quoteSingleIdentifier(cleanSchema)}.`
+            : "";
 
         switch (input.action) {
           case "status": {
@@ -135,9 +145,9 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
 
           case "checkpoint": {
             let currentMode = "unknown";
-            
+
             // Only validate journal mode if targeting a specific schema
-            if (input.schema) {
+            if (cleanSchema !== undefined) {
               const modeResult = await adapter.executeQuery(
                 `PRAGMA ${prefix}journal_mode`,
               );
@@ -145,8 +155,12 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
 
               if (currentMode !== "wal") {
                 throw new ValidationError(
-                  `Database '${input.schema}' is not in WAL mode (current mode: ${currentMode})`,
-                  "VALIDATION_ERROR"
+                  `Database '${cleanSchema}' is not in WAL mode (current mode: ${currentMode})`,
+                  "VALIDATION_ERROR",
+                  {
+                    suggestion:
+                      "Enable WAL mode first using sqlite_wal({ action: 'enable' }).",
+                  },
                 );
               }
             } else {
@@ -205,10 +219,21 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
         }
       } catch (error: unknown) {
         const response = formatHandlerError(error);
-        if (response.category === "resource" && typeof params === 'object' && params !== null && 'schema' in params && typeof params.schema === 'string') {
+        const rawSchema =
+          typeof params === "object" && params !== null
+            ? "schema" in params && typeof params.schema === "string"
+              ? params.schema
+              : "database" in params && typeof params.database === "string"
+                ? params.database
+                : "alias" in params && typeof params.alias === "string"
+                  ? params.alias
+                  : undefined
+            : undefined;
+        if (response.category === "resource" && rawSchema !== undefined) {
+          const clean = unquoteIdentifier(rawSchema).trim();
           response.details = {
             ...response.details,
-            resourceName: params.schema
+            resourceName: clean || rawSchema,
           };
         }
         return response;

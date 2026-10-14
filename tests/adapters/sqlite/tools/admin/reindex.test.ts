@@ -74,8 +74,103 @@ describe("Admin Tools - Reindex", () => {
       // Reindex on nonexistent target throws an error in SQLite
       const res = (await tools.get("sqlite_reindex")?.({
         target: "nonexistent",
-      })) as { success: boolean };
+      })) as { success: boolean; details?: { resourceName?: string } };
       expect(res.success).toBe(false);
+      expect(res.details?.resourceName).toBe("nonexistent");
+    });
+
+    it("should support table, tableName, index, indexName, and name aliases", async () => {
+      for (const key of ["table", "tableName", "name"]) {
+        const res = (await tools.get("sqlite_reindex")?.({
+          [key]: "test_table",
+        })) as { success: boolean; sql: string };
+        expect(res.success).toBe(true);
+        expect(res.sql).toBe('REINDEX "test_table"');
+      }
+      for (const key of ["index", "indexName"]) {
+        const res = (await tools.get("sqlite_reindex")?.({
+          [key]: "test_idx",
+        })) as { success: boolean; sql: string };
+        expect(res.success).toBe(true);
+        expect(res.sql).toBe('REINDEX "test_idx"');
+      }
+    });
+
+    it("should support unquoted dotted table and index names in main and temp schemas", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "dot.table" (id INTEGER PRIMARY KEY, val TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        'CREATE INDEX "dot.idx" ON "dot.table"(val)',
+      );
+      await adapter.executeWriteQuery(
+        'CREATE TEMP TABLE "temp_dot.table" (id INTEGER PRIMARY KEY, val TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        'CREATE INDEX temp."temp_dot.idx" ON "temp_dot.table"(val)',
+      );
+      await adapter.executeWriteQuery(
+        'CREATE TABLE ".leading_dot" (id INTEGER PRIMARY KEY, val TEXT)',
+      );
+
+      const r1 = (await tools.get("sqlite_reindex")?.({
+        target: "dot.table",
+      })) as { success: boolean; sql: string };
+      expect(r1.success).toBe(true);
+      expect(r1.sql).toBe('REINDEX "dot.table"');
+
+      const r2 = (await tools.get("sqlite_reindex")?.({
+        target: "dot.idx",
+      })) as { success: boolean; sql: string };
+      expect(r2.success).toBe(true);
+      expect(r2.sql).toBe('REINDEX "dot.idx"');
+
+      const r3 = (await tools.get("sqlite_reindex")?.({
+        target: "temp_dot.table",
+      })) as { success: boolean; sql: string };
+      expect(r3.success).toBe(true);
+      expect(r3.sql).toBe('REINDEX "temp"."temp_dot.table"');
+
+      const r4 = (await tools.get("sqlite_reindex")?.({
+        target: "temp_dot.idx",
+      })) as { success: boolean; sql: string };
+      expect(r4.success).toBe(true);
+      expect(r4.sql).toBe('REINDEX "temp"."temp_dot.idx"');
+
+      const r5 = (await tools.get("sqlite_reindex")?.({
+        target: ".leading_dot",
+      })) as { success: boolean; sql: string };
+      expect(r5.success).toBe(true);
+      expect(r5.sql).toBe('REINDEX ".leading_dot"');
+    });
+
+    it("should support explicit schema parameter and reject schema without target", async () => {
+      const res = (await tools.get("sqlite_reindex")?.({
+        target: "test_table",
+        schema: "main",
+      })) as { success: boolean; sql: string };
+      expect(res.success).toBe(true);
+      expect(res.sql).toBe('REINDEX "main"."test_table"');
+
+      const noTarget = (await tools.get("sqlite_reindex")?.({
+        schema: "main",
+      })) as { success: boolean; code: string };
+      expect(noTarget.success).toBe(false);
+      expect(noTarget.code).toBe("VALIDATION_ERROR");
+    });
+
+    it("should reject quoted empty and trailing-dot identifiers with VALIDATION_ERROR", async () => {
+      const r1 = (await tools.get("sqlite_reindex")?.({
+        target: '""',
+      })) as { success: boolean; code: string };
+      expect(r1.success).toBe(false);
+      expect(r1.code).toBe("VALIDATION_ERROR");
+
+      const r2 = (await tools.get("sqlite_reindex")?.({
+        target: "main.",
+      })) as { success: boolean; code: string };
+      expect(r2.success).toBe(false);
+      expect(r2.code).toBe("VALIDATION_ERROR");
     });
   });
 });

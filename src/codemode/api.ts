@@ -321,6 +321,43 @@ function normalizeParams(
     effectiveParamMapping = ["schema", "outputPath"];
   }
   if (
+    (methodName === "reindex" || scopedKey === "admin.reindex") &&
+    args.length >= 2 &&
+    typeof args[0] === "string" &&
+    typeof args[1] === "string" &&
+    ["main", "temp"].includes(args[0].trim().toLowerCase()) &&
+    !["main", "temp"].includes(args[1].trim().toLowerCase())
+  ) {
+    effectiveParamMapping = ["schema", "target"];
+  }
+  if (methodName === "wal" || scopedKey === "admin.wal") {
+    const actionArg =
+      typeof args[0] === "string" ? args[0].trim().toLowerCase() : "";
+    const validModes = ["PASSIVE", "FULL", "RESTART", "TRUNCATE"];
+    if (
+      actionArg === "status" ||
+      actionArg === "enable" ||
+      actionArg === "disable"
+    ) {
+      effectiveParamMapping = ["action", "schema"];
+    } else if (actionArg === "checkpoint" && args.length >= 2) {
+      const secondArg =
+        typeof args[1] === "string" ? args[1].trim().toUpperCase() : "";
+      const thirdArg =
+        args.length >= 3 && typeof args[2] === "string"
+          ? args[2].trim().toUpperCase()
+          : "";
+      if (
+        !validModes.includes(secondArg) &&
+        (validModes.includes(thirdArg) ||
+          secondArg === "MAIN" ||
+          secondArg === "TEMP")
+      ) {
+        effectiveParamMapping = ["action", "schema", "checkpointMode"];
+      }
+    }
+  }
+  if (
     (methodName === "ftsCreate" ||
       scopedKey === "text.ftsCreate" ||
       methodName === "createFts" ||
