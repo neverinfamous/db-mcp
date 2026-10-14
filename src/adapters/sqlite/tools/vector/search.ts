@@ -310,7 +310,36 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
         const vectorAlias = `__mcp_vec_${Math.random().toString(36).slice(2)}`;
         const sql = `SELECT *, CASE WHEN ${getJsonArrayValidCondition(vectorColumn)} THEN json(${vectorColumn}) ELSE ${vectorColumn} END as ${vectorAlias} FROM ${table} WHERE ${idColumn} = ? LIMIT 1`;
 
-        const result = await adapter.executeReadQuery(sql, [input.id]);
+        let result;
+        try {
+          result = await adapter.executeReadQuery(sql, [input.id]);
+        } catch (error: unknown) {
+          // If vector column doesn't exist, check table schema to produce ValidationError with available columns
+          const { schema, table: unquotedTable } = parseTableReference(input.table);
+          const schemaPrefix = schema ? `${quoteSingleIdentifier(schema)}.` : "";
+          try {
+            const pragma = await adapter.executeReadQuery(
+              `PRAGMA ${schemaPrefix}table_info(${quoteSingleIdentifier(unquotedTable)})`,
+            );
+            if (pragma.rows && pragma.rows.length > 0) {
+              const cols = pragma.rows.map((r) => String(r["name"]));
+              const colExists = cols.some(
+                (c) => c.toLowerCase() === input.vectorColumn.toLowerCase(),
+              );
+              if (!colExists) {
+                const availableCols = cols.join(", ");
+                throw new ValidationError(
+                  `Column '${input.vectorColumn}' not found or contains NULL. Available columns: ${availableCols}`,
+                );
+              }
+            }
+          } catch (innerError: unknown) {
+            if (innerError instanceof ValidationError) {
+              throw innerError;
+            }
+          }
+          throw error;
+        }
 
         if (!result.rows || result.rows.length === 0) {
           throw new ResourceNotFoundError("Vector not found", "VECTOR_NOT_FOUND", { resourceType: "vector", resourceName: String(input.id) });
