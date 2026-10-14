@@ -156,7 +156,7 @@ export type ReadQueryInput = z.infer<typeof ReadQuerySchema>;
 export type WriteQueryInput = z.infer<typeof WriteQuerySchema>;
 
 export const UpsertSchema = z.preprocess(
-  (val) => resolveAliases(val, { tableName: "table", values: "data", conflictColumn: "conflictColumns" }),
+  (val) => resolveAliases(val, { tableName: "table", values: "data", conflictColumn: "conflictColumns", updateColumn: "updateColumns" }),
   z.object({
     table: z.string().min(1, "Table name is required").describe("Table name"),
     tableName: z.string().optional().describe("Alias for table"),
@@ -183,6 +183,10 @@ export const UpsertSchema = z.preprocess(
     .describe(
       "Columns to update on conflict (default: all except conflict columns). Only used if conflictColumns is provided.",
     ),
+  updateColumn: z
+    .union([z.string(), z.array(z.string())])
+    .optional()
+    .describe("Alias for updateColumns"),
   returning: z.preprocess(
     coerceBoolean,
     z.union([z.boolean(), z.array(z.string())]).optional()

@@ -14,9 +14,21 @@ import {
   BatchInsertSchema,
   WriteQueryOutputSchema,
 } from "../../schemas/core.js";
-import { validateConvenienceTableExists } from "./convenience-schemas.js";
-import { sanitizeIdentifier } from "../../../../utils/identifiers.js";
+import {
+  quoteConvenienceTable,
+  validateConvenienceTableExists,
+} from "./convenience-schemas.js";
+import {
+  quoteSingleIdentifier,
+  unquoteIdentifier,
+} from "../../../../utils/identifiers.js";
 import { normalizeBindValue as normalizeValue } from "./bind-values.js";
+
+let batchSavepointCounter = 0;
+
+function quoteColumn(col: string): string {
+  return quoteSingleIdentifier(unquoteIdentifier(col));
+}
 
 /**
  * Execute a batch insert
@@ -92,16 +104,16 @@ export function createBatchInsertTool(adapter: SqliteAdapter): ToolDefinition {
       let totalRowsAffected = 0;
       let executionTimeMs = 0;
       const allRows: Record<string, unknown>[] = [];
-      const savepointName = `batch_insert_${Date.now()}`;
+      const savepointName = `batch_insert_${Date.now()}_${++batchSavepointCounter}`;
 
       try {
         await adapter.executeWriteQuery(`SAVEPOINT ${savepointName}`);
 
-        const safeTable = sanitizeIdentifier(input.table);
+        const safeTable = await quoteConvenienceTable(adapter, input.table);
 
         for (const group of rowGroups.values()) {
           const { columns, rows } = group;
-          const safeColumns = columns.map(sanitizeIdentifier);
+          const safeColumns = columns.map(quoteColumn);
 
           const MAX_VARIABLES = 30000;
           const chunkSize = Math.max(1, Math.floor(MAX_VARIABLES / columns.length));
@@ -129,7 +141,7 @@ export function createBatchInsertTool(adapter: SqliteAdapter): ToolDefinition {
               Array.isArray(input.returning) &&
               input.returning.length > 0
             ) {
-              const safeReturning = input.returning.map(c => c === "*" ? "*" : sanitizeIdentifier(c));
+              const safeReturning = input.returning.map(c => c === "*" ? "*" : quoteColumn(c));
               sql += ` RETURNING ${safeReturning.join(", ")}`;
             }
           }

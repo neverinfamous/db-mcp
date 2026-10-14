@@ -11,11 +11,51 @@ import {
   type ErrorResponse,
 } from "../../../../utils/errors/index.js";
 import { resolveAliases } from "../../types.js";
-import { parseTableReference } from "../../../../utils/identifiers.js";
+import {
+  parseTableReference,
+  quoteIdentifier,
+  quoteSingleIdentifier,
+  unquoteIdentifier,
+} from "../../../../utils/identifiers.js";
 
 // =============================================================================
 // Table Existence Validation (P154 Pattern)
 // =============================================================================
+
+/**
+ * Check if an unquoted dotted table name actually refers to a literal table in main.
+ */
+async function isLiteralDottedTableInMain(
+  adapter: SqliteAdapter,
+  tableName: string,
+): Promise<boolean> {
+  const literalName = unquoteIdentifier(tableName);
+  const fallbackResult = await adapter.executeReadQuery(
+    `SELECT 1 FROM pragma_table_list WHERE type IN ('table', 'view', 'virtual', 'shadow') AND LOWER(name) = LOWER(?) AND LOWER(schema) = 'main' LIMIT 1`,
+    [literalName],
+  );
+  return (fallbackResult.rows?.length ?? 0) > 0;
+}
+
+/**
+ * Quote a table reference for convenience tools, preserving literal dots when the table exists in main.
+ */
+export async function quoteConvenienceTable(
+  adapter: SqliteAdapter,
+  tableName: string,
+): Promise<string> {
+  const parsed = parseTableReference(tableName);
+  if (parsed.schema && parsed.schema.toLowerCase() !== "main") {
+    const schemaCheck = await adapter.executeReadQuery(
+      `SELECT 1 FROM pragma_table_list WHERE type IN ('table', 'view', 'virtual', 'shadow') AND LOWER(name) = LOWER(?) AND LOWER(schema) = LOWER(?) LIMIT 1`,
+      [parsed.table, parsed.schema],
+    );
+    if ((schemaCheck.rows?.length ?? 0) === 0 && (await isLiteralDottedTableInMain(adapter, tableName))) {
+      return quoteSingleIdentifier(unquoteIdentifier(tableName));
+    }
+  }
+  return quoteIdentifier(tableName);
+}
 
 /**
  * Validate that a table exists before executing operations.
@@ -48,6 +88,9 @@ export async function validateConvenienceTableExists(
   const result = await adapter.executeReadQuery(tableSql, params);
 
   if (!result.rows || result.rows.length === 0) {
+    if (schema && schema.toLowerCase() !== "main" && (await isLiteralDottedTableInMain(adapter, tableName))) {
+      return null;
+    }
     return {
       success: false,
       error: `Table '${tableName}' does not exist`,

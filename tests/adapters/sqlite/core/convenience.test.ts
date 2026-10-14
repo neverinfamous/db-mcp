@@ -51,6 +51,28 @@ describe("Core Tools - Convenience", () => {
       expect(selectResult.rows?.length).toBe(2);
       expect(selectResult.rows?.[0]?.["name"]).toBe("Alice");
     });
+
+    it("should handle dotted table names and special column identifiers", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "dot.batch" ("id.col" INTEGER PRIMARY KEY, "my-name" TEXT, "space col" TEXT)',
+      );
+
+      const resQuoted = (await tools.get("sqlite_batch_insert")?.({
+        table: '"dot.batch"',
+        rows: [{ "id.col": 1, "my-name": "A", "space col": "S1" }],
+        returning: ["id.col", "my-name", "space col"],
+      })) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(resQuoted.success).toBe(true);
+      expect(resQuoted.rows?.[0]?.["my-name"]).toBe("A");
+
+      const resUnquoted = (await tools.get("sqlite_batch_insert")?.({
+        table: "dot.batch",
+        rows: [{ "id.col": 2, "my-name": "B", "space col": "S2" }],
+        returning: ["id.col", "my-name", "space col"],
+      })) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(resUnquoted.success).toBe(true);
+      expect(resUnquoted.rows?.[0]?.["my-name"]).toBe("B");
+    });
   });
 
   describe("sqlite_upsert", () => {
@@ -102,6 +124,60 @@ describe("Core Tools - Convenience", () => {
       );
       expect(selectResult.rows?.[0]?.["name"]).toBe("Alice Updated");
       expect(selectResult.rows?.[0]?.["age"]).toBe(30); // age should not be updated
+    });
+
+    it("should omit undefined data keys, match updateColumns case-insensitively, and support dotted/special identifiers", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "dot.upsert" ("id.col" INTEGER PRIMARY KEY, "my-name" TEXT NOT NULL DEFAULT \'anon\', "score" INTEGER)',
+      );
+
+      const resInsert = (await tools.get("sqlite_upsert")?.({
+        table: "dot.upsert",
+        data: { "id.col": 1, "my-name": undefined, Score: 10 },
+        conflictColumns: ["id.col"],
+        updateColumn: "score",
+        returning: ["id.col", "my-name", "score"],
+      })) as { success: boolean; rows?: Record<string, unknown>[] };
+
+      expect(resInsert.success).toBe(true);
+      expect(resInsert.rows?.[0]?.["my-name"]).toBe("anon");
+      expect(resInsert.rows?.[0]?.["score"]).toBe(10);
+
+      const resAllUndef = (await tools.get("sqlite_upsert")?.({
+        table: "dot.upsert",
+        data: { "my-name": undefined },
+      })) as { success: boolean; code?: string };
+      expect(resAllUndef.success).toBe(false);
+      expect(resAllUndef.code).toBe("VALIDATION_ERROR");
+    });
+
+    it("should not leak _version into returning rows on OCC upsert unless requested", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE upsert_occ_ret (id INTEGER PRIMARY KEY, val TEXT)",
+      );
+      await tools.get("sqlite_enable_versioning")?.({ table: "upsert_occ_ret" });
+
+      const resSpecific = (await tools.get("sqlite_upsert")?.({
+        table: "upsert_occ_ret",
+        data: { id: 1, val: "v1" },
+        conflictColumns: ["id"],
+        expectedVersion: 0,
+        returning: ["val"],
+      })) as { success: boolean; rows?: Record<string, unknown>[] };
+
+      expect(resSpecific.success).toBe(true);
+      expect(resSpecific.rows?.[0]).toEqual({ val: "v1" });
+
+      const resEmptyArr = (await tools.get("sqlite_upsert")?.({
+        table: "upsert_occ_ret",
+        data: { id: 1, val: "v2" },
+        conflictColumns: ["id"],
+        expectedVersion: 1,
+        returning: [],
+      })) as { success: boolean; rows?: Record<string, unknown>[] };
+
+      expect(resEmptyArr.success).toBe(true);
+      expect(resEmptyArr.rows).toEqual([]);
     });
   });
 

@@ -16,9 +16,21 @@ import {
   UpsertSchema,
   WriteQueryOutputSchema,
 } from "../../schemas/core.js";
-import { validateConvenienceTableExists } from "./convenience-schemas.js";
-import { sanitizeIdentifier } from "../../../../utils/identifiers.js";
+import {
+  quoteConvenienceTable,
+  validateConvenienceTableExists,
+} from "./convenience-schemas.js";
+import {
+  quoteSingleIdentifier,
+  unquoteIdentifier,
+} from "../../../../utils/identifiers.js";
 import { normalizeBindValue as normalizeValue } from "./bind-values.js";
+
+let upsertSavepointCounter = 0;
+
+function quoteColumn(col: string): string {
+  return quoteSingleIdentifier(unquoteIdentifier(col));
+}
 
 /**
  * Execute an upsert (INSERT ... ON CONFLICT DO UPDATE)
@@ -41,11 +53,30 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
           tableName: "table",
           values: "data",
           conflictColumn: "conflictColumns",
+          updateColumn: "updateColumns",
         });
         const parsed = UpsertSchema.parse(aliasedParams);
+        const rawData = parsed.data ?? parsed.values ?? {};
+        const hasVersionKey = Object.keys(rawData).some(
+          (k) => k.toLowerCase() === "_version",
+        );
+        if (hasVersionKey) {
+          throw new ValidationError(
+            "Cannot manually update _version column. It is managed automatically by OCC triggers.",
+          );
+        }
+        const definedData: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(rawData)) {
+          if (v !== undefined) {
+            definedData[k] = v;
+          }
+        }
+        if (Object.keys(definedData).length === 0) {
+          throw new ValidationError("data (or values alias) is required");
+        }
         input = {
           ...parsed,
-          data: parsed.data ?? parsed.values ?? {},
+          data: definedData,
           conflictColumns:
             parsed.conflictColumns !== undefined
               ? Array.isArray(parsed.conflictColumns)
@@ -53,12 +84,6 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
                 : [parsed.conflictColumns]
               : [],
         };
-        if (Object.keys(input.data).length === 0)
-          throw new ValidationError("data (or values alias) is required");
-        const hasVersionKey = Object.keys(input.data).some(k => k.toLowerCase() === "_version");
-        if (hasVersionKey) {
-          throw new ValidationError("Cannot manually update _version column. It is managed automatically by OCC triggers.");
-        }
       } catch (error: unknown) {
         return { ...formatHandlerError(error), rowsAffected: 0 };
       }
@@ -67,6 +92,7 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
       if (validationError) return { ...validationError, rowsAffected: 0 };
 
       const columns = Object.keys(input.data);
+      const columnsLowerMap = new Map(columns.map((c) => [c.toLowerCase(), c]));
       const explicitUpdateCols = input.updateColumns !== undefined
         ? Array.isArray(input.updateColumns)
           ? input.updateColumns
@@ -75,8 +101,9 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
 
       const conflictColsLower = input.conflictColumns.map((c: string) => c.toLowerCase());
       const colsToUpdate =
-        explicitUpdateCols ??
-        columns.filter((c) => !conflictColsLower.includes(c.toLowerCase()));
+        explicitUpdateCols !== undefined
+          ? explicitUpdateCols.map((c) => columnsLowerMap.get(c.toLowerCase()) ?? c)
+          : columns.filter((c) => !conflictColsLower.includes(c.toLowerCase()));
 
       const isDoNothing = input.conflictColumns.length > 0 && colsToUpdate.length === 0;
 
@@ -127,7 +154,7 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
 
       let savepointName = "";
       if (input.expectedVersion !== undefined) {
-        savepointName = `upsert_occ_${Date.now()}`;
+        savepointName = `upsert_occ_${Date.now()}_${++upsertSavepointCounter}`;
         try {
           await adapter.executeWriteQuery(`SAVEPOINT ${savepointName}`);
         } catch {
@@ -136,19 +163,21 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       try {
-        const safeTable = sanitizeIdentifier(input.table);
-        const safeColumns = columns.map(sanitizeIdentifier);
+        const safeTable = await quoteConvenienceTable(adapter, input.table);
+        const safeColumns = columns.map(quoteColumn);
 
         let sql = `INSERT INTO ${safeTable} (${safeColumns.join(", ")}) VALUES (${placeholders})`;
         queryParams.push(...values);
 
         if (input.conflictColumns.length > 0) {
           const conflictCols = input.conflictColumns
-            .map(sanitizeIdentifier)
+            .map(quoteColumn)
             .join(", ");
 
           if (explicitUpdateCols !== undefined) {
-            const missingCols = explicitUpdateCols.filter((c) => !columns.includes(c));
+            const missingCols = explicitUpdateCols.filter(
+              (c) => !columnsLowerMap.has(c.toLowerCase()),
+            );
             if (missingCols.length > 0) {
               if (savepointName) {
                 await adapter.executeWriteQuery(`ROLLBACK TO SAVEPOINT ${savepointName}`);
@@ -169,7 +198,7 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
             let updateSets = colsToUpdate
               .map(
                 (c: string) =>
-                  `${sanitizeIdentifier(c)} = EXCLUDED.${sanitizeIdentifier(c)}`,
+                  `${quoteColumn(c)} = EXCLUDED.${quoteColumn(c)}`,
               )
               .join(", ");
 
@@ -231,6 +260,10 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
           sql = `INSERT OR REPLACE INTO ${safeTable} (${safeColumns.join(", ")}) VALUES (${placeholders})`;
         }
 
+        const isEmptyReturning =
+          Array.isArray(input.returning) && input.returning.length === 0;
+        let stripVersionFromReturning = false;
+
         if (input.returning !== undefined && input.returning !== false) {
           if (input.returning === true) {
             sql += ` RETURNING *`;
@@ -238,9 +271,19 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
             Array.isArray(input.returning) &&
             input.returning.length > 0
           ) {
-            const safeReturning = input.returning.map(c => c === "*" ? "*" : sanitizeIdentifier(c));
-            if (input.expectedVersion !== undefined && savepointName && !safeReturning.includes(`"_version"`) && !safeReturning.includes("*")) {
+            const safeReturning = input.returning.map((c) =>
+              c === "*" ? "*" : quoteColumn(c),
+            );
+            const hasExplicitVersion = input.returning.some(
+              (c) => c === "*" || unquoteIdentifier(c).toLowerCase() === "_version",
+            );
+            if (
+              input.expectedVersion !== undefined &&
+              savepointName &&
+              !hasExplicitVersion
+            ) {
               safeReturning.push(`"_version"`);
+              stripVersionFromReturning = true;
             }
             sql += ` RETURNING ${safeReturning.join(", ")}`;
           } else if (input.expectedVersion !== undefined && savepointName) {
@@ -301,7 +344,21 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
           executionTimeMs: result.executionTimeMs,
         };
         if (input.returning !== undefined && input.returning !== false) {
-          response.rows = result.rows ?? [];
+          if (isEmptyReturning) {
+            response.rows = [];
+          } else if (stripVersionFromReturning) {
+            response.rows = (result.rows ?? []).map((row) => {
+              const filtered: Record<string, unknown> = {};
+              for (const [k, v] of Object.entries(row)) {
+                if (k.toLowerCase() !== "_version") {
+                  filtered[k] = v;
+                }
+              }
+              return filtered;
+            });
+          } else {
+            response.rows = result.rows ?? [];
+          }
         }
         return response;
       } catch (error: unknown) {
