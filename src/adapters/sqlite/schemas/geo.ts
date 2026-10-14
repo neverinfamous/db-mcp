@@ -1,4 +1,4 @@
-import { WhereConditionSchema } from "./where.js";
+import { OptionalWhereConditionsSchema } from "./where.js";
 /**
  * Geospatial Tool Output Schemas (7 tools)
  */
@@ -76,24 +76,61 @@ export const GeoClusterOutputSchema = z
 // =============================================================================
 
 /**
- * Coerce string-typed numbers to actual numbers.
+ * Coerce string-typed numbers to actual numbers, rejecting hex/binary/octal literals.
  */
 const coerceNumber = (val: unknown): unknown => {
   if (typeof val === "string") {
-    if (val.trim() === "") return undefined;
-    const num = Number(val);
-    return isNaN(num) ? val : num;
+    const trimmed = val.trim();
+    if (trimmed === "") return undefined;
+    if (!/^[-+]?(\d+(\.\d*)?|\.\d+)([eE][-+]?\d+)?$/.test(trimmed)) {
+      return val;
+    }
+    const num = Number(trimmed);
+    return Number.isFinite(num) ? num : val;
+  }
+  return val;
+};
+
+const UNIT_ALIASES: Record<string, string> = {
+  km: "km",
+  kilometer: "km",
+  kilometers: "km",
+  kilometre: "km",
+  kilometres: "km",
+  miles: "miles",
+  mile: "miles",
+  mi: "miles",
+  meters: "meters",
+  meter: "meters",
+  metre: "meters",
+  metres: "meters",
+  m: "meters",
+};
+
+/**
+ * Coerce empty string units to undefined, normalize common unit aliases,
+ * and keep invalid units so Zod can reject them.
+ */
+const coerceUnit = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    const trimmed = val.trim().toLowerCase();
+    if (trimmed === "") return undefined;
+    return UNIT_ALIASES[trimmed] ?? trimmed;
   }
   return val;
 };
 
 /**
- * Coerce empty string units to undefined, but keep invalid units so Zod can reject them
+ * Coerce single or comma-separated string returnColumns into string[].
  */
-const coerceUnit = (val: unknown): unknown => {
+const coerceReturnColumns = (val: unknown): unknown => {
   if (typeof val === "string") {
-    if (val.trim() === "") return undefined;
-    return val.trim().toLowerCase();
+    const trimmed = val.trim();
+    if (trimmed === "") return [];
+    return trimmed
+      .split(",")
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0);
   }
   return val;
 };
@@ -140,7 +177,14 @@ export const GeoNearbySchema = z.object({
     z.enum(["km", "miles", "meters"]).optional().default("km").describe("Unit of distance (km, miles, or meters)"),
   ),
   limit: z.preprocess(coerceNumber, z.number().int().nonnegative().optional().default(100).describe("Maximum number of results to return")),
-  returnColumns: z.array(z.string()).optional().describe("Optional list of columns to return"),
+  returnColumns: z
+    .preprocess(coerceReturnColumns, z.array(z.string()).optional())
+    .describe("Optional list of columns to return"),
+  conditions: OptionalWhereConditionsSchema.describe("Optional WHERE conditions"),
+  whereClause: z
+    .string()
+    .optional()
+    .describe("Optional SQL WHERE clause"),
 });
 export type GeoNearbyInput = z.infer<typeof GeoNearbySchema>;
 
@@ -153,7 +197,14 @@ export const GeoBoundingBoxSchema = z.object({
   minLon: z.preprocess(coerceNumber, z.number().min(-180).max(180).describe("Minimum longitude (can be > maxLon to cross antimeridian)")),
   maxLon: z.preprocess(coerceNumber, z.number().min(-180).max(180).describe("Maximum longitude")),
   limit: z.preprocess(coerceNumber, z.number().int().nonnegative().optional().default(100).describe("Maximum number of results to return")),
-  returnColumns: z.array(z.string()).optional().describe("Optional list of columns to return"),
+  returnColumns: z
+    .preprocess(coerceReturnColumns, z.array(z.string()).optional())
+    .describe("Optional list of columns to return"),
+  conditions: OptionalWhereConditionsSchema.describe("Optional WHERE conditions"),
+  whereClause: z
+    .string()
+    .optional()
+    .describe("Optional SQL WHERE clause"),
 }).refine(data => data.minLat <= data.maxLat, {
   message: "minLat must be less than or equal to maxLat",
   path: ["minLat"],
@@ -168,10 +219,7 @@ export const GeoClusterSchema = z.object({
     coerceNumber,
     z.number().positive().max(360).optional().default(0.1).describe("Grid size in degrees"),
   ),
-  conditions: z
-    .array(WhereConditionSchema)
-    .optional()
-    .describe("Optional WHERE conditions"),
+  conditions: OptionalWhereConditionsSchema.describe("Optional WHERE conditions"),
   whereClause: z
     .string()
     .optional()

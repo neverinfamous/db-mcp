@@ -555,6 +555,98 @@ function normalizeParams(
     }
   }
 
+  if (
+    groupName === "geo" &&
+    (methodName === "distance" ||
+      methodName === "dist" ||
+      methodName === "geoDistance") &&
+    args.length >= 2 &&
+    Array.isArray(args[0]) &&
+    Array.isArray(args[1]) &&
+    args[0].length >= 2 &&
+    args[1].length >= 2
+  ) {
+    const out: Record<string, unknown> = {
+      lat1: args[0][0],
+      lon1: args[0][1],
+      lat2: args[1][0],
+      lon2: args[1][1],
+    };
+    if (typeof args[2] === "string") {
+      out["unit"] = args[2];
+    } else if (isRecord(args[2])) {
+      Object.assign(out, args[2]);
+    }
+    return out;
+  }
+
+  if (
+    methodName === "nearby" ||
+    scopedKey === "geo.nearby" ||
+    methodName === "near" ||
+    scopedKey === "geo.near" ||
+    methodName === "geoNearby" ||
+    scopedKey === "geo.geoNearby" ||
+    methodName === "withinRadius" ||
+    scopedKey === "geo.withinRadius"
+  ) {
+    const baseNearby = [
+      "table",
+      "latColumn",
+      "lonColumn",
+      "centerLat",
+      "centerLon",
+      "radius",
+    ];
+    if (args.length > 6) {
+      const dynamicMapping = [...baseNearby];
+      const restKeys = ["unit", "limit", "returnColumns"];
+      for (let i = 6; i < args.length; i++) {
+        const arg = args[i];
+        if (typeof arg === "number" && !dynamicMapping.includes("limit")) {
+          dynamicMapping.push("limit");
+        } else if (
+          Array.isArray(arg) &&
+          !dynamicMapping.includes("returnColumns")
+        ) {
+          dynamicMapping.push("returnColumns");
+        } else if (
+          typeof arg === "string" &&
+          !dynamicMapping.includes("unit")
+        ) {
+          dynamicMapping.push("unit");
+        } else {
+          const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
+        }
+      }
+      effectiveParamMapping = dynamicMapping;
+    }
+  }
+
+  if (
+    (methodName === "boundingBox" ||
+      scopedKey === "geo.boundingBox" ||
+      methodName === "bbox" ||
+      scopedKey === "geo.bbox" ||
+      methodName === "geoBoundingBox" ||
+      scopedKey === "geo.geoBoundingBox") &&
+    args.length >= 8 &&
+    Array.isArray(args[7])
+  ) {
+    effectiveParamMapping = [
+      "table",
+      "latColumn",
+      "lonColumn",
+      "minLat",
+      "maxLat",
+      "minLon",
+      "maxLon",
+      "returnColumns",
+      "limit",
+    ];
+  }
+
   let posCount = 0;
   for (let i = 0; i < effectiveParamMapping.length && i < args.length; i++) {
     const key = effectiveParamMapping[i];

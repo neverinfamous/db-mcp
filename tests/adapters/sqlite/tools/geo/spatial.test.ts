@@ -135,6 +135,38 @@ describe("Geo Tools - Spatial", () => {
       expect(result.success).toBe(true);
       expect(result.distance).toBe(0);
     });
+
+    it("should normalize unit aliases and coordinate aliases", async () => {
+      const result = (await getTool().handler(
+        {
+          latitude1: 40.758,
+          longitude1: -73.985,
+          latitude2: 40.785,
+          longitude2: -73.968,
+          unit: "m",
+        },
+        mockContext,
+      )) as { success: boolean; distance: number; unit: string };
+
+      expect(result.success).toBe(true);
+      expect(result.unit).toBe("meters");
+      expect(result.distance).toBeGreaterThan(2500);
+    });
+
+    it("should reject hex string literals for coordinates", async () => {
+      const result = (await getTool().handler(
+        {
+          lat1: "0x10",
+          lon1: 0,
+          lat2: 0,
+          lon2: 0,
+        },
+        mockContext,
+      )) as { success: boolean; code: string };
+
+      expect(result.success).toBe(false);
+      expect(result.code).toBe("VALIDATION_ERROR");
+    });
   });
 
   describe("sqlite_geo_nearby", () => {
@@ -227,6 +259,126 @@ describe("Geo Tools - Spatial", () => {
       expect(result.results[0]).toHaveProperty("distance");
       expect(result.results[0]).not.toHaveProperty("latitude");
       expect(result.results[0]).not.toHaveProperty("longitude");
+    });
+
+    it("should support dotted and leading-dot table and column names", async () => {
+      await adapter.executeWriteQuery(`
+        CREATE TABLE "dot.geo" (
+          id INTEGER PRIMARY KEY,
+          "my.name" TEXT,
+          "my.lat" REAL,
+          "my.lon" REAL
+        )
+      `);
+      await adapter.executeWriteQuery(`
+        INSERT INTO "dot.geo" ("my.name", "my.lat", "my.lon") VALUES
+          ('Point A', 40.758, -73.985),
+          ('Point B', 40.748, -73.986)
+      `);
+
+      const unquotedRes = (await getTool().handler(
+        {
+          table: "dot.geo",
+          latColumn: "my.lat",
+          lonColumn: "my.lon",
+          centerLat: 40.758,
+          centerLon: -73.985,
+          radius: 5,
+          returnColumns: ["my.name"],
+        },
+        mockContext,
+      )) as { success: boolean; rowCount: number; results: Record<string, unknown>[] };
+
+      expect(unquotedRes.success).toBe(true);
+      expect(unquotedRes.rowCount).toBe(2);
+      expect(unquotedRes.results[0]).toEqual({ "my.name": "Point A", distance: 0 });
+    });
+
+    it("should ignore empty-string, whitespace, and out-of-range coordinates in rows", async () => {
+      await adapter.executeWriteQuery(`
+        CREATE TABLE dirty_geo (
+          id INTEGER PRIMARY KEY,
+          label TEXT,
+          lat ANY,
+          lon ANY
+        ) STRICT
+      `);
+      await adapter.executeWriteQuery(`
+        INSERT INTO dirty_geo (id, label, lat, lon) VALUES
+          (1, 'Valid Origin', 0.0, 0.0),
+          (2, 'Empty String', '', ''),
+          (3, 'Whitespace', '   ', '   '),
+          (4, 'Text', 'abc', 'xyz'),
+          (5, 'Out of Bounds', 0.0, 360.0)
+      `);
+
+      const res = (await getTool().handler(
+        {
+          table: "dirty_geo",
+          latColumn: "lat",
+          lonColumn: "lon",
+          centerLat: 0,
+          centerLon: 0,
+          radius: 25000,
+        },
+        mockContext,
+      )) as { success: boolean; rowCount: number; results: { label: string }[] };
+
+      expect(res.success).toBe(true);
+      expect(res.rowCount).toBe(1);
+      expect(res.results[0]?.label).toBe("Valid Origin");
+    });
+
+    it("should support parameter aliases and WHERE conditions", async () => {
+      const res = (await getTool().handler(
+        {
+          tableName: "locations",
+          latCol: "latitude",
+          lonCol: "longitude",
+          lat: 40.758,
+          lon: -73.985,
+          radius: 10,
+          selectColumns: ["name"],
+          conditions: { name: "Central Park" },
+        },
+        mockContext,
+      )) as { success: boolean; rowCount: number; results: { name: string }[] };
+
+      expect(res.success).toBe(true);
+      expect(res.rowCount).toBe(1);
+      expect(res.results[0]?.name).toBe("Central Park");
+    });
+
+    it("should return INVALID_IDENTIFIER for empty or trailing-dot table names", async () => {
+      const emptyRes = (await getTool().handler(
+        {
+          table: "",
+          latColumn: "latitude",
+          lonColumn: "longitude",
+          centerLat: 0,
+          centerLon: 0,
+          radius: 10,
+        },
+        mockContext,
+      )) as { success: boolean; code: string };
+
+      expect(emptyRes.success).toBe(false);
+      expect(emptyRes.code).toBe("INVALID_IDENTIFIER");
+
+      const trailingRes = (await getTool().handler(
+        {
+          table: "main.",
+          latColumn: "latitude",
+          lonColumn: "longitude",
+          centerLat: 0,
+          centerLon: 0,
+          radius: 10,
+        },
+        mockContext,
+      )) as { success: boolean; code: string };
+
+      expect(trailingRes.success).toBe(false);
+      expect(trailingRes.code).toBe("INVALID_IDENTIFIER");
     });
   });
 });
