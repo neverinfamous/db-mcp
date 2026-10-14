@@ -227,4 +227,78 @@ describe("createJsonDiffTool", () => {
     expect(result.success).toBe(false);
     expect(result.code).toBe("MALFORMED_JSON");
   });
+
+  it("should validate JSON path syntax and reject wildcards, negative indices, and [#]", async () => {
+    const tool = createJsonDiffTool(adapter as unknown as SqliteAdapter);
+    for (const badPath of [
+      "no_dollar",
+      "$.a[unclosed",
+      "$..double",
+      "$[*]",
+      "$[-1]",
+      "$[#]",
+      "$.a\x00",
+    ]) {
+      const res1 = (await tool.handler(
+        {
+          table: "test_json",
+          column: "data",
+          path1: badPath,
+          path2: "$.b",
+        },
+        context,
+      )) as any;
+      expect(res1.success).toBe(false);
+      expect(res1.code).toBe("INVALID_JSON_PATH");
+    }
+  });
+
+  it("should support parameter aliases, dotted/leading-dot tables, WITHOUT ROWID dotted PKs, and 64-bit integer precision", async () => {
+    await adapter.executeWriteQuery(`
+      CREATE TABLE "dot.diff_tbl" ("pk.a" TEXT, "pk.b" INTEGER, "my.doc" TEXT, PRIMARY KEY ("pk.a", "pk.b")) WITHOUT ROWID;
+    `);
+    await adapter.executeWriteQuery(`
+      INSERT INTO "dot.diff_tbl" VALUES ('k1', 42, '{"a": 9007199254740992, "b": 9007199254740993}');
+    `);
+    await adapter.executeWriteQuery(`
+      CREATE TABLE ".lead_diff" (path1_value TEXT PRIMARY KEY, doc TEXT) WITHOUT ROWID;
+    `);
+    await adapter.executeWriteQuery(`
+      INSERT INTO ".lead_diff" VALUES ('pk_row_1', '{"x": 100, "y": 200}');
+    `);
+
+    const tool = createJsonDiffTool(adapter as unknown as SqliteAdapter);
+
+    const dotRes = (await tool.handler(
+      {
+        tableName: "dot.diff_tbl",
+        columnName: "my.doc",
+        firstPath: "$.a",
+        secondPath: "$.b",
+        filter: { "pk.b": 42 },
+        diffOnly: true,
+      },
+      context,
+    )) as any;
+    expect(dotRes.success).toBe(true);
+    expect(dotRes.rowCount).toBe(1);
+    expect(dotRes.diffs[0].rowid).toBe("k1-42");
+    expect(dotRes.diffs[0].identical).toBe(false);
+    expect(dotRes.diffs[0].path1Value).toBe("9007199254740992");
+    expect(dotRes.diffs[0].path2Value).toBe("9007199254740993");
+
+    const leadRes = (await tool.handler(
+      {
+        table: ".lead_diff",
+        column: "doc",
+        paths: ["$.x", "$.y"],
+      },
+      context,
+    )) as any;
+    expect(leadRes.success).toBe(true);
+    expect(leadRes.rowCount).toBe(1);
+    expect(leadRes.diffs[0].rowid).toBe("pk_row_1");
+    expect(leadRes.diffs[0].path1Value).toBe(100);
+    expect(leadRes.diffs[0].path2Value).toBe(200);
+  });
 });

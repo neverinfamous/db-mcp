@@ -2,17 +2,6 @@ import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 
-const coerceNumber = (val: unknown): unknown => {
-  if (typeof val === "string") {
-    const trimmed = val.trim();
-    if (trimmed === "") return undefined;
-    if (!/^-?\d+(\.\d+)?$/.test(trimmed)) return val;
-    const num = Number(trimmed);
-    return isNaN(num) ? val : num;
-  }
-  return val;
-};
-
 const coerceDecimalInteger = (val: unknown): unknown => {
   if (typeof val === "string") {
     const trimmed = val.trim();
@@ -149,22 +138,40 @@ export const JsonMergeSchema = z.object({
 });
 
 export const JsonDiffSchema = z.object({
-  table: z.string().describe("Table name"),
-  column: z.string().describe("JSON column name"),
+  table: z
+    .string()
+    .min(1, "Table name is required")
+    .refine((t) => t.trim().length > 0, {
+      message: "Table name cannot be empty",
+    })
+    .describe("Table name"),
+  column: z
+    .string()
+    .min(1, "Column name is required")
+    .refine((c) => c.trim().length > 0, {
+      message: "Column name cannot be empty",
+    })
+    .describe("JSON column name"),
   path1: z.string().describe("First JSON path to compare (e.g., $.before)"),
   path2: z.string().describe("Second JSON path to compare (e.g., $.after)"),
   conditions: z
     .preprocess(
       normalizeConditions,
-      z.array(WhereConditionSchema).optional(),
+      z
+        .array(WhereConditionSchema)
+        .min(1, "conditions cannot be empty when provided")
+        .optional(),
     )
     .describe("Optional WHERE conditions"),
   whereClause: z
     .string()
+    .refine((w) => w.trim().length > 0, {
+      message: "WHERE clause cannot be empty",
+    })
     .optional()
     .describe("Deprecated: Use conditions instead"),
   limit: z.preprocess(
-    coerceNumber,
+    coerceDecimalInteger,
     z
       .number()
       .int()
@@ -173,13 +180,23 @@ export const JsonDiffSchema = z.object({
       .default(50)
       .describe("Maximum rows to compare (default: 50, max: 100)"),
   ),
+  offset: z.preprocess(
+    coerceDecimalInteger,
+    z
+      .number()
+      .int()
+      .min(0, "offset must be at least 0")
+      .optional()
+      .default(0)
+      .describe("Number of matching rows to skip (default: 0)"),
+  ),
   onlyDifferences: z.preprocess(
     coerceBoolean,
     z
       .boolean()
       .optional()
       .default(false)
-      .describe("Only return rows where the values differ")
+      .describe("Only return rows where the values differ"),
   ),
 });
 

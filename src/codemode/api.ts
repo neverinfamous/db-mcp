@@ -1574,6 +1574,47 @@ function normalizeParams(
     effectiveParamMapping = dynamicMapping;
   }
 
+  if (
+    (groupName === "json" && methodName === "diff") ||
+    scopedKey === "json.diff" ||
+    (groupName === undefined && methodName === "diff")
+  ) {
+    const isPathsTuple =
+      Array.isArray(args[2]) &&
+      args[2].length === 2 &&
+      typeof args[2][0] === "string" &&
+      typeof args[2][1] === "string";
+    const dynamicMapping: string[] = isPathsTuple
+      ? ["table", "column", "paths"]
+      : ["table", "column", "path1", "path2"];
+    const startIdx = isPathsTuple ? 3 : 4;
+    const restKeys = ["conditions", "limit", "onlyDifferences", "offset"];
+    for (let i = startIdx; i < args.length; i++) {
+      const arg = args[i];
+      if (
+        typeof arg === "boolean" &&
+        !dynamicMapping.includes("onlyDifferences")
+      ) {
+        dynamicMapping.push("onlyDifferences");
+      } else if (typeof arg === "number") {
+        if (!dynamicMapping.includes("limit")) {
+          dynamicMapping.push("limit");
+        } else if (!dynamicMapping.includes("offset")) {
+          dynamicMapping.push("offset");
+        } else {
+          const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
+        }
+      } else if (!dynamicMapping.includes("conditions")) {
+        dynamicMapping.push("conditions");
+      } else {
+        const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+        if (fallback !== undefined) dynamicMapping.push(fallback);
+      }
+    }
+    effectiveParamMapping = dynamicMapping;
+  }
+
   let posCount = 0;
   for (let i = 0; i < effectiveParamMapping.length && i < args.length; i++) {
     const key = effectiveParamMapping[i];
@@ -1877,6 +1918,19 @@ function normalizeParams(
                     "targetFormat",
                     "mode",
                     "expectedVersion",
+                    "onlyDifferences",
+                    "diffOnly",
+                    "differencesOnly",
+                    "path1",
+                    "path2",
+                    "firstPath",
+                    "secondPath",
+                    "leftPath",
+                    "rightPath",
+                    "sourcePath",
+                    "targetPath",
+                    "fromPath",
+                    "toPath",
                   ]);
           if (
             argKeys.length > 0 &&
@@ -1948,6 +2002,20 @@ function normalizeParams(
       }
       Object.assign(result, restOptions);
     }
+  }
+
+  if (
+    ((groupName === "json" && methodName === "diff") ||
+      scopedKey === "json.diff" ||
+      (groupName === undefined && methodName === "diff")) &&
+    Array.isArray(result["paths"]) &&
+    result["paths"].length === 2 &&
+    typeof result["paths"][0] === "string" &&
+    typeof result["paths"][1] === "string"
+  ) {
+    result["path1"] ??= result["paths"][0];
+    result["path2"] ??= result["paths"][1];
+    delete result["paths"];
   }
 
   // Handle polymorphism for conditions vs whereClause

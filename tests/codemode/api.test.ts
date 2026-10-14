@@ -451,6 +451,43 @@ describe("codemode api", () => {
         },
         expect.any(Object),
       );
+
+      await api.json.diff(
+        "test_jsonb_docs",
+        "doc",
+        "$.a",
+        "$.b",
+        { id: 1 },
+        true,
+        10,
+        2,
+      );
+      expect(diffTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "test_jsonb_docs",
+          column: "doc",
+          path1: "$.a",
+          path2: "$.b",
+          conditions: [{ column: "id", operator: "=", value: 1 }],
+          onlyDifferences: true,
+          limit: 10,
+          offset: 2,
+        },
+        expect.any(Object),
+      );
+
+      await api.json.diff("test_jsonb_docs", "doc", ["$.a", "$.b"], true, 5);
+      expect(diffTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "test_jsonb_docs",
+          column: "doc",
+          path1: "$.a",
+          path2: "$.b",
+          onlyDifferences: true,
+          limit: 5,
+        },
+        expect.any(Object),
+      );
     });
 
     it("should handle zero arguments", async () => {

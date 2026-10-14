@@ -18,29 +18,101 @@ import {
   getErrorCode,
   ValidationError,
 } from "../../../../utils/errors/index.js";
-import { quoteIdentifier, parseTableReference } from "../../../../utils/index.js";
+import {
+  quoteSingleIdentifier,
+  validateJsonPath,
+} from "../../../../utils/index.js";
 import { validateColumnExists } from "../column-validation.js";
 import { isJsonbSupported } from "../../json-utils.js";
+import { resolveAliases } from "../../types.js";
+import { isRecord } from "../../../../utils/type-guards.js";
+import {
+  resolveConditionsPolymorphism,
+  isRowidAlias,
+} from "./helpers.js";
+import {
+  resolveConvenienceTableTarget,
+  validateConvenienceTableExists,
+} from "../core/convenience-schemas.js";
+import {
+  quoteTableColumn,
+  normalizeConvenienceConditions,
+} from "../core/convenience.js";
 
 import { JsonDiffSchema, JsonDiffOutputSchema } from "../../schemas/json.js";
 
 /** Hard cap to prevent OOM on large tables */
 const MAX_LIMIT = 100;
 
+function validateJsonDiffPath(path: string, paramName: string): void {
+  validateJsonPath(path, paramName);
+  const unquotedPath = path.replace(
+    /\."(?:[^"\\]|\\.)*"|\.'(?:[^'\\]|\\.)*'/g,
+    "",
+  );
+  if (unquotedPath.includes("[*]")) {
+    throw new ValidationError(
+      "SQLite json_extract does not support wildcard '[*]' paths. Use sqlite_json_each or specify an array index like $[0].",
+      "INVALID_JSON_PATH",
+    );
+  }
+  if (/\[-\d+\]/.test(unquotedPath)) {
+    throw new ValidationError(
+      "SQLite json_extract does not support negative array indices like $[-1]. Use $[#-1] to index from the end of an array.",
+      "INVALID_JSON_PATH",
+    );
+  }
+  if (unquotedPath.includes("[#]")) {
+    throw new ValidationError(
+      "SQLite json_extract does not support '[#]' append paths. Use $[#-1] to reference the last element of an array.",
+      "INVALID_JSON_PATH",
+    );
+  }
+}
+
+function parseJsonForDiff(str: string): {
+  parsed: unknown;
+  compareVal: unknown;
+} {
+  let hasUnsafeInt = false;
+  const compareVal: unknown = JSON.parse(
+    str,
+    (_key: string, val: unknown, context?: { source?: string }) => {
+      if (
+        typeof val === "number" &&
+        context?.source !== undefined &&
+        /^-?\d+$/.test(context.source) &&
+        !Number.isSafeInteger(val)
+      ) {
+        hasUnsafeInt = true;
+        return `__BIGINT_${context.source}__`;
+      }
+      return val;
+    },
+  );
+  const parsed: unknown = hasUnsafeInt ? JSON.parse(str) : compareVal;
+  return { parsed, compareVal };
+}
+
 function isDeepEqual(a: unknown, b: unknown): boolean {
   const stack = [{ a, b }];
-  
+
   while (stack.length > 0) {
     const popped = stack.pop();
     if (!popped) continue;
     const { a: currA, b: currB } = popped;
-    
+
     if (currA === currB) continue;
-    
-    if (typeof currA !== "object" || currA === null || typeof currB !== "object" || currB === null) {
+
+    if (
+      typeof currA !== "object" ||
+      currA === null ||
+      typeof currB !== "object" ||
+      currB === null
+    ) {
       return false;
     }
-    
+
     if (Array.isArray(currA)) {
       if (!Array.isArray(currB) || currA.length !== currB.length) return false;
       for (let i = 0; i < currA.length; i++) {
@@ -48,21 +120,21 @@ function isDeepEqual(a: unknown, b: unknown): boolean {
       }
       continue;
     }
-    
+
     if (Array.isArray(currB)) return false;
-    
+
     const entriesA: [string, unknown][] = Object.entries(currA);
     const entriesB: [string, unknown][] = Object.entries(currB);
-    
+
     if (entriesA.length !== entriesB.length) return false;
-    
+
     const mapB = new Map(entriesB);
     for (const [key, valueA] of entriesA) {
       if (!mapB.has(key)) return false;
       stack.push({ a: valueA, b: mapB.get(key) });
     }
   }
-  
+
   return true;
 }
 
@@ -78,76 +150,172 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("JSON Diff"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = JsonDiffSchema.parse(params);
+        let aliasedParams = resolveConditionsPolymorphism(
+          resolveAliases(params, {
+            tableName: "table",
+            name: "table",
+            columnName: "column",
+            col: "column",
+            jsonColumn: "column",
+            firstPath: "path1",
+            leftPath: "path1",
+            sourcePath: "path1",
+            fromPath: "path1",
+            secondPath: "path2",
+            rightPath: "path2",
+            targetPath: "path2",
+            toPath: "path2",
+            condition: "conditions",
+            filter: "conditions",
+            where: "whereClause",
+            diffOnly: "onlyDifferences",
+            differencesOnly: "onlyDifferences",
+          }),
+        );
+        if (isRecord(aliasedParams)) {
+          const nextParams: Record<string, unknown> = { ...aliasedParams };
+          if (
+            nextParams["path1"] === undefined &&
+            nextParams["path2"] === undefined &&
+            Array.isArray(nextParams["paths"]) &&
+            nextParams["paths"].length === 2
+          ) {
+            nextParams["path1"] = nextParams["paths"][0];
+            nextParams["path2"] = nextParams["paths"][1];
+          }
+          if (
+            Array.isArray(nextParams["path1"]) &&
+            nextParams["path1"].length === 1 &&
+            typeof nextParams["path1"][0] === "string"
+          ) {
+            nextParams["path1"] = nextParams["path1"][0];
+          }
+          if (
+            Array.isArray(nextParams["path2"]) &&
+            nextParams["path2"].length === 1 &&
+            typeof nextParams["path2"][0] === "string"
+          ) {
+            nextParams["path2"] = nextParams["path2"][0];
+          }
+          aliasedParams = nextParams;
+        }
+
+        const input = JsonDiffSchema.parse(aliasedParams);
 
         // Enforce hard cap on limit
         const effectiveLimit = Math.min(input.limit, MAX_LIMIT);
         if (effectiveLimit < 1) {
-          throw new ValidationError(
-            "limit must be at least 1"
-          );
+          throw new ValidationError("limit must be at least 1");
         }
 
-        const table = quoteIdentifier(input.table);
-        const column = quoteIdentifier(input.column);
+        validateJsonDiffPath(input.path1, "path1");
+        validateJsonDiffPath(input.path2, "path2");
+
+        const tableError = await validateConvenienceTableExists(
+          adapter,
+          input.table,
+        );
+        if (tableError) return tableError;
+
+        const resolvedTarget = await resolveConvenienceTableTarget(
+          adapter,
+          input.table,
+        );
+        const table = resolvedTarget.safeTable;
+        const column = quoteTableColumn(input.column, resolvedTarget.table);
         await validateColumnExists(adapter, input.table, input.column);
 
-        if (!input.path1.startsWith("$")) {
-          throw new ValidationError(
-            "JSON path1 must start with $",
-            "INVALID_JSON_PATH"
-          );
+        if (input.conditions) {
+          for (const cond of input.conditions) {
+            if (!cond.isExpression) {
+              quoteTableColumn(cond.column, resolvedTarget.table);
+              if (!isRowidAlias(cond.column, resolvedTarget.table)) {
+                await validateColumnExists(adapter, input.table, cond.column);
+              }
+            }
+          }
         }
-        if (!input.path2.startsWith("$")) {
-          throw new ValidationError(
-            "JSON path2 must start with $",
-            "INVALID_JSON_PATH"
-          );
-        }
+        const normalizedConditions = input.conditions
+          ? normalizeConvenienceConditions(
+              input.conditions,
+              resolvedTarget.table,
+            )
+          : undefined;
 
-        const isValidExpr = isJsonbSupported() ? `json_error_position(${column}) = 0` : `json_valid(${column}) = 1`;
-        
+        const isValidExpr = isJsonbSupported()
+          ? `COALESCE(json_valid(${column}, 9), 0) != 0`
+          : `COALESCE(json_valid(${column}), 0) = 1`;
+
         // Build query comparing two JSON paths within each row
         // Do NOT silently filter out malformed JSON. Return 'invalid' type so we can throw an error.
         const safeExtract1 = `CASE WHEN (${isValidExpr} OR ${column} IS NULL) THEN json_extract(${column}, ?) ELSE NULL END`;
         const safeExtract2 = `CASE WHEN (${isValidExpr} OR ${column} IS NULL) THEN json_extract(${column}, ?) ELSE NULL END`;
         const safeType1 = `CASE WHEN ${column} IS NULL THEN NULL WHEN NOT (${isValidExpr}) THEN 'invalid' ELSE json_type(${column}, ?) END`;
         const safeType2 = `CASE WHEN ${column} IS NULL THEN NULL WHEN NOT (${isValidExpr}) THEN 'invalid' ELSE json_type(${column}, ?) END`;
+        const safeIntText1 = `CASE WHEN (${isValidExpr} OR ${column} IS NULL) AND json_type(${column}, ?) = 'integer' THEN CAST(json_extract(${column}, ?) AS TEXT) ELSE NULL END`;
+        const safeIntText2 = `CASE WHEN (${isValidExpr} OR ${column} IS NULL) AND json_type(${column}, ?) = 'integer' THEN CAST(json_extract(${column}, ?) AS TEXT) ELSE NULL END`;
 
-        const parsedRef = parseTableReference(input.table);
-        const pragmaQuery = parsedRef.schema ? `PRAGMA ${quoteIdentifier(parsedRef.schema)}.table_info(${quoteIdentifier(parsedRef.table)})` : `PRAGMA table_info(${quoteIdentifier(parsedRef.table)})`;
+        const pragmaQuery = resolvedTarget.schema
+          ? `PRAGMA ${quoteSingleIdentifier(resolvedTarget.schema)}.table_info(${quoteSingleIdentifier(resolvedTarget.table)})`
+          : `PRAGMA table_info(${quoteSingleIdentifier(resolvedTarget.table)})`;
         const pragmaResult = await adapter.executeReadQuery(pragmaQuery);
-        const columns = (pragmaResult.rows ?? []).map(r => String(r["name"]));
+        const columns = (pragmaResult.rows ?? []).map((r) => String(r["name"]));
         const pkColumns = (pragmaResult.rows ?? [])
-          .filter(r => Number(r["pk"]) > 0)
+          .filter((r) => Number(r["pk"]) > 0)
           .sort((a, b) => Number(a["pk"]) - Number(b["pk"]))
-          .map(r => String(r["name"]));
-        
+          .map((r) => String(r["name"]));
+
         let idSelect = "";
-        let hasIdColumn = false;
+        const idColumnName = columns.find((c) => c.toLowerCase() === "id");
+        const hasIdColumn = pkColumns.length === 0 && idColumnName !== undefined;
         if (pkColumns.length > 0) {
-          idSelect = pkColumns.map(pk => quoteIdentifier(pk)).join(", ") + ", ";
-        } else if (columns.includes("id")) {
-          hasIdColumn = true;
-          idSelect = `"id", `;
+          idSelect =
+            pkColumns
+              .map(
+                (pk, idx) =>
+                  `${quoteSingleIdentifier(pk)} as __mcp_pk_${idx}__`,
+              )
+              .join(", ") + ", ";
+        } else if (hasIdColumn && idColumnName !== undefined) {
+          idSelect = `${quoteSingleIdentifier(idColumnName)} as __mcp_id__, `;
         }
 
-        let baseSql = `SELECT rowid, ${idSelect}
-          ${safeExtract1} as path1_value,
-          ${safeType1} as path1_type,
-          ${safeExtract2} as path2_value,
-          ${safeType2} as path2_type
+        const hasExplicitNonPkRowid =
+          pkColumns.length > 0 &&
+          columns.some((c) => c.toLowerCase() === "rowid") &&
+          !pkColumns.some((pk) => pk.toLowerCase() === "rowid");
+        const rowidSelectExpr = hasExplicitNonPkRowid
+          ? "NULL as __mcp_rowid__"
+          : "rowid as __mcp_rowid__";
+        const defaultOrderExpr = hasExplicitNonPkRowid
+          ? ` ORDER BY ${pkColumns.map((pk) => quoteSingleIdentifier(pk) + " ASC").join(", ")}`
+          : ` ORDER BY rowid ASC`;
+
+        let baseSql = `SELECT ${rowidSelectExpr}, ${idSelect}
+          ${safeExtract1} as __mcp_path1_value__,
+          ${safeType1} as __mcp_path1_type__,
+          ${safeIntText1} as __mcp_path1_int_text__,
+          ${safeExtract2} as __mcp_path2_value__,
+          ${safeType2} as __mcp_path2_type__,
+          ${safeIntText2} as __mcp_path2_int_text__
         FROM ${table} WHERE 1=1`;
 
         const queryParams: unknown[] = [
           input.path1,
           input.path1,
+          input.path1,
+          input.path1,
+          input.path2,
+          input.path2,
           input.path2,
           input.path2,
         ];
 
-        if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
+        if (normalizedConditions || input.whereClause) {
+          const { sql: whereSql, params: whereParams } = buildWhereClause(
+            normalizedConditions,
+            getWhereClause(input),
+          );
           if (whereSql !== "") {
             baseSql += ` AND (${whereSql})`;
             queryParams.push(...whereParams);
@@ -159,23 +327,40 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
           // We check both value and type to correctly distinguish explicit null from missing paths.
           // We also include rows with malformed JSON so they correctly throw an error rather than being silently filtered.
           baseSql += ` AND (${safeExtract1} IS NOT ${safeExtract2} OR ${safeType1} IS NOT ${safeType2} OR ${safeType1} = 'invalid' OR ${safeType2} = 'invalid')`;
-          queryParams.push(input.path1, input.path2, input.path1, input.path2, input.path1, input.path2);
+          queryParams.push(
+            input.path1,
+            input.path2,
+            input.path1,
+            input.path2,
+            input.path1,
+            input.path2,
+          );
         }
 
         // Add deterministic ordering for reliable pagination
-        baseSql += ` ORDER BY rowid ASC`;
+        baseSql += defaultOrderExpr;
 
-        const diffs: { rowid?: number | string; path1Value: unknown; path2Value: unknown; identical: boolean }[] = [];
-        let offset = 0;
-        const batchSize = Math.max(50, effectiveLimit * 2);
+        const diffs: {
+          rowid?: number | string;
+          path1Value: unknown;
+          path2Value: unknown;
+          identical: boolean;
+        }[] = [];
+        let offset = input.onlyDifferences ? 0 : input.offset;
+        let skippedDiffs = 0;
+        const batchSize = Math.max(50, (effectiveLimit + input.offset) * 2);
         let hasMore = true;
         let iterations = 0;
         const MAX_ITERATIONS = 50;
 
-        while (diffs.length < effectiveLimit && hasMore && iterations < MAX_ITERATIONS) {
+        while (
+          diffs.length < effectiveLimit &&
+          hasMore &&
+          iterations < MAX_ITERATIONS
+        ) {
           iterations++;
           const sql = baseSql + ` LIMIT ${batchSize} OFFSET ${offset}`;
-          
+
           let result;
           try {
             result = await adapter.executeReadQuery(sql, queryParams);
@@ -183,13 +368,23 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
             const msg = error instanceof Error ? error.message : String(error);
             const errCode = getErrorCode(error);
             if (
-              (errCode === "COLUMN_NOT_FOUND" || msg.includes("no such column")) &&
+              (errCode === "COLUMN_NOT_FOUND" ||
+                msg.includes("no such column")) &&
               msg.toLowerCase().includes("rowid")
             ) {
-              baseSql = baseSql.replace(/^SELECT\s+rowid,/i, "SELECT NULL as rowid,");
-              const orderClause = pkColumns.length > 0 ? ` ORDER BY ${pkColumns.map(pk => quoteIdentifier(pk) + " ASC").join(", ")}` : (hasIdColumn ? ' ORDER BY "id" ASC' : '');
+              baseSql = baseSql.replace(
+                /^SELECT\s+rowid\s+as\s+__mcp_rowid__,/i,
+                "SELECT NULL as __mcp_rowid__,",
+              );
+              const orderClause =
+                pkColumns.length > 0
+                  ? ` ORDER BY ${pkColumns.map((pk) => quoteSingleIdentifier(pk) + " ASC").join(", ")}`
+                  : hasIdColumn && idColumnName !== undefined
+                    ? ` ORDER BY ${quoteSingleIdentifier(idColumnName)} ASC`
+                    : "";
               baseSql = baseSql.replace(/\s+ORDER BY rowid ASC$/i, orderClause);
-              const fallbackSql = baseSql + ` LIMIT ${batchSize} OFFSET ${offset};`
+              const fallbackSql =
+                baseSql + ` LIMIT ${batchSize} OFFSET ${offset}`;
               result = await adapter.executeReadQuery(fallbackSql, queryParams);
             } else {
               throw error;
@@ -205,69 +400,162 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
           for (const row of rows) {
             if (diffs.length >= effectiveLimit) break;
             if (row !== null && row !== undefined) {
-              const p1Type = row["path1_type"];
-              const p2Type = row["path2_type"];
-              
+              const p1Type = row["__mcp_path1_type__"];
+              const p2Type = row["__mcp_path2_type__"];
+
               if (p1Type === "invalid" || p2Type === "invalid") {
                 throw new ValidationError(
                   "Malformed JSON detected in column",
                   "MALFORMED_JSON",
-                  { suggestion: "Ensure all rows matching the conditions contain valid JSON data" }
+                  {
+                    suggestion:
+                      "Ensure all rows matching the conditions contain valid JSON data",
+                  },
                 );
               }
 
-              const p1Val = row["path1_value"];
-              const p2Val = row["path2_value"];
+              const p1Val = row["__mcp_path1_value__"];
+              const p2Val = row["__mcp_path2_value__"];
 
-              let p1ValParsed = p1Val;
-              if (p1Type === null) p1ValParsed = undefined;
-              else if (p1Type === "null") p1ValParsed = null;
-              else if (p1Type === "true") p1ValParsed = true;
-              else if (p1Type === "false") p1ValParsed = false;
-              else if (p1Type === "object" || p1Type === "array") {
-                try { 
-                  p1ValParsed = typeof p1Val === "string" ? JSON.parse(p1Val) : p1Val; 
-                } catch {
-                  // Ignore parse errors, fallback to raw string
+              let p1ValParsed: unknown = p1Val;
+              let p1Compare: unknown = p1Val;
+              if (p1Type === null) {
+                p1ValParsed = undefined;
+                p1Compare = undefined;
+              } else if (p1Type === "null") {
+                p1ValParsed = null;
+                p1Compare = null;
+              } else if (p1Type === "true") {
+                p1ValParsed = true;
+                p1Compare = true;
+              } else if (p1Type === "false") {
+                p1ValParsed = false;
+                p1Compare = false;
+              } else if (p1Type === "integer") {
+                const intText = row["__mcp_path1_int_text__"];
+                if (
+                  typeof p1Val === "number" &&
+                  !Number.isSafeInteger(p1Val) &&
+                  typeof intText === "string"
+                ) {
+                  p1ValParsed = intText;
+                  p1Compare = `__BIGINT_${intText}__`;
+                } else {
+                  p1ValParsed = p1Val;
+                  p1Compare = p1Val;
+                }
+              } else if (p1Type === "object" || p1Type === "array") {
+                if (typeof p1Val === "string") {
+                  try {
+                    const parsedObj = parseJsonForDiff(p1Val);
+                    p1ValParsed = parsedObj.parsed;
+                    p1Compare = parsedObj.compareVal;
+                  } catch {
+                    p1ValParsed = p1Val;
+                    p1Compare = p1Val;
+                  }
+                } else {
+                  p1Compare = p1ValParsed;
                 }
               }
 
-              let p2ValParsed = p2Val;
-              if (p2Type === null) p2ValParsed = undefined;
-              else if (p2Type === "null") p2ValParsed = null;
-              else if (p2Type === "true") p2ValParsed = true;
-              else if (p2Type === "false") p2ValParsed = false;
-              else if (p2Type === "object" || p2Type === "array") {
-                try { 
-                  p2ValParsed = typeof p2Val === "string" ? JSON.parse(p2Val) : p2Val; 
-                } catch {
-                  // Ignore parse errors, fallback to raw string
+              let p2ValParsed: unknown = p2Val;
+              let p2Compare: unknown = p2Val;
+              if (p2Type === null) {
+                p2ValParsed = undefined;
+                p2Compare = undefined;
+              } else if (p2Type === "null") {
+                p2ValParsed = null;
+                p2Compare = null;
+              } else if (p2Type === "true") {
+                p2ValParsed = true;
+                p2Compare = true;
+              } else if (p2Type === "false") {
+                p2ValParsed = false;
+                p2Compare = false;
+              } else if (p2Type === "integer") {
+                const intText = row["__mcp_path2_int_text__"];
+                if (
+                  typeof p2Val === "number" &&
+                  !Number.isSafeInteger(p2Val) &&
+                  typeof intText === "string"
+                ) {
+                  p2ValParsed = intText;
+                  p2Compare = `__BIGINT_${intText}__`;
+                } else {
+                  p2ValParsed = p2Val;
+                  p2Compare = p2Val;
+                }
+              } else if (p2Type === "object" || p2Type === "array") {
+                if (typeof p2Val === "string") {
+                  try {
+                    const parsedObj = parseJsonForDiff(p2Val);
+                    p2ValParsed = parsedObj.parsed;
+                    p2Compare = parsedObj.compareVal;
+                  } catch {
+                    p2ValParsed = p2Val;
+                    p2Compare = p2Val;
+                  }
+                } else {
+                  p2Compare = p2ValParsed;
                 }
               }
 
-              const identical = isDeepEqual(p1ValParsed, p2ValParsed);
-              
-              if (input.onlyDifferences && identical) {
-                continue; // Skip semantic false positives from the bloom filter
+              const typesCompatible =
+                p1Type === p2Type ||
+                ((p1Type === "integer" || p1Type === "real") &&
+                  (p2Type === "integer" || p2Type === "real"));
+              const identical =
+                typesCompatible && isDeepEqual(p1Compare, p2Compare);
+
+              if (input.onlyDifferences) {
+                if (identical) {
+                  continue; // Skip semantic false positives from the bloom filter
+                }
+                if (skippedDiffs < input.offset) {
+                  skippedDiffs++;
+                  continue;
+                }
               }
 
-              const obj: { rowid?: number | string; path1Value: unknown; path2Value: unknown; identical: boolean } = {
+              const obj: {
+                rowid?: number | string;
+                path1Value: unknown;
+                path2Value: unknown;
+                identical: boolean;
+              } = {
                 path1Value: p1ValParsed,
                 path2Value: p2ValParsed,
                 identical,
               };
-              if (row["rowid"] !== undefined && row["rowid"] !== null) {
-                const rawRowid = row["rowid"];
-                obj.rowid = typeof rawRowid === "number" ? rawRowid : typeof rawRowid === "bigint" ? (rawRowid > BigInt(Number.MAX_SAFE_INTEGER) || rawRowid < BigInt(Number.MIN_SAFE_INTEGER) ? String(rawRowid) : Number(rawRowid)) : typeof rawRowid === "string" ? rawRowid : Number(rawRowid);
+              const rawRowid = row["__mcp_rowid__"];
+              if (rawRowid !== undefined && rawRowid !== null) {
+                obj.rowid =
+                  typeof rawRowid === "number"
+                    ? rawRowid
+                    : typeof rawRowid === "bigint"
+                      ? rawRowid > BigInt(Number.MAX_SAFE_INTEGER) ||
+                        rawRowid < BigInt(Number.MIN_SAFE_INTEGER)
+                        ? String(rawRowid)
+                        : Number(rawRowid)
+                      : typeof rawRowid === "string"
+                        ? rawRowid
+                        : Number(rawRowid);
               } else if (pkColumns.length > 0) {
                 if (pkColumns.length === 1) {
-                  const pk = pkColumns[0] || "";
-                  obj.rowid = typeof row[pk] === "number" ? row[pk] : String(row[pk]);
+                  const pkVal = row["__mcp_pk_0__"];
+                  obj.rowid =
+                    typeof pkVal === "number" ? pkVal : String(pkVal);
                 } else {
-                  obj.rowid = pkColumns.map(pk => String(row[pk])).join("-");
+                  obj.rowid = pkColumns
+                    .map((_, idx) => String(row[`__mcp_pk_${idx}__`]))
+                    .join("-");
                 }
-              } else if (row["id"] !== undefined && row["id"] !== null) {
-                const rawId = row["id"];
+              } else if (
+                row["__mcp_id__"] !== undefined &&
+                row["__mcp_id__"] !== null
+              ) {
+                const rawId = row["__mcp_id__"];
                 obj.rowid =
                   typeof rawId === "number" || typeof rawId === "string"
                     ? rawId
