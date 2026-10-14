@@ -362,5 +362,92 @@ describe("JSON Mutation Tools", () => {
       expect(parsed.inStock).toBe(true);
       expect(parsed.name).toBe("Product"); // unchanged
     });
+
+    it("should handle dotted identifiers, aliases, and undefined property values in shallow merge", async () => {
+      await adapter.executeWriteQuery(
+        `CREATE TABLE "dot.merge_tbl" (id INTEGER PRIMARY KEY, "my.doc" TEXT)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO "dot.merge_tbl" (id, "my.doc") VALUES (1, '{"a": 1, "keep": "yes"}')`,
+      );
+
+      const result = (await tools.get("sqlite_json_merge")?.({
+        tableName: "dot.merge_tbl",
+        columnName: "my.doc",
+        patch: { a: 2, ignored: undefined },
+        where: { id: 1 },
+        deepMerge: false,
+      })) as {
+        success: boolean;
+        rowsAffected: number;
+      };
+
+      expect(result.success).toBe(true);
+      expect(result.rowsAffected).toBe(1);
+
+      const check = await adapter.executeReadQuery(
+        `SELECT "my.doc" as doc FROM "dot.merge_tbl" WHERE id = 1`,
+      );
+      const parsed = JSON.parse(check.rows?.[0]?.doc as string);
+      expect(parsed).toEqual({ a: 2, keep: "yes" });
+    });
+
+    it("should reject _version target column, invalid deep boolean strings, null-byte keys, and invalid conditions/versions", async () => {
+      await adapter.executeWriteQuery(
+        `CREATE TABLE ver_merge_tbl (id INTEGER PRIMARY KEY, data TEXT, _version INTEGER DEFAULT 1)`,
+      );
+
+      const verColRes = (await tools.get("sqlite_json_merge")?.({
+        table: "ver_merge_tbl",
+        column: "_version",
+        mergeData: { a: 1 },
+      })) as { success: boolean; code: string };
+      expect(verColRes.success).toBe(false);
+      expect(verColRes.code).toBe("VALIDATION_ERROR");
+
+      const badBoolRes = (await tools.get("sqlite_json_merge")?.({
+        table: "documents",
+        column: "data",
+        mergeData: { a: 1 },
+        deep: "not_a_bool",
+      })) as { success: boolean; code: string };
+      expect(badBoolRes.success).toBe(false);
+      expect(badBoolRes.code).toBe("VALIDATION_ERROR");
+
+      const nullKeyRes = (await tools.get("sqlite_json_merge")?.({
+        table: "documents",
+        column: "data",
+        mergeData: { "bad\x00key": 1 },
+      })) as { success: boolean; code: string };
+      expect(nullKeyRes.success).toBe(false);
+      expect(nullKeyRes.code).toBe("INVALID_JSON_PATH");
+
+      const emptyCondRes = (await tools.get("sqlite_json_merge")?.({
+        table: "documents",
+        column: "data",
+        mergeData: { a: 1 },
+        conditions: [],
+      })) as { success: boolean; code: string };
+      expect(emptyCondRes.success).toBe(false);
+      expect(emptyCondRes.code).toBe("VALIDATION_ERROR");
+
+      const wsWhereRes = (await tools.get("sqlite_json_merge")?.({
+        table: "documents",
+        column: "data",
+        mergeData: { a: 1 },
+        whereClause: "   ",
+      })) as { success: boolean; code: string };
+      expect(wsWhereRes.success).toBe(false);
+      expect(wsWhereRes.code).toBe("VALIDATION_ERROR");
+
+      const hexVerRes = (await tools.get("sqlite_json_merge")?.({
+        table: "ver_merge_tbl",
+        column: "data",
+        mergeData: { a: 1 },
+        expectedVersion: "0x02",
+      })) as { success: boolean; code: string };
+      expect(hexVerRes.success).toBe(false);
+      expect(hexVerRes.code).toBe("VALIDATION_ERROR");
+    });
   });
 });

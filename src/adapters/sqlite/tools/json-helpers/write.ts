@@ -463,6 +463,35 @@ export function createJsonUpdateTool(adapter: SqliteAdapter): ToolDefinition {
   };
 }
 
+function validateNoNullByteKeys(
+  val: unknown,
+  seen = new WeakSet(),
+): void {
+  if (val === null || typeof val !== "object" || ArrayBuffer.isView(val)) {
+    return;
+  }
+  if (seen.has(val)) return;
+  seen.add(val);
+  if (Array.isArray(val)) {
+    for (const item of val) {
+      validateNoNullByteKeys(item, seen);
+    }
+    return;
+  }
+  for (const [k, v] of Object.entries(val)) {
+    if (k.includes("\x00")) {
+      throw new ValidationError(
+        "JSON object keys cannot contain null bytes",
+        "INVALID_JSON_PATH",
+        {
+          suggestion: "Remove null bytes (\\x00) from JSON object keys.",
+        },
+      );
+    }
+    validateNoNullByteKeys(v, seen);
+  }
+}
+
 /**
  * Merge JSON objects
  */
@@ -480,16 +509,75 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
       const queryParams: unknown[] = [];
       let input: JsonMergeInput;
       try {
-        input = JsonMergeSchema.parse(params);
+        let aliasedParams = resolveAliases(params, {
+          tableName: "table",
+          name: "table",
+          columnName: "column",
+          col: "column",
+          data: "mergeData",
+          patch: "mergeData",
+          value: "mergeData",
+          values: "mergeData",
+          object: "mergeData",
+          json: "mergeData",
+          doc: "mergeData",
+          document: "mergeData",
+          condition: "conditions",
+          filter: "conditions",
+          where: "whereClause",
+          version: "expectedVersion",
+          deepMerge: "deep",
+          recursive: "deep",
+        });
+        if (isRecord(aliasedParams)) {
+          const target: Record<string, unknown> = { ...aliasedParams };
+          if (typeof target["conditions"] === "string") {
+            try {
+              const parsed = JSON.parse(target["conditions"]) as unknown;
+              if (!Array.isArray(parsed) && !isRecord(parsed)) {
+                target["whereClause"] = target["conditions"];
+                delete target["conditions"];
+              }
+            } catch {
+              target["whereClause"] = target["conditions"];
+              delete target["conditions"];
+            }
+          } else if (
+            target["whereClause"] !== undefined &&
+            (Array.isArray(target["whereClause"]) ||
+              isRecord(target["whereClause"]))
+          ) {
+            target["conditions"] = target["whereClause"];
+            delete target["whereClause"];
+          }
+          aliasedParams = target;
+        }
+        input = JsonMergeSchema.parse(aliasedParams);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
 
       try {
-        // Validate names
-        const safeTable = quoteIdentifier(input.table);
-        const safeColumn = quoteIdentifier(input.column);
+        const tableError = await validateConvenienceTableExists(
+          adapter,
+          input.table,
+        );
+        if (tableError) return tableError;
+
+        const resolvedTarget = await resolveConvenienceTableTarget(
+          adapter,
+          input.table,
+        );
+        const safeTable = resolvedTarget.safeTable;
         await validateColumnExists(adapter, input.table, input.column);
+        const safeColumn = quoteTableColumn(input.column, resolvedTarget.table);
+
+        if (unquoteIdentifier(safeColumn).toLowerCase() === "_version") {
+          throw new ValidationError(
+            "Cannot manually merge into _version column. It is managed automatically by OCC triggers.",
+            "VALIDATION_ERROR",
+          );
+        }
 
         if (input.mergeData === undefined) {
           throw new ValidationError(
@@ -501,10 +589,29 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
+        validateNoNullByteKeys(input.mergeData);
         const mergeJson = serializeJson(input.mergeData);
 
+        if (input.conditions) {
+          for (const cond of input.conditions) {
+            if (!cond.isExpression) {
+              quoteTableColumn(cond.column, resolvedTarget.table);
+              await validateColumnExists(adapter, input.table, cond.column);
+            }
+          }
+        }
+        const normalizedConditions = input.conditions
+          ? normalizeConvenienceConditions(
+              input.conditions,
+              resolvedTarget.table,
+            )
+          : undefined;
+
         // Use json_patch for deep merge (RFC 7396) or json_set for shallow merge
-        const { sql: whereSqlBuilder, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
+        const { sql: whereSqlBuilder, params: whereParams } = buildWhereClause(
+          normalizedConditions,
+          getWhereClause(input),
+        );
         let whereSql = whereSqlBuilder;
 
         if (input.expectedVersion === undefined) {
@@ -516,9 +623,10 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
                 "CONFLICT_ERROR",
                 {
                   conflictType: "missing_expected_version",
-                  suggestion: "Use sqlite_check_version to get the current version, then include expectedVersion in your request.",
-                }
-              )
+                  suggestion:
+                    "Use sqlite_check_version to get the current version, then include expectedVersion in your request.",
+                },
+              ),
             );
           } catch {
             // ignore if _version does not exist
@@ -530,17 +638,23 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
             throw new ValidationError(
               `expectedVersion was provided, but table '${input.table}' is not versioned (missing _version column)`,
               "VALIDATION_ERROR",
-              { suggestion: "Remove expectedVersion from your request, or add a _version column to the table." }
+              {
+                suggestion:
+                  "Remove expectedVersion from your request, or add a _version column to the table.",
+              },
             );
           }
-          whereSql = whereSql ? `(${whereSql}) AND _version = ?` : `_version = ?`;
+          whereSql = whereSql
+            ? `(${whereSql}) AND _version = ?`
+            : `_version = ?`;
           whereParams.push(input.expectedVersion);
         }
-        
+
         const baseCondition = `1=1`;
         let sql: string;
-        const versionUpdate = input.expectedVersion !== undefined ? ", _version = _version + 1" : "";
-        
+        const versionUpdate =
+          input.expectedVersion !== undefined ? ", _version = _version + 1" : "";
+
         // Deep merge -> use json_patch
         if (input.deep) {
           if (isJsonbSupported()) {
@@ -552,7 +666,9 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
           }
         } else {
           // Shallow merge -> use json_set on top-level keys
-          const keys = Object.keys(input.mergeData);
+          const keys = Object.keys(input.mergeData).filter(
+            (k) => input.mergeData[k] !== undefined,
+          );
           if (keys.length === 0 && input.expectedVersion === undefined) {
             return {
               success: true,
@@ -560,17 +676,20 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
               rowsAffected: 0,
             };
           }
-          
+
           if (keys.length > 100) {
             throw new ValidationError(
               `Too many keys for shallow merge (${keys.length}). Maximum allowed is 100.`,
               "VALIDATION_ERROR",
-              { suggestion: "Use deep: true to merge larger objects, or update in smaller batches." }
+              {
+                suggestion:
+                  "Use deep: true to merge larger objects, or update in smaller batches.",
+              },
             );
           }
-          
+
           const isJsonb = isJsonbSupported();
-          
+
           // Chunk json_set calls to avoid SQLite 127 argument limit
           let setExpr = `CASE WHEN json_type(${safeColumn}) = 'object' THEN ${safeColumn} ELSE '{}' END`;
           let setExprBlob = `CASE WHEN json_type(${safeColumn}) = 'object' THEN ${safeColumn} ELSE jsonb('{}') END`;
@@ -579,11 +698,11 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
             const chunk = keys.slice(i, i + 60);
             setExpr = `json_set(${setExpr}`;
             if (isJsonb) setExprBlob = `jsonb_set(${setExprBlob}`;
-            
+
             for (const key of chunk) {
               const val = input.mergeData[key];
               const valJson = serializeJson(val);
-              const safeKey = key.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+              const safeKey = key.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
               setExpr += `, ?, json(?)`;
               if (isJsonb) setExprBlob += `, ?, json(?)`;
               chunkParams.push(`$."${safeKey}"`);
@@ -592,16 +711,16 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
             setExpr += `)`;
             if (isJsonb) setExprBlob += `)`;
           }
-          
+
           if (isJsonb) {
-             sql = `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN typeof(${safeColumn}) = 'blob' THEN ${setExprBlob} ELSE ${setExpr} END${versionUpdate}`;
-             queryParams.push(...chunkParams, ...chunkParams);
+            sql = `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN typeof(${safeColumn}) = 'blob' THEN ${setExprBlob} ELSE ${setExpr} END${versionUpdate}`;
+            queryParams.push(...chunkParams, ...chunkParams);
           } else {
-             sql = `UPDATE ${safeTable} SET ${safeColumn} = ${setExpr}${versionUpdate}`;
-             queryParams.push(...chunkParams);
+            sql = `UPDATE ${safeTable} SET ${safeColumn} = ${setExpr}${versionUpdate}`;
+            queryParams.push(...chunkParams);
           }
         }
-        
+
         sql += ` WHERE ${baseCondition}${whereSql ? " AND (" + whereSql + ")" : ""}`;
         queryParams.push(...whereParams);
 
@@ -615,8 +734,8 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
               {
                 conflictType: "version_mismatch_or_not_found",
                 suggestion: "Verify the row exists and the version matches.",
-              }
-            )
+              },
+            ),
           );
         }
 

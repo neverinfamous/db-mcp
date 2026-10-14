@@ -56,6 +56,16 @@ const MAX_JSON_PATH_LENGTH = 500;
  * ```
  */
 export function validateJsonPath(path: string, param = "path"): void {
+  if (path.includes("\x00")) {
+    throw new ValidationError(
+      `JSON ${param} cannot contain null bytes`,
+      "INVALID_JSON_PATH",
+      {
+        suggestion: "Remove null bytes (\\x00) from the JSON path.",
+      },
+    );
+  }
+
   if (!path.startsWith("$")) {
     throw new ValidationError(
       `JSON ${param} must start with $`,

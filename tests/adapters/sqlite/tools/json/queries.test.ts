@@ -458,5 +458,33 @@ describe("JSON Query Tools", () => {
       expect(result.success).toBe(true);
       expect(result.valid).toBe(false);
     });
+
+    it("should reject null bytes inside quoted keys, support aliases, and truncate echoed long paths", async () => {
+      const nullByteRes = (await tools.get("sqlite_json_validate_path")?.({
+        jsonPath: '$."a\x00b"',
+      })) as {
+        success: boolean;
+        valid: boolean;
+        issues: string[];
+      };
+      expect(nullByteRes.success).toBe(true);
+      expect(nullByteRes.valid).toBe(false);
+      expect(nullByteRes.issues).toContain(
+        "JSON path cannot contain null bytes",
+      );
+
+      const longInvalidPath = "no_dollar_" + "x".repeat(1000);
+      const longRes = (await tools.get("sqlite_json_validate_path")?.({
+        expr: longInvalidPath,
+      })) as {
+        success: boolean;
+        path: string;
+        valid: boolean;
+      };
+      expect(longRes.success).toBe(true);
+      expect(longRes.valid).toBe(false);
+      expect(longRes.path.length).toBeLessThanOrEqual(503);
+      expect(longRes.path.endsWith("...")).toBe(true);
+    });
   });
 });

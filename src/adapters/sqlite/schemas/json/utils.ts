@@ -4,8 +4,21 @@ import { ErrorFieldsMixin } from "../error-mixin.js";
 
 const coerceNumber = (val: unknown): unknown => {
   if (typeof val === "string") {
-    if (val.trim() === "") return undefined;
-    const num = Number(val);
+    const trimmed = val.trim();
+    if (trimmed === "") return undefined;
+    if (!/^-?\d+(\.\d+)?$/.test(trimmed)) return val;
+    const num = Number(trimmed);
+    return isNaN(num) ? val : num;
+  }
+  return val;
+};
+
+const coerceDecimalInteger = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (trimmed === "") return undefined;
+    if (!/^-?\d+$/.test(trimmed)) return val;
+    const num = Number(trimmed);
     return isNaN(num) ? val : num;
   }
   return val;
@@ -13,7 +26,10 @@ const coerceNumber = (val: unknown): unknown => {
 
 const coerceBoolean = (val: unknown): unknown => {
   if (typeof val === "string") {
-    return val.toLowerCase() === "true" || val === "1";
+    const lower = val.trim().toLowerCase();
+    if (lower === "true" || lower === "1") return true;
+    if (lower === "false" || lower === "0") return false;
+    if (lower === "") return undefined;
   }
   return val;
 };
@@ -64,30 +80,71 @@ export const JsonNormalizeColumnOutputSchema = z
   .extend(ErrorFieldsMixin.shape);
 
 export const JsonMergeSchema = z.object({
-  table: z.string().describe("Table name"),
-  column: z.string().describe("JSON column name"),
-  mergeData: z.record(z.string(), z.unknown()).describe("JSON object to merge"),
+  table: z
+    .string()
+    .min(1, "Table name is required")
+    .refine((t) => t.trim().length > 0, {
+      message: "Table name cannot be empty",
+    })
+    .describe("Table name"),
+  column: z
+    .string()
+    .min(1, "Column name is required")
+    .refine((c) => c.trim().length > 0, {
+      message: "Column name cannot be empty",
+    })
+    .describe("JSON column name"),
+  mergeData: z
+    .preprocess((val) => {
+      if (typeof val === "string") {
+        try {
+          const parsed = JSON.parse(val) as unknown;
+          if (
+            typeof parsed === "object" &&
+            parsed !== null &&
+            !Array.isArray(parsed)
+          ) {
+            return parsed;
+          }
+        } catch {
+          return val;
+        }
+      }
+      return val;
+    }, z.record(z.string(), z.unknown()))
+    .describe("JSON object to merge"),
   conditions: z
     .preprocess(
       normalizeConditions,
-      z.array(WhereConditionSchema).optional(),
+      z
+        .array(WhereConditionSchema)
+        .min(1, "conditions cannot be empty when provided")
+        .optional(),
     )
     .describe("Optional WHERE conditions"),
   whereClause: z
     .string()
+    .refine((w) => w.trim().length > 0, {
+      message: "WHERE clause cannot be empty",
+    })
     .optional()
     .describe("Deprecated: Use conditions instead"),
-  deep: z.preprocess(coerceBoolean, z.boolean().optional().default(false).describe("Deep merge")),
+  deep: z.preprocess(
+    coerceBoolean,
+    z.boolean().optional().default(false).describe("Deep merge"),
+  ),
   expectedVersion: z.preprocess(
-    (val: unknown): unknown => {
-      if (typeof val === "string") {
-        if (val.trim() === "") return undefined;
-        const num = Number(val);
-        return isNaN(num) ? val : num;
-      }
-      return val;
-    },
-    z.number().optional().describe("Expected version for optimistic concurrency control"),
+    coerceDecimalInteger,
+    z
+      .number()
+      .int({ message: "Must be an integer" })
+      .min(1, { message: "expectedVersion must be at least 1" })
+      .refine((n) => Number.isSafeInteger(n) && n < Number.MAX_SAFE_INTEGER, {
+        message:
+          "expectedVersion must be a safe integer less than MAX_SAFE_INTEGER",
+      })
+      .optional()
+      .describe("Expected version for optimistic concurrency control"),
   ),
 });
 

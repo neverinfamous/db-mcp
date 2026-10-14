@@ -1097,6 +1097,28 @@ function normalizeParams(
     effectiveParamMapping = dynamicMapping;
   }
 
+  if (methodName === "merge" || scopedKey === "json.merge") {
+    const dynamicMapping: string[] = ["table", "column", "mergeData"];
+    const restKeys = ["conditions", "deep", "expectedVersion"];
+    for (let i = 3; i < args.length; i++) {
+      const arg = args[i];
+      if (typeof arg === "boolean" && !dynamicMapping.includes("deep")) {
+        dynamicMapping.push("deep");
+      } else if (
+        typeof arg === "number" &&
+        !dynamicMapping.includes("expectedVersion")
+      ) {
+        dynamicMapping.push("expectedVersion");
+      } else if (!dynamicMapping.includes("conditions")) {
+        dynamicMapping.push("conditions");
+      } else {
+        const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+        if (fallback !== undefined) dynamicMapping.push(fallback);
+      }
+    }
+    effectiveParamMapping = dynamicMapping;
+  }
+
   let posCount = 0;
   for (let i = 0; i < effectiveParamMapping.length && i < args.length; i++) {
     const key = effectiveParamMapping[i];
@@ -1206,6 +1228,35 @@ function normalizeParams(
           "extra_columns" in arg
         ) {
           break; // It wraps otherColumns in a tool options object
+        }
+      }
+      if (key === "mergeData") {
+        if (
+          ("mergeData" in arg ||
+            "merge_data" in arg ||
+            "data" in arg ||
+            "patch" in arg ||
+            "value" in arg ||
+            "values" in arg ||
+            "object" in arg ||
+            "json" in arg ||
+            "doc" in arg ||
+            "document" in arg) &&
+          ("conditions" in arg ||
+            "condition" in arg ||
+            "filter" in arg ||
+            "where" in arg ||
+            "whereClause" in arg ||
+            "where_clause" in arg ||
+            "deep" in arg ||
+            "deepMerge" in arg ||
+            "deep_merge" in arg ||
+            "recursive" in arg ||
+            "expectedVersion" in arg ||
+            "expected_version" in arg ||
+            "version" in arg)
+        ) {
+          break; // It contains tool options rather than mergeData itself
         }
       }
       if (key === "value") {
@@ -1321,6 +1372,11 @@ function normalizeParams(
                     "lonColumn",
                     "expectedVersion",
                     "version",
+                    "deep",
+                    "deepMerge",
+                    "recursive",
+                    "mergeData",
+                    "patch",
                     "data",
                     "values",
                     "set",

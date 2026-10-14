@@ -2,7 +2,7 @@
 
 > **Agent-optimized navigation reference.** Read this before searching the codebase. Covers directory layout, handler→tool mapping, type/schema locations, error hierarchy, and key constants.
 >
-> Last updated: June 3, 2026
+> Last updated: October 14, 2026
 
 ---
 
@@ -75,7 +75,7 @@ src/
 │   ├── annotations.ts              # MCP tool annotation helpers (readOnly, destructive hints)
 │   ├── icons.ts                    # MCP icon definitions per tool group
 │   ├── identifiers.ts              # SQL identifier validation/sanitization (table names, columns)
-
+│   ├── validate-json-path.ts       # JSONPath validation helper (prefix, unbalanced brackets/quotes, null bytes)
 │   ├── progress-utils.ts           # MCP progress notification helpers
 │   ├── stream-utils.ts             # MCP streaming result chunks utility
 │   ├── resource-annotations.ts     # MCP resource annotation helpers

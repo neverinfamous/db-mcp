@@ -570,7 +570,12 @@ export function createJsonValidatePathTool(): ToolDefinition {
     handler: (params: unknown, _context: RequestContext) => {
       let input;
       try {
-        input = JsonValidatePathSchema.parse(params);
+        const aliasedParams = resolveAliases(params, {
+          jsonPath: "path",
+          expr: "path",
+          expression: "path",
+        });
+        input = JsonValidatePathSchema.parse(aliasedParams);
       } catch (error: unknown) {
         return Promise.resolve(formatHandlerError(error));
       }
@@ -589,9 +594,12 @@ export function createJsonValidatePathTool(): ToolDefinition {
         }
       }
 
+      const echoedPath =
+        path.length > 500 ? `${path.slice(0, 500)}...` : path;
+
       return Promise.resolve({
         success: true,
-        path,
+        path: echoedPath,
         valid: issues.length === 0,
         issues: issues.length > 0 ? issues : undefined,
       });
