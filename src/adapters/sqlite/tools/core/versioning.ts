@@ -12,7 +12,10 @@ import {
   ConfigurationError,
 } from "../../../../utils/errors/index.js";
 import { quoteSingleIdentifier } from "../../../../utils/identifiers.js";
-import { buildWhereClause } from "../../../../utils/where-clause.js";
+import {
+  buildWhereClause,
+  sanitizeWhereClause,
+} from "../../../../utils/where-clause.js";
 import {
   preprocessTableParams,
   resolveConvenienceTableTarget,
@@ -68,6 +71,17 @@ export function createEnableVersioningTool(
       }
       const { safeTable, schema, table } = target;
 
+      if (/^sqlite_/i.test(table)) {
+        return {
+          ...formatHandlerError(
+            new ConfigurationError(
+              `Cannot enable versioning on a system table ('${input.table}'). Versioning is only supported on standard tables.`,
+            ),
+          ),
+          sql: "",
+        };
+      }
+
       const pragmaListQuery = `SELECT type FROM pragma_table_list(?) WHERE LOWER(schema) = LOWER(?) LIMIT 1`;
       const pragmaListParams = [table, schema];
       const tableCheck = await adapter.executeReadQuery(pragmaListQuery, pragmaListParams);
@@ -85,12 +99,29 @@ export function createEnableVersioningTool(
 
       try {
         const safeUnqualifiedTable = quoteSingleIdentifier(table);
-        const triggerName = quoteSingleIdentifier(`_mcp_version_${table.replace(/\./g, "_")}`);
+        const safeSchema = quoteSingleIdentifier(schema);
+        let rawTriggerName = `_mcp_version_${table.replace(/\./g, "_")}`;
+
+        // Prevent dotted vs underscored table trigger collision (e.g. "dot.tbl" vs "dot_tbl")
+        const existingTrigCheck = await adapter.executeReadQuery(
+          `SELECT tbl_name FROM ${safeSchema}.sqlite_schema WHERE type = 'trigger' AND LOWER(name) = LOWER(?) LIMIT 1`,
+          [rawTriggerName],
+        );
+        const existingTrigOwner = existingTrigCheck.rows?.[0]?.["tbl_name"];
+        if (
+          typeof existingTrigOwner === "string" &&
+          existingTrigOwner.toLowerCase() !== table.toLowerCase()
+        ) {
+          rawTriggerName = `_mcp_version_${table}`;
+        }
+
+        const triggerName = quoteSingleIdentifier(rawTriggerName);
         const isSchemaQualified =
-          safeTable === `${quoteSingleIdentifier(schema)}.${quoteSingleIdentifier(table)}`;
+          safeTable === `${safeSchema}.${quoteSingleIdentifier(table)}`;
         const safeTriggerName = isSchemaQualified
-          ? `${quoteSingleIdentifier(schema)}.${triggerName}`
+          ? `${safeSchema}.${triggerName}`
           : triggerName;
+        const dbTriggerName = `${safeSchema}.${triggerName}`;
 
         // Check if _version already exists
         const pragmaCheck = await adapter.executeReadQuery(
@@ -141,7 +172,15 @@ export function createEnableVersioningTool(
           );
         }
 
-        const triggerSql = `
+        const dbTriggerSql = `
+CREATE TRIGGER IF NOT EXISTS ${dbTriggerName}
+AFTER UPDATE ON ${safeUnqualifiedTable}
+FOR EACH ROW
+WHEN NEW._version = OLD._version
+BEGIN
+  UPDATE ${safeUnqualifiedTable} SET _version = OLD._version + 1 WHERE ${whereClause};
+END;`;
+        const displayTriggerSql = `
 CREATE TRIGGER IF NOT EXISTS ${safeTriggerName}
 AFTER UPDATE ON ${safeTable}
 FOR EACH ROW
@@ -149,12 +188,12 @@ WHEN NEW._version = OLD._version
 BEGIN
   UPDATE ${safeUnqualifiedTable} SET _version = OLD._version + 1 WHERE ${whereClause};
 END;`;
-        await adapter.executeWriteQuery(triggerSql.trim());
+        await adapter.executeWriteQuery(dbTriggerSql.trim());
         adapter.clearSchemaCache();
 
         const sql = !hasVersionColumn
-          ? `ALTER TABLE ${safeTable} ADD COLUMN _version INTEGER NOT NULL DEFAULT 1;\n${triggerSql.trim()}`
-          : triggerSql.trim();
+          ? `ALTER TABLE ${safeTable} ADD COLUMN _version INTEGER NOT NULL DEFAULT 1;\n${displayTriggerSql.trim()}`
+          : displayTriggerSql.trim();
 
         return {
           success: true,
@@ -212,7 +251,19 @@ export function createDisableVersioningTool(
           input.table,
         );
 
-        const triggerName = quoteSingleIdentifier(`_mcp_version_${table.replace(/\./g, "_")}`);
+        if (/^sqlite_/i.test(table)) {
+          return {
+            ...formatHandlerError(
+              new ConfigurationError(
+                `Cannot disable versioning on a system table ('${input.table}'). Versioning is only supported on standard tables.`,
+              ),
+            ),
+            sql: "",
+          };
+        }
+
+        const safeSchema = quoteSingleIdentifier(schema);
+        let rawTriggerName = `_mcp_version_${table.replace(/\./g, "_")}`;
 
         const pragmaListQuery = `SELECT type FROM pragma_table_list(?) WHERE LOWER(schema) = LOWER(?) LIMIT 1`;
         const pragmaListParams = [table, schema];
@@ -247,16 +298,63 @@ export function createDisableVersioningTool(
           };
         }
 
-        const isSchemaQualified =
-          safeTable === `${quoteSingleIdentifier(schema)}.${quoteSingleIdentifier(table)}`;
-        const safeTriggerName = isSchemaQualified
-          ? `${quoteSingleIdentifier(schema)}.${triggerName}`
-          : triggerName;
+        // Inspect existing triggers in the target schema to avoid dropping another table's trigger
+        // (e.g. "dot.tbl" vs "dot_tbl") and to save trigger SQL for rollback if DROP COLUMN fails.
+        let savedTriggerSql: string | undefined;
+        let shouldDropTrigger = true;
+        const tableTrigCheck = await adapter.executeReadQuery(
+          `SELECT name, sql FROM ${safeSchema}.sqlite_schema WHERE type = 'trigger' AND LOWER(tbl_name) = LOWER(?) AND LOWER(name) LIKE '_mcp_version_%' LIMIT 1`,
+          [table],
+        );
+        const tableTrigRow = tableTrigCheck.rows?.[0];
+        if (tableTrigRow && typeof tableTrigRow["name"] === "string") {
+          rawTriggerName = tableTrigRow["name"];
+          if (typeof tableTrigRow["sql"] === "string") {
+            savedTriggerSql = tableTrigRow["sql"];
+          }
+        } else {
+          const nameTrigCheck = await adapter.executeReadQuery(
+            `SELECT tbl_name FROM ${safeSchema}.sqlite_schema WHERE type = 'trigger' AND LOWER(name) = LOWER(?) LIMIT 1`,
+            [rawTriggerName],
+          );
+          const nameTrigOwner = nameTrigCheck.rows?.[0]?.["tbl_name"];
+          if (
+            typeof nameTrigOwner === "string" &&
+            nameTrigOwner.toLowerCase() !== table.toLowerCase()
+          ) {
+            shouldDropTrigger = false;
+          }
+        }
 
-        await adapter.executeWriteQuery(`DROP TRIGGER IF EXISTS ${safeTriggerName};`);
+        const triggerName = quoteSingleIdentifier(rawTriggerName);
+        const isSchemaQualified =
+          safeTable === `${safeSchema}.${quoteSingleIdentifier(table)}`;
+        const safeTriggerName = isSchemaQualified
+          ? `${safeSchema}.${triggerName}`
+          : triggerName;
+        const dbTriggerName = `${safeSchema}.${triggerName}`;
+
+        if (shouldDropTrigger) {
+          await adapter.executeWriteQuery(
+            `DROP TRIGGER IF EXISTS ${dbTriggerName};`,
+          );
+        }
 
         if (hasVersionColumn) {
-          await adapter.executeWriteQuery(`ALTER TABLE ${safeTable} DROP COLUMN _version;`);
+          try {
+            await adapter.executeWriteQuery(
+              `ALTER TABLE ${safeTable} DROP COLUMN _version;`,
+            );
+          } catch (dropError: unknown) {
+            if (typeof savedTriggerSql === "string" && savedTriggerSql !== "") {
+              try {
+                await adapter.executeWriteQuery(savedTriggerSql);
+              } catch {
+                // Ignore restoration error
+              }
+            }
+            throw dropError;
+          }
         }
         adapter.clearSchemaCache();
 
@@ -310,6 +408,14 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
       }
       const { safeTable, schema, table } = target;
 
+      if (/^sqlite_/i.test(table)) {
+        return formatHandlerError(
+          new ConfigurationError(
+            `Cannot check version on a system table ('${input.table}'). Versioning is only supported on standard tables.`,
+          ),
+        );
+      }
+
       const pragmaListQuery = `SELECT type FROM pragma_table_list(?) WHERE LOWER(schema) = LOWER(?) LIMIT 1`;
       const pragmaListParams = [table, schema];
       const tableCheck = await adapter.executeReadQuery(pragmaListQuery, pragmaListParams);
@@ -329,11 +435,11 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
           [table, schema],
         );
         const pragmaRows = pragmaCheck.rows ?? [];
-        const hasVersionCol = pragmaRows.some(
+        const versionColObj = pragmaRows.find(
           (col: Record<string, unknown>) => String(col["name"]).toLowerCase() === "_version",
         );
 
-        if (!hasVersionCol) {
+        if (!versionColObj) {
           return formatHandlerError(
             new ConfigurationError(
               `Table '${input.table}' does not appear to have versioning enabled (missing _version column).`,
@@ -341,17 +447,43 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
-        let whereSql = "";
-        let queryParams: unknown[] = [];
-
-        if (input.conditions && input.conditions.length > 0) {
-          const normalizedConditions = normalizeConvenienceConditions(
-            input.conditions,
-            table,
+        const colType =
+          typeof versionColObj["type"] === "string"
+            ? versionColObj["type"].toUpperCase()
+            : "";
+        if (colType !== "" && !colType.includes("INT") && colType !== "NUMERIC") {
+          return formatHandlerError(
+            new ConfigurationError(
+              `Table '${input.table}' has a corrupted _version column (type is '${colType}', expected 'INTEGER').`,
+            ),
           );
-          const clause = buildWhereClause(normalizedConditions);
-          whereSql = clause.sql;
-          queryParams = clause.params.map(normalizeValue);
+        }
+
+        let whereSql = "";
+        const queryParams: unknown[] = [];
+
+        const hasWhereClause =
+          input.whereClause !== undefined && input.whereClause.trim().length > 0;
+        const hasConditions =
+          input.conditions !== undefined && input.conditions.length > 0;
+
+        if (hasConditions || hasWhereClause) {
+          const clauses: string[] = [];
+          if (hasWhereClause && input.whereClause !== undefined) {
+            clauses.push(`(${sanitizeWhereClause(input.whereClause)})`);
+          }
+          if (hasConditions && input.conditions !== undefined) {
+            const normalizedConditions = normalizeConvenienceConditions(
+              input.conditions,
+              table,
+            );
+            const clause = buildWhereClause(normalizedConditions);
+            if (clause.sql !== "") {
+              clauses.push(`(${clause.sql})`);
+              queryParams.push(...clause.params.map(normalizeValue));
+            }
+          }
+          whereSql = clauses.join(" AND ");
         } else {
           let defaultIdColumn = "rowid";
           if (!input.idColumn) {
@@ -373,11 +505,20 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
           }
           const idCol = quoteTableColumn(input.idColumn || defaultIdColumn, table);
           whereSql = `${idCol} = ?`;
-          queryParams = [input.rowId];
+          queryParams.push(normalizeValue(input.rowId));
         }
 
         const sql = `SELECT * FROM ${safeTable} WHERE ${whereSql} LIMIT 1`;
         const result = await adapter.executeReadQuery(sql, queryParams);
+
+        const missingResourceName =
+          input.rowId !== undefined
+            ? String(input.rowId)
+            : input.conditions && input.conditions.length > 0
+              ? input.conditions
+                  .map((c) => `${c.column}${c.operator}${String(c.value)}`)
+                  .join(" AND ")
+              : input.whereClause ?? "unknown";
 
         if (!result.rows || result.rows.length === 0) {
           return formatHandlerError(
@@ -386,7 +527,7 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
               "RESOURCE_NOT_FOUND",
               {
                 resourceType: "row",
-                resourceName: input.rowId !== undefined ? String(input.rowId) : "unknown",
+                resourceName: missingResourceName,
               },
             ),
           );
@@ -400,19 +541,23 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
               "RESOURCE_NOT_FOUND",
               {
                 resourceType: "row",
-                resourceName: input.rowId !== undefined ? String(input.rowId) : "unknown",
+                resourceName: missingResourceName,
               },
             ),
           );
         }
         const versionKey = Object.keys(row).find((k) => k.toLowerCase() === "_version");
 
-        if (versionKey && typeof row[versionKey] === "number") {
+        if (
+          versionKey &&
+          typeof row[versionKey] === "number" &&
+          Number.isInteger(row[versionKey])
+        ) {
           return { success: true, version: row[versionKey], row };
         } else {
           return formatHandlerError(
             new ConfigurationError(
-              `Table '${input.table}' has a corrupted _version column (expected number).`,
+              `Table '${input.table}' has a corrupted _version column (expected integer number).`,
             ),
           );
         }
@@ -456,6 +601,14 @@ export function createConditionalUpdateTool(
         return formatHandlerError(error);
       }
       const { safeTable, schema, table } = target;
+
+      if (/^sqlite_/i.test(table)) {
+        return formatHandlerError(
+          new ConfigurationError(
+            `Cannot conditionally update a system table ('${input.table}'). Versioning is only supported on standard tables.`,
+          ),
+        );
+      }
 
       const pragmaListQuery = `SELECT type FROM pragma_table_list(?) WHERE LOWER(schema) = LOWER(?) LIMIT 1`;
       const pragmaListParams = [table, schema];

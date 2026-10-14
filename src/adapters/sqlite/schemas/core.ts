@@ -88,8 +88,9 @@ export const DateMathOutputSchema = z
 
 const coerceBoolean = (val: unknown): unknown => {
   if (typeof val === "string") {
-    if (val.toLowerCase() === "true") return true;
-    if (val.toLowerCase() === "false") return false;
+    const lower = val.trim().toLowerCase();
+    if (lower === "true") return true;
+    if (lower === "false") return false;
   }
   return val;
 };
@@ -568,7 +569,12 @@ export const EnableVersioningOutputSchema = z
   .extend(ErrorFieldsMixin.shape);
 
 export const DisableVersioningSchema = z.preprocess(
-  (val) => resolveAliases(val, { tableName: "table", name: "table" }),
+  (val) =>
+    resolveAliases(val, {
+      tableName: "table",
+      name: "table",
+      if_exists: "ifExists",
+    }),
   z.object({
     table: z
       .string()
@@ -591,32 +597,69 @@ export const DisableVersioningOutputSchema = z
   .extend(ErrorFieldsMixin.shape);
 
 export const CheckVersionSchema = z.preprocess(
-  (val) => preprocessFilterParams(val, { id: "rowId" }),
-  z.object({
-    table: z
-      .string()
-      .min(1, "Table name is required")
-      .refine((t) => t.trim().length > 0, {
-        message: "Table name cannot be empty",
-      })
-      .describe("Table name"),
-    tableName: z.string().optional().describe("Alias for table"),
-    conditions: OptionalWhereConditionsSchema.describe("WHERE conditions to locate the row (e.g. for composite keys)"),
-    rowId: z
-      .union([z.number(), z.string()])
-      .optional()
-      .describe("Primary key or rowid value of the row"),
-    idColumn: z
-      .string()
-      .optional()
-      .describe("Name of the primary key column (default: 'rowid')"),
-  }).refine(data => {
-    const hasConditions = (data.conditions?.length ?? 0) > 0;
-    const hasRowId = data.rowId !== undefined;
-    return (hasConditions && !hasRowId) || (!hasConditions && hasRowId);
-  }, {
-    message: "Provide exactly one of non-empty 'conditions' or 'rowId' to identify the row, but not both"
-  })
+  (val) =>
+    preprocessFilterParams(val, {
+      id: "rowId",
+      row_id: "rowId",
+      id_column: "idColumn",
+      column: "idColumn",
+      columnName: "idColumn",
+      pk: "idColumn",
+      primaryKey: "idColumn",
+    }),
+  z
+    .object({
+      table: z
+        .string()
+        .min(1, "Table name is required")
+        .refine((t) => t.trim().length > 0, {
+          message: "Table name cannot be empty",
+        })
+        .describe("Table name"),
+      tableName: z.string().optional().describe("Alias for table"),
+      conditions: OptionalWhereConditionsSchema.describe(
+        "WHERE conditions to locate the row (e.g. for composite keys)",
+      ),
+      whereClause: z
+        .string()
+        .refine((w) => w.trim().length > 0, {
+          message: "WHERE clause cannot be empty",
+        })
+        .optional()
+        .describe(
+          "Optional WHERE clause string (use conditions for structured filters)",
+        ),
+      rowId: z
+        .union([
+          z.number().refine((n) => Number.isFinite(n), {
+            message: "rowId must be a finite number",
+          }),
+          z.string(),
+        ])
+        .optional()
+        .describe("Primary key or rowid value of the row"),
+      idColumn: z
+        .string()
+        .min(1, "idColumn cannot be empty")
+        .refine((c) => c.trim().length > 0, {
+          message: "idColumn cannot be empty",
+        })
+        .optional()
+        .describe("Name of the primary key column (default: 'rowid')"),
+    })
+    .refine(
+      (data) => {
+        const hasConditions =
+          (data.conditions?.length ?? 0) > 0 ||
+          (data.whereClause !== undefined && data.whereClause.trim().length > 0);
+        const hasRowId = data.rowId !== undefined;
+        return (hasConditions && !hasRowId) || (!hasConditions && hasRowId);
+      },
+      {
+        message:
+          "Provide exactly one of non-empty 'conditions' or 'rowId' to identify the row, but not both",
+      },
+    ),
 );
 
 export const CheckVersionOutputSchema = z

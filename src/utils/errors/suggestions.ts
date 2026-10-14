@@ -399,9 +399,9 @@ const ERROR_SUGGESTIONS: {
     code: "CONSTRAINT_VIOLATION",
   },
   {
-    pattern: /cannot drop (PRIMARY KEY|UNIQUE) column/i,
+    pattern: /cannot drop (?:(PRIMARY KEY|UNIQUE|generated) )?column/i,
     suggestion:
-      "Cannot drop a column that is part of a PRIMARY KEY or UNIQUE constraint. Drop the constraint or table first.",
+      "Cannot drop a column that is the only remaining column in the table, or is part of a PRIMARY KEY, UNIQUE, or foreign key constraint.",
     category: ErrorCategory.VALIDATION,
     code: "DROP_COLUMN_FAILED",
   },

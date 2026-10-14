@@ -92,8 +92,12 @@ export async function resolveConvenienceTableTarget(
   const literalName = unquoteIdentifier(tableName);
   const foundSchema =
     (await findLiteralDottedTableSchema(adapter, tableName)) ?? "main";
+  const safeTable =
+    foundSchema === "main" || foundSchema === "temp"
+      ? quoteSingleIdentifier(literalName)
+      : `${quoteSingleIdentifier(foundSchema)}.${quoteSingleIdentifier(literalName)}`;
   return {
-    safeTable: quoteSingleIdentifier(literalName),
+    safeTable,
     schema: foundSchema,
     table: literalName,
   };

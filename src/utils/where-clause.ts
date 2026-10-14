@@ -402,6 +402,10 @@ export function buildWhereClause(
         for (const v of arrValue) {
           params.push(serializeParam(v));
         }
+      } else if (cond.value === null && (op === "=" || op === "!=")) {
+        const nullOp = op === "=" ? "IS" : "IS NOT";
+        clauses.push(`${col} ${nullOp} ?`);
+        params.push(null);
       } else {
         clauses.push(`${col} ${cond.operator} ?`);
         params.push(serializeParam(cond.value));

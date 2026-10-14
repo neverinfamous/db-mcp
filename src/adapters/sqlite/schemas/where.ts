@@ -37,11 +37,17 @@ const coerceOperator = (val: unknown): unknown => {
 
 const normalizeConditionItem = (item: unknown): unknown => {
   if (typeof item === "object" && item !== null && !Array.isArray(item)) {
-    const record = item as Record<string, unknown>;
+    const record = { ...(item as Record<string, unknown>) };
     if ("field" in record && !("column" in record) && typeof record["field"] === "string") {
-      const { field, ...rest } = record;
-      return { column: field, ...rest };
+      record["column"] = record["field"];
+      delete record["field"];
     }
+    if (record["value"] === null && typeof record["operator"] === "string") {
+      const op = coerceOperator(record["operator"]);
+      if (op === "=") record["operator"] = "IS";
+      else if (op === "!=") record["operator"] = "IS NOT";
+    }
+    return record;
   }
   return item;
 };
@@ -49,7 +55,13 @@ const normalizeConditionItem = (item: unknown): unknown => {
 export const WhereConditionSchema = z.preprocess(
   normalizeConditionItem,
   z.object({
-    column: z.string().describe("Column name or expression to apply the condition against"),
+    column: z
+      .string()
+      .min(1, "Column name cannot be empty")
+      .refine((c) => c.trim().length > 0, {
+        message: "Column name cannot be empty",
+      })
+      .describe("Column name or expression to apply the condition against"),
     operator: z.preprocess(
       coerceOperator,
       z.enum([

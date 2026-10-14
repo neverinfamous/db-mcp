@@ -3,6 +3,7 @@ import {
   createTestAdapter,
   type TestAdapter,
 } from "../../../utils/test-adapter.js";
+import { createSqliteApi } from "../../../../src/codemode/api.js";
 
 
 describe("Core Tools - Versioning", () => {
@@ -433,6 +434,165 @@ describe("Core Tools - Versioning", () => {
       })) as { success: boolean; code?: string };
       expect(badWhitespace.success).toBe(false);
       expect(badWhitespace.code).toBe("VALIDATION_ERROR");
+    });
+
+    it("should isolate triggers across schemas, prevent dotted-vs-underscored collisions, restore trigger on failed DROP COLUMN, and reject system tables", async () => {
+      // 1. System tables must be rejected with CONFIG_ERROR even with ifExists: true
+      for (const sysTool of [
+        "sqlite_enable_versioning",
+        "sqlite_disable_versioning",
+        "sqlite_check_version",
+      ]) {
+        const res = (await tools.get(sysTool)?.({
+          table: "sqlite_master",
+          ifExists: true,
+          rowId: 1,
+        })) as { success: boolean; code?: string };
+        expect(res.success).toBe(false);
+        expect(res.code).toBe("CONFIG_ERROR");
+      }
+
+      // 2. Cross-schema trigger isolation: temp.shadow_t without versioning must not drop main.shadow_t trigger
+      await adapter.executeWriteQuery(
+        "CREATE TABLE main.shadow_t (id INTEGER PRIMARY KEY, val TEXT)",
+      );
+      await tools.get("sqlite_enable_versioning")?.({ table: "main.shadow_t" });
+      await adapter.executeWriteQuery(
+        "CREATE TEMP TABLE shadow_t (id INTEGER PRIMARY KEY, val TEXT)",
+      );
+
+      const disTemp = (await tools.get("sqlite_disable_versioning")?.({
+        table: "shadow_t",
+        ifExists: true,
+      })) as { success: boolean };
+      expect(disTemp.success).toBe(true);
+
+      const mainTrig = await adapter.executeReadQuery(
+        "SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='shadow_t'",
+      );
+      expect(mainTrig.rows?.length).toBe(1);
+      await adapter.executeWriteQuery("DROP TABLE temp.shadow_t");
+
+      // 3. Dotted vs underscored table trigger collision
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "dot_coll" (id INTEGER PRIMARY KEY, val TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "dot.coll" (id INTEGER PRIMARY KEY, val TEXT)',
+      );
+      await tools.get("sqlite_enable_versioning")?.({ table: "dot_coll" });
+
+      // Disabling unversioned "dot.coll" with ifExists: true must NOT drop "dot_coll"'s trigger
+      const disDotColl = (await tools.get("sqlite_disable_versioning")?.({
+        table: "dot.coll",
+        ifExists: true,
+      })) as { success: boolean };
+      expect(disDotColl.success).toBe(true);
+
+      const dotCollTrig = await adapter.executeReadQuery(
+        "SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='dot_coll'",
+      );
+      expect(dotCollTrig.rows?.length).toBe(1);
+
+      // Enabling versioning on "dot.coll" while "dot_coll" is versioned must create a distinct trigger for "dot.coll"
+      const enDotColl = (await tools.get("sqlite_enable_versioning")?.({
+        table: "dot.coll",
+      })) as { success: boolean };
+      expect(enDotColl.success).toBe(true);
+
+      const dotLiteralTrig = await adapter.executeReadQuery(
+        "SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='dot.coll'",
+      );
+      expect(dotLiteralTrig.rows?.length).toBe(1);
+
+      // 4. Restore trigger if ALTER TABLE DROP COLUMN _version fails (e.g. index on _version)
+      await adapter.executeWriteQuery(
+        "CREATE TABLE idx_guarded (id INTEGER PRIMARY KEY, val TEXT)",
+      );
+      await tools.get("sqlite_enable_versioning")?.({ table: "idx_guarded" });
+      await adapter.executeWriteQuery(
+        "CREATE INDEX idx_guarded_ver ON idx_guarded(_version)",
+      );
+
+      const failDis = (await tools.get("sqlite_disable_versioning")?.({
+        table: "idx_guarded",
+      })) as { success: boolean; code?: string };
+      expect(failDis.success).toBe(false);
+      expect(failDis.code).toBe("DROP_COLUMN_FAILED");
+
+      // Trigger on idx_guarded must have been restored
+      const restoredTrig = await adapter.executeReadQuery(
+        "SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='idx_guarded'",
+      );
+      expect(restoredTrig.rows?.length).toBe(1);
+    });
+
+    it("should handle checkVersion with whereClause, NULL conditions, float/non-int _version rejection, and Code Mode positional args", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE cv_edge (id INTEGER PRIMARY KEY, tag TEXT, _version NUMERIC DEFAULT 1)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO cv_edge (id, tag, _version) VALUES (1, NULL, 1), (2, 'float_row', 1.5)",
+      );
+
+      // 1. operator "=" with null value in conditions should match NULL row
+      const nullCondRes = (await tools.get("sqlite_check_version")?.({
+        table: "cv_edge",
+        conditions: [{ column: "tag", operator: "=", value: null }],
+      })) as { success: boolean; version?: number };
+      expect(nullCondRes.success).toBe(true);
+      expect(nullCondRes.version).toBe(1);
+
+      // 2. whereClause / where support
+      const whereRes = (await tools.get("sqlite_check_version")?.({
+        table: "cv_edge",
+        where: "id = 1",
+      })) as { success: boolean; version?: number };
+      expect(whereRes.success).toBe(true);
+      expect(whereRes.version).toBe(1);
+
+      // 3. Reject float _version value as corrupted
+      const floatRes = (await tools.get("sqlite_check_version")?.({
+        table: "cv_edge",
+        rowId: 2,
+      })) as { success: boolean; code?: string };
+      expect(floatRes.success).toBe(false);
+      expect(floatRes.code).toBe("CONFIG_ERROR");
+
+      // 4. Reject empty or whitespace-only idColumn with VALIDATION_ERROR
+      const emptyIdCol = (await tools.get("sqlite_check_version")?.({
+        table: "cv_edge",
+        rowId: 1,
+        idColumn: "",
+      })) as { success: boolean; code?: string };
+      expect(emptyIdCol.success).toBe(false);
+      expect(emptyIdCol.code).toBe("VALIDATION_ERROR");
+
+      const wsIdCol = (await tools.get("sqlite_check_version")?.({
+        table: "cv_edge",
+        rowId: 1,
+        idColumn: "   ",
+      })) as { success: boolean; code?: string };
+      expect(wsIdCol.success).toBe(false);
+      expect(wsIdCol.code).toBe("VALIDATION_ERROR");
+
+      // 5. Code Mode positional disambiguation for checkVersion
+      const api = createSqliteApi(adapter.getToolDefinitions(), {
+        timestamp: new Date(),
+        requestId: "test",
+        scopes: ["read", "write", "admin"],
+      } as never);
+      const posArr = (await api.core["checkVersion"]?.("cv_edge", [
+        { column: "id", operator: "=", value: 1 },
+      ])) as { success: boolean; version?: number };
+      expect(posArr.success).toBe(true);
+      expect(posArr.version).toBe(1);
+
+      const posMap = (await api.core["checkVersion"]?.("cv_edge", {
+        tag: null,
+      })) as { success: boolean; version?: number };
+      expect(posMap.success).toBe(true);
+      expect(posMap.version).toBe(1);
     });
   });
 });

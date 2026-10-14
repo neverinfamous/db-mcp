@@ -55,6 +55,12 @@ export function quoteTableColumn(
   resolvedTableName: string,
 ): string {
   const rawUnquoted = unquoteIdentifier(colRef);
+  if (rawUnquoted.trim() === "") {
+    throw new ValidationError(
+      "Column name cannot be empty",
+      "INVALID_IDENTIFIER",
+    );
+  }
   quoteSingleIdentifier(rawUnquoted);
   const colParsed = parseTableReference(colRef);
   if (colParsed.schema !== undefined && colParsed.table === "") {

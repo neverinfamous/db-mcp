@@ -516,6 +516,29 @@ function normalizeParams(
     }
   }
 
+  if (methodName === "checkVersion" || scopedKey === "core.checkVersion") {
+    if (
+      args.length >= 2 &&
+      (Array.isArray(args[1]) ||
+        (typeof args[1] === "object" && args[1] !== null))
+    ) {
+      effectiveParamMapping = ["table", "conditions"];
+    }
+  }
+
+  if (
+    methodName === "conditionalUpdate" ||
+    scopedKey === "core.conditionalUpdate"
+  ) {
+    if (args.length >= 4 && Array.isArray(args[1])) {
+      if (typeof args[2] === "number") {
+        effectiveParamMapping = ["table", "conditions", "expectedVersion", "data"];
+      } else {
+        effectiveParamMapping = ["table", "conditions", "data", "expectedVersion"];
+      }
+    }
+  }
+
   let posCount = 0;
   for (let i = 0; i < effectiveParamMapping.length && i < args.length; i++) {
     const key = effectiveParamMapping[i];
@@ -550,31 +573,47 @@ function normalizeParams(
                   "where",
                   "whereClause",
                 ])
-              : new Set([
-                  "table",
-                  "tableName",
-                  "name",
-                  "conditions",
-                  "condition",
-                  "filter",
-                  "where",
-                  "whereClause",
-                  "column",
-                  "columnName",
-                  "column1",
-                  "column2",
-                  "amount",
-                  "unit",
-                  "distinct",
-                  "limit",
-                  "threshold",
-                  "vectorColumn",
-                  "queryVector",
-                  "selectColumns",
-                  "expectedVersion",
-                  "data",
-                  "values",
-                ]);
+              : methodName === "checkVersion" ||
+                  scopedKey === "core.checkVersion"
+                ? new Set([
+                    "table",
+                    "tableName",
+                    "conditions",
+                    "condition",
+                    "filter",
+                    "where",
+                    "whereClause",
+                    "rowId",
+                    "id",
+                    "idColumn",
+                    "pk",
+                    "primaryKey",
+                  ])
+                : new Set([
+                    "table",
+                    "tableName",
+                    "name",
+                    "conditions",
+                    "condition",
+                    "filter",
+                    "where",
+                    "whereClause",
+                    "column",
+                    "columnName",
+                    "column1",
+                    "column2",
+                    "amount",
+                    "unit",
+                    "distinct",
+                    "limit",
+                    "threshold",
+                    "vectorColumn",
+                    "queryVector",
+                    "selectColumns",
+                    "expectedVersion",
+                    "data",
+                    "values",
+                  ]);
           if (
             argKeys.length > 0 &&
             argKeys.every((k) =>
