@@ -36,14 +36,27 @@ const BeginTransactionSchema = z.object({
     ),
 }).strict();
 
-const SavepointSchema = z.object({
-  name: z
-    .string()
-    .min(1)
-    .max(255)
-    .regex(/^[^\0]*$/, "Savepoint name cannot contain null bytes")
-    .describe("Savepoint name"),
-}).strict();
+const SavepointSchema = z.preprocess(
+  (val) => {
+    if (typeof val === "object" && val !== null && !Array.isArray(val)) {
+      const obj = { ...(val as Record<string, unknown>) };
+      if (obj["name"] === undefined && "savepoint" in obj) {
+        obj["name"] = obj["savepoint"];
+      }
+      delete obj["savepoint"];
+      return obj;
+    }
+    return val;
+  },
+  z.object({
+    name: z
+      .string()
+      .min(1)
+      .max(255)
+      .regex(/^[^\0]*$/, "Savepoint name cannot contain null bytes")
+      .describe("Savepoint name"),
+  }).strict()
+);
 
 /**
  * Get all transaction tools
@@ -217,6 +230,7 @@ function createSavepointTool(adapter: NativeSqliteAdapter): ToolDefinition {
         return Promise.resolve({
           success: true,
           message: `Savepoint '${input.name}' created`,
+          name: input.name,
           savepoint: input.name,
         });
       } catch (error: unknown) {
@@ -250,6 +264,7 @@ function createReleaseSavepointTool(
         return Promise.resolve({
           success: true,
           message: `Savepoint '${input.name}' released`,
+          name: input.name,
           savepoint: input.name,
         });
       } catch (error: unknown) {
@@ -283,6 +298,7 @@ function createRollbackToSavepointTool(
         return Promise.resolve({
           success: true,
           message: `Rolled back to savepoint '${input.name}'`,
+          name: input.name,
           savepoint: input.name,
         });
       } catch (error: unknown) {
