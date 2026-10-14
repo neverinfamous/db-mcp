@@ -1,6 +1,7 @@
 import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
+import { isRecord } from "../../../../utils/type-guards.js";
 export const JsonExtractOutputSchema = z
   .object({
     success: z.boolean(),
@@ -104,73 +105,182 @@ export const JsonExtractSchema = z.object({
   ),
 });
 
-export const JsonSetSchema = z.object({
-  table: z.string().describe("Table name"),
-  column: z.string().describe("JSON column name"),
-  path: z.string().optional().describe("JSON path (use 'sets' for multiple)"),
-  value: z.unknown().optional().describe("Value to set"),
-  sets: z.array(z.object({ path: z.string(), value: z.unknown() })).optional().describe("Multiple path/value pairs to set"),
-  conditions: z
-    .preprocess(
-      normalizeConditions,
-      z.array(WhereConditionSchema).optional(),
-    )
-    .describe("Optional WHERE conditions"),
-  whereClause: z
-    .string()
-    .optional()
-    .describe("Deprecated: Use conditions instead"),
-  expectedVersion: z.preprocess(
-    (val: unknown): unknown => {
-      if (typeof val === "string") {
-        if (val.trim() === "") return undefined;
-        const num = Number(val);
-        return isNaN(num) ? val : num;
-      }
-      return val;
-    },
-    z.number().optional().describe("Expected version for optimistic concurrency control"),
-  ),
-}).refine(data => {
-  if (data.path !== undefined && data.value === undefined) return false;
-  return (data.path !== undefined && data.value !== undefined) || (data.sets !== undefined && data.sets.length > 0);
-}, {
-  message: "Must provide either path/value or a non-empty sets array, and value is required if path is given",
-  path: ["sets"]
-});
+const coercePathsArray = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    return [val];
+  }
+  return val;
+};
 
-export const JsonRemoveSchema = z.object({
-  table: z.string().describe("Table name"),
-  column: z.string().describe("JSON column name"),
-  path: z.string().optional().describe("JSON path to remove (use 'paths' for multiple)"),
-  paths: z.array(z.string()).min(1).optional().describe("Multiple JSON paths to remove"),
-  conditions: z
-    .preprocess(
-      normalizeConditions,
-      z.array(WhereConditionSchema).optional(),
-    )
-    .describe("Optional WHERE conditions"),
-  whereClause: z
-    .string()
-    .optional()
-    .describe("Deprecated: Use conditions instead"),
-  expectedVersion: z.preprocess(
-    (val: unknown): unknown => {
-      if (typeof val === "string") {
-        if (val.trim() === "") return undefined;
-        const num = Number(val);
-        return isNaN(num) ? val : num;
-      }
-      return val;
+const coerceSetsArray = (val: unknown): unknown => {
+  if (isRecord(val)) {
+    if (typeof val["path"] === "string" && "value" in val) {
+      return [val];
+    }
+    const entries = Object.entries(val);
+    if (entries.length > 0 && entries.every(([k]) => k.startsWith("$"))) {
+      return entries.map(([path, value]) => ({ path, value }));
+    }
+  }
+  return val;
+};
+
+export const JsonSetSchema = z
+  .object({
+    table: z
+      .string()
+      .min(1, "Table name is required")
+      .refine((t) => t.trim().length > 0, {
+        message: "Table name cannot be empty",
+      })
+      .describe("Table name"),
+    column: z
+      .string()
+      .min(1, "Column name is required")
+      .refine((c) => c.trim().length > 0, {
+        message: "Column name cannot be empty",
+      })
+      .describe("JSON column name"),
+    path: z.string().optional().describe("JSON path (use 'sets' for multiple)"),
+    value: z.unknown().optional().describe("Value to set"),
+    sets: z
+      .preprocess(
+        coerceSetsArray,
+        z
+          .array(
+            z
+              .object({
+                path: z.string(),
+                value: z.unknown(),
+              })
+              .refine((s) => s.value !== undefined, {
+                message: "Each set entry must include a value",
+                path: ["value"],
+              }),
+          )
+          .min(1, "sets array cannot be empty when provided")
+          .max(200, "sets array cannot exceed 200 entries")
+          .optional(),
+      )
+      .describe("Multiple path/value pairs to set"),
+    conditions: z
+      .preprocess(
+        normalizeConditions,
+        z
+          .array(WhereConditionSchema)
+          .min(1, "conditions cannot be empty when provided")
+          .optional(),
+      )
+      .describe("Optional WHERE conditions"),
+    whereClause: z
+      .string()
+      .refine((w) => w.trim().length > 0, {
+        message: "WHERE clause cannot be empty",
+      })
+      .optional()
+      .describe("Deprecated: Use conditions instead"),
+    expectedVersion: z.preprocess(
+      coerceDecimalInteger,
+      z
+        .number()
+        .int({ message: "Must be an integer" })
+        .min(1, { message: "expectedVersion must be at least 1" })
+        .refine((n) => Number.isSafeInteger(n) && n < Number.MAX_SAFE_INTEGER, {
+          message:
+            "expectedVersion must be a safe integer less than MAX_SAFE_INTEGER",
+        })
+        .optional()
+        .describe("Expected version for optimistic concurrency control"),
+    ),
+  })
+  .refine(
+    (data) => {
+      if (data.path !== undefined && data.value === undefined) return false;
+      if (data.value !== undefined && data.path === undefined) return false;
+      return (
+        (data.path !== undefined && data.value !== undefined) ||
+        (data.sets !== undefined && data.sets.length > 0)
+      );
     },
-    z.number().optional().describe("Expected version for optimistic concurrency control"),
-  ),
-}).refine(data => {
-  return data.path !== undefined || (data.paths !== undefined && data.paths.length > 0);
-}, {
-  message: "Must provide either path or a non-empty paths array",
-  path: ["paths"]
-});
+    {
+      message:
+        "Must provide either path/value or a non-empty sets array, and both path and value are required when either is given",
+      path: ["sets"],
+    },
+  );
+
+export const JsonRemoveSchema = z
+  .object({
+    table: z
+      .string()
+      .min(1, "Table name is required")
+      .refine((t) => t.trim().length > 0, {
+        message: "Table name cannot be empty",
+      })
+      .describe("Table name"),
+    column: z
+      .string()
+      .min(1, "Column name is required")
+      .refine((c) => c.trim().length > 0, {
+        message: "Column name cannot be empty",
+      })
+      .describe("JSON column name"),
+    path: z
+      .string()
+      .optional()
+      .describe("JSON path to remove (use 'paths' for multiple)"),
+    paths: z
+      .preprocess(
+        coercePathsArray,
+        z
+          .array(z.string())
+          .min(1, "paths array cannot be empty when provided")
+          .max(200, "paths array cannot exceed 200 entries")
+          .optional(),
+      )
+      .describe("Multiple JSON paths to remove"),
+    conditions: z
+      .preprocess(
+        normalizeConditions,
+        z
+          .array(WhereConditionSchema)
+          .min(1, "conditions cannot be empty when provided")
+          .optional(),
+      )
+      .describe("Optional WHERE conditions"),
+    whereClause: z
+      .string()
+      .refine((w) => w.trim().length > 0, {
+        message: "WHERE clause cannot be empty",
+      })
+      .optional()
+      .describe("Deprecated: Use conditions instead"),
+    expectedVersion: z.preprocess(
+      coerceDecimalInteger,
+      z
+        .number()
+        .int({ message: "Must be an integer" })
+        .min(1, { message: "expectedVersion must be at least 1" })
+        .refine((n) => Number.isSafeInteger(n) && n < Number.MAX_SAFE_INTEGER, {
+          message:
+            "expectedVersion must be a safe integer less than MAX_SAFE_INTEGER",
+        })
+        .optional()
+        .describe("Expected version for optimistic concurrency control"),
+    ),
+  })
+  .refine(
+    (data) => {
+      return (
+        data.path !== undefined ||
+        (data.paths !== undefined && data.paths.length > 0)
+      );
+    },
+    {
+      message: "Must provide either path or a non-empty paths array",
+      path: ["paths"],
+    },
+  );
 
 export type JsonExtractInput = z.infer<typeof JsonExtractSchema>;
 

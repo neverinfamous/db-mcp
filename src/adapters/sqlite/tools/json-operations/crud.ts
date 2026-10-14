@@ -21,6 +21,7 @@ import type {
 import { readOnly, write } from "../../../../utils/annotations.js";
 import {
   quoteIdentifier,
+  unquoteIdentifier,
   validateJsonPath,
 } from "../../../../utils/index.js";
 import { validateColumnExists } from "../column-validation.js";
@@ -430,6 +431,26 @@ export function createJsonExtractTool(adapter: SqliteAdapter): ToolDefinition {
   };
 }
 
+function validateJsonMutationPath(path: string, toolName: string): void {
+  validateJsonPath(path);
+  const unquotedPath = path.replace(
+    /\."(?:[^"\\]|\\.)*"|\.'(?:[^'\\]|\\.)*'/g,
+    "",
+  );
+  if (unquotedPath.includes("[*]")) {
+    throw new ValidationError(
+      `SQLite ${toolName} does not support wildcard '[*]' paths. Specify a concrete array index like $[0] or $[#].`,
+      "INVALID_JSON_PATH",
+    );
+  }
+  if (/\[-\d+\]/.test(unquotedPath)) {
+    throw new ValidationError(
+      `SQLite ${toolName} does not support negative array indices like $[-1]. Use $[#-1] to index from the end of an array.`,
+      "INVALID_JSON_PATH",
+    );
+  }
+}
+
 /**
  * Set value in JSON
  */
@@ -447,16 +468,51 @@ export function createJsonSetTool(adapter: SqliteAdapter): ToolDefinition {
       const queryParams: unknown[] = [];
       let input;
       try {
-        input = JsonSetSchema.parse(params);
+        let aliasedParams = resolveConditionsPolymorphism(
+          resolveAliases(params, {
+            tableName: "table",
+            name: "table",
+            columnName: "column",
+            col: "column",
+            jsonPath: "path",
+            newValue: "value",
+            data: "value",
+            updates: "sets",
+            entries: "sets",
+            condition: "conditions",
+            filter: "conditions",
+            where: "whereClause",
+            version: "expectedVersion",
+          }),
+        );
+        if (isRecord(aliasedParams) && Array.isArray(aliasedParams["path"])) {
+          const pathArr = aliasedParams["path"];
+          if (pathArr.length === 1 && typeof pathArr[0] === "string") {
+            aliasedParams = {
+              ...aliasedParams,
+              path: pathArr[0],
+            };
+          } else if (
+            aliasedParams["sets"] === undefined &&
+            pathArr.length > 0 &&
+            pathArr.every(
+              (item) => isRecord(item) && typeof item["path"] === "string",
+            )
+          ) {
+            const rest: Record<string, unknown> = {
+              ...aliasedParams,
+              sets: pathArr,
+            };
+            delete rest["path"];
+            aliasedParams = rest;
+          }
+        }
+        input = JsonSetSchema.parse(aliasedParams);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
 
       try {
-        // Validate and quote identifiers
-        const table = quoteIdentifier(input.table);
-        const column = quoteIdentifier(input.column);
-        await validateColumnExists(adapter, input.table, input.column);
         const sets: { path: string; value: unknown }[] = [];
         if (input.path !== undefined && input.value !== undefined) {
           sets.push({ path: input.path, value: input.value });
@@ -465,12 +521,57 @@ export function createJsonSetTool(adapter: SqliteAdapter): ToolDefinition {
           sets.push(...input.sets);
         }
         if (sets.length === 0) {
-          throw new ValidationError("Must provide path/value or sets array", "VALIDATION_ERROR");
+          throw new ValidationError(
+            "Must provide path/value or sets array",
+            "VALIDATION_ERROR",
+          );
         }
-        
-        sets.forEach(set => validateJsonPath(set.path));
 
-        const { sql: whereSqlBuilder, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
+        const serializedSets = sets.map((s) => {
+          validateJsonMutationPath(s.path, "json_set");
+          return { path: s.path, jsonValue: serializeJson(s.value) };
+        });
+
+        const tableError = await validateConvenienceTableExists(
+          adapter,
+          input.table,
+        );
+        if (tableError) return tableError;
+
+        const resolvedTarget = await resolveConvenienceTableTarget(
+          adapter,
+          input.table,
+        );
+        const safeTable = resolvedTarget.safeTable;
+        const safeColumn = quoteTableColumn(input.column, resolvedTarget.table);
+        await validateColumnExists(adapter, input.table, input.column);
+
+        if (unquoteIdentifier(safeColumn).toLowerCase() === "_version") {
+          throw new ValidationError(
+            "Cannot manually update _version column. It is managed automatically by OCC triggers.",
+            "VALIDATION_ERROR",
+          );
+        }
+
+        if (input.conditions) {
+          for (const cond of input.conditions) {
+            if (!cond.isExpression) {
+              quoteTableColumn(cond.column, resolvedTarget.table);
+              await validateColumnExists(adapter, input.table, cond.column);
+            }
+          }
+        }
+        const normalizedConditions = input.conditions
+          ? normalizeConvenienceConditions(
+              input.conditions,
+              resolvedTarget.table,
+            )
+          : undefined;
+
+        const { sql: whereSqlBuilder, params: whereParams } = buildWhereClause(
+          normalizedConditions,
+          getWhereClause(input),
+        );
         let whereSql = whereSqlBuilder;
 
         if (input.expectedVersion === undefined) {
@@ -482,9 +583,10 @@ export function createJsonSetTool(adapter: SqliteAdapter): ToolDefinition {
                 "CONFLICT_ERROR",
                 {
                   conflictType: "missing_expected_version",
-                  suggestion: "Use sqlite_check_version to get the current version, then include expectedVersion in your request.",
-                }
-              )
+                  suggestion:
+                    "Use sqlite_check_version to get the current version, then include expectedVersion in your request.",
+                },
+              ),
             );
           } catch {
             // ignore if _version does not exist
@@ -496,47 +598,56 @@ export function createJsonSetTool(adapter: SqliteAdapter): ToolDefinition {
             throw new ValidationError(
               `expectedVersion was provided, but table '${input.table}' is not versioned (missing _version column)`,
               "VALIDATION_ERROR",
-              { suggestion: "Remove expectedVersion from your request, or add a _version column to the table." }
+              {
+                suggestion:
+                  "Remove expectedVersion from your request, or add a _version column to the table.",
+              },
             );
           }
-          whereSql = whereSql ? `(${whereSql}) AND _version = ?` : `_version = ?`;
+          whereSql = whereSql
+            ? `(${whereSql}) AND _version = ?`
+            : `_version = ?`;
           whereParams.push(input.expectedVersion);
         }
 
         // We only use the first path to decide the default object type if column is null
-        const firstPath = sets[0]?.path ?? "$";
-        const isArrayPath = firstPath.startsWith('$[');
-        const defaultJson = isArrayPath ? '[]' : '{}';
+        const firstPath = serializedSets[0]?.path ?? "$";
+        const isArrayPath = firstPath.startsWith("$[");
+        const defaultJson = isArrayPath ? "[]" : "{}";
 
-        const safeCol = `ifnull(nullif(nullif(${column}, ''), X''), '${defaultJson}')`;
-        const health = typeof adapter.getHealth === 'function' ? await adapter.getHealth() : { version: '3.46.0' };
-        const version = health.version || '0.0.0';
+        const safeCol = `ifnull(nullif(nullif(${safeColumn}, ''), X''), '${defaultJson}')`;
+        const health =
+          typeof adapter.getHealth === "function"
+            ? await adapter.getHealth()
+            : { version: "3.46.0" };
+        const version = health.version || "0.0.0";
         let jsonValidCheck = `(json_valid(${safeCol}) = 1)`;
         const match = /^(\d+)\.(\d+)/.exec(version);
-        if (match) {
-          const major = parseInt(match[1] || '0', 10);
-          const minor = parseInt(match[2] || '0', 10);
-          if (major > 3 || (major === 3 && minor >= 46)) {
-            jsonValidCheck = `(json_valid(${safeCol}, 5) = 1)`;
-          } else if (major === 3 && minor === 45) {
-            jsonValidCheck = `json_error_position(${safeCol}) = 0`;
+        if (match && isJsonbSupported()) {
+          const major = parseInt(match[1] || "0", 10);
+          const minor = parseInt(match[2] || "0", 10);
+          if (major > 3 || (major === 3 && minor >= 45)) {
+            jsonValidCheck = `(json_valid(${safeCol}, 9) = 1)`;
           }
         }
 
-        const versionUpdate = input.expectedVersion !== undefined ? ", _version = _version + 1" : "";
+        const versionUpdate =
+          input.expectedVersion !== undefined
+            ? ", _version = _version + 1"
+            : "";
         let sql: string;
-        
-        const placeholders = sets.map(() => "?, json(?)").join(", ");
-        
+
+        const placeholders = serializedSets.map(() => "?, json(?)").join(", ");
+
         if (isJsonbSupported()) {
-          sql = `UPDATE ${table} SET ${column} = CASE WHEN ${jsonValidCheck} = 0 THEN ${column} WHEN typeof(${column}) = 'blob' THEN jsonb_set(${safeCol}, ${placeholders}) ELSE json_set(${safeCol}, ${placeholders}) END${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
-          
-          sets.forEach(s => queryParams.push(s.path, serializeJson(s.value)));
-          sets.forEach(s => queryParams.push(s.path, serializeJson(s.value)));
+          sql = `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN COALESCE(${jsonValidCheck}, 0) = 0 THEN ${safeColumn} WHEN typeof(${safeColumn}) = 'blob' AND length(${safeColumn}) > 0 THEN jsonb_set(${safeCol}, ${placeholders}) ELSE json_set(${safeCol}, ${placeholders}) END${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
+
+          serializedSets.forEach((s) => queryParams.push(s.path, s.jsonValue));
+          serializedSets.forEach((s) => queryParams.push(s.path, s.jsonValue));
           queryParams.push(...whereParams);
         } else {
-          sql = `UPDATE ${table} SET ${column} = CASE WHEN ${jsonValidCheck} = 0 THEN ${column} ELSE json_set(${safeCol}, ${placeholders}) END${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
-          sets.forEach(s => queryParams.push(s.path, serializeJson(s.value)));
+          sql = `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN COALESCE(${jsonValidCheck}, 0) = 0 THEN ${safeColumn} ELSE json_set(${safeCol}, ${placeholders}) END${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
+          serializedSets.forEach((s) => queryParams.push(s.path, s.jsonValue));
           queryParams.push(...whereParams);
         }
 
@@ -550,14 +661,14 @@ export function createJsonSetTool(adapter: SqliteAdapter): ToolDefinition {
               {
                 conflictType: "version_mismatch_or_not_found",
                 suggestion: "Verify the row exists and the version matches.",
-              }
-            )
+              },
+            ),
           );
         }
 
         return {
           success: true,
-          message: `Set value(s) at ${sets.map(s => s.path).join(", ")} in ${table}.${column}`,
+          message: `Set value(s) at ${serializedSets.map((s) => s.path).join(", ")} in ${safeTable}.${safeColumn}`,
           rowsAffected: result.rowsAffected,
           ...(result.rowsAffected === 0
             ? {
@@ -589,16 +700,43 @@ export function createJsonRemoveTool(adapter: SqliteAdapter): ToolDefinition {
       const queryParams: unknown[] = [];
       let input;
       try {
-        input = JsonRemoveSchema.parse(params);
+        let aliasedParams = resolveConditionsPolymorphism(
+          resolveAliases(params, {
+            tableName: "table",
+            name: "table",
+            columnName: "column",
+            col: "column",
+            jsonPath: "path",
+            jsonPaths: "paths",
+            keys: "paths",
+            condition: "conditions",
+            filter: "conditions",
+            where: "whereClause",
+            version: "expectedVersion",
+          }),
+        );
+        if (isRecord(aliasedParams) && Array.isArray(aliasedParams["path"])) {
+          const pathArr = aliasedParams["path"];
+          if (pathArr.length === 1 && typeof pathArr[0] === "string") {
+            aliasedParams = {
+              ...aliasedParams,
+              path: pathArr[0],
+            };
+          } else if (aliasedParams["paths"] === undefined) {
+            const rest: Record<string, unknown> = {
+              ...aliasedParams,
+              paths: pathArr,
+            };
+            delete rest["path"];
+            aliasedParams = rest;
+          }
+        }
+        input = JsonRemoveSchema.parse(aliasedParams);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
 
       try {
-        // Validate and quote identifiers
-        const table = quoteIdentifier(input.table);
-        const column = quoteIdentifier(input.column);
-        await validateColumnExists(adapter, input.table, input.column);
         const paths: string[] = [];
         if (input.path !== undefined) {
           paths.push(input.path);
@@ -607,14 +745,55 @@ export function createJsonRemoveTool(adapter: SqliteAdapter): ToolDefinition {
           paths.push(...input.paths);
         }
         if (paths.length === 0) {
-          throw new ValidationError("Must provide path or paths array", "VALIDATION_ERROR");
+          throw new ValidationError(
+            "Must provide path or paths array",
+            "VALIDATION_ERROR",
+          );
         }
-        paths.forEach(p => validateJsonPath(p));
+        paths.forEach((p) => validateJsonMutationPath(p, "json_remove"));
 
-        // validateWhereClause() removed
-        const { sql: whereSqlBuilder, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
+        const tableError = await validateConvenienceTableExists(
+          adapter,
+          input.table,
+        );
+        if (tableError) return tableError;
+
+        const resolvedTarget = await resolveConvenienceTableTarget(
+          adapter,
+          input.table,
+        );
+        const safeTable = resolvedTarget.safeTable;
+        const safeColumn = quoteTableColumn(input.column, resolvedTarget.table);
+        await validateColumnExists(adapter, input.table, input.column);
+
+        if (unquoteIdentifier(safeColumn).toLowerCase() === "_version") {
+          throw new ValidationError(
+            "Cannot manually update _version column. It is managed automatically by OCC triggers.",
+            "VALIDATION_ERROR",
+          );
+        }
+
+        if (input.conditions) {
+          for (const cond of input.conditions) {
+            if (!cond.isExpression) {
+              quoteTableColumn(cond.column, resolvedTarget.table);
+              await validateColumnExists(adapter, input.table, cond.column);
+            }
+          }
+        }
+        const normalizedConditions = input.conditions
+          ? normalizeConvenienceConditions(
+              input.conditions,
+              resolvedTarget.table,
+            )
+          : undefined;
+
+        const { sql: whereSqlBuilder, params: whereParams } = buildWhereClause(
+          normalizedConditions,
+          getWhereClause(input),
+        );
         let whereSql = whereSqlBuilder;
-        
+
         if (input.expectedVersion === undefined) {
           try {
             await validateColumnExists(adapter, input.table, "_version");
@@ -624,9 +803,10 @@ export function createJsonRemoveTool(adapter: SqliteAdapter): ToolDefinition {
                 "CONFLICT_ERROR",
                 {
                   conflictType: "missing_expected_version",
-                  suggestion: "Use sqlite_check_version to get the current version, then include expectedVersion in your request.",
-                }
-              )
+                  suggestion:
+                    "Use sqlite_check_version to get the current version, then include expectedVersion in your request.",
+                },
+              ),
             );
           } catch {
             // ignore if _version does not exist
@@ -638,38 +818,47 @@ export function createJsonRemoveTool(adapter: SqliteAdapter): ToolDefinition {
             throw new ValidationError(
               `expectedVersion was provided, but table '${input.table}' is not versioned (missing _version column)`,
               "VALIDATION_ERROR",
-              { suggestion: "Remove expectedVersion from your request, or add a _version column to the table." }
+              {
+                suggestion:
+                  "Remove expectedVersion from your request, or add a _version column to the table.",
+              },
             );
           }
-          whereSql = whereSql ? `(${whereSql}) AND _version = ?` : `_version = ?`;
+          whereSql = whereSql
+            ? `(${whereSql}) AND _version = ?`
+            : `_version = ?`;
           whereParams.push(input.expectedVersion);
         }
 
-        const safeCol = `nullif(nullif(${column}, ''), X'')`;
-        const health = typeof adapter.getHealth === 'function' ? await adapter.getHealth() : { version: '3.46.0' };
-        const version = health.version || '0.0.0';
+        const safeCol = `nullif(nullif(${safeColumn}, ''), X'')`;
+        const health =
+          typeof adapter.getHealth === "function"
+            ? await adapter.getHealth()
+            : { version: "3.46.0" };
+        const version = health.version || "0.0.0";
         let jsonValidCheck = `(json_valid(${safeCol}) = 1)`;
         const match = /^(\d+)\.(\d+)/.exec(version);
-        if (match) {
-          const major = parseInt(match[1] || '0', 10);
-          const minor = parseInt(match[2] || '0', 10);
-          if (major > 3 || (major === 3 && minor >= 46)) {
-            jsonValidCheck = `(json_valid(${safeCol}, 5) = 1)`;
-          } else if (major === 3 && minor === 45) {
-            jsonValidCheck = `json_error_position(${safeCol}) = 0`;
+        if (match && isJsonbSupported()) {
+          const major = parseInt(match[1] || "0", 10);
+          const minor = parseInt(match[2] || "0", 10);
+          if (major > 3 || (major === 3 && minor >= 45)) {
+            jsonValidCheck = `(json_valid(${safeCol}, 9) = 1)`;
           }
         }
 
-        const versionUpdate = input.expectedVersion !== undefined ? ", _version = _version + 1" : "";
+        const versionUpdate =
+          input.expectedVersion !== undefined
+            ? ", _version = _version + 1"
+            : "";
         let sql: string;
-        
+
         const placeholders = paths.map(() => "?").join(", ");
-        
+
         if (isJsonbSupported()) {
-          sql = `UPDATE ${table} SET ${column} = CASE WHEN ${jsonValidCheck} = 0 THEN ${column} WHEN typeof(${column}) = 'blob' THEN jsonb_remove(${safeCol}, ${placeholders}) ELSE json_remove(${safeCol}, ${placeholders}) END${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
+          sql = `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN COALESCE(${jsonValidCheck}, 0) = 0 THEN ${safeColumn} WHEN typeof(${safeColumn}) = 'blob' THEN jsonb_remove(${safeCol}, ${placeholders}) ELSE json_remove(${safeCol}, ${placeholders}) END${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
           queryParams.push(...paths, ...paths, ...whereParams);
         } else {
-          sql = `UPDATE ${table} SET ${column} = CASE WHEN ${jsonValidCheck} = 0 THEN ${column} ELSE json_remove(${safeCol}, ${placeholders}) END${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
+          sql = `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN COALESCE(${jsonValidCheck}, 0) = 0 THEN ${safeColumn} ELSE json_remove(${safeCol}, ${placeholders}) END${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
           queryParams.push(...paths, ...whereParams);
         }
 
@@ -683,14 +872,14 @@ export function createJsonRemoveTool(adapter: SqliteAdapter): ToolDefinition {
               {
                 conflictType: "version_mismatch_or_not_found",
                 suggestion: "Verify the row exists and the version matches.",
-              }
-            )
+              },
+            ),
           );
         }
 
         return {
           success: true,
-          message: `Removed value(s) at ${paths.join(", ")} from ${table}.${column}`,
+          message: `Removed value(s) at ${paths.join(", ")} from ${safeTable}.${safeColumn}`,
           rowsAffected: result.rowsAffected,
           ...(result.rowsAffected === 0
             ? {

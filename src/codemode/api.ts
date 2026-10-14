@@ -374,7 +374,7 @@ function normalizeParams(
 
   // Array mapping — map positional args to named params
   const result: Record<string, unknown> = {};
-  const objectParams = new Set(["data", "value", "otherColumns", "mergeData", "metadata", "json", "filterPaths", "parameters", "params", "additionalData", "conditions", "baseline", "target"]);
+  const objectParams = new Set(["data", "value", "sets", "otherColumns", "mergeData", "metadata", "json", "filterPaths", "parameters", "params", "additionalData", "conditions", "baseline", "target"]);
 
   let effectiveParamMapping = paramMapping;
   if (methodName === "dbstat" && typeof args[0] === "boolean") {
@@ -1197,6 +1197,82 @@ function normalizeParams(
   }
 
   if (
+    methodName === "set" ||
+    methodName === "put" ||
+    scopedKey === "json.set" ||
+    scopedKey === "json.put" ||
+    (groupName === "json" && methodName === "update") ||
+    scopedKey === "json.update"
+  ) {
+    const isSetMethod =
+      methodName === "set" ||
+      methodName === "put" ||
+      scopedKey === "json.set" ||
+      scopedKey === "json.put";
+    const isSetsArg =
+      isSetMethod &&
+      ((Array.isArray(args[2]) &&
+        args[2].length > 0 &&
+        args[2].every(
+          (item) => isRecord(item) && typeof item["path"] === "string",
+        )) ||
+        (isRecord(args[2]) &&
+          ((typeof args[2]["path"] === "string" && "value" in args[2]) ||
+            (Object.keys(args[2]).length > 0 &&
+              Object.keys(args[2]).every((k) => k.startsWith("$"))))));
+    const dynamicMapping: string[] = isSetsArg
+      ? ["table", "column", "sets"]
+      : ["table", "column", "path", "value"];
+    const startIdx = isSetsArg ? 3 : 4;
+    const restKeys = ["conditions", "expectedVersion"];
+    for (let i = startIdx; i < args.length; i++) {
+      const arg = args[i];
+      if (
+        typeof arg === "number" &&
+        !dynamicMapping.includes("expectedVersion")
+      ) {
+        dynamicMapping.push("expectedVersion");
+      } else if (!dynamicMapping.includes("conditions")) {
+        dynamicMapping.push("conditions");
+      } else {
+        const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+        if (fallback !== undefined) dynamicMapping.push(fallback);
+      }
+    }
+    effectiveParamMapping = dynamicMapping;
+  }
+
+  if (
+    methodName === "remove" ||
+    scopedKey === "json.remove" ||
+    (groupName === "json" && methodName === "delete") ||
+    scopedKey === "json.delete"
+  ) {
+    const isPathsArray = Array.isArray(args[2]);
+    const dynamicMapping: string[] = [
+      "table",
+      "column",
+      isPathsArray ? "paths" : "path",
+    ];
+    const restKeys = ["conditions", "expectedVersion"];
+    for (let i = 3; i < args.length; i++) {
+      const arg = args[i];
+      if (
+        typeof arg === "number" &&
+        !dynamicMapping.includes("expectedVersion")
+      ) {
+        dynamicMapping.push("expectedVersion");
+      } else if (!dynamicMapping.includes("conditions")) {
+        dynamicMapping.push("conditions");
+      } else {
+        const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+        if (fallback !== undefined) dynamicMapping.push(fallback);
+      }
+    }
+    effectiveParamMapping = dynamicMapping;
+  }
+
+  if (
     methodName === "createJsonCollection" ||
     scopedKey === "json.createJsonCollection" ||
     methodName === "collection" ||
@@ -1374,7 +1450,7 @@ function normalizeParams(
       }
       if (key === "value") {
         if (
-          "sets" in arg ||
+          ("sets" in arg && Array.isArray(arg.sets)) ||
           (("value" in arg || "newValue" in arg || "new_value" in arg) &&
             ("conditions" in arg ||
               "condition" in arg ||
@@ -1459,6 +1535,9 @@ function normalizeParams(
                     "offset",
                     "paths",
                     "path",
+                    "jsonPath",
+                    "jsonPaths",
+                    "keys",
                     "selectPaths",
                     "selectPath",
                     "filterPaths",
@@ -1491,8 +1570,12 @@ function normalizeParams(
                     "mergeData",
                     "patch",
                     "data",
+                    "value",
+                    "newValue",
                     "values",
                     "set",
+                    "sets",
+                    "entries",
                     "updates",
                     "rowId",
                     "idColumn",
