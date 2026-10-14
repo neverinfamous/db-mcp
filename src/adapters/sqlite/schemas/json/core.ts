@@ -3,14 +3,6 @@ import { z } from "zod";
 import { RowRecordSchema } from "../common.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 
-const coerceNumber = (val: unknown): unknown => {
-  if (typeof val === "string") {
-    if (val.trim() === "") return undefined;
-    const num = Number(val);
-    return isNaN(num) ? val : num;
-  }
-  return val;
-};
 export const JsonInsertOutputSchema = z
   .object({
     success: z.boolean(),
@@ -123,33 +115,72 @@ export const JsonUpdateSchema = z.object({
   ),
 });
 
+const coercePathsArray = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    return [val];
+  }
+  return val;
+};
+
 export const JsonSelectSchema = z.object({
-  table: z.string().describe("Table name"),
-  column: z.string().describe("JSON column name"),
-  paths: z.array(z.string()).max(100).optional().describe("JSON paths to extract"),
+  table: z
+    .string()
+    .min(1, "Table name is required")
+    .refine((t) => t.trim().length > 0, {
+      message: "Table name cannot be empty",
+    })
+    .describe("Table name"),
+  column: z
+    .string()
+    .min(1, "Column name is required")
+    .refine((c) => c.trim().length > 0, {
+      message: "Column name cannot be empty",
+    })
+    .describe("JSON column name"),
+  paths: z
+    .preprocess(coercePathsArray, z.array(z.string()).max(100).optional())
+    .describe("JSON paths to extract"),
   conditions: z
     .preprocess(
       normalizeConditions,
-      z.array(WhereConditionSchema).optional(),
+      z
+        .array(WhereConditionSchema)
+        .min(1, "conditions cannot be empty when provided")
+        .optional(),
     )
     .describe("Optional WHERE conditions"),
   whereClause: z
     .string()
+    .refine((w) => w.trim().length > 0, {
+      message: "WHERE clause cannot be empty",
+    })
     .optional()
     .describe("Optional SQL WHERE clause for complex conditions (e.g. using json_extract)"),
   offset: z.preprocess(
-    coerceNumber,
+    coerceDecimalInteger,
     z.number().int().min(0).optional().default(0),
   ),
   limit: z.preprocess(
-    coerceNumber,
+    coerceDecimalInteger,
     z.number().int().min(1).max(10000).optional().default(100),
   ),
 });
 
 export const JsonQuerySchema = z.object({
-  table: z.string().describe("Table name"),
-  column: z.string().describe("JSON column name"),
+  table: z
+    .string()
+    .min(1, "Table name is required")
+    .refine((t) => t.trim().length > 0, {
+      message: "Table name cannot be empty",
+    })
+    .describe("Table name"),
+  column: z
+    .string()
+    .min(1, "Column name is required")
+    .refine((c) => c.trim().length > 0, {
+      message: "Column name cannot be empty",
+    })
+    .describe("JSON column name"),
   filterPaths: z
     .preprocess((val) => {
       if (typeof val === "string") {
@@ -163,23 +194,31 @@ export const JsonQuerySchema = z.object({
     }, z.record(z.string(), z.unknown(), { message: "filterPaths must be a JSON object" }))
     .optional()
     .describe("Path-value filters"),
-  selectPaths: z.array(z.string()).max(100).optional().describe("Paths to select"),
+  selectPaths: z
+    .preprocess(coercePathsArray, z.array(z.string()).max(100).optional())
+    .describe("Paths to select"),
   conditions: z
     .preprocess(
       normalizeConditions,
-      z.array(WhereConditionSchema).optional(),
+      z
+        .array(WhereConditionSchema)
+        .min(1, "conditions cannot be empty when provided")
+        .optional(),
     )
     .describe("Optional WHERE conditions to combine with filterPaths"),
   whereClause: z
     .string()
+    .refine((w) => w.trim().length > 0, {
+      message: "WHERE clause cannot be empty",
+    })
     .optional()
     .describe("Optional SQL WHERE clause for complex conditions (e.g. using json_extract)"),
   offset: z.preprocess(
-    coerceNumber,
+    coerceDecimalInteger,
     z.number().int().min(0).optional().default(0),
   ),
   limit: z.preprocess(
-    coerceNumber,
+    coerceDecimalInteger,
     z.number().int().min(1).max(10000).optional().default(100),
   ),
 });

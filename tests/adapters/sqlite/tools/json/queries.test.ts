@@ -155,6 +155,112 @@ describe("JSON Query Tools", () => {
 
       expect(result.success).toBe(true);
     });
+
+    it("should support single-string paths, aliases, and special JSONPath column names", async () => {
+      await adapter.executeWriteQuery(
+        `INSERT INTO documents (id, data) VALUES
+         (4, '{"@id": "u4", "$schema": "v1", "arr": [10, 20], "a\\"b": "quoted"}')`,
+      );
+
+      const singlePathRes = (await tools.get("sqlite_json_select")?.({
+        tableName: "documents",
+        columnName: "data",
+        selectPath: "$.@id",
+        where: "id = 4",
+      })) as {
+        success: boolean;
+        rowCount: number;
+        rows: Record<string, unknown>[];
+      };
+      expect(singlePathRes.success).toBe(true);
+      expect(singlePathRes.rows[0]?.["@id"]).toBe("u4");
+
+      const specialAliasesRes = (await tools.get("sqlite_json_select")?.({
+        table: "documents",
+        column: "data",
+        paths: ["$.@id", "$.$schema", "$.arr[#-1]", '$."a\\"b"'],
+        conditions: "id = 4",
+      })) as {
+        success: boolean;
+        rowCount: number;
+        rows: Record<string, unknown>[];
+      };
+      expect(specialAliasesRes.success).toBe(true);
+      expect(specialAliasesRes.rows[0]).toEqual({
+        "@id": "u4",
+        $schema: "v1",
+        "item_#-1": 20,
+        'a"b': "quoted",
+      });
+    });
+
+    it("should handle dotted tables, dotted columns, table-qualified columns, and corrupt blobs", async () => {
+      await adapter.executeWriteQuery(
+        `CREATE TABLE "dot.docs" (id INTEGER PRIMARY KEY, "my.data" BLOB)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO "dot.docs" (id, "my.data") VALUES (1, '{"ok": true}'), (2, X'FF00FF00')`,
+      );
+
+      const dottedRes = (await tools.get("sqlite_json_select")?.({
+        table: "dot.docs",
+        column: "my.data",
+      })) as {
+        success: boolean;
+        rowCount: number;
+        rows: Record<string, unknown>[];
+      };
+      expect(dottedRes.success).toBe(true);
+      expect(dottedRes.rowCount).toBe(2);
+      expect(dottedRes.rows[0]?.["my.data"]).toEqual({ ok: true });
+      expect(dottedRes.rows[1]?.["my.data"]).toBeNull();
+
+      const qualifiedRes = (await tools.get("sqlite_json_select")?.({
+        table: "documents",
+        column: "documents.data",
+        conditions: [{ column: "documents.id", operator: "=", value: 1 }],
+      })) as {
+        success: boolean;
+        rowCount: number;
+        rows: Record<string, unknown>[];
+      };
+      expect(qualifiedRes.success).toBe(true);
+      expect(qualifiedRes.rowCount).toBe(1);
+    });
+
+    it("should reject hex limit, empty conditions, whitespace whereClause, and nonexistent condition column", async () => {
+      const hexLimit = (await tools.get("sqlite_json_select")?.({
+        table: "documents",
+        column: "data",
+        limit: "0x02",
+      })) as { success: boolean; code: string };
+      expect(hexLimit.success).toBe(false);
+      expect(hexLimit.code).toBe("VALIDATION_ERROR");
+
+      const emptyConds = (await tools.get("sqlite_json_select")?.({
+        table: "documents",
+        column: "data",
+        conditions: [],
+      })) as { success: boolean; code: string };
+      expect(emptyConds.success).toBe(false);
+      expect(emptyConds.code).toBe("VALIDATION_ERROR");
+
+      const wsWhere = (await tools.get("sqlite_json_select")?.({
+        table: "documents",
+        column: "data",
+        whereClause: "   ",
+      })) as { success: boolean; code: string };
+      expect(wsWhere.success).toBe(false);
+      expect(wsWhere.code).toBe("VALIDATION_ERROR");
+
+      const badCondCol = (await tools.get("sqlite_json_select")?.({
+        table: "documents",
+        column: "data",
+        conditions: [{ column: "missing_col", operator: "=", value: 1 }],
+      })) as { success: boolean; code: string };
+      expect(badCondCol.success).toBe(false);
+      expect(badCondCol.code).toBe("COLUMN_NOT_FOUND");
+    });
   });
 
   describe("sqlite_json_query", () => {
@@ -239,6 +345,38 @@ describe("JSON Query Tools", () => {
 
       expect(result.success).toBe(false);
       expect(result.error).toContain("JSON path must start with $");
+    });
+
+    it("should match object filterPaths regardless of key order and reject non-finite numbers", async () => {
+      const keyOrderRes = (await tools.get("sqlite_json_query")?.({
+        tableName: "documents",
+        columnName: "documents.data",
+        filters: { $: { price: 100, category: "tech" } },
+        paths: "$.category",
+      })) as {
+        success: boolean;
+        rowCount: number;
+        rows: Record<string, unknown>[];
+      };
+      expect(keyOrderRes.success).toBe(true);
+      expect(keyOrderRes.rowCount).toBe(1);
+      expect(keyOrderRes.rows[0]?.category).toBe("tech");
+
+      const nanFilter = (await tools.get("sqlite_json_query")?.({
+        table: "documents",
+        column: "data",
+        filterPaths: { "$.price": Number.NaN },
+      })) as { success: boolean; code: string };
+      expect(nanFilter.success).toBe(false);
+      expect(nanFilter.code).toBe("VALIDATION_ERROR");
+
+      const infFilter = (await tools.get("sqlite_json_query")?.({
+        table: "documents",
+        column: "data",
+        filterPaths: { "$.price": Number.POSITIVE_INFINITY },
+      })) as { success: boolean; code: string };
+      expect(infFilter.success).toBe(false);
+      expect(infFilter.code).toBe("VALIDATION_ERROR");
     });
   });
 

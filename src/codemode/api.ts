@@ -1048,6 +1048,55 @@ function normalizeParams(
     effectiveParamMapping = dynamicMapping;
   }
 
+  if (
+    methodName === "select" ||
+    scopedKey === "json.select" ||
+    (groupName === "json" && methodName === "query") ||
+    scopedKey === "json.query"
+  ) {
+    const isQueryMethod =
+      methodName === "query" || scopedKey === "json.query";
+    const pathsKey = isQueryMethod ? "selectPaths" : "paths";
+    const dynamicMapping: string[] = ["table", "column"];
+    const restKeys = isQueryMethod
+      ? ["filterPaths", "selectPaths", "conditions", "limit", "offset"]
+      : ["paths", "conditions", "limit", "offset"];
+    for (let i = 2; i < args.length; i++) {
+      const arg = args[i];
+      if (typeof arg === "number") {
+        if (!dynamicMapping.includes("limit")) {
+          dynamicMapping.push("limit");
+        } else if (!dynamicMapping.includes("offset")) {
+          dynamicMapping.push("offset");
+        }
+      } else if (
+        Array.isArray(arg) &&
+        arg.every((item) => typeof item === "string") &&
+        !dynamicMapping.includes(pathsKey)
+      ) {
+        dynamicMapping.push(pathsKey);
+      } else if (
+        typeof arg === "string" &&
+        arg.trim().startsWith("$") &&
+        !dynamicMapping.includes(pathsKey)
+      ) {
+        dynamicMapping.push(pathsKey);
+      } else if (
+        isQueryMethod &&
+        isRecord(arg) &&
+        !dynamicMapping.includes("filterPaths")
+      ) {
+        dynamicMapping.push("filterPaths");
+      } else if (!dynamicMapping.includes("conditions")) {
+        dynamicMapping.push("conditions");
+      } else {
+        const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+        if (fallback !== undefined) dynamicMapping.push(fallback);
+      }
+    }
+    effectiveParamMapping = dynamicMapping;
+  }
+
   let posCount = 0;
   for (let i = 0; i < effectiveParamMapping.length && i < args.length; i++) {
     const key = effectiveParamMapping[i];
@@ -1058,6 +1107,39 @@ function normalizeParams(
       // If the expected parameter is not typically an object, treat this as the options object
       if (key === undefined || !objectParams.has(key)) {
         break; // Stop positional mapping, handle as options
+      }
+      if (key === "filterPaths") {
+        const argKeys = Object.keys(arg);
+        const jsonQueryOptionKeys = new Set([
+          "table",
+          "tableName",
+          "name",
+          "column",
+          "columnName",
+          "col",
+          "filterPaths",
+          "filter_paths",
+          "filters",
+          "selectPaths",
+          "select_paths",
+          "selectPath",
+          "select_path",
+          "paths",
+          "path",
+          "conditions",
+          "condition",
+          "where",
+          "whereClause",
+          "where_clause",
+          "limit",
+          "offset",
+        ]);
+        if (
+          argKeys.length > 0 &&
+          argKeys.every((k) => jsonQueryOptionKeys.has(k))
+        ) {
+          break; // It contains tool options rather than filterPaths map
+        }
       }
       if (
         key === "target" &&
@@ -1210,6 +1292,13 @@ function normalizeParams(
                     "unit",
                     "distinct",
                     "limit",
+                    "offset",
+                    "paths",
+                    "path",
+                    "selectPaths",
+                    "selectPath",
+                    "filterPaths",
+                    "filters",
                     "threshold",
                     "vectorColumn",
                     "queryVector",

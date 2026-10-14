@@ -192,7 +192,7 @@ Files that provide shared logic but do **not** register tools:
 | `core/tables.ts`                 | Also exports `isSpatialiteSystemTable()`, `isSpatialiteSystemView()`, `isSpatialiteSystemIndex()` — used by core + introspection tools for `excludeSystemTables` filtering |
 | `column-validation.ts`           | `validateColumnExists()`, `validateTableExists()` — used by geo, stats, text, FTS, window, json                                                                            |
 | `json-operations/helpers.ts`     | JSON path/value normalization                                                                                                                                              |
-| `json-helpers/helpers.ts`        | JSON helper utilities                                                                                                                                                      |
+| `json-helpers/helpers.ts`        | JSON helper utilities (`extractColumnNameFromPath`, `getUniqueColumnNames`, `isDateObject`, `serializeJson`)                                                               |
 | `text/helpers.ts`                | Text processing shared logic                                                                                                                                               |
 | `text/fts-utils.ts`              | FTS5 availability check (`isFts5Available`) and error formatting (`createFts5UnavailableError`)                                                                            |
 | `stats/helpers.ts`               | Stats calculation utilities                                                                                                                                                |
