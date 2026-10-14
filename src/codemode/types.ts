@@ -113,7 +113,7 @@ export const DEFAULT_SECURITY_CONFIG: SecurityConfig = {
   maxResultSize: 10 * 1024 * 1024, // 10MB
   blockedPatterns: [
     /\brequire\s*\(/, // No require()
-    /\bimport\s*\(/, // No dynamic import()
+    /(?<!\.\s*)\bimport\s*\(/, // No dynamic import() (allow obj.import() method calls)
     /\bprocess\./, // No process access
     /\bglobal\./, // No global access
     /\bglobalThis\./, // No globalThis access

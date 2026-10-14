@@ -1,0 +1,377 @@
+/**
+ * SpatiaLite Import Validation & Data Processing Helpers
+ */
+
+import { isArrayBuffer, isRecord } from "../../../../utils/type-guards.js";
+import { resolveSpatialColumn } from "./identifiers.js";
+
+export const VALID_WKT_TYPES = [
+  "POINT",
+  "LINESTRING",
+  "POLYGON",
+  "MULTIPOINT",
+  "MULTILINESTRING",
+  "MULTIPOLYGON",
+  "GEOMETRYCOLLECTION",
+  "CIRCULARSTRING",
+  "COMPOUNDCURVE",
+  "CURVEPOLYGON",
+  "MULTICURVE",
+  "MULTISURFACE",
+  "POLYHEDRALSURFACE",
+  "TRIANGLE",
+  "TIN",
+] as const;
+
+export const VALID_GEOJSON_GEOMETRY_TYPES = [
+  "Point",
+  "MultiPoint",
+  "LineString",
+  "MultiLineString",
+  "Polygon",
+  "MultiPolygon",
+  "GeometryCollection",
+] as const;
+
+export interface GeoJsonFeatureToImport {
+  geomStr: string;
+  additionalData: Record<string, unknown>;
+}
+
+/**
+ * Merge base `additionalData` with GeoJSON Feature `properties`, deduplicating
+ * keys case-insensitively (and across table-qualified column aliases).
+ */
+export function mergeAdditionalData(
+  baseData: Record<string, unknown> | undefined,
+  overrideProps: Record<string, unknown>,
+  tableName: string,
+): Record<string, unknown> {
+  if (!baseData || Object.keys(baseData).length === 0) {
+    return { ...overrideProps };
+  }
+  const byNormLower = new Map<string, { key: string; value: unknown }>();
+  for (const [k, v] of Object.entries(baseData)) {
+    let normLower = k.toLowerCase();
+    try {
+      normLower = resolveSpatialColumn(k, tableName).colName.toLowerCase();
+    } catch {
+      // Let processAdditionalData report invalid column names
+    }
+    byNormLower.set(normLower, { key: k, value: v });
+  }
+  for (const [k, v] of Object.entries(overrideProps)) {
+    let normLower = k.toLowerCase();
+    try {
+      normLower = resolveSpatialColumn(k, tableName).colName.toLowerCase();
+    } catch {
+      // Let processAdditionalData report invalid column names
+    }
+    byNormLower.set(normLower, { key: k, value: v });
+  }
+  const merged: Record<string, unknown> = {};
+  for (const entry of byNormLower.values()) {
+    merged[entry.key] = entry.value;
+  }
+  return merged;
+}
+
+/**
+ * Parse and validate GeoJSON string into an array of features to import.
+ */
+export function parseGeoJsonFeatures(
+  rawJson: string,
+  baseAdditionalData: Record<string, unknown> | undefined,
+  pragmaTable: string,
+): GeoJsonFeatureToImport[] {
+  const parsed: unknown = JSON.parse(rawJson);
+  if (parsed === null || typeof parsed !== "object") {
+    throw new Error("Must be a JSON object");
+  }
+
+  // Arrays fall through to the "Invalid or missing GeoJSON type" error below
+  const obj: Record<string, unknown> = isRecord(parsed) ? parsed : {};
+  const featuresToImport: GeoJsonFeatureToImport[] = [];
+
+  if (obj["type"] === "FeatureCollection") {
+    const features = obj["features"];
+    if (!Array.isArray(features)) {
+      throw new Error("FeatureCollection missing features array");
+    }
+    for (const f of features) {
+      if (!isRecord(f) || f["type"] !== "Feature") {
+        throw new Error("Invalid feature in FeatureCollection");
+      }
+      const geometry = f["geometry"];
+      if (geometry === undefined) {
+        throw new Error("Feature missing geometry member");
+      }
+      if (geometry !== null && !isRecord(geometry)) {
+        throw new Error("Feature geometry must be an object or null");
+      }
+      const featProps = f["properties"];
+      if (
+        featProps !== undefined &&
+        featProps !== null &&
+        !isRecord(featProps)
+      ) {
+        throw new Error("Feature properties must be an object or null");
+      }
+      const featAdditionalData = isRecord(featProps)
+        ? mergeAdditionalData(baseAdditionalData, featProps, pragmaTable)
+        : { ...(baseAdditionalData ?? {}) };
+      featuresToImport.push({
+        geomStr: geometry === null ? "null" : JSON.stringify(geometry),
+        additionalData: featAdditionalData,
+      });
+    }
+  } else if (obj["type"] === "Feature") {
+    if (obj["geometry"] === undefined) {
+      throw new Error("Feature missing geometry member");
+    }
+    if (obj["geometry"] !== null && !isRecord(obj["geometry"])) {
+      throw new Error("Feature geometry must be an object or null");
+    }
+    const featProps = obj["properties"];
+    if (featProps !== undefined && featProps !== null && !isRecord(featProps)) {
+      throw new Error("Feature properties must be an object or null");
+    }
+    const featAdditionalData = isRecord(featProps)
+      ? mergeAdditionalData(baseAdditionalData, featProps, pragmaTable)
+      : { ...(baseAdditionalData ?? {}) };
+    featuresToImport.push({
+      geomStr:
+        obj["geometry"] === null ? "null" : JSON.stringify(obj["geometry"]),
+      additionalData: featAdditionalData,
+    });
+  } else {
+    const typeVal = obj["type"];
+    if (
+      typeof typeVal !== "string" ||
+      !VALID_GEOJSON_GEOMETRY_TYPES.some((t) => t === typeVal)
+    ) {
+      throw new Error("Invalid or missing GeoJSON type");
+    }
+    if (
+      typeVal === "GeometryCollection" &&
+      !Array.isArray(obj["geometries"])
+    ) {
+      throw new Error("Missing or invalid geometries array");
+    }
+    if (
+      typeVal !== "GeometryCollection" &&
+      !Array.isArray(obj["coordinates"])
+    ) {
+      throw new Error("Missing or invalid coordinates array");
+    }
+    featuresToImport.push({
+      geomStr: JSON.stringify(obj),
+      additionalData: baseAdditionalData ?? {},
+    });
+  }
+
+  return featuresToImport;
+}
+
+/**
+ * Parse and validate WKT or EWKT string before passing to SpatiaLite.
+ */
+export function parseWktGeometry(rawWkt: string):
+  | { ok: true; wkt: string; isEWKT: boolean }
+  | { ok: false; error: string } {
+  const trimmedRaw = rawWkt.trim();
+  const trimmedData = trimmedRaw.toUpperCase();
+
+  if (/^SRID\b/i.test(trimmedRaw) || trimmedData.startsWith("SRID=")) {
+    const ewktMatch = /^SRID\s*=\s*(-?\d+)\s*;\s*([\s\S]+)$/i.exec(trimmedRaw);
+    if (!ewktMatch) {
+      const preview =
+        rawWkt.length > 50 ? rawWkt.substring(0, 50) + "..." : rawWkt;
+      return {
+        ok: false,
+        error: `Invalid WKT geometry: '${preview}' could not be parsed`,
+      };
+    }
+    const embeddedSrid = Number(ewktMatch[1]);
+    const wktBody = (ewktMatch[2] ?? "").trim();
+    const bodyUpper = wktBody.toUpperCase();
+    if (
+      !Number.isInteger(embeddedSrid) ||
+      embeddedSrid < -1 ||
+      embeddedSrid > 9999999 ||
+      !VALID_WKT_TYPES.some((t) => bodyUpper.startsWith(t))
+    ) {
+      return {
+        ok: false,
+        error: "Invalid WKT geometry: missing valid geometry type",
+      };
+    }
+    return {
+      ok: true,
+      wkt: `SRID=${String(embeddedSrid)};${wktBody}`,
+      isEWKT: true,
+    };
+  }
+
+  if (!VALID_WKT_TYPES.some((t) => trimmedData.startsWith(t))) {
+    return {
+      ok: false,
+      error: "Invalid WKT geometry: missing valid geometry type",
+    };
+  }
+
+  return {
+    ok: true,
+    wkt: rawWkt,
+    isEWKT: false,
+  };
+}
+
+/**
+ * Process and validate `additionalData` columns and values for parameterized INSERT.
+ */
+export function processAdditionalData(
+  additionalData: Record<string, unknown>,
+  geometryColumn: string,
+  tableName: string,
+  columns: string[],
+  placeholders: string[],
+  insertParams: unknown[],
+): { success: true } | { success: false; error: string } {
+  const seenColumns = new Set<string>();
+  for (const [key, value] of Object.entries(additionalData)) {
+    let colInfo: { sqlIdent: string; colName: string };
+    try {
+      colInfo = resolveSpatialColumn(key, tableName);
+    } catch (e) {
+      return {
+        success: false,
+        error: e instanceof Error ? e.message : "Invalid column name",
+      };
+    }
+    const lowerCol = colInfo.colName.toLowerCase();
+    if (lowerCol === geometryColumn.toLowerCase()) {
+      return {
+        success: false,
+        error: `Additional data cannot contain the geometry column '${key}'.`,
+      };
+    }
+    if (seenColumns.has(lowerCol)) {
+      return {
+        success: false,
+        error: `Duplicate column '${colInfo.colName}' in additional data.`,
+      };
+    }
+    seenColumns.add(lowerCol);
+    columns.push(colInfo.sqlIdent);
+    placeholders.push("?");
+    let finalValue = value;
+    if (finalValue === undefined) {
+      finalValue = null;
+    }
+    if (typeof finalValue === "number" && !Number.isFinite(finalValue)) {
+      return {
+        success: false,
+        error: `Invalid numeric value for column '${key}': must be a finite number`,
+      };
+    }
+    if (finalValue !== null && typeof finalValue === "object") {
+      if (Buffer.isBuffer(finalValue)) {
+        // leave as is
+      } else if (isArrayBuffer(finalValue)) {
+        finalValue = Buffer.from(finalValue);
+      } else if (ArrayBuffer.isView(finalValue)) {
+        finalValue = Buffer.from(
+          finalValue.buffer,
+          finalValue.byteOffset,
+          finalValue.byteLength,
+        );
+      } else if (
+        Object.prototype.toString.call(finalValue) === "[object Uint8Array]"
+      ) {
+        // Fallback for strange realms
+        const arr = finalValue as unknown;
+        if (ArrayBuffer.isView(arr)) {
+          finalValue = Buffer.from(arr.buffer, arr.byteOffset, arr.byteLength);
+        }
+      } else if (
+        finalValue !== null &&
+        typeof finalValue === "object" &&
+        "type" in finalValue &&
+        finalValue.type === "Buffer"
+      ) {
+        if (!("data" in finalValue)) {
+          return {
+            success: false,
+            error: `Invalid buffer data format for column: '${key}': missing data`,
+          };
+        }
+        if (Array.isArray(finalValue.data)) {
+          if (
+            !finalValue.data.every(
+              (n) =>
+                typeof n === "number" &&
+                Number.isInteger(n) &&
+                n >= 0 &&
+                n <= 255,
+            )
+          ) {
+            return {
+              success: false,
+              error: `Invalid buffer data format for column: '${key}': data array must contain only bytes (0-255)`,
+            };
+          }
+          finalValue = Buffer.from(finalValue.data);
+        } else if (typeof finalValue.data === "string") {
+          const cleanBase64 = finalValue.data.replace(/\s+/g, "");
+          const isBase64 =
+            /^[A-Za-z0-9+/_-]*={0,2}$/.test(cleanBase64) &&
+            (cleanBase64.length % 4 === 0 ||
+              cleanBase64.length % 4 === 2 ||
+              cleanBase64.length % 4 === 3);
+          if (!isBase64) {
+            return {
+              success: false,
+              error: `Invalid buffer data format for column: '${key}': invalid base64`,
+            };
+          }
+          finalValue = Buffer.from(cleanBase64, "base64");
+        } else {
+          return {
+            success: false,
+            error: `Invalid buffer data format for column: '${key}'`,
+          };
+        }
+      } else if (
+        finalValue instanceof Date ||
+        Object.prototype.toString.call(finalValue) === "[object Date]"
+      ) {
+        const timeValue =
+          finalValue instanceof Date
+            ? finalValue.getTime()
+            : Date.prototype.getTime.call(finalValue);
+        if (isNaN(timeValue)) {
+          return {
+            success: false,
+            error: `Invalid date value for column: '${key}'`,
+          };
+        }
+        finalValue =
+          finalValue instanceof Date
+            ? finalValue.toISOString()
+            : Date.prototype.toISOString.call(finalValue);
+      } else {
+        try {
+          finalValue = JSON.stringify(finalValue);
+        } catch (e) {
+          return {
+            success: false,
+            error: `Invalid JSON for column '${key}': ${e instanceof Error ? e.message : String(e)}`,
+          };
+        }
+      }
+    }
+    insertParams.push(finalValue);
+  }
+  return { success: true };
+}

@@ -786,6 +786,7 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
   "geo.spatialiteImport": ["tableName", "format", "data", "additionalData"],
   spatialiteImport: ["tableName", "format", "data", "additionalData"],
   "geo.import": ["tableName", "format", "data", "additionalData"],
+  import: ["tableName", "format", "data", "additionalData"],
 
   // Admin
   integrityCheck: ["tableName", "maxErrors"],

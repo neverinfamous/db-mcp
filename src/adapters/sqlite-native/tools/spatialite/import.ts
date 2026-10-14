@@ -1,10 +1,24 @@
 import type { RequestContext, ToolDefinition } from "../../../../types/index.js";
 import { writeFs } from "../../../../utils/annotations.js";
-import { formatHandlerError, ValidationError } from "../../../../utils/errors/index.js";
-import { sanitizeIdentifier, validateIdentifier } from "../../../../utils/index.js";
-import { isRecord, isArrayBuffer } from "../../../../utils/type-guards.js";
+import {
+  formatHandlerError,
+  ResourceNotFoundError,
+  ValidationError,
+} from "../../../../utils/errors/index.js";
+import { isRecord } from "../../../../utils/type-guards.js";
 import { SpatialiteImportOutputSchema } from "../../../sqlite/schemas/index.js";
+import { resolveAliases } from "../../../sqlite/types.js";
 import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
+import {
+  resolveSpatialColumn,
+  resolveSpatialTable,
+  type ResolvedSpatialTable,
+} from "./identifiers.js";
+import {
+  parseGeoJsonFeatures,
+  parseWktGeometry,
+  processAdditionalData,
+} from "./import-helpers.js";
 import { ensureSpatialite } from "./loader.js";
 import { SpatialImportSchema, VALID_FORMATS } from "./schemas.js";
 
@@ -12,7 +26,7 @@ import { SpatialImportSchema, VALID_FORMATS } from "./schemas.js";
  * Import spatial data
  */
 export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefinition {
-    return {
+  return {
     name: "sqlite_spatialite_import",
     description:
       "Import geometry data from WKT or GeoJSON into a spatial table.",
@@ -23,11 +37,36 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
     annotations: writeFs("SpatiaLite Import"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = SpatialImportSchema.parse(params);
+        const aliased = resolveAliases(params, {
+          table: "tableName",
+          name: "tableName",
+          type: "format",
+          geometry: "data",
+          geom: "data",
+          wkt: "data",
+          geojson: "data",
+          geomColumn: "geometryColumn",
+          column: "geometryColumn",
+          properties: "additionalData",
+          attributes: "additionalData",
+          values: "additionalData",
+          extra: "additionalData",
+        });
+        if (isRecord(aliased) && aliased["format"] === undefined) {
+          if (isRecord(params) && params["wkt"] !== undefined) {
+            aliased["format"] = "wkt";
+          } else if (
+            (isRecord(params) && params["geojson"] !== undefined) ||
+            isRecord(aliased["data"])
+          ) {
+            aliased["format"] = "geojson";
+          }
+        }
+        const input = SpatialImportSchema.parse(aliased);
 
         ensureSpatialite(adapter);
 
-        const formatLower = input.format.toLowerCase();
+        const formatLower = input.format.trim().toLowerCase();
         // Handler-level enum validation (schema uses z.string() to avoid SDK raw MCP errors)
         if (!VALID_FORMATS.some((format) => format === formatLower)) {
           return {
@@ -40,10 +79,14 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
         }
         input.format = formatLower;
 
-        // Use canonical identifier validation (CWE-89 remediation)
+        let tableInfo: ResolvedSpatialTable;
+        let geomColInfo: { sqlIdent: string; colName: string };
         try {
-          validateIdentifier(input.tableName);
-          validateIdentifier(input.geometryColumn);
+          tableInfo = await resolveSpatialTable(adapter, input.tableName);
+          geomColInfo = resolveSpatialColumn(
+            input.geometryColumn,
+            tableInfo.pragmaTable,
+          );
         } catch (e) {
           return {
             success: false,
@@ -55,92 +98,100 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
         }
 
         // M-1b: Use parameterized queries for all user data (CWE-89 remediation)
-        let wkt: string;
         let successMessage: string;
         let totalRowsAffected = 0;
 
         if (input.format === "geojson") {
           // Parse GeoJSON and convert with SRID
           try {
-            // Validate JSON to ensure it's valid GeoJSON
-            const parsed: unknown = JSON.parse(input.data);
-            if (parsed === null || typeof parsed !== 'object') {
-              throw new Error("Must be a JSON object");
-            }
-            
-            // Arrays fall through to the "Invalid or missing GeoJSON type" error below
-            const obj: Record<string, unknown> = isRecord(parsed) ? parsed : {};
-            const featuresToImport: { geomStr: string, additionalData: Record<string, unknown> }[] = [];
+            const featuresToImport = parseGeoJsonFeatures(
+              input.data,
+              input.additionalData,
+              tableInfo.pragmaTable,
+            );
 
-            if (obj['type'] === 'FeatureCollection') {
-              const features = obj['features'];
-              if (!Array.isArray(features)) {
-                throw new Error("FeatureCollection missing features array");
-              }
-              for (const f of features) {
-                if (!isRecord(f) || f['type'] !== 'Feature') {
-                  throw new Error("Invalid feature in FeatureCollection");
+            if (featuresToImport.length === 0) {
+              const checkCols: string[] = [];
+              if (
+                input.additionalData &&
+                Object.keys(input.additionalData).length > 0
+              ) {
+                const addResult = processAdditionalData(
+                  input.additionalData,
+                  geomColInfo.colName,
+                  tableInfo.pragmaTable,
+                  checkCols,
+                  [],
+                  [],
+                );
+                if (!addResult.success) {
+                  throw new Error(addResult.error);
                 }
-                const geometry = f['geometry'];
-                if (geometry === undefined) {
-                  throw new Error("Feature missing geometry member");
+              }
+              const pragmaRes = await adapter.executeReadQuery(
+                "SELECT name FROM pragma_table_info(?, ?)",
+                [tableInfo.pragmaTable, tableInfo.pragmaSchema],
+              );
+              const existingCols = (pragmaRes.rows ?? [])
+                .map((r) =>
+                  typeof r["name"] === "string" ? r["name"].toLowerCase() : "",
+                )
+                .filter((n) => n !== "");
+              if (existingCols.length === 0) {
+                throw new ResourceNotFoundError(
+                  `Table '${tableInfo.pragmaTable}' not found`,
+                  "TABLE_NOT_FOUND",
+                  {
+                    resourceType: "table",
+                    resourceName: tableInfo.pragmaTable,
+                  },
+                );
+              }
+              if (!existingCols.includes(geomColInfo.colName.toLowerCase())) {
+                throw new ResourceNotFoundError(
+                  `Column '${geomColInfo.colName}' not found`,
+                  "COLUMN_NOT_FOUND",
+                  {
+                    resourceType: "column",
+                    resourceName: geomColInfo.colName,
+                  },
+                );
+              }
+              for (const rawKey of Object.keys(input.additionalData ?? {})) {
+                const colName = resolveSpatialColumn(
+                  rawKey,
+                  tableInfo.pragmaTable,
+                ).colName;
+                if (!existingCols.includes(colName.toLowerCase())) {
+                  throw new ResourceNotFoundError(
+                    `Column '${colName}' not found`,
+                    "COLUMN_NOT_FOUND",
+                    {
+                      resourceType: "column",
+                      resourceName: colName,
+                    },
+                  );
                 }
-                if (geometry !== null && typeof geometry !== 'object') {
-                  throw new Error("Feature geometry must be an object or null");
-                }
-                let featAdditionalData = { ...(input.additionalData ?? {}) };
-                const featProps = f['properties'];
-                if (isRecord(featProps)) {
-                  featAdditionalData = { ...featAdditionalData, ...featProps };
-                }
-                featuresToImport.push({ 
-                  geomStr: geometry === null ? "null" : JSON.stringify(geometry), 
-                  additionalData: featAdditionalData 
-                });
               }
-            } else if (obj['type'] === 'Feature') {
-              if (obj['geometry'] === undefined) {
-                throw new Error("Feature missing geometry member");
-              }
-              if (obj['geometry'] !== null && typeof obj['geometry'] !== 'object') {
-                throw new Error("Feature geometry must be an object or null");
-              }
-              let featAdditionalData = { ...(input.additionalData ?? {}) };
-              const featProps = obj['properties'];
-              if (isRecord(featProps)) {
-                featAdditionalData = { ...featAdditionalData, ...featProps };
-              }
-              featuresToImport.push({ 
-                geomStr: obj['geometry'] === null ? "null" : JSON.stringify(obj['geometry']), 
-                additionalData: featAdditionalData 
-              });
-            } else {
-              const validTypes = ['Point', 'MultiPoint', 'LineString', 'MultiLineString', 'Polygon', 'MultiPolygon', 'GeometryCollection'];
-              if (typeof obj['type'] !== 'string' || !validTypes.includes(obj['type'])) {
-                throw new Error("Invalid or missing GeoJSON type");
-              }
-              if (obj['type'] === 'GeometryCollection' && !Array.isArray(obj['geometries'])) {
-                throw new Error("Missing or invalid geometries array");
-              }
-              if (obj['type'] !== 'GeometryCollection' && !Array.isArray(obj['coordinates'])) {
-                throw new Error("Missing or invalid coordinates array");
-              }
-              featuresToImport.push({ geomStr: JSON.stringify(obj), additionalData: input.additionalData ?? {} });
+              return {
+                success: true,
+                message: "GeoJSON geometry imported",
+                rowsAffected: 0,
+              };
             }
 
             let wasInTransaction = false;
             try {
               adapter.beginTransaction("DEFERRED");
             } catch (e: unknown) {
-              if (e instanceof Error && e.message.includes("within a transaction")) {
+              if (
+                e instanceof Error &&
+                e.message.includes("within a transaction")
+              ) {
                 wasInTransaction = true;
-                try {
-                  adapter.savepoint("spatialite_import_geojson");
-                } catch(e2: unknown) {
-                  throw new Error(`DEBUG SAVEPOINT FAIL: ${e2 instanceof Error ? e2.message : String(e2)}`, { cause: e2 });
-                }
+                adapter.savepoint("spatialite_import_geojson");
               } else {
-                throw new Error(`DEBUG BEGIN FAIL: ${e instanceof Error ? e.message : String(e)}`, { cause: e });
+                throw e;
               }
             }
             try {
@@ -154,23 +205,41 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
                   );
                   const isValid = geojsonCheck.rows?.[0]?.["valid"];
                   if (isValid !== 1) {
-                    throw new Error("Invalid GeoJSON geometry: could not be parsed by SpatiaLite (must be a valid Geometry object)");
+                    throw new Error(
+                      "Invalid GeoJSON geometry: could not be parsed by SpatiaLite (must be a valid Geometry object)",
+                    );
                   }
                 }
 
-                const columns = [sanitizeIdentifier(input.geometryColumn)];
-                const placeholders = [isNullGeom ? `?` : `SetSRID(GeomFromGeoJSON(?), CAST(? AS INTEGER))`];
-                const insertParams: unknown[] = isNullGeom ? [null] : [item.geomStr, input.srid];
+                const columns = [geomColInfo.sqlIdent];
+                const placeholders = [
+                  isNullGeom
+                    ? `?`
+                    : `SetSRID(GeomFromGeoJSON(?), CAST(? AS INTEGER))`,
+                ];
+                const insertParams: unknown[] = isNullGeom
+                  ? [null]
+                  : [item.geomStr, input.srid];
 
                 if (Object.keys(item.additionalData).length > 0) {
-                  const addResult = processAdditionalData(item.additionalData, input.geometryColumn, columns, placeholders, insertParams);
+                  const addResult = processAdditionalData(
+                    item.additionalData,
+                    geomColInfo.colName,
+                    tableInfo.pragmaTable,
+                    columns,
+                    placeholders,
+                    insertParams,
+                  );
                   if (!addResult.success) {
-                     throw new Error(addResult.error);
+                    throw new Error(addResult.error);
                   }
                 }
 
-                const sql = `INSERT INTO ${sanitizeIdentifier(input.tableName)} (${columns.join(", ")}) VALUES (${placeholders.join(", ")})`;
-                const insertResult = await adapter.executeWriteQuery(sql, insertParams);
+                const sql = `INSERT INTO ${tableInfo.sqlExpr} (${columns.join(", ")}) VALUES (${placeholders.join(", ")})`;
+                const insertResult = await adapter.executeWriteQuery(
+                  sql,
+                  insertParams,
+                );
                 totalRowsAffected += insertResult.rowsAffected ?? 1;
               }
               if (!wasInTransaction) {
@@ -184,6 +253,7 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
                   adapter.rollbackTransaction();
                 } else {
                   adapter.rollbackToSavepoint("spatialite_import_geojson");
+                  adapter.releaseSavepoint("spatialite_import_geojson");
                 }
               } catch {
                 // Transaction may have already been rolled back by a SpatiaLite RAISE(ROLLBACK) trigger
@@ -192,51 +262,68 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
             }
             successMessage = "GeoJSON geometry imported";
           } catch (e) {
-            if (e !== null && typeof e === "object" && "code" in e && "category" in e) {
+            if (
+              e !== null &&
+              typeof e === "object" &&
+              "code" in e &&
+              "category" in e
+            ) {
               throw e; // Pass through DbMcpError instances (like QueryError for constraints)
             }
             const errMsg = e instanceof Error ? e.message : String(e);
             let code = "VALIDATION_ERROR";
-            if (errMsg.startsWith("Column '") || errMsg.startsWith("Invalid identifier")) {
-               code = errMsg.startsWith("Column") ? "COLUMN_NOT_FOUND" : "VALIDATION_ERROR";
+            if (
+              errMsg.startsWith("Column '") ||
+              errMsg.startsWith("Invalid identifier")
+            ) {
+              code = errMsg.startsWith("Column")
+                ? "COLUMN_NOT_FOUND"
+                : "VALIDATION_ERROR";
             }
-            
-            const finalMsg = errMsg.startsWith("Invalid GeoJSON") ? errMsg : (errMsg.startsWith("Column") || errMsg.startsWith("Additional") || errMsg.startsWith("Invalid iden") || errMsg.startsWith("Invalid buf") || errMsg.startsWith("Invalid dat") || errMsg.startsWith("Invalid JSON") ? errMsg : `Invalid GeoJSON: ${errMsg}`);
-            
+
+            const passThroughPrefixes = [
+              "Invalid GeoJSON",
+              "Column",
+              "Additional",
+              "Duplicate column",
+              "Invalid iden",
+              "Invalid buf",
+              "Invalid dat",
+              "Invalid num",
+              "Invalid JSON",
+            ];
+            const finalMsg = passThroughPrefixes.some((p) =>
+              errMsg.startsWith(p),
+            )
+              ? errMsg
+              : `Invalid GeoJSON: ${errMsg}`;
+
             throw new ValidationError(finalMsg, code);
           }
         } else {
-          wkt = input.data;
-          const trimmedData = wkt.trim().toUpperCase();
-          const validWktTypes = [
-            'POINT', 'LINESTRING', 'POLYGON', 
-            'MULTIPOINT', 'MULTILINESTRING', 'MULTIPOLYGON', 
-            'GEOMETRYCOLLECTION', 'CIRCULARSTRING', 'COMPOUNDCURVE', 
-            'CURVEPOLYGON', 'MULTICURVE', 'MULTISURFACE', 
-            'POLYHEDRALSURFACE', 'TRIANGLE', 'TIN', 'SRID='
-          ];
-          if (!validWktTypes.some(t => trimmedData.startsWith(t))) {
+          const parsedWkt = parseWktGeometry(input.data);
+          if (!parsedWkt.ok) {
             return {
               success: false,
-              error: `Invalid WKT geometry: missing valid geometry type`,
+              error: parsedWkt.error,
               code: "VALIDATION_ERROR",
               category: "validation" as const,
               recoverable: false,
             };
           }
+          const { wkt, isEWKT } = parsedWkt;
 
-          const isEWKT = trimmedData.startsWith("SRID=");
-          
           // Validate WKT by attempting to parse it
           const wktCheck = await adapter.executeReadQuery(
-            isEWKT 
+            isEWKT
               ? `SELECT ST_IsValid(GeomFromEWKT(?)) as valid`
               : `SELECT ST_IsValid(GeomFromText(?, CAST(? AS INTEGER))) as valid`,
             isEWKT ? [wkt] : [wkt, input.srid],
           );
           const isValid = wktCheck.rows?.[0]?.["valid"];
           if (isValid !== 1) {
-            const preview = wkt.length > 50 ? wkt.substring(0, 50) + "..." : wkt;
+            const preview =
+              wkt.length > 50 ? wkt.substring(0, 50) + "..." : wkt;
             return {
               success: false,
               error: `Invalid WKT geometry: '${preview}' could not be parsed`,
@@ -247,12 +334,24 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
           }
 
           // Build INSERT with parameterized values
-          const columns = [sanitizeIdentifier(input.geometryColumn)];
-          const placeholders = [isEWKT ? `GeomFromEWKT(?)` : `GeomFromText(?, CAST(? AS INTEGER))`];
+          const columns = [geomColInfo.sqlIdent];
+          const placeholders = [
+            isEWKT ? `GeomFromEWKT(?)` : `GeomFromText(?, CAST(? AS INTEGER))`,
+          ];
           const insertParams: unknown[] = isEWKT ? [wkt] : [wkt, input.srid];
 
-          if (input.additionalData && Object.keys(input.additionalData).length > 0) {
-            const addResult = processAdditionalData(input.additionalData, input.geometryColumn, columns, placeholders, insertParams);
+          if (
+            input.additionalData &&
+            Object.keys(input.additionalData).length > 0
+          ) {
+            const addResult = processAdditionalData(
+              input.additionalData,
+              geomColInfo.colName,
+              tableInfo.pragmaTable,
+              columns,
+              placeholders,
+              insertParams,
+            );
             if (!addResult.success) {
               return {
                 success: false,
@@ -264,8 +363,11 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
             }
           }
 
-          const sql = `INSERT INTO ${sanitizeIdentifier(input.tableName)} (${columns.join(", ")}) VALUES (${placeholders.join(", ")})`;
-          const insertResult = await adapter.executeWriteQuery(sql, insertParams);
+          const sql = `INSERT INTO ${tableInfo.sqlExpr} (${columns.join(", ")}) VALUES (${placeholders.join(", ")})`;
+          const insertResult = await adapter.executeWriteQuery(
+            sql,
+            insertParams,
+          );
           totalRowsAffected = insertResult.rowsAffected ?? 1;
           successMessage = "WKT geometry imported";
         }
@@ -279,80 +381,6 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
         return formatHandlerError(error);
       }
     },
-    };
-}
-
-// Helper to process additional data consistently
-function processAdditionalData(
-  additionalData: Record<string, unknown>,
-  geometryColumn: string,
-  columns: string[],
-  placeholders: string[],
-  insertParams: unknown[]
-): { success: true } | { success: false, error: string } {
-  for (const [key, value] of Object.entries(additionalData)) {
-    if (key.toLowerCase() === geometryColumn.toLowerCase()) {
-      return { success: false, error: `Additional data cannot contain the geometry column '${key}'.` };
-    }
-    try {
-      validateIdentifier(key);
-    } catch (e) {
-      return { success: false, error: e instanceof Error ? e.message : "Invalid column name" };
-    }
-    columns.push(sanitizeIdentifier(key));
-    placeholders.push("?");
-    let finalValue = value;
-    if (finalValue === undefined) {
-      finalValue = null;
-    }
-    if (finalValue !== null && typeof finalValue === "object") {
-      if (Buffer.isBuffer(finalValue)) {
-        // leave as is
-      } else if (isArrayBuffer(finalValue)) {
-        finalValue = Buffer.from(finalValue);
-      } else if (ArrayBuffer.isView(finalValue)) {
-        finalValue = Buffer.from(finalValue.buffer, finalValue.byteOffset, finalValue.byteLength);
-      } else if (Object.prototype.toString.call(finalValue) === "[object Uint8Array]") {
-        // Fallback for strange realms
-        const arr = finalValue as unknown;
-        if (ArrayBuffer.isView(arr)) {
-          finalValue = Buffer.from(arr.buffer, arr.byteOffset, arr.byteLength);
-        }
-      } else if (finalValue !== null && typeof finalValue === "object" && 'type' in finalValue && finalValue.type === 'Buffer') {
-        if (!('data' in finalValue)) {
-          return { success: false, error: `Invalid buffer data format for column: '${key}': missing data` };
-        }
-        if (Array.isArray(finalValue.data)) {
-          if (!finalValue.data.every(n => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= 255)) {
-            return { success: false, error: `Invalid buffer data format for column: '${key}': data array must contain only bytes (0-255)` };
-          }
-          finalValue = Buffer.from(finalValue.data);
-        } else if (typeof finalValue.data === 'string') {
-          const cleanBase64 = finalValue.data.replace(/\s+/g, '');
-          const isBase64 = /^[A-Za-z0-9+/_-]*={0,2}$/.test(cleanBase64) && (cleanBase64.length % 4 === 0 || cleanBase64.length % 4 === 2 || cleanBase64.length % 4 === 3);
-          if (!isBase64) {
-            return { success: false, error: `Invalid buffer data format for column: '${key}': invalid base64` };
-          }
-          finalValue = Buffer.from(cleanBase64, 'base64');
-        } else {
-          return { success: false, error: `Invalid buffer data format for column: '${key}'` };
-        }
-      } else if (finalValue instanceof Date || Object.prototype.toString.call(finalValue) === "[object Date]") {
-        const timeValue = finalValue instanceof Date ? finalValue.getTime() : Date.prototype.getTime.call(finalValue);
-        if (isNaN(timeValue)) {
-          return { success: false, error: `Invalid date value for column: '${key}'` };
-        }
-        finalValue = finalValue instanceof Date ? finalValue.toISOString() : Date.prototype.toISOString.call(finalValue);
-      } else {
-        try {
-          finalValue = JSON.stringify(finalValue);
-        } catch (e) {
-          return { success: false, error: `Invalid JSON for column '${key}': ${e instanceof Error ? e.message : String(e)}` };
-        }
-      }
-    }
-    insertParams.push(finalValue);
-  }
-  return { success: true };
+  };
 }
 

@@ -559,6 +559,26 @@ describe("codemode api", () => {
         }),
         expect.any(Object),
       );
+
+      // Reversed 2nd/3rd args (tableName, data, format) + 4th/5th positional srid & geometryColumn
+      await api.geo.import(
+        "places",
+        "POINT(-73.9855 40.7580)",
+        "wkt",
+        4326,
+        "geom",
+      );
+
+      expect(geoImportTool.handler).toHaveBeenCalledWith(
+        expect.objectContaining({
+          tableName: "places",
+          data: "POINT(-73.9855 40.7580)",
+          format: "wkt",
+          srid: 4326,
+          geometryColumn: "geom",
+        }),
+        expect.any(Object),
+      );
     });
 
     it("should correctly map windowRunningTotal and windowMovingAvg positional arguments", async () => {

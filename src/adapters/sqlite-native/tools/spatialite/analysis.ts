@@ -15,222 +15,23 @@ import { readOnly } from "../../../../utils/annotations.js";
 import {
   formatHandlerError,
   ResourceNotFoundError,
-  ValidationError,
 } from "../../../../utils/errors/index.js";
-import {
-  parseTableReference,
-  quoteSingleIdentifier,
-  unquoteIdentifier,
-} from "../../../../utils/identifiers.js";
+import { quoteSingleIdentifier } from "../../../../utils/identifiers.js";
 import {
   SpatialiteAnalyzeOutputSchema,
 } from "../../../sqlite/schemas/index.js";
 import { resolveAliases } from "../../../sqlite/types.js";
 import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
+import {
+  resolveSpatialColumn,
+  resolveSpatialTable,
+  type ResolvedSpatialTable,
+} from "./identifiers.js";
 import { ensureSpatialite } from "./loader.js";
 import {
   SpatialAnalysisSchema,
   VALID_ANALYSIS_TYPES,
 } from "./schemas.js";
-
-const IDENT_SEGMENT_RE = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
-
-interface ParsedSpatialIdentifier {
-  unquoted: string;
-  wasSingleQuoted: boolean;
-  schema?: string;
-  name: string;
-}
-
-/**
- * Validate a table or column identifier, supporting standard identifiers,
- * outer-quoted identifiers, schema-qualified tables, and dotted names (`dot.table`, `.lead_table`, `my.geom`).
- */
-function parseSpatialIdentifier(raw: string): ParsedSpatialIdentifier {
-  if (typeof raw !== "string") {
-    throw new ValidationError("Invalid identifier", "VALIDATION_ERROR");
-  }
-  const trimmed = raw.trim();
-  if (trimmed === "" || raw.includes("\x00") || trimmed.length > 255) {
-    throw new ValidationError(
-      `Invalid identifier "${raw.slice(0, 50)}"`,
-      "VALIDATION_ERROR",
-    );
-  }
-
-  const parsedRef = parseTableReference(trimmed);
-  const unquotedWhole = unquoteIdentifier(trimmed);
-  const wasOuterQuoted =
-    parsedRef.schema === undefined && unquotedWhole !== trimmed;
-
-  if (wasOuterQuoted) {
-    if (unquotedWhole.trim() === "" || unquotedWhole.length > 255) {
-      throw new ValidationError(
-        `Invalid identifier "${raw.slice(0, 50)}"`,
-        "VALIDATION_ERROR",
-      );
-    }
-    const checkStr = unquotedWhole.startsWith(".")
-      ? unquotedWhole.slice(1)
-      : unquotedWhole;
-    const parts = checkStr.split(".");
-    if (
-      parts.length === 0 ||
-      parts.some((p) => !IDENT_SEGMENT_RE.test(p))
-    ) {
-      throw new ValidationError(
-        `Invalid identifier "${unquotedWhole.slice(0, 50)}"`,
-        "VALIDATION_ERROR",
-      );
-    }
-    return {
-      unquoted: unquotedWhole,
-      wasSingleQuoted: true,
-      name: unquotedWhole,
-    };
-  }
-
-  if (trimmed.startsWith(".")) {
-    const rest = trimmed.slice(1);
-    if (!IDENT_SEGMENT_RE.test(rest)) {
-      throw new ValidationError(
-        `Invalid identifier "${trimmed.slice(0, 50)}"`,
-        "VALIDATION_ERROR",
-      );
-    }
-    return {
-      unquoted: trimmed,
-      wasSingleQuoted: true,
-      name: trimmed,
-    };
-  }
-
-  if (parsedRef.schema !== undefined) {
-    if (
-      !IDENT_SEGMENT_RE.test(parsedRef.schema) ||
-      !IDENT_SEGMENT_RE.test(parsedRef.table)
-    ) {
-      throw new ValidationError(
-        `Invalid identifier "${trimmed.slice(0, 50)}"`,
-        "VALIDATION_ERROR",
-      );
-    }
-    return {
-      unquoted: `${parsedRef.schema}.${parsedRef.table}`,
-      wasSingleQuoted: false,
-      schema: parsedRef.schema,
-      name: parsedRef.table,
-    };
-  }
-
-  if (!IDENT_SEGMENT_RE.test(unquotedWhole)) {
-    throw new ValidationError(
-      `Invalid identifier "${trimmed.slice(0, 50)}"`,
-      "VALIDATION_ERROR",
-    );
-  }
-
-  return {
-    unquoted: unquotedWhole,
-    wasSingleQuoted: false,
-    name: unquotedWhole,
-  };
-}
-
-interface ResolvedSpatialTable {
-  sqlExpr: string;
-  canonicalKey: string;
-  pragmaSchema: string;
-  pragmaTable: string;
-}
-
-/**
- * Resolve table identifier into safe SQL expression and canonical comparison key.
- * Only executes a catalog lookup when an unquoted dot is present (e.g. `main.places` vs `dot.places`).
- */
-async function resolveSpatialTable(
-  adapter: NativeSqliteAdapter,
-  rawTable: string,
-): Promise<ResolvedSpatialTable> {
-  const parsed = parseSpatialIdentifier(rawTable);
-  if (parsed.schema === undefined || parsed.wasSingleQuoted) {
-    return {
-      sqlExpr: quoteSingleIdentifier(parsed.unquoted),
-      canonicalKey: `main.${parsed.unquoted.toLowerCase()}`,
-      pragmaSchema: "main",
-      pragmaTable: parsed.unquoted,
-    };
-  }
-
-  // Unquoted `prefix.name`: check if a literal table/view `prefix.name` exists in temp or main
-  const literalName = parsed.unquoted;
-  const prefixLower = parsed.schema.toLowerCase();
-  if (prefixLower !== "main" && prefixLower !== "temp") {
-    try {
-      const tempCheck = await adapter.executeReadQuery(
-        "SELECT name FROM sqlite_temp_master WHERE type IN ('table', 'view') AND LOWER(name) = LOWER(?)",
-        [literalName],
-      );
-      if ((tempCheck.rows?.length ?? 0) > 0) {
-        return {
-          sqlExpr: `"temp".${quoteSingleIdentifier(literalName)}`,
-          canonicalKey: `temp.${literalName.toLowerCase()}`,
-          pragmaSchema: "temp",
-          pragmaTable: literalName,
-        };
-      }
-      const mainCheck = await adapter.executeReadQuery(
-        "SELECT name FROM sqlite_master WHERE type IN ('table', 'view') AND LOWER(name) = LOWER(?)",
-        [literalName],
-      );
-      if ((mainCheck.rows?.length ?? 0) > 0) {
-        return {
-          sqlExpr: quoteSingleIdentifier(literalName),
-          canonicalKey: `main.${literalName.toLowerCase()}`,
-          pragmaSchema: "main",
-          pragmaTable: literalName,
-        };
-      }
-    } catch {
-      // Fall through to schema.table interpretation
-    }
-  }
-
-  const sqlExpr =
-    prefixLower === "main"
-      ? quoteSingleIdentifier(parsed.name)
-      : `${quoteSingleIdentifier(parsed.schema)}.${quoteSingleIdentifier(parsed.name)}`;
-  return {
-    sqlExpr,
-    canonicalKey: `${prefixLower}.${parsed.name.toLowerCase()}`,
-    pragmaSchema: parsed.schema,
-    pragmaTable: parsed.name,
-  };
-}
-
-/**
- * Resolve column identifier into safe quoted SQL identifier and unquoted column name.
- */
-function resolveSpatialColumn(
-  rawColumn: string,
-  tableNameForQualifier?: string,
-): { sqlIdent: string; colName: string } {
-  const parsed = parseSpatialIdentifier(rawColumn);
-  if (
-    parsed.schema !== undefined &&
-    !parsed.wasSingleQuoted &&
-    parsed.schema.toLowerCase() === tableNameForQualifier?.toLowerCase()
-  ) {
-    return {
-      sqlIdent: quoteSingleIdentifier(parsed.name),
-      colName: parsed.name,
-    };
-  }
-  return {
-    sqlIdent: quoteSingleIdentifier(parsed.unquoted),
-    colName: parsed.unquoted,
-  };
-}
 
 /**
  * Inspect `pragma_table_info` for a `WITHOUT ROWID` table or `VIEW` to validate geometry column

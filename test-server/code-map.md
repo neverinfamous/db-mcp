@@ -208,6 +208,8 @@ Files that provide shared logic but do **not** register tools:
 | `introspection/graph/helpers.ts` | FK graph traversal helpers                                                                                                                                                 |
 | `spatialite/schemas.ts` (native) | Zod schemas for SpatiaLite tools                                                                                                                                           |
 | `spatialite/loader.ts` (native)  | SpatiaLite extension loader + path resolution                                                                                                                              |
+| `spatialite/identifiers.ts` (native) | Shared SpatiaLite table/column identifier resolution (`resolveSpatialTable`, `resolveSpatialColumn`, `parseSpatialIdentifier`) supporting outer-quoted, schema-qualified, and dotted identifiers |
+| `spatialite/import-helpers.ts` (native) | SpatiaLite import helpers (`parseGeoJsonFeatures`, `parseWktGeometry`, `mergeAdditionalData`, `processAdditionalData`) |
 
 ---
 

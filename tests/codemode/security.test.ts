@@ -66,6 +66,13 @@ describe("CodeModeSecurityManager", () => {
       expect(result.valid).toBe(false);
     });
 
+    it("should allow property-qualified .import() method calls", () => {
+      const result = security.validateCode(
+        'await sqlite.geo.import({ tableName: "places", format: "wkt", data: "POINT(0 0)" });',
+      );
+      expect(result.valid).toBe(true);
+    });
+
     it("should block process access", () => {
       const result = security.validateCode("process.exit(1);");
       expect(result.valid).toBe(false);

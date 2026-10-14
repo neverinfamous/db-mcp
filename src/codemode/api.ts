@@ -842,6 +842,51 @@ function normalizeParams(
     effectiveParamMapping = dynamicMapping;
   }
 
+  if (
+    methodName === "spatialiteImport" ||
+    scopedKey === "geo.spatialiteImport" ||
+    methodName === "import" ||
+    scopedKey === "geo.import"
+  ) {
+    const isFormatArg = (v: unknown): boolean =>
+      typeof v === "string" &&
+      ["wkt", "geojson"].includes(v.trim().toLowerCase());
+    const dynamicMapping: string[] = ["tableName"];
+    if (args.length >= 2) {
+      if (isFormatArg(args[1])) {
+        dynamicMapping.push("format", "data");
+      } else if (isFormatArg(args[2])) {
+        dynamicMapping.push("data", "format");
+      } else if (isRecord(args[1])) {
+        dynamicMapping.push("data", "additionalData");
+      } else {
+        dynamicMapping.push("format", "data");
+      }
+      const startIdx = dynamicMapping.length;
+      const restKeys = ["additionalData", "srid", "geometryColumn"];
+      for (let i = startIdx; i < args.length; i++) {
+        const arg = args[i];
+        if (typeof arg === "number" && !dynamicMapping.includes("srid")) {
+          dynamicMapping.push("srid");
+        } else if (
+          typeof arg === "string" &&
+          !dynamicMapping.includes("geometryColumn")
+        ) {
+          dynamicMapping.push("geometryColumn");
+        } else if (
+          isRecord(arg) &&
+          !dynamicMapping.includes("additionalData")
+        ) {
+          dynamicMapping.push("additionalData");
+        } else {
+          const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
+        }
+      }
+    }
+    effectiveParamMapping = dynamicMapping;
+  }
+
   let posCount = 0;
   for (let i = 0; i < effectiveParamMapping.length && i < args.length; i++) {
     const key = effectiveParamMapping[i];
@@ -881,7 +926,27 @@ function normalizeParams(
       }
       if (key === "additionalData") {
         const argKeys = Object.keys(arg);
-        if (argKeys.length > 0 && argKeys.every(k => k === "srid" || k === "geometryColumn" || k === "additionalData")) {
+        const importOptionKeys = new Set([
+          "srid",
+          "geometryColumn",
+          "geometry_column",
+          "geomColumn",
+          "geom_column",
+          "column",
+          "additionalData",
+          "additional_data",
+          "properties",
+          "attributes",
+          "values",
+          "extra",
+          "format",
+          "type",
+        ]);
+        if (
+          argKeys.length > 0 &&
+          argKeys.every((k) => importOptionKeys.has(k)) &&
+          !(argKeys.length === 1 && (argKeys[0] === "format" || argKeys[0] === "type"))
+        ) {
           break; // It only contains tool options, handle as options
         }
       }

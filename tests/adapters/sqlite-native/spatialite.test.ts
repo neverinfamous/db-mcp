@@ -1310,4 +1310,86 @@ describe("createSpatialImportTool", () => {
     )) as any;
     expect(result.success).toBe(false);
   });
+
+  it("should support parameter aliases, EWKT whitespace, case-insensitive property merge, and validate non-finite numbers and RFC 7946 Feature properties", async () => {
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery.mockResolvedValue({ rows: [{ valid: 1 }] });
+    adapter.executeWriteQuery.mockResolvedValue({ rowsAffected: 1 });
+    const tool = createSpatialImportTool(adapter);
+
+    // 1. Aliases + EWKT with whitespace
+    const ewktRes = (await tool.handler(
+      {
+        table: "main.places",
+        wkt: "SRID = 4326 ; POINT(1 2)",
+        geomColumn: "places.geom",
+        properties: { name: "Alias EWKT" },
+      },
+      ctx,
+    )) as any;
+    expect(ewktRes.success).toBe(true);
+    expect(ewktRes.rowsAffected).toBe(1);
+
+    // 2. Feature properties merged case-insensitively with additionalData
+    const mergeRes = (await tool.handler(
+      {
+        name: '"places"',
+        geojson: {
+          type: "Feature",
+          geometry: { type: "Point", coordinates: [1, 2] },
+          properties: { name: "Override" },
+        },
+        additionalData: { NAME: "Base" },
+      },
+      ctx,
+    )) as any;
+    expect(mergeRes.success).toBe(true);
+    expect(adapter.executeWriteQuery).toHaveBeenLastCalledWith(
+      expect.stringContaining('INSERT INTO "places" ("geom", "name")'),
+      ['{"type":"Point","coordinates":[1,2]}', 4326, "Override"],
+    );
+
+    // 3. Reject non-finite numbers (NaN / Infinity)
+    const nanRes = (await tool.handler(
+      {
+        tableName: "places",
+        format: "wkt",
+        data: "POINT(0 0)",
+        additionalData: { score: Number.NaN },
+      },
+      ctx,
+    )) as any;
+    expect(nanRes.success).toBe(false);
+    expect(nanRes.code).toBe("VALIDATION_ERROR");
+
+    // 4. Reject non-object Feature properties (array/primitive)
+    const badPropsRes = (await tool.handler(
+      {
+        tableName: "places",
+        format: "geojson",
+        data: JSON.stringify({
+          type: "Feature",
+          geometry: { type: "Point", coordinates: [0, 0] },
+          properties: [1, 2, 3],
+        }),
+      },
+      ctx,
+    )) as any;
+    expect(badPropsRes.success).toBe(false);
+    expect(badPropsRes.code).toBe("VALIDATION_ERROR");
+
+    // 5. Empty FeatureCollection validates table existence
+    adapter.executeReadQuery.mockResolvedValueOnce({ rows: [] });
+    const emptyFcMissing = (await tool.handler(
+      {
+        tableName: "nonexistent_tbl",
+        format: "geojson",
+        data: '{"type":"FeatureCollection","features":[]}',
+      },
+      ctx,
+    )) as any;
+    expect(emptyFcMissing.success).toBe(false);
+    expect(emptyFcMissing.code).toBe("TABLE_NOT_FOUND");
+  });
 });
+
