@@ -148,6 +148,9 @@ function normalizeParams(
         if (methodName === "vacuum" && typeof arg === "boolean") {
           return { analyze: arg };
         }
+        if (methodName === "indexStats" && typeof arg === "boolean") {
+          return { excludeSystemIndexes: arg };
+        }
         if (
           (methodName === "integrityCheck" || methodName === "check") &&
           typeof arg === "number"

@@ -573,7 +573,7 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
   restore: ["sourcePath", "allowTriggers"],
   verifyBackup: "backupPath",
   dbstat: ["table", "summarize", "limit"],
-  indexStats: "table",
+  indexStats: ["table", "excludeSystemIndexes"],
   pragmaOptimize: "mask",
   pragmaSettings: ["pragma", "value"],
   pragmaTableInfo: "table",

@@ -71,6 +71,13 @@ export const IndexStatsSchema = z.object({
     .max(100, "Table name exceeds maximum allowed length of 100 characters")
     .optional()
     .describe("Filter indexes by table name (default: all tables)"),
+  tableName: z
+    .string()
+    .trim()
+    .min(1, "Table name cannot be empty")
+    .max(100, "Table name exceeds maximum allowed length of 100 characters")
+    .optional()
+    .describe("Alias for table"),
   excludeSystemIndexes: z.preprocess(
     coerceBoolean,
     z

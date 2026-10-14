@@ -252,6 +252,22 @@ describe("createIndexStatsTool", () => {
     );
   });
 
+  it("should accept tableName alias when filtering by table", async () => {
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("pragma_table_list")) return Promise.resolve({ rows: [{ schema: "main", name: "users" }] });
+      if (sql.includes("sqlite_master")) return Promise.resolve({ rows: [] });
+      return Promise.resolve({ rows: [] });
+    });
+    const tool = createIndexStatsTool(adapter);
+    const result = (await tool.handler({ tableName: "users" }, ctx)) as any;
+    expect(result.success).toBe(true);
+    expect(adapter.executeReadQuery).toHaveBeenCalledWith(
+      expect.stringContaining('"tbl_name" = ?'),
+      ["users"],
+    );
+  });
+
   it("should detect partial indexes", async () => {
     const adapter = createMockAdapter();
     adapter.executeReadQuery.mockImplementation((sql: string) => {

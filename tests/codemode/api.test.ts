@@ -337,6 +337,38 @@ describe("codemode api", () => {
       );
     });
 
+    it("should handle indexStats positional arguments", async () => {
+      const indexStatsTool: ToolDefinition = {
+        name: "sqlite_index_stats",
+        description: "Index stats",
+        group: "admin",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const api = createSqliteApi([indexStatsTool]);
+
+      // string positional arg -> table
+      await api.admin.indexStats("test_users");
+      expect(indexStatsTool.handler).toHaveBeenCalledWith(
+        { table: "test_users" },
+        expect.any(Object),
+      );
+
+      // boolean positional arg -> excludeSystemIndexes
+      await api.admin.indexStats(false);
+      expect(indexStatsTool.handler).toHaveBeenCalledWith(
+        { excludeSystemIndexes: false },
+        expect.any(Object),
+      );
+
+      // multi-arg -> table and excludeSystemIndexes
+      await api.admin.indexStats("test_users", false);
+      expect(indexStatsTool.handler).toHaveBeenCalledWith(
+        { table: "test_users", excludeSystemIndexes: false },
+        expect.any(Object),
+      );
+    });
+
     it("should handle json.diff positional arguments", async () => {
       const diffTool: ToolDefinition = {
         name: "sqlite_json_diff",
