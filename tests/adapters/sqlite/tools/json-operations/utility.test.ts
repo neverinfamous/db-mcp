@@ -342,6 +342,104 @@ describe("JSON Operations Tools - Utility", () => {
 
       expect(result.success).toBeDefined();
     });
+
+    it("should handle corrupt JSONB blobs, preserve SQL numeric/Infinity values, support dotted identifiers, OCC, and Code Mode positional args", async () => {
+      setJsonbSupported(true);
+      await adapter.executeWriteQuery(
+        `CREATE TABLE "dot.j11_tbl" (id INTEGER PRIMARY KEY, "my.doc" BLOB)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO "dot.j11_tbl" (id, "my.doc") VALUES (1, '{"a":1}'), (2, X'CC04FFFFFFFF'), (3, 'not json'), (4, 42), (5, 1e999), (6, NULL)`,
+      );
+
+      // Code Mode 3rd positional condition map should filter to id=1 only
+      const api = new SqliteApi(adapter.getToolDefinitions());
+      const cmConvert = (await (
+        api.json as Record<string, (...args: unknown[]) => Promise<unknown>>
+      )["convert"]?.("dot.j11_tbl", "my.doc", { id: 1 })) as {
+        success: boolean;
+        rowsAffected: number;
+        hint?: string;
+      };
+      expect(cmConvert.success).toBe(true);
+      expect(cmConvert.rowsAffected).toBe(1);
+      expect(cmConvert.hint).toBeUndefined();
+
+      // Convert remaining table with table-qualified dotted column
+      const fullConvert = (await tools.get("sqlite_jsonb_convert")?.({
+        tableName: "dot.j11_tbl",
+        columnName: '"dot.j11_tbl"."my.doc"',
+      })) as {
+        success: boolean;
+        rowsAffected: number;
+        hint?: string;
+      };
+      expect(fullConvert.success).toBe(true);
+      expect(fullConvert.rowsAffected).toBe(0);
+      expect(fullConvert.hint).toBe("Skipped 2 rows with malformed JSON.");
+
+      // Verify SQL integer (id=4) and Infinity real (id=5) were NOT overwritten as blobs
+      const typeCheck = await adapter.executeReadQuery(
+        `SELECT id, typeof("my.doc") as t FROM "dot.j11_tbl" WHERE id IN (4, 5) ORDER BY id`,
+      );
+      expect(typeCheck.rows).toEqual([
+        { id: 4, t: "integer" },
+        { id: 5, t: "real" },
+      ]);
+
+      // OCC protection: cannot convert _version column and requires expectedVersion
+      await adapter.executeWriteQuery(
+        `CREATE TABLE occ_j11 (id INTEGER PRIMARY KEY, doc TEXT, _version INTEGER DEFAULT 1)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO occ_j11 (id, doc, _version) VALUES (1, '{"x":1}', 2)`,
+      );
+
+      const convertVersionCol = (await tools.get("sqlite_jsonb_convert")?.({
+        table: "occ_j11",
+        column: "_version",
+      })) as { success: boolean; code?: string };
+      expect(convertVersionCol.success).toBe(false);
+      expect(convertVersionCol.code).toBe("VALIDATION_ERROR");
+
+      const missingVer = (await tools.get("sqlite_jsonb_convert")?.({
+        table: "occ_j11",
+        column: "doc",
+        where: { id: 1 },
+      })) as {
+        success: boolean;
+        code?: string;
+        details?: { conflictType?: string };
+      };
+      expect(missingVer.success).toBe(false);
+      expect(missingVer.code).toBe("CONFLICT_ERROR");
+      expect(missingVer.details?.conflictType).toBe("missing_expected_version");
+
+      const mismatchVer = (await tools.get("sqlite_jsonb_convert")?.({
+        table: "occ_j11",
+        column: "doc",
+        where: { id: 1 },
+        expectedVersion: 1,
+      })) as {
+        success: boolean;
+        code?: string;
+        details?: { conflictType?: string };
+      };
+      expect(mismatchVer.success).toBe(false);
+      expect(mismatchVer.code).toBe("CONFLICT_ERROR");
+      expect(mismatchVer.details?.conflictType).toBe(
+        "version_mismatch_or_not_found",
+      );
+
+      const validOcc = (await tools.get("sqlite_jsonb_convert")?.({
+        table: "occ_j11",
+        column: "doc",
+        where: { id: 1 },
+        expectedVersion: 2,
+      })) as { success: boolean; rowsAffected: number };
+      expect(validOcc.success).toBe(true);
+      expect(validOcc.rowsAffected).toBe(1);
+    });
   });
 
   describe("sqlite_json_storage_info", () => {
@@ -366,6 +464,62 @@ describe("JSON Operations Tools - Utility", () => {
       };
 
       expect(result.success).toBe(true);
+    });
+
+    it("should classify corrupt JSONB blobs as invalid, support dotted identifiers, conditions, and Code Mode positional args", async () => {
+      setJsonbSupported(true);
+      await adapter.executeWriteQuery(
+        `CREATE TABLE "dot.info_tbl" (id INTEGER PRIMARY KEY, "my.doc" BLOB)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO "dot.info_tbl" (id, "my.doc") VALUES (1, '{"a":1}'), (2, jsonb('{"b":2}')), (3, X'CC04FFFFFFFF'), (4, 'broken'), (5, 42), (6, NULL)`,
+      );
+
+      const infoRes = (await tools.get("sqlite_json_storage_info")?.({
+        tableName: "dot.info_tbl",
+        columnName: '"dot.info_tbl"."my.doc"',
+      })) as {
+        success: boolean;
+        sampleSize: number;
+        formats: {
+          text: number;
+          jsonb: number;
+          null: number;
+          invalid: number;
+          unknown: number;
+        };
+      };
+      expect(infoRes.success).toBe(true);
+      expect(infoRes.sampleSize).toBe(6);
+      expect(infoRes.formats).toEqual({
+        text: 1,
+        jsonb: 1,
+        null: 1,
+        invalid: 2,
+        unknown: 1,
+      });
+
+      // Hex string sampleSize should fail validation
+      const hexRes = (await tools.get("sqlite_json_storage_info")?.({
+        table: "json_docs",
+        column: "data",
+        sampleSize: "0x10",
+      })) as { success: boolean; code?: string };
+      expect(hexRes.success).toBe(false);
+      expect(hexRes.code).toBe("VALIDATION_ERROR");
+
+      // Code Mode storage alias with positional sampleSize and condition map
+      const api = new SqliteApi(adapter.getToolDefinitions());
+      const cmStorage = (await (
+        api.json as Record<string, (...args: unknown[]) => Promise<unknown>>
+      )["storage"]?.("dot.info_tbl", "my.doc", 10, { id: 2 })) as {
+        success: boolean;
+        sampleSize: number;
+        formats: { jsonb: number };
+      };
+      expect(cmStorage.success).toBe(true);
+      expect(cmStorage.sampleSize).toBe(1);
+      expect(cmStorage.formats.jsonb).toBe(1);
     });
   });
 

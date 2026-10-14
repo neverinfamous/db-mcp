@@ -16,11 +16,16 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly, write } from "../../../../utils/annotations.js";
-import { quoteIdentifier, parseTableReference } from "../../../../utils/identifiers.js";
+import {
+  quoteIdentifier,
+  parseTableReference,
+  unquoteIdentifier,
+} from "../../../../utils/identifiers.js";
 import { validateColumnExists } from "../column-validation.js";
 import {
   formatHandlerError,
   ValidationError,
+  ConflictError,
 } from "../../../../utils/errors/index.js";
 import {
   normalizeJson,
@@ -44,7 +49,36 @@ import { isDateObject, serializeJson } from "../json-helpers/helpers.js";
 import {
   toBinaryOrStringInput,
   findInvalidJsonJsValue,
+  resolveConditionsPolymorphism,
 } from "./helpers.js";
+import {
+  resolveConvenienceTableTarget,
+  validateConvenienceTableExists,
+} from "../core/convenience-schemas.js";
+import {
+  quoteTableColumn,
+  normalizeConvenienceConditions,
+} from "../core/convenience.js";
+
+async function hasOccVersionColumn(
+  adapter: SqliteAdapter,
+  table: string,
+  schema: string,
+): Promise<boolean> {
+  try {
+    const res = await adapter.executeReadQuery(
+      "SELECT name FROM pragma_table_xinfo(?, ?) WHERE LOWER(name) = '_version' LIMIT 1",
+      [table, schema],
+    );
+    return (res.rows ?? []).some(
+      (r) =>
+        typeof r["name"] === "string" &&
+        r["name"].toLowerCase() === "_version",
+    );
+  } catch {
+    return false;
+  }
+}
 
 function prettyPrintJsonString(jsonStr: string): string {
   const marker = `__BIGINT_${crypto.randomUUID().replace(/-/g, "")}_`;
@@ -226,15 +260,37 @@ export function createJsonbConvertTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       let input;
       try {
-        input = JsonbConvertSchema.parse(params);
+        const aliasedParams = resolveConditionsPolymorphism(
+          resolveAliases(params, {
+            tableName: "table",
+            name: "table",
+            columnName: "column",
+            col: "column",
+            jsonColumn: "column",
+            condition: "conditions",
+            filter: "conditions",
+            where: "whereClause",
+            version: "expectedVersion",
+          }),
+        );
+        input = JsonbConvertSchema.parse(aliasedParams);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
 
       try {
-        // Validate and quote identifiers
-        const table = quoteIdentifier(input.table);
-        const column = quoteIdentifier(input.column);
+        const tableError = await validateConvenienceTableExists(
+          adapter,
+          input.table,
+        );
+        if (tableError) return tableError;
+
+        const resolvedTarget = await resolveConvenienceTableTarget(
+          adapter,
+          input.table,
+        );
+        const table = resolvedTarget.safeTable;
+        const column = quoteTableColumn(input.column, resolvedTarget.table);
         await validateColumnExists(adapter, input.table, input.column);
 
         // Check JSONB support
@@ -249,61 +305,82 @@ export function createJsonbConvertTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
-        // Check if the table is a view
-        const parsed = parseTableReference(input.table);
-        const schema = parsed.schema;
-        const tableName = parsed.table;
-        
-        let pragmaQuery = "SELECT type, schema FROM pragma_table_list WHERE LOWER(name) = LOWER(?)";
-        const pragmaParams: unknown[] = [tableName];
-        if (schema) {
-          pragmaQuery += " AND LOWER(schema) = LOWER(?)";
-          pragmaParams.push(schema);
-        }
-        const tableTypeInfo = await adapter.executeReadQuery(pragmaQuery, pragmaParams);
+        const tableName = resolvedTarget.table;
         if (tableName.toLowerCase().startsWith("sqlite_")) {
           throw new ValidationError(
-            `Cannot modify system tables`,
-            "VALIDATION_ERROR"
-          );
-        }
-        
-        let resolvedRow = tableTypeInfo.rows?.[0];
-        if (tableTypeInfo.rows && tableTypeInfo.rows.length > 1) {
-          const tempRow = tableTypeInfo.rows.find((r) => String(r["schema"]).toLowerCase() === "temp");
-          const mainRow = tableTypeInfo.rows.find((r) => String(r["schema"]).toLowerCase() === "main");
-          resolvedRow = tempRow ?? mainRow ?? tableTypeInfo.rows[0];
-        }
-        
-        const isView = resolvedRow?.["type"] === "view";
-        if (isView) {
-          throw new ValidationError(
-            `Cannot convert columns in a view`,
-            "VALIDATION_ERROR"
+            "Cannot modify system tables",
+            "VALIDATION_ERROR",
           );
         }
 
-        const health = typeof adapter.getHealth === 'function' ? await adapter.getHealth() : { version: '3.46.0' };
-        const version = health.version || '0.0.0';
+        if (unquoteIdentifier(column).toLowerCase() === "_version") {
+          throw new ValidationError(
+            "Cannot convert _version column to JSONB. It is managed automatically by OCC triggers.",
+            "VALIDATION_ERROR",
+          );
+        }
+
+        const tableTypeInfo = await adapter.executeReadQuery(
+          "SELECT type, schema FROM pragma_table_list WHERE LOWER(name) = LOWER(?) AND LOWER(schema) = LOWER(?)",
+          [tableName, resolvedTarget.schema],
+        );
+        const resolvedRow = tableTypeInfo.rows?.[0];
+        const tableType = resolvedRow?.["type"];
+        if (tableType === "view") {
+          throw new ValidationError(
+            "Cannot convert columns in a view",
+            "VALIDATION_ERROR",
+          );
+        }
+        if (tableType === "virtual" || tableType === "shadow") {
+          throw new ValidationError(
+            `Cannot convert columns in a ${tableType} table`,
+            "VALIDATION_ERROR",
+          );
+        }
+
+        if (input.conditions) {
+          for (const cond of input.conditions) {
+            if (!cond.isExpression) {
+              quoteTableColumn(cond.column, resolvedTarget.table);
+              await validateColumnExists(adapter, input.table, cond.column);
+            }
+          }
+        }
+        const normalizedConditions = input.conditions
+          ? normalizeConvenienceConditions(
+              input.conditions,
+              resolvedTarget.table,
+            )
+          : undefined;
+
+        const health =
+          typeof adapter.getHealth === "function"
+            ? await adapter.getHealth()
+            : { version: "3.46.0" };
+        const version = health.version || "0.0.0";
         let isValidExpr = `json_error_position(${column}) = 0`;
-        let textJsonCheck = `json_valid(${column}) = 1`;
+        let textJsonCheck = `typeof(${column}) IN ('text', 'blob') AND json_valid(${column}) = 1`;
         const match = /^(\d+)\.(\d+)/.exec(version);
         if (match) {
-          const major = parseInt(match[1] || '0', 10);
-          const minor = parseInt(match[2] || '0', 10);
-          if (major > 3 || (major === 3 && minor >= 46)) {
-            isValidExpr = `json_valid(${column}, 15) != 0`;
-            textJsonCheck = `json_valid(${column}, 3) != 0`;
+          const major = parseInt(match[1] || "0", 10);
+          const minor = parseInt(match[2] || "0", 10);
+          if (major > 3 || (major === 3 && minor >= 45)) {
+            isValidExpr = `COALESCE(json_valid(${column}, 9), 0) != 0`;
+            textJsonCheck = `typeof(${column}) IN ('text', 'blob') AND COALESCE(json_valid(${column}, 1), 0) != 0 AND COALESCE(json_valid(${column}, 8), 0) = 0`;
           }
         }
 
         // First, check for invalid JSON to provide a better hint
-        let countSql = `SELECT count(*) as total, sum(CASE WHEN NOT (${isValidExpr}) THEN 1 ELSE 0 END) as invalidCount FROM ${table}`;
+        let countSql = `SELECT count(*) as total, sum(CASE WHEN typeof(${column}) IN ('text', 'blob') AND NOT (${isValidExpr}) THEN 1 ELSE 0 END) as invalidCount FROM ${table}`;
         const countParams: unknown[] = [];
         let baseWhere = "";
-        
-        if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
+
+        if (normalizedConditions || input.whereClause) {
+          const { sql: whereSql, params: whereParams } = buildWhereClause(
+            normalizedConditions,
+            getWhereClause(input),
+          );
           if (whereSql !== "") {
             baseWhere = whereSql;
             countSql += ` WHERE ${whereSql}`;
@@ -311,21 +388,78 @@ export function createJsonbConvertTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
 
+        if (input.expectedVersion === undefined) {
+          const isVersioned = await hasOccVersionColumn(
+            adapter,
+            resolvedTarget.table,
+            resolvedTarget.schema,
+          );
+          if (isVersioned) {
+            return formatHandlerError(
+              new ConflictError(
+                `expectedVersion is required when updating versioned table '${input.table}'`,
+                "CONFLICT_ERROR",
+                {
+                  conflictType: "missing_expected_version",
+                  suggestion:
+                    "Use sqlite_check_version to get the current version, then include expectedVersion in your request.",
+                },
+              ),
+            );
+          }
+        } else {
+          try {
+            await validateColumnExists(adapter, input.table, "_version");
+          } catch {
+            throw new ValidationError(
+              `expectedVersion was provided, but table '${input.table}' is not versioned (missing _version column)`,
+              "VALIDATION_ERROR",
+              {
+                suggestion:
+                  "Remove expectedVersion from your request, or add a _version column to the table.",
+              },
+            );
+          }
+        }
+
         let invalidCount = 0;
         try {
-          const countResult = await adapter.executeReadQuery(countSql, countParams);
+          const countResult = await adapter.executeReadQuery(
+            countSql,
+            countParams,
+          );
           const rawInvalid = countResult.rows?.[0]?.["invalidCount"];
           invalidCount = rawInvalid != null ? Number(rawInvalid) : 0;
         } catch {
           // Ignore count errors, e.g., if column doesn't exist, the update will throw
         }
 
-        let sql = `UPDATE ${table} SET ${column} = jsonb(${column}) WHERE ${textJsonCheck}`;
+        const versionUpdate =
+          input.expectedVersion !== undefined ? ", _version = _version + 1" : "";
+        let sql = `UPDATE ${table} SET ${column} = jsonb(${column})${versionUpdate} WHERE ${textJsonCheck}`;
+        const writeParams: unknown[] = [...countParams];
         if (baseWhere !== "") {
           sql += ` AND (${baseWhere})`;
         }
+        if (input.expectedVersion !== undefined) {
+          sql += ` AND _version = ?`;
+          writeParams.push(input.expectedVersion);
+        }
 
-        const result = await adapter.executeWriteQuery(sql, countParams);
+        const result = await adapter.executeWriteQuery(sql, writeParams);
+
+        if (result.rowsAffected === 0 && input.expectedVersion !== undefined) {
+          return formatHandlerError(
+            new ConflictError(
+              `Version conflict or row not found. expectedVersion ${input.expectedVersion} was provided but 0 rows were affected.`,
+              "CONFLICT_ERROR",
+              {
+                conflictType: "version_mismatch_or_not_found",
+                suggestion: "Verify the row exists and the version matches.",
+              },
+            ),
+          );
+        }
 
         let hint = undefined;
         if (invalidCount > 0) {
@@ -364,60 +498,99 @@ export function createJsonStorageInfoTool(
       const queryParams: unknown[] = [];
       let input;
       try {
-        input = JsonStorageInfoSchema.parse(params);
+        const aliasedParams = resolveConditionsPolymorphism(
+          resolveAliases(params, {
+            tableName: "table",
+            name: "table",
+            columnName: "column",
+            col: "column",
+            jsonColumn: "column",
+            sample: "sampleSize",
+            limit: "sampleSize",
+            maxRows: "sampleSize",
+            condition: "conditions",
+            filter: "conditions",
+            where: "whereClause",
+          }),
+        );
+        input = JsonStorageInfoSchema.parse(aliasedParams);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
 
       try {
-        // Validate identifiers
-        const table = quoteIdentifier(input.table);
+        const tableError = await validateConvenienceTableExists(
+          adapter,
+          input.table,
+        );
+        if (tableError) return tableError;
 
-        // Sample rows to detect format
-        const col = quoteIdentifier(input.column);
+        const resolvedTarget = await resolveConvenienceTableTarget(
+          adapter,
+          input.table,
+        );
+        const table = resolvedTarget.safeTable;
+        const col = quoteTableColumn(input.column, resolvedTarget.table);
         await validateColumnExists(adapter, input.table, input.column);
-        const health = typeof adapter.getHealth === 'function' ? await adapter.getHealth() : { version: '3.46.0' };
-        const version = health.version || '0.0.0';
+
+        if (input.conditions) {
+          for (const cond of input.conditions) {
+            if (!cond.isExpression) {
+              quoteTableColumn(cond.column, resolvedTarget.table);
+              await validateColumnExists(adapter, input.table, cond.column);
+            }
+          }
+        }
+        const normalizedConditions = input.conditions
+          ? normalizeConvenienceConditions(
+              input.conditions,
+              resolvedTarget.table,
+            )
+          : undefined;
+
+        const health =
+          typeof adapter.getHealth === "function"
+            ? await adapter.getHealth()
+            : { version: "3.46.0" };
+        const version = health.version || "0.0.0";
         let isValidExpr = `json_valid(${col})`;
+        let textCheck = `json_valid(${col}) != 0`;
         let jsonbCheck = `0`;
         let blobTextCheck = `${isValidExpr} != 0`;
         const match = /^(\d+)\.(\d+)/.exec(version);
         if (match) {
-          const major = parseInt(match[1] || '0', 10);
-          const minor = parseInt(match[2] || '0', 10);
-          if (major > 3 || (major === 3 && minor >= 46)) {
-            isValidExpr = `json_valid(${col}, 15)`;
-            jsonbCheck = `json_valid(${col}, 12) != 0`;
-            blobTextCheck = `json_valid(${col}, 3) != 0`;
-          } else if (major === 3 && minor === 45) {
-            isValidExpr = `json_error_position(${col}) = 0`;
-            jsonbCheck = `typeof(${col}) = 'blob'`;
-            blobTextCheck = `json_valid(${col}) = 1`;
+          const major = parseInt(match[1] || "0", 10);
+          const minor = parseInt(match[2] || "0", 10);
+          if (major > 3 || (major === 3 && minor >= 45)) {
+            isValidExpr = `json_valid(${col}, 9)`;
+            textCheck = `json_valid(${col}, 1) != 0`;
+            jsonbCheck = `json_valid(${col}, 8) != 0`;
+            blobTextCheck = `json_valid(${col}, 1) != 0 AND json_valid(${col}, 8) = 0`;
           }
         }
-        
+
         let baseWhere = "";
-        if ("conditions" in input || "whereClause" in input) {
+        if (normalizedConditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(
-            input.conditions,
-            input.whereClause
+            normalizedConditions,
+            input.whereClause,
           );
           if (whereSql !== "") {
             baseWhere = `WHERE ${whereSql}`;
             queryParams.push(...whereParams);
           }
         }
-        
+
         // Push aggregation into SQLite to avoid OOM on large JSON payloads
         const sql = `
           SELECT 
             COUNT(*) as total,
-            SUM(CASE WHEN typeof(${col}) = 'text' AND ${isValidExpr} != 0 THEN 1 
-                     WHEN typeof(${col}) = 'blob' AND ${blobTextCheck} THEN 1 ELSE 0 END) as textCount,
-            SUM(CASE WHEN typeof(${col}) = 'blob' AND ${jsonbCheck} THEN 1 ELSE 0 END) as jsonbCount,
+            SUM(CASE WHEN typeof(${col}) = 'text' AND COALESCE(${textCheck}, 0) THEN 1 
+                     WHEN typeof(${col}) = 'blob' AND COALESCE(${blobTextCheck}, 0) THEN 1 ELSE 0 END) as textCount,
+            SUM(CASE WHEN typeof(${col}) = 'blob' AND COALESCE(${jsonbCheck}, 0) THEN 1 ELSE 0 END) as jsonbCount,
             SUM(CASE WHEN ${col} IS NULL THEN 1 ELSE 0 END) as nullCount,
             SUM(CASE WHEN typeof(${col}) NOT IN ('text', 'blob', 'null') THEN 1 ELSE 0 END) as unknownCount,
-            SUM(CASE WHEN ${isValidExpr} = 0 AND ${col} IS NOT NULL THEN 1 ELSE 0 END) as invalidCount
+            SUM(CASE WHEN typeof(${col}) IN ('text', 'blob') AND COALESCE(${isValidExpr}, 0) = 0 THEN 1 ELSE 0 END) as invalidCount
           FROM (SELECT ${col} FROM ${table} ${baseWhere} LIMIT ${input.sampleSize})
         `;
         const result = await adapter.executeReadQuery(sql, queryParams);
@@ -434,7 +607,7 @@ export function createJsonStorageInfoTool(
         if (textCount > 0 && jsonbCount > 0) {
           recommendation = `Column has mixed formats (${textCount} text, ${jsonbCount} JSONB). Run sqlite_jsonb_convert to unify.`;
         } else if (jsonbCount === 0 && textCount > 0) {
-          recommendation = isJsonbSupported() 
+          recommendation = isJsonbSupported()
             ? "Column uses text JSON. Consider converting to JSONB for better performance."
             : "Column uses text JSON. (JSONB requires SQLite 3.45+)";
         } else if (jsonbCount > 0) {
@@ -444,7 +617,7 @@ export function createJsonStorageInfoTool(
         } else {
           recommendation = "No JSON data found in sample.";
         }
-        
+
         if (invalidCount > 0 && (textCount > 0 || jsonbCount > 0)) {
           recommendation += ` Warning: found ${invalidCount} rows with malformed JSON.`;
         }

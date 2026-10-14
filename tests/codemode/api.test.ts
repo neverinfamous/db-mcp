@@ -1186,6 +1186,77 @@ describe("codemode api", () => {
         expect.any(Object),
       );
     });
+
+    it("should handle json.storageInfo and json.jsonbConvert positional arguments and aliases", async () => {
+      const storageTool: ToolDefinition = {
+        name: "sqlite_json_storage_info",
+        description: "Storage info",
+        group: "json",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const convertTool: ToolDefinition = {
+        name: "sqlite_jsonb_convert",
+        description: "JSONB convert",
+        group: "json",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const api = createSqliteApi([storageTool, convertTool]);
+      const jsonApi = api.json as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      // storage(table, column, sampleSize, conditions)
+      await jsonApi["storage"]?.("docs", "data", 15, { id: 1 });
+      expect(storageTool.handler).toHaveBeenCalledWith(
+        {
+          table: "docs",
+          column: "data",
+          sampleSize: 15,
+          conditions: [{ column: "id", operator: "=", value: 1 }],
+        },
+        expect.any(Object),
+      );
+
+      // storageInfo(table, column, conditions)
+      await jsonApi["storageInfo"]?.("docs", "data", "id = 1");
+      expect(storageTool.handler).toHaveBeenCalledWith(
+        {
+          table: "docs",
+          column: "data",
+          whereClause: "id = 1",
+        },
+        expect.any(Object),
+      );
+
+      // convert(table, column, conditions, expectedVersion)
+      await jsonApi["convert"]?.("docs", "data", { id: 1 }, 2);
+      expect(convertTool.handler).toHaveBeenCalledWith(
+        {
+          table: "docs",
+          column: "data",
+          conditions: [{ column: "id", operator: "=", value: 1 }],
+          expectedVersion: 2,
+        },
+        expect.any(Object),
+      );
+
+      // toJsonb(table, column, { whereClause, expectedVersion })
+      await jsonApi["toJsonb"]?.("docs", "data", {
+        whereClause: "id = 1",
+        expectedVersion: 3,
+      });
+      expect(convertTool.handler).toHaveBeenCalledWith(
+        {
+          table: "docs",
+          column: "data",
+          whereClause: "id = 1",
+          expectedVersion: 3,
+        },
+        expect.any(Object),
+      );
+    });
   });
 
   describe("getGroupMethods", () => {

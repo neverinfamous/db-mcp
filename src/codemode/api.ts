@@ -1449,6 +1449,61 @@ function normalizeParams(
   }
 
   if (
+    methodName === "storageInfo" ||
+    scopedKey === "json.storageInfo" ||
+    (groupName === "json" && methodName === "storage") ||
+    scopedKey === "json.storage"
+  ) {
+    const dynamicMapping: string[] = ["table", "column"];
+    const restKeys = ["sampleSize", "conditions"];
+    for (let i = 2; i < args.length; i++) {
+      const arg = args[i];
+      if (
+        (typeof arg === "number" ||
+          (typeof arg === "string" &&
+            arg.trim() !== "" &&
+            !isNaN(Number(arg)))) &&
+        !dynamicMapping.includes("sampleSize")
+      ) {
+        dynamicMapping.push("sampleSize");
+      } else if (!dynamicMapping.includes("conditions")) {
+        dynamicMapping.push("conditions");
+      } else {
+        const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+        if (fallback !== undefined) dynamicMapping.push(fallback);
+      }
+    }
+    effectiveParamMapping = dynamicMapping;
+  }
+
+  if (
+    methodName === "jsonbConvert" ||
+    scopedKey === "json.jsonbConvert" ||
+    methodName === "convert" ||
+    scopedKey === "json.convert" ||
+    methodName === "toJsonb" ||
+    scopedKey === "json.toJsonb"
+  ) {
+    const dynamicMapping: string[] = ["table", "column"];
+    const restKeys = ["conditions", "expectedVersion"];
+    for (let i = 2; i < args.length; i++) {
+      const arg = args[i];
+      if (
+        typeof arg === "number" &&
+        !dynamicMapping.includes("expectedVersion")
+      ) {
+        dynamicMapping.push("expectedVersion");
+      } else if (!dynamicMapping.includes("conditions")) {
+        dynamicMapping.push("conditions");
+      } else {
+        const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+        if (fallback !== undefined) dynamicMapping.push(fallback);
+      }
+    }
+    effectiveParamMapping = dynamicMapping;
+  }
+
+  if (
     methodName === "createJsonCollection" ||
     scopedKey === "json.createJsonCollection" ||
     methodName === "collection" ||
@@ -1779,6 +1834,11 @@ function normalizeParams(
                     "rawExpression",
                     "valueColumn",
                     "selectColumn",
+                    "sampleSize",
+                    "sample",
+                    "maxRows",
+                    "outputFormat",
+                    "format",
                   ]);
           if (
             argKeys.length > 0 &&

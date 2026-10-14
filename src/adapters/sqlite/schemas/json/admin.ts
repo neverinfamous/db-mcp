@@ -295,8 +295,20 @@ export type CreateJsonCollectionInput = z.infer<
 export type JsonSecurityScanInput = z.infer<typeof JsonSecurityScanSchema>;
 
 export const JsonStorageInfoSchema = z.object({
-  table: z.string().describe("Table name"),
-  column: z.string().describe("JSON column to analyze"),
+  table: z
+    .string()
+    .min(1, "Table name is required")
+    .refine((t) => t.trim().length > 0, {
+      message: "Table name cannot be empty",
+    })
+    .describe("Table name"),
+  column: z
+    .string()
+    .min(1, "Column name is required")
+    .refine((c) => c.trim().length > 0, {
+      message: "Column name cannot be empty",
+    })
+    .describe("JSON column to analyze"),
   sampleSize: z.preprocess(
     coerceNumber,
     z
@@ -311,12 +323,19 @@ export const JsonStorageInfoSchema = z.object({
   conditions: z
     .preprocess(
       normalizeConditions,
-      z.array(WhereConditionSchema).optional(),
+      z
+        .array(WhereConditionSchema)
+        .min(1, "conditions cannot be empty when provided")
+        .optional(),
     )
     .describe("Optional WHERE conditions"),
   whereClause: z
     .string()
+    .refine((w) => w.trim().length > 0, {
+      message: "WHERE clause cannot be empty",
+    })
     .optional()
     .describe("Deprecated: Use conditions instead"),
 });
 
+export type JsonStorageInfoInput = z.infer<typeof JsonStorageInfoSchema>;
