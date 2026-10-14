@@ -247,6 +247,41 @@ describe("Core Tools - Versioning", () => {
       expect(check.version).toBe(2);
     });
 
+    it("sqlite_write_query should enforce expectedVersion case-insensitively and validate top-level WHERE _version", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE logs_case (id INTEGER PRIMARY KEY, msg TEXT)",
+      );
+      await tools.get("sqlite_enable_versioning")?.({ table: "logs_case" });
+      await adapter.executeWriteQuery(
+        "INSERT INTO logs_case (id, msg) VALUES (1, 'start')",
+      );
+
+      // Uppercase table name without expectedVersion must be blocked
+      const upperNoVer = (await tools.get("sqlite_write_query")?.({
+        query: "UPDATE LOGS_CASE SET msg = 'bypass' WHERE id = 1",
+      })) as { success: boolean; code?: string };
+      expect(upperNoVer.success).toBe(false);
+      expect(upperNoVer.code).toBe("CONFLICT_ERROR");
+
+      // _version only inside a WHERE subquery must be rejected
+      const subqBypass = (await tools.get("sqlite_write_query")?.({
+        query:
+          "UPDATE logs_case SET msg = 'subq' WHERE id IN (SELECT id FROM logs_case WHERE _version = 1)",
+        expectedVersion: 1,
+      })) as { success: boolean; code?: string };
+      expect(subqBypass.success).toBe(false);
+      expect(subqBypass.code).toBe("VALIDATION_ERROR");
+
+      // Quoted "_version" identifier in top-level WHERE with bound param should succeed
+      const quotedValid = (await tools.get("sqlite_write_query")?.({
+        query: 'UPDATE logs_case SET msg = ? WHERE id = 1 AND "_version" = ?',
+        params: ["updated", 1],
+        expectedVersion: 1,
+      })) as { success: boolean; rowsAffected: number };
+      expect(quotedValid.success).toBe(true);
+      expect(quotedValid.rowsAffected).toBe(1);
+    });
+
     it("sqlite_upsert should enforce expectedVersion on versioned tables", async () => {
       await adapter.executeWriteQuery(
         "CREATE TABLE cache (id INTEGER PRIMARY KEY, val TEXT)",

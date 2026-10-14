@@ -424,6 +424,22 @@ function normalizeParams(
     }
   }
 
+  if (
+    (methodName === "readQuery" || scopedKey === "core.readQuery") &&
+    args.length === 2 &&
+    typeof args[1] === "number"
+  ) {
+    effectiveParamMapping = ["query", "limit"];
+  }
+
+  if (
+    (methodName === "writeQuery" || scopedKey === "core.writeQuery") &&
+    args.length === 2 &&
+    typeof args[1] === "number"
+  ) {
+    effectiveParamMapping = ["query", "expectedVersion"];
+  }
+
   let posCount = 0;
   for (let i = 0; i < effectiveParamMapping.length && i < args.length; i++) {
     const key = effectiveParamMapping[i];
@@ -439,6 +455,32 @@ function normalizeParams(
         const argKeys = Object.keys(arg);
         if (argKeys.length > 0 && argKeys.every(k => k === "srid" || k === "geometryColumn" || k === "additionalData")) {
           break; // It only contains tool options, handle as options
+        }
+      }
+      if (key === "params") {
+        const argKeys = Object.keys(arg);
+        const queryOptionKeys = new Set([
+          "limit",
+          "cursor",
+          "stream",
+          "chunkSize",
+          "chunk_size",
+          "expectedVersion",
+          "expected_version",
+          "params",
+          "parameters",
+          "query",
+          "sql",
+        ]);
+        const sqlStr = typeof args[0] === "string" ? args[0] : "";
+        if (
+          argKeys.length > 0 &&
+          argKeys.every((k) => queryOptionKeys.has(k)) &&
+          ("params" in arg ||
+            "parameters" in arg ||
+            argKeys.every((k) => !new RegExp(`[:$@]${k}\\b`).test(sqlStr)))
+        ) {
+          break; // It contains tool options rather than named SQL bind parameters
         }
       }
     }

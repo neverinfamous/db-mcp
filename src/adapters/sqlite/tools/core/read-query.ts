@@ -7,6 +7,7 @@ import { resolveAliases } from "../../types.js";
 import { buildProgressContext } from "../../../../utils/progress-utils.js";
 import { streamResultRows } from "../../../../utils/stream-utils.js";
 import { stripSqlComments } from "../../../sqlite-helpers.js";
+import { extractMainStatementAfterWith, validateQuery } from "../../../query-validation.js";
 import { parseLeadingStatement } from "./sql-ast.js";
 
 /**
@@ -90,9 +91,60 @@ export function createReadQueryTool(adapter: SqliteAdapter): ToolDefinition {
       ];
 
       // Block mutating PRAGMAs while allowing read-only introspection PRAGMAs
-      if (cleanUpper.startsWith("PRAGMA")) {
+      if (/^PRAGMA\b/i.test(sqlWithoutComments)) {
+        const readOnlyPragmas = new Set([
+          "table_info",
+          "table_xinfo",
+          "table_list",
+          "index_list",
+          "index_info",
+          "index_xinfo",
+          "foreign_key_list",
+          "foreign_key_check",
+          "collation_list",
+          "database_list",
+          "compile_options",
+          "integrity_check",
+          "quick_check",
+          "page_count",
+          "page_size",
+          "schema_version",
+          "user_version",
+          "freelist_count",
+          "max_page_count",
+          "journal_mode",
+          "synchronous",
+          "locking_mode",
+          "encoding",
+          "application_id",
+          "auto_vacuum",
+          "cache_size",
+          "foreign_keys",
+          "wal_autocheckpoint",
+          "secure_delete",
+          "busy_timeout",
+          "mmap_size",
+          "temp_store",
+        ]);
+        const readOnlyPragmaFunctions = new Set([
+          "table_info",
+          "table_xinfo",
+          "table_list",
+          "index_list",
+          "index_info",
+          "index_xinfo",
+          "foreign_key_list",
+          "foreign_key_check",
+          "integrity_check",
+          "quick_check",
+        ]);
+
         // Assignment form (PRAGMA [schema.]name = ...) is always mutating
-        if (/^PRAGMA\s+(?:[a-zA-Z_0-9"[\]`]+\.)?[a-zA-Z_0-9]+\s*=/i.test(sqlWithoutComments)) {
+        if (
+          /^PRAGMA\s+(?:(?:[a-zA-Z_0-9_]+|["'`[][^"'`\]]+["'`\]])\s*\.\s*)?(?:[a-zA-Z_0-9_]+|["'`[][^"'`\]]+["'`\]])\s*=/i.test(
+            sqlWithoutComments,
+          )
+        ) {
           return {
             ...formatHandlerError(
               new ValidationError(
@@ -104,48 +156,29 @@ export function createReadQueryTool(adapter: SqliteAdapter): ToolDefinition {
           };
         }
 
-        const match = /^PRAGMA\s+(?:[a-zA-Z_0-9"[\]`]+\.)?([a-zA-Z_0-9]+)/i.exec(sqlWithoutComments);
+        const match =
+          /^PRAGMA\s+(?:(?:[a-zA-Z_0-9_]+|["'`[][^"'`\]]+["'`\]])\s*\.\s*)?(?:([a-zA-Z_0-9_]+)|["'`[]([^"'`\]]+)["'`\]])(\s*\()?/i.exec(
+            sqlWithoutComments,
+          );
         if (match) {
-          const pragmaName = (match[1] ?? "").toLowerCase();
-          const readOnlyPragmas = new Set([
-            "table_info",
-            "table_xinfo",
-            "table_list",
-            "index_list",
-            "index_info",
-            "index_xinfo",
-            "foreign_key_list",
-            "foreign_key_check",
-            "collation_list",
-            "database_list",
-            "compile_options",
-            "integrity_check",
-            "quick_check",
-            "page_count",
-            "page_size",
-            "schema_version",
-            "user_version",
-            "freelist_count",
-            "max_page_count",
-            "journal_mode",
-            "synchronous",
-            "locking_mode",
-            "encoding",
-            "application_id",
-            "auto_vacuum",
-            "cache_size",
-            "foreign_keys",
-            "wal_autocheckpoint",
-            "secure_delete",
-            "busy_timeout",
-            "mmap_size",
-            "temp_store"
-          ]);
+          const pragmaName = (match[1] ?? match[2] ?? "").toLowerCase();
+          const hasParenCall = Boolean(match[3]);
           if (!readOnlyPragmas.has(pragmaName)) {
             return {
               ...formatHandlerError(
                 new ValidationError(
                   `PRAGMA ${pragmaName} is not allowed in sqlite_read_query. Only read-only PRAGMAs are permitted. Use admin tools to change database settings.`,
+                ),
+              ),
+              rowCount: 0,
+              rows: [],
+            };
+          }
+          if (hasParenCall && !readOnlyPragmaFunctions.has(pragmaName)) {
+            return {
+              ...formatHandlerError(
+                new ValidationError(
+                  `Mutating PRAGMA '${pragmaName}' is blocked in sqlite_read_query. Use admin tools to change database settings.`,
                 ),
               ),
               rowCount: 0,
@@ -167,6 +200,9 @@ export function createReadQueryTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       let isAllowed = false;
+      const mainStmtAfterWith = /^WITH\b/.test(cleanUpper)
+        ? extractMainStatementAfterWith(sqlWithoutComments)?.toUpperCase() ?? null
+        : null;
 
       // Attempt to parse the AST to deterministically identify SELECT/PRAGMA/EXPLAIN/WITH statements
       try {
@@ -182,114 +218,26 @@ export function createReadQueryTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       if (!isAllowed) {
-        isAllowed = allowedPrefixes.some((p) => cleanUpper.startsWith(p));
+        isAllowed = allowedPrefixes.some((p) => new RegExp(`^${p}\\b`).test(cleanUpper));
 
         // CTE safety: WITH can prefix writes (WITH ... INSERT/UPDATE/DELETE).
-        // Only allow WITH when the main statement after CTEs is SELECT or EXPLAIN.
-        if (isAllowed && cleanUpper.startsWith("WITH")) {
-          let i = 4; // skip "WITH"
-          while (i < cleanUpper.length && /\s/.test(cleanUpper[i] ?? "")) i++;
-          if (cleanUpper.startsWith("RECURSIVE", i)) i += 9;
-
-          let foundMain = false;
-          while (i < sqlWithoutComments.length) {
-            while (i < sqlWithoutComments.length && /\s/.test(sqlWithoutComments[i] ?? "")) i++;
-            while (
-              i < sqlWithoutComments.length &&
-              /[A-Z0-9_"[\]`]/i.test(sqlWithoutComments[i] ?? "")
-            )
-              i++;
-            while (i < sqlWithoutComments.length && /\s/.test(sqlWithoutComments[i] ?? "")) i++;
-            // Optional column list in parens
-            if (sqlWithoutComments[i] === "(") {
-              let d = 0;
-              let inStr = false;
-              let strCh = "";
-              while (i < sqlWithoutComments.length) {
-                const c = sqlWithoutComments[i];
-                if (inStr) {
-                  if (c === strCh) {
-                    if (sqlWithoutComments[i + 1] === strCh) {
-                      i++;
-                    } else {
-                      inStr = false;
-                    }
-                  }
-                } else if (c === "'" || c === '"' || c === "`") {
-                  inStr = true;
-                  strCh = c;
-                } else if (c === "(") {
-                  d++;
-                } else if (c === ")") {
-                  d--;
-                  if (d === 0) {
-                    i++;
-                    break;
-                  }
-                }
-                i++;
-              }
-            }
-            while (i < sqlWithoutComments.length && /\s/.test(sqlWithoutComments[i] ?? "")) i++;
-            if (!cleanUpper.startsWith("AS", i)) break;
-            i += 2;
-            while (i < sqlWithoutComments.length && /\s/.test(sqlWithoutComments[i] ?? "")) i++;
-            if (sqlWithoutComments[i] === "(") {
-              let d = 0;
-              let inStr = false;
-              let strCh = "";
-              while (i < sqlWithoutComments.length) {
-                const c = sqlWithoutComments[i];
-                if (inStr) {
-                  if (c === strCh) {
-                    if (sqlWithoutComments[i + 1] === strCh) {
-                      i++;
-                    } else {
-                      inStr = false;
-                    }
-                  }
-                } else if (c === "'" || c === '"' || c === "`") {
-                  inStr = true;
-                  strCh = c;
-                } else if (c === "(") {
-                  d++;
-                } else if (c === ")") {
-                  d--;
-                  if (d === 0) {
-                    i++;
-                    break;
-                  }
-                }
-                i++;
-              }
-            }
-            while (i < sqlWithoutComments.length && /\s/.test(sqlWithoutComments[i] ?? "")) i++;
-            if (sqlWithoutComments[i] === ",") {
-              i++;
-              continue;
-            }
-            foundMain = true;
-            break;
-          }
-
-          if (!foundMain) {
+        // Only allow WITH when the main statement after CTEs is SELECT, EXPLAIN, or VALUES.
+        if (isAllowed && /^WITH\b/.test(cleanUpper)) {
+          if (
+            mainStmtAfterWith === null ||
+            (!/^SELECT\b/.test(mainStmtAfterWith) &&
+              !/^EXPLAIN\b/.test(mainStmtAfterWith) &&
+              !/^VALUES\b/.test(mainStmtAfterWith))
+          ) {
             isAllowed = false;
-          } else {
-            const mainStmt = cleanUpper.slice(i).trim();
-            if (
-              !mainStmt.startsWith("SELECT") &&
-              !mainStmt.startsWith("EXPLAIN") &&
-              !mainStmt.startsWith("VALUES")
-            ) {
-              isAllowed = false;
-            }
           }
         }
       }
 
       if (!isAllowed) {
+        const checkTarget = mainStmtAfterWith ?? cleanUpper;
         const rejectedPrefix = rejectedPrefixes.find((p) =>
-          cleanUpper.startsWith(p),
+          new RegExp(`^${p}\\b`).test(checkTarget),
         );
         const message = rejectedPrefix
           ? `Statement type not allowed: ${rejectedPrefix} is not a SELECT query. Use sqlite_write_query for INSERT, UPDATE, or DELETE, or appropriate admin tools for DDL.`
@@ -313,6 +261,10 @@ export function createReadQueryTool(adapter: SqliteAdapter): ToolDefinition {
         while (finalQuery.endsWith(";") || finalQuery.endsWith(" ") || finalQuery.endsWith("\n") || finalQuery.endsWith("\r") || finalQuery.endsWith("\t")) {
             finalQuery = finalQuery.replace(/[\s;]+$/, "");
         }
+
+        // Pre-validate the unwrapped query so stacked statements (e.g., SELECT 1; VALUES (2))
+        // are caught by AST/regex validation before subquery wrapping.
+        validateQuery(finalQuery, true);
 
         let offset = 0;
         if (input.cursor) {

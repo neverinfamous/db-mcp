@@ -824,6 +824,66 @@ describe("codemode api", () => {
         expect.any(Object),
       );
     });
+
+    it("should disambiguate readQuery and writeQuery positional args and trailing options objects", async () => {
+      const readTool: ToolDefinition = {
+        name: "sqlite_read_query",
+        description: "Read",
+        group: "core",
+        handler: vi.fn().mockResolvedValue({ success: true, rows: [] }),
+      };
+      const writeTool: ToolDefinition = {
+        name: "sqlite_write_query",
+        description: "Write",
+        group: "core",
+        handler: vi.fn().mockResolvedValue({ success: true, rowsAffected: 1 }),
+      };
+
+      const api = createSqliteApi([readTool, writeTool]);
+      const coreApi = api.core as Record<string, (...args: unknown[]) => Promise<unknown>>;
+
+      // 2nd arg as options object { limit: 5 }
+      await coreApi["readQuery"]?.("SELECT * FROM test_users", { limit: 5 });
+      expect(readTool.handler).toHaveBeenCalledWith(
+        { query: "SELECT * FROM test_users", limit: 5 },
+        expect.any(Object),
+      );
+
+      // 2nd arg as numeric limit
+      await coreApi["readQuery"]?.("SELECT * FROM test_users", 5);
+      expect(readTool.handler).toHaveBeenCalledWith(
+        { query: "SELECT * FROM test_users", limit: 5 },
+        expect.any(Object),
+      );
+
+      // 3 positional args: query, params, limit
+      await coreApi["readQuery"]?.("SELECT * FROM test_users WHERE id > ?", [1], 3);
+      expect(readTool.handler).toHaveBeenCalledWith(
+        { query: "SELECT * FROM test_users WHERE id > ?", params: [1], limit: 3 },
+        expect.any(Object),
+      );
+
+      // 2nd arg as named SQL bind parameter when placeholder :limit is present in query
+      await coreApi["readQuery"]?.("SELECT * FROM test_users WHERE id = :limit", { limit: 5 });
+      expect(readTool.handler).toHaveBeenCalledWith(
+        { query: "SELECT * FROM test_users WHERE id = :limit", params: { limit: 5 } },
+        expect.any(Object),
+      );
+
+      // writeQuery with 2nd arg as options object { expectedVersion: 1 }
+      await coreApi["writeQuery"]?.("UPDATE t SET v = 'x' WHERE id = 1 AND _version = 1", { expectedVersion: 1 });
+      expect(writeTool.handler).toHaveBeenCalledWith(
+        { query: "UPDATE t SET v = 'x' WHERE id = 1 AND _version = 1", expectedVersion: 1 },
+        expect.any(Object),
+      );
+
+      // writeQuery with 2nd arg as numeric expectedVersion
+      await coreApi["writeQuery"]?.("UPDATE t SET v = 'x' WHERE id = 1 AND _version = 1", 1);
+      expect(writeTool.handler).toHaveBeenCalledWith(
+        { query: "UPDATE t SET v = 'x' WHERE id = 1 AND _version = 1", expectedVersion: 1 },
+        expect.any(Object),
+      );
+    });
   });
 
   describe("getGroupMethods", () => {

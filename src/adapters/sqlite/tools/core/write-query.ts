@@ -5,6 +5,7 @@ import { write } from "../../../../utils/annotations.js";
 import { formatHandlerError, ValidationError, ConflictError } from "../../../../utils/errors/index.js";
 import { resolveAliases } from "../../types.js";
 import { stripSqlComments } from "../../../sqlite-helpers.js";
+import { extractMainStatementAfterWith } from "../../../query-validation.js";
 import { parseLeadingStatement } from "./sql-ast.js";
 import { rowString } from "../../../../utils/row-accessors.js";
 
@@ -45,6 +46,7 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
         "SELECT",
         "PRAGMA",
         "EXPLAIN",
+        "VALUES",
         "CREATE",
         "ALTER",
         "DROP",
@@ -70,43 +72,15 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
       } catch {
-        // Fallback to string-walking heuristic if parser fails (e.g., partial queries or unsupported syntax)
+        // Fallback to deterministic CTE-aware extraction if parser fails (e.g., MATERIALIZED or modern SQLite syntax)
         const cleanQuery = stripSqlComments(input.query).trim();
         const cleanUpper = cleanQuery.toUpperCase();
         leadingKeyword = /^([A-Z]+)/.exec(cleanUpper)?.[1] ?? "";
         if (leadingKeyword === "WITH") {
-          let stripped = "";
-          let depth = 0;
-          let inString = false;
-          let stringChar = "";
-          for (let i = 4; i < cleanQuery.length; i++) {
-            const c = cleanQuery[i];
-            if (inString) {
-              if (c === stringChar) {
-                if (cleanQuery[i + 1] === stringChar) {
-                  i++; // escape
-                } else {
-                  inString = false;
-                }
-              }
-              continue;
-            }
-            if (c === "'" || c === '"' || c === "`") {
-              inString = true;
-              stringChar = c;
-              continue;
-            }
-            if (c === "(") depth++;
-            else if (c === ")") depth--;
-            else if (depth === 0) stripped += c;
-          }
-          const mainMatch =
-            /\b(INSERT|UPDATE|DELETE|REPLACE|SELECT|PRAGMA|EXPLAIN|CREATE|ALTER|DROP|TRUNCATE|ATTACH|DETACH|VACUUM|REINDEX|ANALYZE)\b/i.exec(
-              stripped,
-            );
-          if (mainMatch) {
-            leadingKeyword = mainMatch[1]?.toUpperCase() ?? "";
-          }
+          const mainStmt = extractMainStatementAfterWith(cleanQuery);
+          leadingKeyword = mainStmt
+            ? (/^([A-Z]+)/.exec(mainStmt.toUpperCase())?.[1] ?? "")
+            : "";
         }
       }
 
@@ -148,36 +122,44 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
 
       const safeQuery = stripSqlComments(input.query).trim();
 
-      // Strip string literals and identifiers to ensure we only match actual SQL keywords
-      // We blank out the contents with spaces to preserve string length and indices.
+      // Strip string literals and identifiers in queryForStructure to match only top-level SQL keywords,
+      // and strip only single-quoted string literals in queryWithoutStringLiterals so quoted identifiers
+      // like "_version" or [_version] remain visible in the WHERE clause.
       let queryForStructure = "";
+      let queryWithoutStringLiterals = "";
       let inString = false;
       let stringChar = "";
       for (let i = 0; i < safeQuery.length; i++) {
-        const c = safeQuery[i];
+        const c = safeQuery[i] ?? " ";
         if (inString) {
           if (c === stringChar) {
             if ((stringChar === "'" || stringChar === '"') && safeQuery[i + 1] === stringChar) {
               i++; // escaped quote
               queryForStructure += "  ";
+              queryWithoutStringLiterals += stringChar === "'" ? "  " : `${c}${c}`;
             } else {
               inString = false;
               queryForStructure += " ";
+              queryWithoutStringLiterals += stringChar === "'" ? " " : c;
             }
           } else {
             queryForStructure += " ";
+            queryWithoutStringLiterals += stringChar === "'" ? " " : c;
           }
         } else {
           if (c === "'" || c === '"' || c === "`") {
             inString = true;
             stringChar = c;
             queryForStructure += " ";
+            queryWithoutStringLiterals += c === "'" ? " " : c;
           } else if (c === "[") {
             inString = true;
             stringChar = "]";
             queryForStructure += " ";
+            queryWithoutStringLiterals += c;
           } else {
             queryForStructure += c;
+            queryWithoutStringLiterals += c;
           }
         }
       }
@@ -207,12 +189,13 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
 
         if (tables.length > 0) {
           try {
-            const placeholders = tables.map(() => "?").join(",");
+            const lowerTables = tables.map((t) => t.toLowerCase());
+            const placeholders = lowerTables.map(() => "?").join(",");
             const sql = `SELECT m.name as tableName
                          FROM sqlite_master m
                          JOIN pragma_table_info(m.name) p
-                         WHERE m.name IN (${placeholders}) AND lower(p.name) = '_version' LIMIT 1`;
-            const versionCheck = await adapter.executeReadQuery(sql, tables);
+                         WHERE lower(m.name) IN (${placeholders}) AND lower(p.name) = '_version' LIMIT 1`;
+            const versionCheck = await adapter.executeReadQuery(sql, lowerTables);
             if (versionCheck.rows && versionCheck.rows.length > 0 && versionCheck.rows[0]) {
               const tableName = rowString(versionCheck.rows[0], "tableName");
               return {
@@ -262,11 +245,36 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
         
         let validWhere = false;
         if (whereIndex !== -1) {
-          const whereClauseStr = returningIndex > whereIndex 
-            ? queryForStructure.slice(whereIndex, returningIndex) 
-            : queryForStructure.slice(whereIndex);
-            
-          if (/\b_VERSION\b/i.test(whereClauseStr)) {
+          const endIdx = returningIndex > whereIndex ? returningIndex : queryWithoutStringLiterals.length;
+          const whereIdentifiersSlice = queryWithoutStringLiterals.slice(whereIndex, endIdx);
+          const whereStructureSlice = queryForStructure.slice(whereIndex, endIdx);
+
+          // Strip any parenthesized subqueries (SELECT / WITH / VALUES) inside the WHERE clause
+          // so that _version inside a subquery does not falsely satisfy top-level OCC validation.
+          let topLevelWhere = "";
+          let idx = 0;
+          while (idx < whereStructureSlice.length) {
+            if (whereStructureSlice[idx] === "(" && /^\s*(?:SELECT|WITH|VALUES)\b/i.test(whereStructureSlice.slice(idx + 1))) {
+              let subDepth = 0;
+              while (idx < whereStructureSlice.length) {
+                if (whereStructureSlice[idx] === "(") subDepth++;
+                else if (whereStructureSlice[idx] === ")") {
+                  subDepth--;
+                  if (subDepth === 0) {
+                    idx++;
+                    break;
+                  }
+                }
+                idx++;
+              }
+              topLevelWhere += " ";
+              continue;
+            }
+            topLevelWhere += whereIdentifiersSlice[idx] ?? " ";
+            idx++;
+          }
+
+          if (/\b_VERSION\b/i.test(topLevelWhere)) {
             validWhere = true;
           }
         }

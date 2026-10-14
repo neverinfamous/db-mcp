@@ -40,15 +40,133 @@ export const BLOCKED_PRAGMAS = new Set([
 ]);
 
 // Pre-compiled regular expressions for validation performance
-const PRAGMA_MATCH_PATTERN = /\bPRAGMA\s+(?:["'`[]?[a-zA-Z_0-9]+["'`\]]?\s*\.\s*)?["'`[]?([a-zA-Z_0-9]+)["'`\]]?\s*(?:=|\()/gi;
+const PRAGMA_MATCH_PATTERN = /\bPRAGMA\s+(?:["'`[]?[a-zA-Z_0-9_]+["'`\]]?\s*\.\s*)?["'`[]?([a-zA-Z_0-9_]+)["'`\]]?\s*(?:=|\()/gi;
 // Note: We intentionally allow SELECT and EXPLAIN inside the first statement, but block them 
 // if they appear after a semicolon (stacked query)
 const MULTIPLE_STMT_PATTERN =
-  /;\s*(?:INSERT|UPDATE|DELETE|DROP|CREATE|ALTER|REPLACE|UPSERT|PRAGMA|TRUNCATE|WITH|BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE|ATTACH|DETACH|VACUUM|ANALYZE|REINDEX|SELECT|EXPLAIN|LIMIT)\b/i;
-const SAFE_READ_PATTERN = /^\s*(?:WITH\s+[\s\S]+?)?(?:SELECT|EXPLAIN|PRAGMA|VALUES)\b/i;
-const WRITE_MATCH_PATTERN = /^\s*(?:WITH\s+[\s\S]+?)?(INSERT|UPDATE|DELETE|REPLACE|DROP|CREATE|ALTER|VACUUM|ANALYZE|TRUNCATE)\b/i;
-const DDL_PATTERN = /^\s*(?:BEGIN\s+)?(?:WITH\s+[\s\S]+?)?(CREATE|DROP|ALTER|VACUUM|ANALYZE)\b/i;
+  /;\s*(?:INSERT|UPDATE|DELETE|DROP|CREATE|ALTER|REPLACE|UPSERT|PRAGMA|TRUNCATE|WITH|BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE|ATTACH|DETACH|VACUUM|ANALYZE|REINDEX|SELECT|EXPLAIN|VALUES|LIMIT)\b/i;
+const SAFE_READ_PATTERN = /^\s*(?:SELECT|EXPLAIN|PRAGMA|VALUES)\b/i;
+const WRITE_MATCH_PATTERN = /^\s*(INSERT|UPDATE|DELETE|REPLACE|DROP|CREATE|ALTER|VACUUM|ANALYZE|TRUNCATE)\b/i;
+const DDL_PATTERN = /^\s*(?:BEGIN\s+)?(CREATE|DROP|ALTER|VACUUM|ANALYZE)\b/i;
 const UNSAFE_PATTERN = new RegExp(`\\b(${Array.from(UNSAFE_FUNCTIONS).join("|")})\\b`, "i");
+
+/**
+ * Extract the main SQL statement that follows a leading `WITH [RECURSIVE]` CTE clause.
+ * Expects comments to already be stripped from `sql`.
+ * Returns `null` if `sql` does not start with `WITH` or if the CTE header is malformed.
+ */
+export function extractMainStatementAfterWith(sql: string): string | null {
+  const trimmed = sql.trim();
+  const upper = trimmed.toUpperCase();
+  if (!/^WITH\b/.test(upper)) {
+    return null;
+  }
+
+  let i = 4; // skip "WITH"
+  while (i < trimmed.length && /\s/.test(trimmed[i] ?? "")) i++;
+  if (/^RECURSIVE\b/.test(upper.slice(i))) {
+    i += 9;
+  }
+
+  const skipQuotedOrIdentifier = (): boolean => {
+    while (i < trimmed.length && /\s/.test(trimmed[i] ?? "")) i++;
+    if (i >= trimmed.length) return false;
+    const ch = trimmed[i];
+    if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
+      const closeCh = ch === "[" ? "]" : ch;
+      i++;
+      while (i < trimmed.length) {
+        if (trimmed[i] === closeCh) {
+          if (closeCh !== "]" && trimmed[i + 1] === closeCh) {
+            i += 2;
+            continue;
+          }
+          i++;
+          return true;
+        }
+        i++;
+      }
+      return false;
+    }
+    const start = i;
+    while (i < trimmed.length && /[A-Za-z0-9_$]/.test(trimmed[i] ?? "")) {
+      i++;
+    }
+    return i > start;
+  };
+
+  const skipBalancedParens = (): boolean => {
+    if (trimmed[i] !== "(") return false;
+    let depth = 0;
+    let inStr = false;
+    let strClose = "";
+    while (i < trimmed.length) {
+      const c = trimmed[i];
+      if (inStr) {
+        if (c === strClose) {
+          if (strClose !== "]" && trimmed[i + 1] === strClose) {
+            i++;
+          } else {
+            inStr = false;
+          }
+        }
+      } else if (c === "'" || c === '"' || c === "`" || c === "[") {
+        inStr = true;
+        strClose = c === "[" ? "]" : c;
+      } else if (c === "(") {
+        depth++;
+      } else if (c === ")") {
+        depth--;
+        if (depth === 0) {
+          i++;
+          return true;
+        }
+      }
+      i++;
+    }
+    return false;
+  };
+
+  while (i < trimmed.length) {
+    if (!skipQuotedOrIdentifier()) return null;
+
+    while (i < trimmed.length && /\s/.test(trimmed[i] ?? "")) i++;
+
+    // Optional column list: (col1, col2, ...)
+    if (trimmed[i] === "(") {
+      if (!skipBalancedParens()) return null;
+      while (i < trimmed.length && /\s/.test(trimmed[i] ?? "")) i++;
+    }
+
+    if (!/^AS\b/.test(upper.slice(i))) return null;
+    i += 2;
+    while (i < trimmed.length && /\s/.test(trimmed[i] ?? "")) i++;
+
+    // Optional [NOT] MATERIALIZED (SQLite 3.35+)
+    if (/^NOT\b/.test(upper.slice(i))) {
+      i += 3;
+      while (i < trimmed.length && /\s/.test(trimmed[i] ?? "")) i++;
+    }
+    if (/^MATERIALIZED\b/.test(upper.slice(i))) {
+      i += 12;
+      while (i < trimmed.length && /\s/.test(trimmed[i] ?? "")) i++;
+    }
+
+    if (!skipBalancedParens()) return null;
+
+    while (i < trimmed.length && /\s/.test(trimmed[i] ?? "")) i++;
+
+    if (trimmed[i] === ",") {
+      i++;
+      continue;
+    }
+
+    const mainStmt = trimmed.slice(i).trim();
+    return mainStmt.length > 0 ? mainStmt : null;
+  }
+
+  return null;
+}
 
 /**
  * Validate query for safety (SQL injection prevention) using strict structural validation.
@@ -77,6 +195,8 @@ export function validateQuery(sql: string, isReadOnly: boolean): void {
     if (inBlockComment) {
       if (c === "*" && next === "/") {
         inBlockComment = false;
+        strippedStringsOnly += " ";
+        strippedAll += " ";
         i++;
       }
       continue;
@@ -84,12 +204,14 @@ export function validateQuery(sql: string, isReadOnly: boolean): void {
     if (inLineComment) {
       if (c === "\n") {
         inLineComment = false;
+        strippedStringsOnly += "\n";
+        strippedAll += "\n";
       }
       continue;
     }
     if (inString) {
       if (c === stringChar) {
-        if (next === stringChar) {
+        if (stringChar !== "]" && next === stringChar) {
           if (stringChar !== "'") {
             strippedStringsOnly += c;
             strippedStringsOnly += next;
@@ -176,11 +298,18 @@ export function validateQuery(sql: string, isReadOnly: boolean): void {
   }
 
   const rootStmt = strippedAll.trim();
+  const effectiveStmt = /^WITH\b/i.test(rootStmt)
+    ? (extractMainStatementAfterWith(rootStmt) ?? "")
+    : rootStmt;
+  const rootStringsOnly = strippedStringsOnly.trim();
+  const effectiveStringsOnly = /^WITH\b/i.test(rootStringsOnly)
+    ? (extractMainStatementAfterWith(rootStringsOnly) ?? "")
+    : rootStringsOnly;
 
   if (isReadOnly) {
-    const isSafeRead = SAFE_READ_PATTERN.test(rootStmt);
-    const writeMatch = WRITE_MATCH_PATTERN.exec(rootStmt);
-    const isExplain = /^\s*(?:WITH\s+[\s\S]+?)?EXPLAIN\b/i.test(rootStmt);
+    const isSafeRead = SAFE_READ_PATTERN.test(effectiveStmt);
+    const writeMatch = WRITE_MATCH_PATTERN.exec(effectiveStmt);
+    const isExplain = /^\s*EXPLAIN\b/i.test(effectiveStmt);
 
     if (writeMatch && !isExplain) {
       throw new ValidationError(
@@ -190,10 +319,10 @@ export function validateQuery(sql: string, isReadOnly: boolean): void {
     }
     
     // Block any PRAGMA that assigns a value (contains '=') or calls a function (contains '(')
-    const isMutatingPragma = /^\s*(?:WITH\s+[\s\S]+?)?PRAGMA\s+[^=]+\s*(?:=|\()/i.test(rootStmt);
+    const isMutatingPragma = /^\s*PRAGMA\s+[^=]+\s*(?:=|\()/i.test(effectiveStringsOnly);
     
     // Exception for read-only PRAGMAs that take arguments like PRAGMA schema.table_info('table')
-    const isReadOnlyPragmaFn = /^\s*(?:WITH\s+[\s\S]+?)?PRAGMA\s+(?:(?:[\w_"]+)\.)?(?:table_info|table_xinfo|table_list|index_list|index_info|index_xinfo|foreign_key_list|integrity_check|quick_check)\s*\(/i.test(rootStmt);
+    const isReadOnlyPragmaFn = /^\s*PRAGMA\s+(?:(?:["'`[]?[\w_]+["'`\]]?)\s*\.\s*)?["'`[]?(?:table_info|table_xinfo|table_list|index_list|index_info|index_xinfo|foreign_key_list|foreign_key_check|integrity_check|quick_check)["'`\]]?\s*\(/i.test(effectiveStringsOnly);
 
     if (isMutatingPragma && !isReadOnlyPragmaFn) {
       throw new ValidationError(
@@ -209,19 +338,19 @@ export function validateQuery(sql: string, isReadOnly: boolean): void {
       );
     }
   } else {
-    if (/^\s*(?:WITH\s+[\s\S]+?)?ATTACH\b/i.test(rootStmt)) {
+    if (/^\s*ATTACH\b/i.test(effectiveStmt)) {
       throw new ValidationError(
         "Direct ATTACH statements are not allowed. Use the appropriate admin tool.",
         "DB_DANGEROUS_PATTERN",
       );
     }
-    if (/^\s*(?:WITH\s+[\s\S]+?)?DETACH\b/i.test(rootStmt)) {
+    if (/^\s*DETACH\b/i.test(effectiveStmt)) {
       throw new ValidationError(
         "Direct DETACH statements are not allowed. Use the appropriate admin tool.",
         "DB_DANGEROUS_PATTERN",
       );
     }
-    if (DDL_PATTERN.test(strippedAll)) {
+    if (DDL_PATTERN.test(effectiveStmt)) {
       const authCtx = getAuthContext();
       if (
         authCtx &&
