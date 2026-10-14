@@ -59,7 +59,7 @@ export function createAnalyzeCsvSchemaTool(
       try {
         const input = AnalyzeCsvSchemaSchema.parse(params);
 
-        if (!path.isAbsolute(input.filePath)) {
+        if (!path.isAbsolute(input.filePath) && !input.filePath.startsWith("file:")) {
           throw new ValidationError(
             `Relative path not supported. Please use an absolute path. Example: ${path.resolve(input.filePath)}`,
             "VALIDATION_ERROR"
@@ -120,7 +120,7 @@ export function createAnalyzeCsvSchemaTool(
           );
         } catch (error: unknown) {
           if (error instanceof Error && error.message.includes("vtable constructor failed")) {
-            throw new ValidationError("Virtual table construction failed. The CSV file is likely completely empty or severely malformed.", "VTABLE_CREATION_FAILED", { cause: error });
+            throw new ValidationError("Virtual table construction failed. The CSV file is likely completely empty, has duplicate column headers, or is severely malformed.", "VTABLE_CREATION_FAILED", { cause: error });
           }
           throw error;
         }
@@ -162,8 +162,15 @@ export function createAnalyzeCsvSchemaTool(
               nullCount++;
             } else {
               if (samples.length < 3) samples.push(strVal);
-              if (/^-?\d+$/.test(strVal)) intCount++;
-              else if (!isNaN(Number(strVal)) && strVal.trim() !== "") floatCount++;
+              const trimmed = strVal.trim();
+              if (/^[+-]?\d+$/.test(trimmed)) {
+                intCount++;
+              } else if (
+                /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(trimmed) &&
+                Number.isFinite(Number(trimmed))
+              ) {
+                floatCount++;
+              }
             }
           }
 

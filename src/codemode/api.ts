@@ -247,6 +247,39 @@ function normalizeParams(
   if (methodName === "dbstat" && typeof args[0] === "boolean") {
     effectiveParamMapping = ["summarize", "limit"];
   }
+  if (methodName === "analyzeCsvSchema" || scopedKey === "admin.analyzeCsvSchema") {
+    const dynamicMapping: string[] = ["filePath"];
+    const defaultRest = ["header", "sampleRows", "delimiter"];
+    for (let i = 1; i < args.length; i++) {
+      const arg = args[i];
+      if (typeof arg === "boolean" && !dynamicMapping.includes("header")) {
+        dynamicMapping.push("header");
+      } else if (typeof arg === "number" && !dynamicMapping.includes("sampleRows")) {
+        dynamicMapping.push("sampleRows");
+      } else if (
+        typeof arg === "string" &&
+        arg.length === 1 &&
+        !["0", "1"].includes(arg) &&
+        !dynamicMapping.includes("delimiter")
+      ) {
+        dynamicMapping.push("delimiter");
+      } else {
+        const fallback = defaultRest.find((k) => !dynamicMapping.includes(k));
+        if (fallback) dynamicMapping.push(fallback);
+      }
+    }
+    effectiveParamMapping = dynamicMapping;
+  }
+  if (methodName === "createCsvTable" || scopedKey === "admin.createCsvTable") {
+    if (
+      args.length >= 3 &&
+      typeof args[2] === "string" &&
+      args[2].length === 1 &&
+      !["0", "1"].includes(args[2])
+    ) {
+      effectiveParamMapping = ["tableName", "filePath", "delimiter", "header"];
+    }
+  }
   if (
     (methodName === "ftsCreate" ||
       scopedKey === "text.ftsCreate" ||
@@ -349,7 +382,7 @@ function normalizeParams(
     ) {
       const options: Record<string, unknown> = { ...lastArg };
       const restOptions: Record<string, unknown> = {};
-      const mappedKeys = paramMapping.slice(0, posCount);
+      const mappedKeys = effectiveParamMapping.slice(0, posCount);
       for (const [key, value] of Object.entries(options)) {
         const camelKey = key.replace(/_([a-z])/g, (_, letter: string) =>
           letter.toUpperCase(),

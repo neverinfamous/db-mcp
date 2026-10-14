@@ -280,40 +280,125 @@ export const DropVirtualTableSchema = z.preprocess(
     .strict(),
 );
 
-export const CreateCsvTableSchema = z.object({
-  tableName: z.string().trim().min(1, "Table name cannot be empty").max(100, "Table name exceeds maximum allowed length of 100 characters").describe("Name for the virtual table"),
-  filePath: z.string().trim().min(1, "File path cannot be empty").describe("Path to the CSV file"),
-  header: z.preprocess(coerceBoolean, z.boolean().optional().default(true).describe("First row is header")),
-  delimiter: z
-    .string()
-    .length(1, "Delimiter must be exactly one character")
-    .regex(
-      /^[\t\x20\x21\x23-\x26\x28-\x7E]$/,
-      "Delimiter must be a printable ASCII character or tab (excluding single and double quotes)",
-    )
-    .optional()
-    .default(",")
-    .describe("Column delimiter"),
-}).strict();
+export const CreateCsvTableSchema = z.preprocess(
+  (val) =>
+    resolveAliases(val, {
+      table: "tableName",
+      filepath: "filePath",
+      path: "filePath",
+    }),
+  z
+    .object({
+      tableName: z
+        .string()
+        .trim()
+        .min(1, "Table name cannot be empty")
+        .max(100, "Table name exceeds maximum allowed length of 100 characters")
+        .describe("Name for the virtual table"),
+      table: z
+        .string()
+        .trim()
+        .min(1, "Table name cannot be empty")
+        .max(100, "Table name exceeds maximum allowed length of 100 characters")
+        .optional()
+        .describe("Alias for tableName"),
+      schema: z
+        .string()
+        .trim()
+        .min(1, "Schema name cannot be empty")
+        .max(100, "Schema name exceeds maximum allowed length of 100 characters")
+        .optional()
+        .describe(
+          "Optional database schema name (e.g., 'main', 'temp', or attached database alias)",
+        ),
+      filePath: z
+        .string()
+        .trim()
+        .min(1, "File path cannot be empty")
+        .describe("Path to the CSV file"),
+      filepath: z
+        .string()
+        .trim()
+        .min(1, "File path cannot be empty")
+        .optional()
+        .describe("Alias for filePath"),
+      path: z
+        .string()
+        .trim()
+        .min(1, "File path cannot be empty")
+        .optional()
+        .describe("Alias for filePath"),
+      header: z.preprocess(
+        coerceBoolean,
+        z.boolean().optional().default(true).describe("First row is header"),
+      ),
+      delimiter: z
+        .string()
+        .length(1, "Delimiter must be exactly one character")
+        .regex(
+          /^[\t\x20\x21\x23-\x26\x28-\x7E]$/,
+          "Delimiter must be a printable ASCII character or tab (excluding single and double quotes)",
+        )
+        .optional()
+        .default(",")
+        .describe("Column delimiter"),
+    })
+    .strict(),
+);
 
-export const AnalyzeCsvSchemaSchema = z.object({
-  filePath: z.string().trim().min(1, "File path cannot be empty").describe("Path to the CSV file"),
-  header: z.preprocess(coerceBoolean, z.boolean().optional().default(true).describe("First row is header")),
-  sampleRows: z.preprocess(
-    coerceNumber,
-    z.number().int().min(1, "sampleRows must be at least 1").max(1000, "sampleRows cannot exceed 1000").optional().default(100).describe("Rows to sample (1-1000)"),
-  ),
-  delimiter: z
-    .string()
-    .length(1, "Delimiter must be exactly one character")
-    .regex(
-      /^[\t\x20\x21\x23-\x26\x28-\x7E]$/,
-      "Delimiter must be a printable ASCII character or tab (excluding single and double quotes)",
-    )
-    .optional()
-    .default(",")
-    .describe("Column delimiter"),
-}).strict();
+export const AnalyzeCsvSchemaSchema = z.preprocess(
+  (val) =>
+    resolveAliases(val, {
+      filepath: "filePath",
+      path: "filePath",
+    }),
+  z
+    .object({
+      filePath: z
+        .string()
+        .trim()
+        .min(1, "File path cannot be empty")
+        .describe("Path to the CSV file"),
+      filepath: z
+        .string()
+        .trim()
+        .min(1, "File path cannot be empty")
+        .optional()
+        .describe("Alias for filePath"),
+      path: z
+        .string()
+        .trim()
+        .min(1, "File path cannot be empty")
+        .optional()
+        .describe("Alias for filePath"),
+      header: z.preprocess(
+        coerceBoolean,
+        z.boolean().optional().default(true).describe("First row is header"),
+      ),
+      sampleRows: z.preprocess(
+        coerceNumber,
+        z
+          .number()
+          .int()
+          .min(1, "sampleRows must be at least 1")
+          .max(1000, "sampleRows cannot exceed 1000")
+          .optional()
+          .default(100)
+          .describe("Rows to sample (1-1000)"),
+      ),
+      delimiter: z
+        .string()
+        .length(1, "Delimiter must be exactly one character")
+        .regex(
+          /^[\t\x20\x21\x23-\x26\x28-\x7E]$/,
+          "Delimiter must be a printable ASCII character or tab (excluding single and double quotes)",
+        )
+        .optional()
+        .default(",")
+        .describe("Column delimiter"),
+    })
+    .strict(),
+);
 
 export const CreateRtreeTableSchema = z.object({
   tableName: z.string().trim().min(1, "Table name cannot be empty").max(100, "Table name exceeds maximum allowed length of 100 characters").describe("Name for the R-Tree table"),

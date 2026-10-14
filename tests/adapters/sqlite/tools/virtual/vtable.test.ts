@@ -440,6 +440,86 @@ describe("createCsvTableTool", () => {
     expect(result.success).toBe(true);
     expect(result.columns).toEqual(["col1", "col2"]);
   });
+
+  it("should support table/path aliases, unquoted dotted table names, and reject empty identifiers", async () => {
+    vi.mocked(isCsvModuleAvailable).mockResolvedValue({
+      available: true,
+    } as any);
+
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery.mockResolvedValue({
+      rows: [{ name: "main" }, { name: "temp" }],
+    });
+    adapter.executeWriteQuery.mockImplementation((sql: string) => {
+      if (sql.includes("table_info")) {
+        return Promise.resolve({ rows: [{ name: "id" }] });
+      }
+      return Promise.resolve({ rows: [] });
+    });
+
+    const tool = createCsvTableTool(adapter);
+    const dotRes = (await tool.handler(
+      {
+        table: "dot.csv_tbl",
+        path: "/absolute/path.csv",
+      },
+      ctx,
+    )) as any;
+    expect(dotRes.success).toBe(true);
+    expect(dotRes.sql).toContain('CREATE VIRTUAL TABLE "dot.csv_tbl"');
+
+    const emptyQuotedRes = (await tool.handler(
+      {
+        tableName: '""',
+        filePath: "/absolute/path.csv",
+      },
+      ctx,
+    )) as any;
+    expect(emptyQuotedRes.success).toBe(false);
+    expect(emptyQuotedRes.code).toBe("INVALID_IDENTIFIER");
+
+    const trailingDotRes = (await tool.handler(
+      {
+        tableName: "main.",
+        filePath: "/absolute/path.csv",
+      },
+      ctx,
+    )) as any;
+    expect(trailingDotRes.success).toBe(false);
+    expect(trailingDotRes.code).toBe("INVALID_IDENTIFIER");
+  });
+
+  it("should drop broken virtual table and return CSV_PARSE_FAILED when initial row probe fails", async () => {
+    vi.mocked(isCsvModuleAvailable).mockResolvedValue({
+      available: true,
+    } as any);
+
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery.mockResolvedValue({ rows: [{ name: "main" }] });
+    adapter.executeWriteQuery.mockImplementation((sql: string) => {
+      if (sql.includes("table_info")) {
+        return Promise.resolve({ rows: [{ name: "id" }] });
+      }
+      if (sql.includes("SELECT * FROM")) {
+        return Promise.reject(new Error("SQL logic error"));
+      }
+      return Promise.resolve({ rows: [] });
+    });
+
+    const tool = createCsvTableTool(adapter);
+    const res = (await tool.handler(
+      {
+        tableName: "bad_csv",
+        filePath: "/absolute/path.csv",
+      },
+      ctx,
+    )) as any;
+    expect(res.success).toBe(false);
+    expect(res.code).toBe("CSV_PARSE_FAILED");
+    expect(adapter.executeWriteQuery).toHaveBeenCalledWith(
+      'DROP TABLE IF EXISTS "bad_csv"',
+    );
+  });
 });
 
 // =============================================================================
@@ -522,22 +602,32 @@ describe("createAnalyzeCsvSchemaTool", () => {
     expect(result.rowCount).toBe(100);
   });
 
-  it("should infer INTEGER type", async () => {
+  it("should infer INTEGER type and reject Infinity/hex strings as REAL", async () => {
     vi.mocked(isCsvModuleAvailable).mockResolvedValue({
       available: true,
     } as any);
     const adapter = createMockAdapter();
     const mockImpl = (sql: string) => {
       if (sql.includes("table_info")) {
-        return Promise.resolve({ rows: [{ name: "num", cid: 0 }] });
+        return Promise.resolve({
+          rows: [
+            { name: "num", cid: 0 },
+            { name: "spaced_int", cid: 1 },
+            { name: "inf_col", cid: 2 },
+            { name: "hex_col", cid: 3 },
+          ],
+        });
       }
       if (sql.includes("SELECT *")) {
         return Promise.resolve({
-          rows: [{ num: "1" }, { num: "2" }, { num: "3" }],
+          rows: [
+            { num: "1", spaced_int: " 10 ", inf_col: "Infinity", hex_col: "0x1A" },
+            { num: "2", spaced_int: " -20 ", inf_col: "-Infinity", hex_col: "0x2B" },
+          ],
         });
       }
       if (sql.includes("COUNT(*)"))
-        return Promise.resolve({ rows: [{ cnt: 3 }] });
+        return Promise.resolve({ rows: [{ cnt: 2 }] });
       return Promise.resolve({ rows: [] });
     };
     adapter.executeWriteQuery.mockImplementation(mockImpl);
@@ -546,11 +636,15 @@ describe("createAnalyzeCsvSchemaTool", () => {
     const tool = createAnalyzeCsvSchemaTool(adapter);
     const result = (await tool.handler(
       {
-        filePath: "/absolute/data.csv",
+        path: "/absolute/data.csv",
       },
       ctx,
     )) as any;
+    expect(result.success).toBe(true);
     expect(result.columns[0].inferredType).toBe("INTEGER");
+    expect(result.columns[1].inferredType).toBe("INTEGER");
+    expect(result.columns[2].inferredType).toBe("TEXT");
+    expect(result.columns[3].inferredType).toBe("TEXT");
   });
 
   it("should handle null values in sample", async () => {
