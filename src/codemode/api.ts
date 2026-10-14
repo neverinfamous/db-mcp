@@ -1174,6 +1174,45 @@ function normalizeParams(
     effectiveParamMapping = dynamicMapping;
   }
 
+  if (
+    methodName === "type" ||
+    scopedKey === "json.type" ||
+    methodName === "arrayLength" ||
+    scopedKey === "json.arrayLength"
+  ) {
+    const dynamicMapping: string[] = ["table", "column"];
+    const restKeys = ["path", "conditions", "limit", "offset"];
+    for (let i = 2; i < args.length; i++) {
+      const arg = args[i];
+      if (typeof arg === "number") {
+        if (!dynamicMapping.includes("limit")) {
+          dynamicMapping.push("limit");
+        } else if (!dynamicMapping.includes("offset")) {
+          dynamicMapping.push("offset");
+        } else {
+          const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
+        }
+      } else if (
+        (typeof arg === "string" ||
+          arg === undefined ||
+          (Array.isArray(arg) &&
+            arg.length === 1 &&
+            typeof arg[0] === "string")) &&
+        !dynamicMapping.includes("path") &&
+        !dynamicMapping.includes("conditions")
+      ) {
+        dynamicMapping.push("path");
+      } else if (!dynamicMapping.includes("conditions")) {
+        dynamicMapping.push("conditions");
+      } else {
+        const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+        if (fallback !== undefined) dynamicMapping.push(fallback);
+      }
+    }
+    effectiveParamMapping = dynamicMapping;
+  }
+
   if (methodName === "merge" || scopedKey === "json.merge") {
     const dynamicMapping: string[] = ["table", "column", "mergeData"];
     const restKeys = ["conditions", "deep", "expectedVersion"];
@@ -1537,6 +1576,9 @@ function normalizeParams(
                     "path",
                     "jsonPath",
                     "jsonPaths",
+                    "arrayPath",
+                    "expr",
+                    "expression",
                     "keys",
                     "selectPaths",
                     "selectPath",

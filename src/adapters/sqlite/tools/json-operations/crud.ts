@@ -895,6 +895,26 @@ export function createJsonRemoveTool(adapter: SqliteAdapter): ToolDefinition {
   };
 }
 
+function validateJsonReadPath(path: string, toolName: string): void {
+  validateJsonPath(path);
+  const unquotedPath = path.replace(
+    /\."(?:[^"\\]|\\.)*"|\.'(?:[^'\\]|\\.)*'/g,
+    "",
+  );
+  if (unquotedPath.includes("[*]")) {
+    throw new ValidationError(
+      `SQLite ${toolName} does not support wildcard '[*]' paths. Use sqlite_json_each or specify an array index like $[0].`,
+      "INVALID_JSON_PATH",
+    );
+  }
+  if (/\[-\d+\]/.test(unquotedPath)) {
+    throw new ValidationError(
+      `SQLite ${toolName} does not support negative array indices like $[-1]. Use $[#-1] to index from the end of an array.`,
+      "INVALID_JSON_PATH",
+    );
+  }
+}
+
 /**
  * Get JSON value type
  */
@@ -912,45 +932,101 @@ export function createJsonTypeTool(adapter: SqliteAdapter): ToolDefinition {
       const queryParams: unknown[] = [];
       let input;
       try {
-        input = JsonTypeSchema.parse(params);
+        let aliasedParams = resolveConditionsPolymorphism(
+          resolveAliases(params, {
+            tableName: "table",
+            name: "table",
+            columnName: "column",
+            col: "column",
+            jsonPath: "path",
+            arrayPath: "path",
+            selectPath: "path",
+            selectPaths: "path",
+            paths: "path",
+            expr: "path",
+            expression: "path",
+            condition: "conditions",
+            filter: "conditions",
+            where: "whereClause",
+          }),
+        );
+        if (
+          isRecord(aliasedParams) &&
+          Array.isArray(aliasedParams["path"]) &&
+          aliasedParams["path"].length === 1 &&
+          typeof aliasedParams["path"][0] === "string"
+        ) {
+          aliasedParams = {
+            ...aliasedParams,
+            path: aliasedParams["path"][0],
+          };
+        }
+        input = JsonTypeSchema.parse(aliasedParams);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
 
       try {
-        // Validate and quote identifiers
-        const table = quoteIdentifier(input.table);
-        const column = quoteIdentifier(input.column);
+        const path = input.path ?? "$";
+        validateJsonReadPath(path, "json_type");
+
+        const tableError = await validateConvenienceTableExists(
+          adapter,
+          input.table,
+        );
+        if (tableError) return tableError;
+
+        const resolvedTarget = await resolveConvenienceTableTarget(
+          adapter,
+          input.table,
+        );
+        const safeTable = resolvedTarget.safeTable;
+        const safeColumn = quoteTableColumn(input.column, resolvedTarget.table);
         await validateColumnExists(adapter, input.table, input.column);
 
-        const path = input.path ?? "$";
-        validateJsonPath(path);
+        if (input.conditions) {
+          for (const cond of input.conditions) {
+            if (!cond.isExpression) {
+              quoteTableColumn(cond.column, resolvedTarget.table);
+              await validateColumnExists(adapter, input.table, cond.column);
+            }
+          }
+        }
+        const normalizedConditions = input.conditions
+          ? normalizeConvenienceConditions(
+              input.conditions,
+              resolvedTarget.table,
+            )
+          : undefined;
 
-
-        const health = typeof adapter.getHealth === 'function' ? await adapter.getHealth() : { version: '3.46.0' };
+        const health =
+          typeof adapter.getHealth === "function"
+            ? await adapter.getHealth()
+            : { version: "3.46.0" };
         const version = health.version || "0.0.0";
-        let jsonValidCheck = `json_valid(${column})`;
+        let jsonValidCheck = `json_valid(${safeColumn})`;
         const match = /^(\d+)\.(\d+)/.exec(version);
-        if (match) {
+        if (match && isJsonbSupported()) {
           const major = parseInt(match[1] || "0", 10);
           const minor = parseInt(match[2] || "0", 10);
-          if (major > 3 || major === 3 && minor >= 46) {
-            jsonValidCheck = `json_valid(${column}, 5)`;
-          } else if (major === 3 && minor === 45) {
-            jsonValidCheck = `json_error_position(${column}) = 0`;
+          if (major > 3 || (major === 3 && minor >= 45)) {
+            jsonValidCheck = `json_valid(${safeColumn}, 9)`;
           }
         }
 
-        let sql = `SELECT CASE WHEN ${column} IS NULL THEN NULL WHEN ${jsonValidCheck} = 0 THEN 'invalid' ELSE json_type(${column}, ?) END as type FROM ${table}`;
+        let sql = `SELECT CASE WHEN ${safeColumn} IS NULL THEN NULL WHEN COALESCE(${jsonValidCheck}, 0) = 0 THEN 'invalid' ELSE json_type(${safeColumn}, ?) END as type FROM ${safeTable}`;
         queryParams.push(path);
-        if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
+        if (normalizedConditions || input.whereClause) {
+          const { sql: whereSql, params: whereParams } = buildWhereClause(
+            normalizedConditions,
+            getWhereClause(input),
+          );
           if (whereSql !== "") {
             sql += ` WHERE ${whereSql}`;
             queryParams.push(...whereParams);
           }
         }
-        
+
         sql += ` LIMIT ? OFFSET ?`;
         queryParams.push(input.limit, input.offset);
 
@@ -986,45 +1062,101 @@ export function createJsonArrayLengthTool(
       const queryParams: unknown[] = [];
       let input;
       try {
-        input = JsonArrayLengthSchema.parse(params);
+        let aliasedParams = resolveConditionsPolymorphism(
+          resolveAliases(params, {
+            tableName: "table",
+            name: "table",
+            columnName: "column",
+            col: "column",
+            jsonPath: "path",
+            arrayPath: "path",
+            selectPath: "path",
+            selectPaths: "path",
+            paths: "path",
+            expr: "path",
+            expression: "path",
+            condition: "conditions",
+            filter: "conditions",
+            where: "whereClause",
+          }),
+        );
+        if (
+          isRecord(aliasedParams) &&
+          Array.isArray(aliasedParams["path"]) &&
+          aliasedParams["path"].length === 1 &&
+          typeof aliasedParams["path"][0] === "string"
+        ) {
+          aliasedParams = {
+            ...aliasedParams,
+            path: aliasedParams["path"][0],
+          };
+        }
+        input = JsonArrayLengthSchema.parse(aliasedParams);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
 
       try {
-        // Validate and quote identifiers
-        const table = quoteIdentifier(input.table);
-        const column = quoteIdentifier(input.column);
+        const path = input.path ?? "$";
+        validateJsonReadPath(path, "json_array_length");
+
+        const tableError = await validateConvenienceTableExists(
+          adapter,
+          input.table,
+        );
+        if (tableError) return tableError;
+
+        const resolvedTarget = await resolveConvenienceTableTarget(
+          adapter,
+          input.table,
+        );
+        const safeTable = resolvedTarget.safeTable;
+        const safeColumn = quoteTableColumn(input.column, resolvedTarget.table);
         await validateColumnExists(adapter, input.table, input.column);
 
-        const path = input.path ?? "$";
-        validateJsonPath(path);
+        if (input.conditions) {
+          for (const cond of input.conditions) {
+            if (!cond.isExpression) {
+              quoteTableColumn(cond.column, resolvedTarget.table);
+              await validateColumnExists(adapter, input.table, cond.column);
+            }
+          }
+        }
+        const normalizedConditions = input.conditions
+          ? normalizeConvenienceConditions(
+              input.conditions,
+              resolvedTarget.table,
+            )
+          : undefined;
 
-
-        const health = typeof adapter.getHealth === 'function' ? await adapter.getHealth() : { version: '3.46.0' };
-        const version = health.version || '0.0.0';
-        let jsonValidCheck = `json_valid(${column})`;
+        const health =
+          typeof adapter.getHealth === "function"
+            ? await adapter.getHealth()
+            : { version: "3.46.0" };
+        const version = health.version || "0.0.0";
+        let jsonValidCheck = `json_valid(${safeColumn})`;
         const match = /^(\d+)\.(\d+)/.exec(version);
-        if (match) {
-          const major = parseInt(match[1] || '0', 10);
-          const minor = parseInt(match[2] || '0', 10);
-          if (major > 3 || (major === 3 && minor >= 46)) {
-            jsonValidCheck = `json_valid(${column}, 5)`;
-          } else if (major === 3 && minor === 45) {
-            jsonValidCheck = `json_error_position(${column}) = 0`;
+        if (match && isJsonbSupported()) {
+          const major = parseInt(match[1] || "0", 10);
+          const minor = parseInt(match[2] || "0", 10);
+          if (major > 3 || (major === 3 && minor >= 45)) {
+            jsonValidCheck = `json_valid(${safeColumn}, 9)`;
           }
         }
 
-        let sql = `SELECT CASE WHEN ${jsonValidCheck} = 0 THEN NULL ELSE json_array_length(${column}, ?) END as length FROM ${table}`;
+        let sql = `SELECT CASE WHEN ${safeColumn} IS NULL OR COALESCE(${jsonValidCheck}, 0) = 0 THEN NULL ELSE json_array_length(${safeColumn}, ?) END as length FROM ${safeTable}`;
         queryParams.push(path);
-        if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
+        if (normalizedConditions || input.whereClause) {
+          const { sql: whereSql, params: whereParams } = buildWhereClause(
+            normalizedConditions,
+            getWhereClause(input),
+          );
           if (whereSql !== "") {
             sql += ` WHERE ${whereSql}`;
             queryParams.push(...whereParams);
           }
         }
-        
+
         sql += ` LIMIT ? OFFSET ?`;
         queryParams.push(input.limit, input.offset);
 

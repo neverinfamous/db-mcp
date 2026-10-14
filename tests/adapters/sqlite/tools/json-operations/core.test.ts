@@ -348,5 +348,109 @@ describe("JSON Operations Tools - Core", () => {
       expect(result.success).toBe(true);
       expect(result.types[0]).toBe("text");
     });
+
+    it("should handle corrupt JSONB blobs, dotted/leading-dot identifiers, aliases, and Code Mode positional args", async () => {
+      setJsonbSupported(true);
+      await adapter.executeWriteQuery(
+        `CREATE TABLE "dot.type_tbl" (id INTEGER PRIMARY KEY, "my.doc" BLOB)`,
+      );
+      await adapter.executeWriteQuery(
+        `CREATE TABLE ".lead_type" (id INTEGER PRIMARY KEY, doc TEXT)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO "dot.type_tbl" (id, "my.doc") VALUES (1, jsonb('{"a": 42, "tags": [1, 2]}')), (2, X'CC04FFFFFFFF'), (3, 'not json'), (4, NULL)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO ".lead_type" (id, doc) VALUES (1, '[10, 20]')`,
+      );
+
+      const dottedRes = (await tools.get("sqlite_json_type")?.({
+        tableName: "dot.type_tbl",
+        columnName: "my.doc",
+        jsonPath: ["$.a"],
+      })) as {
+        success: boolean;
+        rowCount: number;
+        types: (string | null)[];
+      };
+      expect(dottedRes.success).toBe(true);
+      expect(dottedRes.rowCount).toBe(4);
+      expect(dottedRes.types).toEqual(["integer", "invalid", "invalid", null]);
+
+      const leadRes = (await tools.get("sqlite_json_type")?.({
+        table: ".lead_type",
+        column: "doc",
+      })) as {
+        success: boolean;
+        types: (string | null)[];
+      };
+      expect(leadRes.success).toBe(true);
+      expect(leadRes.types).toEqual(["array"]);
+
+      const wildcardRes = (await tools.get("sqlite_json_type")?.({
+        table: "json_docs",
+        column: "data",
+        path: "$.tags[*]",
+      })) as { success: boolean; code: string };
+      expect(wildcardRes.success).toBe(false);
+      expect(wildcardRes.code).toBe("INVALID_JSON_PATH");
+
+      const negIdxRes = (await tools.get("sqlite_json_type")?.({
+        table: "json_docs",
+        column: "data",
+        path: "$.tags[-1]",
+      })) as { success: boolean; code: string };
+      expect(negIdxRes.success).toBe(false);
+      expect(negIdxRes.code).toBe("INVALID_JSON_PATH");
+
+      const hexLimitRes = (await tools.get("sqlite_json_type")?.({
+        table: "json_docs",
+        column: "data",
+        limit: "0x02",
+      })) as { success: boolean; code: string };
+      expect(hexLimitRes.success).toBe(false);
+      expect(hexLimitRes.code).toBe("VALIDATION_ERROR");
+
+      const api = new SqliteApi(adapter.getToolDefinitions());
+      const cmCond4 = (await api.json["type"]?.(
+        "json_docs",
+        "data",
+        "$.age",
+        { id: 2 },
+      )) as {
+        success: boolean;
+        rowCount: number;
+        types: (string | null)[];
+      };
+      expect(cmCond4.success).toBe(true);
+      expect(cmCond4.rowCount).toBe(1);
+      expect(cmCond4.types).toEqual(["integer"]);
+
+      const cmCond3 = (await api.json["type"]?.("json_docs", "data", {
+        id: 1,
+      })) as {
+        success: boolean;
+        rowCount: number;
+        types: (string | null)[];
+      };
+      expect(cmCond3.success).toBe(true);
+      expect(cmCond3.rowCount).toBe(1);
+      expect(cmCond3.types).toEqual(["object"]);
+
+      const cmLimitOffset = (await api.json["type"]?.(
+        "json_docs",
+        "data",
+        "$.tags",
+        2,
+        1,
+      )) as {
+        success: boolean;
+        rowCount: number;
+        types: (string | null)[];
+      };
+      expect(cmLimitOffset.success).toBe(true);
+      expect(cmLimitOffset.rowCount).toBe(2);
+      expect(cmLimitOffset.types).toEqual(["array", "array"]);
+    });
   });
 });
