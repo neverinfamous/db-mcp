@@ -31,6 +31,7 @@ export const PragmaOptimizeSchema = z.object({
       .number()
       .int("Mask must be an integer")
       .min(0, "Mask must be a non-negative integer")
+      .max(2147483647, "Mask exceeds maximum 32-bit signed integer (2147483647)")
       .optional()
       .describe("Optional optimization mask (default: 0xfffe)"),
   ),
@@ -47,6 +48,10 @@ export const PragmaSettingsSchema = z.object({
     .union([z.string(), z.number(), z.boolean()])
     .optional()
     .describe("Value to set (omit to only read)"),
+  newValue: z
+    .union([z.string(), z.number(), z.boolean()])
+    .optional()
+    .describe("Alias for value"),
 }).strict();
 
 export const PragmaTableInfoSchema = z.object({

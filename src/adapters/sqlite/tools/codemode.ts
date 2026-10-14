@@ -388,16 +388,45 @@ function wrapReadonlyGuards(
       const originalMethod = groupApi[methodName] as
         | ((...args: unknown[]) => Promise<unknown>)
         | undefined;
+      const mutatingReadlessPragmas = new Set([
+        "wal_checkpoint",
+        "incremental_vacuum",
+        "optimize",
+        "shrink_memory",
+      ]);
+      const hasWriteProp = (obj: object): boolean =>
+        ("value" in obj && obj.value !== undefined) ||
+        ("newValue" in obj && obj.newValue !== undefined) ||
+        ("new_value" in obj && obj.new_value !== undefined);
       guard = (...args: unknown[]) => {
-        let isWrite = args.length > 1;
-        if (!isWrite && args.length === 1) {
+        let isWrite = false;
+        let pragmaStr: string | undefined;
+        if (args.length > 0) {
           const arg0 = args[0];
-          if (typeof arg0 === "object" && arg0 !== null && !Array.isArray(arg0)) {
-            if ("value" in arg0 && arg0.value !== undefined) {
-              isWrite = true;
-            } else if ("newValue" in arg0 && arg0.newValue !== undefined) {
+          if (typeof arg0 === "string") {
+            pragmaStr = arg0;
+          } else if (typeof arg0 === "object" && arg0 !== null && !Array.isArray(arg0)) {
+            if ("pragma" in arg0 && typeof arg0.pragma === "string") {
+              pragmaStr = arg0.pragma;
+            }
+            if (hasWriteProp(arg0)) {
               isWrite = true;
             }
+          }
+        }
+        if (!isWrite && args.length > 1) {
+          const arg1 = args[1];
+          if (typeof arg1 === "object" && arg1 !== null && !Array.isArray(arg1)) {
+            isWrite = hasWriteProp(arg1);
+          } else if (arg1 !== undefined) {
+            isWrite = true;
+          }
+        }
+        if (!isWrite && pragmaStr !== undefined) {
+          const parts = pragmaStr.trim().split(".");
+          const baseName = (parts.length === 2 ? parts[1] : parts[0]) ?? "";
+          if (mutatingReadlessPragmas.has(baseName.toLowerCase())) {
+            isWrite = true;
           }
         }
         if (isWrite) {

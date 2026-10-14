@@ -260,5 +260,86 @@ describe("Security: PRAGMA Operations", () => {
         expect(true).toBe(true);
       }
     });
+
+    it("should reject optimization mask exceeding 32-bit signed integer", async () => {
+      const result = (await getTool("sqlite_pragma_optimize")({
+        mask: 0xffffffff,
+      })) as { success: boolean; error: string };
+      expect(result.success).toBe(false);
+      expect(result.error).toMatch(/exceeds maximum 32-bit signed integer/i);
+    });
+
+    it("should reject invalid values for writable PRAGMAs", async () => {
+      const badJournal = (await getTool("sqlite_pragma_settings")({
+        pragma: "journal_mode",
+        value: "invalid_mode",
+      })) as { success: boolean; error: string };
+      expect(badJournal.success).toBe(false);
+
+      const badSync = (await getTool("sqlite_pragma_settings")({
+        pragma: "synchronous",
+        value: "NORMAL'; DROP TABLE users; --",
+      })) as { success: boolean; error: string };
+      expect(badSync.success).toBe(false);
+
+      const badTempStore = (await getTool("sqlite_pragma_settings")({
+        pragma: "temp_store",
+        value: "invalid_store",
+      })) as { success: boolean; error: string };
+      expect(badTempStore.success).toBe(false);
+
+      const badFk = (await getTool("sqlite_pragma_settings")({
+        pragma: "foreign_keys",
+        value: "invalid_fk",
+      })) as { success: boolean; error: string };
+      expect(badFk.success).toBe(false);
+
+      const badPageSize = (await getTool("sqlite_pragma_settings")({
+        pragma: "page_size",
+        value: 12345,
+      })) as { success: boolean; error: string };
+      expect(badPageSize.success).toBe(false);
+
+      const badBusy = (await getTool("sqlite_pragma_settings")({
+        pragma: "busy_timeout",
+        value: -100,
+      })) as { success: boolean; error: string };
+      expect(badBusy.success).toBe(false);
+
+      const badCache = (await getTool("sqlite_pragma_settings")({
+        pragma: "cache_size",
+        value: "not_a_number",
+      })) as { success: boolean; error: string };
+      expect(badCache.success).toBe(false);
+    });
+
+    it("should support newValue alias, sensitive redaction, and empty array results in pragma_settings", async () => {
+      const aliasRes = (await getTool("sqlite_pragma_settings")({
+        pragma: "cache_size",
+        newValue: -2000,
+      })) as { success: boolean; newValue: number };
+      expect(aliasRes.success).toBe(true);
+      expect(aliasRes.newValue).toBe(-2000);
+
+      const fkBoolRes = (await getTool("sqlite_pragma_settings")({
+        pragma: "foreign_keys",
+        value: true,
+      })) as { success: boolean; newValue: number };
+      expect(fkBoolRes.success).toBe(true);
+      expect(fkBoolRes.newValue).toBe(1);
+
+      const redactedRes = (await getTool("sqlite_pragma_settings")({
+        pragma: "key",
+      })) as { success: boolean; value: string };
+      expect(redactedRes.success).toBe(true);
+      expect(redactedRes.value).toBe("[REDACTED]");
+
+      const emptyFkCheck = (await getTool("sqlite_pragma_settings")({
+        pragma: "foreign_key_check",
+      })) as { success: boolean; value: unknown[] };
+      expect(emptyFkCheck.success).toBe(true);
+      expect(Array.isArray(emptyFkCheck.value)).toBe(true);
+    });
   });
 });
+

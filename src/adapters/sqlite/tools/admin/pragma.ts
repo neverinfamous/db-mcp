@@ -37,6 +37,13 @@ import {
   AttachDatabaseSchema,
   DetachDatabaseSchema,
 } from "../../schemas/admin.js";
+import {
+  ALLOWED_WRITE_PRAGMAS,
+  SENSITIVE_PRAGMAS,
+  ALLOWED_EMPTY_PRAGMAS,
+  getPragmaValue,
+  validateAndFormatPragmaValue,
+} from "./helpers.js";
 
 /**
  * List attached databases
@@ -170,6 +177,7 @@ export function createPragmaSettingsTool(
     handler: async (_params: unknown, _context: RequestContext) => {
       try {
         const input = PragmaSettingsSchema.parse(_params);
+        const targetValue = input.value ?? input.newValue;
 
         // Validate pragma name (schema.pragma or just pragma)
         if (!/^(?:[a-zA-Z_][a-zA-Z0-9_]*\.)?[a-zA-Z_][a-zA-Z0-9_]*$/.test(input.pragma)) {
@@ -180,24 +188,12 @@ export function createPragmaSettingsTool(
           );
         }
 
-        const pragmaParts = input.pragma.split('.');
+        const pragmaParts = input.pragma.split(".");
         const rawPragma = pragmaParts.length === 2 ? pragmaParts[1] : pragmaParts[0];
         const basePragmaName = (rawPragma ?? "").toLowerCase();
 
-        const ALLOWED_WRITE_PRAGMAS = new Set([
-          "journal_mode",
-          "synchronous",
-          "temp_store",
-          "mmap_size",
-          "page_size",
-          "busy_timeout",
-          "cache_size",
-          "wal_autocheckpoint",
-          "foreign_keys",
-        ]);
-
         if (
-          input.value !== undefined &&
+          targetValue !== undefined &&
           !ALLOWED_WRITE_PRAGMAS.has(basePragmaName)
         ) {
           throw new PermissionError(
@@ -207,63 +203,24 @@ export function createPragmaSettingsTool(
           );
         }
 
-        const isSensitive = ["key", "cipher_key", "hexkey", "rekey"].includes(
-          basePragmaName,
-        );
+        const isSensitive = SENSITIVE_PRAGMAS.has(basePragmaName);
 
-        const getPragmaValue = (
-          rows: Record<string, unknown>[] | undefined,
-          pragmaName: string,
-        ): unknown => {
-          if (!rows || rows.length === 0 || !rows[0]) return undefined;
-          
-          const keys = Object.keys(rows[0]);
-          const firstKey = keys[0];
-          
-          if (keys.length === 1 && firstKey !== undefined) {
-            if (rows.length === 1) {
-              return rows[0][firstKey];
-            }
-            return rows.map((r) => r[firstKey]);
-          }
+        if (targetValue !== undefined) {
+          const safeValue = validateAndFormatPragmaValue(
+            input.pragma,
+            basePragmaName,
+            targetValue,
+          );
 
-          const target = pragmaName.toLowerCase();
-
-          let targetKey: string | undefined;
-          for (const k of keys) {
-            if (k.toLowerCase() === target) {
-              targetKey = k;
-              break;
-            }
-          }
-
-          if (targetKey) {
-            const key = targetKey;
-            if (rows.length === 1) {
-              return rows[0][key];
-            }
-            return rows.map((r) => r[key]);
-          }
-
-          return rows;
-        };
-
-        if (input.value !== undefined) {
           // Get old value first
           const oldResult = await adapter.executeQuery(
             `PRAGMA ${input.pragma}`,
           );
           const oldValue = getPragmaValue(oldResult.rows, basePragmaName);
 
-          // Set new value
-          const safeValue =
-            typeof input.value === "string"
-              ? `'${input.value.replace(/'/g, "''")}'`
-              : input.value;
           // skipValidation=true is passed here to bypass the strict regex checks in query-validation.ts
           // which normally block PRAGMA statements. This is safe because we've already enforced
-          // an explicit ALLOWED_WRITE_PRAGMAS allowlist above, protecting against dangerous
-          // pragmas like writable_schema or foreign_keys.
+          // an explicit ALLOWED_WRITE_PRAGMAS allowlist and value validation above.
           await adapter.rawQuery(
             `PRAGMA ${input.pragma} = ${safeValue}`,
             undefined,
@@ -283,6 +240,14 @@ export function createPragmaSettingsTool(
             newValue: isSensitive ? "[REDACTED]" : newValue,
           };
         } else {
+          if (isSensitive) {
+            return {
+              success: true,
+              pragma: input.pragma,
+              value: "[REDACTED]",
+            };
+          }
+
           // Just read value
           const result = await adapter.executeQuery(
             `PRAGMA ${input.pragma}`,
@@ -291,27 +256,34 @@ export function createPragmaSettingsTool(
 
           // SQLite returns 0 rows for unknown or write-only PRAGMAs
           if (value === undefined && (!result.rows || result.rows.length === 0)) {
-            const allowedEmpty = ["foreign_key_check", "foreign_key_list", "index_list", "index_info", "table_info", "table_xinfo", "table_list", "incremental_vacuum"];
-            if (!allowedEmpty.includes(basePragmaName)) {
+            if (!ALLOWED_EMPTY_PRAGMAS.has(basePragmaName)) {
               throw new ValidationError(
                 `Unknown or write-only PRAGMA: '${input.pragma}'`,
                 "VALIDATION_ERROR",
                 { suggestion: "Verify the PRAGMA name is correct" }
               );
             }
+            return {
+              success: true,
+              pragma: input.pragma,
+              value: [],
+            };
           }
 
           return {
             success: true,
             pragma: input.pragma,
-            value: isSensitive ? "[REDACTED]" : value,
+            value,
           };
         }
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : String(error);
         // Unknown PRAGMAs: better-sqlite3 treats them as statements (no cursor),
         // so executeQuery throws "does not return data"
-        const pragmaName = typeof _params === 'object' && _params !== null && 'pragma' in _params ? String(_params.pragma) : 'unknown';
+        const pragmaName =
+          typeof _params === "object" && _params !== null && "pragma" in _params
+            ? String(_params.pragma).trim()
+            : "unknown";
         if (msg.includes("does not return data") || msg.includes("SQL logic error") || msg.includes("syntax error")) {
           return formatHandlerError(
             new ValidationError(
