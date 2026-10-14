@@ -1,0 +1,482 @@
+/**
+ * Introspection Diagnostics Helpers
+ *
+ * Shared utilities for `sqlite_index_audit` and `sqlite_query_plan`:
+ * - SQL comment / EXPLAIN prefix stripping and query explainability validation
+ * - Index DDL classification (unique vs partial indexes)
+ * - EXPLAIN QUERY PLAN detail parsing and table alias resolution
+ * - Target table resolution and virtual/shadow table filtering
+ */
+
+import type { SqliteAdapter } from "../../../sqlite-adapter.js";
+import { stripSqlComments } from "../../../../sqlite-helpers.js";
+import { extractMainStatementAfterWith } from "../../../../query-validation.js";
+import { isSpatialiteSystemTable } from "../../schema/tables.js";
+import { extractVirtualTableModule } from "../../virtual/helpers.js";
+import {
+  quoteSingleIdentifier,
+  parseTableReference,
+  unquoteIdentifier,
+} from "../../../../../utils/index.js";
+import { rowString, rowStringOrNull } from "../../../../../utils/row-accessors.js";
+
+export const SYNTHETIC_TABLES = new Set([
+  "CONSTANT", "CONSTANT ROW", "SUBQUERY", "LIST", "MATERIALIZED",
+]);
+
+const CLAUSE_STOP_KEYWORDS = new Set([
+  "SELECT", "FROM", "WHERE", "JOIN", "LEFT", "RIGHT", "FULL", "INNER",
+  "OUTER", "CROSS", "NATURAL", "ON", "USING", "SET", "VALUES", "GROUP",
+  "HAVING", "ORDER", "LIMIT", "UNION", "INTERSECT", "EXCEPT", "WINDOW",
+  "AS", "INDEXED", "NOT", "AND", "OR", "UPDATE", "DELETE", "INSERT",
+  "INTO", "WITH",
+]);
+
+const IDENT_RE =
+  /^(?:"((?:[^"]|"")+)"|`((?:[^`]|``)+)`|\[([^\]]+)\]|([A-Za-z0-9_]+))/;
+
+function stripLeadingComments(sql: string): string {
+  let s = sql.trim();
+  while (true) {
+    const prev = s;
+    s = s.replace(/^\/\*[\s\S]*?\*\/\s*/, "").replace(/^--[^\n]*\n?\s*/, "");
+    if (s === prev) break;
+  }
+  return s.trim();
+}
+
+/**
+ * Strip leading SQL comments and any `EXPLAIN [QUERY PLAN]` prefix (including comments between tokens).
+ */
+export function stripLeadingExplainAndComments(sql: string): string {
+  let s = stripLeadingComments(sql);
+  while (/^EXPLAIN\b/i.test(s)) {
+    s = stripLeadingComments(s.replace(/^EXPLAIN\b/i, ""));
+    if (/^QUERY\b/i.test(s)) {
+      const afterQuery = stripLeadingComments(s.replace(/^QUERY\b/i, ""));
+      if (/^PLAN\b/i.test(afterQuery)) {
+        s = stripLeadingComments(afterQuery.replace(/^PLAN\b/i, ""));
+      }
+    }
+  }
+  return s;
+}
+
+/**
+ * Verify that a query (with leading comments/EXPLAIN stripped) is a valid DML/query statement
+ * for `EXPLAIN QUERY PLAN`, including validating the main statement following a `WITH` CTE.
+ */
+export function isExplainableQuery(safeQuery: string): boolean {
+  if (!/^(?:SELECT|WITH|UPDATE|DELETE|INSERT|REPLACE|VALUES)\b/i.test(safeQuery)) {
+    return false;
+  }
+  if (/^WITH\b/i.test(safeQuery)) {
+    const afterWith = extractMainStatementAfterWith(stripSqlComments(safeQuery).trim());
+    if (afterWith === null) return false;
+    return /^(?:SELECT|UPDATE|DELETE|INSERT|REPLACE|VALUES)\b/i.test(afterWith);
+  }
+  return true;
+}
+
+/**
+ * Strip SQL comments and mask single-quoted string literals (and optionally quoted identifiers).
+ */
+function maskSqlLiterals(sql: string, maskIdentifiers: boolean): string {
+  const withoutComments = stripSqlComments(sql);
+  let out = "";
+  let i = 0;
+  let inQuote = false;
+  let quoteClose = "";
+  let maskCurrent = false;
+
+  while (i < withoutComments.length) {
+    const ch = withoutComments[i] ?? "";
+    const nextCh = withoutComments[i + 1] ?? "";
+    if (inQuote) {
+      if (ch === quoteClose) {
+        if (quoteClose !== "]" && nextCh === quoteClose) {
+          out += maskCurrent ? "  " : `${ch}${nextCh}`;
+          i += 2;
+          continue;
+        }
+        inQuote = false;
+        out += ch;
+      } else {
+        out += maskCurrent ? " " : ch;
+      }
+      i++;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === "`" || ch === "[") {
+      inQuote = true;
+      quoteClose = ch === "[" ? "]" : ch;
+      maskCurrent = ch === "'" || maskIdentifiers;
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+/**
+ * Determine whether an index definition in `sqlite_master` represents a UNIQUE index.
+ */
+export function isUniqueIndexSql(sqlDef: string | null): boolean {
+  if (sqlDef === null || sqlDef === "") return true;
+  return /^CREATE\s+UNIQUE\s+INDEX\b/i.test(stripSqlComments(sqlDef).trim());
+}
+
+/**
+ * Determine whether an index definition in `sqlite_master` is a partial index (`... WHERE ...`).
+ */
+export function isPartialIndexSql(sqlDef: string | null): boolean {
+  if (sqlDef === null || sqlDef === "") return false;
+  return /\)\s*WHERE\s+\S/i.test(maskSqlLiterals(sqlDef, true));
+}
+
+/**
+ * Collect synthetic table/subquery/CTE names referenced in `EXPLAIN QUERY PLAN` rows.
+ */
+export function collectLocalSyntheticTables(planRows: Record<string, unknown>[]): Set<string> {
+  const localSyntheticTables = new Set(SYNTHETIC_TABLES);
+  for (const row of planRows) {
+    const rawDetail = row["detail"];
+    const detail =
+      typeof rawDetail === "string"
+        ? rawDetail
+        : typeof rawDetail === "number" || typeof rawDetail === "boolean"
+          ? String(rawDetail)
+          : "";
+    const synthMatch = /^(?:CO-ROUTINE|MATERIALIZE)\s+(.*)$/i.exec(detail);
+    if (synthMatch?.[1] !== undefined && synthMatch[1] !== "") {
+      localSyntheticTables.add(synthMatch[1].trim().toUpperCase());
+    }
+    const valuesMatch = /([0-9]+-ROW\s+VALUES\s+CLAUSE)/i.exec(detail);
+    if (valuesMatch?.[1] !== undefined && valuesMatch[1] !== "") {
+      localSyntheticTables.add(valuesMatch[1].toUpperCase());
+    }
+    const subqMatch = /\b(SUBQUERY\s+\d+)\b/i.exec(detail);
+    if (subqMatch?.[1] !== undefined && subqMatch[1] !== "") {
+      localSyntheticTables.add(subqMatch[1].toUpperCase());
+    }
+  }
+  return localSyntheticTables;
+}
+
+export function extractExplainTargetAndIndex(detail: string): {
+  rawTable: string | undefined;
+  indexName: string | undefined;
+  isVirtualTableScan: boolean;
+} {
+  const trimmed = detail.trim();
+  const isVirtualTableScan = /\bVIRTUAL\s+TABLE\s+INDEX\b/i.test(trimmed);
+  const match =
+    /^(?:SCAN|SEARCH)\s+(?:TABLE\s+)?(?:ON\s+TABLE\s+)?(.*?)(?:\s+USING\s+|\s+VIRTUAL\s+TABLE\s+INDEX\b|$)/i.exec(trimmed);
+
+  let rawTable = match?.[1]?.trim();
+  if (rawTable !== undefined && rawTable !== "") {
+    rawTable = rawTable.replace(/\s+(?:LEFT-JOIN|RIGHT-JOIN|FULL-JOIN|EXISTS)$/i, "").trim();
+    const asSplit = /^(.+?)\s+AS\s+(.+)$/i.exec(rawTable);
+    if (asSplit?.[1] !== undefined && asSplit[1].trim() !== "") rawTable = asSplit[1].trim();
+    if (
+      (rawTable.startsWith('"') && rawTable.endsWith('"')) ||
+      (rawTable.startsWith("`") && rawTable.endsWith("`")) ||
+      (rawTable.startsWith("[") && rawTable.endsWith("]"))
+    ) {
+      rawTable = unquoteIdentifier(rawTable);
+    }
+  }
+
+  const indexMatch =
+    /USING\s+(?:AUTOMATIC\s+)?(?:COVERING\s+)?INDEX\s+(.*?)(?:\s*\(|\s+(?:LEFT-JOIN|RIGHT-JOIN|FULL-JOIN|EXISTS)$|$)/i.exec(trimmed);
+  const rawIndex = indexMatch?.[1]?.trim();
+  const indexName = rawIndex !== undefined && rawIndex !== "" ? rawIndex : rawTable;
+  return { rawTable, indexName, isVirtualTableScan };
+}
+
+function skipWsAt(s: string, pos: number): number {
+  let p = pos;
+  while (p < s.length && /\s/.test(s[p] ?? "")) p++;
+  return p;
+}
+
+function readIdentAt(s: string, pos: number): { value: string; quoted: boolean; end: number } | null {
+  const start = skipWsAt(s, pos);
+  const m = IDENT_RE.exec(s.slice(start));
+  if (m === null) return null;
+  const value =
+    m[1] !== undefined ? m[1].replace(/""/g, '"') : m[2] !== undefined ? m[2].replace(/``/g, "`") : (m[3] ?? m[4] ?? "");
+  return { value, quoted: m[4] === undefined, end: start + m[0].length };
+}
+
+function skipParensAt(s: string, pos: number): number {
+  let p = skipWsAt(s, pos);
+  if (s[p] !== "(") return p;
+  let depth = 0;
+  while (p < s.length) {
+    const m = IDENT_RE.exec(s.slice(p));
+    if (m !== null) {
+      p += m[0].length;
+      continue;
+    }
+    if (s[p] === "(") depth++;
+    else if (s[p] === ")" && --depth === 0) return p + 1;
+    p++;
+  }
+  return p;
+}
+
+/**
+ * Resolve a table alias from `FROM`, `JOIN`, `UPDATE`, or `INTO` clauses (including comma-joins)
+ * without matching column aliases in `SELECT` lists or tokens inside string literals.
+ */
+export function resolveTableAliasFromSql(
+  tableOrAlias: string,
+  sql: string,
+  localSyntheticTables: Set<string>,
+): string {
+  if (
+    tableOrAlias === "" ||
+    tableOrAlias === "unknown" ||
+    localSyntheticTables.has(tableOrAlias.toUpperCase())
+  ) {
+    return tableOrAlias;
+  }
+
+  const cleaned = maskSqlLiterals(sql, false);
+  const len = cleaned.length;
+  const clauseRegex = /\b(FROM|JOIN|UPDATE|INTO)\b/gi;
+  let clauseMatch: RegExpExecArray | null;
+
+  while ((clauseMatch = clauseRegex.exec(cleaned)) !== null) {
+    const kw = (clauseMatch[1] ?? "").toUpperCase();
+    let cursor = clauseMatch.index + (clauseMatch[0]?.length ?? 0);
+
+    if (kw === "UPDATE") {
+      const orMatch = /^\s+OR\s+(?:ROLLBACK|ABORT|REPLACE|FAIL|IGNORE)\b/i.exec(cleaned.slice(cursor));
+      if (orMatch !== null) cursor += orMatch[0].length;
+    }
+
+    while (cursor < len) {
+      cursor = skipWsAt(cleaned, cursor);
+      if (cursor >= len) break;
+
+      if (cleaned[cursor] === "(") {
+        cursor = skipParensAt(cleaned, cursor);
+        const maybeAs = readIdentAt(cleaned, cursor);
+        if (maybeAs !== null) {
+          if (!maybeAs.quoted && maybeAs.value.toUpperCase() === "AS") {
+            const subAlias = readIdentAt(cleaned, maybeAs.end);
+            cursor = subAlias !== null ? subAlias.end : maybeAs.end;
+          } else if (maybeAs.quoted || !CLAUSE_STOP_KEYWORDS.has(maybeAs.value.toUpperCase())) {
+            cursor = maybeAs.end;
+          }
+        }
+        cursor = skipWsAt(cleaned, cursor);
+        if (kw === "FROM" && cleaned[cursor] === ",") {
+          cursor++;
+          continue;
+        }
+        break;
+      }
+
+      const firstIdent = readIdentAt(cleaned, cursor);
+      if (
+        firstIdent === null ||
+        (!firstIdent.quoted && CLAUSE_STOP_KEYWORDS.has(firstIdent.value.toUpperCase()))
+      ) {
+        break;
+      }
+
+      let tableName = firstIdent.value;
+      cursor = firstIdent.end;
+
+      const dotCheck = skipWsAt(cleaned, cursor);
+      if (cleaned[dotCheck] === ".") {
+        const secondIdent = readIdentAt(cleaned, dotCheck + 1);
+        if (secondIdent !== null) {
+          tableName = secondIdent.value;
+          cursor = secondIdent.end;
+        }
+      }
+
+      const indexedMatch =
+        /^\s+(?:INDEXED\s+BY\s+(?:"[^"]+"|`[^`]+`|\[[^\]]+\]|[A-Za-z0-9_]+)|NOT\s+INDEXED)\b/i.exec(
+          cleaned.slice(cursor),
+        );
+      if (indexedMatch !== null) cursor += indexedMatch[0].length;
+
+      const afterTableWs = skipWsAt(cleaned, cursor);
+      if (cleaned[afterTableWs] === "(") cursor = skipParensAt(cleaned, afterTableWs);
+
+      let aliasToken: { value: string; quoted: boolean; end: number } | null = null;
+      const nextIdent = readIdentAt(cleaned, cursor);
+      if (nextIdent !== null) {
+        if (!nextIdent.quoted && nextIdent.value.toUpperCase() === "AS") {
+          aliasToken = readIdentAt(cleaned, nextIdent.end);
+          if (aliasToken !== null) cursor = aliasToken.end;
+        } else if (nextIdent.quoted || !CLAUSE_STOP_KEYWORDS.has(nextIdent.value.toUpperCase())) {
+          aliasToken = nextIdent;
+          cursor = nextIdent.end;
+        }
+      }
+
+      if (aliasToken !== null && aliasToken.value.toLowerCase() === tableOrAlias.toLowerCase()) {
+        return tableName;
+      }
+
+      cursor = skipWsAt(cleaned, cursor);
+      if (kw === "FROM" && cleaned[cursor] === ",") {
+        cursor++;
+        continue;
+      }
+      break;
+    }
+  }
+
+  return tableOrAlias;
+}
+
+/**
+ * Identify virtual tables and FTS/R-Tree shadow tables in a schema.
+ */
+export async function collectVirtualAndShadowTables(
+  adapter: SqliteAdapter,
+  schemaPrefix = "",
+): Promise<{ virtualTables: Set<string>; shadowTables: Set<string> }> {
+  const virtualTables = new Set<string>();
+  const shadowTables = new Set<string>();
+  try {
+    const sqlResult = await adapter.executeReadQuery(
+      `SELECT name, sql FROM ${schemaPrefix}sqlite_master WHERE type = 'table'`,
+    );
+    for (const row of sqlResult.rows ?? []) {
+      const sql = rowStringOrNull(row, "sql");
+      if (sql !== null && /^\s*CREATE\s+VIRTUAL\s+TABLE\b/i.test(sql)) {
+        const v = rowString(row, "name");
+        virtualTables.add(v);
+        const moduleName = extractVirtualTableModule(sql).toLowerCase();
+        if (moduleName.startsWith("fts")) {
+          for (const s of ["_data", "_idx", "_content", "_docsize", "_config", "_segments", "_segdir", "_stat"]) {
+            shadowTables.add(`${v}${s}`);
+          }
+        } else if (moduleName === "rtree" || moduleName === "rtree_i32") {
+          for (const s of ["_node", "_parent", "_rowid"]) shadowTables.add(`${v}${s}`);
+        }
+      }
+    }
+  } catch {
+    // Ignore errors
+  }
+  return { virtualTables, shadowTables };
+}
+
+export type IndexAuditTargetResolution =
+  | { ok: true; targetTable: string; schemaParam: string; schemaPrefix: string }
+  | { ok: false; response: Record<string, unknown> };
+
+function makeValidationError(error: string, suggestion?: string): IndexAuditTargetResolution {
+  return {
+    ok: false,
+    response: {
+      success: false, error, code: "VALIDATION_ERROR", category: "validation",
+      ...(suggestion !== undefined ? { suggestion } : {}), recoverable: false,
+    },
+  };
+}
+
+function finalizeTargetRow(
+  row: Record<string, unknown>, rawInput: string, schemaParam: string, schemaPrefix: string,
+): IndexAuditTargetResolution {
+  const entityType = rowString(row, "type");
+  const canonicalName = rowString(row, "name");
+  const sql = rowStringOrNull(row, "sql");
+  if (entityType === "view") {
+    return makeValidationError(
+      `Cannot audit indexes on '${rawInput}': '${canonicalName}' is a view, not a table. Views cannot have indexes.`,
+      "Views do not have indexes. Provide a table name instead.",
+    );
+  }
+  if (sql !== null && /^\s*CREATE\s+VIRTUAL\s+TABLE\b/i.test(sql)) {
+    return makeValidationError(
+      `Cannot audit indexes on '${rawInput}': '${canonicalName}' is a virtual table. Standard B-tree index auditing does not apply to virtual tables.`,
+      "Virtual tables manage their own internal storage. Provide a standard B-tree table name instead.",
+    );
+  }
+  return { ok: true, targetTable: canonicalName, schemaParam, schemaPrefix };
+}
+
+export async function resolveIndexAuditTargetTable(
+  adapter: SqliteAdapter, rawTable: string,
+): Promise<IndexAuditTargetResolution> {
+  const trimmed = rawTable.trim();
+  if (trimmed === "") return makeValidationError("table: Invalid input: cannot be empty string");
+  const truncated = trimmed.length > 50 ? `${trimmed.substring(0, 50)}...` : trimmed;
+  const rawUnquoted = unquoteIdentifier(trimmed);
+  let parsed: { table: string; schema?: string };
+  try {
+    parsed = parseTableReference(trimmed);
+  } catch {
+    return makeValidationError(`Invalid table name '${truncated}'`);
+  }
+
+  if (
+    trimmed.includes("\x00") || rawUnquoted.trim() === "" || rawUnquoted.length > 255 ||
+    (parsed.schema !== undefined && (parsed.schema.trim() === "" || parsed.table.trim() === ""))
+  ) {
+    return makeValidationError(`Invalid table name '${truncated}'`);
+  }
+
+  if (["sqlite_master", "sqlite_schema", "sqlite_temp_master", "sqlite_temp_schema"].includes(rawUnquoted.toLowerCase())) {
+    return makeValidationError(`Cannot audit indexes on internal SQLite catalog table '${rawUnquoted}'.`);
+  }
+
+  const mainLiteralCheck = await adapter.executeReadQuery(
+    `SELECT type, name, sql FROM sqlite_master WHERE type IN ('table', 'view') AND name = ? COLLATE NOCASE`,
+    [rawUnquoted],
+  );
+  if ((mainLiteralCheck.rows?.length ?? 0) > 0 && mainLiteralCheck.rows?.[0]) {
+    return finalizeTargetRow(mainLiteralCheck.rows[0], trimmed, "main", "");
+  }
+
+  if (parsed.schema !== undefined) {
+    const attachedSchemas = new Map<string, string>([["main", "main"], ["temp", "temp"]]);
+    try {
+      const dbList = await adapter.executeReadQuery(`PRAGMA database_list`);
+      for (const dbRow of dbList.rows ?? []) {
+        const dbName = rowString(dbRow, "name");
+        if (dbName !== "") attachedSchemas.set(dbName.toLowerCase(), dbName);
+      }
+    } catch { /* Ignore */ }
+
+    const canonicalSchema = attachedSchemas.get(parsed.schema.toLowerCase());
+    if (canonicalSchema !== undefined) {
+      const prefix = canonicalSchema.toLowerCase() === "main" ? "" : `${quoteSingleIdentifier(canonicalSchema)}.`;
+      const schemaCheck = await adapter.executeReadQuery(
+        `SELECT type, name, sql FROM ${prefix}sqlite_master WHERE type IN ('table', 'view') AND name = ? COLLATE NOCASE`,
+        [parsed.table],
+      );
+      if ((schemaCheck.rows?.length ?? 0) > 0 && schemaCheck.rows?.[0]) {
+        return finalizeTargetRow(schemaCheck.rows[0], trimmed, canonicalSchema, prefix);
+      }
+    }
+  }
+
+  const tableNameStr = trimmed.length > 100 ? `${trimmed.substring(0, 97)}...` : trimmed;
+  return {
+    ok: false,
+    response: {
+      success: false, error: `Table '${tableNameStr}' does not exist`, code: "TABLE_NOT_FOUND",
+      category: "resource", suggestion: "Table not found. Run sqlite_list_tables to see available tables.", recoverable: false,
+    },
+  };
+}
+
+export function isExcludedSystemOrShadowTable(
+  tableName: string, excludeSystem: boolean, virtualTables: Set<string>, shadowTables: Set<string>,
+): boolean {
+  const lower = tableName.toLowerCase();
+  if (lower.startsWith("sqlite_") || lower.startsWith("_mcp_")) return true;
+  if (virtualTables.has(tableName) || shadowTables.has(tableName)) return true;
+  return excludeSystem && isSpatialiteSystemTable(tableName);
+}

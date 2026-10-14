@@ -214,11 +214,97 @@ describe("Introspection Query Tools", () => {
 
       expect(result.success).toBe(true);
       const recommendations = result.findings.filter(
-        (f: any) => f.type === "missing_composite_index",
+        (f: { type: string }) => f.type === "missing_composite_index",
       );
       expect(recommendations.length).toBeGreaterThanOrEqual(1);
       expect(recommendations[0].table).toBe("employees");
       expect(recommendations[0].suggestion).toContain("composite");
+    });
+
+    it("should not misclassify columns named unique_code or where, and should deduplicate redundant findings", async () => {
+      await adapter.executeWriteQuery(
+        `CREATE TABLE edge_idx (id INTEGER PRIMARY KEY, unique_code TEXT, "where" TEXT, extra TEXT)`,
+      );
+      await adapter.executeWriteQuery(
+        `CREATE INDEX idx_edge_1 ON edge_idx(unique_code)`,
+      );
+      await adapter.executeWriteQuery(
+        `CREATE INDEX idx_edge_2 ON edge_idx(unique_code, "where")`,
+      );
+      await adapter.executeWriteQuery(
+        `CREATE INDEX idx_edge_3 ON edge_idx(unique_code, extra)`,
+      );
+
+      const result = (await tools.get("sqlite_index_audit")?.({
+        table: "EDGE_IDX",
+        minSeverity: "WARNING",
+      })) as {
+        success: boolean;
+        findings: { type: string; index?: string; redundantOf?: string }[];
+      };
+
+      expect(result.success).toBe(true);
+      const redundant = result.findings.filter(
+        (f) => f.type === "redundant" && f.index === "idx_edge_1",
+      );
+      expect(redundant).toHaveLength(1);
+      expect(redundant[0]?.redundantOf).toBe("idx_edge_2");
+    });
+
+    it("should handle case-insensitive FK columns and reject partial indexes as FK coverage", async () => {
+      await adapter.executeWriteQuery(
+        `CREATE TABLE fk_case (
+          id INTEGER PRIMARY KEY,
+          DEPT_ID INTEGER REFERENCES departments(id),
+          lead_id INTEGER REFERENCES employees(id)
+        )`,
+      );
+      await adapter.executeWriteQuery(
+        `CREATE INDEX idx_fk_dept_lower ON fk_case(dept_id)`,
+      );
+      await adapter.executeWriteQuery(
+        `CREATE INDEX idx_fk_lead_partial ON fk_case(lead_id) WHERE lead_id IS NOT NULL`,
+      );
+
+      const result = (await tools.get("sqlite_index_audit")?.({
+        table: "fk_case",
+      })) as {
+        success: boolean;
+        findings: { type: string; column?: string }[];
+      };
+
+      expect(result.success).toBe(true);
+      const missingFkCols = result.findings
+        .filter((f) => f.type === "missing_fk_index")
+        .map((f) => f.column);
+      expect(missingFkCols).not.toContain("DEPT_ID");
+      expect(missingFkCols).toContain("lead_id");
+    });
+
+    it("should audit dotted table names and reject views or invalid identifiers", async () => {
+      await adapter.executeWriteQuery(
+        `CREATE TABLE "dot.table" (id INTEGER PRIMARY KEY, val TEXT)`,
+      );
+      await adapter.executeWriteQuery(
+        `CREATE VIEW emp_view AS SELECT * FROM employees`,
+      );
+
+      const dotRes = (await tools.get("sqlite_index_audit")?.({
+        table: "dot.table",
+      })) as { success: boolean };
+      expect(dotRes.success).toBe(true);
+
+      const viewRes = (await tools.get("sqlite_index_audit")?.({
+        table: "emp_view",
+      })) as { success: boolean; code?: string };
+      expect(viewRes.success).toBe(false);
+      expect(viewRes.code).toBe("VALIDATION_ERROR");
+
+      const missingDotRes = (await tools.get("sqlite_index_audit")?.({
+        table: "nonexistent.table",
+      })) as { success: boolean; code?: string };
+      expect(missingDotRes.success).toBe(false);
+      expect(missingDotRes.code).toBe("TABLE_NOT_FOUND");
     });
   });
 
@@ -267,7 +353,7 @@ describe("Introspection Query Tools", () => {
       expect(result.analysis.fullScans).not.toContain("employees");
     });
 
-    it("should reject non-DML queries", async () => {
+    it("should reject non-DML queries including CTE-prefixed DDL", async () => {
       const result = (await tools.get("sqlite_query_plan")?.({
         sql: "CREATE TABLE t (id INT)",
       })) as {
@@ -277,6 +363,33 @@ describe("Introspection Query Tools", () => {
 
       expect(result.success).toBe(false);
       expect(result.error).toBeDefined();
+
+      const cteDdl = (await tools.get("sqlite_query_plan")?.({
+        sql: "WITH c AS (SELECT 1) DROP TABLE employees",
+      })) as {
+        success: boolean;
+        code?: string;
+      };
+      expect(cteDdl.success).toBe(false);
+      expect(cteDdl.code).toBe("VALIDATION_ERROR");
+    });
+
+    it("should strip LEFT-JOIN and EXISTS suffixes and resolve aliases accurately", async () => {
+      const result = (await tools.get("sqlite_query_plan")?.({
+        sql: "EXPLAIN /* c */ QUERY PLAN SELECT e.name AS p, p.title, 'hello p' FROM employees e LEFT JOIN projects p ON p.lead_id >= e.id WHERE EXISTS (SELECT 1 FROM departments d WHERE d.name LIKE '%Eng%')",
+      })) as {
+        success: boolean;
+        plan: { detail: string; table?: string; scanType?: string }[];
+        analysis: { fullScans: string[] };
+      };
+
+      expect(result.success).toBe(true);
+      expect(result.analysis.fullScans).toContain("employees");
+      expect(result.analysis.fullScans).toContain("projects");
+      expect(result.analysis.fullScans).toContain("departments");
+      for (const scanTable of result.analysis.fullScans) {
+        expect(scanTable).not.toMatch(/LEFT-JOIN|EXISTS|hello|name/i);
+      }
     });
 
     it("should generate suggestions for full scans", async () => {
@@ -292,16 +405,17 @@ describe("Introspection Query Tools", () => {
       expect(result.suggestions?.length).toBeGreaterThan(0);
     });
 
-    it("should handle CTE (WITH) queries", async () => {
+    it("should handle CTE (WITH) queries and compound INTERSECT/EXCEPT", async () => {
       const result = (await tools.get("sqlite_query_plan")?.({
-        sql: "WITH dept_counts AS (SELECT dept_id, COUNT(*) as cnt FROM employees GROUP BY dept_id) SELECT * FROM dept_counts",
+        sql: "WITH dept_counts AS (SELECT dept_id, COUNT(*) as cnt FROM employees GROUP BY dept_id) SELECT dept_id FROM dept_counts INTERSECT SELECT id FROM departments",
       })) as {
         success: boolean;
-        plan: { detail: string }[];
+        plan: { detail: string; scanType?: string }[];
       };
 
       expect(result.success).toBe(true);
       expect(result.plan.length).toBeGreaterThan(0);
+      expect(result.plan.some((p) => p.scanType === "compound")).toBe(true);
     });
   });
 });

@@ -199,6 +199,48 @@ export const QueryPlanSchema = z.object({
 
 export type QueryPlanInput = z.infer<typeof QueryPlanSchema>;
 
+const coerceLowerEnum = (val: unknown): unknown =>
+  typeof val === "string" ? val.trim().toLowerCase() : val;
+
+const coerceQueryItem = (item: unknown): unknown => {
+  if (typeof item === "object" && item !== null && !Array.isArray(item)) {
+    const obj: Record<string, unknown> = { ...item };
+    if (obj["sql"] === undefined) {
+      if (obj["query"] !== undefined) {
+        obj["sql"] = obj["query"];
+        Reflect.deleteProperty(obj, "query");
+      } else if (obj["statement"] !== undefined) {
+        obj["sql"] = obj["statement"];
+        Reflect.deleteProperty(obj, "statement");
+      }
+    } else {
+      Reflect.deleteProperty(obj, "query");
+      Reflect.deleteProperty(obj, "statement");
+    }
+    if (obj["parameters"] === undefined && obj["params"] !== undefined) {
+      obj["parameters"] = obj["params"];
+      Reflect.deleteProperty(obj, "params");
+    } else if (obj["params"] !== undefined) {
+      Reflect.deleteProperty(obj, "params");
+    }
+    return obj;
+  }
+  return item;
+};
+
+const coerceQueriesToAnalyze = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    return [val];
+  }
+  if (typeof val === "object" && val !== null && !Array.isArray(val)) {
+    return [coerceQueryItem(val)];
+  }
+  if (Array.isArray(val)) {
+    return val.map(coerceQueryItem);
+  }
+  return val;
+};
+
 export const IndexAuditSchema = z
   .object({
     table: z
@@ -214,12 +256,15 @@ export const IndexAuditSchema = z
           "Exclude SpatiaLite system tables from audit findings (default: true)",
         )
     ),
-    minSeverity: z
-      .enum(["info", "warning", "error"])
-      .optional()
-      .describe(
-        "Minimum severity to include in findings (default: all). Reduces payload for large databases.",
-      ),
+    minSeverity: z.preprocess(
+      coerceLowerEnum,
+      z
+        .enum(["info", "warning", "error"])
+        .optional()
+        .describe(
+          "Minimum severity to include in findings (default: all). Reduces payload for large databases.",
+        ),
+    ),
     recommendComposite: z.preprocess(
       coerceBoolean,
       z
@@ -230,21 +275,32 @@ export const IndexAuditSchema = z
           "Analyze queriesToAnalyze to recommend composite/partial indexes",
         )
     ),
-    queriesToAnalyze: z
-      .array(
-        z.union([
-          z.string(),
-          z.object({
-            sql: z.string().describe("The SQL query string to analyze"),
-            parameters: z.union([z.array(z.unknown()), z.record(z.string(), z.unknown())]).optional().describe("Optional parameters to bind to the query"),
-          }),
-        ])
-      )
-      .max(50, "Maximum 50 queries can be analyzed at once")
-      .optional()
-      .describe(
-        "Queries to analyze using EXPLAIN QUERY PLAN (used if recommendComposite is true, max 50). Can be string or {sql, parameters}.",
-      ),
+    queriesToAnalyze: z.preprocess(
+      coerceQueriesToAnalyze,
+      z
+        .array(
+          z.union([
+            z.string(),
+            z
+              .object({
+                sql: z.string().describe("The SQL query string to analyze"),
+                parameters: z
+                  .union([
+                    z.array(z.unknown()),
+                    z.record(z.string(), z.unknown()),
+                  ])
+                  .optional()
+                  .describe("Optional parameters to bind to the query"),
+              })
+              .strict(),
+          ]),
+        )
+        .max(50, "Maximum 50 queries can be analyzed at once")
+        .optional()
+        .describe(
+          "Queries to analyze using EXPLAIN QUERY PLAN (used if recommendComposite is true, max 50). Can be string or {sql, parameters}.",
+        ),
+    ),
   })
   .strict()
   .default({ recommendComposite: false });

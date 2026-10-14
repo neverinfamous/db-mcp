@@ -218,6 +218,20 @@ function normalizeParams(
         ) {
           return { includeTableDetails: arg };
         }
+        if (
+          methodName === "indexAudit" ||
+          methodName === "audit" ||
+          scopedKey === "introspection.indexAudit" ||
+          scopedKey === "introspection.audit" ||
+          scopedKey === "introspection.indexes"
+        ) {
+          if (typeof arg === "boolean") {
+            return { excludeSystemTables: arg };
+          }
+          if (Array.isArray(arg)) {
+            return { recommendComposite: true, queriesToAnalyze: arg };
+          }
+        }
         return { [paramMapping[0]]: arg };
       }
 
@@ -370,6 +384,35 @@ function normalizeParams(
         const nextBool = boolKeys.find((k) => !dynamicMapping.includes(k));
         if (nextBool !== undefined) {
           dynamicMapping.push(nextBool);
+        }
+      }
+    }
+    if (dynamicMapping.length > 0) {
+      effectiveParamMapping = dynamicMapping;
+    }
+  }
+  if (
+    methodName === "indexAudit" ||
+    methodName === "audit" ||
+    scopedKey === "introspection.indexAudit" ||
+    scopedKey === "introspection.audit" ||
+    scopedKey === "introspection.indexes"
+  ) {
+    const dynamicMapping: string[] = [];
+    const boolKeys = ["excludeSystemTables", "recommendComposite"];
+    for (const arg of args) {
+      if (Array.isArray(arg) && !dynamicMapping.includes("queriesToAnalyze")) {
+        dynamicMapping.push("queriesToAnalyze");
+      } else if (typeof arg === "boolean") {
+        const nextBool = boolKeys.find((k) => !dynamicMapping.includes(k));
+        if (nextBool !== undefined) {
+          dynamicMapping.push(nextBool);
+        }
+      } else if (typeof arg === "string") {
+        if (!dynamicMapping.includes("table")) {
+          dynamicMapping.push("table");
+        } else if (!dynamicMapping.includes("minSeverity")) {
+          dynamicMapping.push("minSeverity");
         }
       }
     }
@@ -1158,7 +1201,7 @@ function normalizeParams(
           }
         }
       }
-      if (key === "params") {
+      if (key === "params" || key === "parameters") {
         const argKeys = Object.keys(arg);
         const queryOptionKeys = new Set([
           "limit",
@@ -1172,6 +1215,7 @@ function normalizeParams(
           "parameters",
           "query",
           "sql",
+          "statement",
         ]);
         const sqlStr = typeof args[0] === "string" ? args[0] : "";
         if (

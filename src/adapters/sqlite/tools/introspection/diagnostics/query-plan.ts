@@ -16,18 +16,14 @@ import {
   QueryPlanOutputSchema,
   QueryPlanSchema,
 } from "../../../schemas/introspection.js";
-
-// Synthetic EXPLAIN table names that are not real tables
-const SYNTHETIC_TABLES = new Set([
-  "CONSTANT",
-  "SUBQUERY",
-  "LIST",
-  "MATERIALIZED",
-]);
-
-// =============================================================================
-// Input Schema
-// =============================================================================
+import { mapStrictAliases } from "../graph/helpers.js";
+import {
+  stripLeadingExplainAndComments,
+  isExplainableQuery,
+  collectLocalSyntheticTables,
+  extractExplainTargetAndIndex,
+  resolveTableAliasFromSql,
+} from "./helpers.js";
 
 // =============================================================================
 // Tool Creator
@@ -45,10 +41,15 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Query Plan"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = QueryPlanSchema.parse(params);
+        const mappedParams = mapStrictAliases(params, {
+          statement: "sql",
+          params: "parameters",
+        });
+        const input = QueryPlanSchema.parse(mappedParams);
         const sql = (input.sql || input.query || "").trim();
+        const safeQuery = stripLeadingExplainAndComments(sql);
 
-        if (!sql) {
+        if (!sql || !safeQuery) {
           return {
             success: false,
             error:
@@ -59,29 +60,8 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
           };
         }
 
-        // Strip leading comments to ensure EXPLAIN matching and validation work correctly
-        let safeQuery = sql.trim();
-        while (true) {
-          const prev = safeQuery;
-          safeQuery = safeQuery.replace(/^\/\*[\s\S]*?\*\/\s*/, "");
-          safeQuery = safeQuery.replace(/^--[^\n]*\n?\s*/, "");
-          if (safeQuery === prev) break;
-        }
-
-        // Strip EXPLAIN [QUERY PLAN] prefix if user accidentally included it
-        const explainMatch = /^EXPLAIN\s+(?:QUERY\s+PLAN\s+)?/i.exec(safeQuery);
-        if (explainMatch) {
-          safeQuery = safeQuery.substring(explainMatch[0].length).trim();
-          while (true) {
-            const prev = safeQuery;
-            safeQuery = safeQuery.replace(/^\/\*[\s\S]*?\*\/\s*/, "");
-            safeQuery = safeQuery.replace(/^--[^\n]*\n?\s*/, "");
-            if (safeQuery === prev) break;
-          }
-        }
-
         // Only allow data statements that can be planned
-        if (!/^(?:SELECT|WITH|UPDATE|DELETE|INSERT|REPLACE|VALUES)\b/i.test(safeQuery)) {
+        if (!isExplainableQuery(safeQuery)) {
           return {
             success: false,
             error:
@@ -93,9 +73,9 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
           };
         }
 
-        const result = await adapter.executeQuery(
+        const result = await adapter.executeReadQuery(
           `EXPLAIN QUERY PLAN ${safeQuery}`,
-          input.parameters
+          input.parameters,
         );
 
         // Parse plan rows
@@ -119,25 +99,9 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
         const coveringIndexes: string[] = [];
         const suggestions: string[] = [];
 
-        const localSyntheticTables = new Set(SYNTHETIC_TABLES);
-        localSyntheticTables.add("CONSTANT ROW");
-        for (const row of result.rows ?? []) {
-          const rawDetail = row["detail"];
-          const detail =
-            typeof rawDetail === "string"
-              ? rawDetail
-              : typeof rawDetail === "number" || typeof rawDetail === "boolean"
-                ? String(rawDetail)
-                : "";
-          const synthMatch = /^(?:CO-ROUTINE|MATERIALIZE)\s+(.*)$/i.exec(detail);
-          if (synthMatch?.[1]) {
-            localSyntheticTables.add(synthMatch[1].toUpperCase());
-          }
-          const valuesMatch = /([0-9]+-ROW\s+VALUES\s+CLAUSE)/i.exec(detail);
-          if (valuesMatch?.[1]) {
-            localSyntheticTables.add(valuesMatch[1].toUpperCase());
-          }
-        }
+        const localSyntheticTables = collectLocalSyntheticTables(
+          result.rows ?? [],
+        );
 
         for (const row of result.rows ?? []) {
           const id = Number(row["id"] ?? row["selectid"] ?? 0);
@@ -163,40 +127,47 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
           let table: string | undefined;
 
           if (detailUpper.includes("SCAN")) {
-            // Extract table name: "SCAN table_name" or "SCAN TABLE table_name"
-            const scanMatch = /SCAN\s+(?:TABLE\s+)?(.*?)(?:\s+USING\s+|$)/i.exec(detail);
-            table = scanMatch?.[1];
-
-            if (table && !localSyntheticTables.has(table.toUpperCase())) {
-              const escapedTable = table.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-              const aliasRegex = new RegExp(`(?:["'\`\\[]([^"'\`\\]]+)["'\`\\]]|\\b([a-zA-Z0-9_]+))\\s+(?:AS\\s+)?["'\`\\[]?${escapedTable}["'\`\\]]?(?:\\b|\\s|$)`, "gi");
-              let aliasMatch;
-              while ((aliasMatch = aliasRegex.exec(safeQuery)) !== null) {
-                const matchedTable = aliasMatch[1] || aliasMatch[2];
-                if (matchedTable && !["SELECT","FROM","WHERE","JOIN","AND","OR","ON","UPDATE","DELETE","INSERT","INTO","WITH","AS"].includes(matchedTable.toUpperCase())) {
-                  table = matchedTable;
-                  break;
-                }
-              }
-            }
-
-            const indexMatch =
-              /USING\s+(?:COVERING\s+)?INDEX\s+(.*?)(?:\s*\(|$)/i.exec(detail);
-            const indexName = indexMatch?.[1] ?? table;
+            const {
+              rawTable,
+              indexName: rawIndexName,
+              isVirtualTableScan,
+            } = extractExplainTargetAndIndex(detail);
+            table =
+              rawTable !== undefined
+                ? resolveTableAliasFromSql(
+                    rawTable,
+                    safeQuery,
+                    localSyntheticTables,
+                  )
+                : undefined;
+            const indexName =
+              rawIndexName === rawTable ? table : rawIndexName;
 
             if (detailUpper.includes("COVERING INDEX")) {
               scanType = "covering_index";
-              if (indexName && !localSyntheticTables.has(indexName.toUpperCase()))
+              if (
+                indexName !== undefined &&
+                indexName !== "" &&
+                !localSyntheticTables.has(indexName.toUpperCase())
+              ) {
                 coveringIndexes.push(indexName);
+              }
             } else if (detailUpper.includes("USING INDEX")) {
               scanType = "index_scan";
-              if (indexName && !localSyntheticTables.has(indexName.toUpperCase()))
+              if (
+                indexName !== undefined &&
+                indexName !== "" &&
+                !localSyntheticTables.has(indexName.toUpperCase())
+              ) {
                 indexScans.push(indexName);
+              }
             } else {
               scanType = "full_scan";
               if (
-                table &&
+                table !== undefined &&
+                table !== "" &&
                 !localSyntheticTables.has(table.toUpperCase()) &&
+                !isVirtualTableScan &&
                 !table.toUpperCase().includes("VIRTUAL TABLE")
               ) {
                 fullScans.push(table);
@@ -204,30 +175,24 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
             }
           } else if (detailUpper.includes("SEARCH")) {
             scanType = "search";
-            const searchMatch = /SEARCH\s+(?:TABLE\s+)?(.*?)(?:\s+USING\s+|$)/i.exec(detail);
-            table = searchMatch?.[1];
-            
-            if (table?.toUpperCase().startsWith("ON TABLE ")) {
-              table = table.substring(9).split(/\s+/)[0];
-            }
+            const { rawTable, indexName: rawIndexName } =
+              extractExplainTargetAndIndex(detail);
+            table =
+              rawTable !== undefined
+                ? resolveTableAliasFromSql(
+                    rawTable,
+                    safeQuery,
+                    localSyntheticTables,
+                  )
+                : undefined;
+            const indexName =
+              rawIndexName === rawTable ? table : rawIndexName;
 
-            if (table && !localSyntheticTables.has(table.toUpperCase())) {
-              const escapedTable = table.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-              const aliasRegex = new RegExp(`(?:["'\`\\[]([^"'\`\\]]+)["'\`\\]]|\\b([a-zA-Z0-9_]+))\\s+(?:AS\\s+)?["'\`\\[]?${escapedTable}["'\`\\]]?(?:\\b|\\s|$)`, "gi");
-              let aliasMatch;
-              while ((aliasMatch = aliasRegex.exec(safeQuery)) !== null) {
-                const matchedTable = aliasMatch[1] || aliasMatch[2];
-                if (matchedTable && !["SELECT","FROM","WHERE","JOIN","AND","OR","ON","UPDATE","DELETE","INSERT","INTO","WITH","AS"].includes(matchedTable.toUpperCase())) {
-                  table = matchedTable;
-                  break;
-                }
-              }
-            }
-
-            const indexMatch =
-              /USING\s+(?:COVERING\s+)?INDEX\s+(.*?)(?:\s*\(|$)/i.exec(detail);
-            const indexName = indexMatch?.[1] ?? table;
-            if (indexName && !localSyntheticTables.has(indexName.toUpperCase())) {
+            if (
+              indexName !== undefined &&
+              indexName !== "" &&
+              !localSyntheticTables.has(indexName.toUpperCase())
+            ) {
               if (detailUpper.includes("COVERING INDEX")) {
                 scanType = "covering_index";
                 coveringIndexes.push(indexName);
@@ -242,7 +207,9 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
             scanType = "subquery";
           } else if (
             detailUpper.includes("COMPOUND") ||
-            detailUpper.includes("UNION")
+            detailUpper.includes("UNION") ||
+            detailUpper.includes("INTERSECT") ||
+            detailUpper.includes("EXCEPT")
           ) {
             scanType = "compound";
           }
@@ -252,7 +219,7 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
             parent,
             detail,
             scanType,
-            ...(table ? { table } : {}),
+            ...(table !== undefined && table !== "" ? { table } : {}),
           });
         }
 

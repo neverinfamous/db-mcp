@@ -206,6 +206,7 @@ Files that provide shared logic but do **not** register tools:
 | `migration/helpers.ts`           | Migration helper utilities (SHA-256 dedup, version formatting). Migration tools import output schemas directly from `../../schemas/migration.js`.                          |
 | `virtual/helpers.ts`             | Virtual table helper utilities                                                                                                                                             |
 | `introspection/graph/helpers.ts` | FK graph traversal helpers                                                                                                                                                 |
+| `introspection/diagnostics/helpers.ts` | Query plan & index audit helpers (EXPLAIN normalization, CTE DDL safety, lexical index classification, synthetic/shadow table detection, alias & dotted table resolution) |
 | `spatialite/schemas.ts` (native) | Zod schemas for SpatiaLite tools                                                                                                                                           |
 | `spatialite/loader.ts` (native)  | SpatiaLite extension loader + path resolution                                                                                                                              |
 | `spatialite/identifiers.ts` (native) | Shared SpatiaLite table/column identifier resolution (`resolveSpatialTable`, `resolveSpatialColumn`, `parseSpatialIdentifier`) supporting outer-quoted, schema-qualified, and dotted identifiers |
