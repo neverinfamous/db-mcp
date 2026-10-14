@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { ErrorResponseFields } from "../../../../utils/errors/error-response-fields.js";
+import { resolveAliases } from "../../types.js";
+
 export const BackupSchema = z.object({
   targetPath: z.string().trim().min(1, "Target path cannot be empty").max(1024, "Path exceeds maximum allowed length of 1024 characters").describe("Path for backup file"),
 }).strict();
@@ -32,28 +34,85 @@ export const VerifyBackupSchema = z.object({
   backupPath: z.string().trim().min(1, "Backup path cannot be empty").max(1024, "Path exceeds maximum allowed length of 1024 characters").describe("Path to backup file to verify"),
 }).strict();
 
-export const AttachDatabaseSchema = z.object({
-  filepath: z.string().trim().max(1024, "Path exceeds maximum allowed length of 1024 characters").describe("Path to the database file to attach (use '' for unnamed temporary database, or ':memory:' for in-memory)"),
-  alias: z
-    .string()
-    .max(64, "Alias exceeds maximum allowed length of 64 characters")
-    .regex(
-      /^[a-zA-Z_]\w*$/,
-      "Alias must start with a letter or underscore and contain only alphanumeric characters",
-    )
-    .describe("Schema alias for the attached database (e.g., 'analytics')"),
-}).strict();
+const attachedAliasFieldSchema = z
+  .string()
+  .trim()
+  .max(64, "Alias exceeds maximum allowed length of 64 characters")
+  .regex(
+    /^[a-zA-Z_]\w*$/,
+    "Alias must start with a letter or underscore and contain only alphanumeric characters",
+  );
 
-export const DetachDatabaseSchema = z.object({
-  alias: z
-    .string()
-    .max(64, "Alias exceeds maximum allowed length of 64 characters")
-    .regex(
-      /^[a-zA-Z_]\w*$/,
-      "Alias must start with a letter or underscore and contain only alphanumeric characters",
-    )
-    .describe("Schema alias of the database to detach (cannot be 'main' or 'temp')"),
-}).strict();
+export const AttachDatabaseSchema = z.preprocess(
+  (val) =>
+    resolveAliases(val, {
+      filePath: "filepath",
+      path: "filepath",
+      schema: "alias",
+      database: "alias",
+      name: "alias",
+    }),
+  z
+    .object({
+      filepath: z
+        .string()
+        .trim()
+        .max(1024, "Path exceeds maximum allowed length of 1024 characters")
+        .describe(
+          "Path to the database file to attach (use '' for unnamed temporary database, or ':memory:' for in-memory)",
+        ),
+      filePath: z
+        .string()
+        .trim()
+        .max(1024, "Path exceeds maximum allowed length of 1024 characters")
+        .optional()
+        .describe("Alias for filepath"),
+      path: z
+        .string()
+        .trim()
+        .max(1024, "Path exceeds maximum allowed length of 1024 characters")
+        .optional()
+        .describe("Alias for filepath"),
+      alias: attachedAliasFieldSchema.describe(
+        "Schema alias for the attached database (e.g., 'analytics')",
+      ),
+      schema: attachedAliasFieldSchema
+        .optional()
+        .describe("Alias for alias"),
+      database: attachedAliasFieldSchema
+        .optional()
+        .describe("Alias for alias"),
+      name: attachedAliasFieldSchema
+        .optional()
+        .describe("Alias for alias"),
+    })
+    .strict(),
+);
+
+export const DetachDatabaseSchema = z.preprocess(
+  (val) =>
+    resolveAliases(val, {
+      schema: "alias",
+      database: "alias",
+      name: "alias",
+    }),
+  z
+    .object({
+      alias: attachedAliasFieldSchema.describe(
+        "Schema alias of the database to detach (cannot be 'main' or 'temp')",
+      ),
+      schema: attachedAliasFieldSchema
+        .optional()
+        .describe("Alias for alias"),
+      database: attachedAliasFieldSchema
+        .optional()
+        .describe("Alias for alias"),
+      name: attachedAliasFieldSchema
+        .optional()
+        .describe("Alias for alias"),
+    })
+    .strict(),
+);
 
 export const SqlDumpSchema = z.object({
   outputPath: z

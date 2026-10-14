@@ -253,7 +253,7 @@ const ERROR_SUGGESTIONS: {
     code: "TRIGGER_ALREADY_EXISTS",
   },
   {
-    pattern: /(no such database|unknown database)/i,
+    pattern: /(?:no such database|unknown database)(?:[:\s]+(['"]?)([^\s'"]+)\1)?/i,
     suggestion:
       "Database alias not found. Check if the database was attached or if the alias is correct.",
     category: ErrorCategory.RESOURCE,
@@ -343,7 +343,7 @@ const ERROR_SUGGESTIONS: {
     code: "QUERY_ERROR",
   },
   {
-    pattern: /database is locked|database table is locked/i,
+    pattern: /database (?:table |(?:['"]?([^\s'"]+)['"]? )?)?is locked/i,
     suggestion:
       "The database or table is locked by an active transaction, unfinalized statement, or temporary table. Close active transactions or wait before retrying.",
     category: ErrorCategory.RESOURCE,
@@ -493,6 +493,13 @@ const ERROR_SUGGESTIONS: {
     pattern: /cannot change (into|out of) wal mode from within a transaction/i,
     suggestion:
       "Cannot change WAL mode from within a transaction. Commit or rollback the current transaction first.",
+    category: ErrorCategory.QUERY,
+    code: "TRANSACTION_CONFLICT",
+  },
+  {
+    pattern: /cannot (?:ATTACH|DETACH) database within transaction/i,
+    suggestion:
+      "Cannot ATTACH or DETACH a database from within an active transaction. Commit or rollback the current transaction first.",
     category: ErrorCategory.QUERY,
     code: "TRANSACTION_CONFLICT",
   },

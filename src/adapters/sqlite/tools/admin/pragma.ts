@@ -4,6 +4,7 @@
  * SQLite pragma queries, settings management, and data insights.
  */
 
+import { existsSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
@@ -489,6 +490,43 @@ export function createAttachDatabaseTool(
 
           escapedPath = pathCheck.resolvedPath.replace(/'/g, "''");
           finalResolvedPath = pathCheck.resolvedPath;
+        }
+
+        if (input.filepath !== ":memory:" && input.filepath !== "") {
+          if (/\.(sql|csv|tsv)$/i.test(finalResolvedPath)) {
+            throw new ValidationError(
+              "The specified file is not a valid SQLite database (expected .db, .sqlite, or .sqlite3).",
+              "INVALID_DATABASE_FILE",
+              {
+                suggestion:
+                  "Ensure the file path points to a valid SQLite database (.db, .sqlite, .sqlite3), or use sqlite_create_csv_table for CSV files.",
+              },
+            );
+          }
+          // Pre-validate file exists (ATTACH silently creates an empty DB file on disk for nonexistent paths)
+          if (!existsSync(finalResolvedPath)) {
+            throw new ResourceNotFoundError(
+              `Database file not found: ${input.filepath}`,
+              "FILE_NOT_FOUND",
+              {
+                resourceType: "file",
+                resourceName: input.filepath,
+                suggestion:
+                  "Verify the file path exists and is a valid SQLite database, or use ':memory:' for an in-memory database.",
+              },
+            );
+          }
+          if (
+            statSync(finalResolvedPath, { throwIfNoEntry: false })?.isDirectory()
+          ) {
+            throw new ValidationError(
+              `Database path must be a file, not a directory: ${input.filepath}`,
+              "IS_DIRECTORY",
+              {
+                suggestion: "Specify a valid SQLite database file path.",
+              },
+            );
+          }
         }
         await adapter.rawQuery(
           `ATTACH DATABASE '${escapedPath}' AS ${quoteIdentifier(input.alias)}`,

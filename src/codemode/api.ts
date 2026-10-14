@@ -291,6 +291,22 @@ function normalizeParams(
     effectiveParamMapping = ["tableName", "start", "stop", "columnName", "schema"];
   }
   if (
+    (methodName === "attachDatabase" ||
+      scopedKey === "admin.attachDatabase" ||
+      methodName === "attach" ||
+      scopedKey === "admin.attach") &&
+    args.length >= 2 &&
+    typeof args[0] === "string" &&
+    typeof args[1] === "string" &&
+    /^[a-zA-Z_]\w*$/.test(args[0].trim()) &&
+    (args[1].trim() === ":memory:" ||
+      args[1].includes("/") ||
+      args[1].includes("\\") ||
+      /\.(db|sqlite|sqlite3)$/i.test(args[1].trim()))
+  ) {
+    effectiveParamMapping = ["alias", "filepath"];
+  }
+  if (
     (methodName === "ftsCreate" ||
       scopedKey === "text.ftsCreate" ||
       methodName === "createFts" ||

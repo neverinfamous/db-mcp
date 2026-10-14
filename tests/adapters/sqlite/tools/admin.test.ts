@@ -561,6 +561,56 @@ describe("Admin Tools", () => {
       expect(resultMain.error).toContain("reserved schema");
     });
 
+    it("should support parameter aliases and whitespace-trimmed aliases for :memory: attach/detach", async () => {
+      const attachRes = (await tools.get("sqlite_attach_database")?.({
+        filePath: ":memory:",
+        schema: "  mem_test  ",
+      })) as { success: boolean; alias?: string };
+      expect(attachRes.success).toBe(true);
+      expect(attachRes.alias).toBe("mem_test");
+
+      const detachRes = (await tools.get("sqlite_detach_database")?.({
+        database: "  mem_test  ",
+      })) as { success: boolean; alias?: string };
+      expect(detachRes.success).toBe(true);
+      expect(detachRes.alias).toBe("mem_test");
+    });
+
+    it("should reject non-database file extensions (.sql, .csv) and non-existent database files", async () => {
+      const origGetAllowedIoRoots = adapter.getAllowedIoRoots.bind(adapter);
+      adapter.getAllowedIoRoots = () => [process.cwd()];
+      try {
+        const csvRes = (await tools.get("sqlite_attach_database")?.({
+          filepath: "some_data.csv",
+          alias: "csv_db",
+        })) as { success: boolean; code?: string; error?: string };
+        expect(csvRes.success).toBe(false);
+        expect(csvRes.code).toBe("INVALID_DATABASE_FILE");
+
+        const missingRes = (await tools.get("sqlite_attach_database")?.({
+          filepath: "nonexistent_attach_target_xyz.db",
+          alias: "missing_db",
+        })) as { success: boolean; code?: string; error?: string };
+        expect(missingRes.success).toBe(false);
+        expect(missingRes.code).toBe("FILE_NOT_FOUND");
+      } finally {
+        adapter.getAllowedIoRoots = origGetAllowedIoRoots;
+      }
+    });
+
+    it("should return DATABASE_NOT_FOUND with alias as resourceName when detaching unknown database", async () => {
+      const res = (await tools.get("sqlite_detach_database")?.({
+        alias: "ghost_db",
+      })) as {
+        success: boolean;
+        code?: string;
+        details?: { resourceName?: string };
+      };
+      expect(res.success).toBe(false);
+      expect(res.code).toBe("DATABASE_NOT_FOUND");
+      expect(res.details?.resourceName).toBe("ghost_db");
+    });
+
     it("should reject setting unsafe pragma", async () => {
       const result = (await tools.get("sqlite_pragma_settings")?.({
         pragma: "writable_schema",

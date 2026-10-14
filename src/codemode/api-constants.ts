@@ -118,6 +118,9 @@ export const METHOD_ALIASES: Record<string, Record<string, string>> = {
     tables: "listVirtualTables",
     pragma: "pragmaSettings",
     tableInfo: "pragmaTableInfo",
+    attach: "attachDatabase",
+    detach: "detachDatabase",
+    databaseList: "pragmaDatabaseList",
   },
   transactions: {
     start: "begin",
@@ -593,7 +596,11 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
   createCsvTable: ["tableName", "filePath", "header", "delimiter"],
   analyzeCsvSchema: ["filePath", "header", "sampleRows", "delimiter"],
   attachDatabase: ["filepath", "alias"],
+  attach: ["filepath", "alias"],
+  "admin.attach": ["filepath", "alias"],
   detachDatabase: "alias",
+  detach: "alias",
+  "admin.detach": "alias",
   vacuumInto: "outputPath",
   dump: "outputPath",
 
