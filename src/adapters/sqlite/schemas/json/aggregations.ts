@@ -2,14 +2,26 @@ import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 
-const coerceNumber = (val: unknown): unknown => {
+const coerceDecimalInteger = (val: unknown): unknown => {
   if (typeof val === "string") {
-    if (val.trim() === "") return undefined;
-    const num = Number(val);
+    const trimmed = val.trim();
+    if (trimmed === "") return undefined;
+    if (!/^-?\d+$/.test(trimmed)) return val;
+    const num = Number(trimmed);
     return isNaN(num) ? val : num;
   }
   return val;
 };
+
+const coerceBoolean = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    const lower = val.trim().toLowerCase();
+    if (lower === "true") return true;
+    if (lower === "false") return false;
+  }
+  return val;
+};
+
 export const JsonGroupArrayOutputSchema = z
   .object({
     success: z.boolean(),
@@ -45,34 +57,70 @@ export const JsonEachOutputSchema = z
   .extend(ErrorFieldsMixin.shape);
 
 export const JsonEachSchema = z.object({
-  table: z.string().describe("Table name"),
-  column: z.string().describe("JSON column name"),
+  table: z
+    .string()
+    .min(1, "Table name is required")
+    .refine((t) => t.trim().length > 0, {
+      message: "Table name cannot be empty",
+    })
+    .describe("Table name"),
+  column: z
+    .string()
+    .min(1, "Column name is required")
+    .refine((c) => c.trim().length > 0, {
+      message: "Column name cannot be empty",
+    })
+    .describe("JSON column name"),
   path: z.string().optional().describe("Path to expand (defaults to $)"),
   conditions: z
     .preprocess(
       normalizeConditions,
-      z.array(WhereConditionSchema).optional(),
+      z
+        .array(WhereConditionSchema)
+        .min(1, "conditions cannot be empty when provided")
+        .optional(),
     )
     .describe("Optional WHERE conditions"),
   whereClause: z
     .string()
+    .refine((w) => w.trim().length > 0, {
+      message: "WHERE clause cannot be empty",
+    })
     .optional()
     .describe("Deprecated: Use conditions instead"),
   limit: z.preprocess(
-    coerceNumber,
+    coerceDecimalInteger,
     z.number().int().min(1).max(10000).optional().default(100),
+  ),
+  offset: z.preprocess(
+    coerceDecimalInteger,
+    z.number().int().min(0).optional().default(0),
   ),
 });
 
 export const JsonGroupArraySchema = z.object({
-  table: z.string().describe("Table name"),
+  table: z
+    .string()
+    .min(1, "Table name is required")
+    .refine((t) => t.trim().length > 0, {
+      message: "Table name cannot be empty",
+    })
+    .describe("Table name"),
   valueColumn: z
     .string()
+    .min(1, "valueColumn is required")
+    .refine((c) => c.trim().length > 0, {
+      message: "valueColumn cannot be empty",
+    })
     .describe(
       "Column to aggregate (or SQL expression if allowExpressions is true)",
     ),
   groupByColumn: z
     .string()
+    .min(1, "groupByColumn cannot be empty")
+    .refine((c) => c.trim().length > 0, {
+      message: "groupByColumn cannot be empty",
+    })
     .optional()
     .describe(
       "Column to group by. For JSON collection tables, use allowExpressions with json_extract(data, '$.field') instead.",
@@ -80,21 +128,29 @@ export const JsonGroupArraySchema = z.object({
   conditions: z
     .preprocess(
       normalizeConditions,
-      z.array(WhereConditionSchema).optional(),
+      z
+        .array(WhereConditionSchema)
+        .min(1, "conditions cannot be empty when provided")
+        .optional(),
     )
     .describe("Optional WHERE conditions"),
   whereClause: z
     .string()
+    .refine((w) => w.trim().length > 0, {
+      message: "WHERE clause cannot be empty",
+    })
     .optional()
     .describe("Deprecated: Use conditions instead"),
   allowExpressions: z
-    .boolean()
-    .optional()
-    .default(false)
+    .preprocess(coerceBoolean, z.boolean().optional().default(false))
     .describe("Allow SQL expressions (like json_extract) instead of strict column identifiers"),
   limit: z.preprocess(
-    coerceNumber,
+    coerceDecimalInteger,
     z.number().int().min(1).max(10000).optional().default(100),
+  ),
+  offset: z.preprocess(
+    coerceDecimalInteger,
+    z.number().int().min(0).optional().default(0),
   ),
 });
 
@@ -140,7 +196,7 @@ export const JsonGroupObjectSchema = z.object({
     .default(false)
     .describe("Allow SQL expressions (like json_extract) instead of strict column identifiers"),
   limit: z.preprocess(
-    coerceNumber,
+    coerceDecimalInteger,
     z.number().int().min(1).max(10000).optional().default(100),
   ),
 });

@@ -181,27 +181,119 @@ export function validateAggregateFunction(fn: string): void {
  * @throws {ValidationError} If the expression contains forbidden SQL keywords or injection patterns
  */
 export function validateSafeExpression(expr: string, param = "expression"): void {
+  if (!expr || typeof expr !== "string" || expr.trim() === "") {
+    throw new ValidationError(
+      `Invalid ${param}: expression cannot be empty`,
+      "INVALID_EXPRESSION",
+    );
+  }
+  if (expr.includes("\x00")) {
+    throw new ValidationError(
+      `Invalid ${param}: expression cannot contain null bytes`,
+      "INVALID_EXPRESSION",
+    );
+  }
+
+  // Verify balanced quotes and parentheses before stripping literals
+  let inQuote: string | null = null;
+  let parenDepth = 0;
+  for (let i = 0; i < expr.length; i++) {
+    const ch = expr[i];
+    if (inQuote !== null) {
+      if (ch === inQuote) {
+        if (i + 1 < expr.length && expr[i + 1] === inQuote) {
+          i++; // escaped quote
+        } else {
+          inQuote = null;
+        }
+      } else if (inQuote === "[" && ch === "]") {
+        inQuote = null;
+      }
+    } else {
+      if (ch === "'" || ch === '"' || ch === "`" || ch === "[") {
+        inQuote = ch;
+      } else if (ch === "(") {
+        parenDepth++;
+      } else if (ch === ")") {
+        parenDepth--;
+        if (parenDepth < 0) {
+          throw new ValidationError(
+            `Invalid ${param}: unbalanced parentheses in expression`,
+            "INVALID_EXPRESSION",
+          );
+        }
+      }
+    }
+  }
+  if (inQuote !== null) {
+    throw new ValidationError(
+      `Invalid ${param}: unclosed quote in expression`,
+      "INVALID_EXPRESSION",
+    );
+  }
+  if (parenDepth !== 0) {
+    throw new ValidationError(
+      `Invalid ${param}: unbalanced parentheses in expression`,
+      "INVALID_EXPRESSION",
+    );
+  }
+
   // Strip string literals and quoted identifiers to avoid false positives
   const strippedExpr = expr
-    .replace(/'(?:[^']|'')*'/g, '') // string literals
-    .replace(/"(?:[^"]|"")*"/g, '') // double quoted identifiers
-    .replace(/\[[^\]]*\]/g, '')     // bracket identifiers
-    .replace(/`[^`]*`/g, '');       // backtick identifiers
+    .replace(/'(?:[^']|'')*'/g, "") // string literals
+    .replace(/"(?:[^"]|"")*"/g, "") // double quoted identifiers
+    .replace(/\[[^\]]*\]/g, "") // bracket identifiers
+    .replace(/`(?:[^`]|``)*`/g, ""); // backtick identifiers
 
   // Disallow forbidden SQL keywords
-  if (/\b(select|insert|update|delete|drop|alter|create|union|join|where|from|limit|offset|into|table)\b/i.test(strippedExpr)) {
+  if (
+    /\b(select|insert|update|delete|drop|alter|create|union|join|where|from|limit|offset|into|table|pragma|attach|detach|begin|commit|rollback|savepoint|release|vacuum|analyze|reindex|replace|explain)\b/i.test(
+      strippedExpr,
+    )
+  ) {
     throw new ValidationError(
       `Invalid ${param}: contains forbidden SQL keywords`,
       "INVALID_EXPRESSION",
-      { suggestion: "Expressions must only use safe functions like json_extract without subqueries or structural SQL commands." }
+      {
+        suggestion:
+          "Expressions must only use safe functions like json_extract without subqueries or structural SQL commands.",
+      },
     );
   }
-  
+
+  // Disallow dangerous SQLite functions
+  if (
+    /\b(load_extension|randomblob|zeroblob|fts3_tokenizer|writefile|readfile)\s*\(/i.test(
+      strippedExpr,
+    )
+  ) {
+    throw new ValidationError(
+      `Invalid ${param}: contains forbidden SQLite function`,
+      "INVALID_EXPRESSION",
+    );
+  }
+
+  // Disallow aggregate functions inside scalar column extraction expressions
+  if (
+    /\b(count|sum|avg|min|max|group_concat|total|json_group_array|json_group_object)\s*\(/i.test(
+      strippedExpr,
+    )
+  ) {
+    throw new ValidationError(
+      `Invalid ${param}: aggregate functions are not allowed in ${param}`,
+      "INVALID_EXPRESSION",
+      {
+        suggestion:
+          "allowExpressions is for scalar column extraction (e.g., json_extract) only, not aggregate functions. For aggregate values, use sqlite_json_group_object with the aggregateFunction parameter.",
+      },
+    );
+  }
+
   // Check for semi-colons, comments
-  if (/[;]|(--)|(\/\*)/.test(strippedExpr)) {
+  if (/[;]|(--)|(\/\*)|(\*\/)/.test(strippedExpr)) {
     throw new ValidationError(
       `Invalid ${param}: contains forbidden characters (;, --, /*)`,
-      "INVALID_EXPRESSION"
+      "INVALID_EXPRESSION",
     );
   }
 }

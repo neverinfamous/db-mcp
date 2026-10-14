@@ -15,7 +15,8 @@ import { readOnly } from "../../../../utils/annotations.js";
 import {
   sanitizeIdentifier,
   quoteIdentifier,
-  validateJsonPath,
+  quoteSingleIdentifier,
+  unquoteIdentifier,
   validateAggregateFunction,
   validateSafeExpression,
 } from "../../../../utils/index.js";
@@ -48,56 +49,13 @@ import {
   normalizeConvenienceConditions,
 } from "../core/convenience.js";
 import { isRecord } from "../../../../utils/type-guards.js";
-
-function resolveConditionsPolymorphism(params: unknown): unknown {
-  if (!isRecord(params)) return params;
-  const target: Record<string, unknown> = { ...params };
-  if (typeof target["conditions"] === "string") {
-    try {
-      const parsed = JSON.parse(target["conditions"]) as unknown;
-      if (!Array.isArray(parsed) && !isRecord(parsed)) {
-        target["whereClause"] = target["conditions"];
-        delete target["conditions"];
-      }
-    } catch {
-      target["whereClause"] = target["conditions"];
-      delete target["conditions"];
-    }
-  } else if (
-    target["whereClause"] !== undefined &&
-    (Array.isArray(target["whereClause"]) || isRecord(target["whereClause"]))
-  ) {
-    target["conditions"] = target["whereClause"];
-    delete target["whereClause"];
-  }
-  return target;
-}
-
-function validateJsonKeysPath(path: string): void {
-  validateJsonPath(path);
-  const unquotedPath = path.replace(
-    /\."(?:[^"\\]|\\.)*"|\.'(?:[^'\\]|\\.)*'/g,
-    "",
-  );
-  if (unquotedPath.includes("[*]")) {
-    throw new ValidationError(
-      "SQLite json_keys does not support wildcard '[*]' paths. Use sqlite_json_each or specify an array index like $[0].",
-      "INVALID_JSON_PATH",
-    );
-  }
-  if (/\[-\d+\]/.test(unquotedPath)) {
-    throw new ValidationError(
-      "SQLite json_keys does not support negative array indices like $[-1]. Use $[#-1] to index from the end of an array.",
-      "INVALID_JSON_PATH",
-    );
-  }
-  if (unquotedPath.includes("[#]")) {
-    throw new ValidationError(
-      "SQLite json_keys does not support '[#]' append paths. Use $[#-1] to reference the last element of an array.",
-      "INVALID_JSON_PATH",
-    );
-  }
-}
+import {
+  resolveConditionsPolymorphism,
+  validateJsonKeysPath,
+  validateJsonEachPath,
+  isRowidAlias,
+  resolveAndValidateGroupColumn,
+} from "./helpers.js";
 
 export function createJsonKeysTool(adapter: SqliteAdapter): ToolDefinition {
   return {
@@ -171,7 +129,9 @@ export function createJsonKeysTool(adapter: SqliteAdapter): ToolDefinition {
           for (const cond of input.conditions) {
             if (!cond.isExpression) {
               quoteTableColumn(cond.column, resolvedTarget.table);
-              await validateColumnExists(adapter, input.table, cond.column);
+              if (!isRowidAlias(cond.column, resolvedTarget.table)) {
+                await validateColumnExists(adapter, input.table, cond.column);
+              }
             }
           }
         }
@@ -253,71 +213,148 @@ export function createJsonEachTool(adapter: SqliteAdapter): ToolDefinition {
       const queryParams: unknown[] = [];
       let input;
       try {
-        input = JsonEachSchema.parse(params);
+        let aliasedParams = resolveConditionsPolymorphism(
+          resolveAliases(params, {
+            tableName: "table",
+            name: "table",
+            columnName: "column",
+            col: "column",
+            jsonPath: "path",
+            arrayPath: "path",
+            objectPath: "path",
+            targetPath: "path",
+            selectPath: "path",
+            selectPaths: "path",
+            paths: "path",
+            expr: "path",
+            expression: "path",
+            condition: "conditions",
+            filter: "conditions",
+            where: "whereClause",
+          }),
+        );
+        if (
+          isRecord(aliasedParams) &&
+          Array.isArray(aliasedParams["path"]) &&
+          aliasedParams["path"].length === 1 &&
+          typeof aliasedParams["path"][0] === "string"
+        ) {
+          aliasedParams = {
+            ...aliasedParams,
+            path: aliasedParams["path"][0],
+          };
+        }
+        input = JsonEachSchema.parse(aliasedParams);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
 
       try {
-        // Validate and quote identifiers
-        const table = quoteIdentifier(input.table);
-        const column = quoteIdentifier(input.column);
+        const path = input.path ?? "$";
+        validateJsonEachPath(path);
+
+        const tableError = await validateConvenienceTableExists(
+          adapter,
+          input.table,
+        );
+        if (tableError) return tableError;
+
+        const resolvedTarget = await resolveConvenienceTableTarget(
+          adapter,
+          input.table,
+        );
+        const safeTable = resolvedTarget.safeTable;
+        const safeColumn = quoteTableColumn(input.column, resolvedTarget.table);
         await validateColumnExists(adapter, input.table, input.column);
 
-        const path = input.path ?? "$";
-        validateJsonPath(path);
-
-        const health = typeof adapter.getHealth === 'function' ? await adapter.getHealth() : { version: '3.46.0' };
-        const version = health.version || "0.0.0";
-        let jsonValidCond = `json_valid(${column}) = 1`;
-        const match = /^(\d+)\.(\d+)/.exec(version);
-        if (match) {
-          const major = parseInt(match[1] || "0", 10);
-          const minor = parseInt(match[2] || "0", 10);
-          if (major > 3 || (major === 3 && minor >= 46)) {
-            jsonValidCond = `json_valid(${column}, 5) = 1`;
-          } else if (major === 3 && minor === 45) {
-            jsonValidCond = `json_error_position(${column}) = 0`;
+        if (input.conditions) {
+          for (const cond of input.conditions) {
+            if (!cond.isExpression) {
+              quoteTableColumn(cond.column, resolvedTarget.table);
+              if (!isRowidAlias(cond.column, resolvedTarget.table)) {
+                await validateColumnExists(adapter, input.table, cond.column);
+              }
+            }
           }
         }
-        
+        const normalizedConditions = input.conditions
+          ? normalizeConvenienceConditions(
+              input.conditions,
+              resolvedTarget.table,
+            )
+          : undefined;
+
+        const health =
+          typeof adapter.getHealth === "function"
+            ? await adapter.getHealth()
+            : { version: "3.46.0" };
+        const version = health.version || "0.0.0";
+        let jsonValidCond = `COALESCE(json_valid(${safeColumn}), 0) = 1`;
+        const match = /^(\d+)\.(\d+)/.exec(version);
+        if (match && isJsonbSupported()) {
+          const major = parseInt(match[1] || "0", 10);
+          const minor = parseInt(match[2] || "0", 10);
+          if (major > 3 || (major === 3 && minor >= 45)) {
+            jsonValidCond = `COALESCE(json_valid(${safeColumn}, 9), 0) = 1`;
+          }
+        }
+
+        const limitClause =
+          input.offset > 0
+            ? ` LIMIT ${input.limit} OFFSET ${input.offset}`
+            : ` LIMIT ${input.limit}`;
+
         // Use table alias and CROSS JOIN to avoid ambiguity with json_each() output columns
         // json_each() returns: key, value, type, atom, id, parent, fullkey, path
         // If the source table has any of these columns (e.g., 'id'), they must be qualified
         let sql: string;
-        if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
+        if (normalizedConditions || input.whereClause) {
+          const { sql: whereSql, params: whereParams } = buildWhereClause(
+            normalizedConditions,
+            getWhereClause(input),
+          );
           if (whereSql !== "") {
             // Apply the WHERE clause in a subquery on the base table to completely avoid
             // column ambiguity when joining against json_each
-            sql = `SELECT t.rowid as row_id, je.key, je.value, je.type FROM (SELECT rowid, * FROM ${table} WHERE (${whereSql}) AND ${jsonValidCond} LIMIT -1 OFFSET 0) AS t CROSS JOIN json_each(t.${column}, ?) AS je`;
+            sql = `SELECT t.rowid as row_id, je.key, je.value, je.type FROM (SELECT rowid, * FROM ${safeTable} WHERE (${whereSql}) AND ${jsonValidCond} LIMIT -1 OFFSET 0) AS t CROSS JOIN json_each(t.${safeColumn}, ?) AS je`;
             queryParams.push(...whereParams, path);
           } else {
-            sql = `SELECT t.rowid as row_id, je.key, je.value, je.type FROM (SELECT rowid, * FROM ${table} WHERE ${jsonValidCond} LIMIT -1 OFFSET 0) AS t CROSS JOIN json_each(t.${column}, ?) AS je`;
+            sql = `SELECT t.rowid as row_id, je.key, je.value, je.type FROM (SELECT rowid, * FROM ${safeTable} WHERE ${jsonValidCond} LIMIT -1 OFFSET 0) AS t CROSS JOIN json_each(t.${safeColumn}, ?) AS je`;
             queryParams.push(path);
           }
         } else {
-          sql = `SELECT t.rowid as row_id, je.key, je.value, je.type FROM (SELECT rowid, * FROM ${table} WHERE ${jsonValidCond} LIMIT -1 OFFSET 0) AS t CROSS JOIN json_each(t.${column}, ?) AS je`;
+          sql = `SELECT t.rowid as row_id, je.key, je.value, je.type FROM (SELECT rowid, * FROM ${safeTable} WHERE ${jsonValidCond} LIMIT -1 OFFSET 0) AS t CROSS JOIN json_each(t.${safeColumn}, ?) AS je`;
           queryParams.push(path);
         }
-        sql += ` LIMIT ${input.limit}`;
+        sql += limitClause;
 
         let result;
         try {
           result = await adapter.executeReadQuery(sql, queryParams);
         } catch (error: unknown) {
-          if (error !== null && typeof error === "object" && "code" in error && error.code === "COLUMN_NOT_FOUND" && ("message" in error && typeof error.message === "string" && error.message.includes("rowid"))) {
+          if (
+            error !== null &&
+            typeof error === "object" &&
+            "code" in error &&
+            error.code === "COLUMN_NOT_FOUND" &&
+            "message" in error &&
+            typeof error.message === "string" &&
+            error.message.includes("rowid")
+          ) {
             // Fallback for views or WITHOUT ROWID tables
             let fallbackSql: string;
-            if (input.conditions || input.whereClause) {
-              const { sql: whereSql } = buildWhereClause(input.conditions, getWhereClause(input));
+            if (normalizedConditions || input.whereClause) {
+              const { sql: whereSql } = buildWhereClause(
+                normalizedConditions,
+                getWhereClause(input),
+              );
               if (whereSql !== "") {
-                fallbackSql = `SELECT null as row_id, je.key, je.value, je.type FROM (SELECT * FROM ${table} WHERE (${whereSql}) AND ${jsonValidCond} LIMIT -1 OFFSET 0) AS t CROSS JOIN json_each(t.${column}, ?) AS je LIMIT ${input.limit}`;
+                fallbackSql = `SELECT null as row_id, je.key, je.value, je.type FROM (SELECT * FROM ${safeTable} WHERE (${whereSql}) AND ${jsonValidCond} LIMIT -1 OFFSET 0) AS t CROSS JOIN json_each(t.${safeColumn}, ?) AS je${limitClause}`;
               } else {
-                fallbackSql = `SELECT null as row_id, je.key, je.value, je.type FROM (SELECT * FROM ${table} WHERE ${jsonValidCond} LIMIT -1 OFFSET 0) AS t CROSS JOIN json_each(t.${column}, ?) AS je LIMIT ${input.limit}`;
+                fallbackSql = `SELECT null as row_id, je.key, je.value, je.type FROM (SELECT * FROM ${safeTable} WHERE ${jsonValidCond} LIMIT -1 OFFSET 0) AS t CROSS JOIN json_each(t.${safeColumn}, ?) AS je${limitClause}`;
               }
             } else {
-              fallbackSql = `SELECT null as row_id, je.key, je.value, je.type FROM (SELECT * FROM ${table} WHERE ${jsonValidCond} LIMIT -1 OFFSET 0) AS t CROSS JOIN json_each(t.${column}, ?) AS je LIMIT ${input.limit}`;
+              fallbackSql = `SELECT null as row_id, je.key, je.value, je.type FROM (SELECT * FROM ${safeTable} WHERE ${jsonValidCond} LIMIT -1 OFFSET 0) AS t CROSS JOIN json_each(t.${safeColumn}, ?) AS je${limitClause}`;
             }
             result = await adapter.executeReadQuery(fallbackSql, queryParams);
           } else {
@@ -329,10 +366,13 @@ export function createJsonEachTool(adapter: SqliteAdapter): ToolDefinition {
           result.rows?.map((row) => {
             let val = row["value"];
             const t = row["type"];
-            
+
             if (t === "true") val = true;
             else if (t === "false") val = false;
-            else if ((t === "object" || t === "array") && typeof val === "string") {
+            else if (
+              (t === "object" || t === "array") &&
+              typeof val === "string"
+            ) {
               try {
                 val = JSON.parse(val);
               } catch {
@@ -340,12 +380,12 @@ export function createJsonEachTool(adapter: SqliteAdapter): ToolDefinition {
               }
             }
             // text, integer, real, null remain as is (except text is not double-parsed)
-            
+
             const parsedRow: Record<string, unknown> = {
               ...row,
               value: val,
             };
-            if (parsedRow["row_id"] === null) {
+            if (typeof parsedRow["row_id"] !== "number") {
               delete parsedRow["row_id"];
             }
             return parsedRow;
@@ -382,58 +422,133 @@ export function createJsonGroupArrayTool(
       const queryParams: unknown[] = [];
       let input;
       try {
-        input = JsonGroupArraySchema.parse(params);
+        const aliasedParams = resolveConditionsPolymorphism(
+          resolveAliases(params, {
+            tableName: "table",
+            name: "table",
+            column: "valueColumn",
+            columnName: "valueColumn",
+            col: "valueColumn",
+            valColumn: "valueColumn",
+            value: "valueColumn",
+            groupBy: "groupByColumn",
+            groupColumn: "groupByColumn",
+            group: "groupByColumn",
+            allowExpression: "allowExpressions",
+            expressions: "allowExpressions",
+            condition: "conditions",
+            filter: "conditions",
+            where: "whereClause",
+          }),
+        );
+        input = JsonGroupArraySchema.parse(aliasedParams);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
 
       try {
-        // Validate table name (always required)
-        const table = quoteIdentifier(input.table);
+        const tableError = await validateConvenienceTableExists(
+          adapter,
+          input.table,
+        );
+        if (tableError) return tableError;
+
+        const resolvedTarget = await resolveConvenienceTableTarget(
+          adapter,
+          input.table,
+        );
+        const safeTable = resolvedTarget.safeTable;
+        const subqueryAlias = quoteSingleIdentifier(resolvedTarget.table);
 
         // Validate as identifier unless allowExpressions is true
         // Build inner query to apply limit BEFORE aggregation to prevent massive payloads/OOM
-        const valCol = input.allowExpressions
-          ? (validateSafeExpression(input.valueColumn, "valueColumn"), input.valueColumn)
-          : sanitizeIdentifier(input.valueColumn);
+        let valCol: string;
+        if (input.allowExpressions) {
+          validateSafeExpression(input.valueColumn, "valueColumn");
+          valCol = input.valueColumn;
+        } else {
+          valCol = await resolveAndValidateGroupColumn(
+            adapter,
+            input.table,
+            resolvedTarget.table,
+            input.valueColumn,
+          );
+        }
 
-        const usesRowid = /\b(rowid|oid|_rowid_)\b/i.test(input.valueColumn) || (input.groupByColumn !== undefined && /\b(rowid|oid|_rowid_)\b/i.test(input.groupByColumn));
-        let innerSql = usesRowid ? `SELECT rowid, * FROM ${table}` : `SELECT * FROM ${table}`;
-        if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
+        let groupByCol: string | undefined;
+        let groupAlias: string | undefined;
+        if (input.groupByColumn) {
+          if (input.allowExpressions) {
+            validateSafeExpression(input.groupByColumn, "groupByColumn");
+            groupByCol = input.groupByColumn;
+            groupAlias = '"group_val"';
+          } else {
+            const sanitizedAlias = await resolveAndValidateGroupColumn(
+              adapter,
+              input.table,
+              resolvedTarget.table,
+              input.groupByColumn,
+            );
+            groupByCol = sanitizedAlias;
+            groupAlias =
+              sanitizedAlias === '"array_result"' ||
+              sanitizedAlias === '"object_result"'
+                ? '"group_val"'
+                : sanitizedAlias;
+          }
+        }
+
+        if (input.conditions) {
+          for (const cond of input.conditions) {
+            if (!cond.isExpression) {
+              quoteTableColumn(cond.column, resolvedTarget.table);
+              if (!isRowidAlias(cond.column, resolvedTarget.table)) {
+                await validateColumnExists(adapter, input.table, cond.column);
+              }
+            }
+          }
+        }
+        const normalizedConditions = input.conditions
+          ? normalizeConvenienceConditions(
+              input.conditions,
+              resolvedTarget.table,
+            )
+          : undefined;
+
+        const combinedCols = `${input.valueColumn} ${input.groupByColumn ?? ""}`;
+        const rowidCols: string[] = [];
+        if (/\browid\b/i.test(combinedCols)) rowidCols.push("rowid");
+        if (/\b_rowid_\b/i.test(combinedCols)) rowidCols.push("_rowid_");
+        if (/\boid\b/i.test(combinedCols)) rowidCols.push("oid");
+        let innerSql =
+          rowidCols.length > 0
+            ? `SELECT ${rowidCols.join(", ")}, * FROM ${safeTable}`
+            : `SELECT * FROM ${safeTable}`;
+        if (normalizedConditions || input.whereClause) {
+          const { sql: whereSql, params: whereParams } = buildWhereClause(
+            normalizedConditions,
+            getWhereClause(input),
+          );
           if (whereSql !== "") {
             innerSql += ` WHERE ${whereSql}`;
             queryParams.push(...whereParams);
           }
         }
-        
-        innerSql += ` LIMIT ${input.limit}`;
 
-        let sql = `SELECT json_group_array(${valCol}) as array_result FROM (${innerSql}) AS ${table}`;
-        if (input.groupByColumn) {
-          const groupByCol = input.allowExpressions
-            ? (validateSafeExpression(input.groupByColumn, "groupByColumn"), input.groupByColumn)
-            : sanitizeIdentifier(input.groupByColumn);
-          let groupAlias: string;
-          if (input.allowExpressions) {
-            groupAlias = '"group_val"';
-          } else {
-            const sanitizedAlias = sanitizeIdentifier(input.groupByColumn);
-            groupAlias = sanitizedAlias === '"array_result"' ? '"group_val"' : sanitizedAlias;
-          }
-          sql = `SELECT ${groupByCol} AS ${groupAlias}, json_group_array(${valCol}) as array_result FROM (${innerSql}) AS ${table} GROUP BY ${groupAlias}`;
+        innerSql +=
+          input.offset > 0
+            ? ` LIMIT ${input.limit} OFFSET ${input.offset}`
+            : ` LIMIT ${input.limit}`;
+
+        let sql = `SELECT json_group_array(${valCol}) as array_result FROM (${innerSql}) AS ${subqueryAlias}`;
+        if (groupByCol !== undefined && groupAlias !== undefined) {
+          sql = `SELECT ${groupByCol} AS ${groupAlias}, json_group_array(${valCol}) as array_result FROM (${innerSql}) AS ${subqueryAlias} GROUP BY ${groupAlias}`;
         }
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 
-        const computeGroupAliasKey = (): string | undefined => {
-          if (!input.groupByColumn) return undefined;
-          if (input.allowExpressions) return "group_val";
-          const sanitized = sanitizeIdentifier(input.groupByColumn);
-          const alias = sanitized === '"object_result"' || sanitized === '"array_result"' ? '"group_val"' : sanitized;
-          return alias.replace(/^"|"$/g, '');
-        };
-        const groupAliasKey = computeGroupAliasKey();
+        const groupAliasKey =
+          groupAlias !== undefined ? unquoteIdentifier(groupAlias) : undefined;
         const parsedRows =
           result.rows?.map((row) => {
             const parsedRow: Record<string, unknown> = { ...row };

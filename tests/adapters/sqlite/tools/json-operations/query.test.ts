@@ -237,7 +237,7 @@ describe("createJsonEachTool", () => {
     // Should use a base table subquery to isolate the WHERE clause and avoid ambiguity with json_each output columns
     expect(adapter.executeReadQuery).toHaveBeenCalledWith(
       expect.stringContaining(
-        'FROM (SELECT rowid, * FROM "users" WHERE ("id" = ?) AND json_valid("data", 5) = 1 LIMIT -1 OFFSET 0) AS t CROSS JOIN json_each(t."data", ?) AS je LIMIT 10',
+        'FROM (SELECT rowid, * FROM "users" WHERE ("id" = ?) AND COALESCE(json_valid("data", 9), 0) = 1 LIMIT -1 OFFSET 0) AS t CROSS JOIN json_each(t."data", ?) AS je LIMIT 10',
       ),
       [1, "$"],
     );
