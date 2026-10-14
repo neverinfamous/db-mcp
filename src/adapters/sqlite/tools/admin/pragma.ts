@@ -16,6 +16,7 @@ import {
   assertSafeIoPath,
   quoteIdentifier,
   quoteSingleIdentifier,
+  unquoteIdentifier,
   parseTableReference,
 } from "../../../../utils/index.js";
 import { formatHandlerError, ValidationError, ResourceNotFoundError, PermissionError } from "../../../../utils/errors/index.js";
@@ -318,33 +319,51 @@ export function createPragmaTableInfoTool(
         const input = PragmaTableInfoSchema.parse(_params);
 
         const parsed = parseTableReference(input.table);
+        const rawUnquotedTable = unquoteIdentifier(input.table);
+
+        // Validate identifier safety (blocks null bytes, control characters, and empty segments)
+        quoteSingleIdentifier(rawUnquotedTable);
+        quoteSingleIdentifier(parsed.table);
+        if (input.schema !== undefined) {
+          quoteSingleIdentifier(input.schema);
+        }
+        if (parsed.schema !== undefined) {
+          quoteSingleIdentifier(parsed.schema);
+        }
 
         let rows: Record<string, unknown>[] = [];
 
-        // Try schema-qualified query first if applicable
-        if (parsed.schema && parsed.table) {
-          const schema = quoteSingleIdentifier(parsed.schema);
-          const table = `'${parsed.table.replace(/'/g, "''")}'`;
-          const schemaQuery = `PRAGMA ${schema}.table_info(${table})`;
+        if (input.schema !== undefined) {
+          const schema = quoteSingleIdentifier(input.schema);
+          const table = `'${rawUnquotedTable.replace(/'/g, "''")}'`;
           try {
-            const schemaResult = await adapter.executeQuery(schemaQuery);
+            const schemaResult = await adapter.executeQuery(
+              `PRAGMA ${schema}.table_info(${table})`,
+            );
             rows = schemaResult.rows ?? [];
+          } catch {
+            /* ignore unknown schema so it falls through to TABLE_NOT_FOUND */
+          }
+        } else {
+          // Try schema-qualified query first if applicable
+          if (parsed.schema && parsed.table) {
+            const schema = quoteSingleIdentifier(parsed.schema);
+            const table = `'${parsed.table.replace(/'/g, "''")}'`;
+            const schemaQuery = `PRAGMA ${schema}.table_info(${table})`;
+            try {
+              const schemaResult = await adapter.executeQuery(schemaQuery);
+              rows = schemaResult.rows ?? [];
+            } catch {
+              /* ignore */
+            }
+          }
 
-          } catch { /* ignore */ }
-        }
-
-        // Fallback to exact match using single identifier (no splitting on dots)
-        if (rows.length === 0) {
-          // If schema was parsed but not found, we don't fall back to treating the whole string as a table
-          // unless the user literally meant it. To be safe, we just use parsed.table if no schema,
-          // or if they really wanted the exact raw string, we'd use input.table. 
-          // But to be correct with quotes, we should use unquoteIdentifier(input.table) when schema is undefined.
-          // Since parsed.table is exactly unquoteIdentifier(input.table) when schema is undefined, we use parsed.table.
-          // For the rare case where schema WAS defined but failed, falling back to parsed.table checks the table in the current schema.
-          const { unquoteIdentifier } = await import("../../../../utils/identifiers.js");
-          const exactTableQuery = `PRAGMA table_info('${unquoteIdentifier(input.table).replace(/'/g, "''")}')`;
-          const result = await adapter.executeQuery(exactTableQuery);
-          rows = result.rows ?? [];
+          // Fallback to exact match using single identifier (no splitting on dots)
+          if (rows.length === 0) {
+            const exactTableQuery = `PRAGMA table_info('${rawUnquotedTable.replace(/'/g, "''")}')`;
+            const result = await adapter.executeQuery(exactTableQuery);
+            rows = result.rows ?? [];
+          }
         }
 
         const n = rows.length;
@@ -365,13 +384,17 @@ export function createPragmaTableInfoTool(
 
         // If no columns returned, the table likely doesn't exist
         if (columns.length === 0) {
+          const displayTable =
+            input.schema !== undefined
+              ? `${input.schema}.${input.table}`
+              : input.table;
           throw new ResourceNotFoundError(
-            `Table '${input.table}' not found or has no columns`,
+            `Table '${displayTable}' not found or has no columns`,
             "TABLE_NOT_FOUND",
             {
               suggestion: "Run sqlite_list_tables to see available tables",
               resourceType: "table",
-              resourceName: input.table,
+              resourceName: displayTable,
             }
           );
         }

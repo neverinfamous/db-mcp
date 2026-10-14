@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ErrorResponseFields } from "../../../../utils/errors/error-response-fields.js";
+import { resolveAliases } from "../../types.js";
 
 const coerceNumber = (val: unknown): unknown => {
   if (typeof val === "string") {
@@ -54,9 +55,35 @@ export const PragmaSettingsSchema = z.object({
     .describe("Alias for value"),
 }).strict();
 
-export const PragmaTableInfoSchema = z.object({
-  table: z.string().trim().min(1, "Table name cannot be empty").max(100, "Table name exceeds maximum allowed length of 100 characters").describe("Table name to get column information for"),
-}).strict();
+export const PragmaTableInfoSchema = z.preprocess(
+  (val) => resolveAliases(val, { tableName: "table" }),
+  z
+    .object({
+      table: z
+        .string()
+        .trim()
+        .min(1, "Table name cannot be empty")
+        .max(100, "Table name exceeds maximum allowed length of 100 characters")
+        .describe("Table name to get column information for"),
+      tableName: z
+        .string()
+        .trim()
+        .min(1, "Table name cannot be empty")
+        .max(100, "Table name exceeds maximum allowed length of 100 characters")
+        .optional()
+        .describe("Alias for table"),
+      schema: z
+        .string()
+        .trim()
+        .min(1, "Schema cannot be empty")
+        .max(100, "Schema name exceeds maximum allowed length of 100 characters")
+        .optional()
+        .describe(
+          "Optional database schema name (e.g., 'main', 'temp', or attached database alias)",
+        ),
+    })
+    .strict(),
+);
 
 export const PragmaDatabaseListSchema = z.object({}).strict();
 

@@ -11,7 +11,12 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly, admin } from "../../../../utils/annotations.js";
-import { quoteIdentifier, quoteSingleIdentifier, parseTableReference } from "../../../../utils/index.js";
+import {
+  quoteIdentifier,
+  quoteSingleIdentifier,
+  unquoteIdentifier,
+  parseTableReference,
+} from "../../../../utils/index.js";
 import { formatHandlerError, ResourceNotFoundError, ValidationError } from "../../../../utils/errors/index.js";
 import { DbstatOutputSchema } from "../../schemas/virtual.js";
 import {
@@ -39,34 +44,94 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
 
       try {
         input = DbStatSchema.parse(params);
-        if (input.table) quoteIdentifier(input.table);
+        if (input.table) {
+          quoteSingleIdentifier(unquoteIdentifier(input.table));
+          quoteIdentifier(input.table);
+        }
+        if (input.schema) {
+          quoteSingleIdentifier(input.schema);
+        }
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
 
-      let dbName = "main";
+      let dbName = input.schema ?? "main";
       let tableName = input.table;
-      
+
       if (typeof input.table === "string") {
-        const exactCheck = await adapter.executeReadQuery(
-          `SELECT name FROM sqlite_master WHERE type IN ('table', 'index', 'view') AND name='${input.table.replace(/'/g, "''")}'`
-        );
-        if (exactCheck?.rows && exactCheck.rows.length > 0) {
-          tableName = input.table;
+        const unquotedRaw = unquoteIdentifier(input.table);
+        if (input.schema !== undefined) {
+          tableName = unquotedRaw;
         } else {
-          const parsed = parseTableReference(input.table);
-          if (parsed.schema) {
-            dbName = parsed.schema;
+          const exactCheck = await adapter.executeReadQuery(
+            `SELECT name FROM sqlite_master WHERE type IN ('table', 'index', 'view') AND name='${unquotedRaw.replace(/'/g, "''")}' COLLATE NOCASE`
+          );
+          if (exactCheck?.rows && exactCheck.rows.length > 0) {
+            tableName = rowString(exactCheck.rows[0], "name", unquotedRaw);
+          } else {
+            const parsed = parseTableReference(input.table);
+            if (parsed.schema) {
+              dbName = parsed.schema;
+            }
+            tableName = parsed.table;
           }
-          tableName = parsed.table;
+        }
+
+        if (tableName !== undefined) {
+          const lowerTable = tableName.toLowerCase();
+          if (
+            lowerTable === "sqlite_temp_master" ||
+            lowerTable === "sqlite_temp_schema"
+          ) {
+            if (input.schema === undefined && dbName === "main") {
+              dbName = "temp";
+            }
+            tableName = lowerTable;
+          } else if (
+            lowerTable === "sqlite_master" ||
+            lowerTable === "sqlite_schema"
+          ) {
+            tableName = lowerTable;
+          } else if (dbName !== "main") {
+            try {
+              const schemaCheck = await adapter.executeReadQuery(
+                `SELECT name FROM ${quoteSingleIdentifier(dbName)}.sqlite_master WHERE type IN ('table', 'index', 'view') AND name='${tableName.replace(/'/g, "''")}' COLLATE NOCASE`
+              );
+              if (schemaCheck?.rows && schemaCheck.rows.length > 0) {
+                tableName = rowString(schemaCheck.rows[0], "name", tableName);
+              }
+            } catch {
+              // Schema may not exist; handled below
+            }
+          } else if (input.schema === undefined && !input.table.includes(".")) {
+            try {
+              const tempCheck = await adapter.executeReadQuery(
+                `SELECT name FROM sqlite_temp_master WHERE type IN ('table', 'index', 'view') AND name='${tableName.replace(/'/g, "''")}' COLLATE NOCASE`
+              );
+              if (tempCheck?.rows && tempCheck.rows.length > 0) {
+                dbName = "temp";
+                tableName = rowString(tempCheck.rows[0], "name", tableName);
+              }
+            } catch {
+              // Ignore
+            }
+          }
         }
       }
       const dbNameEscaped = typeof dbName === "string" ? dbName.replace(/'/g, "''") : "main";
+      const displayTable =
+        input.schema !== undefined && input.table !== undefined
+          ? `${input.schema}.${input.table}`
+          : (input.table ?? "unknown");
 
       try {
         let allowedTablesSql = "";
         if (!input.table && input.excludeSystemTables) {
-          const masterResult = await adapter.executeQuery("SELECT name, sql FROM sqlite_master WHERE type IN ('table', 'index')");
+          const masterSchemaPrefix =
+            dbName === "main" ? "" : `${quoteSingleIdentifier(dbName)}.`;
+          const masterResult = await adapter.executeQuery(
+            `SELECT name, sql FROM ${masterSchemaPrefix}sqlite_master WHERE type IN ('table', 'index')`
+          );
           const allNames = masterResult.rows?.map(r => rowString(r, "name")) ?? [];
           
           // Detect FTS and RTREE/GEOPOLY virtual tables to properly exclude their shadow tables
@@ -139,11 +204,20 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
 
           if (tableName !== undefined) {
             let dbstatName = tableName;
-            if (tableName === 'sqlite_master') dbstatName = 'sqlite_schema';
-            if (tableName === 'sqlite_temp_master') dbstatName = 'sqlite_temp_schema';
+            let outputName = tableName;
+            if (tableName === "sqlite_master" || tableName === "sqlite_schema") {
+              dbstatName = "sqlite_schema";
+              outputName = "sqlite_schema";
+            } else if (
+              tableName === "sqlite_temp_master" ||
+              tableName === "sqlite_temp_schema"
+            ) {
+              dbstatName = "sqlite_schema";
+              outputName = "sqlite_temp_schema";
+            }
             
             sql = `SELECT
-              '${dbstatName.replace(/'/g, "''")}' as name,
+              '${outputName.replace(/'/g, "''")}' as name,
               COUNT(*) as page_count,
               SUM(payload) as total_payload,
               SUM(unused) as total_unused,
@@ -152,8 +226,15 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
             FROM dbstat('${dbNameEscaped}')`;
             
             const schemaPrefix = dbName === "main" ? "" : `${quoteSingleIdentifier(dbName)}.`;
-            const vtCheck = await adapter.executeReadQuery(`SELECT sql FROM ${schemaPrefix}sqlite_master WHERE type='table' AND name='${dbstatName.replace(/'/g, "''")}'`);
-            const vtSql = rowStringOrNull(vtCheck?.rows?.[0], "sql");
+            let vtSql: string | null = null;
+            try {
+              const vtCheck = await adapter.executeReadQuery(
+                `SELECT sql FROM ${schemaPrefix}sqlite_master WHERE type='table' AND name='${dbstatName.replace(/'/g, "''")}' COLLATE NOCASE`
+              );
+              vtSql = rowStringOrNull(vtCheck?.rows?.[0], "sql");
+            } catch {
+              vtSql = null;
+            }
             const isFts = vtSql?.toUpperCase().includes("FTS") ?? false;
             const isRtree = (vtSql?.toUpperCase().includes("RTREE") ?? false) || (vtSql?.toUpperCase().includes("GEOPOLY") ?? false);
             
@@ -196,13 +277,20 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
           }
 
           if (tableName !== undefined && tables.length === 0) {
-            const isSys = tableName === 'sqlite_master' || tableName === 'sqlite_schema' || tableName === 'sqlite_temp_master' || tableName === 'sqlite_temp_schema';
+            const isSys =
+              ((tableName === "sqlite_master" || tableName === "sqlite_schema") &&
+                dbName.toLowerCase() === "main") ||
+              ((tableName === "sqlite_temp_master" ||
+                tableName === "sqlite_temp_schema" ||
+                tableName === "sqlite_master" ||
+                tableName === "sqlite_schema") &&
+                dbName.toLowerCase() === "temp");
             let exists = isSys;
             if (!exists) {
               const schemaPrefix = dbName === "main" ? "" : `${quoteSingleIdentifier(dbName)}.`;
               try {
                 const tableCheck = await adapter.executeReadQuery(
-                  `SELECT name FROM ${schemaPrefix}sqlite_master WHERE type IN ('table', 'index', 'view') AND name='${tableName.replace(/'/g, "''")}'`
+                  `SELECT name FROM ${schemaPrefix}sqlite_master WHERE type IN ('table', 'index', 'view') AND name='${tableName.replace(/'/g, "''")}' COLLATE NOCASE`
                 );
                 exists = !!(tableCheck?.rows && tableCheck.rows.length > 0);
               } catch {
@@ -211,12 +299,12 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
             }
             if (!exists) {
               throw new ResourceNotFoundError(
-                `Table '${input.table}' not found`,
+                `Table '${displayTable}' not found`,
                 "TABLE_NOT_FOUND",
                 {
                   suggestion: "Run sqlite_list_tables to see available tables",
                   resourceType: "table",
-                  resourceName: input.table ?? "unknown",
+                  resourceName: displayTable,
                 }
               );
             } else {
@@ -245,12 +333,25 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
 
         if (tableName !== undefined) {
           let dbstatName = tableName;
-          if (tableName === 'sqlite_master') dbstatName = 'sqlite_schema';
-          if (tableName === 'sqlite_temp_master') dbstatName = 'sqlite_temp_schema';
+          if (
+            tableName === "sqlite_master" ||
+            tableName === "sqlite_schema" ||
+            tableName === "sqlite_temp_master" ||
+            tableName === "sqlite_temp_schema"
+          ) {
+            dbstatName = "sqlite_schema";
+          }
           
           const schemaPrefix = dbName === "main" ? "" : `${quoteSingleIdentifier(dbName)}.`;
-          const vtCheck = await adapter.executeReadQuery(`SELECT sql FROM ${schemaPrefix}sqlite_master WHERE type='table' AND name='${dbstatName.replace(/'/g, "''")}'`);
-          const vtSql = rowStringOrNull(vtCheck?.rows?.[0], "sql");
+          let vtSql: string | null = null;
+          try {
+            const vtCheck = await adapter.executeReadQuery(
+              `SELECT sql FROM ${schemaPrefix}sqlite_master WHERE type='table' AND name='${dbstatName.replace(/'/g, "''")}' COLLATE NOCASE`
+            );
+            vtSql = rowStringOrNull(vtCheck?.rows?.[0], "sql");
+          } catch {
+            vtSql = null;
+          }
           const isFts = vtSql?.toUpperCase().includes("FTS") ?? false;
           const isRtree = (vtSql?.toUpperCase().includes("RTREE") ?? false) || (vtSql?.toUpperCase().includes("GEOPOLY") ?? false);
           
@@ -275,13 +376,20 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
         const stats = result.rows ?? [];
 
         if (tableName !== undefined && stats.length === 0) {
-          const isSys = tableName === 'sqlite_master' || tableName === 'sqlite_schema' || tableName === 'sqlite_temp_master' || tableName === 'sqlite_temp_schema';
+          const isSys =
+            ((tableName === "sqlite_master" || tableName === "sqlite_schema") &&
+              dbName.toLowerCase() === "main") ||
+            ((tableName === "sqlite_temp_master" ||
+              tableName === "sqlite_temp_schema" ||
+              tableName === "sqlite_master" ||
+              tableName === "sqlite_schema") &&
+              dbName.toLowerCase() === "temp");
           let exists = isSys;
           if (!exists) {
             const schemaPrefix = dbName === "main" ? "" : `${quoteSingleIdentifier(dbName)}.`;
             try {
               const tableCheck = await adapter.executeReadQuery(
-                `SELECT name FROM ${schemaPrefix}sqlite_master WHERE type IN ('table', 'index', 'view') AND name='${tableName.replace(/'/g, "''")}'`
+                `SELECT name FROM ${schemaPrefix}sqlite_master WHERE type IN ('table', 'index', 'view') AND name='${tableName.replace(/'/g, "''")}' COLLATE NOCASE`
               );
               exists = !!(tableCheck?.rows && tableCheck.rows.length > 0);
             } catch {
@@ -290,12 +398,12 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
           }
           if (!exists) {
             throw new ResourceNotFoundError(
-              `Table '${input.table}' not found`,
+              `Table '${displayTable}' not found`,
               "TABLE_NOT_FOUND",
               {
                 suggestion: "Run sqlite_list_tables to see available tables",
                 resourceType: "table",
-                resourceName: input.table ?? "unknown",
+                resourceName: displayTable,
               }
             );
           }
@@ -335,13 +443,20 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
           const schemaPrefix = typeof dbName === "string" && dbName !== "main" ? `${quoteSingleIdentifier(dbName)}.` : "";
 
           // Check if table exists
-          const isSys = escapedTable === 'sqlite_master' || escapedTable === 'sqlite_schema' || escapedTable === 'sqlite_temp_master' || escapedTable === 'sqlite_temp_schema';
+          const isSys =
+            ((escapedTable === "sqlite_master" || escapedTable === "sqlite_schema") &&
+              dbName.toLowerCase() === "main") ||
+            ((escapedTable === "sqlite_temp_master" ||
+              escapedTable === "sqlite_temp_schema" ||
+              escapedTable === "sqlite_master" ||
+              escapedTable === "sqlite_schema") &&
+              dbName.toLowerCase() === "temp");
           let exists = isSys;
           let tableCheck: { rows?: Record<string, unknown>[] } = {};
           if (!exists) {
             try {
               tableCheck = await adapter.executeReadQuery(
-                `SELECT name, type FROM ${schemaPrefix}sqlite_master WHERE type IN ('table', 'index', 'view') AND name='${escapedTable}'`,
+                `SELECT name, type FROM ${schemaPrefix}sqlite_master WHERE type IN ('table', 'index', 'view') AND name='${escapedTable}' COLLATE NOCASE`,
               );
               exists = !!(tableCheck?.rows && tableCheck.rows.length > 0);
             } catch {
@@ -352,12 +467,12 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
           }
           if (!exists) {
             throw new ResourceNotFoundError(
-              `Table '${input.table}' not found`,
+              `Table '${displayTable}' not found`,
               "TABLE_NOT_FOUND",
               {
                 suggestion: "Run sqlite_list_tables to see available tables",
                 resourceType: "table",
-                resourceName: input.table ?? "unknown",
+                resourceName: displayTable,
               }
             );
           }

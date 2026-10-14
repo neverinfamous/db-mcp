@@ -157,6 +157,14 @@ function normalizeParams(
         ) {
           return { maxErrors: arg };
         }
+        if (methodName === "dbstat") {
+          if (typeof arg === "boolean") {
+            return { summarize: arg };
+          }
+          if (typeof arg === "number") {
+            return { limit: arg };
+          }
+        }
         return { [paramMapping[0]]: arg };
       }
 
@@ -236,6 +244,9 @@ function normalizeParams(
   const objectParams = new Set(["data", "mergeData", "metadata", "json", "filterPaths", "parameters", "params", "additionalData"]);
 
   let effectiveParamMapping = paramMapping;
+  if (methodName === "dbstat" && typeof args[0] === "boolean") {
+    effectiveParamMapping = ["summarize", "limit"];
+  }
   if (
     (methodName === "ftsCreate" ||
       scopedKey === "text.ftsCreate" ||

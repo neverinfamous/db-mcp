@@ -426,6 +426,47 @@ describe("Admin Tools", () => {
       const scoreCol = result.columns.find((c) => c.name === "score");
       expect(scoreCol?.defaultValue).toBe("0.0");
     });
+
+    it("should support tableName alias, schema parameter, and dotted table names", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "dot.table" (id INTEGER PRIMARY KEY, label TEXT)',
+      );
+
+      const aliasRes = (await tools.get("sqlite_pragma_table_info")?.({
+        tableName: "dot.table",
+        schema: "main",
+      })) as {
+        success: boolean;
+        columns: { name: string }[];
+      };
+
+      expect(aliasRes.success).toBe(true);
+      expect(aliasRes.columns.map((c) => c.name)).toEqual(["id", "label"]);
+
+      const unquotedRes = (await tools.get("sqlite_pragma_table_info")?.({
+        table: "dot.table",
+      })) as {
+        success: boolean;
+        columns: { name: string }[];
+      };
+
+      expect(unquotedRes.success).toBe(true);
+      expect(unquotedRes.columns).toHaveLength(2);
+    });
+
+    it("should reject table names containing null bytes or control characters", async () => {
+      const res = (await tools.get("sqlite_pragma_table_info")?.({
+        table: "users\x00evil",
+      })) as {
+        success: boolean;
+        code?: string;
+        category?: string;
+      };
+
+      expect(res.success).toBe(false);
+      expect(res.code).toBe("INVALID_IDENTIFIER");
+      expect(res.category).toBe("validation");
+    });
   });
 
   describe("sqlite_backup", () => {

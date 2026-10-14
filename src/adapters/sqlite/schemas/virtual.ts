@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ErrorFieldsMixin } from "./error-mixin.js";
+import { resolveAliases } from "../types.js";
 
 const coerceNumber = (val: unknown): unknown => {
   if (typeof val === "string") {
@@ -141,37 +142,67 @@ export const CreateSeriesTableOutputSchema = z
 
 
 
-export const DbStatSchema = z.object({
-  table: z.string().trim().min(1, "Table name cannot be empty").max(100, "Table name exceeds maximum allowed length of 100 characters").optional().describe("Optional table name to filter"),
-  summarize: z.preprocess(
-    coerceBoolean,
-    z.boolean()
-      .optional()
-      .default(true)
-      .describe(
-        "If true, return aggregated per-table stats instead of raw page-level data",
+export const DbStatSchema = z.preprocess(
+  (val) => resolveAliases(val, { tableName: "table" }),
+  z
+    .object({
+      table: z
+        .string()
+        .trim()
+        .min(1, "Table name cannot be empty")
+        .max(100, "Table name exceeds maximum allowed length of 100 characters")
+        .optional()
+        .describe("Optional table name to filter"),
+      tableName: z
+        .string()
+        .trim()
+        .min(1, "Table name cannot be empty")
+        .max(100, "Table name exceeds maximum allowed length of 100 characters")
+        .optional()
+        .describe("Alias for table"),
+      schema: z
+        .string()
+        .trim()
+        .min(1, "Schema name cannot be empty")
+        .max(100, "Schema name exceeds maximum allowed length of 100 characters")
+        .optional()
+        .describe(
+          "Optional database schema name (e.g., 'main', 'temp', or attached database alias)",
+        ),
+      summarize: z.preprocess(
+        coerceBoolean,
+        z
+          .boolean()
+          .optional()
+          .default(true)
+          .describe(
+            "If true, return aggregated per-table stats instead of raw page-level data",
+          ),
       ),
-  ),
-  limit: z.preprocess(
-    coerceNumber,
-    z
-      .number()
-      .int()
-      .min(1, "Limit must be at least 1")
-      .optional()
-      .default(100)
-      .describe("Maximum number of tables/pages to return (default: 100)"),
-  ),
-  excludeSystemTables: z.preprocess(
-    coerceBoolean,
-    z.boolean()
-      .optional()
-      .default(true)
-      .describe(
-        "Exclude SpatiaLite system tables and indexes from results (default: true). Set to false to include all tables.",
+      limit: z.preprocess(
+        coerceNumber,
+        z
+          .number()
+          .int()
+          .min(1, "Limit must be at least 1")
+          .max(10000, "Limit cannot exceed 10000")
+          .optional()
+          .default(100)
+          .describe("Maximum number of tables/pages to return (default: 100)"),
       ),
-  ),
-}).strict();
+      excludeSystemTables: z.preprocess(
+        coerceBoolean,
+        z
+          .boolean()
+          .optional()
+          .default(true)
+          .describe(
+            "Exclude SpatiaLite system tables and indexes from results (default: true). Set to false to include all tables.",
+          ),
+      ),
+    })
+    .strict(),
+);
 
 export const VacuumIntoSchema = z.object({
   into: z.string().optional().describe("Optional file path to vacuum into"),

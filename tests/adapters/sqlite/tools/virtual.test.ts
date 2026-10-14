@@ -260,6 +260,46 @@ describe("Virtual Table Tools", () => {
 
       expect(result.success).toBe(true);
     });
+
+    it("should resolve uppercase and dotted table names case-insensitively and accept tableName alias", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "dot.stat" (id INTEGER PRIMARY KEY, val TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        'INSERT INTO "dot.stat" VALUES (1, \'a\')',
+      );
+
+      const upperRes = (await tools.get("sqlite_dbstat")?.({
+        tableName: "ITEMS",
+      })) as {
+        success: boolean;
+      };
+      expect(upperRes.success).toBe(true);
+
+      const dotRes = (await tools.get("sqlite_dbstat")?.({
+        table: "DOT.STAT",
+      })) as {
+        success: boolean;
+      };
+      expect(dotRes.success).toBe(true);
+    });
+
+    it("should reject null bytes in table name and report target table on nonexistent schema", async () => {
+      const nullByteRes = (await tools.get("sqlite_dbstat")?.({
+        table: "items\x00evil",
+      })) as {
+        success: boolean;
+        code?: string;
+      };
+      expect(nullByteRes.success).toBe(false);
+      expect(nullByteRes.code).toBe("INVALID_IDENTIFIER");
+
+      await expect(
+        tools.get("sqlite_dbstat")?.({
+          table: "nonexistent_schema.items",
+        }),
+      ).rejects.toThrow("Table 'nonexistent_schema.items' not found");
+    });
   });
 
   describe("sqlite_vacuum", () => {
