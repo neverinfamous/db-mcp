@@ -51,40 +51,55 @@ export const JsonKeysOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
+const coerceDecimalInteger = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (trimmed === "") return undefined;
+    if (!/^-?\d+$/.test(trimmed)) return val;
+    const num = Number(trimmed);
+    return isNaN(num) ? val : num;
+  }
+  return val;
+};
+
 export const JsonExtractSchema = z.object({
-  table: z.string().describe("Table name"),
-  column: z.string().describe("JSON column name"),
+  table: z
+    .string()
+    .min(1, "Table name is required")
+    .refine((t) => t.trim().length > 0, {
+      message: "Table name cannot be empty",
+    })
+    .describe("Table name"),
+  column: z
+    .string()
+    .min(1, "Column name is required")
+    .refine((c) => c.trim().length > 0, {
+      message: "Column name cannot be empty",
+    })
+    .describe("JSON column name"),
   path: z.string().describe("JSON path to extract"),
   conditions: z
     .preprocess(
       normalizeConditions,
-      z.array(WhereConditionSchema).optional(),
+      z
+        .array(WhereConditionSchema)
+        .min(1, "conditions cannot be empty when provided")
+        .optional(),
     )
     .describe("Optional WHERE conditions"),
   whereClause: z
     .string()
+    .refine((w) => w.trim().length > 0, {
+      message: "WHERE clause cannot be empty",
+    })
     .optional()
     .describe("Deprecated: Use conditions instead"),
   limit: z.preprocess(
-    (val: unknown): unknown => {
-      if (typeof val === "string") {
-        if (val.trim() === "") return undefined;
-        const num = Number(val);
-        return isNaN(num) ? val : num;
-      }
-      return val;
-    },
+    coerceDecimalInteger,
     z.number().int().min(1).max(10000).optional().default(100),
   ),
   offset: z.preprocess(
-    (val: unknown): unknown => {
-      if (typeof val === "string") {
-        if (val.trim() === "") return undefined;
-        const num = Number(val);
-        return isNaN(num) ? val : num;
-      }
-      return val;
-    },
+    coerceDecimalInteger,
     z.number().int().min(0).optional().default(0),
   ),
 });

@@ -343,7 +343,9 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
   truncate: ["table", "restartIdentity"],
 
   // JSON
-  extract: ["table", "column", "path", "whereClause"],
+  extract: ["table", "column", "path", "conditions", "limit", "offset"],
+  "json.extract": ["table", "column", "path", "conditions", "limit", "offset"],
+  "json.get": ["table", "column", "path", "conditions", "limit", "offset"],
   set: ["table", "column", "path", "value", "whereClause"],
   remove: ["table", "column", "path", "whereClause"],
   insert: ["table", "column", "data", "otherColumns"],
@@ -365,6 +367,7 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
   "json.analyzeSchema": ["table", "column", "sampleSize"],
   "json.schema": ["table", "column", "sampleSize"],
   valid: "json",
+  "json.valid": "json",
   type: ["table", "column", "path", "whereClause"],
   diff: ["table", "column", "path1", "path2", "whereClause"],
   arrayLength: ["table", "column", "path", "whereClause"],

@@ -42,9 +42,117 @@ import {
   JsonArrayAppendSchema,
 } from "../../schemas/json.js";
 
-import { serializeJson } from "../json-helpers/helpers.js";
+import { isDateObject, serializeJson } from "../json-helpers/helpers.js";
+import { resolveAliases } from "../../types.js";
+import {
+  resolveConvenienceTableTarget,
+  validateConvenienceTableExists,
+} from "../core/convenience-schemas.js";
+import {
+  quoteTableColumn,
+  normalizeConvenienceConditions,
+} from "../core/convenience.js";
+import { isRecord } from "../../../../utils/type-guards.js";
 
 import { Buffer } from "node:buffer";
+
+function resolveConditionsPolymorphism(params: unknown): unknown {
+  if (!isRecord(params)) return params;
+  const target: Record<string, unknown> = { ...params };
+  if (typeof target["conditions"] === "string") {
+    try {
+      const parsed = JSON.parse(target["conditions"]) as unknown;
+      if (!Array.isArray(parsed) && !isRecord(parsed)) {
+        target["whereClause"] = target["conditions"];
+        delete target["conditions"];
+      }
+    } catch {
+      target["whereClause"] = target["conditions"];
+      delete target["conditions"];
+    }
+  } else if (
+    target["whereClause"] !== undefined &&
+    (Array.isArray(target["whereClause"]) || isRecord(target["whereClause"]))
+  ) {
+    target["conditions"] = target["whereClause"];
+    delete target["whereClause"];
+  }
+  return target;
+}
+
+function toBinaryOrStringInput(val: unknown): string | Uint8Array | Buffer | undefined {
+  if (typeof val === "string" || Buffer.isBuffer(val) || val instanceof Uint8Array) {
+    return val;
+  }
+  if (val instanceof ArrayBuffer) {
+    return new Uint8Array(val);
+  }
+  if (ArrayBuffer.isView(val)) {
+    return new Uint8Array(val.buffer, val.byteOffset, val.byteLength);
+  }
+  if (val !== null && typeof val === "object") {
+    const tag = Object.prototype.toString.call(val);
+    if (tag === "[object ArrayBuffer]" || tag === "[object SharedArrayBuffer]") {
+      return new Uint8Array(val as ArrayBuffer);
+    }
+    if (
+      tag === "[object Uint8Array]" ||
+      tag === "[object DataView]" ||
+      /^\[object (?:Int|Uint|Float)(?:8|16|32|64)(?:Clamped)?Array\]$/.test(tag)
+    ) {
+      const view = val as ArrayBufferView;
+      return new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
+    }
+    if (
+      isRecord(val) &&
+      val["type"] === "Buffer" &&
+      Array.isArray(val["data"]) &&
+      val["data"].every((n) => typeof n === "number")
+    ) {
+      return Buffer.from(val["data"]);
+    }
+  }
+  return undefined;
+}
+
+function findInvalidJsonJsValue(
+  val: unknown,
+  seen = new WeakSet(),
+): string | null {
+  if (typeof val === "number" && !Number.isFinite(val)) {
+    return "Invalid JSON: NaN and Infinity are not valid JSON values";
+  }
+  if (typeof val === "function" || typeof val === "symbol") {
+    return `Invalid JSON: ${typeof val} is not a valid JSON value`;
+  }
+  if (isDateObject(val)) {
+    if (isNaN(val.getTime())) {
+      return "Invalid JSON: Invalid Date is not a valid JSON value";
+    }
+    return null;
+  }
+  if (val !== null && typeof val === "object") {
+    if (toBinaryOrStringInput(val) !== undefined) {
+      return null;
+    }
+    if (seen.has(val)) {
+      return null;
+    }
+    seen.add(val);
+    if (Array.isArray(val)) {
+      for (const item of val) {
+        const err = findInvalidJsonJsValue(item, seen);
+        if (err !== null) return err;
+      }
+    } else if (isRecord(val)) {
+      for (const item of Object.values(val)) {
+        const err = findInvalidJsonJsValue(item, seen);
+        if (err !== null) return err;
+      }
+    }
+  }
+  return null;
+}
 
 /**
  * Validate JSON string
@@ -62,36 +170,85 @@ export function createValidateJsonTool(adapter: SqliteAdapter): ToolDefinition {
       let input;
 
       try {
-        input = ValidateJsonSchema.parse(params);
+        const aliasedParams = resolveAliases(params, {
+          data: "json",
+          value: "json",
+          text: "json",
+          str: "json",
+          input: "json",
+          doc: "json",
+          document: "json",
+        });
+        input = ValidateJsonSchema.parse(aliasedParams);
+        if (input.json === undefined) {
+          throw new ValidationError(
+            "Missing required parameter: json",
+            "VALIDATION_ERROR",
+            {
+              suggestion: "Provide a JSON string, object, or buffer to validate.",
+            },
+          );
+        }
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
 
       try {
-        const valueToTest = (
-          typeof input.json === 'string' || 
-          Buffer.isBuffer(input.json) || 
-          input.json instanceof Uint8Array || 
-          input.json instanceof ArrayBuffer
-        ) ? input.json : serializeJson(input.json);
+        const invalidJsMsg = findInvalidJsonJsValue(input.json);
+        if (invalidJsMsg !== null) {
+          return {
+            success: true,
+            valid: false,
+            message: invalidJsMsg,
+          };
+        }
+
+        const directVal = toBinaryOrStringInput(input.json);
+        const valueToTest = directVal ?? serializeJson(input.json);
 
         const useJsonb = isJsonbSupported();
         const sql = useJsonb
-          ? `SELECT json_valid(?, 5) as valid, json_error_position(?) as pos`
+          ? `SELECT json_valid(?, 9) as valid, json_error_position(?) as pos`
           : `SELECT json_valid(?) as valid`;
         const queryParams = useJsonb ? [valueToTest, valueToTest] : [valueToTest];
         const result = await adapter.executeReadQuery(sql, queryParams);
         const validVal = result.rows?.[0]?.["valid"];
         const isValid = typeof validVal === "number" && validVal !== 0;
-        
+
         let message = isValid ? "Valid JSON" : "Invalid JSON";
-        if (!isValid && useJsonb) {
-          const pos = result.rows?.[0]?.["pos"];
+        if (!isValid) {
+          const pos = useJsonb ? result.rows?.[0]?.["pos"] : undefined;
           if (typeof pos === "number" && pos > 0) {
             message = `Invalid JSON at character ${pos}`;
+          } else if (typeof valueToTest === "string" && valueToTest.length > 0) {
+            try {
+              JSON.parse(valueToTest);
+            } catch (parseErr: unknown) {
+              if (parseErr instanceof Error) {
+                const posMatch = /at position (\d+)/i.exec(parseErr.message);
+                if (posMatch?.[1] !== undefined) {
+                  const charPos = Number(posMatch[1]) + 1;
+                  if (Number.isFinite(charPos) && charPos > 0) {
+                    message = `Invalid JSON at character ${charPos}`;
+                  }
+                } else if (/unexpected end of json input/i.test(parseErr.message)) {
+                  message = `Invalid JSON at character ${valueToTest.length + 1}`;
+                } else {
+                  const tokenMatch = /^Unexpected token '(.)'/.exec(
+                    parseErr.message,
+                  );
+                  if (tokenMatch?.[1] !== undefined) {
+                    const idx = valueToTest.indexOf(tokenMatch[1]);
+                    if (idx >= 0) {
+                      message = `Invalid JSON at character ${idx + 1}`;
+                    }
+                  }
+                }
+              }
+            }
           }
         }
-        
+
         return {
           success: true,
           valid: isValid,
@@ -121,42 +278,115 @@ export function createJsonExtractTool(adapter: SqliteAdapter): ToolDefinition {
       const queryParams: unknown[] = [];
       let input;
       try {
-        input = JsonExtractSchema.parse(params);
+        let aliasedParams = resolveConditionsPolymorphism(
+          resolveAliases(params, {
+            tableName: "table",
+            name: "table",
+            columnName: "column",
+            col: "column",
+            jsonPath: "path",
+            selectPath: "path",
+            selectPaths: "path",
+            paths: "path",
+            expr: "path",
+            expression: "path",
+            condition: "conditions",
+            filter: "conditions",
+            where: "whereClause",
+          }),
+        );
+        if (
+          isRecord(aliasedParams) &&
+          Array.isArray(aliasedParams["path"]) &&
+          aliasedParams["path"].length === 1 &&
+          typeof aliasedParams["path"][0] === "string"
+        ) {
+          aliasedParams = {
+            ...aliasedParams,
+            path: aliasedParams["path"][0],
+          };
+        }
+        input = JsonExtractSchema.parse(aliasedParams);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
 
       try {
         validateJsonPath(input.path);
-        // Validate and quote identifiers
-        const table = quoteIdentifier(input.table);
-        const column = quoteIdentifier(input.column);
+        const unquotedPath = input.path.replace(
+          /\."(?:[^"\\]|\\.)*"|\.'(?:[^'\\]|\\.)*'/g,
+          "",
+        );
+        if (unquotedPath.includes("[*]")) {
+          throw new ValidationError(
+            "SQLite json_extract does not support wildcard '[*]' paths. Use sqlite_json_each or specify an array index like $[0].",
+            "INVALID_JSON_PATH",
+          );
+        }
+        if (/\[-\d+\]/.test(unquotedPath)) {
+          throw new ValidationError(
+            "SQLite json_extract does not support negative array indices like $[-1]. Use $[#-1] to index from the end of an array.",
+            "INVALID_JSON_PATH",
+          );
+        }
+
+        const tableError = await validateConvenienceTableExists(
+          adapter,
+          input.table,
+        );
+        if (tableError) return tableError;
+
+        const resolvedTarget = await resolveConvenienceTableTarget(
+          adapter,
+          input.table,
+        );
+        const safeTable = resolvedTarget.safeTable;
+        const safeColumn = quoteTableColumn(input.column, resolvedTarget.table);
         await validateColumnExists(adapter, input.table, input.column);
 
-        const health = typeof adapter.getHealth === 'function' ? await adapter.getHealth() : { version: '3.46.0' };
-        const version = health.version || '0.0.0';
-        let jsonValidCheck = `json_valid(${column})`;
+        if (input.conditions) {
+          for (const cond of input.conditions) {
+            if (!cond.isExpression) {
+              quoteTableColumn(cond.column, resolvedTarget.table);
+              await validateColumnExists(adapter, input.table, cond.column);
+            }
+          }
+        }
+        const normalizedConditions = input.conditions
+          ? normalizeConvenienceConditions(
+              input.conditions,
+              resolvedTarget.table,
+            )
+          : undefined;
+
+        const health =
+          typeof adapter.getHealth === "function"
+            ? await adapter.getHealth()
+            : { version: "3.46.0" };
+        const version = health.version || "0.0.0";
+        let jsonValidCheck = `json_valid(${safeColumn})`;
         const match = /^(\d+)\.(\d+)/.exec(version);
-        if (match) {
-          const major = parseInt(match[1] || '0', 10);
-          const minor = parseInt(match[2] || '0', 10);
-          if (major > 3 || (major === 3 && minor >= 46)) {
-            jsonValidCheck = `json_valid(${column}, 5)`;
-          } else if (major === 3 && minor === 45) {
-            jsonValidCheck = `json_error_position(${column}) = 0`;
+        if (match && isJsonbSupported()) {
+          const major = parseInt(match[1] || "0", 10);
+          const minor = parseInt(match[2] || "0", 10);
+          if (major > 3 || (major === 3 && minor >= 45)) {
+            jsonValidCheck = `json_valid(${safeColumn}, 9)`;
           }
         }
 
-        let sql = `SELECT CASE WHEN ${jsonValidCheck} = 0 THEN NULL WHEN typeof(json_extract(${column}, ?)) = 'blob' THEN json(json_extract(${column}, ?)) ELSE json_extract(${column}, ?) END as value, CASE WHEN ${column} IS NULL THEN NULL WHEN ${jsonValidCheck} = 0 THEN 'invalid' ELSE json_type(${column}, ?) END as type FROM ${table}`;
+        let sql = `SELECT CASE WHEN ${jsonValidCheck} = 0 THEN NULL WHEN typeof(json_extract(${safeColumn}, ?)) = 'blob' THEN json(json_extract(${safeColumn}, ?)) ELSE json_extract(${safeColumn}, ?) END as value, CASE WHEN ${safeColumn} IS NULL THEN NULL WHEN ${jsonValidCheck} = 0 THEN 'invalid' ELSE json_type(${safeColumn}, ?) END as type FROM ${safeTable}`;
         queryParams.push(input.path, input.path, input.path, input.path);
-        if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
+        if (normalizedConditions || input.whereClause) {
+          const { sql: whereSql, params: whereParams } = buildWhereClause(
+            normalizedConditions,
+            getWhereClause(input),
+          );
           if (whereSql !== "") {
             sql += ` WHERE ${whereSql}`;
             queryParams.push(...whereParams);
           }
         }
-        
+
         sql += ` LIMIT ? OFFSET ?`;
         queryParams.push(input.limit, input.offset);
 
@@ -168,11 +398,13 @@ export function createJsonExtractTool(adapter: SqliteAdapter): ToolDefinition {
           values: result.rows?.map((r) => {
             const type = r["type"];
             let val = r["value"];
-            
+
             if (Buffer.isBuffer(val) || val instanceof Uint8Array) {
-              val = Buffer.isBuffer(val) ? val.toString('utf8') : Buffer.from(val).toString('utf8');
+              val = Buffer.isBuffer(val)
+                ? val.toString("utf8")
+                : Buffer.from(val).toString("utf8");
             }
-            
+
             if (type === null) return null;
             if (type === "null") return null;
             if (type === "true") return true;
@@ -181,7 +413,9 @@ export function createJsonExtractTool(adapter: SqliteAdapter): ToolDefinition {
             if (type === "text") return val;
             if (type === "object" || type === "array") {
               try {
-                return typeof val === "string" ? (JSON.parse(val) as unknown) : val;
+                return typeof val === "string"
+                  ? (JSON.parse(val) as unknown)
+                  : val;
               } catch {
                 return val;
               }

@@ -7,6 +7,7 @@
 
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { setJsonbSupported } from "../../../../../src/adapters/sqlite/json-utils.js";
+import { SqliteApi } from "../../../../../src/codemode/api.js";
 import {
   createTestAdapter,
   type TestAdapter,
@@ -93,6 +94,86 @@ describe("JSON Operations Tools - Core", () => {
       expect(result.success).toBe(true);
       expect(result.valid).toBe(true);
     });
+
+    it("should reject corrupt JSONB blobs, JSON5 strings with error positions, and NaN/Infinity/Invalid Date", async () => {
+      setJsonbSupported(true);
+
+      const corruptJsonb = (await tools.get("sqlite_json_valid")?.({
+        json: new Uint8Array([0xcc, 0x04, 0xff, 0xff, 0xff, 0xff]),
+      })) as { success: boolean; valid: boolean; message: string };
+      expect(corruptJsonb.success).toBe(true);
+      expect(corruptJsonb.valid).toBe(false);
+      expect(corruptJsonb.message).toContain("character 3");
+
+      const json5Trailing = (await tools.get("sqlite_json_valid")?.({
+        json: '{"a": 1,}',
+      })) as { success: boolean; valid: boolean; message: string };
+      expect(json5Trailing.success).toBe(true);
+      expect(json5Trailing.valid).toBe(false);
+      expect(json5Trailing.message).toMatch(/character \d+/);
+
+      const json5Plus = (await tools.get("sqlite_json_valid")?.({
+        json: '{"a": +1}',
+      })) as { success: boolean; valid: boolean; message: string };
+      expect(json5Plus.success).toBe(true);
+      expect(json5Plus.valid).toBe(false);
+      expect(json5Plus.message).toMatch(/character \d+/);
+
+      const nanRes = (await tools.get("sqlite_json_valid")?.({
+        json: NaN,
+      })) as { success: boolean; valid: boolean; message: string };
+      expect(nanRes.success).toBe(true);
+      expect(nanRes.valid).toBe(false);
+
+      const infRes = (await tools.get("sqlite_json_valid")?.({
+        json: { nested: [1, Infinity] },
+      })) as { success: boolean; valid: boolean; message: string };
+      expect(infRes.success).toBe(true);
+      expect(infRes.valid).toBe(false);
+
+      const badDateRes = (await tools.get("sqlite_json_valid")?.({
+        json: new Date("invalid"),
+      })) as { success: boolean; valid: boolean; message: string };
+      expect(badDateRes.success).toBe(true);
+      expect(badDateRes.valid).toBe(false);
+
+      const emptyObjRes = (await tools.get("sqlite_json_valid")?.({})) as {
+        success: boolean;
+        code: string;
+      };
+      expect(emptyObjRes.success).toBe(false);
+      expect(emptyObjRes.code).toBe("VALIDATION_ERROR");
+
+      const aliasRes = (await tools.get("sqlite_json_valid")?.({
+        data: '{"ok":1}',
+      })) as { success: boolean; valid: boolean };
+      expect(aliasRes.success).toBe(true);
+      expect(aliasRes.valid).toBe(true);
+
+      const api = new SqliteApi(adapter.getToolDefinitions());
+      const cmNull = (await api.json["valid"]?.(null)) as {
+        success: boolean;
+        valid: boolean;
+      };
+      expect(cmNull.success).toBe(true);
+      expect(cmNull.valid).toBe(true);
+
+      const cmBytes = (await api.json["valid"]?.(
+        new Uint8Array([123, 125]),
+      )) as {
+        success: boolean;
+        valid: boolean;
+      };
+      expect(cmBytes.success).toBe(true);
+      expect(cmBytes.valid).toBe(true);
+
+      const cmDirectObj = (await api.json["valid"]?.({ a: 1, b: 2 })) as {
+        success: boolean;
+        valid: boolean;
+      };
+      expect(cmDirectObj.success).toBe(true);
+      expect(cmDirectObj.valid).toBe(true);
+    });
   });
 
   describe("sqlite_json_extract", () => {
@@ -142,6 +223,84 @@ describe("JSON Operations Tools - Core", () => {
 
       expect(result.success).toBe(true);
       expect(result.values[0]).toBe("val");
+    });
+
+    it("should handle corrupt JSONB blobs, dotted identifiers, aliases, and Code Mode positional args", async () => {
+      setJsonbSupported(true);
+      await adapter.executeWriteQuery(
+        `CREATE TABLE "dot.extract_tbl" (id INTEGER PRIMARY KEY, "my.doc" BLOB)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO "dot.extract_tbl" (id, "my.doc") VALUES (1, jsonb('{"a": 42}')), (2, X'CC04FFFFFFFF'), (3, 'not json')`,
+      );
+
+      const dottedRes = (await tools.get("sqlite_json_extract")?.({
+        tableName: "dot.extract_tbl",
+        columnName: "my.doc",
+        jsonPath: "$.a",
+      })) as {
+        success: boolean;
+        rowCount: number;
+        values: unknown[];
+      };
+      expect(dottedRes.success).toBe(true);
+      expect(dottedRes.rowCount).toBe(3);
+      expect(dottedRes.values).toEqual([42, null, null]);
+
+      const wildcardRes = (await tools.get("sqlite_json_extract")?.({
+        table: "json_docs",
+        column: "data",
+        path: "$.tags[*]",
+      })) as { success: boolean; code: string };
+      expect(wildcardRes.success).toBe(false);
+      expect(wildcardRes.code).toBe("INVALID_JSON_PATH");
+
+      const negIdxRes = (await tools.get("sqlite_json_extract")?.({
+        table: "json_docs",
+        column: "data",
+        path: "$.tags[-1]",
+      })) as { success: boolean; code: string };
+      expect(negIdxRes.success).toBe(false);
+      expect(negIdxRes.code).toBe("INVALID_JSON_PATH");
+
+      const hexLimitRes = (await tools.get("sqlite_json_extract")?.({
+        table: "json_docs",
+        column: "data",
+        path: "$.name",
+        limit: "0x02",
+      })) as { success: boolean; code: string };
+      expect(hexLimitRes.success).toBe(false);
+      expect(hexLimitRes.code).toBe("VALIDATION_ERROR");
+
+      const api = new SqliteApi(adapter.getToolDefinitions());
+      const cmCondObj = (await api.json["extract"]?.(
+        "json_docs",
+        "data",
+        "$.name",
+        { id: 2 },
+      )) as {
+        success: boolean;
+        rowCount: number;
+        values: unknown[];
+      };
+      expect(cmCondObj.success).toBe(true);
+      expect(cmCondObj.rowCount).toBe(1);
+      expect(cmCondObj.values).toEqual(["Bob"]);
+
+      const cmLimitOffset = (await api.json["extract"]?.(
+        "json_docs",
+        "data",
+        "$.name",
+        2,
+        1,
+      )) as {
+        success: boolean;
+        rowCount: number;
+        values: unknown[];
+      };
+      expect(cmLimitOffset.success).toBe(true);
+      expect(cmLimitOffset.rowCount).toBe(2);
+      expect(cmLimitOffset.values).toEqual(["Bob", "Charlie"]);
     });
   });
 

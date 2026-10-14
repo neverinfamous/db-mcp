@@ -122,6 +122,28 @@ function applyConditionPolymorphism(target: Record<string, unknown>): void {
   }
 }
 
+function isBinaryOrDateValue(val: unknown): boolean {
+  if (val === null || typeof val !== "object") return false;
+  if (
+    Buffer.isBuffer(val) ||
+    val instanceof Uint8Array ||
+    val instanceof ArrayBuffer ||
+    ArrayBuffer.isView(val) ||
+    val instanceof Date
+  ) {
+    return true;
+  }
+  const tag = Object.prototype.toString.call(val);
+  return (
+    tag === "[object Uint8Array]" ||
+    tag === "[object ArrayBuffer]" ||
+    tag === "[object SharedArrayBuffer]" ||
+    tag === "[object DataView]" ||
+    tag === "[object Date]" ||
+    /^\[object (?:Int|Uint|Float)(?:8|16|32|64)(?:Clamped)?Array\]$/.test(tag)
+  );
+}
+
 /**
  * Normalize parameters to support positional arguments.
  * Handles both single positional args and multiple positional args.
@@ -141,12 +163,40 @@ function normalizeParams(
   if (args.length === 1) {
     const arg = args[0];
 
+    if (
+      (arg === null || isBinaryOrDateValue(arg)) &&
+      typeof paramMapping === "string"
+    ) {
+      return { [paramMapping]: arg };
+    }
+
     // Object arg — pass through and normalize keys
     if (typeof arg === "object" && arg !== null && !Array.isArray(arg)) {
       const normalized: Record<string, unknown> = {};
       for (const [key, value] of Object.entries(arg)) {
         const camelKey = key.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase());
         normalized[camelKey] = value;
+      }
+      if (
+        (methodName === "valid" ||
+          scopedKey === "json.valid" ||
+          methodName === "pretty" ||
+          scopedKey === "json.pretty") &&
+        Object.keys(normalized).length > 0
+      ) {
+        const jsonOptionKeys = new Set([
+          "json",
+          "data",
+          "value",
+          "text",
+          "str",
+          "input",
+          "doc",
+          "document",
+        ]);
+        if (!Object.keys(normalized).some((k) => jsonOptionKeys.has(k))) {
+          return { json: arg };
+        }
       }
       applyConditionPolymorphism(normalized);
       return normalized;
@@ -1087,6 +1137,33 @@ function normalizeParams(
         !dynamicMapping.includes("filterPaths")
       ) {
         dynamicMapping.push("filterPaths");
+      } else if (!dynamicMapping.includes("conditions")) {
+        dynamicMapping.push("conditions");
+      } else {
+        const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+        if (fallback !== undefined) dynamicMapping.push(fallback);
+      }
+    }
+    effectiveParamMapping = dynamicMapping;
+  }
+
+  if (
+    groupName !== "text" &&
+    (methodName === "extract" ||
+      scopedKey === "json.extract" ||
+      (groupName === "json" && methodName === "get") ||
+      scopedKey === "json.get")
+  ) {
+    const dynamicMapping: string[] = ["table", "column", "path"];
+    const restKeys = ["conditions", "limit", "offset"];
+    for (let i = 3; i < args.length; i++) {
+      const arg = args[i];
+      if (typeof arg === "number") {
+        if (!dynamicMapping.includes("limit")) {
+          dynamicMapping.push("limit");
+        } else if (!dynamicMapping.includes("offset")) {
+          dynamicMapping.push("offset");
+        }
       } else if (!dynamicMapping.includes("conditions")) {
         dynamicMapping.push("conditions");
       } else {
