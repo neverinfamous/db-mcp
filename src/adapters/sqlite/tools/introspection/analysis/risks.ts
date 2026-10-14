@@ -16,6 +16,10 @@ import {
   MigrationRisksSchema,
 } from "../../../schemas/introspection.js";
 import { rowString } from "../../../../../utils/row-accessors.js";
+import { quoteSingleIdentifier } from "../../../../../utils/identifiers.js";
+import { mapStrictAliases } from "../graph/helpers.js";
+import { stripSqlComments } from "../../../../sqlite-helpers.js";
+import { extractMainStatementAfterWith } from "../../../../query-validation.js";
 
 // =============================================================================
 // Schemas
@@ -34,7 +38,6 @@ function splitSqlStatements(sql: string): string[] {
   let inBracket = false;
   let inLineComment = false;
   let inBlockComment = false;
-  let triggerDepth = 0;
 
   for (let i = 0; i < sql.length; i++) {
     const ch = sql[i] ?? "";
@@ -93,13 +96,17 @@ function splitSqlStatements(sql: string): string[] {
       } else if (ch === "[") {
         inBracket = true;
       } else if (ch === ";") {
-        if (triggerDepth > 0) {
-          const currentStmt = sql.substring(stmtStart, i + 1);
-          if (/\bEND;$/i.test(currentStmt)) {
-            triggerDepth--;
-          }
-          if (triggerDepth === 0) {
-            const trimmed = currentStmt.trim();
+        const currentAnalyzed = stripCommentsAndLiterals(
+          sql.substring(stmtStart, i),
+        ).trim();
+        const isTriggerBody =
+          /^CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TRIGGER\b/i.test(
+            currentAnalyzed,
+          ) && /\bBEGIN\b/i.test(currentAnalyzed);
+
+        if (isTriggerBody) {
+          if (/(?:;|\bBEGIN)\s*END$/i.test(currentAnalyzed)) {
+            const trimmed = sql.substring(stmtStart, i + 1).trim();
             if (trimmed.length > 0) {
               statements.push(trimmed);
             }
@@ -111,19 +118,6 @@ function splitSqlStatements(sql: string): string[] {
             statements.push(trimmed);
           }
           stmtStart = i + 1;
-        }
-      } else {
-        const isNonWord = /[^a-zA-Z0-9_]/.test(ch);
-        if (isNonWord) {
-          const last6 = sql.substring(Math.max(stmtStart, i - 6), i + 1).toUpperCase();
-          if (/\bBEGIN[^A-Z0-9_]$/.test(last6) || /\bCASE[^A-Z0-9_]$/.test(last6)) {
-            const currentStmt = sql.substring(stmtStart, i + 1);
-            if (/^\s*(?:--[^\n]*\n|\/\*[\s\S]*?\*\/\s*)*CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TRIGGER/i.test(currentStmt)) {
-              triggerDepth++;
-            }
-          } else if (/\bEND[^A-Z0-9_]$/.test(last6) && triggerDepth > 0) {
-            triggerDepth--;
-          }
         }
       }
     }
@@ -166,6 +160,7 @@ function stripCommentsAndLiterals(sql: string): string {
     } else if (inBlockComment) {
       if (ch === "*" && nextCh === "/") {
         inBlockComment = false;
+        result += " ";
         i += 2;
       } else {
         i++;
@@ -188,7 +183,7 @@ function stripCommentsAndLiterals(sql: string): string {
           i += 2; // skip escaped quote
         } else {
           inDoubleQuote = false;
-          result += '"';
+          result += '_"';
           i++;
         }
       } else {
@@ -200,7 +195,7 @@ function stripCommentsAndLiterals(sql: string): string {
           i += 2; // skip escaped backtick
         } else {
           inBacktick = false;
-          result += "`";
+          result += "_`";
           i++;
         }
       } else {
@@ -209,7 +204,7 @@ function stripCommentsAndLiterals(sql: string): string {
     } else if (inBracket) {
       if (ch === "]") {
         inBracket = false;
-        result += "]";
+        result += "_]";
       }
       i++;
     } else {
@@ -224,8 +219,8 @@ function stripCommentsAndLiterals(sql: string): string {
         result += "'";
         i++;
       } else if (ch === '"') {
-        // We preserve the quotes in the result so regexes still see them if needed
-        // but we skip the content. (For analysis, we don't need the content).
+        // Preserve quote delimiters with a single neutral placeholder so regexes
+        // matching quoted identifiers still match without seeing SQL keywords inside.
         inDoubleQuote = true;
         result += '"';
         i++;
@@ -246,6 +241,31 @@ function stripCommentsAndLiterals(sql: string): string {
   return result;
 }
 
+/**
+ * Check whether an already-sanitized statement contains a top-level WHERE keyword
+ * (outside parenthesized subqueries).
+ */
+function hasTopLevelWhere(analyzedSql: string): boolean {
+  let depth = 0;
+  for (let i = 0; i < analyzedSql.length; i++) {
+    const ch = analyzedSql[i] ?? "";
+    if (ch === "(") {
+      depth++;
+    } else if (ch === ")") {
+      depth = Math.max(0, depth - 1);
+    } else if (depth === 0) {
+      const prev = i === 0 ? " " : (analyzedSql[i - 1] ?? " ");
+      if (
+        /[^a-zA-Z0-9_]/.test(prev) &&
+        /^WHERE\b/i.test(analyzedSql.slice(i))
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 // =============================================================================
 // Tool Creator
 // =============================================================================
@@ -264,7 +284,13 @@ export function createMigrationRisksTool(
     annotations: readOnly("Migration Risks"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = MigrationRisksSchema.parse(params);
+        const input = MigrationRisksSchema.parse(
+          mapStrictAliases(params, {
+            query: "sql",
+            queries: "statements",
+            ddl: "statements",
+          }),
+        );
 
         interface Risk {
           statement: string;
@@ -291,7 +317,7 @@ export function createMigrationRisksTool(
           tableNames = await (getRawFn as () => Promise<string[]>).call(sm);
         } else {
           const tablesResult = await adapter.executeReadQuery(
-            `SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name`,
+            `SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_mcp_%' ORDER BY name`,
           );
           tableNames = (tablesResult.rows ?? []).map(
             (r) => rowString(r, "name"),
@@ -307,7 +333,7 @@ export function createMigrationRisksTool(
           const fkResult = await adapter.executeReadQuery(
             `WITH user_tables AS (
                SELECT name FROM sqlite_master 
-               WHERE type='table' AND name NOT LIKE 'sqlite_%'
+               WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_mcp_%'
              )
              SELECT t.name as dependent_table, f."table" as referenced_table
              FROM user_tables t
@@ -325,7 +351,26 @@ export function createMigrationRisksTool(
              }
           }
         } catch {
-          // ignore if pragma fails
+          // Fallback for backends that do not support pragma_foreign_key_list table-valued function
+          for (const t of tableNames) {
+            try {
+              const fkRes = await adapter.executeReadQuery(
+                `PRAGMA foreign_key_list(${quoteSingleIdentifier(t)})`,
+              );
+              for (const row of fkRes.rows ?? []) {
+                const referencedTable = rowString(row, "table").toLowerCase();
+                if (!dependentMap.has(referencedTable)) {
+                  dependentMap.set(referencedTable, new Set());
+                }
+                const set = dependentMap.get(referencedTable);
+                if (set) {
+                  set.add(t);
+                }
+              }
+            } catch {
+              // ignore individual table errors
+            }
+          }
         }
 
         let totalParsedStatements = 0;
@@ -355,9 +400,15 @@ export function createMigrationRisksTool(
               continue;
             }
 
-            const noCommentsPart = cleanedPart.replace(/--[^\n]*(?:\n|$)/g, ' ').replace(/\/\*[\s\S]*?\*\//g, ' ');
-            const analyzedPart = stripCommentsAndLiterals(cleanedPart);
+            const noCommentsPart = stripSqlComments(cleanedPart).trim();
+            const analyzedPart = stripCommentsAndLiterals(cleanedPart).trim();
             const upper = analyzedPart.toUpperCase();
+            const effectiveAnalyzedPart = /^WITH\b/i.test(analyzedPart)
+              ? (extractMainStatementAfterWith(analyzedPart) ?? analyzedPart)
+              : analyzedPart;
+            const effectiveNoCommentsPart = /^WITH\b/i.test(noCommentsPart)
+              ? (extractMainStatementAfterWith(noCommentsPart) ?? noCommentsPart)
+              : noCommentsPart;
 
             const addRisk = (
               riskLevel: Risk["riskLevel"],
@@ -373,7 +424,7 @@ export function createMigrationRisksTool(
                 riskLevel,
                 category,
                 description,
-                mitigation,
+                ...(mitigation !== undefined ? { mitigation } : {}),
               });
               if (riskOrder[riskLevel] > riskOrder[highestRisk]) {
                 highestRisk = riskLevel;
@@ -651,8 +702,11 @@ export function createMigrationRisksTool(
             );
           }
 
-          // DELETE without WHERE
-          if (/^DELETE\b/i.test(analyzedPart) && !/\bWHERE\b/i.test(analyzedPart)) {
+          // DELETE without WHERE (including CTE-prefixed DELETE and subquery-only WHERE)
+          if (
+            /^DELETE\b/i.test(effectiveAnalyzedPart) &&
+            !hasTopLevelWhere(effectiveAnalyzedPart)
+          ) {
             addRisk(
               "critical",
               "data_loss",
@@ -661,8 +715,11 @@ export function createMigrationRisksTool(
             );
           }
 
-          // UPDATE without WHERE
-          if (/^UPDATE\b/i.test(analyzedPart) && !/\bWHERE\b/i.test(analyzedPart)) {
+          // UPDATE without WHERE (including CTE-prefixed UPDATE and subquery-only WHERE)
+          if (
+            /^UPDATE\b/i.test(effectiveAnalyzedPart) &&
+            !hasTopLevelWhere(effectiveAnalyzedPart)
+          ) {
             addRisk(
               "critical",
               "data_loss",
@@ -708,7 +765,7 @@ export function createMigrationRisksTool(
           }
 
           // PRAGMA writable_schema
-          if (/^PRAGMA\s+(?:['"`[]?\w+['"`\]]?\.)?['"`[]?writable_schema['"`\]]?(?:\s*=\s*|\s*\(\s*)['"`]?(?:1|ON|TRUE)['"`]?(?:\s*\)|(?:\s|$|;))/i.test(cleanedPart)) {
+          if (/^PRAGMA\s+(?:['"`[]?\w+['"`\]]?\s*\.\s*)?['"`[]?writable_schema['"`\]]?(?:\s*=\s*|\s*\(\s*)['"`]?(?:1|ON|TRUE)['"`]?(?:\s*\)|(?:\s|$|;))/i.test(noCommentsPart)) {
             addRisk(
               "critical",
               "corruption",
@@ -718,7 +775,7 @@ export function createMigrationRisksTool(
           }
 
           // sqlite_master direct modification
-          if (/^(?:UPDATE\s+(?:OR\s+\w+\s+)?|(?:INSERT|REPLACE)\s+(?:OR\s+\w+\s+)?(?:INTO\s+)?|DELETE\s+(?:FROM\s+)?)['"`[]?(?:sqlite_master|sqlite_schema)['"`\]]?(?:\s|$)/i.test(cleanedPart)) {
+          if (/^(?:UPDATE\s+(?:OR\s+\w+\s+)?|(?:INSERT|REPLACE)\s+(?:OR\s+\w+\s+)?(?:INTO\s+)?|DELETE\s+(?:FROM\s+)?)(?:['"`[]?\w+['"`\]]?\s*\.\s*)?['"`[]?(?:sqlite_master|sqlite_schema|sqlite_temp_master|sqlite_temp_schema)['"`\]]?(?:\s|\(|$)/i.test(effectiveNoCommentsPart)) {
             addRisk(
               "critical",
               "corruption",

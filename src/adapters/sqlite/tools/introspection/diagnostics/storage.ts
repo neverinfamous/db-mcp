@@ -12,13 +12,14 @@ import type {
 } from "../../../../../types/index.js";
 import { readOnly } from "../../../../../utils/annotations.js";
 import { formatHandlerError } from "../../../../../utils/errors/index.js";
-import { quoteIdentifier } from "../../../../../utils/index.js";
+import { quoteSingleIdentifier } from "../../../../../utils/index.js";
 import { rowString } from "../../../../../utils/row-accessors.js";
 import {
   StorageAnalysisOutputSchema,
   StorageAnalysisSchema,
 } from "../../../schemas/introspection.js";
 import { isSpatialiteSystemTable } from "../../schema/tables.js";
+import { mapStrictAliases } from "../graph/helpers.js";
 
 // =============================================================================
 // Schemas
@@ -70,7 +71,13 @@ export function createStorageAnalysisTool(
     annotations: readOnly("Storage Analysis"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = StorageAnalysisSchema.parse(params);
+        const input = StorageAnalysisSchema.parse(
+          mapStrictAliases(params, {
+            includeDetails: "includeTableDetails",
+            excludeSystem: "excludeSystemTables",
+            maxTables: "limit",
+          }),
+        );
 
         const includeDetails = input.includeTableDetails !== false;
         const excludeSystem = input.excludeSystemTables !== false;
@@ -109,8 +116,8 @@ export function createStorageAnalysisTool(
             const dbstatResult = await adapter.executeReadQuery(
               `SELECT m.tbl_name as name, SUM(d.pgsize) as size_bytes, COUNT(d.name) as page_count
                FROM dbstat d
-               JOIN sqlite_master m ON d.name = m.name
-               ${excludeSystem ? "WHERE m.tbl_name NOT LIKE 'sqlite_%'" : ""}
+               JOIN sqlite_master m ON d.name = m.name AND m.type IN ('table', 'index')
+               ${excludeSystem ? "WHERE m.tbl_name NOT LIKE 'sqlite_%' AND m.tbl_name NOT LIKE '_mcp_%'" : ""}
                GROUP BY m.tbl_name
                ORDER BY size_bytes DESC`,
             );
@@ -128,7 +135,7 @@ export function createStorageAnalysisTool(
             const BATCH_SIZE = 50;
             for (let i = 0; i < targetTables.length; i += BATCH_SIZE) {
                const batch = targetTables.slice(i, i + BATCH_SIZE);
-               const queryParts = batch.map(t => `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as cnt FROM ${quoteIdentifier(t)}`);
+               const queryParts = batch.map(t => `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as cnt FROM ${quoteSingleIdentifier(t)}`);
                const query = queryParts.join(" UNION ALL ");
                try {
                  const batchResult = await adapter.executeReadQuery(query);
@@ -139,7 +146,7 @@ export function createStorageAnalysisTool(
                  // fallback for old sqlite versions without union limit
                  for (const t of batch) {
                    try {
-                     const res = await adapter.executeReadQuery(`SELECT COUNT(*) as cnt FROM ${quoteIdentifier(t)}`);
+                     const res = await adapter.executeReadQuery(`SELECT COUNT(*) as cnt FROM ${quoteSingleIdentifier(t)}`);
                      rowCounts.set(t, Number(res.rows?.[0]?.["cnt"] ?? 0));
                    } catch {
                      rowCounts.set(t, 0);
@@ -172,7 +179,7 @@ export function createStorageAnalysisTool(
             // dbstat not available — fallback to basic table list
             const tablesResult = await adapter.executeReadQuery(
               `SELECT name, sql FROM sqlite_master
-               WHERE type = 'table' ${excludeSystem ? "AND name NOT LIKE 'sqlite_%'" : ""}
+               WHERE type = 'table' ${excludeSystem ? "AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_mcp_%'" : ""}
                ORDER BY name`,
             );
 
@@ -199,7 +206,7 @@ export function createStorageAnalysisTool(
             // Process tables in batches
             for (let i = 0; i < tablesToAnalyze.length; i += FALLBACK_BATCH) {
                const batch = tablesToAnalyze.slice(i, i + FALLBACK_BATCH);
-               const queryParts = batch.map(t => `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as cnt FROM ${quoteIdentifier(t)}`);
+               const queryParts = batch.map(t => `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as cnt FROM ${quoteSingleIdentifier(t)}`);
                const query = queryParts.join(" UNION ALL ");
                try {
                  const countResult = await adapter.executeReadQuery(query);
@@ -209,7 +216,7 @@ export function createStorageAnalysisTool(
                } catch {
                  for (const t of batch) {
                    try {
-                     const res = await adapter.executeReadQuery(`SELECT COUNT(*) as cnt FROM ${quoteIdentifier(t)}`);
+                     const res = await adapter.executeReadQuery(`SELECT COUNT(*) as cnt FROM ${quoteSingleIdentifier(t)}`);
                      fallbackCounts.set(t, Number(res.rows?.[0]?.["cnt"] ?? 0));
                    } catch {
                      fallbackCounts.set(t, 0);
@@ -293,7 +300,7 @@ export function createStorageAnalysisTool(
             journalMode,
             autoVacuum,
           },
-          tables: includeDetails ? tables : undefined,
+          ...(includeDetails ? { tables } : {}),
           recommendations,
         };
       } catch (error: unknown) {

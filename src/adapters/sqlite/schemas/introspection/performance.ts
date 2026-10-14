@@ -3,9 +3,11 @@ import { ErrorFieldsMixin } from "../error-mixin.js";
 
 const coerceNumber = (val: unknown): unknown => {
   if (typeof val === "string") {
-    if (val.trim() === "") return undefined;
-    const num = Number(val);
-    return isNaN(num) ? val : num;
+    const trimmed = val.trim();
+    if (trimmed === "") return undefined;
+    if (!/^[-+]?(\d+(\.\d*)?|\.\d+)([eE][-+]?\d+)?$/.test(trimmed)) return val;
+    const num = Number(trimmed);
+    return Number.isNaN(num) ? val : num;
   }
   return val;
 };
@@ -182,7 +184,7 @@ export const StorageAnalysisSchema = z
         )
     ),
     limit: z
-      .preprocess(coerceNumber, z.number().min(1).max(500).optional())
+      .preprocess(coerceNumber, z.number().int().min(1).max(500).optional())
       .describe("Maximum number of tables to include (default: 50)"),
   })
   .strict()

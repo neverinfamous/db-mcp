@@ -895,6 +895,44 @@ describe("Introspection Schema Tools", () => {
       expect(dropRisk).toBeDefined();
       expect(dropRisk?.riskLevel).toBe("critical");
     });
+
+    it("should detect risks with block comments between tokens, quoted identifiers, CTEs, and subquery WHERE clauses", async () => {
+      const result = (await tools.get("sqlite_migration_risks")?.({
+        ddl: [
+          'DROP/*c*/TABLE "departments"',
+          'ALTER/*c*/TABLE "employees" ALTER "name" TYPE TEXT',
+          "WITH cte AS (SELECT 1) DELETE FROM employees",
+          "UPDATE employees SET name = (SELECT name FROM departments WHERE id = 1)",
+          "PRAGMA /*c*/ writable_schema = 1",
+          "DELETE FROM /*c*/ main.sqlite_master WHERE type = 'table'",
+        ],
+      })) as {
+        success: boolean;
+        risks: { statementIndex: number; riskLevel: string; category: string }[];
+        summary: { totalStatements: number; totalRisks: number; highestRisk: string };
+      };
+
+      expect(result.success).toBe(true);
+      expect(result.summary.totalStatements).toBe(6);
+      expect(result.summary.totalRisks).toBe(6);
+      expect(result.summary.highestRisk).toBe("critical");
+      expect(result.risks.every((r) => r.riskLevel === "critical")).toBe(true);
+    });
+
+    it("should not split CREATE TRIGGER containing an 'end' column identifier and should preserve -- inside quoted table names", async () => {
+      const result = (await tools.get("sqlite_migration_risks")?.({
+        sql: `CREATE TRIGGER trg_end AFTER INSERT ON employees BEGIN UPDATE departments SET "end" = 1 WHERE id = NEW.id; END; DROP TABLE "my--table";`,
+      })) as {
+        success: boolean;
+        risks: { description: string; riskLevel: string; category: string }[];
+        summary: { totalStatements: number; totalRisks: number };
+      };
+
+      expect(result.success).toBe(true);
+      expect(result.summary.totalStatements).toBe(2);
+      expect(result.summary.totalRisks).toBe(1);
+      expect(result.risks[0]?.description).toContain("my--table");
+    });
   });
 
   // ===========================================================================

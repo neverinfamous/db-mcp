@@ -86,13 +86,40 @@ describe("Storage Analysis Tool", () => {
     it("should omit tables array if includeTableDetails is false", async () => {
       const result = (await tools.get("sqlite_storage_analysis")?.({
         includeTableDetails: false
+      })) as Record<string, unknown>;
+
+      expect(result["success"]).toBe(true);
+      expect(result["tables"]).toBeUndefined();
+      expect("tables" in result).toBe(false);
+    });
+
+    it("should accurately count rows for tables with literal dots and exclude _mcp_ internal tables by default", async () => {
+      await adapter.executeWriteQuery('CREATE TABLE "dot.storage" (id INTEGER PRIMARY KEY, val TEXT)');
+      await adapter.executeWriteQuery('INSERT INTO "dot.storage" (val) VALUES (\'a\'), (\'b\'), (\'c\')');
+      await adapter.executeWriteQuery("CREATE TABLE _mcp_metadata (id INTEGER PRIMARY KEY)");
+
+      const result = (await tools.get("sqlite_storage_analysis")?.({
+        maxTables: 10,
       })) as {
         success: boolean;
-        tables?: unknown;
+        tables: { name: string; rowCount: number; avgRowBytes: number }[];
       };
 
       expect(result.success).toBe(true);
-      expect(result.tables).toBeUndefined();
+      const dotted = result.tables.find((t) => t.name === "dot.storage");
+      expect(dotted).toBeDefined();
+      expect(dotted?.rowCount).toBe(3);
+      expect(dotted?.avgRowBytes).toBeGreaterThan(0);
+      expect(result.tables.some((t) => t.name === "_mcp_metadata")).toBe(false);
+    });
+
+    it("should reject non-decimal or fractional limit strings", async () => {
+      for (const badLimit of ["0x10", "Infinity", 2.5, "2.5"]) {
+        const res = (await tools.get("sqlite_storage_analysis")?.({
+          limit: badLimit,
+        })) as { success: boolean };
+        expect(res.success).toBe(false);
+      }
     });
   });
 });

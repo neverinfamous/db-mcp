@@ -329,6 +329,45 @@ describe("codemode api", () => {
       );
     });
 
+    it("should handle introspection positional arguments for storageAnalysis and migrationRisks", async () => {
+      const storageTool: ToolDefinition = {
+        name: "sqlite_storage_analysis",
+        description: "Storage analysis",
+        group: "introspection",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const risksTool: ToolDefinition = {
+        name: "sqlite_migration_risks",
+        description: "Migration risks",
+        group: "introspection",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const api = createSqliteApi([storageTool, risksTool]);
+
+      await api.introspection.storageAnalysis(false);
+      expect(storageTool.handler).toHaveBeenCalledWith(
+        { includeTableDetails: false },
+        expect.any(Object),
+      );
+
+      await api.introspection.storageAnalysis(false, 10);
+      expect(storageTool.handler).toHaveBeenCalledWith(
+        { includeTableDetails: false, limit: 10 },
+        expect.any(Object),
+      );
+
+      await api.introspection.migrationRisks(
+        "DROP TABLE test_users",
+        "VACUUM",
+      );
+      expect(risksTool.handler).toHaveBeenCalledWith(
+        { statements: ["DROP TABLE test_users", "VACUUM"] },
+        expect.any(Object),
+      );
+    });
+
     it("should handle vacuum positional arguments", async () => {
       const vacuumTool: ToolDefinition = {
         name: "sqlite_vacuum",

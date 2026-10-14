@@ -212,6 +212,12 @@ function normalizeParams(
             return { checks: arg };
           }
         }
+        if (
+          (methodName === "storageAnalysis" || methodName === "storage") &&
+          typeof arg === "boolean"
+        ) {
+          return { includeTableDetails: arg };
+        }
         return { [paramMapping[0]]: arg };
       }
 
@@ -263,6 +269,22 @@ function normalizeParams(
 
   if (typeof paramMapping === "string") {
     const result: Record<string, unknown> = { [paramMapping]: args[0] };
+    if (
+      (methodName === "migrationRisks" ||
+        methodName === "risks" ||
+        scopedKey === "introspection.migrationRisks" ||
+        scopedKey === "introspection.risks") &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string"
+    ) {
+      const stmts: string[] = [];
+      for (const a of args) {
+        if (typeof a === "string") {
+          stmts.push(a);
+        }
+      }
+      result[paramMapping] = stmts;
+    }
     if (args.length > 1) {
       const lastArg = args[args.length - 1];
       if (
@@ -326,6 +348,28 @@ function normalizeParams(
           dynamicMapping.push("table");
         } else if (!dynamicMapping.includes("checks")) {
           dynamicMapping.push("checks");
+        }
+      }
+    }
+    if (dynamicMapping.length > 0) {
+      effectiveParamMapping = dynamicMapping;
+    }
+  }
+  if (
+    methodName === "storageAnalysis" ||
+    methodName === "storage" ||
+    scopedKey === "introspection.storageAnalysis" ||
+    scopedKey === "introspection.storage"
+  ) {
+    const dynamicMapping: string[] = [];
+    const boolKeys = ["includeTableDetails", "excludeSystemTables"];
+    for (const arg of args) {
+      if (typeof arg === "number" && !dynamicMapping.includes("limit")) {
+        dynamicMapping.push("limit");
+      } else if (typeof arg === "boolean") {
+        const nextBool = boolKeys.find((k) => !dynamicMapping.includes(k));
+        if (nextBool !== undefined) {
+          dynamicMapping.push(nextBool);
         }
       }
     }
