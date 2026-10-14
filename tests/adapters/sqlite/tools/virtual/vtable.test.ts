@@ -214,6 +214,55 @@ describe("createVirtualTableInfoTool", () => {
     expect(result.moduleAvailable).toBe(false);
     expect(result.note).toContain("csv");
   });
+
+  it("should resolve dotted table names, $ identifiers, table alias, and schema normalization", async () => {
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery.mockImplementation((sql: string, params?: unknown[]) => {
+      if (sql.includes("PRAGMA database_list")) {
+        return Promise.resolve({ rows: [{ name: "main" }] });
+      }
+      if (sql.includes("sqlite_master") && params?.[0] === "temp_dot.vt") {
+        return Promise.resolve({
+          rows: [
+            {
+              name: "temp_dot.vt",
+              type: "table",
+              sql: 'CREATE VIRTUAL TABLE "temp_dot.vt" USING fts5(content)',
+            },
+          ],
+        });
+      }
+      if (sql.includes("sqlite_master") && params?.[0] === "dollar$vt") {
+        return Promise.resolve({
+          rows: [
+            {
+              name: "dollar$vt",
+              type: "table",
+              sql: "CREATE VIRTUAL TABLE dollar$vt USING fts5(content)",
+            },
+          ],
+        });
+      }
+      if (sql.includes("table_info")) {
+        return Promise.resolve({ rows: [{ name: "content", type: "TEXT" }] });
+      }
+      return Promise.resolve({ rows: [] });
+    });
+
+    const tool = createVirtualTableInfoTool(adapter);
+    const dotResult = (await tool.handler({ table: "temp_dot.vt" }, ctx)) as any;
+    expect(dotResult.success).toBe(true);
+    expect(dotResult.name).toBe("main.temp_dot.vt");
+    expect(dotResult.module).toBe("fts5");
+
+    const dollarResult = (await tool.handler(
+      { tableName: "MAIN.dollar$vt" },
+      ctx,
+    )) as any;
+    expect(dollarResult.success).toBe(true);
+    expect(dollarResult.name).toBe("main.dollar$vt");
+    expect(dollarResult.module).toBe("fts5");
+  });
 });
 
 // =============================================================================
@@ -258,6 +307,48 @@ describe("createDropVirtualTableTool", () => {
     )) as any;
     // The behavior depends on whether confirm is required; test the handler runs
     expect(result).toBeDefined();
+  });
+
+  it("should reject regular table with dot in name and drop dotted virtual table via table alias", async () => {
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery.mockImplementation((sql: string, params?: unknown[]) => {
+      if (sql.includes("PRAGMA database_list")) {
+        return Promise.resolve({ rows: [{ name: "main" }] });
+      }
+      if (sql.includes("sqlite_master") && params?.[0] === "dot.test") {
+        return Promise.resolve({
+          rows: [
+            {
+              name: "dot.test",
+              type: "table",
+              sql: 'CREATE TABLE "dot.test" (id INT)',
+            },
+          ],
+        });
+      }
+      if (sql.includes("sqlite_master") && params?.[0] === "dot.vt") {
+        return Promise.resolve({
+          rows: [
+            {
+              name: "dot.vt",
+              type: "table",
+              sql: 'CREATE VIRTUAL TABLE "dot.vt" USING fts5(content)',
+            },
+          ],
+        });
+      }
+      return Promise.resolve({ rows: [] });
+    });
+    adapter.executeWriteQuery.mockResolvedValue({ rows: [] });
+
+    const tool = createDropVirtualTableTool(adapter);
+    const regResult = (await tool.handler({ table: "dot.test" }, ctx)) as any;
+    expect(regResult.success).toBe(false);
+    expect(regResult.code).toBe("VALIDATION_ERROR");
+
+    const dropResult = (await tool.handler({ table: "dot.vt" }, ctx)) as any;
+    expect(dropResult.success).toBe(true);
+    expect(dropResult.message).toContain("Dropped virtual table 'dot.vt'");
   });
 });
 

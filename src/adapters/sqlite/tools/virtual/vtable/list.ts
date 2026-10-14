@@ -10,6 +10,7 @@ import { stripSqlComments } from "../../../../sqlite-helpers.js";
 import { ListVirtualTablesSchema } from "../../../schemas/virtual.js";
 import { ListVirtualTablesOutputSchema } from "../../../schemas/virtual.js";
 import { rowString } from "../../../../../utils/row-accessors.js";
+import { extractVirtualTableModule } from "../helpers.js";
 
 export function createListVirtualTablesTool(
   adapter: SqliteAdapter,
@@ -26,7 +27,6 @@ export function createListVirtualTablesTool(
       try {
         const input = ListVirtualTablesSchema.parse(params);
 
-        // Retrieve all databases (main, temp, attached)
         // Retrieve all databases (main, temp, attached)
         // Use executeWriteQuery (writer connection) because attached databases are connection-scoped to the writer
         // and adapter.executeQuery routes SELECT/PRAGMA to the reader pool
@@ -65,91 +65,7 @@ export function createListVirtualTablesTool(
                 continue;
               }
               
-              let moduleName = "unknown";
-              
-              // Find the 'USING' keyword outside of string literals, brackets, and ensuring it comes after the table name.
-              // To do this reliably, we match from the start: CREATE VIRTUAL TABLE [IF NOT EXISTS] [schema.]table USING module
-              const normalizeQuotes = (str: string): string => str.replace(/^["'`[]|["'`\]]$/g, "");
-              
-              let inString = false;
-              let stringChar = '';
-              let inBrackets = false;
-              
-              const tokens: { text: string; start: number }[] = [];
-              let currentToken = "";
-              
-              for (let i = 0; i < cleanedSql.length; i++) {
-                const c = cleanedSql[i] ?? "";
-                if (!inString && !inBrackets) {
-                  if (c === "'" || c === '"' || c === "`") {
-                    if (currentToken.length > 0) {
-                      tokens.push({ text: currentToken, start: i - currentToken.length });
-                      currentToken = "";
-                    }
-                    inString = true;
-                    stringChar = c;
-                    currentToken += c;
-                  } else if (c === '[') {
-                    if (currentToken.length > 0) {
-                      tokens.push({ text: currentToken, start: i - currentToken.length });
-                      currentToken = "";
-                    }
-                    inBrackets = true;
-                    currentToken += c;
-                  } else if (/\s/.test(c)) {
-                    if (currentToken.length > 0) {
-                      tokens.push({ text: currentToken, start: i - currentToken.length });
-                      currentToken = "";
-                    }
-                  } else if (c === '(' || c === ')' || c === ',' || c === '.' || c === ';') {
-                    if (currentToken.length > 0) {
-                      tokens.push({ text: currentToken, start: i - currentToken.length });
-                      currentToken = "";
-                    }
-                    tokens.push({ text: c, start: i });
-                  } else {
-                    currentToken += c;
-                  }
-                } else if (inString) {
-                  currentToken += c;
-                  if (c === stringChar) {
-                    if (i + 1 < cleanedSql.length && cleanedSql[i + 1] === stringChar) {
-                      currentToken += stringChar;
-                      i++; // Skip escaped quote
-                    } else {
-                      inString = false;
-                      tokens.push({ text: currentToken, start: i - currentToken.length + 1 });
-                      currentToken = "";
-                    }
-                  }
-                } else if (inBrackets) {
-                  currentToken += c;
-                  if (c === ']') {
-                    inBrackets = false;
-                    tokens.push({ text: currentToken, start: i - currentToken.length + 1 });
-                    currentToken = "";
-                  }
-                }
-              }
-              if (currentToken.length > 0) {
-                tokens.push({ text: currentToken, start: cleanedSql.length - currentToken.length });
-              }
-              
-              // Find the USING token. We look for the LAST 'USING' before the first '('
-              // In CREATE VIRTUAL TABLE, arguments come after '('
-              let usingIdx = -1;
-              const parenIdx = tokens.findIndex(t => t.text === '(');
-              const limit = parenIdx !== -1 ? parenIdx : tokens.length;
-              
-              for (let i = 0; i < limit; i++) {
-                if (tokens[i]?.text.toUpperCase() === 'USING') {
-                  usingIdx = i;
-                }
-              }
-              
-              if (usingIdx !== -1 && usingIdx + 1 < tokens.length) {
-                moduleName = normalizeQuotes(tokens[usingIdx + 1]?.text ?? "");
-              }
+              const moduleName = extractVirtualTableModule(cleanedSql);
               
               virtualTables.push({
                 schema: dbName,

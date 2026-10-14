@@ -1,20 +1,258 @@
 /**
  * Virtual Table Helpers
  *
- * Shared schemas and imports for virtual table tools.
+ * Shared utilities for virtual table tools.
  */
+
+import type { SqliteAdapter } from "../../sqlite-adapter.js";
+import {
+  quoteIdentifier,
+  quoteSingleIdentifier,
+  unquoteIdentifier,
+  parseTableReference,
+} from "../../../../utils/index.js";
+import { rowString } from "../../../../utils/row-accessors.js";
+
+export interface VirtualTableLookupResult {
+  displayTable: string;
+  schemaPart: string;
+  safeSchemaPrefix: string;
+  schemaName: string;
+  actualTableName: string;
+  foundSchema: string;
+  schemaNotFound: boolean;
+  matchedRow: Record<string, unknown> | undefined;
+}
 
 /**
- * SQLite Virtual Table Tools
- *
- * Create and manage virtual tables for CSV, R-Tree, generation, etc.
- * 13 tools total.
+ * Resolve a virtual table reference across main, temp, and attached schemas,
+ * supporting explicit schema parameters and fallback for unquoted dotted table names.
  */
+export async function lookupVirtualTable(
+  adapter: SqliteAdapter,
+  input: { tableName: string; schema?: string | undefined },
+): Promise<VirtualTableLookupResult> {
+  const rawUnquotedTable = unquoteIdentifier(input.tableName);
+  quoteSingleIdentifier(rawUnquotedTable);
+  quoteIdentifier(input.tableName);
+  if (input.schema !== undefined) {
+    quoteSingleIdentifier(unquoteIdentifier(input.schema));
+  }
+
+  const parsed = parseTableReference(input.tableName);
+  let schemaPart =
+    input.schema !== undefined
+      ? unquoteIdentifier(input.schema)
+      : (parsed.schema ?? "");
+  let actualTableName =
+    input.schema !== undefined ? rawUnquotedTable : parsed.table;
+
+  const displayTable =
+    input.schema !== undefined
+      ? `${input.schema}.${input.tableName}`
+      : input.tableName;
+
+  const dbsResult = await adapter.executeReadQuery("PRAGMA database_list");
+  const dbNames = dbsResult.rows
+    ? dbsResult.rows.map((row: Record<string, unknown>) =>
+        rowString(row, "name"),
+      )
+    : [];
+
+  const defaultSchemas: string[] = [];
+  if (dbNames.includes("temp")) defaultSchemas.push("temp");
+  if (dbNames.includes("main")) defaultSchemas.push("main");
+  for (const name of dbNames) {
+    if (name !== "temp" && name !== "main") {
+      defaultSchemas.push(name);
+    }
+  }
+
+  let sqlResult: { rows?: Record<string, unknown>[] } = { rows: [] };
+  let foundSchema = "";
+  let schemaNotFound = false;
+
+  if (input.schema !== undefined) {
+    const lowerSchema = schemaPart.toLowerCase();
+    const matchedDbName = dbNames.find((n) => n.toLowerCase() === lowerSchema);
+    if (!matchedDbName) {
+      schemaNotFound = true;
+    } else {
+      const prefix = quoteSingleIdentifier(matchedDbName) + ".";
+      sqlResult = await adapter.executeReadQuery(
+        `SELECT name, sql, type FROM ${prefix}sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
+        [actualTableName],
+      );
+      if (sqlResult.rows && sqlResult.rows.length > 0) {
+        foundSchema = matchedDbName;
+      } else if (parsed.schema?.toLowerCase() === lowerSchema) {
+        sqlResult = await adapter.executeReadQuery(
+          `SELECT name, sql, type FROM ${prefix}sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
+          [parsed.table],
+        );
+        if (sqlResult.rows && sqlResult.rows.length > 0) {
+          foundSchema = matchedDbName;
+          actualTableName = parsed.table;
+        }
+      }
+    }
+  } else {
+    if (schemaPart) {
+      const lowerSchema = schemaPart.toLowerCase();
+      const matchedDbName = dbNames.find(
+        (n) => n.toLowerCase() === lowerSchema,
+      );
+      if (matchedDbName) {
+        const prefix = quoteSingleIdentifier(matchedDbName) + ".";
+        sqlResult = await adapter.executeReadQuery(
+          `SELECT name, sql, type FROM ${prefix}sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
+          [actualTableName],
+        );
+        if (sqlResult.rows && sqlResult.rows.length > 0) {
+          foundSchema = matchedDbName;
+        }
+      }
+    }
+
+    // Fallback: if not found via schema.table split (or no schema prefix was present),
+    // search defaultSchemas for the literal unquoted table name (handles dotted table names like "dot.test")
+    if (!sqlResult.rows || sqlResult.rows.length === 0) {
+      const fallbackTableName = schemaPart ? rawUnquotedTable : actualTableName;
+      for (const schema of defaultSchemas) {
+        const prefix = quoteSingleIdentifier(schema) + ".";
+        sqlResult = await adapter.executeReadQuery(
+          `SELECT name, sql, type FROM ${prefix}sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
+          [fallbackTableName],
+        );
+        if (sqlResult.rows && sqlResult.rows.length > 0) {
+          foundSchema = schema;
+          actualTableName = fallbackTableName;
+          break;
+        }
+      }
+    }
+  }
+
+  let schemaName = schemaPart ? schemaPart + "." : "";
+  let safeSchemaPrefix = schemaPart
+    ? quoteSingleIdentifier(schemaPart) + "."
+    : "";
+
+  if (foundSchema) {
+    schemaPart = foundSchema;
+    safeSchemaPrefix = quoteSingleIdentifier(foundSchema) + ".";
+    schemaName = foundSchema + ".";
+  }
+
+  return {
+    displayTable,
+    schemaPart,
+    safeSchemaPrefix,
+    schemaName,
+    actualTableName,
+    foundSchema,
+    schemaNotFound,
+    matchedRow: sqlResult.rows?.[0],
+  };
+}
 
 /**
- * Coerce string values to numbers for MCP parameter safety.
- * Returns undefined for unparseable values so `.default()` kicks in.
- * Use for OPTIONAL numeric params with defaults.
+ * Extract the module name from a comment-stripped CREATE VIRTUAL TABLE statement.
+ * Handles quoted/bracketed table names, embedded USING keywords inside identifiers,
+ * and special identifier characters (e.g., $, Unicode).
  */
+export function extractVirtualTableModule(cleanedSql: string): string {
+  let inString = false;
+  let stringChar = "";
+  let inBrackets = false;
 
-// Virtual table schemas
+  const tokens: { text: string; start: number }[] = [];
+  let currentToken = "";
+
+  for (let i = 0; i < cleanedSql.length; i++) {
+    const c = cleanedSql[i] ?? "";
+    if (!inString && !inBrackets) {
+      if (c === "'" || c === '"' || c === "`") {
+        if (currentToken.length > 0) {
+          tokens.push({ text: currentToken, start: i - currentToken.length });
+          currentToken = "";
+        }
+        inString = true;
+        stringChar = c;
+        currentToken += c;
+      } else if (c === "[") {
+        if (currentToken.length > 0) {
+          tokens.push({ text: currentToken, start: i - currentToken.length });
+          currentToken = "";
+        }
+        inBrackets = true;
+        currentToken += c;
+      } else if (/\s/.test(c)) {
+        if (currentToken.length > 0) {
+          tokens.push({ text: currentToken, start: i - currentToken.length });
+          currentToken = "";
+        }
+      } else if (c === "(" || c === ")" || c === "," || c === "." || c === ";") {
+        if (currentToken.length > 0) {
+          tokens.push({ text: currentToken, start: i - currentToken.length });
+          currentToken = "";
+        }
+        tokens.push({ text: c, start: i });
+      } else {
+        currentToken += c;
+      }
+    } else if (inString) {
+      currentToken += c;
+      if (c === stringChar) {
+        if (i + 1 < cleanedSql.length && cleanedSql[i + 1] === stringChar) {
+          currentToken += stringChar;
+          i++; // Skip escaped quote
+        } else {
+          inString = false;
+          tokens.push({
+            text: currentToken,
+            start: i - currentToken.length + 1,
+          });
+          currentToken = "";
+        }
+      }
+    } else if (inBrackets) {
+      currentToken += c;
+      if (c === "]") {
+        inBrackets = false;
+        tokens.push({
+          text: currentToken,
+          start: i - currentToken.length + 1,
+        });
+        currentToken = "";
+      }
+    }
+  }
+  if (currentToken.length > 0) {
+    tokens.push({
+      text: currentToken,
+      start: cleanedSql.length - currentToken.length,
+    });
+  }
+
+  // Find the USING token. We look for the LAST 'USING' before the first '('
+  // In CREATE VIRTUAL TABLE, arguments come after '('
+  let usingIdx = -1;
+  const parenIdx = tokens.findIndex((t) => t.text === "(");
+  const limit = parenIdx !== -1 ? parenIdx : tokens.length;
+
+  for (let i = 0; i < limit; i++) {
+    if (tokens[i]?.text.toUpperCase() === "USING") {
+      usingIdx = i;
+    }
+  }
+
+  if (usingIdx !== -1 && usingIdx + 1 < tokens.length) {
+    const rawModule = tokens[usingIdx + 1]?.text ?? "";
+    if (rawModule !== "" && rawModule !== "(" && rawModule !== ";") {
+      return unquoteIdentifier(rawModule);
+    }
+  }
+
+  return "unknown";
+}

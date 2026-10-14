@@ -4,12 +4,12 @@ import type {
   RequestContext,
 } from "../../../../../types/index.js";
 import { readOnly } from "../../../../../utils/annotations.js";
-import { quoteIdentifier, quoteSingleIdentifier, parseTableReference } from "../../../../../utils/index.js";
+import { quoteSingleIdentifier } from "../../../../../utils/index.js";
 import { formatHandlerError, ResourceNotFoundError, ValidationError } from "../../../../../utils/errors/index.js";
 import { stripSqlComments } from "../../../../sqlite-helpers.js";
 import { VirtualTableInfoSchema } from "../../../schemas/virtual.js";
 import { VirtualTableInfoOutputSchema } from "../../../schemas/virtual.js";
-import { rowString } from "../../../../../utils/row-accessors.js";
+import { extractVirtualTableModule, lookupVirtualTable } from "../helpers.js";
 
 export function createVirtualTableInfoTool(
   adapter: SqliteAdapter,
@@ -26,81 +26,29 @@ export function createVirtualTableInfoTool(
       try {
         const input = VirtualTableInfoSchema.parse(params);
 
-        quoteIdentifier(input.tableName);
+        const {
+          displayTable,
+          safeSchemaPrefix,
+          schemaName,
+          actualTableName,
+          schemaNotFound,
+          matchedRow,
+        } = await lookupVirtualTable(adapter, input);
 
-        const parsed = parseTableReference(input.tableName);
-        let schemaPart = "";
-        if (parsed.schema) {
-          schemaPart = parsed.schema;
-        }
-        const actualTableName = parsed.table;
-
-        let schemaName = schemaPart ? schemaPart + "." : "";
-        let safeSchemaPrefix = schemaPart ? quoteSingleIdentifier(schemaPart) + "." : "";
-
-        const dbsResult = await adapter.executeReadQuery("PRAGMA database_list");
-        const dbNames = dbsResult.rows ? dbsResult.rows.map((row: Record<string, unknown>) => rowString(row, "name")) : [];
-
-        const targetSchemas: string[] = [];
-        if (schemaPart) {
-          const lowerSchema = schemaPart.toLowerCase();
-          const matchedDbName = dbNames.find(n => n.toLowerCase() === lowerSchema);
-          if (!matchedDbName) {
-            throw new ResourceNotFoundError(
-              `Virtual table '${input.tableName}' not found`,
-              "TABLE_NOT_FOUND",
-              { resourceType: "table", resourceName: input.tableName }
-            );
-          }
-          targetSchemas.push(matchedDbName);
-        } else {
-          if (dbNames.includes("temp")) targetSchemas.push("temp");
-          if (dbNames.includes("main")) targetSchemas.push("main");
-          for (const name of dbNames) {
-            if (name !== "temp" && name !== "main") {
-              targetSchemas.push(name);
-            }
-          }
-        }
-
-        let sqlResult: { rows?: Record<string, unknown>[] } = { rows: [] };
-        let foundSchema = "";
-
-        for (const schema of targetSchemas) {
-          const prefix = quoteSingleIdentifier(schema) + ".";
-          // In temp schema, sqlite_master is accessed as temp.sqlite_master
-          const tableNameForMaster = "sqlite_master";
-          sqlResult = await adapter.executeReadQuery(
-            `SELECT name, sql, type FROM ${prefix}${tableNameForMaster} WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
-            [actualTableName],
-          );
-          if (sqlResult.rows && sqlResult.rows.length > 0) {
-            foundSchema = schema;
-            break;
-          }
-        }
-
-        if (!schemaPart && foundSchema) {
-          schemaPart = foundSchema;
-          safeSchemaPrefix = quoteSingleIdentifier(foundSchema) + ".";
-          schemaName = foundSchema + ".";
-        }
-
-        if (!sqlResult.rows || sqlResult.rows.length === 0) {
+        if (schemaNotFound || !matchedRow) {
           throw new ResourceNotFoundError(
-            `Virtual table '${input.tableName}' not found`,
+            `Virtual table '${displayTable}' not found`,
             "TABLE_NOT_FOUND",
-            { resourceType: "table", resourceName: input.tableName }
+            { resourceType: "table", resourceName: displayTable },
           );
         }
 
-        const matchedRow = sqlResult.rows[0];
-        const matchedName = matchedRow?.["name"];
-        const matchedSql = matchedRow?.["sql"];
+        const matchedName = matchedRow["name"];
+        const matchedSql = matchedRow["sql"];
         const actualName =
           typeof matchedName === "string"
             ? schemaName + matchedName
-            : input.tableName;
+            : displayTable;
         const sqlStr =
           typeof matchedSql === "string"
             ? matchedSql
@@ -109,7 +57,7 @@ export function createVirtualTableInfoTool(
             
         if (tableType === "view") {
           throw new ValidationError(
-            `'${input.tableName}' is a view, not a virtual table.`,
+            `'${displayTable}' is a view, not a virtual table.`,
             "VALIDATION_ERROR",
             { suggestion: "Use sqlite_list_views or other view tools for views" }
           );
@@ -119,20 +67,13 @@ export function createVirtualTableInfoTool(
 
         if (!/^CREATE\s+VIRTUAL\s+TABLE/i.test(cleanedSql)) {
           throw new ValidationError(
-            `'${input.tableName}' is a regular table, not a virtual table.`,
+            `'${displayTable}' is a regular table, not a virtual table.`,
             "VALIDATION_ERROR",
             { suggestion: "Use sqlite_describe_table for regular tables" }
           );
         }
 
-        let moduleName = "unknown";
-        const ident = '(?:[a-zA-Z0-9_]+|"(?:[^"]|"")+"|\'(?:[^\']|\'\')+\'|`(?:[^`]|``)+`|\\[[^\\]]+\\])';
-        const tableRef = `(?:${ident}\\.)?${ident}`;
-        const regex = new RegExp(`CREATE\\s+VIRTUAL\\s+TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?${tableRef}\\s*USING\\s*(${ident}|[^\\s(;]+)`, 'i');
-        const usingMatch = regex.exec(cleanedSql);
-        if (usingMatch?.[1]) {
-          moduleName = usingMatch[1].replace(/^["'`[]+|["'`\]]+$/g, "");
-        }
+        const moduleName = extractVirtualTableModule(cleanedSql);
 
         try {
           const baseTableName = typeof matchedName === "string" ? matchedName : actualTableName;
