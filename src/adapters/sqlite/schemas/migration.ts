@@ -166,6 +166,40 @@ export const MigrationRecordSchema = z.object({
     .describe("ISO 8601 timestamp of when it was applied (defaults to now). MUST be a valid timestamp string."),
 }).strict();
 
+function isValidTimestampString(val: string): boolean {
+  const trimmed = val.trim();
+  const match =
+    /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(?:Z|([+-])(\d{2}):?(\d{2}))?)?$/.exec(
+      trimmed,
+    );
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const utcCheck = new Date(Date.UTC(year, month - 1, day));
+  if (
+    utcCheck.getUTCFullYear() !== year ||
+    utcCheck.getUTCMonth() + 1 !== month ||
+    utcCheck.getUTCDate() !== day
+  ) {
+    return false;
+  }
+  if (match[4] !== undefined && match[5] !== undefined) {
+    const hour = Number(match[4]);
+    const minute = Number(match[5]);
+    const second = match[6] !== undefined ? Number(match[6]) : 0;
+    if (hour > 23 || minute > 59 || second > 59) return false;
+  }
+  if (match[8] !== undefined && match[9] !== undefined) {
+    const tzHour = Number(match[8]);
+    const tzMinute = Number(match[9]);
+    if (tzHour > 23 || tzMinute > 59) return false;
+  }
+  const d = new Date(trimmed);
+  return !isNaN(d.getTime());
+}
+
 export const MigrationRecordValidationSchema =
   MigrationRecordSchema.superRefine((data, ctx) => {
     if (!/^[a-zA-Z0-9_.-]+$/.test(data.version)) {
@@ -182,10 +216,22 @@ export const MigrationRecordValidationSchema =
         path: ["sql"],
         message: "Either sql or migrationSql must be provided",
       });
+    } else if (
+      data.migrationSql !== undefined &&
+      data.sql !== undefined &&
+      data.migrationSql.trim() !== "" &&
+      data.sql.trim() !== "" &&
+      data.migrationSql.trim() !== data.sql.trim()
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["sql"],
+        message:
+          "Conflicting sql and migrationSql provided; provide only one or ensure they match",
+      });
     }
     if (data.appliedAt !== undefined && data.appliedAt !== null) {
-      const d = new Date(data.appliedAt);
-      if (isNaN(d.getTime())) {
+      if (!isValidTimestampString(data.appliedAt)) {
         ctx.addIssue({
           code: "custom",
           path: ["appliedAt"],

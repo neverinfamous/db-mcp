@@ -60,7 +60,7 @@ export function createMigrationHistoryTool(
           baseWhere = ` WHERE ${conditions.join(" AND ")}`;
         }
 
-        const countQuery = `SELECT COUNT(*) as cnt FROM "${MIGRATIONS_TABLE}"${baseWhere}`;
+        const countQuery = `SELECT COUNT(*) as cnt FROM "main"."${MIGRATIONS_TABLE}"${baseWhere}`;
         const countResult = await adapter.executeReadQuery(
           countQuery,
           queryParams,
@@ -69,7 +69,7 @@ export function createMigrationHistoryTool(
           ? Number(countResult.rows[0]["cnt"]) 
           : 0;
 
-        const query = `SELECT id, version, description, applied_at, applied_by, migration_hash, source_system, status, rolled_back_at FROM "${MIGRATIONS_TABLE}"${baseWhere} ORDER BY id DESC LIMIT ? OFFSET ?`;
+        const query = `SELECT id, version, description, applied_at, applied_by, migration_hash, source_system, status, rolled_back_at FROM "main"."${MIGRATIONS_TABLE}"${baseWhere} ORDER BY id DESC LIMIT ? OFFSET ?`;
         queryParams.push(limit, offset);
         const result = await adapter.executeReadQuery(query, queryParams);
 

@@ -50,10 +50,10 @@ export function createMigrationRollbackTool(
         let query: string;
         let queryParams: unknown[];
         if (input.id !== undefined) {
-          query = `SELECT * FROM "${MIGRATIONS_TABLE}" WHERE id = ?`;
+          query = `SELECT * FROM "main"."${MIGRATIONS_TABLE}" WHERE id = ?`;
           queryParams = [input.id];
         } else {
-          query = `SELECT * FROM "${MIGRATIONS_TABLE}" WHERE version = ? ORDER BY id DESC LIMIT 1`;
+          query = `SELECT * FROM "main"."${MIGRATIONS_TABLE}" WHERE version = ? ORDER BY id DESC LIMIT 1`;
           queryParams = [input.version];
         }
 
@@ -115,7 +115,7 @@ export function createMigrationRollbackTool(
           }
 
           const updateResult = await adapter.executeQuery(
-            `UPDATE "${MIGRATIONS_TABLE}" SET status = 'rolled_back', rolled_back_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? RETURNING id, version, description, applied_at, applied_by, migration_hash, source_system, status, rolled_back_at`,
+            `UPDATE "main"."${MIGRATIONS_TABLE}" SET status = 'rolled_back', rolled_back_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? RETURNING id, version, description, applied_at, applied_by, migration_hash, source_system, status, rolled_back_at`,
             [migration["id"]],
           );
 
@@ -144,7 +144,7 @@ export function createMigrationRollbackTool(
           };
         }
 
-        // Check if rollback SQL contains executable statements (not just comments/whitespace)
+        // Check if rollback SQL contains executable statements (not just comments/whitespace/semicolons)
         const strippedSql = rollbackSql.replace(
           /('(?:[^']|'')*')|("(?:[^"]|"")*")|(`(?:[^`]|``)*`)|(\[[^\]]*\])|(\/\*[\s\S]*?\*\/|--.*$)/gm,
           (match, s1, s2, s3, s4, comment) => {
@@ -152,7 +152,7 @@ export function createMigrationRollbackTool(
             if (s1 !== undefined || s2 !== undefined || s3 !== undefined || s4 !== undefined) return "";
             return match;
           }
-        ).trim();
+        ).replace(/;/g, "").trim();
 
         if (!strippedSql) {
           return {
@@ -182,7 +182,7 @@ export function createMigrationRollbackTool(
             await adapter.executeScript(rollbackSql);
             
             const updateResult = await adapter.executeQuery(
-              `UPDATE "${MIGRATIONS_TABLE}" SET status = 'rolled_back', rolled_back_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? RETURNING id, version, description, applied_at, applied_by, migration_hash, source_system, status, rolled_back_at`,
+              `UPDATE "main"."${MIGRATIONS_TABLE}" SET status = 'rolled_back', rolled_back_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? RETURNING id, version, description, applied_at, applied_by, migration_hash, source_system, status, rolled_back_at`,
               [migration["id"]],
             );
             record = updateResult.rows?.[0];

@@ -52,7 +52,7 @@ export function toMigrationRecord(row: Record<string, unknown>): {
  */
 export function hashMigration(sql: string): string {
   // Normalize newlines to LF for cross-platform consistency
-  const normalizedSql = sql.trim().replace(/\r\n/g, '\n');
+  const normalizedSql = sql.trim().replace(/\r\n?/g, '\n');
   return createHash("sha256").update(normalizedSql).digest("hex");
 }
 
@@ -63,19 +63,21 @@ export async function isMigrationTableInitialized(
   adapter: SqliteAdapter,
 ): Promise<boolean> {
   const result = await adapter.executeReadQuery(
-    `SELECT type FROM sqlite_master WHERE name='${MIGRATIONS_TABLE}'`
+    `SELECT type, sql FROM main.sqlite_master WHERE name='${MIGRATIONS_TABLE}'`
   );
   if (result.rows && result.rows.length > 0) {
     const type = result.rows[0]?.["type"];
-    if (type !== "table") {
+    const ddl = typeof result.rows[0]?.["sql"] === "string" ? result.rows[0]["sql"] : "";
+    const isVirtual = /^\s*CREATE\s+VIRTUAL\s+TABLE\b/i.test(ddl);
+    if (type !== "table" || isVirtual) {
       throw new ValidationError(
-        `Migration initialization failed: an object named '${MIGRATIONS_TABLE}' exists but it is a ${String(type)}, not a table.`
+        `Migration initialization failed: an object named '${MIGRATIONS_TABLE}' exists but it is a ${isVirtual ? "virtual table" : String(type)}, not a table.`
       );
     }
     
-    // Verify required columns
+    // Verify required columns on main schema explicitly so temp._mcp_migrations cannot shadow
     const columnsResult = await adapter.executeReadQuery(
-      `PRAGMA table_info('${MIGRATIONS_TABLE}')`
+      `PRAGMA main.table_info('${MIGRATIONS_TABLE}')`
     );
     
     if (columnsResult.rows) {
@@ -112,7 +114,12 @@ export function validateMigrationSql(sql: string): void {
       
       // If it's an identifier (s2, s3, s4), check if it references the tracking table
       if (s2 !== undefined || s3 !== undefined || s4 !== undefined) {
-        const identifier = match.slice(1, -1).toUpperCase();
+        const identifier = match
+          .slice(1, -1)
+          .replace(/""/g, '"')
+          .replace(/``/g, "`")
+          .trim()
+          .toUpperCase();
         if (identifier === MIGRATIONS_TABLE.toUpperCase()) {
           throw new ValidationError(
             `Migration validation failed: migration SQL cannot reference the tracking table '${MIGRATIONS_TABLE}'`
@@ -121,14 +128,32 @@ export function validateMigrationSql(sql: string): void {
         return "";
       }
       
-      // If it's a string literal (s1), just remove it
-      if (s1 !== undefined) return "";
+      // If it's a string literal (s1), check if it references the tracking table and remove it
+      if (s1 !== undefined) {
+        const literal = match
+          .slice(1, -1)
+          .replace(/''/g, "'")
+          .trim()
+          .toUpperCase();
+        if (literal === MIGRATIONS_TABLE.toUpperCase()) {
+          throw new ValidationError(
+            `Migration validation failed: migration SQL cannot reference the tracking table '${MIGRATIONS_TABLE}'`
+          );
+        }
+        return "";
+      }
       
       return match;
     }
   );
 
-  if (!cleanSql.trim()) {
+  if (cleanSql.includes("/*")) {
+    throw new ValidationError(
+      `Migration validation failed: SQL contains an unclosed block comment`,
+    );
+  }
+
+  if (!cleanSql.replace(/;/g, "").trim()) {
     throw new ValidationError(
       `Migration validation failed: SQL contains no executable statements`,
     );
@@ -143,13 +168,18 @@ export function validateMigrationSql(sql: string): void {
     previous = sqlWithoutCase;
     sqlWithoutCase = sqlWithoutCase.replace(/\bCASE\b(?:(?!\bCASE\b|\bEND\b)[\s\S])*?\bEND\b/g, "");
   }
-  // Temporarily strip CREATE TRIGGER blocks for transaction keyword validation to avoid false positives on BEGIN/END
-  const sqlWithoutTriggers = sqlWithoutCase.replace(/\bCREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TRIGGER\b[\s\S]+?\bEND\s*(?:;|$)/g, "");
+  // Temporarily strip CREATE TRIGGER blocks for transaction keyword validation to avoid false positives on BEGIN/END.
+  // In SQLite, every statement inside a trigger body ends with ';', so the closing END is always preceded by ';' or 'BEGIN'.
+  const sqlWithoutTriggers = sqlWithoutCase.replace(
+    /\bCREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TRIGGER\b[\s\S]+?(?:;|\bBEGIN)\s*END\s*(?:;|$)/g,
+    ";",
+  );
 
   if (
     /(?:^|;)\s*ATTACH\b/.test(upperSql) ||
     /(?:^|;)\s*DETACH\b/.test(upperSql) ||
     /(?:^|;)\s*PRAGMA\b/.test(upperSql) ||
+    /(?:^|;)\s*VACUUM\b/.test(upperSql) ||
     /(?:^|;)\s*BEGIN\b/.test(sqlWithoutTriggers) ||
     /(?:^|;)\s*COMMIT\b/.test(sqlWithoutTriggers) ||
     /(?:^|;)\s*END\b/.test(sqlWithoutTriggers) ||

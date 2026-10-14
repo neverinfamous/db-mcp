@@ -31,7 +31,7 @@ export function createMigrationInitTool(
 
         if (!exists) {
           await adapter.executeQuery(
-            `CREATE TABLE IF NOT EXISTS "${MIGRATIONS_TABLE}" (
+            `CREATE TABLE IF NOT EXISTS "main"."${MIGRATIONS_TABLE}" (
               id INTEGER PRIMARY KEY AUTOINCREMENT,
               version TEXT NOT NULL UNIQUE,
               description TEXT,
@@ -55,7 +55,7 @@ export function createMigrationInitTool(
         }
 
         const countResult = await adapter.executeReadQuery(
-          `SELECT COUNT(*) as cnt FROM "${MIGRATIONS_TABLE}"`,
+          `SELECT COUNT(*) as cnt FROM "main"."${MIGRATIONS_TABLE}"`,
         );
         const count = countResult.rows?.[0]?.["cnt"] != null 
           ? Number(countResult.rows[0]["cnt"]) 

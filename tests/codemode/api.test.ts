@@ -1294,6 +1294,69 @@ describe("codemode api", () => {
         expect.any(Object),
       );
     });
+
+    it("should handle migrationRecord and migrationApply full positional arguments", async () => {
+      const recordTool: ToolDefinition = {
+        name: "sqlite_migration_record",
+        description: "Migration record",
+        group: "migration",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const applyTool: ToolDefinition = {
+        name: "sqlite_migration_apply",
+        description: "Migration apply",
+        group: "migration",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const api = createSqliteApi([recordTool, applyTool]);
+      const migrationApi = api.migration as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      await migrationApi["migrationRecord"]?.(
+        "1.0.0",
+        "CREATE TABLE t (id INT)",
+        "Initial schema",
+        "DROP TABLE t",
+        "prisma",
+        "ci-bot",
+        "2024-01-01T00:00:00.000Z",
+      );
+      expect(recordTool.handler).toHaveBeenCalledWith(
+        {
+          version: "1.0.0",
+          sql: "CREATE TABLE t (id INT)",
+          description: "Initial schema",
+          rollbackSql: "DROP TABLE t",
+          sourceSystem: "prisma",
+          appliedBy: "ci-bot",
+          appliedAt: "2024-01-01T00:00:00.000Z",
+        },
+        expect.any(Object),
+      );
+
+      await migrationApi["apply"]?.(
+        "2.0.0",
+        "CREATE TABLE t2 (id INT)",
+        "Second schema",
+        "DROP TABLE t2",
+        "drizzle",
+        "deploy-agent",
+      );
+      expect(applyTool.handler).toHaveBeenCalledWith(
+        {
+          version: "2.0.0",
+          sql: "CREATE TABLE t2 (id INT)",
+          description: "Second schema",
+          rollbackSql: "DROP TABLE t2",
+          sourceSystem: "drizzle",
+          appliedBy: "deploy-agent",
+        },
+        expect.any(Object),
+      );
+    });
   });
 
   describe("getGroupMethods", () => {

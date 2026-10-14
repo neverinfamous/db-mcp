@@ -48,15 +48,18 @@ export function createMigrationRecordTool(
           };
         }
 
-        const actualSql = input.migrationSql || input.sql || "";
+        const actualSql =
+          (input.migrationSql?.trim() ? input.migrationSql : input.sql) ??
+          input.migrationSql ??
+          "";
         validateMigrationSql(actualSql);
-        if (input.rollbackSql) {
+        if (input.rollbackSql !== undefined && input.rollbackSql !== null) {
           validateMigrationSql(input.rollbackSql);
         }
         const hash = hashMigration(actualSql);
 
         const dupCheck = await adapter.executeReadQuery(
-          `SELECT id, version, status FROM "${MIGRATIONS_TABLE}" WHERE migration_hash = ?`,
+          `SELECT id, version, status FROM "main"."${MIGRATIONS_TABLE}" WHERE migration_hash = ?`,
           [hash],
         );
         if ((dupCheck.rows?.length ?? 0) > 0) {
@@ -85,7 +88,7 @@ export function createMigrationRecordTool(
 
         // Block duplicate version names, unless it's 'failed' or 'rolled_back'
         const versionCheck = await adapter.executeReadQuery(
-          `SELECT id, status FROM "${MIGRATIONS_TABLE}" WHERE version = ?`,
+          `SELECT id, status FROM "main"."${MIGRATIONS_TABLE}" WHERE version = ?`,
           [input.version],
         );
         
@@ -104,29 +107,32 @@ export function createMigrationRecordTool(
           existingId = existing !== undefined ? rowNumber(existing, "id", 0) : undefined;
         }
 
-        const formattedAppliedAt = input.appliedAt ? new Date(input.appliedAt).toISOString() : undefined;
+        const formattedAppliedAt = input.appliedAt ? new Date(input.appliedAt.trim()).toISOString() : undefined;
         let record;
         try {
           if (existingId !== undefined) {
             const updateResult = await adapter.executeQuery(
-              `UPDATE "${MIGRATIONS_TABLE}" 
-               SET description = COALESCE(?, description), 
+              `UPDATE "main"."${MIGRATIONS_TABLE}" 
+               SET description = CASE WHEN ? THEN ? ELSE description END, 
                    migration_sql = ?, 
-                   rollback_sql = ?, 
+                   rollback_sql = CASE WHEN ? THEN ? ELSE rollback_sql END, 
                    migration_hash = ?, 
                    source_system = COALESCE(?, source_system), 
-                   applied_by = COALESCE(?, applied_by), 
+                   applied_by = CASE WHEN ? THEN ? ELSE applied_by END, 
                    status = 'recorded',
                    applied_at = COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
                    rolled_back_at = NULL
                WHERE id = ?
                RETURNING id, version, description, applied_at, applied_by, migration_hash, source_system, status, rolled_back_at`,
               [
+                input.description !== undefined ? 1 : 0,
                 input.description ?? null,
                 actualSql,
+                input.rollbackSql !== undefined ? 1 : 0,
                 input.rollbackSql || null,
                 hash,
                 input.sourceSystem ?? null, // use null instead of manual so COALESCE works
+                input.appliedBy !== undefined ? 1 : 0,
                 input.appliedBy ?? null,
                 formattedAppliedAt ?? null,
                 existingId,
@@ -135,7 +141,7 @@ export function createMigrationRecordTool(
             record = updateResult.rows?.[0];
           } else {
             const insertResult = await adapter.executeQuery(
-              `INSERT INTO "${MIGRATIONS_TABLE}" (version, description, migration_sql, rollback_sql, migration_hash, source_system, applied_by, status${formattedAppliedAt ? ", applied_at" : ""})
+              `INSERT INTO "main"."${MIGRATIONS_TABLE}" (version, description, migration_sql, rollback_sql, migration_hash, source_system, applied_by, status${formattedAppliedAt ? ", applied_at" : ""})
                VALUES (?, ?, ?, ?, ?, ?, ?, 'recorded'${formattedAppliedAt ? ", ?" : ""})
                RETURNING id, version, description, applied_at, applied_by, migration_hash, source_system, status, rolled_back_at`,
               [

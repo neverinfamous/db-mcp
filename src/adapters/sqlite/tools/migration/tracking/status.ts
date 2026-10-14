@@ -47,12 +47,12 @@ export function createMigrationStatusTool(
         }
 
         const latestResult = await adapter.executeReadQuery(
-          `SELECT version, applied_at FROM "${MIGRATIONS_TABLE}" WHERE status IN ('applied', 'recorded') ORDER BY applied_at DESC, id DESC LIMIT 1`,
+          `SELECT version, applied_at FROM "main"."${MIGRATIONS_TABLE}" WHERE status IN ('applied', 'recorded') ORDER BY applied_at DESC, id DESC LIMIT 1`,
         );
         const latest = latestResult.rows?.[0];
 
         const countsResult = await adapter.executeReadQuery(
-          `SELECT status, COUNT(*) as cnt FROM "${MIGRATIONS_TABLE}" GROUP BY status`,
+          `SELECT status, COUNT(*) as cnt FROM "main"."${MIGRATIONS_TABLE}" GROUP BY status`,
         );
         const counts = {
           total: 0,
@@ -72,7 +72,7 @@ export function createMigrationStatusTool(
         }
 
         const systemsResult = await adapter.executeReadQuery(
-          `SELECT DISTINCT source_system FROM "${MIGRATIONS_TABLE}" WHERE source_system IS NOT NULL ORDER BY source_system LIMIT 50`,
+          `SELECT DISTINCT source_system FROM "main"."${MIGRATIONS_TABLE}" WHERE source_system IS NOT NULL ORDER BY source_system LIMIT 50`,
         );
         const sourceSystems = (systemsResult.rows ?? []).map(
           (r) => rowString(r, "source_system"),
