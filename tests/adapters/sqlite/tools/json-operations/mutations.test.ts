@@ -521,7 +521,7 @@ describe("JSON Operations Tools - Mutations", () => {
   });
 
   describe("sqlite_json_array_append", () => {
-    it("should append value to array", async () => {
+    it("should append value to array and support root '$' and trailing '[#]' paths", async () => {
       const result = (await tools.get("sqlite_json_array_append")?.({
         table: "json_docs",
         column: "data",
@@ -536,11 +536,247 @@ describe("JSON Operations Tools - Mutations", () => {
       expect(result.success).toBe(true);
       expect(result.rowsAffected).toBe(1);
 
-      // Verify
+      // Trailing [#] syntax should not double-append [#][#]
+      const hashRes = (await tools.get("sqlite_json_array_append")?.({
+        table: "json_docs",
+        column: "data",
+        path: "$.tags[#]",
+        value: "hash_val",
+        conditions: [{ column: "id", operator: "=", value: 1 }],
+      })) as {
+        success: boolean;
+        rowsAffected: number;
+      };
+      expect(hashRes.success).toBe(true);
+      expect(hashRes.rowsAffected).toBe(1);
+
       const check = await adapter.executeReadQuery(
-        "SELECT json_array_length(data, '$.tags') as len FROM json_docs WHERE id = 1",
+        "SELECT json_extract(data, '$.tags') as tags FROM json_docs WHERE id = 1",
       );
-      expect(check.rows?.[0]?.len).toBe(3);
+      expect(JSON.parse(check.rows?.[0]?.tags as string)).toEqual([
+        "a",
+        "b",
+        "new",
+        "hash_val",
+      ]);
+
+      // Root '$' array append
+      await adapter.executeWriteQuery(
+        `INSERT INTO json_docs (id, data) VALUES (10, '[1, 2]')`,
+      );
+      const rootRes = (await tools.get("sqlite_json_array_append")?.({
+        table: "json_docs",
+        column: "data",
+        path: "$",
+        value: { nested: true },
+        conditions: [{ column: "id", operator: "=", value: 10 }],
+      })) as {
+        success: boolean;
+        rowsAffected: number;
+      };
+      expect(rootRes.success).toBe(true);
+      expect(rootRes.rowsAffected).toBe(1);
+    });
+
+    it("should reject non-array targets and incompatible parent paths, and handle corrupt/empty blobs safely", async () => {
+      await adapter.executeWriteQuery(`
+        INSERT INTO json_docs (id, data) VALUES
+        (20, '["root_arr"]'),
+        (21, '123'),
+        (22, '{"nested": "scalar"}'),
+        (23, X'CC04FFFFFFFF'),
+        (24, X'')
+      `);
+
+      // Non-array object property ($.name is 'Alice')
+      const objTarget = (await tools.get("sqlite_json_array_append")?.({
+        table: "json_docs",
+        column: "data",
+        path: "$.name",
+        value: "x",
+        conditions: [{ column: "id", operator: "=", value: 1 }],
+      })) as { success: boolean; code: string; error: string };
+      expect(objTarget.success).toBe(false);
+      expect(objTarget.code).toBe("VALIDATION_ERROR");
+      expect(objTarget.error).toContain("not an array");
+
+      // Missing object property on a root array ('["root_arr"]')
+      const rootArrObjPath = (await tools.get("sqlite_json_array_append")?.({
+        table: "json_docs",
+        column: "data",
+        path: "$.tags",
+        value: "x",
+        conditions: [{ column: "id", operator: "=", value: 20 }],
+      })) as { success: boolean; code: string; error: string };
+      expect(rootArrObjPath.success).toBe(false);
+      expect(rootArrObjPath.code).toBe("VALIDATION_ERROR");
+      expect(rootArrObjPath.error).toContain("not an array");
+
+      // Missing object property on a scalar ('123')
+      const scalarPath = (await tools.get("sqlite_json_array_append")?.({
+        table: "json_docs",
+        column: "data",
+        path: "$.tags",
+        value: "x",
+        conditions: [{ column: "id", operator: "=", value: 21 }],
+      })) as { success: boolean; code: string; error: string };
+      expect(scalarPath.success).toBe(false);
+      expect(scalarPath.code).toBe("VALIDATION_ERROR");
+      expect(scalarPath.error).toContain("not an array");
+
+      // Incompatible scalar parent ('{"nested": "scalar"}' with path '$.nested.tags')
+      const scalarParent = (await tools.get("sqlite_json_array_append")?.({
+        table: "json_docs",
+        column: "data",
+        path: "$.nested.tags",
+        value: "x",
+        conditions: [{ column: "id", operator: "=", value: 22 }],
+      })) as { success: boolean; code: string; error: string };
+      expect(scalarParent.success).toBe(false);
+      expect(scalarParent.code).toBe("VALIDATION_ERROR");
+      expect(scalarParent.error).toContain("not an array");
+
+      // Corrupt JSONB blob should be preserved without crashing UPDATE with MALFORMED_JSON
+      const corruptBlob = (await tools.get("sqlite_json_array_append")?.({
+        table: "json_docs",
+        column: "data",
+        path: "$.tags",
+        value: "x",
+        conditions: [{ column: "id", operator: "=", value: 23 }],
+      })) as { success: boolean; rowsAffected: number };
+      expect(corruptBlob.success).toBe(true);
+
+      // Empty blob X'' should be initialized as JSON text without converting column to binary JSONB
+      const emptyBlob = (await tools.get("sqlite_json_array_append")?.({
+        table: "json_docs",
+        column: "data",
+        path: "$.tags",
+        value: "x",
+        conditions: [{ column: "id", operator: "=", value: 24 }],
+      })) as { success: boolean; rowsAffected: number };
+      expect(emptyBlob.success).toBe(true);
+      const checkEmptyBlob = await adapter.executeReadQuery(
+        "SELECT typeof(data) as t, data FROM json_docs WHERE id = 24",
+      );
+      expect(checkEmptyBlob.rows?.[0]).toEqual({
+        t: "text",
+        data: '{"tags":["x"]}',
+      });
+    });
+
+    it("should reject invalid paths, non-JSON values, and dotted table/column errors cleanly", async () => {
+      // Wildcards, negative indices, and mid-path [#]
+      for (const badPath of ["$.tags[*]", "$.tags[-1]", "$.tags[#].sub", "$.a..b"]) {
+        const res = (await tools.get("sqlite_json_array_append")?.({
+          table: "json_docs",
+          column: "data",
+          path: badPath,
+          value: "x",
+          conditions: [{ column: "id", operator: "=", value: 999 }],
+        })) as { success: boolean; code: string };
+        expect(res.success).toBe(false);
+        expect(res.code).toBe("INVALID_JSON_PATH");
+      }
+
+      // BigInt value rejection
+      const bigIntRes = (await tools.get("sqlite_json_array_append")?.({
+        table: "json_docs",
+        column: "data",
+        path: "$.tags",
+        value: 10n,
+        conditions: [{ column: "id", operator: "=", value: 1 }],
+      })) as { success: boolean; code: string };
+      expect(bigIntRes.success).toBe(false);
+      expect(bigIntRes.code).toBe("VALIDATION_ERROR");
+
+      // Literal dotted table & column name + optimistic locking
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "dot.p8" (id INTEGER PRIMARY KEY, "my.doc" TEXT, _version INTEGER DEFAULT 1)',
+      );
+      await adapter.executeWriteQuery(
+        'INSERT INTO "dot.p8" (id, "my.doc", _version) VALUES (1, \'{"arr": ["init"]}\', 2)',
+      );
+
+      const dotRes = (await tools.get("sqlite_json_array_append")?.({
+        table: "dot.p8",
+        column: "my.doc",
+        path: "$.arr",
+        value: "second",
+        expectedVersion: 2,
+        conditions: [{ column: "id", operator: "=", value: 1 }],
+      })) as { success: boolean; rowsAffected: number };
+      expect(dotRes.success).toBe(true);
+      expect(dotRes.rowsAffected).toBe(1);
+      const checkVer = await adapter.executeReadQuery(
+        'SELECT _version, "my.doc" as doc FROM "dot.p8" WHERE id = 1',
+      );
+      expect(checkVer.rows?.[0]).toEqual({
+        _version: 3,
+        doc: '{"arr":["init","second"]}',
+      });
+
+      // Direct mutation of _version column is rejected
+      const verColRes = (await tools.get("sqlite_json_array_append")?.({
+        table: "dot.p8",
+        column: "_version",
+        path: "$",
+        value: 1,
+        conditions: [{ column: "id", operator: "=", value: 1 }],
+      })) as { success: boolean; code: string };
+      expect(verColRes.success).toBe(false);
+      expect(verColRes.code).toBe("VALIDATION_ERROR");
+    });
+
+    it("should scope positional condition object in Code Mode sqlite.json.arrayAppend / append / keys", async () => {
+      const api = createSqliteApi(adapter.getToolDefinitions(), {
+        timestamp: new Date(),
+        requestId: "codemode-p8-test",
+        scopes: ["read", "write", "admin"],
+      });
+      const sqlite = api.createSandboxBindings() as {
+        json: {
+          arrayAppend: (...args: unknown[]) => Promise<{ rowsAffected: number }>;
+          append: (...args: unknown[]) => Promise<{ rowsAffected: number }>;
+          keys: (...args: unknown[]) => Promise<{ keys: string[]; rowCount: number }>;
+        };
+      };
+
+      // 5th arg condition map on arrayAppend: should only append to row 1
+      const appRes = await sqlite.json.arrayAppend(
+        "json_docs",
+        "data",
+        "$.tags",
+        "cm_val",
+        { id: 1 },
+      );
+      expect(appRes.rowsAffected).toBe(1);
+
+      // Alias sqlite.json.append with 5th arg condition map on row 2
+      const aliasRes = await sqlite.json.append(
+        "json_docs",
+        "data",
+        "$.tags",
+        "alias_val",
+        { id: 2 },
+      );
+      expect(aliasRes.rowsAffected).toBe(1);
+
+      const checkRow3 = await adapter.executeReadQuery(
+        "SELECT json_array_length(data, '$.tags') as len FROM json_docs WHERE id = 3",
+      );
+      expect(checkRow3.rows?.[0]?.len).toBe(0);
+
+      // sqlite.json.keys with 3rd arg condition map (omitting path) and 4th arg condition map
+      const keysRoot = await sqlite.json.keys("json_docs", "data", { id: 3 });
+      expect(keysRoot.keys).toEqual(["name", "age", "tags"]);
+
+      const keysNested = await sqlite.json.keys(
+        "json_docs",
+        "data",
+        "$.nested",
+        { id: 1 },
+      );
+      expect(keysNested.keys).toEqual(["key"]);
     });
   });
 });

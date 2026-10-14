@@ -141,6 +141,45 @@ describe("createJsonKeysTool", () => {
     )) as any;
     expect(result.success).toBe(false);
   });
+
+  it("should reject wildcard, negative index, and [#] paths", async () => {
+    const tool = createJsonKeysTool(createMockAdapter());
+    for (const badPath of ["$.a[*]", "$.a[-1]", "$.a[#]", "$.a..b"]) {
+      const result = (await tool.handler(
+        { table: "users", column: "data", path: badPath },
+        ctx,
+      )) as any;
+      expect(result.success).toBe(false);
+      expect(result.code).toBe("INVALID_JSON_PATH");
+    }
+  });
+
+  it("should use strict json_valid(..., 9) filter and reject hex limit/offset or empty conditions", async () => {
+    const adapter = createMockAdapter();
+    adapter.getHealth = vi.fn().mockResolvedValue({ version: "3.46.0" });
+    const tool = createJsonKeysTool(adapter);
+    const okRes = (await tool.handler(
+      { table: "users", column: "data" },
+      ctx,
+    )) as any;
+    expect(okRes.success).toBe(true);
+    expect(adapter.executeReadQuery).toHaveBeenCalledWith(
+      expect.stringContaining('COALESCE(json_valid("data", 9), 0) = 1'),
+      expect.anything(),
+    );
+
+    // Reject hex limit/offset and empty conditions
+    for (const badInput of [
+      { table: "users", column: "data", limit: "0x10" },
+      { table: "users", column: "data", offset: "0x0" },
+      { table: "users", column: "data", conditions: [] },
+      { table: "users", column: "data", whereClause: "   " },
+    ]) {
+      const badRes = (await tool.handler(badInput, ctx)) as any;
+      expect(badRes.success).toBe(false);
+      expect(badRes.code).toBe("VALIDATION_ERROR");
+    }
+  });
 });
 
 // =============================================================================

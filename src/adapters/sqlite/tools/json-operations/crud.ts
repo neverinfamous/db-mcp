@@ -20,7 +20,6 @@ import type {
 } from "../../../../types/index.js";
 import { readOnly, write } from "../../../../utils/annotations.js";
 import {
-  quoteIdentifier,
   unquoteIdentifier,
   validateJsonPath,
 } from "../../../../utils/index.js";
@@ -1174,6 +1173,42 @@ export function createJsonArrayLengthTool(
   };
 }
 
+function validateJsonArrayAppendPath(path: string): string {
+  validateJsonPath(path);
+  const unquotedPath = path.replace(
+    /\."(?:[^"\\]|\\.)*"|\.'(?:[^'\\]|\\.)*'/g,
+    "",
+  );
+  if (unquotedPath.includes("[*]")) {
+    throw new ValidationError(
+      "SQLite json_array_append does not support wildcard '[*]' paths. Specify a concrete array path like $ or $.tags.",
+      "INVALID_JSON_PATH",
+    );
+  }
+  if (/\[-\d+\]/.test(unquotedPath)) {
+    throw new ValidationError(
+      "SQLite json_array_append does not support negative array indices like $[-1]. Use $[#-1] to index from the end of an array.",
+      "INVALID_JSON_PATH",
+    );
+  }
+  let cleanPath = path;
+  if (path.endsWith("[#]")) {
+    cleanPath = path.slice(0, -3);
+    if (cleanPath === "") cleanPath = "$";
+  }
+  const unquotedClean = cleanPath.replace(
+    /\."(?:[^"\\]|\\.)*"|\.'(?:[^'\\]|\\.)*'/g,
+    "",
+  );
+  if (unquotedClean.includes("[#]")) {
+    throw new ValidationError(
+      "SQLite json_array_append does not support '[#]' in intermediate path segments. Specify a concrete array index like $[0] or $[#-1].",
+      "INVALID_JSON_PATH",
+    );
+  }
+  return cleanPath;
+}
+
 /**
  * Append to JSON array
  */
@@ -1192,18 +1227,45 @@ export function createJsonArrayAppendTool(
       const queryParams: unknown[] = [];
       let input;
       try {
-        input = JsonArrayAppendSchema.parse(params);
+        let aliasedParams = resolveConditionsPolymorphism(
+          resolveAliases(params, {
+            tableName: "table",
+            name: "table",
+            columnName: "column",
+            col: "column",
+            jsonPath: "path",
+            arrayPath: "path",
+            targetPath: "path",
+            paths: "path",
+            newValue: "value",
+            data: "value",
+            item: "value",
+            element: "value",
+            condition: "conditions",
+            filter: "conditions",
+            where: "whereClause",
+            version: "expectedVersion",
+          }),
+        );
+        if (
+          isRecord(aliasedParams) &&
+          Array.isArray(aliasedParams["path"]) &&
+          aliasedParams["path"].length === 1 &&
+          typeof aliasedParams["path"][0] === "string"
+        ) {
+          aliasedParams = {
+            ...aliasedParams,
+            path: aliasedParams["path"][0],
+          };
+        }
+        input = JsonArrayAppendSchema.parse(aliasedParams);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
 
       try {
-        // Validate and quote identifiers
-        const table = quoteIdentifier(input.table);
-        const column = quoteIdentifier(input.column);
-        await validateColumnExists(adapter, input.table, input.column);
         const path = input.path ?? "$";
-        validateJsonPath(path);
+        const cleanPath = validateJsonArrayAppendPath(path);
 
         if (input.value === undefined) {
           throw new ValidationError(
@@ -1215,9 +1277,53 @@ export function createJsonArrayAppendTool(
           );
         }
 
+        const invalidJsMsg = findInvalidJsonJsValue(input.value);
+        if (invalidJsMsg !== null) {
+          throw new ValidationError(invalidJsMsg, "VALIDATION_ERROR");
+        }
+
         const valueJson = serializeJson(input.value);
-        // validateWhereClause() removed
-        const { sql: whereSqlBuilder, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
+
+        const tableError = await validateConvenienceTableExists(
+          adapter,
+          input.table,
+        );
+        if (tableError) return tableError;
+
+        const resolvedTarget = await resolveConvenienceTableTarget(
+          adapter,
+          input.table,
+        );
+        const safeTable = resolvedTarget.safeTable;
+        const safeColumn = quoteTableColumn(input.column, resolvedTarget.table);
+        await validateColumnExists(adapter, input.table, input.column);
+
+        if (unquoteIdentifier(safeColumn).toLowerCase() === "_version") {
+          throw new ValidationError(
+            "Cannot manually update _version column. It is managed automatically by OCC triggers.",
+            "VALIDATION_ERROR",
+          );
+        }
+
+        if (input.conditions) {
+          for (const cond of input.conditions) {
+            if (!cond.isExpression) {
+              quoteTableColumn(cond.column, resolvedTarget.table);
+              await validateColumnExists(adapter, input.table, cond.column);
+            }
+          }
+        }
+        const normalizedConditions = input.conditions
+          ? normalizeConvenienceConditions(
+              input.conditions,
+              resolvedTarget.table,
+            )
+          : undefined;
+
+        const { sql: whereSqlBuilder, params: whereParams } = buildWhereClause(
+          normalizedConditions,
+          getWhereClause(input),
+        );
         let whereSql = whereSqlBuilder;
 
         if (input.expectedVersion === undefined) {
@@ -1229,9 +1335,10 @@ export function createJsonArrayAppendTool(
                 "CONFLICT_ERROR",
                 {
                   conflictType: "missing_expected_version",
-                  suggestion: "Use sqlite_check_version to get the current version, then include expectedVersion in your request.",
-                }
-              )
+                  suggestion:
+                    "Use sqlite_check_version to get the current version, then include expectedVersion in your request.",
+                },
+              ),
             );
           } catch {
             // ignore if _version does not exist
@@ -1243,62 +1350,76 @@ export function createJsonArrayAppendTool(
             throw new ValidationError(
               `expectedVersion was provided, but table '${input.table}' is not versioned (missing _version column)`,
               "VALIDATION_ERROR",
-              { suggestion: "Remove expectedVersion from your request, or add a _version column to the table." }
+              {
+                suggestion:
+                  "Remove expectedVersion from your request, or add a _version column to the table.",
+              },
             );
           }
-          whereSql = whereSql ? `(${whereSql}) AND _version = ?` : `_version = ?`;
+          whereSql = whereSql
+            ? `(${whereSql}) AND _version = ?`
+            : `_version = ?`;
           whereParams.push(input.expectedVersion);
         }
 
-        let cleanPath = path;
-        if (path.endsWith('[#]')) {
-          cleanPath = path.slice(0, -3);
-          if (cleanPath === '') cleanPath = '$';
-        }
-
-        const isArrayPath = cleanPath.startsWith('$[') || cleanPath === '$';
-        const defaultObj = isArrayPath ? '[]' : '{}';
-        const safeCol = `ifnull(nullif(nullif(${column}, ''), X''), '${defaultObj}')`;
-        const health = typeof adapter.getHealth === 'function' ? await adapter.getHealth() : { version: '3.46.0' };
-        const version = health.version || '0.0.0';
+        const isArrayPath = cleanPath.startsWith("$[") || cleanPath === "$";
+        const defaultObj = isArrayPath ? "[]" : "{}";
+        const safeCol = `ifnull(nullif(nullif(${safeColumn}, ''), X''), '${defaultObj}')`;
+        const health =
+          typeof adapter.getHealth === "function"
+            ? await adapter.getHealth()
+            : { version: "3.46.0" };
+        const version = health.version || "0.0.0";
         let jsonValidCheck = `(json_valid(${safeCol}) = 1)`;
         const match = /^(\d+)\.(\d+)/.exec(version);
-        if (match) {
-          const major = parseInt(match[1] || '0', 10);
-          const minor = parseInt(match[2] || '0', 10);
-          if (major > 3 || (major === 3 && minor >= 46)) {
-            jsonValidCheck = `(json_valid(${safeCol}, 5) = 1)`;
-          } else if (major === 3 && minor === 45) {
-            jsonValidCheck = `json_error_position(${safeCol}) = 0`;
+        if (match && isJsonbSupported()) {
+          const major = parseInt(match[1] || "0", 10);
+          const minor = parseInt(match[2] || "0", 10);
+          if (major > 3 || (major === 3 && minor >= 45)) {
+            jsonValidCheck = `(json_valid(${safeCol}, 9) = 1)`;
           }
         }
 
-        const checkSql = `SELECT count(*) as count FROM (SELECT ${column} FROM ${table}${whereSql ? " WHERE " + whereSql : ""} LIMIT -1 OFFSET 0) WHERE ${jsonValidCheck} AND json_type(${safeCol}, ?) NOT IN ('array') AND json_type(${safeCol}, ?) IS NOT NULL`;
-        const checkParams = [...whereParams, cleanPath, cleanPath];
-        const checkResult = await adapter.executeReadQuery(checkSql, checkParams);
+        const arrayPath = cleanPath === "$" ? "$[#]" : `${cleanPath}[#]`;
+
+        const checkSql = `SELECT count(*) as count FROM (SELECT ${safeColumn} FROM ${safeTable}${whereSql ? " WHERE " + whereSql : ""} LIMIT -1 OFFSET 0) WHERE COALESCE(${jsonValidCheck}, 0) = 1 AND COALESCE(json_type(json_insert(${safeCol}, ?, json('null')), ?), '') != 'array'`;
+        const checkParams = [...whereParams, arrayPath, cleanPath];
+        const checkResult = await adapter.executeReadQuery(
+          checkSql,
+          checkParams,
+        );
         const row = checkResult.rows?.[0];
         const mismatchCount = row?.["count"];
-        
+
         if (typeof mismatchCount === "number" && mismatchCount > 0) {
           throw new ValidationError(
             `Target path ${cleanPath} is not an array in one or more matching rows`,
             "VALIDATION_ERROR",
-            { suggestion: "Ensure the path points to a JSON array or does not exist." }
+            {
+              suggestion:
+                "Ensure the path points to a JSON array or does not exist.",
+            },
           );
         }
 
-        const versionUpdate = input.expectedVersion !== undefined ? ", _version = _version + 1" : "";
+        const versionUpdate =
+          input.expectedVersion !== undefined
+            ? ", _version = _version + 1"
+            : "";
         const finalWhere = whereSql ? ` WHERE (${whereSql})` : ``;
 
-        
-        const arrayPath = cleanPath === '$' ? '$[#]' : `${cleanPath}[#]`;
-        
         let sql: string;
         if (isJsonbSupported()) {
-          sql = `UPDATE ${table} SET ${column} = CASE WHEN ${jsonValidCheck} = 0 THEN ${column} WHEN typeof(${column}) = 'blob' THEN jsonb_insert(${safeCol}, ?, json(?)) ELSE json_insert(${safeCol}, ?, json(?)) END${versionUpdate}${finalWhere}`;
-          queryParams.push(arrayPath, valueJson, arrayPath, valueJson, ...whereParams);
+          sql = `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN COALESCE(${jsonValidCheck}, 0) = 0 THEN ${safeColumn} WHEN typeof(${safeColumn}) = 'blob' AND length(${safeColumn}) > 0 THEN jsonb_insert(${safeCol}, ?, json(?)) ELSE json_insert(${safeCol}, ?, json(?)) END${versionUpdate}${finalWhere}`;
+          queryParams.push(
+            arrayPath,
+            valueJson,
+            arrayPath,
+            valueJson,
+            ...whereParams,
+          );
         } else {
-          sql = `UPDATE ${table} SET ${column} = CASE WHEN ${jsonValidCheck} = 0 THEN ${column} ELSE json_insert(${safeCol}, ?, json(?)) END${versionUpdate}${finalWhere}`;
+          sql = `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN COALESCE(${jsonValidCheck}, 0) = 0 THEN ${safeColumn} ELSE json_insert(${safeCol}, ?, json(?)) END${versionUpdate}${finalWhere}`;
           queryParams.push(arrayPath, valueJson, ...whereParams);
         }
 
@@ -1312,14 +1433,14 @@ export function createJsonArrayAppendTool(
               {
                 conflictType: "version_mismatch_or_not_found",
                 suggestion: "Verify the row exists and the version matches.",
-              }
-            )
+              },
+            ),
           );
         }
 
         return {
           success: true,
-          message: `Appended to ${path} in ${table}.${column}`,
+          message: `Appended to ${path} in ${safeTable}.${safeColumn}`,
           rowsAffected: result.rowsAffected,
           ...(result.rowsAffected === 0
             ? {
@@ -1335,6 +1456,3 @@ export function createJsonArrayAppendTool(
   };
 }
 
-/**
- * Get JSON object keys
- */

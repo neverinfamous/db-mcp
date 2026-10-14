@@ -1,5 +1,5 @@
 import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
-import { parseJsonValue } from "../../json-utils.js";
+import { isJsonbSupported, parseJsonValue } from "../../json-utils.js";
 /**
  * JSON Query and Aggregation Tools
  *
@@ -38,6 +38,66 @@ import {
   JsonGroupArraySchema,
   JsonGroupObjectSchema,
 } from "../../schemas/json.js";
+import { resolveAliases } from "../../types.js";
+import {
+  resolveConvenienceTableTarget,
+  validateConvenienceTableExists,
+} from "../core/convenience-schemas.js";
+import {
+  quoteTableColumn,
+  normalizeConvenienceConditions,
+} from "../core/convenience.js";
+import { isRecord } from "../../../../utils/type-guards.js";
+
+function resolveConditionsPolymorphism(params: unknown): unknown {
+  if (!isRecord(params)) return params;
+  const target: Record<string, unknown> = { ...params };
+  if (typeof target["conditions"] === "string") {
+    try {
+      const parsed = JSON.parse(target["conditions"]) as unknown;
+      if (!Array.isArray(parsed) && !isRecord(parsed)) {
+        target["whereClause"] = target["conditions"];
+        delete target["conditions"];
+      }
+    } catch {
+      target["whereClause"] = target["conditions"];
+      delete target["conditions"];
+    }
+  } else if (
+    target["whereClause"] !== undefined &&
+    (Array.isArray(target["whereClause"]) || isRecord(target["whereClause"]))
+  ) {
+    target["conditions"] = target["whereClause"];
+    delete target["whereClause"];
+  }
+  return target;
+}
+
+function validateJsonKeysPath(path: string): void {
+  validateJsonPath(path);
+  const unquotedPath = path.replace(
+    /\."(?:[^"\\]|\\.)*"|\.'(?:[^'\\]|\\.)*'/g,
+    "",
+  );
+  if (unquotedPath.includes("[*]")) {
+    throw new ValidationError(
+      "SQLite json_keys does not support wildcard '[*]' paths. Use sqlite_json_each or specify an array index like $[0].",
+      "INVALID_JSON_PATH",
+    );
+  }
+  if (/\[-\d+\]/.test(unquotedPath)) {
+    throw new ValidationError(
+      "SQLite json_keys does not support negative array indices like $[-1]. Use $[#-1] to index from the end of an array.",
+      "INVALID_JSON_PATH",
+    );
+  }
+  if (unquotedPath.includes("[#]")) {
+    throw new ValidationError(
+      "SQLite json_keys does not support '[#]' append paths. Use $[#-1] to reference the last element of an array.",
+      "INVALID_JSON_PATH",
+    );
+  }
+}
 
 export function createJsonKeysTool(adapter: SqliteAdapter): ToolDefinition {
   return {
@@ -54,49 +114,107 @@ export function createJsonKeysTool(adapter: SqliteAdapter): ToolDefinition {
       let input;
 
       try {
-        input = JsonKeysSchema.parse(params);
+        let aliasedParams = resolveConditionsPolymorphism(
+          resolveAliases(params, {
+            tableName: "table",
+            name: "table",
+            columnName: "column",
+            col: "column",
+            jsonPath: "path",
+            objectPath: "path",
+            targetPath: "path",
+            selectPath: "path",
+            selectPaths: "path",
+            paths: "path",
+            expr: "path",
+            expression: "path",
+            condition: "conditions",
+            filter: "conditions",
+            where: "whereClause",
+          }),
+        );
+        if (
+          isRecord(aliasedParams) &&
+          Array.isArray(aliasedParams["path"]) &&
+          aliasedParams["path"].length === 1 &&
+          typeof aliasedParams["path"][0] === "string"
+        ) {
+          aliasedParams = {
+            ...aliasedParams,
+            path: aliasedParams["path"][0],
+          };
+        }
+        input = JsonKeysSchema.parse(aliasedParams);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
 
       try {
-        // Validate and quote identifiers
-        const table = quoteIdentifier(input.table);
-        const column = quoteIdentifier(input.column);
+        const path = input.path ?? "$";
+        validateJsonKeysPath(path);
+
+        const tableError = await validateConvenienceTableExists(
+          adapter,
+          input.table,
+        );
+        if (tableError) return tableError;
+
+        const resolvedTarget = await resolveConvenienceTableTarget(
+          adapter,
+          input.table,
+        );
+        const safeTable = resolvedTarget.safeTable;
+        const safeColumn = quoteTableColumn(input.column, resolvedTarget.table);
         await validateColumnExists(adapter, input.table, input.column);
 
-        const path = input.path ?? "$";
-        validateJsonPath(path);
+        if (input.conditions) {
+          for (const cond of input.conditions) {
+            if (!cond.isExpression) {
+              quoteTableColumn(cond.column, resolvedTarget.table);
+              await validateColumnExists(adapter, input.table, cond.column);
+            }
+          }
+        }
+        const normalizedConditions = input.conditions
+          ? normalizeConvenienceConditions(
+              input.conditions,
+              resolvedTarget.table,
+            )
+          : undefined;
 
-        const health = typeof adapter.getHealth === 'function' ? await adapter.getHealth() : { version: '3.46.0' };
+        const health =
+          typeof adapter.getHealth === "function"
+            ? await adapter.getHealth()
+            : { version: "3.46.0" };
         const version = health.version || "0.0.0";
-        let jsonValidCond = `json_valid(${column}) = 1`;
+        let jsonValidCond = `COALESCE(json_valid(${safeColumn}), 0) = 1`;
         const match = /^(\d+)\.(\d+)/.exec(version);
-        if (match) {
+        if (match && isJsonbSupported()) {
           const major = parseInt(match[1] || "0", 10);
           const minor = parseInt(match[2] || "0", 10);
-          if (major > 3 || (major === 3 && minor >= 46)) {
-            jsonValidCond = `json_valid(${column}, 5) = 1`;
-          } else if (major === 3 && minor === 45) {
-            jsonValidCond = `json_error_position(${column}) = 0`;
+          if (major > 3 || (major === 3 && minor >= 45)) {
+            jsonValidCond = `COALESCE(json_valid(${safeColumn}, 9), 0) = 1`;
           }
         }
 
         // Use subquery to avoid ambiguous column when table has a 'key' or 'id' column
         // We gracefully filter out malformed JSON by adding jsonValidCond
         let sql: string;
-        if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
+        if (normalizedConditions || input.whereClause) {
+          const { sql: whereSql, params: whereParams } = buildWhereClause(
+            normalizedConditions,
+            getWhereClause(input),
+          );
           if (whereSql !== "") {
-            sql = `SELECT DISTINCT json_each.key FROM (SELECT * FROM ${table} WHERE (${whereSql}) AND ${jsonValidCond} LIMIT -1 OFFSET 0) AS t CROSS JOIN json_each(t.${column}, ?) WHERE typeof(json_each.key) IN ('text', 'integer')`;
+            sql = `SELECT DISTINCT json_each.key FROM (SELECT * FROM ${safeTable} WHERE (${whereSql}) AND ${jsonValidCond} LIMIT -1 OFFSET 0) AS t CROSS JOIN json_each(t.${safeColumn}, ?) WHERE typeof(json_each.key) IN ('text', 'integer')`;
             queryParams.push(...whereParams, path);
           } else {
-            sql = `SELECT DISTINCT json_each.key FROM (SELECT * FROM ${table} WHERE ${jsonValidCond} LIMIT -1 OFFSET 0) AS t CROSS JOIN json_each(t.${column}, ?) WHERE typeof(json_each.key) IN ('text', 'integer')`;
+            sql = `SELECT DISTINCT json_each.key FROM (SELECT * FROM ${safeTable} WHERE ${jsonValidCond} LIMIT -1 OFFSET 0) AS t CROSS JOIN json_each(t.${safeColumn}, ?) WHERE typeof(json_each.key) IN ('text', 'integer')`;
             queryParams.push(path);
           }
         } else {
           // Without WHERE, simpler query avoids 'key' column ambiguity
-          sql = `SELECT DISTINCT json_each.key FROM (SELECT * FROM ${table} WHERE ${jsonValidCond} LIMIT -1 OFFSET 0) AS t CROSS JOIN json_each(t.${column}, ?) WHERE typeof(json_each.key) IN ('text', 'integer')`;
+          sql = `SELECT DISTINCT json_each.key FROM (SELECT * FROM ${safeTable} WHERE ${jsonValidCond} LIMIT -1 OFFSET 0) AS t CROSS JOIN json_each(t.${safeColumn}, ?) WHERE typeof(json_each.key) IN ('text', 'integer')`;
           queryParams.push(path);
         }
 

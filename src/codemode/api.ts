@@ -1178,7 +1178,9 @@ function normalizeParams(
     methodName === "type" ||
     scopedKey === "json.type" ||
     methodName === "arrayLength" ||
-    scopedKey === "json.arrayLength"
+    scopedKey === "json.arrayLength" ||
+    methodName === "keys" ||
+    scopedKey === "json.keys"
   ) {
     const dynamicMapping: string[] = ["table", "column"];
     const restKeys = ["path", "conditions", "limit", "offset"];
@@ -1203,6 +1205,70 @@ function normalizeParams(
         !dynamicMapping.includes("conditions")
       ) {
         dynamicMapping.push("path");
+      } else if (!dynamicMapping.includes("conditions")) {
+        dynamicMapping.push("conditions");
+      } else {
+        const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+        if (fallback !== undefined) dynamicMapping.push(fallback);
+      }
+    }
+    effectiveParamMapping = dynamicMapping;
+  }
+
+  if (
+    methodName === "arrayAppend" ||
+    scopedKey === "json.arrayAppend" ||
+    methodName === "append" ||
+    scopedKey === "json.append"
+  ) {
+    const isStringOrSinglePathArray =
+      typeof args[2] === "string" ||
+      args[2] === undefined ||
+      (Array.isArray(args[2]) &&
+        args[2].length === 1 &&
+        typeof args[2][0] === "string");
+    const isFourArgOmittedPathWithOptions =
+      args.length === 4 &&
+      typeof args[2] === "string" &&
+      !args[2].trim().startsWith("$") &&
+      isRecord(args[3]) &&
+      ("conditions" in args[3] ||
+        "condition" in args[3] ||
+        "filter" in args[3] ||
+        "where" in args[3] ||
+        "whereClause" in args[3] ||
+        "where_clause" in args[3] ||
+        "expectedVersion" in args[3] ||
+        "expected_version" in args[3] ||
+        "version" in args[3] ||
+        "path" in args[3] ||
+        "jsonPath" in args[3] ||
+        "arrayPath" in args[3] ||
+        "targetPath" in args[3]) &&
+      !(
+        "value" in args[3] ||
+        "newValue" in args[3] ||
+        "new_value" in args[3] ||
+        "data" in args[3] ||
+        "item" in args[3] ||
+        "element" in args[3]
+      );
+    const omitsPath =
+      args.length === 3 ||
+      !isStringOrSinglePathArray ||
+      isFourArgOmittedPathWithOptions;
+    const dynamicMapping: string[] = omitsPath
+      ? ["table", "column", "value"]
+      : ["table", "column", "path", "value"];
+    const startIdx = omitsPath ? 3 : 4;
+    const restKeys = ["conditions", "expectedVersion"];
+    for (let i = startIdx; i < args.length; i++) {
+      const arg = args[i];
+      if (
+        typeof arg === "number" &&
+        !dynamicMapping.includes("expectedVersion")
+      ) {
+        dynamicMapping.push("expectedVersion");
       } else if (!dynamicMapping.includes("conditions")) {
         dynamicMapping.push("conditions");
       } else {
@@ -1490,7 +1556,12 @@ function normalizeParams(
       if (key === "value") {
         if (
           ("sets" in arg && Array.isArray(arg.sets)) ||
-          (("value" in arg || "newValue" in arg || "new_value" in arg) &&
+          (("value" in arg ||
+            "newValue" in arg ||
+            "new_value" in arg ||
+            "data" in arg ||
+            "item" in arg ||
+            "element" in arg) &&
             ("conditions" in arg ||
               "condition" in arg ||
               "filter" in arg ||
@@ -1499,7 +1570,11 @@ function normalizeParams(
               "where_clause" in arg ||
               "expectedVersion" in arg ||
               "expected_version" in arg ||
-              "version" in arg))
+              "version" in arg ||
+              "path" in arg ||
+              "jsonPath" in arg ||
+              "arrayPath" in arg ||
+              "targetPath" in arg))
         ) {
           break; // It contains tool options rather than the JSON value itself
         }
@@ -1577,6 +1652,8 @@ function normalizeParams(
                     "jsonPath",
                     "jsonPaths",
                     "arrayPath",
+                    "objectPath",
+                    "targetPath",
                     "expr",
                     "expression",
                     "keys",
@@ -1614,6 +1691,8 @@ function normalizeParams(
                     "data",
                     "value",
                     "newValue",
+                    "item",
+                    "element",
                     "values",
                     "set",
                     "sets",

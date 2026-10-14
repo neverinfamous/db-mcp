@@ -373,67 +373,91 @@ export const JsonArrayLengthSchema = z.object({
 });
 
 export const JsonArrayAppendSchema = z.object({
-  table: z.string().describe("Table name"),
-  column: z.string().describe("JSON column name"),
+  table: z
+    .string()
+    .min(1, "Table name is required")
+    .refine((t) => t.trim().length > 0, {
+      message: "Table name cannot be empty",
+    })
+    .describe("Table name"),
+  column: z
+    .string()
+    .min(1, "Column name is required")
+    .refine((c) => c.trim().length > 0, {
+      message: "Column name cannot be empty",
+    })
+    .describe("JSON column name"),
   path: z.string().optional().describe("Path to array (defaults to $)"),
   value: z.unknown().describe("Value to append"),
   conditions: z
     .preprocess(
       normalizeConditions,
-      z.array(WhereConditionSchema).optional(),
+      z
+        .array(WhereConditionSchema)
+        .min(1, "conditions cannot be empty when provided")
+        .optional(),
     )
     .describe("Optional WHERE conditions"),
   whereClause: z
     .string()
+    .refine((w) => w.trim().length > 0, {
+      message: "WHERE clause cannot be empty",
+    })
     .optional()
     .describe("Deprecated: Use conditions instead"),
   expectedVersion: z.preprocess(
-    (val: unknown): unknown => {
-      if (typeof val === "string") {
-        if (val.trim() === "") return undefined;
-        const num = Number(val);
-        return isNaN(num) ? val : num;
-      }
-      return val;
-    },
-    z.number().optional().describe("Expected version for optimistic concurrency control"),
+    coerceDecimalInteger,
+    z
+      .number()
+      .int({ message: "Must be an integer" })
+      .min(1, { message: "expectedVersion must be at least 1" })
+      .refine((n) => Number.isSafeInteger(n) && n < Number.MAX_SAFE_INTEGER, {
+        message:
+          "expectedVersion must be a safe integer less than MAX_SAFE_INTEGER",
+      })
+      .optional()
+      .describe("Expected version for optimistic concurrency control"),
   ),
 });
 
 export const JsonKeysSchema = z.object({
-  table: z.string().describe("Table name"),
-  column: z.string().describe("JSON column name"),
+  table: z
+    .string()
+    .min(1, "Table name is required")
+    .refine((t) => t.trim().length > 0, {
+      message: "Table name cannot be empty",
+    })
+    .describe("Table name"),
+  column: z
+    .string()
+    .min(1, "Column name is required")
+    .refine((c) => c.trim().length > 0, {
+      message: "Column name cannot be empty",
+    })
+    .describe("JSON column name"),
   path: z.string().optional().describe("Path to object (defaults to $)"),
   conditions: z
     .preprocess(
       normalizeConditions,
-      z.array(WhereConditionSchema).optional(),
+      z
+        .array(WhereConditionSchema)
+        .min(1, "conditions cannot be empty when provided")
+        .optional(),
     )
     .describe("Optional WHERE conditions"),
   whereClause: z
     .string()
+    .refine((w) => w.trim().length > 0, {
+      message: "WHERE clause cannot be empty",
+    })
     .optional()
     .describe("Deprecated: Use conditions instead"),
   limit: z.preprocess(
-    (val: unknown): unknown => {
-      if (typeof val === "string") {
-        if (val.trim() === "") return undefined;
-        const num = Number(val);
-        return isNaN(num) ? val : num;
-      }
-      return val;
-    },
+    coerceDecimalInteger,
     z.number().int().min(1).max(10000).optional().default(100),
   ),
   offset: z.preprocess(
-    (val: unknown): unknown => {
-      if (typeof val === "string") {
-        if (val.trim() === "") return undefined;
-        const num = Number(val);
-        return isNaN(num) ? val : num;
-      }
-      return val;
-    },
+    coerceDecimalInteger,
     z.number().int().min(0).optional().default(0),
   ),
 });
