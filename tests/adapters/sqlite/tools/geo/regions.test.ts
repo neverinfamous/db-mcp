@@ -141,6 +141,101 @@ describe("Geo Tools - Regions", () => {
       expect(result.success).toBe(true);
       expect(result.rowCount).toBe(0);
     });
+    it("should support antimeridian crossing (minLon > maxLon) and parameter aliases", async () => {
+      await adapter.executeWriteQuery(`
+        INSERT INTO locations (name, latitude, longitude) VALUES
+          ('Fiji East', -18.14, 178.44),
+          ('Samoa West', -13.83, -171.76)
+      `);
+
+      const result = (await getTool().handler(
+        {
+          table: "locations",
+          lat: "latitude",
+          lon: "longitude",
+          minLatitude: -25.0,
+          maxLatitude: -10.0,
+          minLongitude: 170.0,
+          maxLongitude: -170.0,
+          whereClause: "   ",
+        },
+        mockContext,
+      )) as {
+        success: boolean;
+        rowCount: number;
+        results: { name: string }[];
+      };
+
+      expect(result.success).toBe(true);
+      expect(result.rowCount).toBe(2);
+      expect(result.results).toHaveLength(2);
+    });
+
+    it("should select real distance column or reject missing distance column in returnColumns", async () => {
+      const missingDist = (await getTool().handler(
+        {
+          table: "locations",
+          latColumn: "latitude",
+          lonColumn: "longitude",
+          minLat: 40.0,
+          maxLat: 41.0,
+          minLon: -75.0,
+          maxLon: -73.0,
+          returnColumns: ["id", "distance"],
+        },
+        mockContext,
+      )) as { success: boolean; code: string };
+
+      expect(missingDist.success).toBe(false);
+      expect(missingDist.code).toBe("COLUMN_NOT_FOUND");
+
+      const wildcardWithBad = (await getTool().handler(
+        {
+          table: "locations",
+          latColumn: "latitude",
+          lonColumn: "longitude",
+          minLat: 40.0,
+          maxLat: 41.0,
+          minLon: -75.0,
+          maxLon: -73.0,
+          returnColumns: ["*", "bad_col"],
+        },
+        mockContext,
+      )) as { success: boolean; code: string };
+
+      expect(wildcardWithBad.success).toBe(false);
+      expect(wildcardWithBad.code).toBe("COLUMN_NOT_FOUND");
+    });
+
+    it("should reject malformed numeric strings in coordinate columns", async () => {
+      await adapter.executeWriteQuery(
+        `CREATE TABLE dirty_coords (id INTEGER PRIMARY KEY, lat ANY, lon ANY)`,
+      );
+      await adapter.executeWriteQuery(`
+        INSERT INTO dirty_coords (lat, lon) VALUES
+          (40.75, -73.98),
+          ('40-74', '-73.98'),
+          ('40.75.1', '-73.98'),
+          ('--40.75', '-73.98'),
+          ('40.75e', '-73.98')
+      `);
+
+      const result = (await getTool().handler(
+        {
+          table: "dirty_coords",
+          latColumn: "lat",
+          lonColumn: "lon",
+          minLat: 40.0,
+          maxLat: 41.0,
+          minLon: -75.0,
+          maxLon: -73.0,
+        },
+        mockContext,
+      )) as { success: boolean; rowCount: number };
+
+      expect(result.success).toBe(true);
+      expect(result.rowCount).toBe(1);
+    });
   });
 
   describe("sqlite_geo_cluster", () => {
@@ -289,5 +384,105 @@ describe("Geo Tools - Regions", () => {
       expect(result.success).toBe(false);
       expect(result.error).toContain("nonexistent_lat");
     });
+
+    it("should fold antimeridian and preserve Prime Meridian continuity", async () => {
+      await adapter.executeWriteQuery(
+        `CREATE TABLE meridian_points (id INTEGER PRIMARY KEY, lat REAL, lon REAL)`,
+      );
+      await adapter.executeWriteQuery(`
+        INSERT INTO meridian_points (lat, lon) VALUES
+          (0.0, 179.98),
+          (0.0, -179.98),
+          (51.5, 0.05),
+          (51.5, -0.05)
+      `);
+
+      const antimeridianRes = (await getTool().handler(
+        {
+          table: "meridian_points",
+          lat: "lat",
+          lon: "lon",
+          cellSize: 0.1,
+          whereClause: "lat = 0.0",
+        },
+        mockContext,
+      )) as {
+        success: boolean;
+        clusters: {
+          pointCount: number;
+          center: { latitude: number; longitude: number };
+        }[];
+      };
+
+      expect(antimeridianRes.success).toBe(true);
+      expect(antimeridianRes.clusters).toHaveLength(1);
+      expect(antimeridianRes.clusters[0].pointCount).toBe(2);
+      expect(Math.abs(antimeridianRes.clusters[0].center.longitude)).toBe(180);
+
+      const primeMeridianRes = (await getTool().handler(
+        {
+          table: "meridian_points",
+          latColumn: "lat",
+          lonColumn: "lon",
+          gridSize: 7,
+          whereClause: "lat > 50.0",
+        },
+        mockContext,
+      )) as {
+        success: boolean;
+        clusters: {
+          pointCount: number;
+          center: { latitude: number; longitude: number };
+        }[];
+      };
+
+      expect(primeMeridianRes.success).toBe(true);
+      expect(primeMeridianRes.clusters).toHaveLength(1);
+      expect(primeMeridianRes.clusters[0].pointCount).toBe(2);
+      expect(primeMeridianRes.clusters[0].center.longitude).toBe(0);
+    });
+
+    it("should isolate CTE columns from user columns named grid_lat, grid_lon, _geo_lat, _geo_lon", async () => {
+      await adapter.executeWriteQuery(`
+        CREATE TABLE shadow_cols (
+          id INTEGER PRIMARY KEY,
+          latitude REAL,
+          longitude REAL,
+          grid_lat TEXT,
+          grid_lon TEXT,
+          _geo_lat TEXT,
+          _geo_lon TEXT
+        )
+      `);
+      await adapter.executeWriteQuery(`
+        INSERT INTO shadow_cols (latitude, longitude, grid_lat, grid_lon, _geo_lat, _geo_lon) VALUES
+          (40.75, -73.98, 'bad_grid_1', 'bad_lon_1', 'bad_lat_1', 'bad_lon_1'),
+          (40.76, -73.99, 'bad_grid_2', 'bad_lon_2', 'bad_lat_2', 'bad_lon_2')
+      `);
+
+      const result = (await getTool().handler(
+        {
+          table: "shadow_cols",
+          latColumn: "latitude",
+          lonColumn: "longitude",
+          gridSize: 1.0,
+          whereClause: "   ",
+        },
+        mockContext,
+      )) as {
+        success: boolean;
+        clusters: {
+          pointCount: number;
+          center: { latitude: number; longitude: number };
+        }[];
+      };
+
+      expect(result.success).toBe(true);
+      expect(result.clusters).toHaveLength(1);
+      expect(result.clusters[0].pointCount).toBe(2);
+      expect(result.clusters[0].center.latitude).toBeCloseTo(40.755, 3);
+      expect(result.clusters[0].center.longitude).toBeCloseTo(-73.985, 3);
+    });
   });
 });
+

@@ -129,7 +129,8 @@ export function parseCoordinateValue(
  * SQLite's `CAST('' AS REAL) = 0.0` and `CAST('abc' AS REAL) = 0.0` coercion).
  */
 export function numericCoordSqlFilter(safeCol: string): string {
-  return `(${safeCol} IS NOT NULL AND (typeof(${safeCol}) IN ('integer', 'real') OR (typeof(${safeCol}) = 'text' AND TRIM(${safeCol}) != '' AND TRIM(${safeCol}) NOT GLOB '*[^0-9.+-eE]*' AND TRIM(${safeCol}) GLOB '*[0-9]*')))`;
+  const s = `TRIM(${safeCol})`;
+  return `(${safeCol} IS NOT NULL AND (typeof(${safeCol}) IN ('integer', 'real') OR (typeof(${safeCol}) = 'text' AND ${s} != '' AND ${s} NOT GLOB '*[^0-9.+-eE]*' AND ${s} GLOB '*[0-9]*' AND ${s} NOT GLOB '*.*.*' AND ${s} NOT GLOB '*[eE]*[eE]*' AND ${s} NOT GLOB '*[eE]*.*' AND ${s} NOT GLOB '[eE]*' AND ${s} NOT GLOB '[-+][eE]*' AND ${s} NOT GLOB '.[eE]*' AND ${s} NOT GLOB '[-+].[eE]*' AND ${s} NOT GLOB '*[eE+-]' AND REPLACE(REPLACE(REPLACE(REPLACE(SUBSTR(${s}, 2), 'e+', 'e'), 'e-', 'e'), 'E+', 'E'), 'E-', 'E') NOT GLOB '*[+-]*')))`;
 }
 
 /**
@@ -206,7 +207,11 @@ export async function resolveGeoTableAndColumns(
 
   if (returnColumns !== undefined) {
     for (const col of returnColumns) {
-      if (col !== "*" && col.toLowerCase() !== "distance") {
+      const trimmedCol = col.trim();
+      if (
+        trimmedCol !== "*" &&
+        (!includeCoordColsInSelect || trimmedCol.toLowerCase() !== "distance")
+      ) {
         validateGeoIdentifierSyntax(col, "column");
       }
     }
@@ -222,9 +227,7 @@ export async function resolveGeoTableAndColumns(
   const resolvedTable = tableCheck.table;
 
   const safeTable =
-    schema !== "" &&
-    schema.toLowerCase() !== "main" &&
-    schema.toLowerCase() !== "temp"
+    schema !== ""
       ? `${quoteSingleIdentifier(schema)}.${quoteSingleIdentifier(resolvedTable)}`
       : quoteSingleIdentifier(resolvedTable);
 
@@ -265,18 +268,22 @@ export async function resolveGeoTableAndColumns(
 
   const resolveActualColumn = (colRef: string): string => {
     const rawUnquoted = unquoteIdentifier(colRef);
-    const directMatch = colMap.get(rawUnquoted.toLowerCase());
+    const directMatch =
+      colMap.get(rawUnquoted.toLowerCase()) ??
+      colMap.get(unquoteIdentifier(colRef.trim()).trim().toLowerCase());
     if (directMatch !== undefined) {
       return directMatch;
     }
 
-    const colParsed = parseTableReference(colRef);
+    const colParsed = parseTableReference(colRef.trim());
     if (
       colParsed.schema !== undefined &&
       colParsed.schema !== "" &&
       colParsed.schema.toLowerCase() === resolvedTable.toLowerCase()
     ) {
-      const tableQualMatch = colMap.get(colParsed.table.toLowerCase());
+      const tableQualMatch =
+        colMap.get(colParsed.table.toLowerCase()) ??
+        colMap.get(colParsed.table.trim().toLowerCase());
       if (tableQualMatch !== undefined) {
         return tableQualMatch;
       }
@@ -319,39 +326,30 @@ export async function resolveGeoTableAndColumns(
   let stripLon = false;
 
   if (returnColumns !== undefined && returnColumns.length > 0) {
+    const nonWildcardCols = returnColumns.filter((c) => c.trim() !== "*");
+    const colsToResolve = includeCoordColsInSelect
+      ? nonWildcardCols.filter((c) => c.trim().toLowerCase() !== "distance")
+      : nonWildcardCols;
+    const resolvedReturnActual = colsToResolve.map((c) =>
+      resolveActualColumn(c),
+    );
     const hasWildcard = returnColumns.some((c) => c.trim() === "*");
     if (!hasWildcard) {
-      const nonDistanceCols = returnColumns.filter(
-        (c) => c.toLowerCase() !== "distance",
-      );
-      const resolvedReturnActual = nonDistanceCols.map((c) =>
-        resolveActualColumn(c),
-      );
       const requestedLower = new Set(
         resolvedReturnActual.map((c) => c.toLowerCase()),
       );
 
+      const colsToSelect = includeCoordColsInSelect
+        ? [...resolvedReturnActual, actualLatKey, actualLonKey]
+        : resolvedReturnActual;
       if (includeCoordColsInSelect) {
         stripLat = !requestedLower.has(actualLatKey.toLowerCase());
         stripLon = !requestedLower.has(actualLonKey.toLowerCase());
+      }
+      if (colsToSelect.length > 0) {
         const seenLower = new Set<string>();
         const selectActual: string[] = [];
-        for (const col of [
-          ...resolvedReturnActual,
-          actualLatKey,
-          actualLonKey,
-        ]) {
-          const lower = col.toLowerCase();
-          if (!seenLower.has(lower)) {
-            seenLower.add(lower);
-            selectActual.push(quoteSingleIdentifier(col));
-          }
-        }
-        selectCols = selectActual.join(", ");
-      } else if (resolvedReturnActual.length > 0) {
-        const seenLower = new Set<string>();
-        const selectActual: string[] = [];
-        for (const col of resolvedReturnActual) {
+        for (const col of colsToSelect) {
           const lower = col.toLowerCase();
           if (!seenLower.has(lower)) {
             seenLower.add(lower);
@@ -363,10 +361,8 @@ export async function resolveGeoTableAndColumns(
     }
   }
 
-  const resolveColumnSql = (colRef: string): string => {
-    const actual = resolveActualColumn(colRef);
-    return quoteSingleIdentifier(actual);
-  };
+  const resolveColumnSql = (colRef: string): string =>
+    quoteSingleIdentifier(resolveActualColumn(colRef));
 
   return {
     safeTable,
@@ -409,12 +405,17 @@ export function resolveGeoTableAliases(params: unknown): unknown {
     lngCol: "lonColumn",
     lngColumn: "lonColumn",
     longitudeColumn: "lonColumn",
-    lat: "centerLat",
-    latitude: "centerLat",
-    lon: "centerLon",
-    lng: "centerLon",
-    longitude: "centerLon",
     centerLng: "centerLon",
+    minLatitude: "minLat",
+    maxLatitude: "maxLat",
+    minLongitude: "minLon",
+    minLng: "minLon",
+    maxLongitude: "maxLon",
+    maxLng: "maxLon",
+    grid: "gridSize",
+    cellSize: "gridSize",
+    size: "gridSize",
+    resolution: "gridSize",
     selectColumns: "returnColumns",
     columns: "returnColumns",
   });
@@ -423,5 +424,70 @@ export function resolveGeoTableAliases(params: unknown): unknown {
     filter: "conditions",
     where: "whereClause",
   });
+
+  if (
+    typeof aliased === "object" &&
+    aliased !== null &&
+    !Array.isArray(aliased)
+  ) {
+    const rec = { ...(aliased as Record<string, unknown>) };
+    const isColumnName = (v: unknown): boolean =>
+      typeof v === "string" &&
+      v.trim() !== "" &&
+      !DECIMAL_NUMBER_REGEX.test(v.trim());
+
+    for (const k of ["lat", "latitude"]) {
+      if (rec[k] !== undefined) {
+        if (rec["latColumn"] === undefined && isColumnName(rec[k])) {
+          rec["latColumn"] = rec[k];
+          rec[k] = undefined;
+        } else if (rec["centerLat"] === undefined) {
+          rec["centerLat"] = rec[k];
+          rec[k] = undefined;
+        }
+      }
+    }
+    for (const k of ["lon", "lng", "longitude"]) {
+      if (rec[k] !== undefined) {
+        if (rec["lonColumn"] === undefined && isColumnName(rec[k])) {
+          rec["lonColumn"] = rec[k];
+          rec[k] = undefined;
+        } else if (rec["centerLon"] === undefined) {
+          rec["centerLon"] = rec[k];
+          rec[k] = undefined;
+        }
+      }
+    }
+
+    if (typeof rec["conditions"] === "string") {
+      let isJsonObjOrArr = false;
+      try {
+        const parsed = JSON.parse(rec["conditions"]) as unknown;
+        isJsonObjOrArr =
+          Array.isArray(parsed) ||
+          (typeof parsed === "object" && parsed !== null);
+      } catch {
+        // Raw SQL WHERE string
+      }
+      if (!isJsonObjOrArr) {
+        if (rec["whereClause"] === undefined) {
+          rec["whereClause"] = rec["conditions"];
+        }
+        delete rec["conditions"];
+      }
+    } else if (
+      rec["whereClause"] !== undefined &&
+      typeof rec["whereClause"] === "object" &&
+      rec["whereClause"] !== null
+    ) {
+      if (rec["conditions"] === undefined) {
+        rec["conditions"] = rec["whereClause"];
+      }
+      delete rec["whereClause"];
+    }
+
+    return rec;
+  }
+
   return aliased;
 }

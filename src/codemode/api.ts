@@ -600,16 +600,22 @@ function normalizeParams(
     ];
     if (args.length > 6) {
       const dynamicMapping = [...baseNearby];
-      const restKeys = ["unit", "limit", "returnColumns"];
+      const restKeys = ["unit", "limit", "returnColumns", "conditions"];
       for (let i = 6; i < args.length; i++) {
         const arg = args[i];
         if (typeof arg === "number" && !dynamicMapping.includes("limit")) {
           dynamicMapping.push("limit");
         } else if (
           Array.isArray(arg) &&
+          arg.every((item) => typeof item === "string") &&
           !dynamicMapping.includes("returnColumns")
         ) {
           dynamicMapping.push("returnColumns");
+        } else if (
+          Array.isArray(arg) &&
+          !dynamicMapping.includes("conditions")
+        ) {
+          dynamicMapping.push("conditions");
         } else if (
           typeof arg === "string" &&
           !dynamicMapping.includes("unit")
@@ -625,16 +631,14 @@ function normalizeParams(
   }
 
   if (
-    (methodName === "boundingBox" ||
-      scopedKey === "geo.boundingBox" ||
-      methodName === "bbox" ||
-      scopedKey === "geo.bbox" ||
-      methodName === "geoBoundingBox" ||
-      scopedKey === "geo.geoBoundingBox") &&
-    args.length >= 8 &&
-    Array.isArray(args[7])
+    methodName === "boundingBox" ||
+    scopedKey === "geo.boundingBox" ||
+    methodName === "bbox" ||
+    scopedKey === "geo.bbox" ||
+    methodName === "geoBoundingBox" ||
+    scopedKey === "geo.geoBoundingBox"
   ) {
-    effectiveParamMapping = [
+    const baseBbox = [
       "table",
       "latColumn",
       "lonColumn",
@@ -642,9 +646,68 @@ function normalizeParams(
       "maxLat",
       "minLon",
       "maxLon",
-      "returnColumns",
-      "limit",
     ];
+    if (args.length > 7) {
+      const dynamicMapping = [...baseBbox];
+      const restKeys = ["limit", "returnColumns", "conditions"];
+      for (let i = 7; i < args.length; i++) {
+        const arg = args[i];
+        if (typeof arg === "number" && !dynamicMapping.includes("limit")) {
+          dynamicMapping.push("limit");
+        } else if (
+          Array.isArray(arg) &&
+          arg.every((item) => typeof item === "string") &&
+          !dynamicMapping.includes("returnColumns")
+        ) {
+          dynamicMapping.push("returnColumns");
+        } else if (
+          (Array.isArray(arg) || typeof arg === "string") &&
+          !dynamicMapping.includes("conditions")
+        ) {
+          dynamicMapping.push("conditions");
+        } else {
+          const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
+        }
+      }
+      effectiveParamMapping = dynamicMapping;
+    }
+  }
+
+  if (
+    methodName === "cluster" ||
+    scopedKey === "geo.cluster" ||
+    methodName === "geoCluster" ||
+    scopedKey === "geo.geoCluster"
+  ) {
+    const baseCluster = ["table", "latColumn", "lonColumn"];
+    if (args.length > 3) {
+      const dynamicMapping = [...baseCluster];
+      const restKeys = ["gridSize", "limit", "conditions"];
+      for (let i = 3; i < args.length; i++) {
+        const arg = args[i];
+        if (typeof arg === "number") {
+          if (!dynamicMapping.includes("gridSize")) {
+            dynamicMapping.push("gridSize");
+          } else if (!dynamicMapping.includes("limit")) {
+            dynamicMapping.push("limit");
+          } else if (!dynamicMapping.includes("conditions")) {
+            dynamicMapping.push("conditions");
+          }
+        } else if (
+          (Array.isArray(arg) ||
+            (typeof arg === "string" &&
+              (arg.trim() === "" || isNaN(Number(arg.trim()))))) &&
+          !dynamicMapping.includes("conditions")
+        ) {
+          dynamicMapping.push("conditions");
+        } else {
+          const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
+        }
+      }
+      effectiveParamMapping = dynamicMapping;
+    }
   }
 
   let posCount = 0;
@@ -735,6 +798,22 @@ function normalizeParams(
                     "vectorColumn",
                     "queryVector",
                     "selectColumns",
+                    "returnColumns",
+                    "columns",
+                    "gridSize",
+                    "grid",
+                    "cellSize",
+                    "size",
+                    "resolution",
+                    "minLat",
+                    "maxLat",
+                    "minLon",
+                    "maxLon",
+                    "centerLat",
+                    "centerLon",
+                    "radius",
+                    "latColumn",
+                    "lonColumn",
                     "expectedVersion",
                     "version",
                     "data",

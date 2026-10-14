@@ -412,61 +412,27 @@ function createGeoClusterTool(adapter: SqliteAdapter): ToolDefinition {
 
         const sql = `
 WITH normalized_points AS (
-  SELECT 
-    *,
-    CAST(${target.safeLatCol} AS REAL) as _geo_lat,
-    CAST(${target.safeLonCol} AS REAL) as _geo_lon,
-    CASE WHEN CAST(${target.safeLonCol} AS REAL) < 0 THEN CAST(${target.safeLonCol} AS REAL) + 360 ELSE CAST(${target.safeLonCol} AS REAL) END as lon_360
-  FROM ${target.safeTable}
-  ${whereSection}
+  SELECT CAST(${target.safeLatCol} AS REAL) as _geo_lat, CAST(${target.safeLonCol} AS REAL) as _geo_lon, CAST(? AS REAL) as _g
+  FROM ${target.safeTable} ${whereSection}
 ),
 gridded_points AS (
-  SELECT
-    *,
-    ROUND(_geo_lat / ?) * ? as grid_lat,
-    CASE 
-      WHEN ROUND(lon_360 / ?) * ? >= 360 THEN ROUND(lon_360 / ?) * ? - 360 
-      ELSE ROUND(lon_360 / ?) * ? 
-    END as grid_lon_360
+  SELECT _geo_lat, _geo_lon,
+    CASE WHEN _g >= 180.0 OR ROUND(_geo_lat / _g) * _g = 0 THEN 0.0 ELSE ROUND(_geo_lat / _g) * _g END as grid_lat,
+    CASE WHEN _g >= 360.0 THEN 0.0
+      WHEN ABS(_geo_lon) >= 180.0 - (_g / 2.0) OR ROUND(_geo_lon / _g) * _g <= -180.0 OR ROUND(_geo_lon / _g) * _g >= 180.0 THEN 180.0
+      WHEN ROUND(_geo_lon / _g) * _g = 0 THEN 0.0
+      ELSE ROUND(_geo_lon / _g) * _g END as grid_lon
   FROM normalized_points
-),
-final_grid AS (
-  SELECT
-    *,
-    CASE WHEN grid_lon_360 > 180 THEN grid_lon_360 - 360 ELSE grid_lon_360 END as grid_lon
-  FROM gridded_points
 )
-SELECT 
-  grid_lat,
-  grid_lon,
-  COUNT(*) as point_count,
-  AVG(_geo_lat) as center_lat,
-  AVG(
-    CASE 
-      WHEN grid_lon > 90 AND _geo_lon < 0 THEN _geo_lon + 360
-      WHEN grid_lon < -90 AND _geo_lon > 0 THEN _geo_lon - 360
-      ELSE _geo_lon
-    END
-  ) as center_lon
-FROM final_grid
-GROUP BY grid_lat, grid_lon
-ORDER BY point_count DESC
-LIMIT ?`;
+SELECT grid_lat, grid_lon, COUNT(*) as point_count, AVG(_geo_lat) as center_lat,
+  AVG(CASE WHEN grid_lon > 90 AND _geo_lon < 0 THEN _geo_lon + 360 WHEN grid_lon < -90 AND _geo_lon > 0 THEN _geo_lon - 360 ELSE _geo_lon END) as center_lon
+FROM gridded_points GROUP BY grid_lat, grid_lon ORDER BY point_count DESC, grid_lat ASC, grid_lon ASC LIMIT ?`;
 
-        const finalQueryParams = [
+        const result = await adapter.executeReadQuery(sql, [
+          input.gridSize,
           ...queryParams,
-          input.gridSize,
-          input.gridSize,
-          input.gridSize,
-          input.gridSize,
-          input.gridSize,
-          input.gridSize,
-          input.gridSize,
-          input.gridSize,
           input.limit,
-        ];
-
-        const result = await adapter.executeReadQuery(sql, finalQueryParams);
+        ]);
 
         const rows = result.rows ?? [];
         const n = rows.length;
@@ -479,12 +445,8 @@ LIMIT ?`;
           const row = rows[i];
           if (row !== undefined) {
             let centerLon = Number(row["center_lon"]) || 0;
-            if (centerLon > 180) {
-              centerLon -= 360;
-            } else if (centerLon < -180) {
-              centerLon += 360;
-            }
-
+            if (centerLon > 180) centerLon -= 360;
+            else if (centerLon < -180) centerLon += 360;
             clusters.push({
               clusterId: i + 1,
               center: {
@@ -496,10 +458,7 @@ LIMIT ?`;
           }
         }
 
-        return {
-          success: true,
-          clusters,
-        };
+        return { success: true, clusters };
       } catch (error: unknown) {
         return formatHandlerError(error);
       }

@@ -645,6 +645,7 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
     "maxLon",
     "limit",
     "returnColumns",
+    "conditions",
   ],
   boundingBox: [
     "table",
@@ -656,6 +657,7 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
     "maxLon",
     "limit",
     "returnColumns",
+    "conditions",
   ],
   "geo.bbox": [
     "table",
@@ -667,6 +669,7 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
     "maxLon",
     "limit",
     "returnColumns",
+    "conditions",
   ],
   bbox: [
     "table",
@@ -678,6 +681,7 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
     "maxLon",
     "limit",
     "returnColumns",
+    "conditions",
   ],
   "geo.geoBoundingBox": [
     "table",
@@ -689,6 +693,7 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
     "maxLon",
     "limit",
     "returnColumns",
+    "conditions",
   ],
   geoBoundingBox: [
     "table",
@@ -700,11 +705,12 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
     "maxLon",
     "limit",
     "returnColumns",
+    "conditions",
   ],
-  "geo.cluster": ["table", "latColumn", "lonColumn", "gridSize", "limit"],
-  cluster: ["table", "latColumn", "lonColumn", "gridSize", "limit"],
-  "geo.geoCluster": ["table", "latColumn", "lonColumn", "gridSize", "limit"],
-  geoCluster: ["table", "latColumn", "lonColumn", "gridSize", "limit"],
+  "geo.cluster": ["table", "latColumn", "lonColumn", "gridSize", "limit", "conditions"],
+  cluster: ["table", "latColumn", "lonColumn", "gridSize", "limit", "conditions"],
+  "geo.geoCluster": ["table", "latColumn", "lonColumn", "gridSize", "limit", "conditions"],
+  geoCluster: ["table", "latColumn", "lonColumn", "gridSize", "limit", "conditions"],
   "geo.spatialiteCreateTable": [
     "tableName",
     "geometryColumn",

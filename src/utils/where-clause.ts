@@ -447,7 +447,7 @@ export function buildWhereClause(
     finalSql = clauses.join(" AND ");
   }
 
-  if (whereClause) {
+  if (whereClause && whereClause.trim() !== "") {
     const safeWhere = sanitizeWhereClause(whereClause);
     if (finalSql) {
       finalSql = `${finalSql} AND (${safeWhere})`;
