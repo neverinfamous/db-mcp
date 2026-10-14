@@ -155,6 +155,21 @@ describe("createVerifyBackupTool", () => {
     expect(result.success).toBe(false);
     expect(result.code).toBe("ATTACH_FAILED");
   });
+
+  it("should reject when a transaction is active", async () => {
+    vi.mocked(fs.existsSync).mockReturnValue(true);
+    const adapter = createMockAdapter();
+    adapter.getDatabase = vi.fn().mockReturnValue({ inTransaction: true });
+
+    const tool = createVerifyBackupTool(adapter);
+    const result = (await tool.handler(
+      { backupPath: "/tmp/backup.db" },
+      ctx,
+    )) as any;
+    expect(result.success).toBe(false);
+    expect(result.code).toBe("TRANSACTION_CONFLICT");
+    expect(adapter.rawQuery).not.toHaveBeenCalled();
+  });
 });
 
 // =============================================================================

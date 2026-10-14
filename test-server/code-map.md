@@ -202,6 +202,7 @@ Files that provide shared logic but do **not** register tools:
 | `vector/schemas.ts`              | Zod schemas for vector tools                                                                                                                                               |
 | `vector/tools.ts`                | Vector tool registration barrel                                                                                                                                            |
 | `admin/helpers.ts`               | Admin tool shared utilities                                                                                                                                                |
+| `admin/backup/restore-helpers.ts`| Restore & verify backup helpers (single-pass SQL comment/literal tokenizer, DDL security validation, active transaction guard, system table & contentless FTS5 restoration)|
 | `migration/helpers.ts`           | Migration helper utilities (SHA-256 dedup, version formatting). Migration tools import output schemas directly from `../../schemas/migration.js`.                          |
 | `virtual/helpers.ts`             | Virtual table helper utilities                                                                                                                                             |
 | `introspection/graph/helpers.ts` | FK graph traversal helpers                                                                                                                                                 |

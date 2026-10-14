@@ -1,0 +1,279 @@
+import fs from "node:fs";
+import nodePath from "node:path";
+import type { SqliteAdapter } from "../../../sqlite-adapter.js";
+import {
+  ValidationError,
+  PermissionError,
+  TransactionError,
+} from "../../../../../utils/errors/index.js";
+import {
+  validateSameDirPath,
+  assertSafeIoPath,
+  quoteSingleIdentifier,
+} from "../../../../../utils/index.js";
+import { rowString } from "../../../../../utils/row-accessors.js";
+
+const SQL_TOKEN_REGEX =
+  /'(?:[^']|'')*'|"(?:[^"]|"")*"|\[[^\]]*\]|`(?:[^`]|``)*`|--[^\r\n]*|\/\*[\s\S]*?\*\//g;
+
+/**
+ * Strip SQL comments while replacing string literals and optionally quoted
+ * identifiers with inert placeholders in a single lexical pass.
+ * Prevents '--' or '/*' inside string literals or identifiers from being
+ * misinterpreted as comments.
+ */
+export function stripSqlCommentsAndLiterals(
+  sql: string,
+  preserveQuotedIdentifiers = false,
+): string {
+  return sql.replace(SQL_TOKEN_REGEX, (match) => {
+    if (match.startsWith("--") || match.startsWith("/*")) {
+      return " ";
+    }
+    if (match.startsWith("'")) {
+      return "''";
+    }
+    if (preserveQuotedIdentifiers) {
+      return match;
+    }
+    return '"_id_"';
+  });
+}
+
+/**
+ * Validate DDL to prevent execution of unauthorized or destructive statements
+ * during restore operations.
+ */
+export function validateDdl(
+  sql: string,
+  type: string,
+  name: string,
+  allowTriggers = false,
+): void {
+  const cleanSql = stripSqlCommentsAndLiterals(sql, false);
+  const cleanSqlWithIds = stripSqlCommentsAndLiterals(sql, true);
+
+  if (type === "trigger") {
+    if (!allowTriggers) {
+      throw new ValidationError(
+        `DDL validation failed: trigger restoration is disabled for security reasons. Pass allowTriggers=true if you trust the backup file.`,
+      );
+    }
+    // Ensure triggers do not attempt to target other databases explicitly
+    if (/\bON\s+["'`[]?(?:MAIN|TEMP)["'`\]]?\s*\./i.test(cleanSqlWithIds)) {
+      throw new ValidationError(
+        `DDL validation failed: trigger '${name}' attempts to target a specific database`,
+      );
+    }
+  }
+
+  // Reject potentially destructive or unauthorized statements
+  if (
+    /\bLOAD_EXTENSION\s*\(/i.test(cleanSql) ||
+    /(?:^|;|\bBEGIN\s+)\s*ATTACH\b/i.test(cleanSql) ||
+    /(?:^|;|\bBEGIN\s+)\s*DETACH\b/i.test(cleanSql) ||
+    /(?:^|;)\s*PRAGMA\b/i.test(cleanSql) ||
+    /\b(?:writefile|readfile)\s*\(/i.test(cleanSql) ||
+    /\bsqlite_exec\s*\(/i.test(cleanSql) ||
+    (type !== "trigger" &&
+      /(?:^|;)\s*(?:BEGIN|COMMIT|ROLLBACK)\b/i.test(cleanSql)) ||
+    (type === "trigger" &&
+      /\b(?:BEGIN|ROLLBACK)\s+TRANSACTION\b/i.test(cleanSql)) ||
+    (type === "trigger" && /(?:^|;|\bBEGIN)\s*COMMIT\b/i.test(cleanSql))
+  ) {
+    throw new ValidationError(
+      `DDL validation failed: unauthorized command or function call in ${type} '${name}'`,
+    );
+  }
+}
+
+/**
+ * Ensure no user transaction is currently active on the native SQLite connection.
+ * Attaching and querying a backup inside an active transaction locks the attached
+ * alias into the transaction and prevents DETACH DATABASE in finally.
+ */
+export function assertNoActiveTransaction(
+  adapter: SqliteAdapter,
+  operation: "restore" | "verify",
+): void {
+  if ("getDatabase" in adapter && typeof adapter.getDatabase === "function") {
+    const db: unknown = adapter.getDatabase();
+    if (
+      typeof db === "object" &&
+      db !== null &&
+      "inTransaction" in db &&
+      db.inTransaction === true
+    ) {
+      const msg =
+        operation === "restore"
+          ? "Cannot restore database while a transaction is active. Commit or rollback the transaction first."
+          : "Cannot verify backup while a transaction is active. Commit or rollback the transaction first.";
+      throw new TransactionError(msg, "TRANSACTION_CONFLICT");
+    }
+  }
+}
+
+/**
+ * Toggle better-sqlite3 unsafeMode if available on the native database instance.
+ */
+export function setNativeUnsafeMode(
+  adapter: SqliteAdapter,
+  enabled: boolean,
+): void {
+  try {
+    if ("getDatabase" in adapter && typeof adapter.getDatabase === "function") {
+      const db: unknown = adapter.getDatabase();
+      if (
+        typeof db === "object" &&
+        db !== null &&
+        "unsafeMode" in db &&
+        typeof db.unsafeMode === "function"
+      ) {
+        (db.unsafeMode as (unsafe?: boolean) => unknown).call(db, enabled);
+      }
+    }
+  } catch {
+    // Ignore if unsupported by mock or backend
+  }
+}
+
+/**
+ * Validate and resolve the restore source path, returning the SQL-escaped path.
+ */
+export function resolveRestoreSourcePath(
+  sourcePath: string,
+  adapter: SqliteAdapter,
+): string {
+  const allowedIoRoots = adapter.getAllowedIoRoots();
+  const configuredPath = nodePath.resolve(adapter.getConfiguredPath());
+
+  if (allowedIoRoots !== undefined) {
+    let resolvedPath: string;
+    try {
+      assertSafeIoPath(sourcePath, allowedIoRoots);
+      resolvedPath = nodePath.resolve(sourcePath);
+    } catch (error: unknown) {
+      throw new PermissionError(
+        error instanceof Error ? error.message : "Security error",
+        "SECURITY_ERROR",
+      );
+    }
+
+    const isSamePath =
+      process.platform === "win32"
+        ? resolvedPath.toLowerCase() === configuredPath.toLowerCase()
+        : resolvedPath === configuredPath;
+    if (isSamePath) {
+      throw new ValidationError(
+        "Source path cannot be the same as the active database.",
+        "INVALID_SOURCE",
+      );
+    }
+    if (!fs.existsSync(resolvedPath)) {
+      throw new ValidationError(
+        `Source file not found: ${sourcePath}`,
+        "FILE_NOT_FOUND",
+      );
+    }
+    if (fs.statSync(resolvedPath, { throwIfNoEntry: false })?.isDirectory()) {
+      throw new ValidationError(
+        `Source path must be a file, not a directory: ${sourcePath}`,
+        "FILE_NOT_FOUND",
+      );
+    }
+    return resolvedPath.replace(/'/g, "''");
+  }
+
+  const resolvedPath = nodePath.resolve(sourcePath);
+  const isSamePath =
+    process.platform === "win32"
+      ? resolvedPath.toLowerCase() === configuredPath.toLowerCase()
+      : resolvedPath === configuredPath;
+  if (isSamePath) {
+    throw new ValidationError(
+      "Source path cannot be the same as the active database.",
+      "INVALID_SOURCE",
+    );
+  }
+
+  const pathCheck = validateSameDirPath(
+    sourcePath,
+    adapter.getConfiguredPath(),
+  );
+  if (!pathCheck.valid) {
+    throw new ValidationError(pathCheck.error);
+  }
+  if (!fs.existsSync(resolvedPath)) {
+    throw new ValidationError(
+      `Source file not found: ${sourcePath}`,
+      "FILE_NOT_FOUND",
+    );
+  }
+  if (fs.statSync(resolvedPath, { throwIfNoEntry: false })?.isDirectory()) {
+    throw new ValidationError(
+      `Source path must be a file, not a directory: ${sourcePath}`,
+      "FILE_NOT_FOUND",
+    );
+  }
+
+  return pathCheck.resolvedPath.replace(/'/g, "''");
+}
+
+/**
+ * Restore system tables (sqlite_sequence, sqlite_stat1, sqlite_stat4) after
+ * tables and indexes have been recreated.
+ */
+export async function restoreSystemTables(
+  adapter: SqliteAdapter,
+  alias: string,
+): Promise<void> {
+  for (const sysTable of ["sqlite_sequence", "sqlite_stat1", "sqlite_stat4"]) {
+    await adapter
+      .executeScript(`DELETE FROM main.${sysTable};`)
+      .catch(() => {
+        /* ignore if table does not exist in main */
+      });
+  }
+
+  const systemTablesResult = await adapter.executeQuery(
+    `SELECT name, sql FROM ${alias}.sqlite_master 
+     WHERE type='table' 
+     AND name IN ('sqlite_sequence', 'sqlite_stat1', 'sqlite_stat4')`,
+  );
+
+  for (const row of systemTablesResult.rows ?? []) {
+    const sysTable = rowString(row, "name");
+    try {
+      if (sysTable === "sqlite_stat1" || sysTable === "sqlite_stat4") {
+        await adapter
+          .rawQuery("ANALYZE main", undefined)
+          .catch(() => {
+            /* ignore */
+          });
+      }
+      await adapter.executeScript(
+        `DELETE FROM main.${sysTable};\nINSERT INTO main.${sysTable} SELECT * FROM ${alias}.${sysTable};`,
+      );
+    } catch {
+      // Ignore errors if system table doesn't exist in main or lacks columns
+    }
+  }
+}
+
+/**
+ * Copy shadow tables directly for contentless FTS5 virtual tables.
+ */
+export async function copyContentlessFts5ShadowTables(
+  adapter: SqliteAdapter,
+  alias: string,
+  tableName: string,
+): Promise<void> {
+  for (const suffix of ["data", "idx", "docsize", "config"]) {
+    const shadow = quoteSingleIdentifier(`${tableName}_${suffix}`);
+    await adapter.rawQuery(`DELETE FROM main.${shadow}`, undefined);
+    await adapter.rawQuery(
+      `INSERT INTO main.${shadow} SELECT * FROM ${alias}.${shadow}`,
+      undefined,
+    );
+  }
+}

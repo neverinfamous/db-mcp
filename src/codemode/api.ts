@@ -214,9 +214,12 @@ function normalizeParams(
       ) {
         const options: Record<string, unknown> = typeof lastArg === "object" && lastArg !== null ? { ...lastArg } : {};
         const restOptions: Record<string, unknown> = {};
-        for (const key of Object.keys(options)) {
-          if (key !== paramMapping) {
-            restOptions[key] = options[key];
+        for (const [key, value] of Object.entries(options)) {
+          const camelKey = key.replace(/_([a-z])/g, (_, letter: string) =>
+            letter.toUpperCase(),
+          );
+          if (camelKey !== paramMapping) {
+            restOptions[camelKey] = value;
           }
         }
         Object.assign(result, restOptions);
@@ -333,9 +336,12 @@ function normalizeParams(
       const options: Record<string, unknown> = { ...lastArg };
       const restOptions: Record<string, unknown> = {};
       const mappedKeys = paramMapping.slice(0, posCount);
-      for (const key of Object.keys(options)) {
-        if (!mappedKeys.includes(key)) {
-          restOptions[key] = options[key];
+      for (const [key, value] of Object.entries(options)) {
+        const camelKey = key.replace(/_([a-z])/g, (_, letter: string) =>
+          letter.toUpperCase(),
+        );
+        if (!mappedKeys.includes(camelKey)) {
+          restOptions[camelKey] = value;
         }
       }
       Object.assign(result, restOptions);

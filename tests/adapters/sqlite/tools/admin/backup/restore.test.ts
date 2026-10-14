@@ -457,4 +457,37 @@ describe("restore - successful flow", () => {
     expect(result.skippedTables).toBeDefined();
     expect(result.skippedTables[0]).toContain("DDL validation failed");
   });
+
+  it("should reject restore when a transaction is active", async () => {
+    vi.mocked(fs.existsSync).mockReturnValue(true);
+    const adapter = createMockAdapter(true);
+    adapter.getDatabase = vi.fn().mockReturnValue({ inTransaction: true });
+    const tool = createRestoreTool(adapter);
+    const result = (await tool.handler({ sourcePath: "/tmp/backup.db" }, ctx)) as any;
+    expect(result.success).toBe(false);
+    expect(result.code).toBe("TRANSACTION_CONFLICT");
+  });
+
+  it("should preserve WITHOUT ROWID after '--' literal and restore contentless FTS5", async () => {
+    vi.mocked(fs.existsSync).mockReturnValue(true);
+    const adapter = createMockAdapter(true);
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("integrity_check")) return Promise.resolve({ rows: [{ integrity_check: "ok" }] });
+      if (sql.includes("table_xinfo('wor')")) return Promise.resolve({ rows: [{ name: "id", hidden: 0 }, { name: "commit", hidden: 0 }] });
+      if (sql.includes("backup_source") && sql.includes("type='table'") && sql.includes("NOT LIKE")) {
+        return Promise.resolve({
+          rows: [
+            { name: "wor", sql: `CREATE TABLE wor (id TEXT PRIMARY KEY ON CONFLICT ROLLBACK, "commit" TEXT DEFAULT '---') WITHOUT ROWID` },
+            { name: "fts_cl", sql: `CREATE VIRTUAL TABLE fts_cl USING fts5(title, content='')` },
+          ],
+        });
+      }
+      return Promise.resolve({ rows: [] });
+    });
+    const tool = createRestoreTool(adapter);
+    const result = (await tool.handler({ sourcePath: "/tmp/backup.db" }, ctx)) as any;
+    expect(result.success).toBe(true);
+    expect(adapter.executeScript).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO main."wor" ("id", "commit")'));
+    expect(adapter.rawQuery).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO main."fts_cl_data"'), undefined);
+  });
 });

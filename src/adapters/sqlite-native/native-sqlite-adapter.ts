@@ -249,15 +249,17 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
     return this.executeWriteQuery(sql, params);
   }
 
-  /**
-   * Execute a SQL script containing multiple statements
-   */
+  /** Execute a SQL script containing multiple statements */
   override executeScript(sql: string): Promise<void> {
-    this.ensureConnected();
-    this.ensureDb().exec(sql);
-    this.clearSchemaCache();
-    this.emit("schemaChanged");
-    return Promise.resolve();
+    try {
+      this.ensureConnected();
+      this.ensureDb().exec(sql);
+      this.clearSchemaCache();
+      this.emit("schemaChanged");
+      return Promise.resolve();
+    } catch (error: unknown) {
+      return Promise.reject(error instanceof Error ? error : new Error(String(error)));
+    }
   }
 
   /**

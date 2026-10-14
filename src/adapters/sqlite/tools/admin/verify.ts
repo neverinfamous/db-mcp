@@ -29,8 +29,10 @@ import { validateTableExists } from "../column-validation.js";
 import {
   VerifyBackupOutputSchema,
   IndexStatsOutputSchema,
+  VerifyBackupSchema,
+  IndexStatsSchema,
 } from "../../schemas/admin.js";
-import { VerifyBackupSchema, IndexStatsSchema } from "../../schemas/admin.js";
+import { assertNoActiveTransaction } from "./backup/restore-helpers.js";
 
 export function createVerifyBackupTool(adapter: SqliteAdapter): ToolDefinition {
   return {
@@ -85,7 +87,9 @@ export function createVerifyBackupTool(adapter: SqliteAdapter): ToolDefinition {
                 backupPath: input.backupPath,
               };
             }
-            if (!fs.statSync(resolvedPath).isFile()) {
+            if (
+              fs.statSync(resolvedPath, { throwIfNoEntry: false })?.isDirectory()
+            ) {
               return {
                 ...formatHandlerError(
                   new ValidationError(
@@ -136,7 +140,9 @@ export function createVerifyBackupTool(adapter: SqliteAdapter): ToolDefinition {
             };
           }
 
-          if (!fs.statSync(resolvedPath).isFile()) {
+          if (
+            fs.statSync(resolvedPath, { throwIfNoEntry: false })?.isDirectory()
+          ) {
             return {
               ...formatHandlerError(
                 new ValidationError(
@@ -162,6 +168,8 @@ export function createVerifyBackupTool(adapter: SqliteAdapter): ToolDefinition {
             backupPath: input.backupPath,
           };
         }
+
+        assertNoActiveTransaction(adapter, "verify");
 
         const alias = `backup_verify_${crypto.randomUUID().replace(/-/g, "")}`;
         

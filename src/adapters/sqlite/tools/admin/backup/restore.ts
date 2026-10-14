@@ -1,5 +1,3 @@
-import fs from "node:fs";
-import nodePath from "node:path";
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
 import type {
   ToolDefinition,
@@ -9,70 +7,23 @@ import type {
 import {
   formatHandlerError,
   ValidationError,
-  PermissionError,
 } from "../../../../../utils/errors/index.js";
-import {
-  validateSameDirPath,
-  assertSafeIoPath,
-  quoteSingleIdentifier,
-} from "../../../../../utils/index.js";
+import { quoteSingleIdentifier } from "../../../../../utils/index.js";
 import {
   buildProgressContext,
   sendProgress,
 } from "../../../../../utils/progress-utils.js";
 import { rowString } from "../../../../../utils/row-accessors.js";
-import { RestoreOutputSchema } from "../../../schemas/admin.js";
-import { RestoreSchema } from "../../../schemas/admin.js";
-
-/**
- * Validate DDL to prevent execution of unauthorized or destructive statements
- * during restore operations.
- */
-function validateDdl(
-  sql: string,
-  type: string,
-  name: string,
-  allowTriggers = false,
-): void {
-  // Remove block comments, line comments, and string literals
-  const cleanSql = sql
-    .replace(/\/\*[\s\S]*?\*\//g, "")
-    .replace(/--.*$/gm, "")
-    .replace(/'[^']*'/g, "''");
-
-  if (type === "trigger") {
-    if (!allowTriggers) {
-      throw new ValidationError(
-        `DDL validation failed: trigger restoration is disabled for security reasons. Pass allowTriggers=true if you trust the backup file.`,
-      );
-    }
-    // Ensure triggers do not attempt to target other databases explicitly
-    if (/\bON\s+["'`[]?(?:MAIN|TEMP)["'`\]]?\s*\./i.test(cleanSql)) {
-      throw new ValidationError(
-        `DDL validation failed: trigger '${name}' attempts to target a specific database`,
-      );
-    }
-  }
-
-  // Reject potentially destructive or unauthorized statements
-  if (
-    /\bLOAD_EXTENSION\s*\(/i.test(cleanSql) ||
-    /(?:^|;|\bBEGIN\s+)\s*ATTACH\b/i.test(cleanSql) ||
-    /(?:^|;|\bBEGIN\s+)\s*DETACH\b/i.test(cleanSql) ||
-    /(?:^|;)\s*PRAGMA\b/i.test(cleanSql) ||
-    /\b(?:writefile|readfile)\s*\(/i.test(cleanSql) ||
-    /\bsqlite_exec\s*\(/i.test(cleanSql) ||
-    (type !== "trigger" &&
-      /\b(?:BEGIN|COMMIT|ROLLBACK)(?:\s+TRANSACTION)?\b/i.test(cleanSql)) ||
-    (type === "trigger" &&
-      /\b(?:BEGIN|ROLLBACK)\s+TRANSACTION\b/i.test(cleanSql)) ||
-    (type === "trigger" && /\bCOMMIT(?:\s+TRANSACTION)?\b/i.test(cleanSql))
-  ) {
-    throw new ValidationError(
-      `DDL validation failed: unauthorized command or function call in ${type} '${name}'`,
-    );
-  }
-}
+import { RestoreOutputSchema, RestoreSchema } from "../../../schemas/admin.js";
+import {
+  stripSqlCommentsAndLiterals,
+  validateDdl,
+  assertNoActiveTransaction,
+  setNativeUnsafeMode,
+  resolveRestoreSourcePath,
+  restoreSystemTables,
+  copyContentlessFts5ShadowTables,
+} from "./restore-helpers.js";
 
 /**
  * Restore database from backup
@@ -118,120 +69,12 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
         };
       }
 
-
-
       let escapedPath: string;
-      const allowedIoRoots = adapter.getAllowedIoRoots();
-
-      if (allowedIoRoots !== undefined) {
-        try {
-          assertSafeIoPath(input.sourcePath, allowedIoRoots);
-          const resolvedPath = nodePath.resolve(input.sourcePath);
-          const configuredPath = nodePath.resolve(adapter.getConfiguredPath());
-          const isSamePath = process.platform === "win32" 
-            ? resolvedPath.toLowerCase() === configuredPath.toLowerCase()
-            : resolvedPath === configuredPath;
-          if (isSamePath) {
-            return {
-              ...formatHandlerError(
-                new ValidationError(
-                  "Source path cannot be the same as the active database.",
-                  "INVALID_SOURCE",
-                ),
-              ),
-              sourcePath: input.sourcePath,
-            };
-          }
-          if (!fs.existsSync(resolvedPath)) {
-            return {
-              ...formatHandlerError(
-                new ValidationError(
-                  `Source file not found: ${input.sourcePath}`,
-                  "FILE_NOT_FOUND"
-                ),
-              ),
-              sourcePath: input.sourcePath,
-            };
-          }
-          if (!fs.statSync(resolvedPath).isFile()) {
-            return {
-              ...formatHandlerError(
-                new ValidationError(
-                  `Source path must be a file, not a directory: ${input.sourcePath}`,
-                  "FILE_NOT_FOUND",
-                ),
-              ),
-              sourcePath: input.sourcePath,
-            };
-          }
-          escapedPath = resolvedPath.replace(/'/g, "''");
-        } catch (error: unknown) {
-          return {
-            ...formatHandlerError(
-              new PermissionError(
-                error instanceof Error ? error.message : "Security error",
-                "SECURITY_ERROR"
-              )
-            ),
-            sourcePath: input.sourcePath,
-          };
-        }
-      } else {
-        const resolvedPath = nodePath.resolve(input.sourcePath);
-
-        const configuredPath = nodePath.resolve(adapter.getConfiguredPath());
-        const isSamePath = process.platform === "win32" 
-          ? resolvedPath.toLowerCase() === configuredPath.toLowerCase()
-          : resolvedPath === configuredPath;
-        if (isSamePath) {
-          return {
-            ...formatHandlerError(
-              new ValidationError(
-                "Source path cannot be the same as the active database.",
-                "INVALID_SOURCE",
-              ),
-            ),
-            sourcePath: input.sourcePath,
-          };
-        }
-
-        // Security: validate sourcePath is within the same directory as the primary DB
-        const pathCheck = validateSameDirPath(
-          input.sourcePath,
-          adapter.getConfiguredPath(),
-        );
-        if (!pathCheck.valid) {
-          return {
-            ...formatHandlerError(new ValidationError(pathCheck.error)),
-            sourcePath: input.sourcePath,
-          };
-        }
-
-        if (!fs.existsSync(resolvedPath)) {
-          return {
-            ...formatHandlerError(
-              new ValidationError(
-                `Source file not found: ${input.sourcePath}`,
-                "FILE_NOT_FOUND"
-              ),
-            ),
-            sourcePath: input.sourcePath,
-          };
-        }
-
-        if (!fs.statSync(resolvedPath).isFile()) {
-          return {
-            ...formatHandlerError(
-              new ValidationError(
-                `Source path must be a file, not a directory: ${input.sourcePath}`,
-                "FILE_NOT_FOUND",
-              ),
-            ),
-            sourcePath: input.sourcePath,
-          };
-        }
-
-        escapedPath = pathCheck.resolvedPath.replace(/'/g, "''");
+      try {
+        escapedPath = resolveRestoreSourcePath(input.sourcePath, adapter);
+        assertNoActiveTransaction(adapter, "restore");
+      } catch (error: unknown) {
+        return { ...formatHandlerError(error), sourcePath: input.sourcePath };
       }
 
       await sendProgress(progress, 2, 5, "Attaching backup database...");
@@ -258,8 +101,12 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         let messages: string[] = [];
         try {
-          const integrityResult = await adapter.executeQuery(`PRAGMA ${alias}.integrity_check(1)`);
-          messages = (integrityResult.rows ?? []).map((r) => rowString(r, "integrity_check"));
+          const integrityResult = await adapter.executeQuery(
+            `PRAGMA ${alias}.integrity_check(1)`,
+          );
+          messages = (integrityResult.rows ?? []).map((r) =>
+            rowString(r, "integrity_check"),
+          );
         } catch (e: unknown) {
           messages = [e instanceof Error ? e.message : String(e)];
         }
@@ -268,8 +115,8 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
             ...formatHandlerError(
               new ValidationError(
                 `Backup database integrity check failed: ${messages[0] ?? "unknown error"}`,
-                "CORRUPT_BACKUP"
-              )
+                "CORRUPT_BACKUP",
+              ),
             ),
             sourcePath: input.sourcePath,
           };
@@ -278,6 +125,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
         await sendProgress(progress, 3, 5, "Cleaning up existing database...");
 
         await adapter.rawQuery("PRAGMA foreign_keys = OFF", undefined);
+        setNativeUnsafeMode(adapter, true);
         await adapter.rawQuery("PRAGMA defensive = OFF", undefined).catch(() => {
           /* ignore */
         });
@@ -294,41 +142,59 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
           const allMainObjects = await adapter.executeQuery(
             `SELECT type, name FROM sqlite_master
              WHERE type IN ('table', 'view', 'index', 'trigger')
-             AND name NOT LIKE 'sqlite_%'`
+             AND name NOT LIKE 'sqlite_%'`,
           );
 
           for (const row of allMainObjects.rows ?? []) {
             const type = rowString(row, "type");
             const name = rowString(row, "name");
-            if (type !== 'table') {
-              await adapter.rawQuery(`DROP ${type.toUpperCase()} IF EXISTS main.${quoteSingleIdentifier(name)}`, undefined).catch(() => { /* ignore */ });
+            if (type !== "table") {
+              await adapter
+                .rawQuery(
+                  `DROP ${type.toUpperCase()} IF EXISTS main.${quoteSingleIdentifier(name)}`,
+                  undefined,
+                )
+                .catch(() => {
+                  /* ignore */
+                });
             }
           }
 
           for (const row of allMainObjects.rows ?? []) {
             const type = rowString(row, "type");
             const name = rowString(row, "name");
-            if (type === 'table') {
-              await adapter.rawQuery(`DROP TABLE IF EXISTS main.${quoteSingleIdentifier(name)}`, undefined).catch(() => { /* ignore */ });
+            if (type === "table") {
+              await adapter
+                .rawQuery(
+                  `DROP TABLE IF EXISTS main.${quoteSingleIdentifier(name)}`,
+                  undefined,
+                )
+                .catch(() => {
+                  /* ignore */
+                });
             }
           }
 
           await sendProgress(progress, 4, 5, "Restoring tables from backup...");
 
-          allBackupTables = (await adapter.executeQuery(
+          allBackupTables = await adapter.executeQuery(
             `SELECT name, sql FROM ${alias}.sqlite_master
              WHERE type='table'
              AND name NOT LIKE 'sqlite_%'
              ORDER BY name`,
-          ));
+          );
 
-          const backupVirtualTables: { rows: Record<string, unknown>[] } = { rows: [] };
+          const backupVirtualTables: { rows: Record<string, unknown>[] } = {
+            rows: [],
+          };
           const tablesResult: { rows: Record<string, unknown>[] } = { rows: [] };
 
           const virtualTableNames = new Set<string>();
           for (const row of allBackupTables.rows ?? []) {
             const sql = rowString(row, "sql");
-            const cleanSql = sql ? sql.replace(/\/\*[\s\S]*?\*\//g, "").replace(/--.*$/gm, "").trim() : "";
+            const cleanSql = sql
+              ? stripSqlCommentsAndLiterals(sql, true).trim()
+              : "";
             if (/^CREATE\s+VIRTUAL\s+TABLE/i.test(cleanSql)) {
               virtualTableNames.add(rowString(row, "name"));
             }
@@ -361,67 +227,70 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
             }
           }
 
-          if (adapter.isNativeBackend()) {
-            for (const row of backupVirtualTables.rows ?? []) {
-              const tableName = rowString(row, "name");
-              const createSql = rowString(row, "sql");
-              const quotedName = quoteSingleIdentifier(tableName);
+          for (const row of backupVirtualTables.rows) {
+            const tableName = rowString(row, "name");
+            const createSql = rowString(row, "sql");
+            const quotedName = quoteSingleIdentifier(tableName);
 
-              try {
-                validateDdl(createSql, "table", tableName);
-                await adapter
-                  .rawQuery(`DROP TABLE IF EXISTS main.${quotedName}`, undefined)
-                  .catch(() => {
-                    /* ignore */
-                  });
+            try {
+              validateDdl(createSql, "table", tableName);
+              await adapter
+                .rawQuery(`DROP TABLE IF EXISTS main.${quotedName}`, undefined)
+                .catch(() => {
+                  /* ignore */
+                });
 
-                await adapter.rawQuery(createSql, undefined);
-                
-                const moduleMatch = /USING\s+(\w+)/i.exec(createSql);
-                const moduleName = moduleMatch?.[1]?.toLowerCase() ?? "unknown";
+              await adapter.rawQuery(createSql, undefined);
 
-                // Read-only virtual tables (like csv) do not support or need data insertion
-                if (moduleName !== "csv") {
-                  // Copy data directly into the virtual table
+              const moduleMatch = /USING\s+(\w+)/i.exec(createSql);
+              const moduleName = moduleMatch?.[1]?.toLowerCase() ?? "unknown";
+
+              // Read-only virtual tables (like csv) do not support or need data insertion
+              if (moduleName !== "csv") {
+                const isContentlessFts5 =
+                  moduleName === "fts5" &&
+                  /\bcontent\s*=\s*(?:''|"")/i.test(createSql);
+
+                if (isContentlessFts5) {
+                  await copyContentlessFts5ShadowTables(
+                    adapter,
+                    alias,
+                    tableName,
+                  );
+                } else {
                   const escapedTableName = tableName.replace(/'/g, "''");
-                  const xinfoResult = await adapter.executeQuery(`PRAGMA ${alias}.table_xinfo('${escapedTableName}')`);
+                  const xinfoResult = await adapter.executeQuery(
+                    `PRAGMA ${alias}.table_xinfo('${escapedTableName}')`,
+                  );
                   const validColumns = (xinfoResult.rows ?? [])
                     .filter((col) => col["hidden"] === 0)
                     .map((col) => quoteSingleIdentifier(rowString(col, "name")));
 
                   if (validColumns.length > 0) {
-                    // Explicitly include rowid if possible to maintain stable rowids
                     const cols = validColumns.join(", ");
-                    await adapter.rawQuery(`INSERT INTO main.${quotedName} (rowid, ${cols}) SELECT rowid, ${cols} FROM ${alias}.${quotedName}`);
+                    await adapter.rawQuery(
+                      `INSERT INTO main.${quotedName} (rowid, ${cols}) SELECT rowid, ${cols} FROM ${alias}.${quotedName}`,
+                    );
                   } else {
-                    // Fallback if table_xinfo fails or returns no columns
-                    await adapter.rawQuery(`INSERT INTO main.${quotedName} SELECT * FROM ${alias}.${quotedName}`);
+                    await adapter.rawQuery(
+                      `INSERT INTO main.${quotedName} SELECT * FROM ${alias}.${quotedName}`,
+                    );
                   }
                 }
-              } catch (error: unknown) {
-                const moduleMatch = /USING\s+(\w+)/i.exec(createSql);
-                const moduleName = moduleMatch?.[1] ?? "unknown";
-                const errMsg =
-                  error instanceof Error ? error.message : String(error);
-                skippedTables.push(
-                  `${tableName} (${moduleName}: ${errMsg.substring(0, 50)})`,
-                );
               }
-            }
-          } else {
-            for (const row of backupVirtualTables.rows ?? []) {
-              const tableName = rowString(row, "name");
-              const createSql = rowString(row, "sql");
+            } catch (error: unknown) {
               const moduleMatch = /USING\s+(\w+)/i.exec(createSql);
               const moduleName = moduleMatch?.[1] ?? "unknown";
+              const errMsg =
+                error instanceof Error ? error.message : String(error);
               skippedTables.push(
-                `${tableName} (${moduleName} module unavailable in WASM)`,
+                `${tableName} (${moduleName}: ${errMsg.substring(0, 50)})`,
               );
             }
           }
 
           let tablesScript = "";
-          for (const row of tablesResult.rows ?? []) {
+          for (const row of tablesResult.rows) {
             const tableName = rowString(row, "name");
             const createSql = rowString(row, "sql");
             const quotedName = quoteSingleIdentifier(tableName);
@@ -439,22 +308,38 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
 
             tablesScript += `DROP TABLE IF EXISTS main.${quotedName};\n`;
             tablesScript += `${createSql};\n`;
-            
-            const escapedTableName = tableName.replace(/'/g, "''");
-            const xinfoResult = await adapter.executeQuery(`PRAGMA ${alias}.table_xinfo('${escapedTableName}')`);
-            const validColumns = (xinfoResult.rows ?? [])
-              .filter((col) => col["hidden"] === 0)
-              .map((col) => quoteSingleIdentifier(rowString(col, "name")));
 
-            const cleanSql = createSql ? createSql.replace(/\/\*[\s\S]*?\*\//g, "").replace(/--.*$/gm, "").replace(/'[^']*'/g, "''") : "";
+            const escapedTableName = tableName.replace(/'/g, "''");
+            const xinfoResult = await adapter.executeQuery(
+              `PRAGMA ${alias}.table_xinfo('${escapedTableName}')`,
+            );
+            const rawColumnNames = (xinfoResult.rows ?? [])
+              .filter((col) => col["hidden"] === 0)
+              .map((col) => rowString(col, "name"));
+            const validColumns = rawColumnNames.map((name) =>
+              quoteSingleIdentifier(name),
+            );
+
+            const cleanSql = stripSqlCommentsAndLiterals(createSql, false);
             const hasWithoutRowid = /\bWITHOUT\s+ROWID\b/i.test(cleanSql);
+
+            const lowerColNames = new Set(
+              rawColumnNames.map((c) => c.toLowerCase()),
+            );
+            const rowidAlias = !lowerColNames.has("rowid")
+              ? "rowid"
+              : !lowerColNames.has("_rowid_")
+                ? "_rowid_"
+                : !lowerColNames.has("oid")
+                  ? "oid"
+                  : null;
 
             if (validColumns.length > 0) {
               const cols = validColumns.join(", ");
-              if (hasWithoutRowid) {
+              if (hasWithoutRowid || rowidAlias === null) {
                 tablesScript += `INSERT INTO main.${quotedName} (${cols}) SELECT ${cols} FROM ${alias}.${quotedName};\n`;
               } else {
-                tablesScript += `INSERT INTO main.${quotedName} (rowid, ${cols}) SELECT rowid, ${cols} FROM ${alias}.${quotedName};\n`;
+                tablesScript += `INSERT INTO main.${quotedName} (${rowidAlias}, ${cols}) SELECT ${rowidAlias}, ${cols} FROM ${alias}.${quotedName};\n`;
               }
             } else {
               tablesScript += `INSERT INTO main.${quotedName} SELECT * FROM ${alias}.${quotedName};\n`;
@@ -465,108 +350,96 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
             await adapter.executeScript(tablesScript);
           }
 
-        // Restore system tables manually if they exist (they were filtered out by name NOT LIKE 'sqlite_%')
-        const systemTablesResult = await adapter.executeQuery(
-          `SELECT name, sql FROM ${alias}.sqlite_master 
-           WHERE type='table' 
-           AND name IN ('sqlite_sequence', 'sqlite_stat1', 'sqlite_stat4')`
-        );
-        for (const row of systemTablesResult.rows ?? []) {
-          const sysTable = rowString(row, "name");
-          const createSql = rowString(row, "sql");
-          try {
-            if (createSql) {
-              await adapter.executeScript(createSql).catch(() => { /* ignore if already exists */ });
+          // Restore user-created indexes before restoring sqlite_stat1/sqlite_sequence
+          const indexesResult = await adapter.executeQuery(
+            `SELECT name, sql FROM ${alias}.sqlite_master
+             WHERE type='index'
+             AND sql IS NOT NULL
+             AND name NOT LIKE 'sqlite_%'
+             ORDER BY name`,
+          );
+
+          for (const row of indexesResult.rows ?? []) {
+            const createSql = rowString(row, "sql");
+            const name = rowString(row, "name");
+            if (!createSql) continue;
+            try {
+              validateDdl(createSql, "index", name);
+              await adapter.executeScript(`${createSql};`);
+            } catch (e: unknown) {
+              skippedTables.push(
+                `${name} (Index error: ${e instanceof Error ? e.message : String(e).substring(0, 50)})`,
+              );
             }
-            // Delete existing data to avoid conflicts, then insert from backup
-            await adapter.executeScript(`
-              DELETE FROM main.${sysTable};
-              INSERT INTO main.${sysTable} SELECT * FROM ${alias}.${sysTable};
-            `);
-          } catch {
-            // Ignore errors (e.g. table doesn't exist in main yet, or lacks columns)
           }
-        }
 
-        // Restore user-created indexes
-        const indexesResult = await adapter.executeQuery(
-          `SELECT name, sql FROM ${alias}.sqlite_master
-           WHERE type='index'
-           AND sql IS NOT NULL
-           AND name NOT LIKE 'sqlite_%'
-           ORDER BY name`,
-        );
+          // Restore system tables (sqlite_sequence, sqlite_stat1, sqlite_stat4)
+          await restoreSystemTables(adapter, alias);
 
-        for (const row of indexesResult.rows ?? []) {
-          const createSql = rowString(row, "sql");
-          const name = rowString(row, "name");
-          if (!createSql) continue;
-          try {
-            validateDdl(createSql, "index", name);
-            await adapter.executeScript(`${createSql};`);
-          } catch (e: unknown) {
-            skippedTables.push(`${name} (Index error: ${e instanceof Error ? e.message : String(e).substring(0, 50)})`);
+          // Restore views
+          const viewsResult = await adapter.executeQuery(
+            `SELECT name, sql FROM ${alias}.sqlite_master
+             WHERE type='view'
+             AND name NOT LIKE 'sqlite_%'
+             ORDER BY name`,
+          );
+
+          for (const row of viewsResult.rows ?? []) {
+            const viewName = rowString(row, "name");
+            const createSql = rowString(row, "sql");
+            if (!createSql) continue;
+            const quotedViewName = quoteSingleIdentifier(viewName);
+            try {
+              validateDdl(createSql, "view", viewName);
+              await adapter.executeScript(
+                `DROP VIEW IF EXISTS main.${quotedViewName};\n${createSql};`,
+              );
+            } catch (e: unknown) {
+              skippedTables.push(
+                `${viewName} (View error: ${e instanceof Error ? e.message : String(e).substring(0, 50)})`,
+              );
+            }
           }
-        }
 
-        // Restore views
-        const viewsResult = await adapter.executeQuery(
-          `SELECT name, sql FROM ${alias}.sqlite_master
-           WHERE type='view'
-           AND name NOT LIKE 'sqlite_%'
-           ORDER BY name`,
-        );
+          // Restore triggers
+          const triggersResult = await adapter.executeQuery(
+            `SELECT name, sql FROM ${alias}.sqlite_master
+             WHERE type='trigger'
+             AND name NOT LIKE 'sqlite_%'
+             ORDER BY name`,
+          );
 
-        for (const row of viewsResult.rows ?? []) {
-          const viewName = rowString(row, "name");
-          const createSql = rowString(row, "sql");
-          if (!createSql) continue;
-          const quotedViewName = quoteSingleIdentifier(viewName);
-          try {
-            validateDdl(createSql, "view", viewName);
-            await adapter.executeScript(`DROP VIEW IF EXISTS main.${quotedViewName};\n${createSql};`);
-          } catch (e: unknown) {
-            skippedTables.push(`${viewName} (View error: ${e instanceof Error ? e.message : String(e).substring(0, 50)})`);
+          for (const row of triggersResult.rows ?? []) {
+            const createSql = rowString(row, "sql");
+            const name = rowString(row, "name");
+            if (!createSql) continue;
+            try {
+              validateDdl(createSql, "trigger", name, input.allowTriggers);
+              const quotedTriggerName = quoteSingleIdentifier(name);
+              await adapter.executeScript(
+                `DROP TRIGGER IF EXISTS main.${quotedTriggerName};\n${createSql};`,
+              );
+            } catch (e: unknown) {
+              skippedTables.push(
+                `${name} (Trigger error: ${e instanceof Error ? e.message : String(e).substring(0, 50)})`,
+              );
+            }
           }
-        }
 
-        // Restore triggers
-        const triggersResult = await adapter.executeQuery(
-          `SELECT name, sql FROM ${alias}.sqlite_master
-           WHERE type='trigger'
-           AND name NOT LIKE 'sqlite_%'
-           ORDER BY name`,
-        );
-
-        for (const row of triggersResult.rows ?? []) {
-          const createSql = rowString(row, "sql");
-          const name = rowString(row, "name");
-          if (!createSql) continue;
-          try {
-            validateDdl(createSql, "trigger", name, input.allowTriggers);
-            const quotedTriggerName = quoteSingleIdentifier(name);
-            await adapter.executeScript(
-              `DROP TRIGGER IF EXISTS main.${quotedTriggerName};\n${createSql};`,
-            );
-          } catch (e: unknown) {
-            skippedTables.push(`${name} (Trigger error: ${e instanceof Error ? e.message : String(e).substring(0, 50)})`);
+          if (transactionActive) {
+            await adapter.rawQuery("COMMIT", undefined);
+            transactionActive = false;
           }
+        } catch (err) {
+          if (transactionActive) {
+            await adapter.rawQuery("ROLLBACK", undefined).catch(() => {
+              /* ignore */
+            });
+          }
+          throw err;
         }
 
-        if (transactionActive) {
-          await adapter.rawQuery("COMMIT", undefined);
-          transactionActive = false;
-        }
-      } catch (err) {
-        if (transactionActive) {
-          await adapter.rawQuery("ROLLBACK", undefined).catch(() => {
-            /* ignore */
-          });
-        }
-        throw err;
-      }
-
-      await adapter.rawQuery("PRAGMA foreign_keys = ON", undefined);
+        await adapter.rawQuery("PRAGMA foreign_keys = ON", undefined);
 
         const duration = Date.now() - start;
 
@@ -599,6 +472,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
           .catch(() => {
             /* ignore */
           });
+        setNativeUnsafeMode(adapter, false);
         await adapter
           .rawQuery("PRAGMA foreign_keys = ON", undefined)
           .catch(() => {

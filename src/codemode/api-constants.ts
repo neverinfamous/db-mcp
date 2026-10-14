@@ -570,7 +570,7 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
   wal: ["action", "checkpointMode", "schema"],
   analyze: "table",
   backup: "targetPath",
-  restore: "sourcePath",
+  restore: ["sourcePath", "allowTriggers"],
   verifyBackup: "backupPath",
   dbstat: ["table", "summarize", "limit"],
   indexStats: "table",
