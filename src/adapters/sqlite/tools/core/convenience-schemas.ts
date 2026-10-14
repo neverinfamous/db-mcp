@@ -8,6 +8,7 @@
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import {
   ErrorCategory,
+  formatHandlerError,
   type ErrorResponse,
 } from "../../../../utils/errors/index.js";
 import { resolveAliases } from "../../types.js";
@@ -23,35 +24,51 @@ import {
 // =============================================================================
 
 /**
- * Check if an unquoted dotted table name actually refers to a literal table in main.
+ * Find the schema of a table whose name literally contains a dot (e.g. "dot.test").
  */
-async function isLiteralDottedTableInMain(
+async function findLiteralDottedTableSchema(
   adapter: SqliteAdapter,
   tableName: string,
-): Promise<boolean> {
+): Promise<string | null> {
   const literalName = unquoteIdentifier(tableName);
   const fallbackResult = await adapter.executeReadQuery(
-    `SELECT 1 FROM pragma_table_list WHERE type IN ('table', 'view', 'virtual', 'shadow') AND LOWER(name) = LOWER(?) AND LOWER(schema) = 'main' LIMIT 1`,
+    `SELECT schema FROM pragma_table_list WHERE type IN ('table', 'view', 'virtual', 'shadow') AND LOWER(name) = LOWER(?)`,
     [literalName],
   );
-  return (fallbackResult.rows?.length ?? 0) > 0;
+  const rows = fallbackResult.rows ?? [];
+  if (rows.length === 0) return null;
+  const tempRow = rows.find((r) => String(r["schema"]).toLowerCase() === "temp");
+  if (tempRow) return "temp";
+  const mainRow = rows.find((r) => String(r["schema"]).toLowerCase() === "main");
+  if (mainRow) return "main";
+  const firstSchema = rows[0]?.["schema"];
+  return typeof firstSchema === "string" && firstSchema !== "" ? firstSchema : "main";
 }
 
 /**
- * Quote a table reference for convenience tools, preserving literal dots when the table exists in main.
+ * Quote a table reference for convenience tools, preserving literal dots when the table exists.
  */
 export async function quoteConvenienceTable(
   adapter: SqliteAdapter,
   tableName: string,
 ): Promise<string> {
   const parsed = parseTableReference(tableName);
-  if (parsed.schema && parsed.schema.toLowerCase() !== "main") {
+  if (parsed.schema === "") {
+    return quoteSingleIdentifier(unquoteIdentifier(tableName));
+  }
+  if (parsed.schema) {
     const schemaCheck = await adapter.executeReadQuery(
       `SELECT 1 FROM pragma_table_list WHERE type IN ('table', 'view', 'virtual', 'shadow') AND LOWER(name) = LOWER(?) AND LOWER(schema) = LOWER(?) LIMIT 1`,
       [parsed.table, parsed.schema],
     );
-    if ((schemaCheck.rows?.length ?? 0) === 0 && (await isLiteralDottedTableInMain(adapter, tableName))) {
-      return quoteSingleIdentifier(unquoteIdentifier(tableName));
+    if ((schemaCheck.rows?.length ?? 0) === 0) {
+      const foundSchema = await findLiteralDottedTableSchema(adapter, tableName);
+      if (foundSchema !== null) {
+        if (foundSchema === "main" || foundSchema === "temp") {
+          return quoteSingleIdentifier(unquoteIdentifier(tableName));
+        }
+        return `${quoteSingleIdentifier(foundSchema)}.${quoteSingleIdentifier(unquoteIdentifier(tableName))}`;
+      }
     }
   }
   return quoteIdentifier(tableName);
@@ -66,9 +83,24 @@ export async function validateConvenienceTableExists(
   adapter: SqliteAdapter,
   tableName: string,
 ): Promise<ErrorResponse | null> {
+  let rawUnquoted: string;
+  let parsed: { schema?: string; table: string };
+  try {
+    rawUnquoted = unquoteIdentifier(tableName);
+    quoteSingleIdentifier(rawUnquoted);
+    parsed = parseTableReference(tableName);
+    if (parsed.schema !== undefined) {
+      quoteSingleIdentifier(parsed.table);
+      if (parsed.schema !== "") {
+        quoteSingleIdentifier(parsed.schema);
+      }
+    }
+  } catch (error: unknown) {
+    return formatHandlerError(error);
+  }
+
   let schema: string | null = null;
-  const parsed = parseTableReference(tableName);
-  const table = parsed.table;
+  const table = parsed.schema === "" ? rawUnquoted : parsed.table;
   if (parsed.schema) {
     schema = parsed.schema;
   }
@@ -88,7 +120,7 @@ export async function validateConvenienceTableExists(
   const result = await adapter.executeReadQuery(tableSql, params);
 
   if (!result.rows || result.rows.length === 0) {
-    if (schema && schema.toLowerCase() !== "main" && (await isLiteralDottedTableInMain(adapter, tableName))) {
+    if (schema && (await findLiteralDottedTableSchema(adapter, tableName)) !== null) {
       return null;
     }
     return {

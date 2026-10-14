@@ -212,6 +212,65 @@ describe("Core Tools - Convenience", () => {
       expect(result.success).toBe(true);
       expect(result.count).toBe(2);
     });
+
+    it("should support dotted/leading-dot table and column names, null map conditions, and condition aliases", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "dot.count_tbl" ("id" INTEGER PRIMARY KEY, "my.col" TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO "dot.count_tbl" ("id", "my.col") VALUES (1, 'a'), (2, 'b'), (3, 'a'), (4, NULL)`,
+      );
+
+      const resUnquoted = (await tools.get("sqlite_count")?.({
+        table: "dot.count_tbl",
+        column: "my.col",
+        distinct: true,
+      })) as { success: boolean; count: number };
+      expect(resUnquoted.success).toBe(true);
+      expect(resUnquoted.count).toBe(2);
+
+      const resDottedCond = (await tools.get("sqlite_count")?.({
+        name: "dot.count_tbl",
+        conditions: [{ column: "my.col", operator: "=", value: "a" }],
+      })) as { success: boolean; count: number };
+      expect(resDottedCond.success).toBe(true);
+      expect(resDottedCond.count).toBe(2);
+
+      const resNullMap = (await tools.get("sqlite_count")?.({
+        table: "dot.count_tbl",
+        conditions: { "my.col": null },
+      })) as { success: boolean; count: number };
+      expect(resNullMap.success).toBe(true);
+      expect(resNullMap.count).toBe(1);
+
+      const resFilterStr = (await tools.get("sqlite_count")?.({
+        table: "dot.count_tbl",
+        filter: '"id" <= 2',
+      })) as { success: boolean; count: number };
+      expect(resFilterStr.success).toBe(true);
+      expect(resFilterStr.count).toBe(2);
+
+      const resEmptyCol = (await tools.get("sqlite_count")?.({
+        table: "dot.count_tbl",
+        column: "",
+      })) as { success: boolean; code?: string };
+      expect(resEmptyCol.success).toBe(false);
+      expect(resEmptyCol.code).toBe("VALIDATION_ERROR");
+
+      const resDistinct1 = (await tools.get("sqlite_count")?.({
+        table: "dot.count_tbl",
+        column: "1",
+        distinct: true,
+      })) as { success: boolean; code?: string };
+      expect(resDistinct1.success).toBe(false);
+      expect(resDistinct1.code).toBe("VALIDATION_ERROR");
+
+      const resNullByte = (await tools.get("sqlite_count")?.({
+        table: "dot.count_tbl\x00",
+      })) as { success: boolean; code?: string };
+      expect(resNullByte.success).toBe(false);
+      expect(resNullByte.code).toBe("INVALID_IDENTIFIER");
+    });
   });
 
   describe("sqlite_exists", () => {
@@ -236,6 +295,35 @@ describe("Core Tools - Convenience", () => {
 
       expect(result.success).toBe(true);
       expect(result.exists).toBe(false);
+    });
+
+    it("should support dotted/leading-dot tables, dotted columns in conditions, and validation errors", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TABLE ".lead_exists" ("id" INTEGER PRIMARY KEY, "my.col" TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO ".lead_exists" ("id", "my.col") VALUES (1, 'present')`,
+      );
+
+      const resHit = (await tools.get("sqlite_exists")?.({
+        table: ".lead_exists",
+        where: { "my.col": "present" },
+      })) as { success: boolean; exists: boolean };
+      expect(resHit.success).toBe(true);
+      expect(resHit.exists).toBe(true);
+
+      const resMiss = (await tools.get("sqlite_exists")?.({
+        table: ".lead_exists",
+        condition: '"my.col" = \'absent\'',
+      })) as { success: boolean; exists: boolean };
+      expect(resMiss.success).toBe(true);
+      expect(resMiss.exists).toBe(false);
+
+      const resTrailingDot = (await tools.get("sqlite_exists")?.({
+        table: "main.",
+      })) as { success: boolean; code?: string };
+      expect(resTrailingDot.success).toBe(false);
+      expect(resTrailingDot.code).toBe("INVALID_IDENTIFIER");
     });
   });
 

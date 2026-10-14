@@ -27,18 +27,44 @@ import {
   TruncateSchema,
 } from "../../schemas/core.js";
 import {
+  quoteConvenienceTable,
   validateConvenienceTableExists,
   preprocessTableParams,
 } from "./convenience-schemas.js";
 import { validateColumnExists } from "../column-validation.js";
 
-import { quoteIdentifier, quoteSingleIdentifier, parseTableReference } from "../../../../utils/identifiers.js";
+import {
+  quoteSingleIdentifier,
+  parseTableReference,
+  unquoteIdentifier,
+} from "../../../../utils/identifiers.js";
 
 import {
   WriteQueryOutputSchema,
   CountOutputSchema,
   ExistsOutputSchema,
 } from "../../schemas/core.js";
+
+/**
+ * Normalize condition column identifiers so literal dotted columns (e.g. "my.col")
+ * are preserved as single quoted identifiers while table-qualified columns (e.g. "users.id")
+ * resolve to the target column.
+ */
+function normalizeConvenienceConditions<
+  T extends { column: string; isExpression?: boolean | undefined },
+>(conditions: T[], resolvedTableName: string): T[] {
+  return conditions.map((cond) => {
+    if (cond.isExpression) return cond;
+    const colParsed = parseTableReference(cond.column);
+    const safeCol =
+      colParsed.schema !== undefined &&
+      colParsed.schema !== "" &&
+      colParsed.schema.toLowerCase() === resolvedTableName.toLowerCase()
+        ? quoteSingleIdentifier(colParsed.table)
+        : quoteSingleIdentifier(unquoteIdentifier(cond.column));
+    return { ...cond, column: safeCol };
+  });
+}
 
 /**
  * Execute an upsert (INSERT ... ON CONFLICT DO UPDATE)
@@ -65,6 +91,7 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         let aliasedParams = resolveAliases(params, {
           tableName: "table",
+          name: "table",
           columnName: "column",
         });
         aliasedParams = resolveAliases(aliasedParams, {
@@ -82,6 +109,7 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
 
       if (input.column && input.column !== "*" && input.column !== "1") {
         try {
+          quoteSingleIdentifier(unquoteIdentifier(input.column));
           await validateColumnExists(adapter, input.table, input.column);
         } catch (error: unknown) {
           return formatHandlerError(error);
@@ -89,18 +117,29 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       try {
-        const safeTable = quoteIdentifier(input.table);
-        const column =
-          input.column && input.column !== "*" && input.column !== "1"
-            ? quoteIdentifier(input.column)
-            : input.column && input.column === "1" ? "1" : "*";
-            
-        if (input.distinct && column === "*") {
+        const safeTable = await quoteConvenienceTable(adapter, input.table);
+        const resolvedTableName = parseTableReference(safeTable).table;
+        let column = "*";
+        if (input.column && input.column !== "*") {
+          if (input.column === "1") {
+            column = "1";
+          } else {
+            const colParsed = parseTableReference(input.column);
+            column =
+              colParsed.schema !== undefined &&
+              colParsed.schema !== "" &&
+              colParsed.schema.toLowerCase() === resolvedTableName.toLowerCase()
+                ? quoteSingleIdentifier(colParsed.table)
+                : quoteSingleIdentifier(unquoteIdentifier(input.column));
+          }
+        }
+
+        if (input.distinct && (column === "*" || column === "1")) {
           throw new ValidationError(
             "A specific column must be provided when using distinct = true. COUNT(DISTINCT *) is not supported."
           );
         }
-            
+
         const distinctStr = input.distinct ? "DISTINCT " : "";
         let sql = `SELECT COUNT(${distinctStr}${column}) as count FROM ${safeTable}`;
         const clauses: string[] = [];
@@ -108,8 +147,12 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
           clauses.push(`(${sanitizeWhereClause(input.whereClause)})`);
         }
         if (input.conditions !== undefined && input.conditions.length > 0) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(
+          const normalizedConditions = normalizeConvenienceConditions(
             input.conditions,
+            resolvedTableName,
+          );
+          const { sql: whereSql, params: whereParams } = buildWhereClause(
+            normalizedConditions,
           );
           if (whereSql !== "") {
             clauses.push(`(${whereSql})`);
@@ -150,7 +193,10 @@ export function createExistsTool(adapter: SqliteAdapter): ToolDefinition {
       const queryParams: unknown[] = [];
       let input;
       try {
-        let aliasedParams = resolveAliases(params, { tableName: "table" });
+        let aliasedParams = resolveAliases(params, {
+          tableName: "table",
+          name: "table",
+        });
         aliasedParams = resolveAliases(aliasedParams, {
           condition: "conditions",
           filter: "conditions",
@@ -165,15 +211,20 @@ export function createExistsTool(adapter: SqliteAdapter): ToolDefinition {
       if (validationError) return validationError;
 
       try {
-        const safeTable = quoteIdentifier(input.table);
+        const safeTable = await quoteConvenienceTable(adapter, input.table);
+        const resolvedTableName = parseTableReference(safeTable).table;
         let sql = `SELECT 1 FROM ${safeTable}`;
         const clauses: string[] = [];
         if (input.whereClause && input.whereClause.trim().length > 0) {
           clauses.push(`(${sanitizeWhereClause(input.whereClause)})`);
         }
         if (input.conditions !== undefined && input.conditions.length > 0) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(
+          const normalizedConditions = normalizeConvenienceConditions(
             input.conditions,
+            resolvedTableName,
+          );
+          const { sql: whereSql, params: whereParams } = buildWhereClause(
+            normalizedConditions,
           );
           if (whereSql !== "") {
             clauses.push(`(${whereSql})`);
@@ -225,7 +276,7 @@ export function createTruncateTool(adapter: SqliteAdapter): ToolDefinition {
       if (validationError) return { ...validationError, rowsAffected: 0 };
 
       try {
-        const safeTable = quoteIdentifier(input.table);
+        const safeTable = await quoteConvenienceTable(adapter, input.table);
         // SQLite does not have TRUNCATE TABLE. We use DELETE FROM.
         const sql = `DELETE FROM ${safeTable}`;
         const result = await adapter.executeWriteQuery(sql, queryParams);
@@ -233,12 +284,15 @@ export function createTruncateTool(adapter: SqliteAdapter): ToolDefinition {
         if (input.restartIdentity) {
           try {
             const parsed = parseTableReference(input.table);
-            const schemaPrefix = parsed.schema ? `${quoteSingleIdentifier(parsed.schema)}.` : "";
-            const tableName = parsed.table;
+            const resolvedTable = parseTableReference(safeTable).table;
+            const schemaPrefix =
+              parsed.schema && parsed.table.toLowerCase() === resolvedTable.toLowerCase()
+                ? `${quoteSingleIdentifier(parsed.schema)}.`
+                : "";
 
             await adapter.executeWriteQuery(
               `DELETE FROM ${schemaPrefix}sqlite_sequence WHERE name = ? COLLATE NOCASE`,
-              [tableName],
+              [resolvedTable],
             );
           } catch {
             // Ignore error if sqlite_sequence doesn't exist

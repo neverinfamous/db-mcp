@@ -884,6 +884,94 @@ describe("codemode api", () => {
         expect.any(Object),
       );
     });
+
+    it("should disambiguate core.count and core.exists positional args and condition objects", async () => {
+      const countTool: ToolDefinition = {
+        name: "sqlite_count",
+        description: "Count",
+        group: "core",
+        handler: vi.fn().mockResolvedValue({ success: true, count: 1 }),
+      };
+      const existsTool: ToolDefinition = {
+        name: "sqlite_exists",
+        description: "Exists",
+        group: "core",
+        handler: vi.fn().mockResolvedValue({ success: true, exists: true }),
+      };
+
+      const api = createSqliteApi([countTool, existsTool]);
+      const coreApi = api.core as Record<string, (...args: unknown[]) => Promise<unknown>>;
+
+      // count("test_users", "username") -> { table: "test_users", column: "username" }
+      await coreApi["count"]?.("test_users", "username");
+      expect(countTool.handler).toHaveBeenCalledWith(
+        { table: "test_users", column: "username" },
+        expect.any(Object),
+      );
+
+      // count("test_orders", "status", true) -> { table: "test_orders", column: "status", distinct: true }
+      await coreApi["count"]?.("test_orders", "status", true);
+      expect(countTool.handler).toHaveBeenCalledWith(
+        { table: "test_orders", column: "status", distinct: true },
+        expect.any(Object),
+      );
+
+      // count("test_orders", "quantity > 1", "status", true) -> { table: "test_orders", whereClause: "quantity > 1", column: "status", distinct: true }
+      await coreApi["count"]?.("test_orders", "quantity > 1", "status", true);
+      expect(countTool.handler).toHaveBeenCalledWith(
+        {
+          table: "test_orders",
+          whereClause: "quantity > 1",
+          column: "status",
+          distinct: true,
+        },
+        expect.any(Object),
+      );
+
+      // count("test_users", { username: "alice", phone: null }) -> condition map
+      await coreApi["count"]?.("test_users", { username: "alice", phone: null });
+      expect(countTool.handler).toHaveBeenCalledWith(
+        {
+          table: "test_users",
+          conditions: [
+            { column: "username", operator: "=", value: "alice" },
+            { column: "phone", operator: "IS", value: null },
+          ],
+        },
+        expect.any(Object),
+      );
+
+      // count("test_users", { column: "username", distinct: true }) -> options object
+      await coreApi["count"]?.("test_users", { column: "username", distinct: true });
+      expect(countTool.handler).toHaveBeenCalledWith(
+        { table: "test_users", column: "username", distinct: true },
+        expect.any(Object),
+      );
+
+      // exists("test_users", { column: "username", operator: "=", value: "alice" }) -> single WhereCondition object
+      await coreApi["exists"]?.("test_users", {
+        column: "username",
+        operator: "=",
+        value: "alice",
+      });
+      expect(existsTool.handler).toHaveBeenCalledWith(
+        {
+          table: "test_users",
+          conditions: [{ column: "username", operator: "=", value: "alice" }],
+        },
+        expect.any(Object),
+      );
+
+      // exists("test_users", { username: "alice" }) -> condition map
+      await coreApi["exists"]?.("test_users", { username: "alice" });
+      expect(existsTool.handler).toHaveBeenCalledWith(
+        {
+          table: "test_users",
+          conditions: [{ column: "username", operator: "=", value: "alice" }],
+        },
+        expect.any(Object),
+      );
+    });
   });
 
   describe("getGroupMethods", () => {

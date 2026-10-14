@@ -30,6 +30,7 @@ import {
   AuthorizationError,
   ValidationError,
 } from "../utils/errors/index.js";
+import { isRecord } from "../utils/type-guards.js";
 
 /**
  * Convert tool name to camelCase method name.
@@ -69,14 +70,29 @@ export function toolNameToMethodName(
 
 /**
  * Handle polymorphism for conditions vs whereClause:
+ * - Resolve condition/filter -> conditions and where -> whereClause
  * - If conditions is a raw SQL string (not a JSON array or object), map to whereClause
- * - If whereClause is an array of conditions, map to conditions
+ * - If whereClause is an array or object of conditions, map to conditions
  */
 function applyConditionPolymorphism(target: Record<string, unknown>): void {
+  if (target["conditions"] === undefined) {
+    if (target["condition"] !== undefined) {
+      target["conditions"] = target["condition"];
+      delete target["condition"];
+    } else if (target["filter"] !== undefined) {
+      target["conditions"] = target["filter"];
+      delete target["filter"];
+    }
+  }
+  if (target["whereClause"] === undefined && target["where"] !== undefined) {
+    target["whereClause"] = target["where"];
+    delete target["where"];
+  }
+
   if (target["conditions"] !== undefined && typeof target["conditions"] === "string") {
     try {
       const parsed = JSON.parse(target["conditions"]) as unknown;
-      if (!Array.isArray(parsed) && (typeof parsed !== "object" || parsed === null)) {
+      if (!Array.isArray(parsed) && !isRecord(parsed)) {
         target["whereClause"] = target["conditions"];
         delete target["conditions"];
       }
@@ -84,20 +100,22 @@ function applyConditionPolymorphism(target: Record<string, unknown>): void {
       target["whereClause"] = target["conditions"];
       delete target["conditions"];
     }
-  } else if (target["whereClause"] !== undefined && Array.isArray(target["whereClause"])) {
+  } else if (
+    target["whereClause"] !== undefined &&
+    (Array.isArray(target["whereClause"]) || isRecord(target["whereClause"]))
+  ) {
     target["conditions"] = target["whereClause"];
     delete target["whereClause"];
-  } else if (
-    target["conditions"] !== undefined &&
-    typeof target["conditions"] === "object" &&
-    target["conditions"] !== null &&
-    !Array.isArray(target["conditions"])
-  ) {
-    const cond = target["conditions"] as Record<string, unknown>;
-    if (!("column" in cond && "operator" in cond)) {
+  }
+
+  if (isRecord(target["conditions"])) {
+    const cond = target["conditions"];
+    if (("column" in cond || "field" in cond) && "operator" in cond) {
+      target["conditions"] = [cond];
+    } else {
       target["conditions"] = Object.entries(cond).map(([column, value]) => ({
         column,
-        operator: "=",
+        operator: value === null ? "IS" : "=",
         value,
       }));
     }
@@ -241,7 +259,7 @@ function normalizeParams(
 
   // Array mapping — map positional args to named params
   const result: Record<string, unknown> = {};
-  const objectParams = new Set(["data", "mergeData", "metadata", "json", "filterPaths", "parameters", "params", "additionalData"]);
+  const objectParams = new Set(["data", "mergeData", "metadata", "json", "filterPaths", "parameters", "params", "additionalData", "conditions"]);
 
   let effectiveParamMapping = paramMapping;
   if (methodName === "dbstat" && typeof args[0] === "boolean") {
@@ -440,6 +458,29 @@ function normalizeParams(
     effectiveParamMapping = ["query", "expectedVersion"];
   }
 
+  if (
+    (methodName === "count" || scopedKey === "core.count") &&
+    groupName !== "vector"
+  ) {
+    if (args.length === 2 && typeof args[1] === "string") {
+      const trimmed = args[1].trim();
+      if (
+        trimmed === "*" ||
+        trimmed === "1" ||
+        (/^[a-zA-Z_][a-zA-Z0-9_.]*$/.test(trimmed) &&
+          !/^(true|false)$/i.test(trimmed))
+      ) {
+        effectiveParamMapping = ["table", "column"];
+      }
+    } else if (
+      args.length === 3 &&
+      typeof args[1] === "string" &&
+      typeof args[2] === "boolean"
+    ) {
+      effectiveParamMapping = ["table", "column", "distinct"];
+    }
+  }
+
   let posCount = 0;
   for (let i = 0; i < effectiveParamMapping.length && i < args.length; i++) {
     const key = effectiveParamMapping[i];
@@ -455,6 +496,58 @@ function normalizeParams(
         const argKeys = Object.keys(arg);
         if (argKeys.length > 0 && argKeys.every(k => k === "srid" || k === "geometryColumn" || k === "additionalData")) {
           break; // It only contains tool options, handle as options
+        }
+      }
+      if (key === "conditions") {
+        const isWhereCond =
+          ("column" in arg || "field" in arg) && "operator" in arg;
+        if (!isWhereCond) {
+          const argKeys = Object.keys(arg);
+          const conditionOptionKeys =
+            methodName === "exists" || scopedKey === "core.exists"
+              ? new Set([
+                  "table",
+                  "tableName",
+                  "name",
+                  "conditions",
+                  "condition",
+                  "filter",
+                  "where",
+                  "whereClause",
+                ])
+              : new Set([
+                  "table",
+                  "tableName",
+                  "name",
+                  "conditions",
+                  "condition",
+                  "filter",
+                  "where",
+                  "whereClause",
+                  "column",
+                  "columnName",
+                  "distinct",
+                  "limit",
+                  "threshold",
+                  "vectorColumn",
+                  "queryVector",
+                  "selectColumns",
+                  "expectedVersion",
+                  "data",
+                  "values",
+                ]);
+          if (
+            argKeys.length > 0 &&
+            argKeys.every((k) =>
+              conditionOptionKeys.has(
+                k.replace(/_([a-z])/g, (_, letter: string) =>
+                  letter.toUpperCase(),
+                ),
+              ),
+            )
+          ) {
+            break; // It contains tool options rather than a condition map
+          }
         }
       }
       if (key === "params") {

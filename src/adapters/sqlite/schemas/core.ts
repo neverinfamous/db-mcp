@@ -7,6 +7,7 @@ import { z } from "zod";
 import { RowRecordSchema } from "./common.js";
 import { ErrorFieldsMixin } from "./error-mixin.js";
 import { resolveAliases } from "../types.js";
+import { isRecord } from "../../../utils/type-guards.js";
 
 const coerceNumber = (val: unknown): unknown => {
   if (typeof val === "string") {
@@ -217,12 +218,50 @@ export const BatchInsertSchema = z.preprocess(
   ).describe("Columns to return, or true for all columns"),
 }));
 
+const preprocessFilterParams = (
+  val: unknown,
+  extraAliases?: Record<string, string>,
+): unknown => {
+  const aliases: Record<string, string> = {
+    tableName: "table",
+    name: "table",
+    condition: "conditions",
+    filter: "conditions",
+    where: "whereClause",
+    ...extraAliases,
+  };
+  const resolved = resolveAliases(val, aliases);
+  if (isRecord(resolved)) {
+    const target: Record<string, unknown> = { ...resolved };
+    if (typeof target["conditions"] === "string") {
+      try {
+        const parsed = JSON.parse(target["conditions"]) as unknown;
+        if (!Array.isArray(parsed) && !isRecord(parsed)) {
+          target["whereClause"] = target["conditions"];
+          delete target["conditions"];
+        }
+      } catch {
+        target["whereClause"] = target["conditions"];
+        delete target["conditions"];
+      }
+    } else if (
+      target["whereClause"] !== undefined &&
+      (Array.isArray(target["whereClause"]) || isRecord(target["whereClause"]))
+    ) {
+      target["conditions"] = target["whereClause"];
+      delete target["whereClause"];
+    }
+    return target;
+  }
+  return resolved;
+};
+
 // =============================================================================
 // Count Schema
 // =============================================================================
 
 export const CountSchema = z.preprocess(
-  (val) => resolveAliases(val, { tableName: "table", columnName: "column" }),
+  (val) => preprocessFilterParams(val, { columnName: "column" }),
   z.object({
     table: z.string().min(1, "Table name is required").describe("Table name"),
     tableName: z.string().optional().describe("Alias for table"),
@@ -233,6 +272,9 @@ export const CountSchema = z.preprocess(
     .describe("Deprecated: Use conditions instead"),
   column: z
     .string()
+    .refine((c) => c.trim().length > 0, {
+      message: "Column name cannot be empty",
+    })
     .optional()
     .describe("Column to count (default: * for all rows)"),
   columnName: z.string().optional().describe("Alias for column"),
@@ -247,7 +289,7 @@ export const CountSchema = z.preprocess(
 // =============================================================================
 
 export const ExistsSchema = z.preprocess(
-  (val) => resolveAliases(val, { tableName: "table" }),
+  (val) => preprocessFilterParams(val),
   z.object({
     table: z.string().min(1, "Table name is required").describe("Table name"),
     tableName: z.string().optional().describe("Alias for table"),
@@ -263,7 +305,7 @@ export const ExistsSchema = z.preprocess(
 // =============================================================================
 
 export const TruncateSchema = z.preprocess(
-  (val) => resolveAliases(val, { tableName: "table" }),
+  (val) => resolveAliases(val, { tableName: "table", name: "table" }),
   z.object({
     table: z.string().min(1, "Table name is required").describe("Table name"),
     tableName: z.string().optional().describe("Alias for table"),

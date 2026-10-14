@@ -100,7 +100,7 @@ export const normalizeConditions = (val: unknown): unknown => {
     }
     return Object.entries(normalized).map(([column, value]) => ({
       column,
-      operator: "=",
+      operator: value === null ? "IS" : "=",
       value,
     }));
   }
