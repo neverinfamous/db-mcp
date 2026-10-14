@@ -113,5 +113,56 @@ describe("Admin Tools - Dump", () => {
       expect(dumpContent).toContain("BEGIN TRANSACTION;");
       expect(dumpContent).toContain("COMMIT;");
     });
+
+    it("should accept targetPath parameter alias", async () => {
+      const res = (await tools.get("sqlite_dump")?.({
+        targetPath: dumpTarget,
+      })) as { success: boolean; path: string };
+      expect(res.success).toBe(true);
+      expect(fs.existsSync(dumpTarget)).toBe(true);
+      expect(res.path).toBe(dumpTarget);
+    });
+
+    it("should reject non-SQL file extensions (.db, .csv)", async () => {
+      const dbTarget = path.resolve(process.cwd(), "tmp", "dump_bad.db");
+      const res = (await tools.get("sqlite_dump")?.({
+        outputPath: dbTarget,
+      })) as { success: boolean; code?: string };
+      expect(res.success).toBe(false);
+      expect(res.code).toBe("INVALID_DUMP_FILE");
+    });
+
+    it("should handle trailing line comments in DDL, shadowed _rowid_ columns, and WITHOUT ROWID tables", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE VIEW v_comment AS SELECT 1 AS x -- trailing comment",
+      );
+      await adapter.executeWriteQuery(
+        "CREATE TABLE shadow_rowid (id INTEGER PRIMARY KEY, _rowid_ TEXT, rowid TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO shadow_rowid VALUES (1, 'custom_rowid', 'custom_rowid_2')",
+      );
+      await adapter.executeWriteQuery(
+        "CREATE TABLE wor_tbl (k TEXT PRIMARY KEY, v BLOB) WITHOUT ROWID",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO wor_tbl VALUES ('k1', X'CAFE')",
+      );
+
+      const res = (await tools.get("sqlite_dump")?.({
+        outputPath: dumpTarget,
+      })) as { success: boolean };
+      expect(res.success).toBe(true);
+
+      const dumpContent = fs.readFileSync(dumpTarget, "utf8");
+      // Semicolon must be on a new line after a trailing -- comment
+      expect(dumpContent).toContain("-- trailing comment\n;\n");
+      expect(dumpContent).toContain(
+        `INSERT INTO "shadow_rowid" ("id", "_rowid_", "rowid") VALUES (1, 'custom_rowid', 'custom_rowid_2');`,
+      );
+      expect(dumpContent).toContain(
+        `INSERT INTO "wor_tbl" ("k", "v") VALUES ('k1', x'cafe');`,
+      );
+    });
   });
 });

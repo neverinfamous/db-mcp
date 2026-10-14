@@ -9,6 +9,7 @@ import {
 import {
   validateSameDirPath,
   assertSafeIoPath,
+  quoteIdentifier,
   quoteSingleIdentifier,
 } from "../../../../../utils/index.js";
 import { rowString } from "../../../../../utils/row-accessors.js";
@@ -277,3 +278,146 @@ export async function copyContentlessFts5ShadowTables(
     );
   }
 }
+
+export function quoteColumnIdentifier(name: string): string {
+  if (name === "") return '""';
+  return quoteSingleIdentifier(name);
+}
+
+function escapeSqlString(str: string): string {
+  return "'" + str.replace(/'/g, "''") + "'";
+}
+
+export function formatSqlValue(val: unknown): string {
+  if (val === null || val === undefined) return "NULL";
+  if (typeof val === "number") {
+    if (Number.isNaN(val)) return "NULL";
+    if (val === Infinity) return "1e999";
+    if (val === -Infinity) return "-1e999";
+    return val.toString();
+  }
+  if (typeof val === "bigint") return val.toString();
+  if (typeof val === "boolean") return val ? "1" : "0";
+  if (typeof val === "string") return escapeSqlString(val);
+  if (typeof val === "object") {
+    if (val instanceof Uint8Array || Buffer.isBuffer(val)) {
+      return `x'${Buffer.from(val).toString("hex")}'`;
+    }
+    if (ArrayBuffer.isView(val)) {
+      return `x'${Buffer.from(val.buffer, val.byteOffset, val.byteLength).toString("hex")}'`;
+    }
+    if (val instanceof ArrayBuffer) {
+      return `x'${Buffer.from(val).toString("hex")}'`;
+    }
+    return escapeSqlString(JSON.stringify(val));
+  }
+  return escapeSqlString("");
+}
+
+export async function writeToStream(
+  stream: fs.WriteStream,
+  chunk: string,
+  getStreamError: () => Error | null,
+): Promise<void> {
+  if (stream.write(chunk)) return;
+  await new Promise<void>((resolve, reject): void => {
+    const err = getStreamError();
+    if (err) {
+      reject(err);
+      return;
+    }
+    const cleanup = (): void => {
+      stream.removeListener("drain", onDrain);
+      stream.removeListener("error", onError);
+    };
+    const onDrain = (): void => {
+      cleanup();
+      resolve();
+    };
+    const onError = (e: Error): void => {
+      cleanup();
+      reject(e);
+    };
+    stream.once("drain", onDrain);
+    stream.once("error", onError);
+  });
+}
+
+export function hasTrailingLineComment(sql: string): boolean {
+  const withoutLiteralsAndBlocks = sql.replace(
+    /'(?:[^']|'')*'|"(?:[^"]|"")*"|\[[^\]]*\]|`(?:[^`]|``)*`|\/\*[\s\S]*?\*\//g,
+    "",
+  );
+  return /--[^\r\n]*$/.test(withoutLiteralsAndBlocks);
+}
+
+export interface DumpTableColumnMaps {
+  pkColumnsByTable: Map<string, string[]>;
+  allColumnsByTable: Map<string, string[]>;
+  allColNamesLowerByTable: Map<string, Set<string>>;
+}
+
+export async function collectDumpTableMetadata(
+  adapter: SqliteAdapter,
+  tables: { name: string; isWithoutRowid: boolean }[],
+): Promise<DumpTableColumnMaps> {
+  const pkColumnsByTable = new Map<string, string[]>();
+  const allColumnsByTable = new Map<string, string[]>();
+  const allColNamesLowerByTable = new Map<string, Set<string>>();
+
+  for (const t of tables) {
+    try {
+      const xinfo = await adapter.executeReadQuery(
+        `PRAGMA table_xinfo(${quoteSingleIdentifier(t.name)})`,
+      );
+      const xRows = xinfo.rows ?? [];
+      const cols: string[] = [];
+      const lowerCols = new Set<string>();
+      const pks: { name: string; pk: number }[] = [];
+      for (const r of xRows) {
+        const colName = rowString(r, "name");
+        lowerCols.add(colName.toLowerCase());
+        const hidden = Number(r["hidden"] ?? 0);
+        if (hidden === 0) {
+          cols.push(colName);
+        }
+        const pk = Number(r["pk"] ?? 0);
+        if (pk > 0) {
+          pks.push({ name: colName, pk });
+        }
+      }
+      allColumnsByTable.set(t.name, cols);
+      allColNamesLowerByTable.set(t.name, lowerCols);
+      pks.sort((a, b) => a.pk - b.pk);
+      pkColumnsByTable.set(t.name, pks.map((c) => c.name));
+    } catch {
+      try {
+        const ti = await adapter.executeReadQuery(
+          `PRAGMA table_info(${quoteIdentifier(t.name)})`,
+        );
+        const tRows = ti.rows ?? [];
+        const cols: string[] = [];
+        const lowerCols = new Set<string>();
+        const pks: { name: string; pk: number }[] = [];
+        for (const r of tRows) {
+          const colName = rowString(r, "name");
+          cols.push(colName);
+          lowerCols.add(colName.toLowerCase());
+          const pk = Number(r["pk"] ?? 0);
+          if (pk > 0) {
+            pks.push({ name: colName, pk });
+          }
+        }
+        allColumnsByTable.set(t.name, cols);
+        allColNamesLowerByTable.set(t.name, lowerCols);
+        pks.sort((a, b) => a.pk - b.pk);
+        pkColumnsByTable.set(t.name, pks.map((c) => c.name));
+      } catch {
+        // Ignore if metadata query fails
+      }
+    }
+  }
+
+  return { pkColumnsByTable, allColumnsByTable, allColNamesLowerByTable };
+}
+

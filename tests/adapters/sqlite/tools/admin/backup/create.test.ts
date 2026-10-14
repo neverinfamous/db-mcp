@@ -184,5 +184,38 @@ describe("Admin Tools - Backup Create & Vacuum Into", () => {
       expect(fs.existsSync(vacuumTarget)).toBe(true);
       expect(res.sizeBytes).toBeGreaterThan(0);
     });
+
+    it("should accept targetPath and database parameter aliases", async () => {
+      const res = (await tools.get("sqlite_vacuum_into")?.({
+        targetPath: vacuumTarget,
+        database: "main",
+      })) as { success: boolean; outputPath?: string };
+      expect(res.success).toBe(true);
+      expect(fs.existsSync(vacuumTarget)).toBe(true);
+      expect(res.outputPath).toBe(vacuumTarget);
+    });
+
+    it("should reject non-database file extensions (.sql, .csv)", async () => {
+      const sqlTarget = path.resolve(process.cwd(), "tmp", "vacuum_bad.sql");
+      const res = (await tools.get("sqlite_vacuum_into")?.({
+        outputPath: sqlTarget,
+      })) as { success: boolean; code?: string };
+      expect(res.success).toBe(false);
+      expect(res.code).toBe("INVALID_DATABASE_FILE");
+    });
+
+    it("should populate details.resourceName when target schema does not exist", async () => {
+      const res = (await tools.get("sqlite_vacuum_into")?.({
+        outputPath: vacuumTarget,
+        schema: "nonexistent_schema",
+      })) as {
+        success: boolean;
+        code?: string;
+        details?: { resourceName?: string };
+      };
+      expect(res.success).toBe(false);
+      expect(res.code).toBe("DATABASE_NOT_FOUND");
+      expect(res.details?.resourceName).toBe("nonexistent_schema");
+    });
   });
 });

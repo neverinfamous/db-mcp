@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ErrorResponseFields } from "../../../../utils/errors/error-response-fields.js";
+import { resolveAliases } from "../../types.js";
 const coerceBoolean = (val: unknown): unknown => {
   if (typeof val === "string") {
     const lower = val.toLowerCase().trim();
@@ -41,17 +42,47 @@ export const VacuumSchema = z.object({
   ).describe("Run ANALYZE after VACUUM"),
 }).strict();
 
-export const VacuumIntoCopySchema = z.object({
-  schema: z.string().trim().min(1, "Schema cannot be empty").max(100, "Schema name exceeds maximum allowed length of 100 characters").optional().describe("Specific schema to vacuum into (e.g., 'main' or an attached database name). Defaults to main."),
-  outputPath: z
-    .string()
-    .trim()
-    .min(1, "Output path cannot be empty")
-    .max(1024, "Path exceeds maximum allowed length of 1024 characters")
-    .describe(
-      "Path for the output database file. Creates a compacted copy of the database.",
-    ),
-}).strict();
+const vacuumSchemaField = z
+  .string()
+  .trim()
+  .min(1, "Schema cannot be empty")
+  .max(100, "Schema name exceeds maximum allowed length of 100 characters");
+
+const vacuumPathField = z
+  .string()
+  .trim()
+  .min(1, "Output path cannot be empty")
+  .max(1024, "Path exceeds maximum allowed length of 1024 characters");
+
+export const VacuumIntoCopySchema = z.preprocess(
+  (val) =>
+    resolveAliases(val, {
+      targetPath: "outputPath",
+      filePath: "outputPath",
+      filepath: "outputPath",
+      path: "outputPath",
+      database: "schema",
+      alias: "schema",
+    }),
+  z
+    .object({
+      schema: vacuumSchemaField
+        .optional()
+        .describe(
+          "Specific schema to vacuum into (e.g., 'main' or an attached database name). Defaults to main.",
+        ),
+      database: vacuumSchemaField.optional().describe("Alias for schema"),
+      alias: vacuumSchemaField.optional().describe("Alias for schema"),
+      outputPath: vacuumPathField.describe(
+        "Path for the output database file. Creates a compacted copy of the database.",
+      ),
+      targetPath: vacuumPathField.optional().describe("Alias for outputPath"),
+      filePath: vacuumPathField.optional().describe("Alias for outputPath"),
+      filepath: vacuumPathField.optional().describe("Alias for outputPath"),
+      path: vacuumPathField.optional().describe("Alias for outputPath"),
+    })
+    .strict(),
+);
 
 export const VacuumOutputSchema = z
   .object({

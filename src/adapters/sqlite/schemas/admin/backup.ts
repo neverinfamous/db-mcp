@@ -114,16 +114,32 @@ export const DetachDatabaseSchema = z.preprocess(
     .strict(),
 );
 
-export const SqlDumpSchema = z.object({
-  outputPath: z
-    .string()
-    .trim()
-    .min(1, "Output path cannot be empty")
-    .max(1024, "Path exceeds maximum allowed length of 1024 characters")
-    .describe(
-      "Absolute path where the SQL text dump file will be written (e.g. '/path/to/dump.sql')",
-    ),
-}).strict();
+const dumpPathField = z
+  .string()
+  .trim()
+  .min(1, "Output path cannot be empty")
+  .max(1024, "Path exceeds maximum allowed length of 1024 characters");
+
+export const SqlDumpSchema = z.preprocess(
+  (val) =>
+    resolveAliases(val, {
+      targetPath: "outputPath",
+      filePath: "outputPath",
+      filepath: "outputPath",
+      path: "outputPath",
+    }),
+  z
+    .object({
+      outputPath: dumpPathField.describe(
+        "Absolute path where the SQL text dump file will be written (e.g. '/path/to/dump.sql')",
+      ),
+      targetPath: dumpPathField.optional().describe("Alias for outputPath"),
+      filePath: dumpPathField.optional().describe("Alias for outputPath"),
+      filepath: dumpPathField.optional().describe("Alias for outputPath"),
+      path: dumpPathField.optional().describe("Alias for outputPath"),
+    })
+    .strict(),
+);
 
 export const BackupOutputSchema = z
   .object({

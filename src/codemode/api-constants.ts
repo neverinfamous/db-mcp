@@ -601,7 +601,7 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
   detachDatabase: "alias",
   detach: "alias",
   "admin.detach": "alias",
-  vacuumInto: "outputPath",
+  vacuumInto: ["outputPath", "schema"],
   dump: "outputPath",
 
   // Transactions

@@ -307,6 +307,20 @@ function normalizeParams(
     effectiveParamMapping = ["alias", "filepath"];
   }
   if (
+    (methodName === "vacuumInto" || scopedKey === "admin.vacuumInto") &&
+    args.length >= 2 &&
+    typeof args[0] === "string" &&
+    typeof args[1] === "string" &&
+    !args[0].includes("/") &&
+    !args[0].includes("\\") &&
+    !/\.(db|sqlite|sqlite3)$/i.test(args[0].trim()) &&
+    (args[1].includes("/") ||
+      args[1].includes("\\") ||
+      /\.(db|sqlite|sqlite3)$/i.test(args[1].trim()))
+  ) {
+    effectiveParamMapping = ["schema", "outputPath"];
+  }
+  if (
     (methodName === "ftsCreate" ||
       scopedKey === "text.ftsCreate" ||
       methodName === "createFts" ||

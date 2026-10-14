@@ -335,6 +335,22 @@ export function createVacuumIntoTool(adapter: SqliteAdapter): ToolDefinition {
         };
       }
 
+      if (/\.(sql|csv|tsv)$/i.test(resolvedPath)) {
+        return {
+          ...formatHandlerError(
+            new ValidationError(
+              "Output file must be a SQLite database file (.db, .sqlite, or .sqlite3).",
+              "INVALID_DATABASE_FILE",
+              {
+                suggestion:
+                  "Specify an output path ending in .db, .sqlite, or .sqlite3, or use sqlite_dump for SQL text exports.",
+              },
+            ),
+          ),
+          outputPath: input.outputPath,
+        };
+      }
+
       try {
         const fs = await import("node:fs/promises");
         
@@ -408,8 +424,21 @@ export function createVacuumIntoTool(adapter: SqliteAdapter): ToolDefinition {
           durationMs: duration,
         };
       } catch (error: unknown) {
+        try {
+          const fs = await import("node:fs/promises");
+          await fs.unlink(resolvedPath);
+        } catch {
+          // Ignore if no partial file was created
+        }
+        const formatted = formatHandlerError(error);
+        if (formatted.category === "resource" && input.schema !== undefined) {
+          formatted.details = {
+            ...formatted.details,
+            resourceName: input.schema,
+          };
+        }
         return {
-          ...formatHandlerError(error),
+          ...formatted,
           outputPath: input.outputPath,
         };
       }
