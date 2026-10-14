@@ -281,6 +281,16 @@ function normalizeParams(
     }
   }
   if (
+    (methodName === "createSeriesTable" ||
+      scopedKey === "admin.createSeriesTable") &&
+    args.length >= 4 &&
+    typeof args[3] === "string" &&
+    args[3].trim() !== "" &&
+    isNaN(Number(args[3]))
+  ) {
+    effectiveParamMapping = ["tableName", "start", "stop", "columnName", "schema"];
+  }
+  if (
     (methodName === "ftsCreate" ||
       scopedKey === "text.ftsCreate" ||
       methodName === "createFts" ||
