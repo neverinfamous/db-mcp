@@ -23,7 +23,6 @@ import type {
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import {
-  quoteIdentifier,
   quoteSingleIdentifier,
   validateJsonPath,
 } from "../../../../utils/index.js";
@@ -607,6 +606,60 @@ export function createJsonValidatePathTool(): ToolDefinition {
   };
 }
 
+function inferStringFormat(str: string): string {
+  const isoDateTimeMatch =
+    /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})(\.\d+)?(Z|[+-]\d{2}:\d{2})?$/.exec(
+      str,
+    );
+  if (isoDateTimeMatch) {
+    const year = Number(isoDateTimeMatch[1]);
+    const month = Number(isoDateTimeMatch[2]);
+    const day = Number(isoDateTimeMatch[3]);
+    const hour = Number(isoDateTimeMatch[4]);
+    const min = Number(isoDateTimeMatch[5]);
+    const sec = Number(isoDateTimeMatch[6]);
+    const d = new Date(Date.UTC(year, month - 1, day, hour, min, sec));
+    if (
+      month >= 1 &&
+      month <= 12 &&
+      day >= 1 &&
+      day <= 31 &&
+      hour >= 0 &&
+      hour <= 23 &&
+      min >= 0 &&
+      min <= 59 &&
+      sec >= 0 &&
+      sec <= 59 &&
+      d.getUTCFullYear() === year &&
+      d.getUTCMonth() === month - 1 &&
+      d.getUTCDate() === day
+    ) {
+      return "datetime";
+    }
+    return "string";
+  }
+  const isoDateMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(str);
+  if (isoDateMatch) {
+    const year = Number(isoDateMatch[1]);
+    const month = Number(isoDateMatch[2]);
+    const day = Number(isoDateMatch[3]);
+    const d = new Date(Date.UTC(year, month - 1, day));
+    if (
+      month >= 1 &&
+      month <= 12 &&
+      day >= 1 &&
+      day <= 31 &&
+      d.getUTCFullYear() === year &&
+      d.getUTCMonth() === month - 1 &&
+      d.getUTCDate() === day
+    ) {
+      return "date";
+    }
+    return "string";
+  }
+  return "string";
+}
+
 /**
  * Analyze JSON schema from column data
  */
@@ -626,15 +679,34 @@ export function createAnalyzeJsonSchemaTool(
       const queryParams: unknown[] = [];
       let input;
       try {
-        input = AnalyzeJsonSchemaSchema.parse(params);
+        const aliasedParams = resolveAliases(params, {
+          tableName: "table",
+          name: "table",
+          columnName: "column",
+          col: "column",
+          limit: "sampleSize",
+          sample: "sampleSize",
+          maxRows: "sampleSize",
+        });
+        input = AnalyzeJsonSchemaSchema.parse(aliasedParams);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
 
       try {
-        // Validate names
-        const safeTable = quoteIdentifier(input.table);
-        const safeColumn = quoteIdentifier(input.column);
+        // Validate table and column names consistently with other JSON read tools
+        const tableError = await validateConvenienceTableExists(
+          adapter,
+          input.table,
+        );
+        if (tableError) return tableError;
+
+        const resolvedTarget = await resolveConvenienceTableTarget(
+          adapter,
+          input.table,
+        );
+        const safeTable = resolvedTarget.safeTable;
+        const safeColumn = quoteTableColumn(input.column, resolvedTarget.table);
         await validateColumnExists(adapter, input.table, input.column);
 
         const isValidExpr = isJsonbSupported() ? `json_error_position(${safeColumn}) = 0` : `json_valid(${safeColumn}) = 1`;
@@ -693,20 +765,15 @@ export function createAnalyzeJsonSchemaTool(
                 const len = Math.min(parsed.length, 100);
                 for (let j = 0; j < len; j++) {
                   let nextItemType: string;
-                  if (parsed[j] === null) {
-                    nextItemType = "null";
-                  } else if (Array.isArray(parsed[j])) {
-                    nextItemType = "array";
-                  } else {
-                    nextItemType = typeof parsed[j];
-                  }
-                  
                   const rootItem: unknown = parsed[j];
-                  if (typeof rootItem === "string") {
-                    const isoDateTimeRegex = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})?$/;
-                    const isoDateRegex = /^\d{4}-\d{2}-\d{2}$/;
-                    if (isoDateTimeRegex.test(rootItem)) nextItemType = "datetime";
-                    else if (isoDateRegex.test(rootItem)) nextItemType = "date";
+                  if (rootItem === null) {
+                    nextItemType = "null";
+                  } else if (Array.isArray(rootItem)) {
+                    nextItemType = "array";
+                  } else if (typeof rootItem === "string") {
+                    nextItemType = inferStringFormat(rootItem);
+                  } else {
+                    nextItemType = typeof rootItem;
                   }
                   
                   if (currentItemType === "null") {
@@ -722,14 +789,10 @@ export function createAnalyzeJsonSchemaTool(
                   rootItemType = "mixed";
                 }
               }
+            } else if (typeof parsed === "string") {
+              currentRootType = inferStringFormat(parsed);
             } else {
               currentRootType = typeof parsed;
-              if (typeof parsed === "string") {
-                const isoDateTimeRegex = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})?$/;
-                const isoDateRegex = /^\d{4}-\d{2}-\d{2}$/;
-                if (isoDateTimeRegex.test(parsed)) currentRootType = "datetime";
-                else if (isoDateRegex.test(parsed)) currentRootType = "date";
-              }
             }
 
             if (rootType === "unknown" || rootType === "null") {
@@ -752,23 +815,30 @@ export function createAnalyzeJsonSchemaTool(
                 if (key === "__proto__" || key === "constructor" || key === "prototype") continue;
                 if (!Object.prototype.hasOwnProperty.call(obj, key)) continue;
                 
-                if (!(key in targetProps)) {
+                if (!Object.prototype.hasOwnProperty.call(targetProps, key)) {
                   if (propCount >= 100) continue;
                   propCount++;
+                  Object.defineProperty(targetProps, key, {
+                    value: {
+                      type: "unknown",
+                      nullable: false,
+                      count: 0,
+                    },
+                    writable: true,
+                    enumerable: true,
+                    configurable: true,
+                  });
                 }
 
+                const propInfo = targetProps[key];
+                if (!propInfo) continue;
                 const value = obj[key];
-                targetProps[key] ??= {
-                  type: "unknown",
-                  nullable: false,
-                  count: 0,
-                };
-                targetProps[key].count++;
+                propInfo.count++;
 
                 let valueType: string;
                 if (value === null) {
                   valueType = "null";
-                  targetProps[key].nullable = true;
+                  propInfo.nullable = true;
                 } else if (Array.isArray(value)) {
                   valueType = "array";
                   if (value.length > 0) {
@@ -776,20 +846,15 @@ export function createAnalyzeJsonSchemaTool(
                     const len = Math.min(value.length, 100);
                     for (let j = 0; j < len; j++) {
                       let nextItemType: string;
-                      if (value[j] === null) {
-                        nextItemType = "null";
-                      } else if (Array.isArray(value[j])) {
-                        nextItemType = "array";
-                      } else {
-                        nextItemType = typeof value[j];
-                      }
-                      
                       const item: unknown = value[j];
-                      if (typeof item === "string") {
-                        const isoDateTimeRegex = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})?$/;
-                        const isoDateRegex = /^\d{4}-\d{2}-\d{2}$/;
-                        if (isoDateTimeRegex.test(item)) nextItemType = "datetime";
-                        else if (isoDateRegex.test(item)) nextItemType = "date";
+                      if (item === null) {
+                        nextItemType = "null";
+                      } else if (Array.isArray(item)) {
+                        nextItemType = "array";
+                      } else if (typeof item === "string") {
+                        nextItemType = inferStringFormat(item);
+                      } else {
+                        nextItemType = typeof item;
                       }
                       
                       if (currentItemType === "null") {
@@ -799,45 +864,36 @@ export function createAnalyzeJsonSchemaTool(
                         break;
                       }
                     }
-                    if (!targetProps[key].itemType || targetProps[key].itemType === "null") {
-                      targetProps[key].itemType = currentItemType;
-                    } else if (targetProps[key].itemType !== currentItemType && currentItemType !== "null") {
-                      targetProps[key].itemType = "mixed";
+                    if (!propInfo.itemType || propInfo.itemType === "null") {
+                      propInfo.itemType = currentItemType;
+                    } else if (propInfo.itemType !== currentItemType && currentItemType !== "null") {
+                      propInfo.itemType = "mixed";
                     }
                   }
+                } else if (typeof value === "string") {
+                  valueType = inferStringFormat(value);
                 } else {
                   valueType = typeof value;
-                  if (typeof value === "string") {
-                    const isoDateTimeRegex = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})?$/;
-                    if (isoDateTimeRegex.test(value)) {
-                      valueType = "datetime";
-                    } else {
-                      const isoDateRegex = /^\d{4}-\d{2}-\d{2}$/;
-                      if (isoDateRegex.test(value)) {
-                        valueType = "date";
-                      }
-                    }
-                  }
                 }
 
-                if (targetProps[key].type === "unknown" || targetProps[key].type === "null") {
-                  targetProps[key].type = valueType;
+                if (propInfo.type === "unknown" || propInfo.type === "null") {
+                  propInfo.type = valueType;
                 } else if (
-                  targetProps[key].type !== valueType &&
+                  propInfo.type !== valueType &&
                   valueType !== "null"
                 ) {
-                  targetProps[key].type = "mixed";
+                  propInfo.type = "mixed";
                 }
 
                 if (isRecord(value)) {
-                  targetProps[key].properties ??= {};
-                  analyzeObject(value, targetProps[key].properties, depth + 1);
+                  propInfo.properties ??= {};
+                  analyzeObject(value, propInfo.properties, depth + 1);
                 } else if (Array.isArray(value)) {
                   // relative depth from here
                   const objectsInArray = collectNestedObjects(value, 10);
                   for (const item of objectsInArray) {
-                    targetProps[key].properties ??= {};
-                    analyzeObject(item, targetProps[key].properties, depth + 1);
+                    propInfo.properties ??= {};
+                    analyzeObject(item, propInfo.properties, depth + 1);
                   }
                 }
               }

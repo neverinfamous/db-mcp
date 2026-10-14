@@ -1119,6 +1119,42 @@ function normalizeParams(
     effectiveParamMapping = dynamicMapping;
   }
 
+  if (
+    methodName === "createJsonCollection" ||
+    scopedKey === "json.createJsonCollection" ||
+    methodName === "collection" ||
+    scopedKey === "json.collection"
+  ) {
+    const dynamicMapping: string[] = ["tableName"];
+    const stringKeys = ["idColumn", "dataColumn"];
+    for (let i = 1; i < args.length; i++) {
+      const arg = args[i];
+      if (typeof arg === "boolean" && !dynamicMapping.includes("timestamps")) {
+        dynamicMapping.push("timestamps");
+      } else if (Array.isArray(arg) && !dynamicMapping.includes("indexes")) {
+        dynamicMapping.push("indexes");
+      } else if (
+        typeof arg === "string" &&
+        arg.trim().startsWith("$") &&
+        !dynamicMapping.includes("indexes")
+      ) {
+        dynamicMapping.push("indexes");
+      } else if (typeof arg === "string") {
+        const nextStr = stringKeys.find((k) => !dynamicMapping.includes(k));
+        if (nextStr !== undefined) {
+          dynamicMapping.push(nextStr);
+        } else if (!dynamicMapping.includes("indexes")) {
+          dynamicMapping.push("indexes");
+        }
+      } else {
+        const restKeys = ["idColumn", "dataColumn", "timestamps", "indexes"];
+        const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+        if (fallback !== undefined) dynamicMapping.push(fallback);
+      }
+    }
+    effectiveParamMapping = dynamicMapping;
+  }
+
   let posCount = 0;
   for (let i = 0; i < effectiveParamMapping.length && i < args.length; i++) {
     const key = effectiveParamMapping[i];

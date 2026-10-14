@@ -26,7 +26,6 @@ import type {
 } from "../../../../types/index.js";
 import { write } from "../../../../utils/annotations.js";
 import {
-  quoteIdentifier,
   quoteSingleIdentifier,
   unquoteIdentifier,
   validateJsonPath,
@@ -776,27 +775,111 @@ export function createJsonCollectionTool(
     handler: async (params: unknown, _context: RequestContext) => {
       let input: CreateJsonCollectionInput;
       try {
-        input = CreateJsonCollectionSchema.parse(params);
+        const aliasedParams = resolveAliases(params, {
+          table: "tableName",
+          name: "tableName",
+          collection: "tableName",
+          id: "idColumn",
+          idCol: "idColumn",
+          pk: "idColumn",
+          primaryKey: "idColumn",
+          data: "dataColumn",
+          dataCol: "dataColumn",
+          column: "dataColumn",
+          columnName: "dataColumn",
+          jsonColumn: "dataColumn",
+          col: "dataColumn",
+          timestamp: "timestamps",
+          withTimestamps: "timestamps",
+          includeTimestamps: "timestamps",
+          index: "indexes",
+        });
+        input = CreateJsonCollectionSchema.parse(aliasedParams);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
 
       try {
-        // Validate table name
-        const safeTableName = quoteIdentifier(input.tableName);
+        // Validate table name and resolve optional schema vs literal dotted table name
+        const rawUnquoted = unquoteIdentifier(input.tableName);
+        if (rawUnquoted.trim().length === 0) {
+          throw new ValidationError(
+            "Invalid identifier: must be a non-empty string",
+            "INVALID_IDENTIFIER",
+          );
+        }
+        quoteSingleIdentifier(rawUnquoted);
 
-        const idCol = input.idColumn ?? "id";
-        const dataCol = input.dataColumn ?? "data";
+        const parsed = parseTableReference(input.tableName);
+        if (parsed.schema !== undefined) {
+          quoteSingleIdentifier(parsed.table);
+          if (
+            parsed.schema !== "" ||
+            /^(""|''|``|\[\])\./.test(input.tableName.trim())
+          ) {
+            quoteSingleIdentifier(parsed.schema);
+          }
+        }
+
+        let resolvedSchema: string | undefined;
+        let actualTableName: string;
+        if (parsed.schema === "") {
+          resolvedSchema = undefined;
+          actualTableName = rawUnquoted;
+        } else if (parsed.schema !== undefined) {
+          let isKnownSchema =
+            parsed.schema.toLowerCase() === "main" ||
+            parsed.schema.toLowerCase() === "temp";
+          if (!isKnownSchema) {
+            try {
+              const dbListResult = await adapter.executeReadQuery(
+                "PRAGMA database_list",
+                [],
+              );
+              isKnownSchema = (dbListResult.rows ?? []).some(
+                (r) =>
+                  typeof r["name"] === "string" &&
+                  r["name"].toLowerCase() === parsed.schema?.toLowerCase(),
+              );
+            } catch {
+              isKnownSchema = false;
+            }
+          }
+          if (isKnownSchema) {
+            resolvedSchema = parsed.schema;
+            actualTableName = parsed.table;
+          } else {
+            resolvedSchema = undefined;
+            actualTableName = rawUnquoted;
+          }
+        } else {
+          resolvedSchema = undefined;
+          actualTableName = parsed.table;
+        }
+
+        const safeTableName = resolvedSchema
+          ? `${quoteSingleIdentifier(resolvedSchema)}.${quoteSingleIdentifier(actualTableName)}`
+          : quoteSingleIdentifier(actualTableName);
+
+        const idCol = unquoteIdentifier(input.idColumn ?? "id");
+        const dataCol = unquoteIdentifier(input.dataColumn ?? "data");
+        if (idCol.trim().length === 0 || dataCol.trim().length === 0) {
+          throw new ValidationError(
+            "Invalid identifier: must be a non-empty string",
+            "INVALID_IDENTIFIER",
+          );
+        }
+        const safeIdCol = quoteSingleIdentifier(idCol);
+        const safeDataCol = quoteSingleIdentifier(dataCol);
         const sqls: string[] = [];
 
         // Check if table already exists using PRAGMA table_info which respects schema prefixes
-        const parsed = parseTableReference(input.tableName);
-        const checkSql = parsed.schema 
-          ? `PRAGMA "${parsed.schema.replace(/"/g, '""')}".table_info("${parsed.table.replace(/"/g, '""')}")`
-          : `PRAGMA table_info("${parsed.table.replace(/"/g, '""')}")`;
+        const checkSql = resolvedSchema
+          ? `PRAGMA ${quoteSingleIdentifier(resolvedSchema)}.table_info(${quoteSingleIdentifier(actualTableName)})`
+          : `PRAGMA table_info(${quoteSingleIdentifier(actualTableName)})`;
         const checkResult = await adapter.executeReadQuery(checkSql, []);
-        const tableExists = checkResult.rows && checkResult.rows.length > 0;
-        
+        const tableExists = (checkResult.rows?.length ?? 0) > 0;
+
         if (tableExists) {
           throw new QueryError(
             `Table '${input.tableName}' already exists`,
@@ -827,10 +910,10 @@ export function createJsonCollectionTool(
 
         // Build CREATE TABLE
         const columns = [
-          `${quoteSingleIdentifier(idCol)} TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16))))`,
+          `${safeIdCol} TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16))))`,
           // Use json_type() IS NOT NULL instead of json_valid() to support both text JSON and JSONB
           // ANY affinity prevents SQLite from casting jsonb (BLOB) back to text JSON
-          `${quoteSingleIdentifier(dataCol)} ANY NOT NULL CHECK(json_type(${quoteSingleIdentifier(dataCol)}) IS NOT NULL)`,
+          `${safeDataCol} ANY NOT NULL CHECK(json_type(${safeDataCol}) IS NOT NULL)`,
         ];
 
         if (input.timestamps) {
@@ -844,14 +927,23 @@ export function createJsonCollectionTool(
         // Pre-compute index statements to validate names
         let indexCount = 0;
         if (input.indexes) {
+          const cleanTablePrefix = actualTableName.replace(/[^a-zA-Z0-9_]/g, "_");
           const seenIndexes = new Set<string>();
           for (const idx of input.indexes) {
+            const explicitName =
+              idx.name !== undefined ? unquoteIdentifier(idx.name) : undefined;
+            if (explicitName?.trim().length === 0) {
+              throw new ValidationError(
+                "Invalid identifier: must be a non-empty string",
+                "INVALID_IDENTIFIER",
+              );
+            }
             let indexName =
-              idx.name ??
-              `idx_${input.tableName}_${idx.path.replace(/[^a-zA-Z0-9_]/g, "_")}`;
-              
-            if (seenIndexes.has(indexName)) {
-              if (idx.name) {
+              explicitName ??
+              `idx_${cleanTablePrefix}_${idx.path.replace(/[^a-zA-Z0-9_]/g, "_")}`;
+
+            if (seenIndexes.has(indexName.toLowerCase())) {
+              if (explicitName !== undefined) {
                 throw new ValidationError(
                   `Duplicate explicit index name provided: '${idx.name}'`,
                   "INDEX_CREATION_FAILED",
@@ -860,31 +952,35 @@ export function createJsonCollectionTool(
               } else {
                 let counter = 1;
                 const baseName = indexName;
-                while (seenIndexes.has(indexName)) {
+                while (seenIndexes.has(indexName.toLowerCase())) {
                   indexName = `${baseName}_${counter}`;
                   counter++;
                 }
               }
             }
-            seenIndexes.add(indexName);
-            
+            seenIndexes.add(indexName.toLowerCase());
+
             const safeIndexName = quoteSingleIdentifier(indexName);
             const safePath = idx.path.replace(/'/g, "''");
-            const safeSchema = parsed.schema ? `"${parsed.schema.replace(/"/g, '""')}".` : "";
-            const safeTableUnqualified = `"${parsed.table.replace(/"/g, '""')}"`;
-            const indexSql = `CREATE INDEX ${safeSchema}${safeIndexName} ON ${safeTableUnqualified}(json_extract(${quoteSingleIdentifier(dataCol)}, '${safePath}'))`;
+            const safeSchema = resolvedSchema
+              ? `${quoteSingleIdentifier(resolvedSchema)}.`
+              : "";
+            const safeTableUnqualified = quoteSingleIdentifier(actualTableName);
+            const indexSql = `CREATE INDEX ${safeSchema}${safeIndexName} ON ${safeTableUnqualified}(json_extract(${safeDataCol}, '${safePath}'))`;
             sqls.push(indexSql);
             indexCount++;
           }
         }
 
-        // Execute all statements transactionally
-        const script = `BEGIN;\n${sqls.join(";\n")};\nCOMMIT;`;
+        // Execute all statements atomically using SAVEPOINT so active caller transactions are preserved
+        const script = `SAVEPOINT create_json_collection;\n${sqls.join(";\n")};\nRELEASE SAVEPOINT create_json_collection;`;
         try {
           await adapter.executeScript(script);
         } catch (err) {
           try {
-            await adapter.executeScript("ROLLBACK");
+            await adapter.executeScript(
+              "ROLLBACK TO SAVEPOINT create_json_collection; RELEASE SAVEPOINT create_json_collection;",
+            );
           } catch {
             // Ignore rollback errors
           }

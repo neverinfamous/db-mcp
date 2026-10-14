@@ -138,6 +138,94 @@ describe("JSON Schema Tools", () => {
       expect(result.success).toBe(true);
       expect(result.schema.nullCount).toBe(2);
     });
+
+    it("should safely analyze Object.prototype property names without prototype pollution", async () => {
+      await adapter.executeWriteQuery("DELETE FROM documents");
+      await adapter.executeWriteQuery(
+        `INSERT INTO documents (id, data) VALUES
+         (1, '{"toString": "hello", "valueOf": 42, "hasOwnProperty": true}')`,
+      );
+
+      const result = (await tools.get("sqlite_json_analyze_schema")?.({
+        tableName: "documents",
+        columnName: "data",
+        limit: 5,
+      })) as {
+        success: boolean;
+        schema: {
+          properties: Record<
+            string,
+            { type: string; nullable: boolean; count: number }
+          >;
+        };
+      };
+
+      expect(result.success).toBe(true);
+      expect(result.schema.properties["toString"]?.type).toBe("string");
+      expect(result.schema.properties["valueOf"]?.type).toBe("number");
+      expect(result.schema.properties["hasOwnProperty"]?.type).toBe("boolean");
+      expect(
+        "count" in (Object.prototype.toString as unknown as Record<string, unknown>),
+      ).toBe(false);
+    });
+
+    it("should distinguish valid ISO calendar dates from impossible date strings", async () => {
+      await adapter.executeWriteQuery("DELETE FROM documents");
+      await adapter.executeWriteQuery(
+        `INSERT INTO documents (id, data) VALUES
+         (1, '{"validDate": "2026-03-19", "validDt": "2026-03-19T12:30:00Z", "badDate": "9999-99-99", "feb30": "2026-02-30"}')`,
+      );
+
+      const result = (await tools.get("sqlite_json_analyze_schema")?.({
+        table: "documents",
+        column: "data",
+      })) as {
+        success: boolean;
+        schema: {
+          properties: Record<string, { type: string }>;
+        };
+      };
+
+      expect(result.success).toBe(true);
+      expect(result.schema.properties["validDate"]?.type).toBe("date");
+      expect(result.schema.properties["validDt"]?.type).toBe("datetime");
+      expect(result.schema.properties["badDate"]?.type).toBe("string");
+      expect(result.schema.properties["feb30"]?.type).toBe("string");
+    });
+
+    it("should handle dotted table names, leading-dot tables, dotted columns, and reject invalid identifiers", async () => {
+      await adapter.executeWriteQuery(
+        `CREATE TABLE "dot.analyze_tbl" (id INTEGER PRIMARY KEY, "my.doc" TEXT)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO "dot.analyze_tbl" (id, "my.doc") VALUES (1, '{"x": 1}')`,
+      );
+
+      const dottedRes = (await tools.get("sqlite_json_analyze_schema")?.({
+        table: "dot.analyze_tbl",
+        column: "my.doc",
+      })) as {
+        success: boolean;
+        schema: { properties: Record<string, { type: string }> };
+      };
+      expect(dottedRes.success).toBe(true);
+      expect(dottedRes.schema.properties["x"]?.type).toBe("number");
+
+      const emptyIdent = (await tools.get("sqlite_json_analyze_schema")?.({
+        table: '""',
+        column: "data",
+      })) as { success: boolean; code: string };
+      expect(emptyIdent.success).toBe(false);
+      expect(emptyIdent.code).toBe("INVALID_IDENTIFIER");
+
+      const hexSample = (await tools.get("sqlite_json_analyze_schema")?.({
+        table: "documents",
+        column: "data",
+        sampleSize: "0x10",
+      })) as { success: boolean; code: string };
+      expect(hexSample.success).toBe(false);
+      expect(hexSample.code).toBe("VALIDATION_ERROR");
+    });
   });
 
   describe("sqlite_create_json_collection", () => {
@@ -220,6 +308,77 @@ describe("JSON Schema Tools", () => {
 
       expect(result.success).toBe(false);
       expect(result.error).toContain("JSON path must start with $");
+    });
+
+    it("should preserve active caller transactions using SAVEPOINT", async () => {
+      await adapter.executeScript("BEGIN");
+      await adapter.executeWriteQuery(
+        `INSERT INTO documents (id, data) VALUES (99, '{"inTx": true}')`,
+      );
+
+      const okRes = (await tools.get("sqlite_create_json_collection")?.({
+        table: "tx_collection",
+        index: ["$.type"],
+      })) as { success: boolean; indexCount: number };
+      expect(okRes.success).toBe(true);
+      expect(okRes.indexCount).toBe(1);
+
+      await adapter.executeScript("COMMIT");
+
+      const docCheck = await adapter.executeReadQuery(
+        "SELECT id FROM documents WHERE id = 99",
+      );
+      expect(docCheck.rows?.length).toBe(1);
+    });
+
+    it("should handle dotted/quoted table names, index shorthand, and reject case-insensitive column or index collisions", async () => {
+      const dottedRes = (await tools.get("sqlite_create_json_collection")?.({
+        tableName: '"dot.col_test"',
+        idColumn: '"doc_id"',
+        dataColumn: '"payload"',
+        indexes: "$.type",
+      })) as {
+        success: boolean;
+        sql: string[];
+        indexCount: number;
+      };
+      expect(dottedRes.success).toBe(true);
+      expect(dottedRes.indexCount).toBe(1);
+      expect(dottedRes.sql[0]).toContain('"doc_id"');
+      expect(dottedRes.sql[1]).toContain('"idx_dot_col_test___type"');
+
+      const colCollision = (await tools.get("sqlite_create_json_collection")?.({
+        tableName: "bad_col_collision",
+        idColumn: "ID",
+        dataColumn: "id",
+      })) as { success: boolean; code: string };
+      expect(colCollision.success).toBe(false);
+      expect(colCollision.code).toBe("VALIDATION_ERROR");
+
+      const tsCollision = (await tools.get("sqlite_create_json_collection")?.({
+        tableName: "bad_ts_collision",
+        idColumn: "CREATED_AT",
+        timestamps: true,
+      })) as { success: boolean; code: string };
+      expect(tsCollision.success).toBe(false);
+      expect(tsCollision.code).toBe("VALIDATION_ERROR");
+
+      const dupIdx = (await tools.get("sqlite_create_json_collection")?.({
+        tableName: "bad_idx_collision",
+        indexes: [
+          { path: "$.a", name: "idx_dup" },
+          { path: "$.b", name: "IDX_DUP" },
+        ],
+      })) as { success: boolean; code: string };
+      expect(dupIdx.success).toBe(false);
+      expect(dupIdx.code).toBe("INDEX_CREATION_FAILED");
+
+      const badBool = (await tools.get("sqlite_create_json_collection")?.({
+        tableName: "bad_bool_col",
+        timestamps: "not_a_boolean",
+      })) as { success: boolean; code: string };
+      expect(badBool.success).toBe(false);
+      expect(badBool.code).toBe("VALIDATION_ERROR");
     });
   });
 });

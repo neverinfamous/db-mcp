@@ -1,11 +1,14 @@
 import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
+import { unquoteIdentifier } from "../../../../utils/identifiers.js";
 
 const coerceNumber = (val: unknown): unknown => {
   if (typeof val === "string") {
-    if (val.trim() === "") return undefined;
-    const num = Number(val);
+    const trimmed = val.trim();
+    if (trimmed === "") return undefined;
+    if (!/^-?\d+(\.\d+)?$/.test(trimmed)) return val;
+    const num = Number(trimmed);
     return isNaN(num) ? val : num;
   }
   return val;
@@ -13,7 +16,10 @@ const coerceNumber = (val: unknown): unknown => {
 
 const coerceBoolean = (val: unknown): unknown => {
   if (typeof val === "string") {
-    return val.toLowerCase() === "true" || val === "1";
+    const lower = val.trim().toLowerCase();
+    if (lower === "true" || lower === "1") return true;
+    if (lower === "false" || lower === "0") return false;
+    if (lower === "") return undefined;
   }
   return val;
 };
@@ -128,8 +134,20 @@ export const ValidateJsonSchema = z.object({
 });
 
 export const AnalyzeJsonSchemaSchema = z.object({
-  table: z.string().min(1).describe("Table name"),
-  column: z.string().min(1).describe("JSON column to analyze"),
+  table: z
+    .string()
+    .min(1, "Table name is required")
+    .refine((t) => t.trim().length > 0, {
+      message: "Table name cannot be empty",
+    })
+    .describe("Table name"),
+  column: z
+    .string()
+    .min(1, "Column name is required")
+    .refine((c) => c.trim().length > 0, {
+      message: "Column name cannot be empty",
+    })
+    .describe("JSON column to analyze"),
   sampleSize: z.preprocess(
     coerceNumber,
     z
@@ -143,41 +161,100 @@ export const AnalyzeJsonSchemaSchema = z.object({
   ),
 });
 
-export const CreateJsonCollectionSchema = z.object({
-  tableName: z.string().min(1).describe("Collection table name"),
-  idColumn: z.string().optional().default("id").describe("ID column name"),
-  dataColumn: z
-    .string()
-    .optional()
-    .default("data")
-    .describe("JSON data column name"),
-  timestamps: z.preprocess(
-    coerceBoolean,
-    z.boolean().optional().default(true)
-  ).describe("Add created_at/updated_at columns"),
-  indexes: z
-    .array(
-      z.object({
-        path: z.string().describe("JSON path to index (e.g., $.name)"),
-        name: z
-          .string()
-          .optional()
-          .describe("Index name (auto-generated if omitted)"),
-      }),
-    )
-    .optional()
-    .describe("JSON path indexes to create"),
-}).refine(data => data.idColumn !== data.dataColumn, {
-  message: "idColumn and dataColumn cannot have the same name",
-  path: ["dataColumn"],
-}).refine(data => {
-  if (!data.timestamps) return true;
-  const reserved = ["created_at", "updated_at"];
-  return !reserved.includes(data.idColumn.toLowerCase()) && !reserved.includes(data.dataColumn.toLowerCase());
-}, {
-  message: "idColumn and dataColumn cannot be named 'created_at' or 'updated_at' when timestamps are enabled",
-  path: ["idColumn"],
-});
+const coerceCollectionIndexes = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    return [{ path: val }];
+  }
+  if (
+    typeof val === "object" &&
+    val !== null &&
+    !Array.isArray(val) &&
+    "path" in val
+  ) {
+    return [val];
+  }
+  if (Array.isArray(val)) {
+    return val.map((item: unknown) =>
+      typeof item === "string" ? { path: item } : item,
+    );
+  }
+  return val;
+};
+
+export const CreateJsonCollectionSchema = z
+  .object({
+    tableName: z
+      .string()
+      .min(1, "Table name is required")
+      .refine((t) => t.trim().length > 0, {
+        message: "Table name cannot be empty",
+      })
+      .describe("Collection table name"),
+    idColumn: z
+      .string()
+      .min(1, "idColumn cannot be empty")
+      .refine((c) => c.trim().length > 0, {
+        message: "idColumn cannot be empty",
+      })
+      .optional()
+      .default("id")
+      .describe("ID column name"),
+    dataColumn: z
+      .string()
+      .min(1, "dataColumn cannot be empty")
+      .refine((c) => c.trim().length > 0, {
+        message: "dataColumn cannot be empty",
+      })
+      .optional()
+      .default("data")
+      .describe("JSON data column name"),
+    timestamps: z
+      .preprocess(coerceBoolean, z.boolean().optional().default(true))
+      .describe("Add created_at/updated_at columns"),
+    indexes: z
+      .preprocess(
+        coerceCollectionIndexes,
+        z
+          .array(
+            z.object({
+              path: z.string().describe("JSON path to index (e.g., $.name)"),
+              name: z
+                .string()
+                .min(1, "Index name cannot be empty")
+                .refine((n) => n.trim().length > 0, {
+                  message: "Index name cannot be empty",
+                })
+                .optional()
+                .describe("Index name (auto-generated if omitted)"),
+            }),
+          )
+          .optional(),
+      )
+      .describe("JSON path indexes to create"),
+  })
+  .refine(
+    (data) =>
+      unquoteIdentifier(data.idColumn).trim().toLowerCase() !==
+      unquoteIdentifier(data.dataColumn).trim().toLowerCase(),
+    {
+      message: "idColumn and dataColumn cannot have the same name",
+      path: ["dataColumn"],
+    },
+  )
+  .refine(
+    (data) => {
+      if (!data.timestamps) return true;
+      const reserved = ["created_at", "updated_at"];
+      const normId = unquoteIdentifier(data.idColumn).trim().toLowerCase();
+      const normData = unquoteIdentifier(data.dataColumn).trim().toLowerCase();
+      return !reserved.includes(normId) && !reserved.includes(normData);
+    },
+    {
+      message:
+        "idColumn and dataColumn cannot be named 'created_at' or 'updated_at' when timestamps are enabled",
+      path: ["idColumn"],
+    },
+  );
 
 export const JsonSecurityScanSchema = z.object({
   table: z.string().describe("Table name"),
