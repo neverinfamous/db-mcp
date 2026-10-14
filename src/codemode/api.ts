@@ -148,6 +148,12 @@ function normalizeParams(
         if (methodName === "vacuum" && typeof arg === "boolean") {
           return { analyze: arg };
         }
+        if (
+          (methodName === "integrityCheck" || methodName === "check") &&
+          typeof arg === "number"
+        ) {
+          return { maxErrors: arg };
+        }
         return { [paramMapping[0]]: arg };
       }
 

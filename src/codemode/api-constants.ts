@@ -562,6 +562,10 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
   spatialiteImport: ["tableName", "format", "data", "additionalData"],
 
   // Admin
+  integrityCheck: ["tableName", "maxErrors"],
+  check: ["tableName", "maxErrors"],
+  "admin.check": ["tableName", "maxErrors"],
+  optimize: ["table", "reindex", "analyze"],
   reindex: "target",
   wal: ["action", "checkpointMode", "schema"],
   analyze: "table",

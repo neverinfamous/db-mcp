@@ -44,6 +44,13 @@ export const IntegrityCheckSchema = z.object({
     .max(100, "Table name exceeds maximum allowed length of 100 characters")
     .optional()
     .describe("Specific table to check (default: all tables)"),
+  table: z
+    .string()
+    .trim()
+    .min(1, "Table name cannot be empty")
+    .max(100, "Table name exceeds maximum allowed length of 100 characters")
+    .optional()
+    .describe("Alias for tableName"),
   maxErrors: z.preprocess(
     coerceNumber,
     z
