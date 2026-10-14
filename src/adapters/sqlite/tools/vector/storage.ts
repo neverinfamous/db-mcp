@@ -341,7 +341,7 @@ export function createVectorStoreTool(adapter: SqliteAdapter): ToolDefinition {
         if (input.metadata && Object.keys(input.metadata).length > 0) {
           const keys = Object.keys(input.metadata);
           
-          const coreCols = new Set([input.idColumn.toLowerCase(), input.vectorColumn.toLowerCase(), "dimensions"]);
+          const coreCols = new Set(["id", "vector", "dimensions", input.idColumn.toLowerCase(), input.vectorColumn.toLowerCase()]);
           for (const key of keys) {
             if (coreCols.has(key.toLowerCase())) {
               throw new ValidationError(`Metadata key '${key}' conflicts with core column`, "INVALID_METADATA");
@@ -466,11 +466,16 @@ export function createVectorBatchStoreTool(
 
         let stored = 0;
 
+        const coreCols = new Set(["id", "vector", "dimensions", input.idColumn.toLowerCase(), input.vectorColumn.toLowerCase()]);
+
         // Group items by their exact metadata keys to perform exact updates
         const groups = new Map<string, typeof input.items>();
         for (const item of input.items) {
           if (item.metadata) {
             for (const key of Object.keys(item.metadata)) {
+              if (coreCols.has(key.toLowerCase())) {
+                throw new ValidationError(`Metadata key '${key}' conflicts with core column`, "INVALID_METADATA");
+              }
               const val = item.metadata[key];
               if (val instanceof Date) {
                 if (isNaN(val.getTime())) {
@@ -489,9 +494,6 @@ export function createVectorBatchStoreTool(
             groupItems.push(item);
           }
         }
-
-
-        const coreCols = new Set([input.idColumn.toLowerCase(), input.vectorColumn.toLowerCase(), "dimensions"]);
         
         const isTxnSupported = adapter.getCapabilities().transactions;
         let inTxn = false;
