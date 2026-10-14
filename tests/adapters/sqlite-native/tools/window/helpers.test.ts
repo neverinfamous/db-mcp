@@ -111,7 +111,8 @@ describe("Window Tools Helpers", () => {
 
     describe("validateWindowTableExists", () => {
       it("should pass for existing table", async () => {
-        await expect(validateWindowTableExists(adapter, "test_table")).resolves.toBeUndefined();
+        const result = await validateWindowTableExists(adapter, "test_table");
+        expect(result).toEqual({ schema: "main", table: "test_table" });
       });
 
       it("should throw ResourceNotFoundError for non-existent table", async () => {
