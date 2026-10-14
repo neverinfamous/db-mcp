@@ -73,8 +73,8 @@
     "commander": "^15.0.0",
     "cors": "2.8.6",
     "cosmiconfig": "^10.0.1",
-    "dotenv": "^18.0.6",
-    "express": "5.2.1",
+    "dotenv": "^18.0.7",
+    "express": "5.3.0",
     "express-rate-limit": "^8.7.1",
     "isolated-vm": "^7.0.1",
     "jose": "^6.2.12",
@@ -84,7 +84,7 @@
     "sql.js": "^1.14.2",
     "sqlite-parser": "^1.0.1",
     "yaml": "^2.9.1",
-    "zod": "^4.6.5",
+    "zod": "^4.6.7",
     "zod-to-json-schema": "^3.25.2"
   },
   "devDependencies": {
@@ -93,9 +93,9 @@
     "@types/better-sqlite3": "^9.6.0",
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
-    "@types/node": "^26.6.4",
+    "@types/node": "^26.6.5",
     "@types/sql.js": "^1.4.11",
-    "@vitest/coverage-v8": "^5.0.3",
+    "@vitest/coverage-v8": "^5.0.4",
     "eslint": "^10.12.0",
     "globals": "^17.13.0",
     "node-addon-api": "^8.9.2",
@@ -103,8 +103,8 @@
     "tsup": "^8.5.1",
     "tsx": "^4.23.15",
     "typescript": "^6.0.3",
-    "typescript-eslint": "^8.71.1",
-    "vitest": "^5.0.3"
+    "typescript-eslint": "^8.71.2",
+    "vitest": "^5.0.4"
   },
   "optionalDependencies": {
     "better-sqlite3-multiple-ciphers": "^13.0.3"
@@ -123,7 +123,9 @@
     "fast-uri": ">=3.1.2",
     "@vitest/mocker": ">=5.0.1"
   },
-  "workspaces": ["."],
+  "workspaces": [
+    "."
+  ],
   "overrides": {
     "esbuild": "0.28.2",
     "diff": "9.0.0",
