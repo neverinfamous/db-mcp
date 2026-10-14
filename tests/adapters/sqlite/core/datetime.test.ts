@@ -291,5 +291,92 @@ describe("Core Tools - Datetime", () => {
       expect(resTruncPos.success).toBe(true);
       expect(resTruncPos.rowsAffected).toBe(2);
     });
+
+    it("should handle Unix epoch integer timestamps, parameter aliases, dotted tables/columns, and condition column validation", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "dot.diff_tbl" ("id" INTEGER PRIMARY KEY, "start.ts" INTEGER, "end.ts" INTEGER, "label.col" TEXT)',
+      );
+      // 1735689600 = 2025-01-01 00:00:00 UTC, 1735776000 = 2025-01-02 00:00:00 UTC
+      await adapter.executeWriteQuery(
+        'INSERT INTO "dot.diff_tbl" VALUES (1, 1735689600, 1735776000, \'epoch_row\')',
+      );
+
+      // Test Unix epoch timestamps + columns array alias + single-string selectColumns + name alias
+      const resEpochDiff = (await tools.get("sqlite_date_diff")?.({
+        name: "dot.diff_tbl",
+        columns: ["end.ts", "start.ts"],
+        unit: "day",
+        selectColumns: "label.col",
+        filter: { "label.col": "epoch_row" },
+      })) as {
+        success: boolean;
+        rows?: Record<string, unknown>[];
+      };
+      expect(resEpochDiff.success).toBe(true);
+      expect(resEpochDiff.rows).toHaveLength(1);
+      expect(resEpochDiff.rows?.[0]?.["date_diff_result"]).toBe(1);
+      expect(resEpochDiff.rows?.[0]?.["label.col"]).toBe("epoch_row");
+
+      // Test Unix epoch timestamp in sqlite_date_add
+      const resEpochAdd = (await tools.get("sqlite_date_add")?.({
+        name: "dot.diff_tbl",
+        columns: ["start.ts"],
+        amount: 1,
+        unit: "days",
+        selectColumns: "id",
+      })) as {
+        success: boolean;
+        rows?: Record<string, unknown>[];
+      };
+      expect(resEpochAdd.success).toBe(true);
+      expect(resEpochAdd.rows?.[0]?.["date_add_result"]).toBe(
+        "2025-01-02 00:00:00",
+      );
+
+      // Test col1 / col2 aliases
+      const resColAliases = (await tools.get("sqlite_date_diff")?.({
+        table: "dot.diff_tbl",
+        col1: "end.ts",
+        col2: "start.ts",
+        unit: "hours",
+      })) as {
+        success: boolean;
+        rows?: Record<string, unknown>[];
+      };
+      expect(resColAliases.success).toBe(true);
+      expect(resColAliases.rows?.[0]?.["date_diff_result"]).toBe(24);
+
+      // Test nonexistent column in conditions returns COLUMN_NOT_FOUND
+      const resBadCondCol = (await tools.get("sqlite_date_diff")?.({
+        table: "dot.diff_tbl",
+        column1: "end.ts",
+        column2: "start.ts",
+        unit: "days",
+        conditions: [{ column: "missing_col", operator: "=", value: 1 }],
+      })) as { success: boolean; code?: string };
+      expect(resBadCondCol.success).toBe(false);
+      expect(resBadCondCol.code).toBe("COLUMN_NOT_FOUND");
+
+      // Test Code Mode positional disambiguation for dateDiff and diffDate alias
+      const api = createSqliteApi(adapter.getToolDefinitions());
+      const resPosDiff = (await api.core["diffDate"]?.(
+        "dot.diff_tbl",
+        "end.ts",
+        "start.ts",
+        "days",
+        { id: 1 },
+        ["id"],
+        5,
+      )) as {
+        success: boolean;
+        count: number;
+        rows?: Record<string, unknown>[];
+      };
+      expect(resPosDiff.success).toBe(true);
+      expect(resPosDiff.count).toBe(1);
+      expect(resPosDiff.rows?.[0]?.["date_diff_result"]).toBe(1);
+      expect(resPosDiff.rows?.[0]?.["id"]).toBe(1);
+    });
   });
 });
+

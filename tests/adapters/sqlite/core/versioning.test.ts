@@ -348,5 +348,92 @@ describe("Core Tools - Versioning", () => {
         triggerInfo.rows?.some((r) => r.name === "_mcp_version_records"),
       ).toBe(false);
     });
+
+    it("should handle dotted tables, leading-dot tables, dotted primary key columns, temp tables, and pre-existing NULL _version backfill", async () => {
+      // 1. Dotted table with dotted primary key column
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "dot.ver_tbl" ("pk.id" INTEGER PRIMARY KEY, "val.col" TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        'INSERT INTO "dot.ver_tbl" VALUES (1, \'initial\')',
+      );
+
+      const enDot = (await tools.get("sqlite_enable_versioning")?.({
+        name: "dot.ver_tbl",
+      })) as { success: boolean };
+      expect(enDot.success).toBe(true);
+
+      // Direct UPDATE should fire the trigger cleanly without failing on dotted PK
+      await adapter.executeWriteQuery(
+        'UPDATE "dot.ver_tbl" SET "val.col" = \'updated\' WHERE "pk.id" = 1',
+      );
+
+      const chkDot = (await tools.get("sqlite_check_version")?.({
+        name: "dot.ver_tbl",
+        filter: { "pk.id": 1 },
+      })) as { success: boolean; version: number };
+      expect(chkDot.success).toBe(true);
+      expect(chkDot.version).toBe(2);
+
+      // Conditional update on dotted table & column
+      const condDot = (await tools.get("sqlite_conditional_update")?.({
+        name: "dot.ver_tbl",
+        filter: { "pk.id": 1 },
+        expectedVersion: 2,
+        data: { "val.col": "cond_updated" },
+      })) as { success: boolean; currentVersion: number };
+      expect(condDot.success).toBe(true);
+      expect(condDot.currentVersion).toBe(3);
+
+      const disDot = (await tools.get("sqlite_disable_versioning")?.({
+        name: "dot.ver_tbl",
+      })) as { success: boolean };
+      expect(disDot.success).toBe(true);
+
+      // 2. Leading-dot table
+      await adapter.executeWriteQuery(
+        'CREATE TABLE ".lead_ver" (id INTEGER PRIMARY KEY, name TEXT, _version INTEGER)',
+      );
+      await adapter.executeWriteQuery(
+        'INSERT INTO ".lead_ver" (id, name, _version) VALUES (1, \'null_ver\', NULL)',
+      );
+
+      // Enabling versioning on table with pre-existing NULL _version should backfill to 1
+      const enLead = (await tools.get("sqlite_enable_versioning")?.({
+        table: ".lead_ver",
+      })) as { success: boolean };
+      expect(enLead.success).toBe(true);
+
+      const chkLead = (await tools.get("sqlite_check_version")?.({
+        table: ".lead_ver",
+        rowId: 1,
+      })) as { success: boolean; version: number };
+      expect(chkLead.success).toBe(true);
+      expect(chkLead.version).toBe(1);
+
+      // 3. Temp table versioning + writeQuery OCC enforcement
+      await adapter.executeWriteQuery(
+        "CREATE TEMP TABLE tmp_ver (id INTEGER PRIMARY KEY, val TEXT)",
+      );
+      await adapter.executeWriteQuery("INSERT INTO tmp_ver VALUES (1, 'a')");
+      const enTmp = (await tools.get("sqlite_enable_versioning")?.({
+        table: "tmp_ver",
+      })) as { success: boolean };
+      expect(enTmp.success).toBe(true);
+
+      const badTmpWrite = (await tools.get("sqlite_write_query")?.({
+        query: "UPDATE tmp_ver SET val = 'b' WHERE id = 1",
+      })) as { success: boolean; code?: string };
+      expect(badTmpWrite.success).toBe(false);
+      expect(badTmpWrite.code).toBe("CONFLICT_ERROR");
+
+      // 4. Reject whitespace-only table name
+      const badWhitespace = (await tools.get("sqlite_enable_versioning")?.({
+        table: "   ",
+      })) as { success: boolean; code?: string };
+      expect(badWhitespace.success).toBe(false);
+      expect(badWhitespace.code).toBe("VALIDATION_ERROR");
+    });
   });
 });
+

@@ -484,11 +484,18 @@ function normalizeParams(
   if (
     methodName === "dateAdd" ||
     scopedKey === "core.dateAdd" ||
+    methodName === "addDate" ||
+    scopedKey === "core.addDate" ||
     methodName === "dateDiff" ||
-    scopedKey === "core.dateDiff"
+    scopedKey === "core.dateDiff" ||
+    methodName === "diffDate" ||
+    scopedKey === "core.diffDate"
   ) {
     const baseKeys =
-      methodName === "dateAdd" || scopedKey === "core.dateAdd"
+      methodName === "dateAdd" ||
+      scopedKey === "core.dateAdd" ||
+      methodName === "addDate" ||
+      scopedKey === "core.addDate"
         ? ["table", "column", "amount", "unit"]
         : ["table", "column1", "column2", "unit"];
     if (args.length >= 5 && typeof args[4] === "number") {
@@ -500,6 +507,12 @@ function normalizeParams(
       args[4].every((item) => typeof item === "string")
     ) {
       effectiveParamMapping = [...baseKeys, "selectColumns", "limit"];
+    } else if (
+      args.length >= 6 &&
+      Array.isArray(args[5]) &&
+      args[5].every((item) => typeof item === "string")
+    ) {
+      effectiveParamMapping = [...baseKeys, "conditions", "selectColumns", "limit"];
     }
   }
 

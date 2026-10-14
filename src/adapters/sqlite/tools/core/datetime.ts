@@ -13,7 +13,6 @@ import {
 import { DateAddSchema, DateDiffSchema } from "../../schemas/core.js";
 import { DateMathOutputSchema } from "../../schemas/core.js";
 import {
-  validateColumnExists,
   validateColumnsExist,
 } from "../column-validation.js";
 import {
@@ -95,24 +94,36 @@ export function createDateAddTool(adapter: SqliteAdapter): ToolDefinition {
       let selectCols = "";
       try {
         target = await resolveConvenienceTableTarget(adapter, table);
+        const colsToValidate: string[] = [];
         if (!isDateLiteral(column)) {
           quoteTableColumn(column, target.table);
-          await validateColumnExists(adapter, table, column);
+          colsToValidate.push(column);
         }
         if (selectColumns && selectColumns.length > 0) {
-          const colsToValidate = selectColumns.filter((c: string) => c !== "*");
-          for (const col of colsToValidate) {
+          const extraCols = selectColumns.filter((c: string) => c !== "*");
+          for (const col of extraCols) {
             quoteTableColumn(col, target.table);
           }
-          if (colsToValidate.length > 0) {
-            await validateColumnsExist(adapter, table, colsToValidate);
-          }
+          colsToValidate.push(...extraCols);
           selectCols =
             selectColumns
               .map((c: string) =>
                 c === "*" ? "*" : quoteTableColumn(c, target.table),
               )
               .join(", ") + ", ";
+        }
+        if (input.conditions && input.conditions.length > 0) {
+          for (const cond of input.conditions) {
+            if (!cond.isExpression) {
+              quoteTableColumn(cond.column, target.table);
+              if (!/^(rowid|_rowid_|oid)$/i.test(cond.column.trim())) {
+                colsToValidate.push(cond.column);
+              }
+            }
+          }
+        }
+        if (colsToValidate.length > 0) {
+          await validateColumnsExist(adapter, table, colsToValidate);
         }
         formattedColumn = formatDateOperand(column, target.table);
       } catch (error: unknown) {
@@ -123,7 +134,7 @@ export function createDateAddTool(adapter: SqliteAdapter): ToolDefinition {
       const modifier = `${amount > 0 ? "+" : ""}${amount} ${unit}`;
 
       const queryParams: unknown[] = [];
-      let query = `SELECT ${selectCols}${formattedColumn} as __db_mcp_original_date, datetime(${formattedColumn}, '${modifier}') as date_add_result FROM ${target.safeTable}`;
+      let query = `SELECT ${selectCols}datetime(${formattedColumn}, 'auto', '${modifier}') as date_add_result FROM ${target.safeTable}`;
 
       try {
         const normalizedConditions =
@@ -148,12 +159,6 @@ export function createDateAddTool(adapter: SqliteAdapter): ToolDefinition {
 
       try {
         const result = await adapter.executeReadQuery(query, queryParams);
-
-        if (result.rows && result.rows.length > 0) {
-          for (const row of result.rows) {
-            delete row["__db_mcp_original_date"];
-          }
-        }
 
         return {
           success: true,
@@ -215,6 +220,16 @@ export function createDateDiffTool(adapter: SqliteAdapter): ToolDefinition {
           }
           colsToValidate.push(...extraCols);
         }
+        if (input.conditions && input.conditions.length > 0) {
+          for (const cond of input.conditions) {
+            if (!cond.isExpression) {
+              quoteTableColumn(cond.column, target.table);
+              if (!/^(rowid|_rowid_|oid)$/i.test(cond.column.trim())) {
+                colsToValidate.push(cond.column);
+              }
+            }
+          }
+        }
 
         if (colsToValidate.length > 0) {
           await validateColumnsExist(adapter, table, colsToValidate);
@@ -240,10 +255,10 @@ export function createDateDiffTool(adapter: SqliteAdapter): ToolDefinition {
       else if (unit === "minutes") multiplier = 24 * 60;
       else if (unit === "seconds") multiplier = 24 * 60 * 60;
 
-      const diffExpr = `(julianday(${quotedCol1}) - julianday(${quotedCol2})) * ${multiplier}`;
+      const diffExpr = `(julianday(${quotedCol1}, 'auto') - julianday(${quotedCol2}, 'auto')) * ${multiplier}`;
 
       const queryParams: unknown[] = [];
-      let query = `SELECT ${selectCols}${quotedCol1} as __db_mcp_original_col1, ${quotedCol2} as __db_mcp_original_col2, ${diffExpr} as date_diff_result FROM ${target.safeTable}`;
+      let query = `SELECT ${selectCols}${diffExpr} as date_diff_result FROM ${target.safeTable}`;
       try {
         const normalizedConditions =
           input.conditions !== undefined
@@ -267,13 +282,6 @@ export function createDateDiffTool(adapter: SqliteAdapter): ToolDefinition {
 
       try {
         const result = await adapter.executeReadQuery(query, queryParams);
-
-        if (result.rows && result.rows.length > 0) {
-          for (const row of result.rows) {
-            delete row["__db_mcp_original_col1"];
-            delete row["__db_mcp_original_col2"];
-          }
-        }
 
         return {
           success: true,

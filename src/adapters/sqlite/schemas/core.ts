@@ -363,8 +363,35 @@ const coerceDateUnit = (val: unknown): unknown => {
   return val;
 };
 
+const coerceSelectColumns = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    return [val];
+  }
+  return val;
+};
+
 export const DateAddSchema = z.preprocess(
-  (val) => preprocessFilterParams(val, { columnName: "column" }),
+  (val) => {
+    const resolved = preprocessFilterParams(val, {
+      col: "column",
+      columnName: "column",
+    });
+    if (!isRecord(resolved)) return resolved;
+    const copy = { ...resolved };
+    if (
+      copy["column"] === undefined &&
+      Array.isArray(copy["columns"]) &&
+      copy["columns"].length === 1
+    ) {
+      copy["column"] = copy["columns"][0];
+    } else if (
+      copy["selectColumns"] === undefined &&
+      copy["columns"] !== undefined
+    ) {
+      copy["selectColumns"] = copy["columns"];
+    }
+    return copy;
+  },
   z.object({
     table: z
       .string()
@@ -404,15 +431,19 @@ export const DateAddSchema = z.preprocess(
       )
       .describe("Maximum number of rows to return (default: 50)"),
     selectColumns: z
-      .array(
+      .preprocess(
+        coerceSelectColumns,
         z
-          .string()
-          .min(1, "Select column name cannot be empty")
-          .refine((c) => c.trim().length > 0, {
-            message: "Select column name cannot be empty",
-          }),
+          .array(
+            z
+              .string()
+              .min(1, "Select column name cannot be empty")
+              .refine((c) => c.trim().length > 0, {
+                message: "Select column name cannot be empty",
+              }),
+          )
+          .optional(),
       )
-      .optional()
       .describe(
         "Specific columns to return in addition to the computed result. By default, only the computed result is returned.",
       ),
@@ -420,7 +451,33 @@ export const DateAddSchema = z.preprocess(
 );
 
 export const DateDiffSchema = z.preprocess(
-  (val) => preprocessFilterParams(val),
+  (val) => {
+    const resolved = preprocessFilterParams(val, {
+      col1: "column1",
+      col2: "column2",
+      columnName1: "column1",
+      columnName2: "column2",
+      startColumn: "column2",
+      endColumn: "column1",
+    });
+    if (!isRecord(resolved)) return resolved;
+    const copy = { ...resolved };
+    if (
+      copy["column1"] === undefined &&
+      copy["column2"] === undefined &&
+      Array.isArray(copy["columns"]) &&
+      copy["columns"].length === 2
+    ) {
+      copy["column1"] = copy["columns"][0];
+      copy["column2"] = copy["columns"][1];
+    } else if (
+      copy["selectColumns"] === undefined &&
+      copy["columns"] !== undefined
+    ) {
+      copy["selectColumns"] = copy["columns"];
+    }
+    return copy;
+  },
   z.object({
     table: z
       .string()
@@ -462,15 +519,19 @@ export const DateDiffSchema = z.preprocess(
       )
       .describe("Maximum number of rows to return (default: 50)"),
     selectColumns: z
-      .array(
+      .preprocess(
+        coerceSelectColumns,
         z
-          .string()
-          .min(1, "Select column name cannot be empty")
-          .refine((c) => c.trim().length > 0, {
-            message: "Select column name cannot be empty",
-          }),
+          .array(
+            z
+              .string()
+              .min(1, "Select column name cannot be empty")
+              .refine((c) => c.trim().length > 0, {
+                message: "Select column name cannot be empty",
+              }),
+          )
+          .optional(),
       )
-      .optional()
       .describe(
         "Specific columns to return in addition to the computed result. By default, only the computed result is returned.",
       ),
@@ -484,9 +545,15 @@ export const DateDiffSchema = z.preprocess(
 // =============================================================================
 
 export const EnableVersioningSchema = z.preprocess(
-  (val) => resolveAliases(val, { tableName: "table" }),
+  (val) => resolveAliases(val, { tableName: "table", name: "table" }),
   z.object({
-    table: z.string().min(1, "Table name is required").describe("Name of the table to enable versioning for"),
+    table: z
+      .string()
+      .min(1, "Table name is required")
+      .refine((t) => t.trim().length > 0, {
+        message: "Table name cannot be empty",
+      })
+      .describe("Name of the table to enable versioning for"),
     tableName: z.string().optional().describe("Alias for table"),
   })
 );
@@ -501,9 +568,15 @@ export const EnableVersioningOutputSchema = z
   .extend(ErrorFieldsMixin.shape);
 
 export const DisableVersioningSchema = z.preprocess(
-  (val) => resolveAliases(val, { tableName: "table" }),
+  (val) => resolveAliases(val, { tableName: "table", name: "table" }),
   z.object({
-    table: z.string().min(1, "Table name is required").describe("Name of the table to disable versioning for"),
+    table: z
+      .string()
+      .min(1, "Table name is required")
+      .refine((t) => t.trim().length > 0, {
+        message: "Table name cannot be empty",
+      })
+      .describe("Name of the table to disable versioning for"),
     tableName: z.string().optional().describe("Alias for table"),
     ifExists: z.preprocess(coerceBoolean, z.boolean().optional().default(false)),
   })
@@ -518,9 +591,15 @@ export const DisableVersioningOutputSchema = z
   .extend(ErrorFieldsMixin.shape);
 
 export const CheckVersionSchema = z.preprocess(
-  (val) => resolveAliases(val, { tableName: "table" }),
+  (val) => preprocessFilterParams(val, { id: "rowId" }),
   z.object({
-    table: z.string().min(1, "Table name is required").describe("Table name"),
+    table: z
+      .string()
+      .min(1, "Table name is required")
+      .refine((t) => t.trim().length > 0, {
+        message: "Table name cannot be empty",
+      })
+      .describe("Table name"),
     tableName: z.string().optional().describe("Alias for table"),
     conditions: OptionalWhereConditionsSchema.describe("WHERE conditions to locate the row (e.g. for composite keys)"),
     rowId: z
@@ -549,9 +628,15 @@ export const CheckVersionOutputSchema = z
   .extend(ErrorFieldsMixin.shape);
 
 export const ConditionalUpdateSchema = z.preprocess(
-  (val) => resolveAliases(val, { tableName: "table" }),
+  (val) => preprocessFilterParams(val, { values: "data" }),
   z.object({
-    table: z.string().min(1, "Table name is required").describe("Table name"),
+    table: z
+      .string()
+      .min(1, "Table name is required")
+      .refine((t) => t.trim().length > 0, {
+        message: "Table name cannot be empty",
+      })
+      .describe("Table name"),
     tableName: z.string().optional().describe("Alias for table"),
   data: z
     .record(z.string(), z.unknown())

@@ -362,7 +362,9 @@ export class SchemaManager {
 
     // Check if table exists in main schema first if parsed.schema is not main
     let parsed = parseTableReference(tableName);
-    if (parsed.schema && parsed.schema !== "main") {
+    if (parsed.schema === "") {
+      parsed = { table: unquoteIdentifier(tableName) };
+    } else if (parsed.schema && parsed.schema !== "main") {
       try {
         const unquoted = unquoteIdentifier(tableName);
         const mainCheck = await this.executor.executeReadQuery(
