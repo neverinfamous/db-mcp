@@ -83,8 +83,9 @@ export function tryLoadSpatialite(adapter: NativeSqliteAdapter): {
     }
 
     try {
-      // Initialize spatial metadata
-      db.exec("SELECT InitSpatialMetaData(1)");
+      // Initialize spatial metadata (pass 0 when already inside an active transaction)
+      const txArg = db.inTransaction ? 0 : 1;
+      db.exec(`SELECT InitSpatialMetaData(${String(txArg)})`);
     } catch (err) {
       if (win32Dll !== null && dllCookie !== null) {
         win32Dll.removeDllDirectory(dllCookie);
@@ -126,8 +127,9 @@ export function isSpatialiteLoaded(adapter: NativeSqliteAdapter): boolean {
   try {
     db.exec("SELECT spatialite_version()");
     // Extension is loaded but not tracked - ensure metadata tables exist
-    // InitSpatialMetaData(1) safely skips if already initialized
-    db.exec("SELECT InitSpatialMetaData(1)");
+    // InitSpatialMetaData safely skips if already initialized
+    const txArg = db.inTransaction ? 0 : 1;
+    db.exec(`SELECT InitSpatialMetaData(${String(txArg)})`);
     loadedDatabases.add(db);
     return true;
   } catch {

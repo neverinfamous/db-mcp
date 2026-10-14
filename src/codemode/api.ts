@@ -710,6 +710,74 @@ function normalizeParams(
     }
   }
 
+  if (
+    methodName === "spatialiteCreateTable" ||
+    scopedKey === "geo.spatialiteCreateTable" ||
+    (groupName === "geo" && methodName === "createTable")
+  ) {
+    const validGeomTypes = new Set([
+      "POINT",
+      "LINESTRING",
+      "POLYGON",
+      "MULTIPOINT",
+      "MULTILINESTRING",
+      "MULTIPOLYGON",
+      "GEOMETRY",
+      "GEOMETRYCOLLECTION",
+    ]);
+    const validDims = new Set(["XY", "XYZ", "XYM", "XYZM", "2D", "3D"]);
+    const dynamicMapping: string[] = ["tableName"];
+    const restKeys = [
+      "geometryColumn",
+      "geometryType",
+      "srid",
+      "dimension",
+      "additionalColumns",
+    ];
+    for (let i = 1; i < args.length; i++) {
+      const arg = args[i];
+      if (Array.isArray(arg) && !dynamicMapping.includes("additionalColumns")) {
+        dynamicMapping.push("additionalColumns");
+      } else if (
+        (typeof arg === "number" ||
+          (typeof arg === "string" && /^[-+]?\d+$/.test(arg.trim()))) &&
+        !dynamicMapping.includes("srid")
+      ) {
+        dynamicMapping.push("srid");
+      } else if (
+        typeof arg === "string" &&
+        validDims.has(arg.trim().toUpperCase()) &&
+        !dynamicMapping.includes("dimension")
+      ) {
+        dynamicMapping.push("dimension");
+      } else if (typeof arg === "string") {
+        const upper = arg.trim().toUpperCase();
+        const nextArg = args[i + 1];
+        const nextIsGeomType =
+          typeof nextArg === "string" &&
+          validGeomTypes.has(nextArg.trim().toUpperCase());
+        if (
+          validGeomTypes.has(upper) &&
+          !dynamicMapping.includes("geometryType") &&
+          (dynamicMapping.includes("geometryColumn") || !nextIsGeomType)
+        ) {
+          dynamicMapping.push("geometryType");
+        } else if (!dynamicMapping.includes("geometryColumn")) {
+          dynamicMapping.push("geometryColumn");
+        } else if (!dynamicMapping.includes("geometryType")) {
+          dynamicMapping.push("geometryType");
+        } else {
+          const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
+        }
+      } else {
+        const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+        if (fallback !== undefined) dynamicMapping.push(fallback);
+      }
+    }
+    effectiveParamMapping = dynamicMapping;
+  }
+
   let posCount = 0;
   for (let i = 0; i < effectiveParamMapping.length && i < args.length; i++) {
     const key = effectiveParamMapping[i];

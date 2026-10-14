@@ -7,29 +7,34 @@
 import { z } from "zod";
 
 /**
- * Coerce string-typed numbers to actual numbers.
+ * Coerce string-typed numbers to actual numbers, rejecting hex/binary/octal literals.
  */
 const coerceNumber = (val: unknown): unknown => {
   if (typeof val === "string") {
-    if (val.trim() === "") return undefined;
-    const num = Number(val);
-    return isNaN(num) ? val : num;
+    const trimmed = val.trim();
+    if (trimmed === "") return undefined;
+    if (!/^[-+]?(\d+(\.\d*)?|\.\d+)([eE][-+]?\d+)?$/.test(trimmed)) {
+      return val;
+    }
+    const num = Number(trimmed);
+    return Number.isFinite(num) ? num : val;
   }
   return val;
 };
 
 /**
  * Coerce string-typed booleans to actual booleans.
- * Returns undefined for non-boolean strings so the schema default kicks in.
+ * Returns undefined for empty strings so the schema default kicks in.
  */
-const coerceBoolean = (val: unknown): unknown =>
-  typeof val === "string"
-    ? val === "true"
-      ? true
-      : val === "false"
-        ? false
-        : val
-    : val;
+const coerceBoolean = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    const trimmed = val.trim().toLowerCase();
+    if (trimmed === "") return undefined;
+    if (trimmed === "true") return true;
+    if (trimmed === "false") return false;
+  }
+  return val;
+};
 
 
 const VALID_GEOMETRY_TYPES = [
@@ -63,14 +68,26 @@ const VALID_OPERATIONS = [
 const VALID_COLUMN_TYPES = [
   "TEXT",
   "INTEGER",
+  "INT",
+  "BIGINT",
+  "SMALLINT",
+  "TINYINT",
   "REAL",
+  "FLOAT",
+  "DOUBLE",
+  "DECIMAL",
   "BLOB",
   "NUMERIC",
   "VARCHAR",
+  "NVARCHAR",
+  "CHAR",
+  "CLOB",
   "BOOLEAN",
   "DATE",
   "DATETIME",
   "TIMESTAMP",
+  "JSON",
+  "ANY",
 ] as const;
 
 

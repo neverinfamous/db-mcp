@@ -48,6 +48,23 @@ describe("SpatiaLite Tools", () => {
       // but it should always return a structured response
       expect(typeof result.success).toBe("boolean");
     });
+
+    it("should support force/reload aliases and case-insensitive boolean strings", async () => {
+      const r1 = (await tools.get("sqlite_spatialite_load")?.({
+        force: "FALSE",
+      })) as { success: boolean };
+      expect(typeof r1.success).toBe("boolean");
+
+      const r2 = (await tools.get("sqlite_spatialite_load")?.({
+        reload: " true ",
+      })) as { success: boolean };
+      expect(typeof r2.success).toBe("boolean");
+
+      const r3 = (await tools.get("sqlite_spatialite_load")?.({
+        forceReload: "",
+      })) as { success: boolean };
+      expect(typeof r3.success).toBe("boolean");
+    });
   });
 
   describe("sqlite_spatialite_create_table", () => {
@@ -75,6 +92,100 @@ describe("SpatiaLite Tools", () => {
       })) as { success: boolean; error?: string };
 
       expect(result.success).toBe(false);
+    });
+
+    it("should reject hex string SRID at schema boundary", async () => {
+      const result = (await tools.get("sqlite_spatialite_create_table")?.({
+        tableName: "locations",
+        srid: "0x10ee",
+      })) as { success: boolean; code?: string };
+
+      expect(result.success).toBe(false);
+      expect(result.code).toBe("VALIDATION_ERROR");
+    });
+
+    it("should support parameter aliases, extended column types, rowid reservation, GEOMETRY conflicts, view collisions, and active transactions", async () => {
+      const loadRes = (await tools.get("sqlite_spatialite_load")?.({})) as {
+        success: boolean;
+      };
+      if (!loadRes.success) return;
+
+      // 1. Reserved rowid column rejection for geometryColumn and additionalColumns
+      const rowidGeom = (await tools.get("sqlite_spatialite_create_table")?.({
+        tableName: "sp_rowid_geom",
+        geometryColumn: "rowid",
+      })) as { success: boolean; code?: string };
+      expect(rowidGeom.success).toBe(false);
+      expect(rowidGeom.code).toBe("VALIDATION_ERROR");
+
+      const rowidAdd = (await tools.get("sqlite_spatialite_create_table")?.({
+        tableName: "sp_rowid_add",
+        additionalColumns: [{ name: "_rowid_", type: "INTEGER" }],
+      })) as { success: boolean; code?: string };
+      expect(rowidAdd.success).toBe(false);
+      expect(rowidAdd.code).toBe("VALIDATION_ERROR");
+
+      // 2. Parameter aliases & extended column types (INT, FLOAT, DOUBLE, DECIMAL, CHAR, JSON)
+      const aliasedRes = (await tools.get("sqlite_spatialite_create_table")?.({
+        table: "sp_aliased",
+        geomColumn: "shape",
+        type: "GEOMETRY",
+        dims: "XY",
+        columns: [
+          { name: "c_int", type: "INT" },
+          { name: "c_float", type: "FLOAT" },
+          { name: "c_dec", type: "DECIMAL(10, 2)" },
+          { name: "c_json", type: "JSON" },
+        ],
+      })) as {
+        success: boolean;
+        tableName?: string;
+        geometryColumn?: string;
+        geometryType?: string;
+        dimension?: string;
+      };
+      expect(aliasedRes.success).toBe(true);
+      expect(aliasedRes.tableName).toBe("sp_aliased");
+      expect(aliasedRes.geometryColumn).toBe("shape");
+      expect(aliasedRes.geometryType).toBe("GEOMETRY");
+      expect(aliasedRes.dimension).toBe("XY");
+
+      // 3. Conflict detection when existing table has GEOMETRY type or XY dimension
+      const conflictType = (await tools.get("sqlite_spatialite_create_table")?.({
+        tableName: "sp_aliased",
+        geometryColumn: "shape",
+        geometryType: "POINT",
+        dimension: "XY",
+      })) as { success: boolean; code?: string };
+      expect(conflictType.success).toBe(false);
+      expect(conflictType.code).toBe("TABLE_ALREADY_EXISTS");
+
+      const conflictDim = (await tools.get("sqlite_spatialite_create_table")?.({
+        tableName: "sp_aliased",
+        geometryColumn: "shape",
+        geometryType: "GEOMETRY",
+        dimension: "XYZ",
+      })) as { success: boolean; code?: string };
+      expect(conflictDim.success).toBe(false);
+      expect(conflictDim.code).toBe("TABLE_ALREADY_EXISTS");
+
+      // 4. View collision detection
+      await adapter.executeWriteQuery("CREATE VIEW sp_view_collision AS SELECT 1 AS x");
+      const viewConflict = (await tools.get("sqlite_spatialite_create_table")?.({
+        tableName: "sp_view_collision",
+      })) as { success: boolean; code?: string };
+      expect(viewConflict.success).toBe(false);
+      expect(viewConflict.code).toBe("VIEW_ALREADY_EXISTS");
+
+      // 5. Active transaction savepoint fallback
+      await tools.get("sqlite_transaction_begin")?.({});
+      const inTxRes = (await tools.get("sqlite_spatialite_create_table")?.({
+        tableName: "sp_in_tx",
+        geometryType: "POINT",
+      })) as { success: boolean; tableName?: string };
+      await tools.get("sqlite_transaction_commit")?.({});
+      expect(inTxRes.success).toBe(true);
+      expect(inTxRes.tableName).toBe("sp_in_tx");
     });
   });
 

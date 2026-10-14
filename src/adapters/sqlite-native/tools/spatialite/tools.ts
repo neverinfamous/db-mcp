@@ -25,6 +25,7 @@ import {
 } from "./loader.js";
 import { rowStringOrNull } from "../../../../utils/row-accessors.js";
 import { SpatialiteLoadOutputSchema } from "../../../sqlite/schemas/index.js";
+import { resolveAliases } from "../../../sqlite/types.js";
 
 /**
  * Load SpatiaLite extension
@@ -43,7 +44,11 @@ export function createLoadSpatialiteTool(
     annotations: admin("SpatiaLite Load"),
     handler: async (_params: unknown, _context: RequestContext) => {
       try {
-        const input = LoadSpatialiteSchema.parse(_params);
+        const aliased = resolveAliases(_params, {
+          force: "forceReload",
+          reload: "forceReload",
+        });
+        const input = LoadSpatialiteSchema.parse(aliased);
 
         if (!input.forceReload && isSpatialiteLoaded(adapter)) {
           const versionResult = await adapter.executeReadQuery(
@@ -54,7 +59,7 @@ export function createLoadSpatialiteTool(
             success: true,
             message: "SpatiaLite already loaded",
             alreadyLoaded: true,
-            version,
+            ...(version !== null ? { version } : {}),
           };
         }
 
@@ -69,7 +74,7 @@ export function createLoadSpatialiteTool(
             success: true,
             message: "SpatiaLite loaded successfully",
             extensionPath: result.path,
-            version,
+            ...(version !== null ? { version } : {}),
           };
         }
 
