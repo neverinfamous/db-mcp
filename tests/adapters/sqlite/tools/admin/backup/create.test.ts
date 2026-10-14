@@ -111,6 +111,53 @@ describe("Admin Tools - Backup Create & Vacuum Into", () => {
 
       await memAdapter.disconnect();
     });
+
+    it("should preserve existing backup file when called inside an active transaction in WAL mode", async () => {
+      await adapter.rawQuery("PRAGMA journal_mode = WAL");
+      const firstBackup = (await tools.get("sqlite_backup")?.({
+        targetPath: backupTarget,
+      })) as { success: boolean };
+      expect(firstBackup.success).toBe(true);
+      expect(fs.existsSync(backupTarget)).toBe(true);
+
+      await adapter.rawQuery("BEGIN TRANSACTION");
+      try {
+        const txBackup = (await tools.get("sqlite_backup")?.({
+          targetPath: backupTarget,
+        })) as { success: boolean; code?: string };
+        expect(txBackup.success).toBe(false);
+        expect(txBackup.code).toBe("TRANSACTION_CONFLICT");
+        expect(fs.existsSync(backupTarget)).toBe(true);
+      } finally {
+        await adapter.rawQuery("ROLLBACK");
+      }
+    });
+  });
+
+  describe("sqlite_analyze dotted table names", () => {
+    it("should analyze an unquoted table containing a literal dot in its name", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "dot.test" (id INTEGER PRIMARY KEY, val TEXT)',
+      );
+      const res = (await tools.get("sqlite_analyze")?.({
+        table: "dot.test",
+      })) as { success: boolean; message?: string };
+      expect(res.success).toBe(true);
+      expect(res.message).toBe("Table 'dot.test' analyzed");
+    });
+
+    it("should include target table in details.resourceName when schema does not exist", async () => {
+      const res = (await tools.get("sqlite_analyze")?.({
+        table: "badschema.nonexistent",
+      })) as {
+        success: boolean;
+        code?: string;
+        details?: { resourceName?: string };
+      };
+      expect(res.success).toBe(false);
+      expect(res.code).toBe("DATABASE_NOT_FOUND");
+      expect(res.details?.resourceName).toBe("badschema.nonexistent");
+    });
   });
 
   describe("sqlite_vacuum_into", () => {

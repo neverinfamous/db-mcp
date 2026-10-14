@@ -157,6 +157,11 @@ export function createBackupTool(adapter: SqliteAdapter): ToolDefinition {
         // Use better-sqlite3's native online backup if available
         if ("getDatabase" in adapter && typeof adapter.getDatabase === "function") {
           const db = adapter.getDatabase();
+          const isInTx =
+            typeof db === "object" &&
+            db !== null &&
+            "inTransaction" in db &&
+            db.inTransaction === true;
           
           let journalMode = "delete";
           try {
@@ -167,11 +172,13 @@ export function createBackupTool(adapter: SqliteAdapter): ToolDefinition {
           }
 
           if (journalMode === "wal") {
-            try {
-              const fs = await import("node:fs/promises");
-              await fs.unlink(resolvedPath);
-            } catch (e: unknown) {
-              if (e instanceof Error && (e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+            if (!isInTx) {
+              try {
+                const fs = await import("node:fs/promises");
+                await fs.unlink(resolvedPath);
+              } catch (e: unknown) {
+                if (e instanceof Error && (e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+              }
             }
             const sql = `VACUUM INTO '${escapedPath}'`;
             await adapter.rawQuery(sql);
@@ -182,11 +189,13 @@ export function createBackupTool(adapter: SqliteAdapter): ToolDefinition {
                 await backupFn(resolvedPath);
               } catch (backupErr: unknown) {
                 if (backupErr instanceof Error && backupErr.message.includes("incompatible source and target databases")) {
-                  try {
-                    const fs = await import("node:fs/promises");
-                    await fs.unlink(resolvedPath);
-                  } catch (e: unknown) {
-                    if (e instanceof Error && (e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+                  if (!isInTx) {
+                    try {
+                      const fs = await import("node:fs/promises");
+                      await fs.unlink(resolvedPath);
+                    } catch (e: unknown) {
+                      if (e instanceof Error && (e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+                    }
                   }
                   const sql = `VACUUM INTO '${escapedPath}'`;
                   await adapter.rawQuery(sql);
@@ -195,11 +204,13 @@ export function createBackupTool(adapter: SqliteAdapter): ToolDefinition {
                 }
               }
             } else {
-              try {
-                const fs = await import("node:fs/promises");
-                await fs.unlink(resolvedPath);
-              } catch (e: unknown) {
-                if (e instanceof Error && (e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+              if (!isInTx) {
+                try {
+                  const fs = await import("node:fs/promises");
+                  await fs.unlink(resolvedPath);
+                } catch (e: unknown) {
+                  if (e instanceof Error && (e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+                }
               }
               const sql = `VACUUM INTO '${escapedPath}'`;
               await adapter.rawQuery(sql);

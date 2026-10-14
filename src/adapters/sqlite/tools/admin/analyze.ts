@@ -8,7 +8,10 @@ import { formatHandlerError } from "../../../../utils/errors/index.js";
 import { quoteSingleIdentifier } from "../../../../utils/index.js";
 import { AnalyzeOutputSchema } from "../../schemas/admin.js";
 import { AnalyzeSchema } from "../../schemas/admin.js";
-import { parseTableReference } from "../../../../utils/identifiers.js";
+import {
+  parseTableReference,
+  unquoteIdentifier,
+} from "../../../../utils/identifiers.js";
 
 /**
  * Analyze tables for query optimization
@@ -28,7 +31,26 @@ export function createAnalyzeTool(adapter: SqliteAdapter): ToolDefinition {
 
         let sql: string;
         if (input.table) {
-          const { schema, table } = parseTableReference(input.table);
+          let parsed = parseTableReference(input.table);
+          if (
+            parsed.schema &&
+            parsed.schema.toLowerCase() !== "main" &&
+            parsed.schema.toLowerCase() !== "temp"
+          ) {
+            try {
+              const unquoted = unquoteIdentifier(input.table);
+              const mainCheck = await adapter.executeReadQuery(
+                "SELECT 1 FROM sqlite_master WHERE type IN ('table', 'index') AND name = ? COLLATE NOCASE",
+                [unquoted],
+              );
+              if ((mainCheck.rows?.length ?? 0) > 0) {
+                parsed = { table: unquoted };
+              }
+            } catch {
+              // ignore
+            }
+          }
+          const { schema, table } = parsed;
           const sanitized = schema
             ? `${quoteSingleIdentifier(schema)}.${quoteSingleIdentifier(table)}`
             : quoteSingleIdentifier(table);
@@ -49,7 +71,24 @@ export function createAnalyzeTool(adapter: SqliteAdapter): ToolDefinition {
           durationMs: duration,
         };
       } catch (error: unknown) {
-        return formatHandlerError(error);
+        const response = formatHandlerError(error);
+
+        const target =
+          typeof params === "object" &&
+          params !== null &&
+          "table" in params &&
+          typeof params.table === "string"
+            ? params.table
+            : undefined;
+
+        if (response.category === "resource" && target !== undefined) {
+          response.details = {
+            ...response.details,
+            resourceName: target,
+          };
+        }
+
+        return response;
       }
     },
   };
