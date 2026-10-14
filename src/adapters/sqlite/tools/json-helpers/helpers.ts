@@ -74,21 +74,25 @@ function isArrayLikeView(
   return "length" in view && typeof view.length === "number";
 }
 
+function isDateObject(value: unknown): value is Date {
+  return value instanceof Date || Object.prototype.toString.call(value) === "[object Date]";
+}
+
 /**
  * Safely serialize data to JSON, converting TypedArrays and Buffers to standard arrays.
  */
 export function serializeJson(data: unknown): string {
-  if (data === undefined) {
-    throw new ValidationError("Cannot serialize undefined to JSON", "VALIDATION_ERROR", {
+  if (data === undefined || typeof data === "function" || typeof data === "symbol") {
+    throw new ValidationError("Cannot serialize undefined, function, or symbol to JSON", "VALIDATION_ERROR", {
       suggestion: "Use null instead of undefined for JSON values."
     });
   }
   try {
-    return JSON.stringify(data, function (this: unknown, key: string, value: unknown) {
+    const serialized = JSON.stringify(data, function (this: unknown, key: string, value: unknown) {
       const originalValue: unknown =
         typeof this === "object" && this !== null ? Reflect.get(this, key) : value;
 
-      if (originalValue instanceof Date && isNaN(originalValue.getTime())) {
+      if (isDateObject(originalValue) && isNaN(originalValue.getTime())) {
         throw new ValidationError("Invalid Date object in JSON", "VALIDATION_ERROR", {
           suggestion: "Ensure all Date objects are valid before serialization."
         });
@@ -108,6 +112,12 @@ export function serializeJson(data: unknown): string {
       }
       return value;
     });
+    if (serialized === undefined) {
+      throw new ValidationError("Value cannot be serialized to JSON", "VALIDATION_ERROR", {
+        suggestion: "Provide a JSON-serializable value."
+      });
+    }
+    return serialized;
   } catch (error) {
     if (error instanceof ValidationError) {
       throw error;

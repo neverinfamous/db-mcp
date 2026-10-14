@@ -28,9 +28,11 @@ import { write } from "../../../../utils/annotations.js";
 import {
   quoteIdentifier,
   quoteSingleIdentifier,
+  unquoteIdentifier,
   validateJsonPath,
   parseTableReference,
 } from "../../../../utils/index.js";
+import { isRecord } from "../../../../utils/type-guards.js";
 import { isJsonbSupported } from "../../json-utils.js";
 import {
   formatHandlerError,
@@ -38,6 +40,16 @@ import {
   QueryError,
   ConflictError,
 } from "../../../../utils/errors/index.js";
+import { resolveAliases } from "../../types.js";
+import {
+  resolveConvenienceTableTarget,
+  validateConvenienceTableExists,
+} from "../core/convenience-schemas.js";
+import {
+  quoteTableColumn,
+  normalizeConvenienceConditions,
+} from "../core/convenience.js";
+import { normalizeBindValue } from "../core/bind-values.js";
 
 import { serializeJson } from "./helpers.js";
 import { validateColumnExists } from "../column-validation.js";
@@ -60,16 +72,45 @@ export function createJsonInsertTool(adapter: SqliteAdapter): ToolDefinition {
       let input: JsonInsertInput;
 
       try {
-        input = JsonInsertSchema.parse(params);
+        const aliasedParams = resolveAliases(params, {
+          tableName: "table",
+          name: "table",
+          columnName: "column",
+          col: "column",
+          value: "data",
+          json: "data",
+          document: "data",
+          doc: "data",
+          additionalColumns: "otherColumns",
+          extraColumns: "otherColumns",
+        });
+        input = JsonInsertSchema.parse(aliasedParams);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
 
       try {
-        // Validate table and column names
-        const safeTable = quoteIdentifier(input.table);
-        const safeColumn = quoteIdentifier(input.column);
+        const tableError = await validateConvenienceTableExists(
+          adapter,
+          input.table,
+        );
+        if (tableError) return tableError;
+
+        const resolvedTarget = await resolveConvenienceTableTarget(
+          adapter,
+          input.table,
+        );
+        const safeTable = resolvedTarget.safeTable;
         await validateColumnExists(adapter, input.table, input.column);
+        const safeColumn = quoteTableColumn(input.column, resolvedTarget.table);
+        const normalizedMainCol = unquoteIdentifier(safeColumn).toLowerCase();
+
+        if (normalizedMainCol === "_version") {
+          throw new ValidationError(
+            "Cannot manually insert JSON into _version column. It is managed automatically by OCC triggers.",
+            "VALIDATION_ERROR",
+          );
+        }
 
         if (input.data === undefined) {
           throw new ValidationError(
@@ -84,41 +125,92 @@ export function createJsonInsertTool(adapter: SqliteAdapter): ToolDefinition {
         const valueJson = serializeJson(input.data);
         const useJsonb = isJsonbSupported();
         let sql: string;
+        let sqlTextFallback: string;
 
         if (input.otherColumns && Object.keys(input.otherColumns).length > 0) {
           const keys = Object.keys(input.otherColumns);
-          
-          const lowerCol = input.column.toLowerCase();
-          const duplicateKey = keys.find(k => k.toLowerCase() === lowerCol);
-          if (duplicateKey) {
-            throw new ValidationError(
-              `otherColumns cannot contain the primary JSON column '${input.column}' (found '${duplicateKey}')`,
-              "VALIDATION_ERROR",
-              { suggestion: "Remove the primary JSON column from otherColumns." }
-            );
-          }
-          
-          const safeKeys = keys.map(quoteIdentifier);
-          const placeholders = keys.map(() => '?');
-          const allCols = [safeColumn, ...safeKeys].join(", ");
-          
+          const safeKeys: string[] = [];
+          const seenOtherCols = new Set<string>();
+
           queryParams.push(valueJson); // first parameter is the json string
           for (const key of keys) {
+            const safeKey = quoteTableColumn(key, resolvedTarget.table);
+            const normalizedKey = unquoteIdentifier(safeKey).toLowerCase();
+
+            if (normalizedKey === normalizedMainCol) {
+              throw new ValidationError(
+                `otherColumns cannot contain the primary JSON column '${input.column}' (found '${key}')`,
+                "VALIDATION_ERROR",
+                {
+                  suggestion:
+                    "Remove the primary JSON column from otherColumns.",
+                },
+              );
+            }
+            if (normalizedKey === "_version") {
+              throw new ValidationError(
+                "Cannot manually set _version column in otherColumns. It is managed automatically by OCC triggers.",
+                "VALIDATION_ERROR",
+              );
+            }
+            if (seenOtherCols.has(normalizedKey)) {
+              throw new ValidationError(
+                `Duplicate column '${key}' in otherColumns`,
+                "VALIDATION_ERROR",
+                {
+                  suggestion:
+                    "Provide each column at most once in otherColumns.",
+                },
+              );
+            }
+            seenOtherCols.add(normalizedKey);
+
             await validateColumnExists(adapter, input.table, key);
-            queryParams.push(input.otherColumns[key]);
+            const rawVal = input.otherColumns[key];
+            if (typeof rawVal === "function" || typeof rawVal === "symbol") {
+              throw new ValidationError(
+                `Unsupported value type for column '${key}' in otherColumns`,
+                "VALIDATION_ERROR",
+              );
+            }
+            safeKeys.push(safeKey);
+            queryParams.push(normalizeBindValue(rawVal));
           }
-          
+
+          const placeholders = safeKeys.map(() => "?");
+          const allCols = [safeColumn, ...safeKeys].join(", ");
+
+          sqlTextFallback = `INSERT INTO ${safeTable} (${allCols}) VALUES (json(?), ${placeholders.join(", ")})`;
           sql = useJsonb
             ? `INSERT INTO ${safeTable} (${allCols}) VALUES (jsonb(?), ${placeholders.join(", ")})`
-            : `INSERT INTO ${safeTable} (${allCols}) VALUES (json(?), ${placeholders.join(", ")})`;
+            : sqlTextFallback;
         } else {
+          sqlTextFallback = `INSERT INTO ${safeTable} (${safeColumn}) VALUES (json(?))`;
           sql = useJsonb
             ? `INSERT INTO ${safeTable} (${safeColumn}) VALUES (jsonb(?))`
-            : `INSERT INTO ${safeTable} (${safeColumn}) VALUES (json(?))`;
+            : sqlTextFallback;
           queryParams.push(valueJson);
         }
 
-        const result = await adapter.executeWriteQuery(sql, queryParams);
+        let result;
+        try {
+          result = await adapter.executeWriteQuery(sql, queryParams);
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : String(err);
+          if (
+            useJsonb &&
+            /cannot store BLOB value in TEXT column|CHECK constraint failed:.*json_valid/i.test(
+              msg,
+            )
+          ) {
+            result = await adapter.executeWriteQuery(
+              sqlTextFallback,
+              queryParams,
+            );
+          } else {
+            throw err;
+          }
+        }
 
         const response: Record<string, unknown> = {
           success: true,
@@ -129,7 +221,8 @@ export function createJsonInsertTool(adapter: SqliteAdapter): ToolDefinition {
         if (result.lastInsertId !== undefined) {
           response["lastInsertRowid"] = Number(result.lastInsertId);
         } else if ("lastInsertRowid" in result) {
-          const res: Record<string, unknown> = typeof result === "object" && result !== null ? { ...result } : {};
+          const res: Record<string, unknown> =
+            typeof result === "object" && result !== null ? { ...result } : {};
           if (res["lastInsertRowid"] !== undefined) {
             response["lastInsertRowid"] = Number(res["lastInsertRowid"]);
           }
@@ -160,16 +253,68 @@ export function createJsonUpdateTool(adapter: SqliteAdapter): ToolDefinition {
       const queryParams: unknown[] = [];
       let input: JsonUpdateInput;
       try {
-        input = JsonUpdateSchema.parse(params);
+        let aliasedParams = resolveAliases(params, {
+          tableName: "table",
+          name: "table",
+          columnName: "column",
+          col: "column",
+          jsonPath: "path",
+          newValue: "value",
+          data: "value",
+          condition: "conditions",
+          filter: "conditions",
+          where: "whereClause",
+          version: "expectedVersion",
+        });
+        if (isRecord(aliasedParams)) {
+          const target: Record<string, unknown> = { ...aliasedParams };
+          if (typeof target["conditions"] === "string") {
+            try {
+              const parsed = JSON.parse(target["conditions"]) as unknown;
+              if (!Array.isArray(parsed) && !isRecord(parsed)) {
+                target["whereClause"] = target["conditions"];
+                delete target["conditions"];
+              }
+            } catch {
+              target["whereClause"] = target["conditions"];
+              delete target["conditions"];
+            }
+          } else if (
+            target["whereClause"] !== undefined &&
+            (Array.isArray(target["whereClause"]) ||
+              isRecord(target["whereClause"]))
+          ) {
+            target["conditions"] = target["whereClause"];
+            delete target["whereClause"];
+          }
+          aliasedParams = target;
+        }
+        input = JsonUpdateSchema.parse(aliasedParams);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
 
       try {
-        // Validate table and column names
-        const safeTable = quoteIdentifier(input.table);
-        const safeColumn = quoteIdentifier(input.column);
+        const tableError = await validateConvenienceTableExists(
+          adapter,
+          input.table,
+        );
+        if (tableError) return tableError;
+
+        const resolvedTarget = await resolveConvenienceTableTarget(
+          adapter,
+          input.table,
+        );
+        const safeTable = resolvedTarget.safeTable;
         await validateColumnExists(adapter, input.table, input.column);
+        const safeColumn = quoteTableColumn(input.column, resolvedTarget.table);
+
+        if (unquoteIdentifier(safeColumn).toLowerCase() === "_version") {
+          throw new ValidationError(
+            "Cannot manually update _version column. It is managed automatically by OCC triggers.",
+            "VALIDATION_ERROR",
+          );
+        }
 
         // Validate JSON path format
         validateJsonPath(input.path);
@@ -185,8 +330,24 @@ export function createJsonUpdateTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const valueJson = serializeJson(input.value);
-        // validateWhereClause() removed
-        const { sql: whereSqlBuilder, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
+
+        if (input.conditions) {
+          for (const cond of input.conditions) {
+            if (!cond.isExpression) {
+              await validateColumnExists(adapter, input.table, cond.column);
+            }
+          }
+        }
+        const normalizedConditions = input.conditions
+          ? normalizeConvenienceConditions(
+              input.conditions,
+              resolvedTarget.table,
+            )
+          : undefined;
+        const { sql: whereSqlBuilder, params: whereParams } = buildWhereClause(
+          normalizedConditions,
+          getWhereClause(input),
+        );
         let whereSql = whereSqlBuilder;
 
         if (input.expectedVersion === undefined) {
@@ -198,9 +359,10 @@ export function createJsonUpdateTool(adapter: SqliteAdapter): ToolDefinition {
                 "CONFLICT_ERROR",
                 {
                   conflictType: "missing_expected_version",
-                  suggestion: "Use sqlite_check_version to get the current version, then include expectedVersion in your request.",
-                }
-              )
+                  suggestion:
+                    "Use sqlite_check_version to get the current version, then include expectedVersion in your request.",
+                },
+              ),
             );
           } catch {
             // ignore if _version does not exist
@@ -212,26 +374,58 @@ export function createJsonUpdateTool(adapter: SqliteAdapter): ToolDefinition {
             throw new ValidationError(
               `expectedVersion was provided, but table '${input.table}' is not versioned (missing _version column)`,
               "VALIDATION_ERROR",
-              { suggestion: "Remove expectedVersion from your request, or add a _version column to the table." }
+              {
+                suggestion:
+                  "Remove expectedVersion from your request, or add a _version column to the table.",
+              },
             );
           }
-          whereSql = whereSql ? `(${whereSql}) AND _version = ?` : `_version = ?`;
+          whereSql = whereSql
+            ? `(${whereSql}) AND _version = ?`
+            : `_version = ?`;
           whereParams.push(input.expectedVersion);
         }
 
-        const pathExistsExpr = `json_type(${safeColumn}, ?) IS NOT NULL`;
-        const baseCondition = `(${pathExistsExpr})`;
+        const health =
+          typeof adapter.getHealth === "function"
+            ? await adapter.getHealth()
+            : { version: "3.46.0" };
+        const version = health.version || "0.0.0";
+        let jsonValidCheck = `json_valid(${safeColumn}) = 1`;
+        const match = /^(\d+)\.(\d+)/.exec(version);
+        if (match) {
+          const major = parseInt(match[1] || "0", 10);
+          const minor = parseInt(match[2] || "0", 10);
+          if (major > 3 || (major === 3 && minor >= 46)) {
+            jsonValidCheck = `json_valid(${safeColumn}, 5) = 1`;
+          } else if (major === 3 && minor === 45) {
+            jsonValidCheck = `json_error_position(${safeColumn}) = 0`;
+          }
+        }
+
+        const pathExistsExpr = `(CASE WHEN ${jsonValidCheck} THEN json_type(${safeColumn}, ?) ELSE NULL END IS NOT NULL)`;
+        const fullWhere = whereSql
+          ? `(${whereSql}) AND ${pathExistsExpr}`
+          : pathExistsExpr;
         let sql: string;
-        const versionUpdate = input.expectedVersion !== undefined ? ", _version = _version + 1" : "";
-        
+        const versionUpdate =
+          input.expectedVersion !== undefined ? ", _version = _version + 1" : "";
+
         if (isJsonbSupported()) {
           sql = `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN typeof(${safeColumn}) = 'blob' THEN jsonb_replace(${safeColumn}, ?, json(?)) ELSE json_replace(${safeColumn}, ?, json(?)) END${versionUpdate}`;
-          sql += ` WHERE ${baseCondition}${whereSql ? " AND (" + whereSql + ")" : ""}`;
-          queryParams.push(input.path, valueJson, input.path, valueJson, input.path, ...whereParams);
+          sql += ` WHERE ${fullWhere}`;
+          queryParams.push(
+            input.path,
+            valueJson,
+            input.path,
+            valueJson,
+            ...whereParams,
+            input.path,
+          );
         } else {
           sql = `UPDATE ${safeTable} SET ${safeColumn} = json_replace(${safeColumn}, ?, json(?))${versionUpdate}`;
-          sql += ` WHERE ${baseCondition}${whereSql ? " AND (" + whereSql + ")" : ""}`;
-          queryParams.push(input.path, valueJson, input.path, ...whereParams);
+          sql += ` WHERE ${fullWhere}`;
+          queryParams.push(input.path, valueJson, ...whereParams, input.path);
         }
 
         const result = await adapter.executeWriteQuery(sql, queryParams);
@@ -243,9 +437,10 @@ export function createJsonUpdateTool(adapter: SqliteAdapter): ToolDefinition {
               "CONFLICT_ERROR",
               {
                 conflictType: "version_mismatch_or_not_found_or_path_missing",
-                suggestion: "Verify the row exists, the version matches, and the JSON path exists.",
-              }
-            )
+                suggestion:
+                  "Verify the row exists, the version matches, and the JSON path exists.",
+              },
+            ),
           );
         }
 

@@ -1111,6 +1111,81 @@ describe("codemode api", () => {
         expect.any(Object),
       );
     });
+
+    it("should handle json.insert and json.update positional arguments and object disambiguation", async () => {
+      const insertTool: ToolDefinition = {
+        name: "sqlite_json_insert",
+        description: "JSON insert",
+        group: "json",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const updateTool: ToolDefinition = {
+        name: "sqlite_json_update",
+        description: "JSON update",
+        group: "json",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const api = createSqliteApi([insertTool, updateTool]);
+      const jsonApi = api.json as Record<string, (...args: unknown[]) => Promise<unknown>>;
+
+      // 4 positional args: insert(table, column, data, otherColumns)
+      await jsonApi["insert"]?.("docs", "data", { title: "Hello" }, { extra: "val", num: 1 });
+      expect(insertTool.handler).toHaveBeenCalledWith(
+        { table: "docs", column: "data", data: { title: "Hello" }, otherColumns: { extra: "val", num: 1 } },
+        expect.any(Object),
+      );
+
+      // 4 positional args with object value: update(table, column, path, objectValue)
+      await jsonApi["update"]?.("docs", "data", "$.meta", { views: 20, likes: 5 });
+      expect(updateTool.handler).toHaveBeenCalledWith(
+        { table: "docs", column: "data", path: "$.meta", value: { views: 20, likes: 5 } },
+        expect.any(Object),
+      );
+
+      // 5 positional args with condition map: update(table, column, path, value, conditions)
+      await jsonApi["update"]?.("docs", "data", "$.title", "New", { id: 1 });
+      expect(updateTool.handler).toHaveBeenCalledWith(
+        {
+          table: "docs",
+          column: "data",
+          path: "$.title",
+          value: "New",
+          conditions: [{ column: "id", operator: "=", value: 1 }],
+        },
+        expect.any(Object),
+      );
+
+      // 5 positional args with SQL whereClause string: update(table, column, path, value, whereClause)
+      await jsonApi["update"]?.("docs", "data", "$.title", "New", "id = 1");
+      expect(updateTool.handler).toHaveBeenCalledWith(
+        {
+          table: "docs",
+          column: "data",
+          path: "$.title",
+          value: "New",
+          whereClause: "id = 1",
+        },
+        expect.any(Object),
+      );
+
+      // 4 positional args + trailing options object: update(table, column, path, value, { whereClause, expectedVersion })
+      await jsonApi["update"]?.("docs", "data", "$.title", "New", {
+        whereClause: "id = 1",
+        expectedVersion: 2,
+      });
+      expect(updateTool.handler).toHaveBeenCalledWith(
+        {
+          table: "docs",
+          column: "data",
+          path: "$.title",
+          value: "New",
+          whereClause: "id = 1",
+          expectedVersion: 2,
+        },
+        expect.any(Object),
+      );
+    });
   });
 
   describe("getGroupMethods", () => {

@@ -324,7 +324,7 @@ function normalizeParams(
 
   // Array mapping — map positional args to named params
   const result: Record<string, unknown> = {};
-  const objectParams = new Set(["data", "mergeData", "metadata", "json", "filterPaths", "parameters", "params", "additionalData", "conditions", "baseline", "target"]);
+  const objectParams = new Set(["data", "value", "otherColumns", "mergeData", "metadata", "json", "filterPaths", "parameters", "params", "additionalData", "conditions", "baseline", "target"]);
 
   let effectiveParamMapping = paramMapping;
   if (methodName === "dbstat" && typeof args[0] === "boolean") {
@@ -1089,6 +1089,58 @@ function normalizeParams(
             "row_id" in arg)
         ) {
           break; // It contains tool options rather than update data
+        }
+      }
+      if (
+        key === "data" &&
+        (methodName === "insert" ||
+          methodName === "add" ||
+          scopedKey === "json.insert" ||
+          scopedKey === "json.add")
+      ) {
+        if (
+          ("data" in arg ||
+            "value" in arg ||
+            "json" in arg ||
+            "doc" in arg ||
+            "document" in arg) &&
+          ("otherColumns" in arg ||
+            "other_columns" in arg ||
+            "additionalColumns" in arg ||
+            "additional_columns" in arg ||
+            "extraColumns" in arg ||
+            "extra_columns" in arg)
+        ) {
+          break; // It contains tool options rather than insert JSON data
+        }
+      }
+      if (key === "otherColumns") {
+        if (
+          "otherColumns" in arg ||
+          "other_columns" in arg ||
+          "additionalColumns" in arg ||
+          "additional_columns" in arg ||
+          "extraColumns" in arg ||
+          "extra_columns" in arg
+        ) {
+          break; // It wraps otherColumns in a tool options object
+        }
+      }
+      if (key === "value") {
+        if (
+          "sets" in arg ||
+          (("value" in arg || "newValue" in arg || "new_value" in arg) &&
+            ("conditions" in arg ||
+              "condition" in arg ||
+              "filter" in arg ||
+              "where" in arg ||
+              "whereClause" in arg ||
+              "where_clause" in arg ||
+              "expectedVersion" in arg ||
+              "expected_version" in arg ||
+              "version" in arg))
+        ) {
+          break; // It contains tool options rather than the JSON value itself
         }
       }
       if (key === "additionalData") {

@@ -47,37 +47,79 @@ export const JsonQueryOutputSchema = z
   .extend(ErrorFieldsMixin.shape);
 
 export const JsonInsertSchema = z.object({
-  table: z.string().describe("Table name"),
-  column: z.string().describe("JSON column name"),
+  table: z
+    .string()
+    .min(1, "Table name is required")
+    .refine((t) => t.trim().length > 0, {
+      message: "Table name cannot be empty",
+    })
+    .describe("Table name"),
+  column: z
+    .string()
+    .min(1, "Column name is required")
+    .refine((c) => c.trim().length > 0, {
+      message: "Column name cannot be empty",
+    })
+    .describe("JSON column name"),
   data: z.unknown().describe("JSON data to insert as a new row"),
   otherColumns: z.record(z.string(), z.unknown()).optional().describe("Values for other columns in the table"),
 });
 
+const coerceDecimalInteger = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (trimmed === "") return undefined;
+    if (!/^-?\d+$/.test(trimmed)) return val;
+    const num = Number(trimmed);
+    return isNaN(num) ? val : num;
+  }
+  return val;
+};
+
 export const JsonUpdateSchema = z.object({
-  table: z.string().describe("Table name"),
-  column: z.string().describe("JSON column name"),
+  table: z
+    .string()
+    .min(1, "Table name is required")
+    .refine((t) => t.trim().length > 0, {
+      message: "Table name cannot be empty",
+    })
+    .describe("Table name"),
+  column: z
+    .string()
+    .min(1, "Column name is required")
+    .refine((c) => c.trim().length > 0, {
+      message: "Column name cannot be empty",
+    })
+    .describe("JSON column name"),
   path: z.string().describe("JSON path (e.g., $.key.subkey)"),
   value: z.unknown().describe("New value"),
   conditions: z
     .preprocess(
       normalizeConditions,
-      z.array(WhereConditionSchema).optional(),
+      z
+        .array(WhereConditionSchema)
+        .min(1, "conditions cannot be empty when provided")
+        .optional(),
     )
     .describe("Optional WHERE conditions"),
   whereClause: z
     .string()
+    .refine((w) => w.trim().length > 0, {
+      message: "WHERE clause cannot be empty",
+    })
     .optional()
     .describe("Optional SQL WHERE clause for complex conditions (e.g. using json_extract)"),
   expectedVersion: z.preprocess(
-    (val: unknown): unknown => {
-      if (typeof val === "string") {
-        if (val.trim() === "") return undefined;
-        const num = Number(val);
-        return isNaN(num) ? val : num;
-      }
-      return val;
-    },
-    z.number().optional().describe("Expected version for optimistic concurrency control"),
+    coerceDecimalInteger,
+    z
+      .number()
+      .int({ message: "Must be an integer" })
+      .min(1, { message: "expectedVersion must be at least 1" })
+      .refine((n) => Number.isSafeInteger(n) && n < Number.MAX_SAFE_INTEGER, {
+        message: "expectedVersion must be a safe integer less than MAX_SAFE_INTEGER",
+      })
+      .optional()
+      .describe("Expected version for optimistic concurrency control"),
   ),
 });
 
