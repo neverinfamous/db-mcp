@@ -443,7 +443,11 @@ function normalizeParams(
   }
 
   if (
-    (methodName === "readQuery" || scopedKey === "core.readQuery") &&
+    (methodName === "readQuery" ||
+      scopedKey === "core.readQuery" ||
+      methodName === "spatialiteQuery" ||
+      scopedKey === "geo.spatialiteQuery" ||
+      scopedKey === "geo.query") &&
     args.length === 2 &&
     typeof args[1] === "number"
   ) {
@@ -772,6 +776,42 @@ function normalizeParams(
         }
       } else {
         const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+        if (fallback !== undefined) dynamicMapping.push(fallback);
+      }
+    }
+    effectiveParamMapping = dynamicMapping;
+  }
+
+  if (
+    methodName === "spatialiteAnalyze" ||
+    scopedKey === "geo.spatialiteAnalyze" ||
+    (groupName === "geo" && methodName === "analyze")
+  ) {
+    const analysisArg =
+      typeof args[0] === "string" ? args[0].trim().toLowerCase() : "";
+    const isExtent = analysisArg === "spatial_extent";
+    const dynamicMapping: string[] = ["analysisType", "sourceTable"];
+    const stringKeys = isExtent
+      ? ["geometryColumn"]
+      : ["targetTable", "geometryColumn", "targetGeometryColumn"];
+    const boolKeys = ["excludeSelf", "includeGeometry"];
+    for (let i = 2; i < args.length; i++) {
+      const arg = args[i];
+      if (typeof arg === "number" && !dynamicMapping.includes("limit")) {
+        dynamicMapping.push("limit");
+      } else if (typeof arg === "boolean") {
+        const nextBool = boolKeys.find((k) => !dynamicMapping.includes(k));
+        if (nextBool !== undefined) {
+          dynamicMapping.push(nextBool);
+        }
+      } else if (typeof arg === "string") {
+        const nextStr = stringKeys.find((k) => !dynamicMapping.includes(k));
+        if (nextStr !== undefined) {
+          dynamicMapping.push(nextStr);
+        }
+      } else {
+        const allRest = [...stringKeys, "limit", ...boolKeys];
+        const fallback = allRest.find((k) => !dynamicMapping.includes(k));
         if (fallback !== undefined) dynamicMapping.push(fallback);
       }
     }

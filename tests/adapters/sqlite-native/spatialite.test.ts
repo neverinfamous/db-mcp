@@ -282,6 +282,58 @@ describe("createSpatialQueryTool", () => {
     expect(result.success).toBe(false);
     expect(result.code).toBe("QUERY_NOT_SELECT");
   });
+
+  it("should reject empty queries, CTE writes, stacked queries, and unbalanced parentheses", async () => {
+    const adapter = createMockAdapter();
+    const tool = createSpatialQueryTool(adapter);
+
+    const emptyRes = (await tool.handler({ query: "/* comment only */" }, ctx)) as any;
+    expect(emptyRes.success).toBe(false);
+    expect(emptyRes.code).toBe("VALIDATION_ERROR");
+
+    const cteWriteRes = (await tool.handler(
+      { query: "WITH cte AS (SELECT 1) DELETE FROM places" },
+      ctx,
+    )) as any;
+    expect(cteWriteRes.success).toBe(false);
+    expect(cteWriteRes.code).toBe("QUERY_NOT_SELECT");
+
+    const stackedRes = (await tool.handler(
+      { query: "SELECT 1; DROP TABLE places;" },
+      ctx,
+    )) as any;
+    expect(stackedRes.success).toBe(false);
+    expect(stackedRes.code).toBe("DB_DANGEROUS_PATTERN");
+
+    const breakoutRes = (await tool.handler(
+      { query: "SELECT 1 AS a) UNION ALL SELECT * FROM (SELECT 2 AS a" },
+      ctx,
+    )) as any;
+    expect(breakoutRes.success).toBe(false);
+    expect(breakoutRes.code).toBe("VALIDATION_ERROR");
+  });
+
+  it("should support sql, parameters, and maxRows aliases", async () => {
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery.mockResolvedValue({
+      rows: [{ id: 1 }],
+    });
+    const tool = createSpatialQueryTool(adapter);
+    const result = (await tool.handler(
+      {
+        sql: "SELECT ? AS id",
+        parameters: [1],
+        maxRows: 5,
+      },
+      ctx,
+    )) as any;
+    expect(result.success).toBe(true);
+    expect(result.rowCount).toBe(1);
+    expect(adapter.executeReadQuery).toHaveBeenCalledWith(
+      expect.stringContaining("LIMIT 5"),
+      [1],
+    );
+  });
 });
 
 // =============================================================================
@@ -640,6 +692,81 @@ describe("createSpatialAnalysisTool", () => {
       ctx,
     )) as any;
     expect(result.success).toBe(false);
+  });
+
+  it("should support parameter aliases, case-insensitive analysisType, and canonical same-table detection", async () => {
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery.mockResolvedValue({
+      rows: [{ source_id: 1, target_id: 2, distance: 1.0 }],
+    });
+    const tool = createSpatialAnalysisTool(adapter);
+    const result = (await tool.handler(
+      {
+        type: "NEAREST_NEIGHBOR",
+        table: "main.places",
+        target: '"places"',
+        geomColumn: "geom",
+        targetGeomColumn: "geom",
+        maxRows: 3,
+      },
+      ctx,
+    )) as any;
+    expect(result.success).toBe(true);
+    expect(result.analysisType).toBe("nearest_neighbor");
+    expect(adapter.executeReadQuery).toHaveBeenCalledWith(
+      expect.stringContaining("s.rowid != t.rowid"),
+      [],
+    );
+  });
+
+  it("should fall back to primary key for WITHOUT ROWID tables and strip internal alias prefixes on column errors", async () => {
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("s.rowid")) {
+        return Promise.reject(new Error("no such column: s.rowid"));
+      }
+      if (sql.includes("pragma_table_info")) {
+        return Promise.resolve({
+          rows: [
+            { name: "code", pk: 1 },
+            { name: "geom", pk: 0 },
+          ],
+        });
+      }
+      return Promise.resolve({
+        rows: [{ source_id: "A", target_id: "B", distance: 2.5 }],
+      });
+    });
+    const tool = createSpatialAnalysisTool(adapter);
+    const result = (await tool.handler(
+      {
+        analysisType: "nearest_neighbor",
+        sourceTable: "no_rowid_tbl",
+        geometryColumn: "geom",
+      },
+      ctx,
+    )) as any;
+    expect(result.success).toBe(true);
+    expect(result.results[0].source_id).toBe("A");
+
+    // Verify internal alias prefix stripping when geometry column is missing
+    const adapterColErr = createMockAdapter();
+    adapterColErr.executeReadQuery.mockRejectedValue(
+      new Error("no such column: s.missing_geom"),
+    );
+    const toolColErr = createSpatialAnalysisTool(adapterColErr);
+    const colErrRes = (await toolColErr.handler(
+      {
+        analysisType: "nearest_neighbor",
+        sourceTable: "places",
+        geometryColumn: "missing_geom",
+      },
+      ctx,
+    )) as any;
+    expect(colErrRes.success).toBe(false);
+    expect(colErrRes.code).toBe("COLUMN_NOT_FOUND");
+    expect(colErrRes.error).not.toContain("s.missing_geom");
+    expect(colErrRes.details?.resourceName).toBe("missing_geom");
   });
 });
 
