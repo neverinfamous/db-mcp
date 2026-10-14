@@ -481,6 +481,28 @@ function normalizeParams(
     }
   }
 
+  if (
+    methodName === "dateAdd" ||
+    scopedKey === "core.dateAdd" ||
+    methodName === "dateDiff" ||
+    scopedKey === "core.dateDiff"
+  ) {
+    const baseKeys =
+      methodName === "dateAdd" || scopedKey === "core.dateAdd"
+        ? ["table", "column", "amount", "unit"]
+        : ["table", "column1", "column2", "unit"];
+    if (args.length >= 5 && typeof args[4] === "number") {
+      effectiveParamMapping = [...baseKeys, "limit", "selectColumns"];
+    } else if (
+      args.length >= 5 &&
+      Array.isArray(args[4]) &&
+      args[4].length > 0 &&
+      args[4].every((item) => typeof item === "string")
+    ) {
+      effectiveParamMapping = [...baseKeys, "selectColumns", "limit"];
+    }
+  }
+
   let posCount = 0;
   for (let i = 0; i < effectiveParamMapping.length && i < args.length; i++) {
     const key = effectiveParamMapping[i];
@@ -526,6 +548,10 @@ function normalizeParams(
                   "whereClause",
                   "column",
                   "columnName",
+                  "column1",
+                  "column2",
+                  "amount",
+                  "unit",
                   "distinct",
                   "limit",
                   "threshold",

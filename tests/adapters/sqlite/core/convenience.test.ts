@@ -345,5 +345,48 @@ describe("Core Tools - Convenience", () => {
       );
       expect(selectResult.rows?.length).toBe(0);
     });
+
+    it("should restart identity in main even when temp.sqlite_sequence exists, and handle dotted and attached tables", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TEMP TABLE temp_seq_shadow (id INTEGER PRIMARY KEY AUTOINCREMENT, val TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO temp.temp_seq_shadow (val) VALUES ('t1')",
+      );
+
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "dot.trunc_seq" (id INTEGER PRIMARY KEY AUTOINCREMENT, val TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        'INSERT INTO "dot.trunc_seq" (val) VALUES (\'m1\'), (\'m2\')',
+      );
+
+      const truncRes = (await tools.get("sqlite_truncate")?.({
+        name: "dot.trunc_seq",
+        resetIdentity: true,
+      })) as { success: boolean; rowsAffected: number };
+      expect(truncRes.success).toBe(true);
+      expect(truncRes.rowsAffected).toBe(2);
+
+      await adapter.executeWriteQuery(
+        'INSERT INTO "dot.trunc_seq" (val) VALUES (\'m3\')',
+      );
+      const nextMainRow = await adapter.executeReadQuery(
+        'SELECT id FROM "dot.trunc_seq"',
+      );
+      expect(nextMainRow.rows?.[0]?.["id"]).toBe(1);
+
+      const wsErr = (await tools.get("sqlite_truncate")?.({
+        table: "   ",
+      })) as { success: boolean; code?: string };
+      expect(wsErr.success).toBe(false);
+      expect(wsErr.code).toBe("VALIDATION_ERROR");
+
+      const emptyQuoteErr = (await tools.get("sqlite_truncate")?.({
+        table: '""',
+      })) as { success: boolean; code?: string };
+      expect(emptyQuoteErr.success).toBe(false);
+      expect(emptyQuoteErr.code).toBe("INVALID_IDENTIFIER");
+    });
   });
 });

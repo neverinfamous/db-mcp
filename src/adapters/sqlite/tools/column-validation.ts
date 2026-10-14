@@ -20,8 +20,10 @@ export async function validateTableExists(
   tableName: string,
 ): Promise<{ schema: string; table: string }> {
   const parsed = parseTableReference(tableName);
-  const schema: string | null = parsed.schema ?? null;
-  const table = parsed.table;
+  const schema: string | null =
+    parsed.schema !== undefined && parsed.schema !== "" ? parsed.schema : null;
+  const table =
+    parsed.schema === "" ? unquoteIdentifier(tableName) : parsed.table;
 
   let pragmaQuery = "SELECT schema, name FROM pragma_table_list WHERE type IN ('table', 'view', 'virtual', 'shadow') AND LOWER(name) = LOWER(?)";
   
@@ -111,7 +113,8 @@ export async function validateColumnExists(
   const table = resolved.table;
 
   const colParsed = parseTableReference(columnName);
-  const colNameToCheck = colParsed.table;
+  const colNameToCheck =
+    colParsed.schema === "" ? unquoteIdentifier(columnName) : colParsed.table;
   if (!colNameToCheck) {
     throw new ResourceNotFoundError(
       `Invalid column identifier: '${columnName}'`,
@@ -166,14 +169,20 @@ export async function validateColumnExists(
   }
 
   if (!result.rows || result.rows.length === 0) {
+    const reportedCol =
+      colParsed.schema !== undefined &&
+      colParsed.schema !== "" &&
+      colParsed.schema.toLowerCase() !== table.toLowerCase()
+        ? unquoteIdentifier(columnName)
+        : colNameToCheck;
     throw new ResourceNotFoundError(
-      `Column '${colNameToCheck}' not found in table '${tableName}'`,
+      `Column '${reportedCol}' not found in table '${tableName}'`,
       "COLUMN_NOT_FOUND",
       {
         suggestion:
           "Column not found. Use sqlite_describe_table to see available columns.",
         resourceType: "column",
-        resourceName: colNameToCheck,
+        resourceName: reportedCol,
       },
     );
   }
@@ -229,7 +238,8 @@ export async function validateColumnsExist(
 
   for (const col of columnNames) {
     const colParsed = parseTableReference(col);
-    const colNameToCheck = colParsed.table;
+    const colNameToCheck =
+      colParsed.schema === "" ? unquoteIdentifier(col) : colParsed.table;
     if (!colNameToCheck) {
       throw new ResourceNotFoundError(
         `Invalid column identifier: '${col}'`,
@@ -259,14 +269,20 @@ export async function validateColumnsExist(
         // ignore
       }
 
+      const reportedCol =
+        colParsed.schema !== undefined &&
+        colParsed.schema !== "" &&
+        colParsed.schema.toLowerCase() !== table.toLowerCase()
+          ? unquoteIdentifier(col)
+          : colNameToCheck;
       throw new ResourceNotFoundError(
-        `Column '${colNameToCheck}' not found in table '${tableName}'`,
+        `Column '${reportedCol}' not found in table '${tableName}'`,
         "COLUMN_NOT_FOUND",
         {
           suggestion:
             "Column not found. Use sqlite_describe_table to see available columns.",
           resourceType: "column",
-          resourceName: colNameToCheck,
+          resourceName: reportedCol,
         },
       );
     }

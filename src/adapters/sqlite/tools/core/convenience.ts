@@ -28,6 +28,7 @@ import {
 } from "../../schemas/core.js";
 import {
   quoteConvenienceTable,
+  resolveConvenienceTableTarget,
   validateConvenienceTableExists,
   preprocessTableParams,
 } from "./convenience-schemas.js";
@@ -46,23 +47,40 @@ import {
 } from "../../schemas/core.js";
 
 /**
+ * Quote a column reference against a resolved table name, preserving literal dotted
+ * columns (e.g. "my.col") while resolving table-qualified columns (e.g. "users.id").
+ */
+export function quoteTableColumn(
+  colRef: string,
+  resolvedTableName: string,
+): string {
+  const rawUnquoted = unquoteIdentifier(colRef);
+  quoteSingleIdentifier(rawUnquoted);
+  const colParsed = parseTableReference(colRef);
+  if (colParsed.schema !== undefined && colParsed.table === "") {
+    quoteSingleIdentifier("");
+  }
+  return colParsed.schema !== undefined &&
+    colParsed.schema !== "" &&
+    colParsed.schema.toLowerCase() === resolvedTableName.toLowerCase()
+    ? quoteSingleIdentifier(colParsed.table)
+    : quoteSingleIdentifier(rawUnquoted);
+}
+
+/**
  * Normalize condition column identifiers so literal dotted columns (e.g. "my.col")
  * are preserved as single quoted identifiers while table-qualified columns (e.g. "users.id")
  * resolve to the target column.
  */
-function normalizeConvenienceConditions<
+export function normalizeConvenienceConditions<
   T extends { column: string; isExpression?: boolean | undefined },
 >(conditions: T[], resolvedTableName: string): T[] {
   return conditions.map((cond) => {
     if (cond.isExpression) return cond;
-    const colParsed = parseTableReference(cond.column);
-    const safeCol =
-      colParsed.schema !== undefined &&
-      colParsed.schema !== "" &&
-      colParsed.schema.toLowerCase() === resolvedTableName.toLowerCase()
-        ? quoteSingleIdentifier(colParsed.table)
-        : quoteSingleIdentifier(unquoteIdentifier(cond.column));
-    return { ...cond, column: safeCol };
+    return {
+      ...cond,
+      column: quoteTableColumn(cond.column, resolvedTableName),
+    };
   });
 }
 
@@ -276,23 +294,16 @@ export function createTruncateTool(adapter: SqliteAdapter): ToolDefinition {
       if (validationError) return { ...validationError, rowsAffected: 0 };
 
       try {
-        const safeTable = await quoteConvenienceTable(adapter, input.table);
+        const target = await resolveConvenienceTableTarget(adapter, input.table);
         // SQLite does not have TRUNCATE TABLE. We use DELETE FROM.
-        const sql = `DELETE FROM ${safeTable}`;
+        const sql = `DELETE FROM ${target.safeTable}`;
         const result = await adapter.executeWriteQuery(sql, queryParams);
 
         if (input.restartIdentity) {
           try {
-            const parsed = parseTableReference(input.table);
-            const resolvedTable = parseTableReference(safeTable).table;
-            const schemaPrefix =
-              parsed.schema && parsed.table.toLowerCase() === resolvedTable.toLowerCase()
-                ? `${quoteSingleIdentifier(parsed.schema)}.`
-                : "";
-
             await adapter.executeWriteQuery(
-              `DELETE FROM ${schemaPrefix}sqlite_sequence WHERE name = ? COLLATE NOCASE`,
-              [resolvedTable],
+              `DELETE FROM ${quoteSingleIdentifier(target.schema)}.sqlite_sequence WHERE name = ? COLLATE NOCASE`,
+              [target.table],
             );
           } catch {
             // Ignore error if sqlite_sequence doesn't exist

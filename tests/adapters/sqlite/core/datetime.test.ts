@@ -3,6 +3,7 @@ import {
   createTestAdapter,
   type TestAdapter,
 } from "../../../utils/test-adapter.js";
+import { createSqliteApi } from "../../../../src/codemode/api.js";
 
 describe("Core Tools - Datetime", () => {
   let adapter: TestAdapter;
@@ -97,6 +98,83 @@ describe("Core Tools - Datetime", () => {
       expect(res.success).toBe(true);
       expect(res.rows[0].date_add_result).toBeNull();
     });
+
+    it("should support dotted and leading-dot tables/columns, unit normalization, and reject malformed literals/identifiers", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "dot.date_tbl" ("id" INTEGER PRIMARY KEY, "my.date" TEXT, "other.col" TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO "dot.date_tbl" VALUES (1, '2025-01-01 00:00:00', 'v1'), (2, NULL, NULL)`,
+      );
+      await adapter.executeWriteQuery(
+        'CREATE TABLE ".lead_date" (id INTEGER PRIMARY KEY, dt TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO ".lead_date" VALUES (1, '2025-06-15 10:00:00')`,
+      );
+
+      const resDotted = (await tools.get("sqlite_date_add")?.({
+        name: "dot.date_tbl",
+        column: "my.date",
+        amount: 1,
+        unit: "day",
+        selectColumns: ["other.col"],
+        conditions: [{ column: "other.col", operator: "=", value: "v1" }],
+      })) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(resDotted.success).toBe(true);
+      expect(resDotted.rows).toHaveLength(1);
+      expect(resDotted.rows?.[0]?.["other.col"]).toBe("v1");
+      expect(resDotted.rows?.[0]?.["date_add_result"]).toBe(
+        "2025-01-02 00:00:00",
+      );
+
+      const resLead = (await tools.get("sqlite_date_add")?.({
+        table: ".lead_date",
+        column: "dt",
+        amount: 2,
+        unit: "DAYS",
+      })) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(resLead.success).toBe(true);
+      expect(resLead.rows?.[0]?.["date_add_result"]).toBe(
+        "2025-06-17 10:00:00",
+      );
+
+      const resSingleQuote = (await tools.get("sqlite_date_add")?.({
+        table: "test_dates",
+        column: "'",
+        amount: 1,
+        unit: "days",
+      })) as { success: boolean; code?: string };
+      expect(resSingleQuote.success).toBe(false);
+      expect(resSingleQuote.code).toBe("COLUMN_NOT_FOUND");
+
+      const resInfCol = (await tools.get("sqlite_date_add")?.({
+        table: "test_dates",
+        column: "Infinity",
+        amount: 1,
+        unit: "days",
+      })) as { success: boolean; code?: string };
+      expect(resInfCol.success).toBe(false);
+      expect(resInfCol.code).toBe("COLUMN_NOT_FOUND");
+
+      const resNullByte = (await tools.get("sqlite_date_add")?.({
+        table: "test_dates",
+        column: "bad\x00col",
+        amount: 1,
+        unit: "days",
+      })) as { success: boolean; code?: string };
+      expect(resNullByte.success).toBe(false);
+      expect(resNullByte.code).toBe("INVALID_IDENTIFIER");
+
+      const resWhitespace = (await tools.get("sqlite_date_add")?.({
+        table: "test_dates",
+        column: "   ",
+        amount: 1,
+        unit: "days",
+      })) as { success: boolean; code?: string };
+      expect(resWhitespace.success).toBe(false);
+      expect(resWhitespace.code).toBe("VALIDATION_ERROR");
+    });
   });
 
   describe("sqlite_date_diff", () => {
@@ -156,6 +234,62 @@ describe("Core Tools - Datetime", () => {
       })) as { success: boolean; error: string };
       expect(res.success).toBe(false);
       expect(res.error).toContain("not found in table");
+    });
+
+    it("should disambiguate Code Mode positional arguments for dateAdd and truncate", async () => {
+      await adapter.executeWriteQuery(
+        "INSERT INTO test_dates (id, start_dt, end_dt) VALUES (2, '2023-01-05 00:00:00', '2023-01-06 00:00:00')",
+      );
+      const api = createSqliteApi(adapter.getToolDefinitions());
+
+      const resCondMap = (await api.core["dateAdd"]?.(
+        "test_dates",
+        "start_dt",
+        1,
+        "days",
+        { id: 1 },
+      )) as { success: boolean; count: number };
+      expect(resCondMap.success).toBe(true);
+      expect(resCondMap.count).toBe(1);
+
+      const resLimitNum = (await api.core["dateAdd"]?.(
+        "test_dates",
+        "start_dt",
+        1,
+        "days",
+        1,
+        ["id"],
+      )) as {
+        success: boolean;
+        count: number;
+        rows?: Record<string, unknown>[];
+      };
+      expect(resLimitNum.success).toBe(true);
+      expect(resLimitNum.count).toBe(1);
+      expect(resLimitNum.rows?.[0]?.["id"]).toBe(1);
+
+      const resSelectFirst = (await api.core["dateAdd"]?.(
+        "test_dates",
+        "start_dt",
+        1,
+        "days",
+        ["id"],
+        1,
+      )) as {
+        success: boolean;
+        count: number;
+        rows?: Record<string, unknown>[];
+      };
+      expect(resSelectFirst.success).toBe(true);
+      expect(resSelectFirst.count).toBe(1);
+      expect(resSelectFirst.rows?.[0]?.["id"]).toBe(1);
+
+      const resTruncPos = (await api.core["truncate"]?.(
+        "test_dates",
+        true,
+      )) as { success: boolean; rowsAffected: number };
+      expect(resTruncPos.success).toBe(true);
+      expect(resTruncPos.rowsAffected).toBe(2);
     });
   });
 });

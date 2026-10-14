@@ -305,33 +305,92 @@ export const ExistsSchema = z.preprocess(
 // =============================================================================
 
 export const TruncateSchema = z.preprocess(
-  (val) => resolveAliases(val, { tableName: "table", name: "table" }),
+  (val) =>
+    resolveAliases(val, {
+      tableName: "table",
+      name: "table",
+      resetIdentity: "restartIdentity",
+    }),
   z.object({
-    table: z.string().min(1, "Table name is required").describe("Table name"),
+    table: z
+      .string()
+      .min(1, "Table name is required")
+      .refine((t) => t.trim().length > 0, {
+        message: "Table name cannot be empty",
+      })
+      .describe("Table name"),
     tableName: z.string().optional().describe("Alias for table"),
-  restartIdentity: z.preprocess(
-    coerceBoolean,
-    z.boolean().optional()
-  ).describe("Restart identity sequences (DELETE FROM sqlite_sequence)"),
-}));
+    restartIdentity: z
+      .preprocess(coerceBoolean, z.boolean().optional())
+      .describe("Restart identity sequences (DELETE FROM sqlite_sequence)"),
+  }),
+);
 
 // =============================================================================
 // Date and Time Math Schemas
 // =============================================================================
 
+const DATE_UNIT_ALIASES: Record<string, string> = {
+  day: "days",
+  days: "days",
+  d: "days",
+  month: "months",
+  months: "months",
+  year: "years",
+  years: "years",
+  y: "years",
+  hour: "hours",
+  hours: "hours",
+  h: "hours",
+  hr: "hours",
+  hrs: "hours",
+  minute: "minutes",
+  minutes: "minutes",
+  min: "minutes",
+  mins: "minutes",
+  second: "seconds",
+  seconds: "seconds",
+  sec: "seconds",
+  secs: "seconds",
+  s: "seconds",
+};
+
+const coerceDateUnit = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    const lower = val.trim().toLowerCase();
+    return DATE_UNIT_ALIASES[lower] ?? lower;
+  }
+  return val;
+};
+
 export const DateAddSchema = z.preprocess(
-  (val) => resolveAliases(val, { tableName: "table", columnName: "column" }),
+  (val) => preprocessFilterParams(val, { columnName: "column" }),
   z.object({
-    table: z.string().min(1, "Table name is required").describe("Table name"),
+    table: z
+      .string()
+      .min(1, "Table name is required")
+      .refine((t) => t.trim().length > 0, {
+        message: "Table name cannot be empty",
+      })
+      .describe("Table name"),
     tableName: z.string().optional().describe("Alias for table"),
-    column: z.string().min(1, "Column name is required").describe("Column containing date/time values"),
+    column: z
+      .string()
+      .min(1, "Column name is required")
+      .refine((c) => c.trim().length > 0, {
+        message: "Column name cannot be empty",
+      })
+      .describe("Column containing date/time values"),
     columnName: z.string().optional().describe("Alias for column"),
     amount: z.preprocess(
       coerceNumber,
       z.number().describe("Amount of time to add (use negative to subtract)"),
     ),
     unit: z
-      .enum(["days", "months", "years", "hours", "minutes", "seconds"])
+      .preprocess(
+        coerceDateUnit,
+        z.enum(["days", "months", "years", "hours", "minutes", "seconds"]),
+      )
       .describe("Time unit"),
     conditions: OptionalWhereConditionsSchema.describe("Optional WHERE conditions"),
     whereClause: z
@@ -339,42 +398,83 @@ export const DateAddSchema = z.preprocess(
       .optional()
       .describe("Deprecated: Use conditions instead"),
     limit: z
-      .preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(50))
+      .preprocess(
+        coerceNumber,
+        z.number().int().min(1).max(1000).optional().default(50),
+      )
       .describe("Maximum number of rows to return (default: 50)"),
     selectColumns: z
-      .array(z.string())
+      .array(
+        z
+          .string()
+          .min(1, "Select column name cannot be empty")
+          .refine((c) => c.trim().length > 0, {
+            message: "Select column name cannot be empty",
+          }),
+      )
       .optional()
       .describe(
         "Specific columns to return in addition to the computed result. By default, only the computed result is returned.",
       ),
-  })
+  }),
 );
 
 export const DateDiffSchema = z.preprocess(
-  (val) => resolveAliases(val, { tableName: "table" }),
+  (val) => preprocessFilterParams(val),
   z.object({
-    table: z.string().min(1, "Table name is required").describe("Table name"),
+    table: z
+      .string()
+      .min(1, "Table name is required")
+      .refine((t) => t.trim().length > 0, {
+        message: "Table name cannot be empty",
+      })
+      .describe("Table name"),
     tableName: z.string().optional().describe("Alias for table"),
-  column1: z.string().min(1, "First date/time column is required").describe("First date/time column"),
-  column2: z.string().min(1, "Second date/time column is required").describe("Second date/time column (column1 - column2)"),
-  unit: z
-    .enum(["days", "hours", "minutes", "seconds"])
-    .describe("Unit for the difference result"),
-  conditions: OptionalWhereConditionsSchema.describe("Optional WHERE conditions"),
-  whereClause: z
-    .string()
-    .optional()
-    .describe("Deprecated: Use conditions instead"),
-  limit: z
-    .preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(50))
-    .describe("Maximum number of rows to return (default: 50)"),
-  selectColumns: z
-    .array(z.string())
-    .optional()
-    .describe(
-      "Specific columns to return in addition to the computed result. By default, only the computed result is returned.",
-    ),
-  })
+    column1: z
+      .string()
+      .min(1, "First date/time column is required")
+      .refine((c) => c.trim().length > 0, {
+        message: "Column name cannot be empty",
+      })
+      .describe("First date/time column"),
+    column2: z
+      .string()
+      .min(1, "Second date/time column is required")
+      .refine((c) => c.trim().length > 0, {
+        message: "Column name cannot be empty",
+      })
+      .describe("Second date/time column (column1 - column2)"),
+    unit: z
+      .preprocess(
+        coerceDateUnit,
+        z.enum(["days", "hours", "minutes", "seconds"]),
+      )
+      .describe("Unit for the difference result"),
+    conditions: OptionalWhereConditionsSchema.describe("Optional WHERE conditions"),
+    whereClause: z
+      .string()
+      .optional()
+      .describe("Deprecated: Use conditions instead"),
+    limit: z
+      .preprocess(
+        coerceNumber,
+        z.number().int().min(1).max(1000).optional().default(50),
+      )
+      .describe("Maximum number of rows to return (default: 50)"),
+    selectColumns: z
+      .array(
+        z
+          .string()
+          .min(1, "Select column name cannot be empty")
+          .refine((c) => c.trim().length > 0, {
+            message: "Select column name cannot be empty",
+          }),
+      )
+      .optional()
+      .describe(
+        "Specific columns to return in addition to the computed result. By default, only the computed result is returned.",
+      ),
+  }),
 );
 
 

@@ -46,15 +46,23 @@ async function findLiteralDottedTableSchema(
 }
 
 /**
- * Quote a table reference for convenience tools, preserving literal dots when the table exists.
+ * Resolve a table reference for convenience tools, returning the safe SQL reference,
+ * resolved schema ("temp", "main", or attached alias), and unquoted table name.
  */
-export async function quoteConvenienceTable(
+export async function resolveConvenienceTableTarget(
   adapter: SqliteAdapter,
   tableName: string,
-): Promise<string> {
+): Promise<{ safeTable: string; schema: string; table: string }> {
   const parsed = parseTableReference(tableName);
   if (parsed.schema === "") {
-    return quoteSingleIdentifier(unquoteIdentifier(tableName));
+    const literalName = unquoteIdentifier(tableName);
+    const foundSchema =
+      (await findLiteralDottedTableSchema(adapter, tableName)) ?? "main";
+    const safeTable =
+      foundSchema === "main" || foundSchema === "temp"
+        ? quoteSingleIdentifier(literalName)
+        : `${quoteSingleIdentifier(foundSchema)}.${quoteSingleIdentifier(literalName)}`;
+    return { safeTable, schema: foundSchema, table: literalName };
   }
   if (parsed.schema) {
     const schemaCheck = await adapter.executeReadQuery(
@@ -62,16 +70,43 @@ export async function quoteConvenienceTable(
       [parsed.table, parsed.schema],
     );
     if ((schemaCheck.rows?.length ?? 0) === 0) {
-      const foundSchema = await findLiteralDottedTableSchema(adapter, tableName);
+      const foundSchema = await findLiteralDottedTableSchema(
+        adapter,
+        tableName,
+      );
       if (foundSchema !== null) {
-        if (foundSchema === "main" || foundSchema === "temp") {
-          return quoteSingleIdentifier(unquoteIdentifier(tableName));
-        }
-        return `${quoteSingleIdentifier(foundSchema)}.${quoteSingleIdentifier(unquoteIdentifier(tableName))}`;
+        const literalName = unquoteIdentifier(tableName);
+        const safeTable =
+          foundSchema === "main" || foundSchema === "temp"
+            ? quoteSingleIdentifier(literalName)
+            : `${quoteSingleIdentifier(foundSchema)}.${quoteSingleIdentifier(literalName)}`;
+        return { safeTable, schema: foundSchema, table: literalName };
       }
     }
+    return {
+      safeTable: quoteIdentifier(tableName),
+      schema: parsed.schema,
+      table: parsed.table,
+    };
   }
-  return quoteIdentifier(tableName);
+  const literalName = unquoteIdentifier(tableName);
+  const foundSchema =
+    (await findLiteralDottedTableSchema(adapter, tableName)) ?? "main";
+  return {
+    safeTable: quoteSingleIdentifier(literalName),
+    schema: foundSchema,
+    table: literalName,
+  };
+}
+
+/**
+ * Quote a table reference for convenience tools, preserving literal dots when the table exists.
+ */
+export async function quoteConvenienceTable(
+  adapter: SqliteAdapter,
+  tableName: string,
+): Promise<string> {
+  return (await resolveConvenienceTableTarget(adapter, tableName)).safeTable;
 }
 
 /**
@@ -91,7 +126,7 @@ export async function validateConvenienceTableExists(
     parsed = parseTableReference(tableName);
     if (parsed.schema !== undefined) {
       quoteSingleIdentifier(parsed.table);
-      if (parsed.schema !== "") {
+      if (parsed.schema !== "" || /^(""|''|``|\[\])\./.test(tableName.trim())) {
         quoteSingleIdentifier(parsed.schema);
       }
     }

@@ -8,13 +8,62 @@ import type {
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import {
-  formatHandlerError
+  formatHandlerError,
 } from "../../../../utils/errors/index.js";
-import { quoteIdentifier } from "../../../../utils/index.js";
-import { resolveAliases } from "../../types.js";
 import { DateAddSchema, DateDiffSchema } from "../../schemas/core.js";
 import { DateMathOutputSchema } from "../../schemas/core.js";
-import { validateColumnExists, validateColumnsExist, validateTableExists } from "../column-validation.js";
+import {
+  validateColumnExists,
+  validateColumnsExist,
+} from "../column-validation.js";
+import {
+  resolveConvenienceTableTarget,
+  validateConvenienceTableExists,
+} from "./convenience-schemas.js";
+import {
+  normalizeConvenienceConditions,
+  quoteTableColumn,
+} from "./convenience.js";
+
+function isDateLiteral(val: string): boolean {
+  if (!val || val.trim() === "") return false;
+  const trimmed = val.trim();
+  if (trimmed.length >= 2 && trimmed.startsWith("'") && trimmed.endsWith("'")) {
+    const inner = trimmed.slice(1, -1);
+    if (inner.includes("\x00")) return false;
+    const withoutPairs = inner.replace(/''/g, "");
+    if (!withoutPairs.includes("'")) return true;
+  }
+  if (/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(trimmed)) return true;
+  const upper = trimmed.toUpperCase();
+  if (
+    upper === "CURRENT_TIMESTAMP" ||
+    upper === "CURRENT_DATE" ||
+    upper === "CURRENT_TIME"
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function formatDateOperand(val: string, resolvedTableName: string): string {
+  const trimmed = val.trim();
+  if (isDateLiteral(val)) {
+    if (trimmed.startsWith("'") && trimmed.endsWith("'")) {
+      return trimmed;
+    }
+    if (/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(trimmed)) return trimmed;
+    const upper = trimmed.toUpperCase();
+    if (
+      upper === "CURRENT_TIMESTAMP" ||
+      upper === "CURRENT_DATE" ||
+      upper === "CURRENT_TIME"
+    ) {
+      return upper;
+    }
+  }
+  return quoteTableColumn(val, resolvedTableName);
+}
 
 /**
  * Add time to a date column
@@ -31,84 +80,59 @@ export function createDateAddTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       let input;
       try {
-        let aliasedParams = resolveAliases(params, {
-          tableName: "table",
-          columnName: "column",
-        });
-        aliasedParams = resolveAliases(aliasedParams, {
-          condition: "conditions",
-          filter: "conditions",
-          where: "whereClause",
-        });
-        input = DateAddSchema.parse(aliasedParams);
+        input = DateAddSchema.parse(params);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
 
       const { table, column, amount, unit, limit, selectColumns } = input;
 
-      const isLiteral = (val: string): boolean => {
-        if (!val || val.trim() === "") return false;
-        if (val.startsWith("'") && val.endsWith("'")) {
-          const inner = val.slice(1, -1);
-          const withoutPairs = inner.replace(/''/g, "");
-          if (!withoutPairs.includes("'")) return true;
-        }
-        if (!isNaN(Number(val))) return true;
-        const upper = val.toUpperCase();
-        if (upper === "CURRENT_TIMESTAMP" || upper === "CURRENT_DATE" || upper === "CURRENT_TIME") return true;
-        return false;
-      };
+      const tableError = await validateConvenienceTableExists(adapter, table);
+      if (tableError) return tableError;
 
-      const formatOperand = (val: string): string => {
-        if (!val || val.trim() === "") return quoteIdentifier(val);
-        if (isLiteral(val)) {
-          if (val.startsWith("'") && val.endsWith("'")) {
-            return val;
-          }
-          if (!isNaN(Number(val))) return val;
-          const upper = val.toUpperCase();
-          if (upper === "CURRENT_TIMESTAMP" || upper === "CURRENT_DATE" || upper === "CURRENT_TIME") {
-            return upper;
-          }
-        }
-        return quoteIdentifier(val);
-      };
-
+      let target: { safeTable: string; schema: string; table: string };
+      let formattedColumn: string;
+      let selectCols = "";
       try {
-        await validateTableExists(adapter, table);
-        if (!isLiteral(column)) {
+        target = await resolveConvenienceTableTarget(adapter, table);
+        if (!isDateLiteral(column)) {
+          quoteTableColumn(column, target.table);
           await validateColumnExists(adapter, table, column);
         }
         if (selectColumns && selectColumns.length > 0) {
           const colsToValidate = selectColumns.filter((c: string) => c !== "*");
+          for (const col of colsToValidate) {
+            quoteTableColumn(col, target.table);
+          }
           if (colsToValidate.length > 0) {
             await validateColumnsExist(adapter, table, colsToValidate);
           }
+          selectCols =
+            selectColumns
+              .map((c: string) =>
+                c === "*" ? "*" : quoteTableColumn(c, target.table),
+              )
+              .join(", ") + ", ";
         }
+        formattedColumn = formatDateOperand(column, target.table);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
-
-      const quotedTable = quoteIdentifier(table);
-      const formattedColumn = formatOperand(column);
 
       // Map unit to SQLite modifier
       const modifier = `${amount > 0 ? "+" : ""}${amount} ${unit}`;
 
       const queryParams: unknown[] = [];
-      const selectCols =
-        selectColumns && selectColumns.length > 0
-          ? selectColumns
-              .map((c: string) => (c === "*" ? "*" : quoteIdentifier(c)))
-              .join(", ") + ", "
-          : "";
-      let query = `SELECT ${selectCols}${formattedColumn} as __db_mcp_original_date, datetime(${formattedColumn}, '${modifier}') as date_add_result FROM ${quotedTable}`;
+      let query = `SELECT ${selectCols}${formattedColumn} as __db_mcp_original_date, datetime(${formattedColumn}, '${modifier}') as date_add_result FROM ${target.safeTable}`;
 
       try {
+        const normalizedConditions =
+          input.conditions !== undefined
+            ? normalizeConvenienceConditions(input.conditions, target.table)
+            : undefined;
         const { sql: whereSql, params: whereParams } = buildWhereClause(
-          input.conditions,
-          input.whereClause
+          normalizedConditions,
+          input.whereClause,
         );
         if (whereSql !== "") {
           query += ` WHERE ${whereSql}`;
@@ -159,68 +183,56 @@ export function createDateDiffTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       let input;
       try {
-        let aliasedParams = resolveAliases(params, { tableName: "table" });
-        aliasedParams = resolveAliases(aliasedParams, {
-          condition: "conditions",
-          filter: "conditions",
-          where: "whereClause",
-        });
-        input = DateDiffSchema.parse(aliasedParams);
+        input = DateDiffSchema.parse(params);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
 
       const { table, column1, column2, unit, limit, selectColumns } = input;
 
-      const isLiteral = (val: string): boolean => {
-        if (!val || val.trim() === "") return false;
-        if (val.startsWith("'") && val.endsWith("'")) {
-          const inner = val.slice(1, -1);
-          const withoutPairs = inner.replace(/''/g, "");
-          if (!withoutPairs.includes("'")) return true;
-        }
-        if (!isNaN(Number(val))) return true;
-        const upper = val.toUpperCase();
-        if (upper === "CURRENT_TIMESTAMP" || upper === "CURRENT_DATE" || upper === "CURRENT_TIME") return true;
-        return false;
-      };
+      const tableError = await validateConvenienceTableExists(adapter, table);
+      if (tableError) return tableError;
 
+      let target: { safeTable: string; schema: string; table: string };
+      let quotedCol1: string;
+      let quotedCol2: string;
+      let selectCols = "";
       try {
-        await validateTableExists(adapter, table);
+        target = await resolveConvenienceTableTarget(adapter, table);
         const colsToValidate: string[] = [];
-        if (!isLiteral(column1)) colsToValidate.push(column1);
-        if (!isLiteral(column2)) colsToValidate.push(column2);
-        if (selectColumns && selectColumns.length > 0) {
-          colsToValidate.push(...selectColumns.filter((c: string) => c !== "*"));
+        if (!isDateLiteral(column1)) {
+          quoteTableColumn(column1, target.table);
+          colsToValidate.push(column1);
         }
-        
+        if (!isDateLiteral(column2)) {
+          quoteTableColumn(column2, target.table);
+          colsToValidate.push(column2);
+        }
+        if (selectColumns && selectColumns.length > 0) {
+          const extraCols = selectColumns.filter((c: string) => c !== "*");
+          for (const col of extraCols) {
+            quoteTableColumn(col, target.table);
+          }
+          colsToValidate.push(...extraCols);
+        }
+
         if (colsToValidate.length > 0) {
           await validateColumnsExist(adapter, table, colsToValidate);
+        }
+
+        quotedCol1 = formatDateOperand(column1, target.table);
+        quotedCol2 = formatDateOperand(column2, target.table);
+        if (selectColumns && selectColumns.length > 0) {
+          selectCols =
+            selectColumns
+              .map((c: string) =>
+                c === "*" ? "*" : quoteTableColumn(c, target.table),
+              )
+              .join(", ") + ", ";
         }
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
-
-      const formatOperand = (val: string): string => {
-        if (!val || val.trim() === "") return quoteIdentifier(val);
-        if (isLiteral(val)) {
-          if (val.startsWith("'") && val.endsWith("'")) {
-            // It's already a string literal, return it as-is
-            // SQLite literals are expected to have internal quotes properly escaped (as '') by the caller
-            return val;
-          }
-          if (!isNaN(Number(val))) return val;
-          const upper = val.toUpperCase();
-          if (upper === "CURRENT_TIMESTAMP" || upper === "CURRENT_DATE" || upper === "CURRENT_TIME") {
-            return upper;
-          }
-        }
-        return quoteIdentifier(val);
-      };
-
-      const quotedTable = quoteIdentifier(table);
-      const quotedCol1 = formatOperand(column1);
-      const quotedCol2 = formatOperand(column2);
 
       // SQLite's julianday() returns days. We convert based on requested unit.
       let multiplier = 1;
@@ -231,17 +243,15 @@ export function createDateDiffTool(adapter: SqliteAdapter): ToolDefinition {
       const diffExpr = `(julianday(${quotedCol1}) - julianday(${quotedCol2})) * ${multiplier}`;
 
       const queryParams: unknown[] = [];
-      const selectCols =
-        selectColumns && selectColumns.length > 0
-          ? selectColumns
-              .map((c: string) => (c === "*" ? "*" : quoteIdentifier(c)))
-              .join(", ") + ", "
-          : "";
-      let query = `SELECT ${selectCols}${quotedCol1} as __db_mcp_original_col1, ${quotedCol2} as __db_mcp_original_col2, ${diffExpr} as date_diff_result FROM ${quotedTable}`;
+      let query = `SELECT ${selectCols}${quotedCol1} as __db_mcp_original_col1, ${quotedCol2} as __db_mcp_original_col2, ${diffExpr} as date_diff_result FROM ${target.safeTable}`;
       try {
+        const normalizedConditions =
+          input.conditions !== undefined
+            ? normalizeConvenienceConditions(input.conditions, target.table)
+            : undefined;
         const { sql: whereSql, params: whereParams } = buildWhereClause(
-          input.conditions,
-          input.whereClause
+          normalizedConditions,
+          input.whereClause,
         );
         if (whereSql !== "") {
           query += ` WHERE ${whereSql}`;
