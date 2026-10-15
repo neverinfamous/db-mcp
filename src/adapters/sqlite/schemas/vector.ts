@@ -504,10 +504,22 @@ export const VectorBatchStoreSchema = z.preprocess(
 );
 
 export const VectorDeleteSchema = z.preprocess(
-  (val) => resolveAliases(val, { tableName: "table", id: "ids" }),
+  (val) =>
+    resolveAliases(val, {
+      tableName: "table",
+      name: "table",
+      idCol: "idColumn",
+      id: "ids",
+      rowId: "ids",
+      rowIds: "ids",
+    }),
   z.object({
     table: z.string().describe("Table name"),
-    idColumn: z.string().describe("ID column name"),
+    idColumn: z
+      .string()
+      .optional()
+      .default("id")
+      .describe("ID column name (default: 'id')"),
     ids: z.preprocess(
       coerceArray,
       z.array(z.union([z.string(), z.number()])).describe("IDs to delete"),
@@ -516,11 +528,28 @@ export const VectorDeleteSchema = z.preprocess(
 );
 
 export const VectorGetSchema = z.preprocess(
-  (val) => resolveAliases(val, { tableName: "table" }),
+  (val) =>
+    resolveAliases(val, {
+      tableName: "table",
+      name: "table",
+      idCol: "idColumn",
+      vectorCol: "vectorColumn",
+      embeddingColumn: "vectorColumn",
+      vecColumn: "vectorColumn",
+      rowId: "id",
+    }),
   z.object({
     table: z.string().describe("Table name"),
-    idColumn: z.string().describe("ID column name"),
-    vectorColumn: z.string().describe("Vector column name"),
+    idColumn: z
+      .string()
+      .optional()
+      .default("id")
+      .describe("ID column name (default: 'id')"),
+    vectorColumn: z
+      .string()
+      .optional()
+      .default("vector")
+      .describe("Vector column name (default: 'vector')"),
     id: z.union([z.string(), z.number()]).describe("Row identifier"),
   }),
 );

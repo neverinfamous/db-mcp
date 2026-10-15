@@ -1308,6 +1308,7 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
   vectorGet: ["table", "idColumn", "vectorColumn", "id"],
   "vector.vectorGet": ["table", "idColumn", "vectorColumn", "id"],
   "vector.delete": ["table", "idColumn", "ids"],
+  "vector.remove": ["table", "idColumn", "ids"],
   vectorDelete: ["table", "idColumn", "ids"],
   "vector.vectorDelete": ["table", "idColumn", "ids"],
   "vector.count": ["table", "dimensions"],

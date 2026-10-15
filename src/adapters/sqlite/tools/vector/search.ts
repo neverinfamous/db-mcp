@@ -13,13 +13,13 @@ import { validateDimensions, resolveVectorTableTarget } from "./storage.js";
  */
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
-import { parseTableReference, unquoteIdentifier } from "../../../../utils/identifiers.js";
+import { unquoteIdentifier } from "../../../../utils/identifiers.js";
 import type {
   ToolDefinition,
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { quoteIdentifier, quoteSingleIdentifier } from "../../../../utils/index.js";
+import { quoteSingleIdentifier } from "../../../../utils/index.js";
 import { formatHandlerError, ValidationError, ResourceNotFoundError } from "../../../../utils/errors/index.js";
 import {
   quoteTableColumn,
@@ -337,12 +337,28 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       try {
         const input = VectorGetSchema.parse(params);
-        //       const queryParams: unknown[] = [];
 
-        // Validate and quote identifiers
-        const table = quoteIdentifier(input.table);
-        const idColumn = quoteSingleIdentifier(input.idColumn);
-        const vectorColumn = quoteSingleIdentifier(input.vectorColumn);
+        if (typeof input.id === "number" && !Number.isFinite(input.id)) {
+          throw new ValidationError(
+            "id must be a finite number",
+            "VALIDATION_ERROR",
+          );
+        }
+
+        // Validate and quote identifiers (supports literal dotted tables and quoted/qualified columns)
+        const resolvedTable = await resolveVectorTableTarget(adapter, input.table);
+        const table = resolvedTable.safeTable;
+        const idColumn = quoteTableColumn(input.idColumn, resolvedTable.table);
+        const vectorColumn = quoteTableColumn(input.vectorColumn, resolvedTable.table);
+        const rawIdCol = unquoteIdentifier(idColumn);
+        const rawVectorCol = unquoteIdentifier(vectorColumn);
+
+        if (rawIdCol.toLowerCase() === rawVectorCol.toLowerCase()) {
+          throw new ValidationError(
+            "idColumn and vectorColumn cannot refer to the same column",
+            "INVALID_IDENTIFIER",
+          );
+        }
 
         const vectorAlias = `__mcp_vec_${Math.random().toString(36).slice(2)}`;
         const sql = `SELECT *, CASE WHEN ${getJsonArrayValidCondition(vectorColumn)} THEN json(${vectorColumn}) ELSE ${vectorColumn} END as ${vectorAlias} FROM ${table} WHERE ${idColumn} = ? LIMIT 1`;
@@ -350,18 +366,25 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
         let result;
         try {
           result = await adapter.executeReadQuery(sql, [input.id]);
+          if (
+            (!result.rows || result.rows.length === 0) &&
+            typeof input.id === "number"
+          ) {
+            result = await adapter.executeReadQuery(sql, [String(input.id)]);
+          }
         } catch (error: unknown) {
           // If vector column doesn't exist, check table schema to produce ValidationError with available columns
-          const { schema, table: unquotedTable } = parseTableReference(input.table);
-          const schemaPrefix = schema ? `${quoteSingleIdentifier(schema)}.` : "";
+          const schemaPrefix = resolvedTable.schema
+            ? `${quoteSingleIdentifier(resolvedTable.schema)}.`
+            : "";
           try {
             const pragma = await adapter.executeReadQuery(
-              `PRAGMA ${schemaPrefix}table_info(${quoteSingleIdentifier(unquotedTable)})`,
+              `PRAGMA ${schemaPrefix}table_info(${quoteSingleIdentifier(resolvedTable.table)})`,
             );
             if (pragma.rows && pragma.rows.length > 0) {
               const cols = pragma.rows.map((r) => String(r["name"]));
               const colExists = cols.some(
-                (c) => c.toLowerCase() === input.vectorColumn.toLowerCase(),
+                (c) => c.toLowerCase() === rawVectorCol.toLowerCase(),
               );
               if (!colExists) {
                 const availableCols = cols.join(", ");
@@ -396,7 +419,7 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
         }
         const vectorData = parseVector(rawVector);
 
-        const metadata = omitVectorColumns(row, vectorAlias, input.vectorColumn);
+        const metadata = omitVectorColumns(row, vectorAlias, rawVectorCol);
 
         return {
           success: true,

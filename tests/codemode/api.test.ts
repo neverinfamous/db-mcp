@@ -570,7 +570,26 @@ describe("codemode api", () => {
         handler: vi.fn().mockResolvedValue({ success: true }),
       };
 
-      const api = createSqliteApi([vecCreateTool, vecStoreTool]);
+      const vecGetTool: ToolDefinition = {
+        name: "sqlite_vector_get",
+        description: "Get vector",
+        group: "vector",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const vecDeleteTool: ToolDefinition = {
+        name: "sqlite_vector_delete",
+        description: "Delete vectors",
+        group: "vector",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const api = createSqliteApi([
+        vecCreateTool,
+        vecStoreTool,
+        vecGetTool,
+        vecDeleteTool,
+      ]);
 
       await api.vector.createTable("my_vectors", 128);
       expect(vecCreateTool.handler).toHaveBeenCalledWith(
@@ -589,6 +608,34 @@ describe("codemode api", () => {
           vectorColumn: "emb",
           id: 1,
           vector: [0.1, 0.2],
+        }),
+        expect.any(Object),
+      );
+
+      await api.vector.get("my_vectors", 1);
+      expect(vecGetTool.handler).toHaveBeenCalledWith(
+        expect.objectContaining({
+          table: "my_vectors",
+          id: 1,
+        }),
+        expect.any(Object),
+      );
+
+      await api.vector.get("my_vectors", "emb", 1);
+      expect(vecGetTool.handler).toHaveBeenCalledWith(
+        expect.objectContaining({
+          table: "my_vectors",
+          vectorColumn: "emb",
+          id: 1,
+        }),
+        expect.any(Object),
+      );
+
+      await api.vector.delete("my_vectors", [1, 2]);
+      expect(vecDeleteTool.handler).toHaveBeenCalledWith(
+        expect.objectContaining({
+          table: "my_vectors",
+          ids: [1, 2],
         }),
         expect.any(Object),
       );

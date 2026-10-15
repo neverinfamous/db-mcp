@@ -897,10 +897,13 @@ export function createVectorDeleteTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         const input = VectorDeleteSchema.parse(params);
 
+        // Validate and quote identifiers (supports literal dotted tables and quoted/qualified columns)
+        const resolvedTable = await resolveVectorTableTarget(adapter, input.table);
+        const table = resolvedTable.safeTable;
+        const idColumn = quoteTableColumn(input.idColumn, resolvedTable.table);
+
         if (input.ids.length === 0) {
-          const table = quoteIdentifier(input.table);
-          const idCol = quoteSingleIdentifier(input.idColumn);
-          const checkSql = `SELECT ${idCol} FROM ${table} LIMIT 0`;
+          const checkSql = `SELECT ${idColumn} FROM ${table} LIMIT 0`;
           await adapter.executeReadQuery(checkSql, []);
           return {
             success: true,
@@ -908,13 +911,41 @@ export function createVectorDeleteTool(adapter: SqliteAdapter): ToolDefinition {
           };
         }
 
-        // Validate and quote identifiers
-        const table = quoteIdentifier(input.table);
-        const idColumn = quoteSingleIdentifier(input.idColumn);
+        const expandedIds: (string | number)[] = [];
+        const seenIds = new Set<string>();
+        for (const id of input.ids) {
+          if (typeof id === "number" && !Number.isFinite(id)) {
+            throw new ValidationError(
+              "ids must contain only finite numbers or strings",
+              "VALIDATION_ERROR",
+            );
+          }
+          const key = `${typeof id}:${String(id)}`;
+          if (!seenIds.has(key)) {
+            seenIds.add(key);
+            expandedIds.push(id);
+          }
+          if (typeof id === "number") {
+            const strId = String(id);
+            const strKey = `string:${strId}`;
+            if (!seenIds.has(strKey)) {
+              seenIds.add(strKey);
+              expandedIds.push(strId);
+            }
+            if (Number.isInteger(id)) {
+              const floatStrId = `${String(id)}.0`;
+              const floatKey = `string:${floatStrId}`;
+              if (!seenIds.has(floatKey)) {
+                seenIds.add(floatKey);
+                expandedIds.push(floatStrId);
+              }
+            }
+          }
+        }
 
         // Parameterized to prevent SQL injection, using json_each to bypass variables limit
         const sql = `DELETE FROM ${table} WHERE ${idColumn} IN (SELECT value FROM json_each(?))`;
-        const result = await adapter.executeWriteQuery(sql, [JSON.stringify(input.ids)]);
+        const result = await adapter.executeWriteQuery(sql, [JSON.stringify(expandedIds)]);
 
         return {
           success: true,

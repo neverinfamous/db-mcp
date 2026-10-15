@@ -656,6 +656,70 @@ describe("Vector Tools", () => {
       expect(nanMeta.code).toBe("VALIDATION_ERROR");
     });
   });
+
+  describe("sqlite_vector_get and sqlite_vector_delete hardening", () => {
+    it("should support unquoted dotted tables, default idColumn/vectorColumn, qualified columns, and numeric-to-TEXT ID coercion", async () => {
+      await tools.get("sqlite_vector_create_table")?.({
+        tableName: "get_del.vec_tbl",
+        dimensions: 3,
+        idType: "TEXT",
+        additionalColumns: [{ name: "label", type: "TEXT" }],
+      });
+
+      await tools.get("sqlite_vector_store")?.({
+        table: "get_del.vec_tbl",
+        id: "100",
+        vector: [0.5, 0.5, 0.5],
+        metadata: { label: "hundred" },
+      });
+
+      // Get with unquoted dotted table, omitted idColumn/vectorColumn, and numeric id: 100 on TEXT ID column
+      const getRes = (await tools.get("sqlite_vector_get")?.({
+        table: "get_del.vec_tbl",
+        id: 100,
+      })) as {
+        success: boolean;
+        vector: number[];
+        metadata: Record<string, unknown>;
+      };
+      expect(getRes.success).toBe(true);
+      expect(getRes.vector).toEqual([0.5, 0.5, 0.5]);
+      expect(getRes.metadata["label"]).toBe("hundred");
+      expect(getRes.metadata["vector"]).toBeUndefined();
+
+      // Get with table-qualified column names and parameter aliases
+      const getQualRes = (await tools.get("sqlite_vector_get")?.({
+        tableName: "get_del.vec_tbl",
+        idCol: '"get_del.vec_tbl".id',
+        vectorCol: '"get_del.vec_tbl"."vector"',
+        rowId: "100",
+      })) as {
+        success: boolean;
+        vector: number[];
+        metadata: Record<string, unknown>;
+      };
+      expect(getQualRes.success).toBe(true);
+      expect(getQualRes.metadata["vector"]).toBeUndefined();
+
+      // Reject same idColumn and vectorColumn in get
+      const sameColGet = (await tools.get("sqlite_vector_get")?.({
+        table: "get_del.vec_tbl",
+        idColumn: "id",
+        vectorColumn: '"id"',
+        id: "100",
+      })) as { success: boolean; code?: string };
+      expect(sameColGet.success).toBe(false);
+      expect(sameColGet.code).toBe("INVALID_IDENTIFIER");
+
+      // Delete with unquoted dotted table, omitted idColumn, and numeric ids: [100] on TEXT ID column
+      const delRes = (await tools.get("sqlite_vector_delete")?.({
+        table: "get_del.vec_tbl",
+        ids: [100],
+      })) as { success: boolean; deleted: number };
+      expect(delRes.success).toBe(true);
+      expect(delRes.deleted).toBe(1);
+    });
+  });
 });
 
 

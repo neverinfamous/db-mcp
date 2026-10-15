@@ -4427,6 +4427,51 @@ function normalizeParams(
     }
   }
 
+  if (
+    (groupName === "vector" && methodName === "get") ||
+    scopedKey === "vector.get" ||
+    methodName === "vectorGet" ||
+    scopedKey === "vector.vectorGet"
+  ) {
+    if (args.length === 2) {
+      effectiveParamMapping = ["table", "id"];
+    } else if (args.length === 3) {
+      if (
+        typeof args[2] === "object" &&
+        args[2] !== null &&
+        !Array.isArray(args[2]) &&
+        !ArrayBuffer.isView(args[2]) &&
+        !isBinaryOrDateValue(args[2])
+      ) {
+        effectiveParamMapping = ["table", "id"];
+      } else {
+        effectiveParamMapping = ["table", "vectorColumn", "id"];
+      }
+    }
+  }
+
+  if (
+    (groupName === "vector" &&
+      (methodName === "delete" || methodName === "remove")) ||
+    scopedKey === "vector.delete" ||
+    scopedKey === "vector.remove" ||
+    methodName === "vectorDelete" ||
+    scopedKey === "vector.vectorDelete"
+  ) {
+    if (args.length === 2) {
+      effectiveParamMapping = ["table", "ids"];
+    } else if (
+      args.length === 3 &&
+      typeof args[2] === "object" &&
+      args[2] !== null &&
+      !Array.isArray(args[2]) &&
+      !ArrayBuffer.isView(args[2]) &&
+      !isBinaryOrDateValue(args[2])
+    ) {
+      effectiveParamMapping = ["table", "ids"];
+    }
+  }
+
   let posCount = 0;
   for (let i = 0; i < effectiveParamMapping.length && i < args.length; i++) {
     const key = effectiveParamMapping[i];
