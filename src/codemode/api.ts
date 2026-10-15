@@ -2038,6 +2038,189 @@ function normalizeParams(
   }
 
   if (
+    methodName === "windowNtile" ||
+    scopedKey === "stats.windowNtile" ||
+    methodName === "ntile" ||
+    scopedKey === "stats.ntile"
+  ) {
+    const isWhereString = (v: unknown): boolean =>
+      typeof v === "string" &&
+      !/[;]|--|\/\*/.test(v) &&
+      (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
+    const isNumericArg = (v: unknown): boolean =>
+      typeof v === "number" ||
+      (typeof v === "string" &&
+        v.trim() !== "" &&
+        !/^0[xbo]/i.test(v.trim()) &&
+        Number.isFinite(Number(v.trim())));
+    const isStringArray = (v: unknown): v is string[] =>
+      Array.isArray(v) &&
+      v.length > 0 &&
+      v.every((item) => typeof item === "string");
+
+    let dynamicMapping: string[];
+    let startIdx: number;
+    if (
+      args.length >= 3 &&
+      typeof args[1] === "string" &&
+      !isNumericArg(args[1]) &&
+      isNumericArg(args[2])
+    ) {
+      dynamicMapping = ["table", "orderBy", "buckets"];
+      startIdx = 3;
+    } else if (
+      args.length >= 4 &&
+      isNumericArg(args[1]) &&
+      typeof args[2] === "string" &&
+      typeof args[3] === "string" &&
+      !isNumericArg(args[2]) &&
+      !isNumericArg(args[3]) &&
+      /\b(asc|desc|nulls)\b/i.test(args[3]) &&
+      !/\b(asc|desc|nulls)\b/i.test(args[2])
+    ) {
+      dynamicMapping = ["table", "buckets", "partitionBy", "orderBy"];
+      startIdx = 4;
+    } else {
+      dynamicMapping = ["table", "buckets", "orderBy"];
+      startIdx = 3;
+    }
+
+    const restKeys = [
+      "partitionBy",
+      "selectColumns",
+      "limit",
+      "offset",
+      "conditions",
+    ];
+
+    for (let i = startIdx; i < args.length; i++) {
+      const arg = args[i];
+      if (isNumericArg(arg)) {
+        if (!dynamicMapping.includes("limit")) {
+          dynamicMapping.push("limit");
+        } else if (!dynamicMapping.includes("offset")) {
+          dynamicMapping.push("offset");
+        }
+      } else if (
+        isStringArray(arg) &&
+        args.slice(i + 1).some((later) => isStringArray(later)) &&
+        !dynamicMapping.includes("partitionBy")
+      ) {
+        dynamicMapping.push("partitionBy");
+      } else if (
+        isStringArray(arg) &&
+        !dynamicMapping.includes("selectColumns")
+      ) {
+        dynamicMapping.push("selectColumns");
+      } else if (
+        (Array.isArray(arg) || isRecord(arg) || isWhereString(arg)) &&
+        !dynamicMapping.includes("conditions")
+      ) {
+        dynamicMapping.push("conditions");
+      } else if (
+        typeof arg === "string" &&
+        !dynamicMapping.includes("partitionBy")
+      ) {
+        dynamicMapping.push("partitionBy");
+      } else if (
+        typeof arg === "string" &&
+        !dynamicMapping.includes("selectColumns")
+      ) {
+        dynamicMapping.push("selectColumns");
+      } else if (!dynamicMapping.includes("conditions")) {
+        dynamicMapping.push("conditions");
+      } else {
+        const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+        if (fallback !== undefined) dynamicMapping.push(fallback);
+      }
+    }
+    effectiveParamMapping = dynamicMapping;
+  }
+
+  if (
+    methodName === "statsSample" ||
+    scopedKey === "stats.statsSample" ||
+    methodName === "sample" ||
+    scopedKey === "stats.sample"
+  ) {
+    const isWhereString = (v: unknown): boolean =>
+      typeof v === "string" &&
+      !/[;]|--|\/\*/.test(v) &&
+      (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
+    const isNumericArg = (v: unknown): boolean =>
+      typeof v === "number" ||
+      (typeof v === "string" &&
+        v.trim() !== "" &&
+        !/^0[xbo]/i.test(v.trim()) &&
+        Number.isFinite(Number(v.trim())));
+    const isStringArray = (v: unknown): v is string[] =>
+      Array.isArray(v) &&
+      v.length > 0 &&
+      v.every((item) => typeof item === "string");
+    const isSamplingMethod = (v: unknown): boolean =>
+      typeof v === "string" &&
+      /^(random|systematic|stratified|bernoulli|reservoir)(?:[_-\s]*sampling)?$/i.test(
+        v.trim(),
+      );
+
+    const dynamicMapping: string[] = ["table"];
+    const restKeys = [
+      "sampleSize",
+      "method",
+      "strataColumn",
+      "seed",
+      "selectColumns",
+      "conditions",
+    ];
+
+    for (let i = 1; i < args.length; i++) {
+      const arg = args[i];
+      if (!dynamicMapping.includes("method") && isSamplingMethod(arg)) {
+        dynamicMapping.push("method");
+      } else if (isNumericArg(arg)) {
+        const num = Number(typeof arg === "string" ? arg.trim() : arg);
+        if (
+          num > 0 &&
+          num < 1 &&
+          !Number.isInteger(num) &&
+          !dynamicMapping.includes("fraction")
+        ) {
+          dynamicMapping.push("fraction");
+        } else if (
+          !dynamicMapping.includes("sampleSize") &&
+          !dynamicMapping.includes("fraction")
+        ) {
+          dynamicMapping.push("sampleSize");
+        } else if (!dynamicMapping.includes("seed")) {
+          dynamicMapping.push("seed");
+        }
+      } else if (
+        isStringArray(arg) &&
+        !dynamicMapping.includes("selectColumns")
+      ) {
+        dynamicMapping.push("selectColumns");
+      } else if (
+        (Array.isArray(arg) || isRecord(arg) || isWhereString(arg)) &&
+        !dynamicMapping.includes("conditions")
+      ) {
+        dynamicMapping.push("conditions");
+      } else if (typeof arg === "string") {
+        if (!dynamicMapping.includes("strataColumn")) {
+          dynamicMapping.push("strataColumn");
+        } else if (!dynamicMapping.includes("selectColumns")) {
+          dynamicMapping.push("selectColumns");
+        } else if (!dynamicMapping.includes("conditions")) {
+          dynamicMapping.push("conditions");
+        }
+      } else {
+        const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+        if (fallback !== undefined) dynamicMapping.push(fallback);
+      }
+    }
+    effectiveParamMapping = dynamicMapping;
+  }
+
+  if (
     methodName === "dateAdd" ||
     scopedKey === "core.dateAdd" ||
     methodName === "addDate" ||

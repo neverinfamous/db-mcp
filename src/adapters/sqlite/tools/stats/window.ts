@@ -512,24 +512,29 @@ export function createWindowNtileTool(adapter: SqliteAdapter): ToolDefinition {
         const queryParams: unknown[] = [];
         const tableCheck = await validateTableExists(adapter, input.table);
 
-        const table = tableCheck.schema && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
-          ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}`
-          : quoteSingleIdentifier(tableCheck.table);
-        const partitionSql = input.partitionBy ? `PARTITION BY ${sanitizePartitionBy(input.partitionBy)}` : "";
-        const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${sanitizeOrderByExpr(input.orderBy)})`;
+        const table = formatStatTable(input.table, tableCheck);
+        const partitionSql = input.partitionBy
+          ? `PARTITION BY ${sanitizePartitionBy(input.partitionBy, tableCheck.table)}`
+          : "";
+        const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${sanitizeOrderByExpr(input.orderBy, tableCheck.table)})`;
 
-        const { columnList, hint } = await getWindowColumnList(adapter, input.table, input.selectColumns);
+        const { columnList, hint } = await getWindowColumnList(
+          adapter,
+          input.table,
+          input.selectColumns,
+          tableCheck.table,
+        );
 
         let sql = `SELECT ${columnList}, NTILE(${input.buckets}) ${overClause} as ntile FROM ${table}`;
-        if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(
-            input.conditions,
-            getWhereClause(input),
-          );
-          if (whereSql) {
-            sql += ` WHERE ${whereSql}`;
-            queryParams.push(...whereParams);
-          }
+        const { whereSql, whereParams } = await buildStatWhereClause(
+          adapter,
+          input.table,
+          tableCheck.table,
+          input,
+        );
+        if (whereSql !== "") {
+          sql += ` WHERE ${whereSql}`;
+          queryParams.push(...whereParams);
         }
         if (input.limit) sql += ` LIMIT ${input.limit}`;
         if (input.offset !== undefined && input.offset > 0) sql += ` OFFSET ${input.offset}`;

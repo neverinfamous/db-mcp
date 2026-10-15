@@ -1,23 +1,28 @@
-import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
-import { formatCellValue } from "./helpers.js";
+import {
+  formatCellValue,
+  validateTableExists,
+  validateColumnExists,
+  validateColumnsExist,
+  formatStatTable,
+  buildStatWhereClause,
+  quoteTableColumn,
+} from "./helpers.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
   ToolDefinition,
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { quoteIdentifier, quoteSingleIdentifier, unquoteIdentifier } from "../../../../utils/index.js";
+import { quoteSingleIdentifier } from "../../../../utils/index.js";
 import {
   formatHandlerError,
   ValidationError,
 } from "../../../../utils/errors/index.js";
-import { resolveAliases } from "../../types.js";
 import {
   StatsSampleOutputSchema,
   StatsSampleSchema,
 } from "../../schemas/stats.js";
 import { rowNumber } from "../../../../utils/row-accessors.js";
-import { validateTableExists, validateColumnExists } from "../column-validation.js";
 
 /** Hard cap for sample size to prevent excessive memory usage */
 const MAX_SAMPLE_SIZE = 50;
@@ -37,27 +42,16 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Random Sample"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const aliasedParams = resolveAliases(params, {
-          tableName: "table",
-          size: "sampleSize",
-          samplingMethod: "method",
-          strata: "strataColumn",
-          stratum: "strataColumn",
-          ratio: "fraction",
-          percent: "percentage",
-        });
-        const input = StatsSampleSchema.parse(aliasedParams);
+        const input = StatsSampleSchema.parse(params);
 
         const tableCheck = await validateTableExists(adapter, input.table);
-        const table = tableCheck.schema !== "" && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
-          ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}`
-          : quoteSingleIdentifier(tableCheck.table);
+        const table = formatStatTable(input.table, tableCheck);
 
         if (input.method === "stratified") {
           if (input.strataColumn === undefined || input.strataColumn === "") {
             throw new ValidationError(
               "strataColumn is required when method is 'stratified'",
-              "VALIDATION_ERROR"
+              "VALIDATION_ERROR",
             );
           }
           await validateColumnExists(adapter, input.table, input.strataColumn);
@@ -67,8 +61,12 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
         let columnList = "*";
         let hint: string | undefined;
         if (input.selectColumns && input.selectColumns.length > 0) {
+          const colsToValidate = input.selectColumns.filter((c) => c !== "*");
+          if (colsToValidate.length > 0) {
+            await validateColumnsExist(adapter, input.table, colsToValidate);
+          }
           columnList = input.selectColumns
-            .map((c) => (c === "*" ? "*" : quoteIdentifier(c)))
+            .map((c) => (c === "*" ? "*" : quoteTableColumn(c, tableCheck.table)))
             .join(", ");
         } else {
           // Auto-limit: exclude TEXT/BLOB columns likely to hold long content
@@ -79,13 +77,18 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
           } catch {
             const pragmaRows = await adapter.executeReadQuery(
               `SELECT name, type FROM pragma_table_info(?)`,
-              [tableCheck.table]
+              [tableCheck.table],
             );
             cols = (pragmaRows.rows ?? []).map((r) => {
               const nameVal = r["name"];
               const typeVal = r["type"];
               return {
-                name: typeof nameVal === "string" ? nameVal : typeof nameVal === "number" ? String(nameVal) : "",
+                name:
+                  typeof nameVal === "string"
+                    ? nameVal
+                    : typeof nameVal === "number"
+                      ? String(nameVal)
+                      : "",
                 type: typeof typeVal === "string" ? typeVal : "",
               };
             });
@@ -121,8 +124,9 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
             "doc",
             "json",
             "jsonb",
+            "metadata",
             "embedding",
-            "vector"
+            "vector",
           ];
           const excluded: string[] = [];
           const included: string[] = [];
@@ -130,6 +134,10 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
           for (const c of cols) {
             const typeLower = (c.type ?? "").toLowerCase();
             const nameLower = c.name.toLowerCase();
+            const isBlob =
+              typeLower === "blob" ||
+              typeLower === "clob" ||
+              typeLower.includes("blob");
             const isText = [...TEXT_TYPES].some(
               (t) => typeLower === t || typeLower.startsWith(t),
             );
@@ -140,7 +148,7 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
                 nameLower.startsWith(`${p}_`),
             );
 
-            if (isText && isLongContent) {
+            if (isBlob || (isText && isLongContent)) {
               excluded.push(c.name);
             } else {
               included.push(c.name);
@@ -158,11 +166,11 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
             if (included.length === 0) {
               throw new ValidationError(
                 `All columns in table '${input.table}' were filtered out as long-content text/blob. You must explicitly provide 'selectColumns' to retrieve data.`,
-                "VALIDATION_ERROR"
+                "VALIDATION_ERROR",
               );
             }
             columnList = included
-              .map((col) => quoteIdentifier(col))
+              .map((col) => quoteSingleIdentifier(col))
               .join(", ");
             hint = `Excluded ${excluded.length} long-content column(s) (${excluded.join(", ")}) to reduce payload. Use selectColumns to override.`;
           } else {
@@ -175,7 +183,12 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
         let countSql = `SELECT COUNT(*) as total FROM ${table}`;
         let whereSqlStr = "";
         if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
+          const { whereSql, whereParams } = await buildStatWhereClause(
+            adapter,
+            input.table,
+            tableCheck.table,
+            input,
+          );
           if (whereSql !== "") {
             whereSqlStr = ` WHERE ${whereSql}`;
             countSql += whereSqlStr;
@@ -192,7 +205,10 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
         if (input.fraction !== undefined) {
           requestedSize = Math.max(1, Math.round(totalRows * input.fraction));
         } else if (input.percentage !== undefined) {
-          requestedSize = Math.max(1, Math.round(totalRows * (input.percentage / 100)));
+          requestedSize = Math.max(
+            1,
+            Math.round(totalRows * (input.percentage / 100)),
+          );
         } else {
           requestedSize = input.sampleSize ?? 20;
         }
@@ -213,9 +229,12 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
             totalRows: 0,
             rows: [],
           };
-          if (input.fraction !== undefined) emptyResponse["fraction"] = input.fraction;
-          if (input.percentage !== undefined) emptyResponse["percentage"] = input.percentage;
-          if (input.strataColumn !== undefined) emptyResponse["strataColumn"] = input.strataColumn;
+          if (input.fraction !== undefined)
+            emptyResponse["fraction"] = input.fraction;
+          if (input.percentage !== undefined)
+            emptyResponse["percentage"] = input.percentage;
+          if (input.strataColumn !== undefined)
+            emptyResponse["strataColumn"] = input.strataColumn;
           if (input.seed !== undefined) emptyResponse["seed"] = input.seed;
           if (hint !== undefined) emptyResponse["hint"] = hint;
           return emptyResponse;
@@ -225,37 +244,76 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
         const sampleQueryParams: unknown[] = [...countQueryParams];
         const method = input.method;
 
-        if (method === "systematic") {
-          const k = Math.max(1, Math.floor(totalRows / Math.max(1, effectiveSize)));
-          const s = input.seed !== undefined ? Math.abs(Math.floor(input.seed)) % k : 0;
-          sql = `SELECT ${columnList} FROM (SELECT *, row_number() over () as __rn FROM ${table}${whereSqlStr}) WHERE (__rn - 1 - ${s}) % ${k} = 0 LIMIT ${effectiveSize}`;
-        } else if (method === "bernoulli") {
-          const p = input.fraction ?? (input.percentage !== undefined ? input.percentage / 100 : effectiveSize / Math.max(1, totalRows));
-          const threshold = Math.floor(Math.min(1, Math.max(0, p)) * 1000000);
-          const randExpr = input.seed !== undefined
-            ? `((row_number() over () * 2654435761 + ${Math.floor(input.seed)}) % 1000000)`
-            : `(abs(random()) % 1000000)`;
-          sql = `SELECT ${columnList} FROM ${table}${whereSqlStr !== "" ? whereSqlStr + " AND" : " WHERE"} ${randExpr} < ${threshold} LIMIT ${MAX_SAMPLE_SIZE}`;
-        } else if (method === "stratified") {
-          const strataCol = quoteSingleIdentifier(unquoteIdentifier(input.strataColumn ?? ""));
-          const distinctResult = await adapter.executeReadQuery(
-            `SELECT COUNT(DISTINCT ${strataCol}) as num_strata FROM ${table}${whereSqlStr}`,
-            [...countQueryParams]
+        let seedMult = 1103515245;
+        let seedAdd = 12345;
+        if (input.seed !== undefined) {
+          const rawSeed = BigInt(Math.trunc(input.seed));
+          const seedNorm = Number(
+            ((rawSeed % 2147483647n) + 2147483647n) % 2147483647n,
           );
-          const numStrata = Math.max(1, rowNumber(distinctResult.rows?.[0], "num_strata", 1));
+          seedMult =
+            1103515245 +
+            Number((BigInt(seedNorm) * 654435747n) % 1000000007n);
+          seedAdd = Number(
+            (BigInt(seedNorm) * 123456789n + 987654321n) % 2147483647n,
+          );
+        }
+
+        if (method === "systematic") {
+          const k = Math.max(
+            1,
+            Math.floor(totalRows / Math.max(1, effectiveSize)),
+          );
+          const s =
+            input.seed !== undefined
+              ? ((Math.trunc(input.seed) % k) + k) % k
+              : 0;
+          sql = `SELECT * FROM (SELECT ${columnList}, row_number() over () as __rn FROM ${table}${whereSqlStr}) WHERE (__rn - 1 - ${s}) % ${k} = 0 LIMIT ${effectiveSize}`;
+        } else if (method === "bernoulli") {
+          const p =
+            input.fraction ??
+            (input.percentage !== undefined
+              ? input.percentage / 100
+              : effectiveSize / Math.max(1, totalRows));
+          const threshold = Math.floor(Math.min(1, Math.max(0, p)) * 1000000);
+          if (input.seed !== undefined) {
+            sql = `SELECT * FROM (SELECT ${columnList}, row_number() over () as __rn FROM ${table}${whereSqlStr}) WHERE (((__rn * ${seedMult} + ${seedAdd}) % 2147483647) % 1000000) < ${threshold} LIMIT ${MAX_SAMPLE_SIZE}`;
+          } else {
+            sql = `SELECT * FROM (SELECT ${columnList} FROM ${table}${whereSqlStr}) WHERE (abs(random()) % 1000000) < ${threshold} LIMIT ${MAX_SAMPLE_SIZE}`;
+          }
+        } else if (method === "stratified") {
+          const strataCol = quoteTableColumn(
+            input.strataColumn ?? "",
+            tableCheck.table,
+          );
+          const distinctResult = await adapter.executeReadQuery(
+            `SELECT COUNT(*) as num_strata FROM (SELECT DISTINCT ${strataCol} FROM ${table}${whereSqlStr})`,
+            [...countQueryParams],
+          );
+          const numStrata = Math.max(
+            1,
+            rowNumber(distinctResult.rows?.[0], "num_strata", 1),
+          );
           const perStratum = Math.max(1, Math.ceil(effectiveSize / numStrata));
-          const orderExpr = input.seed !== undefined
-            ? `((row_number() over () * 2654435761 + ${Math.floor(input.seed)}) % 4294967296)`
-            : `RANDOM()`;
-          sql = `SELECT ${columnList} FROM (
-            SELECT *, row_number() over (PARTITION BY ${strataCol} ORDER BY ${orderExpr}) as __rn
-            FROM ${table}${whereSqlStr}
-          ) WHERE __rn <= ${perStratum} LIMIT ${effectiveSize}`;
+          if (input.seed !== undefined) {
+            const orderExpr = `((__rn_base * ${seedMult} + ${seedAdd}) % 2147483647)`;
+            sql = `SELECT * FROM (
+              SELECT *, row_number() over (PARTITION BY __strata ORDER BY ${orderExpr}) as __rn
+              FROM (
+                SELECT ${columnList}, ${strataCol} as __strata, row_number() over () as __rn_base
+                FROM ${table}${whereSqlStr}
+              )
+            ) WHERE __rn <= ${perStratum} LIMIT ${effectiveSize}`;
+          } else {
+            sql = `SELECT * FROM (
+              SELECT ${columnList}, row_number() over (PARTITION BY ${strataCol} ORDER BY RANDOM()) as __rn
+              FROM ${table}${whereSqlStr}
+            ) WHERE __rn <= ${perStratum} LIMIT ${effectiveSize}`;
+          }
         } else {
           // random / reservoir
           if (input.seed !== undefined) {
-            const seedInt = Math.floor(input.seed);
-            sql = `SELECT ${columnList} FROM ${table}${whereSqlStr} ORDER BY ((row_number() over () * 2654435761 + ${seedInt}) % 4294967296) LIMIT ${effectiveSize}`;
+            sql = `SELECT * FROM (SELECT ${columnList}, row_number() over () as __rn FROM ${table}${whereSqlStr}) ORDER BY ((__rn * ${seedMult} + ${seedAdd}) % 2147483647) LIMIT ${effectiveSize}`;
           } else {
             sql = `SELECT ${columnList} FROM ${table}${whereSqlStr} ORDER BY RANDOM() LIMIT ${effectiveSize}`;
           }
@@ -269,18 +327,27 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
           method,
           sampleSize: result.rows?.length ?? 0,
           totalRows,
-          rows: result.rows?.map((row) => {
-            const formattedRow: Record<string, unknown> = {};
-            for (const key in row) {
-              if (key === "__rn") continue;
-              formattedRow[key] = formatCellValue(row[key]);
-            }
-            return formattedRow;
-          }) ?? [],
+          rows:
+            result.rows?.map((row) => {
+              const formattedRow: Record<string, unknown> = {};
+              for (const key in row) {
+                if (
+                  key === "__rn" ||
+                  key === "__rn_base" ||
+                  key === "__strata"
+                ) {
+                  continue;
+                }
+                formattedRow[key] = formatCellValue(row[key]);
+              }
+              return formattedRow;
+            }) ?? [],
         };
         if (input.fraction !== undefined) response["fraction"] = input.fraction;
-        if (input.percentage !== undefined) response["percentage"] = input.percentage;
-        if (input.strataColumn !== undefined) response["strataColumn"] = input.strataColumn;
+        if (input.percentage !== undefined)
+          response["percentage"] = input.percentage;
+        if (input.strataColumn !== undefined)
+          response["strataColumn"] = input.strataColumn;
         if (input.seed !== undefined) response["seed"] = input.seed;
         if (hint !== undefined) {
           response["hint"] = hint;

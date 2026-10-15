@@ -55,6 +55,15 @@ function extractBareColumnName(
   return unquoteIdentifier(columnName);
 }
 
+export function quoteTableColumn(
+  columnName: string,
+  resolvedTable: string,
+): string {
+  return quoteSingleIdentifier(
+    extractBareColumnName(columnName, resolvedTable),
+  );
+}
+
 async function hasImplicitRowid(
   adapter: SqliteAdapter,
   rawTableInput: string,

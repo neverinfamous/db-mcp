@@ -495,12 +495,28 @@ export const MovingAverageSchema = z.preprocess(
 
 const resolveNtileAliases = (raw: unknown): unknown => {
   if (typeof raw !== "object" || raw === null) return raw;
-  const obj = { ...(raw as Record<string, unknown>) };
-  if (obj["numBuckets"] !== undefined && obj["buckets"] === undefined) obj["buckets"] = obj["numBuckets"];
-  if (obj["tiles"] !== undefined && obj["buckets"] === undefined) obj["buckets"] = obj["tiles"];
-  if (obj["n"] !== undefined && obj["buckets"] === undefined) obj["buckets"] = obj["n"];
-  if (obj["partition"] !== undefined && obj["partitionBy"] === undefined) obj["partitionBy"] = obj["partition"];
-  if (obj["order"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["order"];
+  const copy = { ...(raw as Record<string, unknown>) };
+  if (copy["numBuckets"] !== undefined && copy["buckets"] === undefined) copy["buckets"] = copy["numBuckets"];
+  if (copy["tiles"] !== undefined && copy["buckets"] === undefined) copy["buckets"] = copy["tiles"];
+  if (copy["n"] !== undefined && copy["buckets"] === undefined) copy["buckets"] = copy["n"];
+  if (copy["bucketCount"] !== undefined && copy["buckets"] === undefined) copy["buckets"] = copy["bucketCount"];
+  if (copy["ntiles"] !== undefined && copy["buckets"] === undefined) copy["buckets"] = copy["ntiles"];
+  if (copy["quantiles"] !== undefined && copy["buckets"] === undefined) copy["buckets"] = copy["quantiles"];
+  if (copy["groups"] !== undefined && copy["buckets"] === undefined) copy["buckets"] = copy["groups"];
+  delete copy["n"];
+  const obj = resolveRowNumberAliases(copy) as Record<string, unknown>;
+  if (obj["valueColumn"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["valueColumn"];
+  if (obj["targetColumn"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["targetColumn"];
+  const dir = obj["direction"] ?? obj["orderDirection"];
+  if (
+    typeof obj["orderBy"] === "string" &&
+    typeof dir === "string" &&
+    /^(asc|desc)$/i.test(dir.trim()) &&
+    !/\b(asc|desc)\b/i.test(obj["orderBy"]) &&
+    !obj["orderBy"].includes(",")
+  ) {
+    obj["orderBy"] = `${obj["orderBy"].trim()} ${dir.trim().toUpperCase()}`;
+  }
   return obj;
 };
 
@@ -515,7 +531,7 @@ export const NtileSchema = z.preprocess(
     ),
     partitionBy: z.string().trim().min(1).optional().describe("Column(s) to partition by"),
     selectColumns: z
-      .array(z.string())
+      .array(z.string().trim().min(1))
       .optional()
       .describe("Columns to include in result"),
     conditions: z

@@ -1093,6 +1093,111 @@ describe("Statistics Tools", () => {
       expect(result.success).toBe(false);
       expect(result.error).toContain("sampleSize: Too small");
     });
+
+    it("should support seeded sampling across all methods and vary order across seeds", async () => {
+      for (const method of [
+        "random",
+        "reservoir",
+        "systematic",
+        "bernoulli",
+        "stratified",
+      ] as const) {
+        const res1 = (await tools.get("sqlite_stats_sample")?.({
+          table: "sales",
+          method,
+          sampleSize: 5,
+          ...(method === "bernoulli" ? { fraction: 0.5 } : {}),
+          ...(method === "stratified" ? { strataColumn: "category" } : {}),
+          seed: 42,
+        })) as {
+          success: boolean;
+          rows: Record<string, unknown>[];
+        };
+        const res2 = (await tools.get("sqlite_stats_sample")?.({
+          table: "sales",
+          method,
+          sampleSize: 5,
+          ...(method === "bernoulli" ? { fraction: 0.5 } : {}),
+          ...(method === "stratified" ? { strataColumn: "category" } : {}),
+          seed: 42,
+        })) as {
+          success: boolean;
+          rows: Record<string, unknown>[];
+        };
+
+        expect(res1.success).toBe(true);
+        expect(res2.success).toBe(true);
+        expect(res1.rows).toEqual(res2.rows);
+      }
+
+      // Different seeds should produce different row orders
+      const seed1 = (await tools.get("sqlite_stats_sample")?.({
+        table: "sales",
+        method: "random",
+        sampleSize: 8,
+        seed: 1,
+      })) as { success: boolean; rows: { id: number }[] };
+      const seed2 = (await tools.get("sqlite_stats_sample")?.({
+        table: "sales",
+        method: "random",
+        sampleSize: 8,
+        seed: 2,
+      })) as { success: boolean; rows: { id: number }[] };
+      expect(seed1.success).toBe(true);
+      expect(seed2.success).toBe(true);
+      expect(seed1.rows.map((r) => r.id)).not.toEqual(
+        seed2.rows.map((r) => r.id),
+      );
+    });
+
+    it("should handle dotted identifiers, auto-filtering, and validation errors", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "dot.sample" ("id" INTEGER PRIMARY KEY, "my.val" REAL, "my.grp" TEXT, "description" TEXT, "raw_blob" BLOB)',
+      );
+      await adapter.executeWriteQuery(
+        'INSERT INTO "dot.sample" VALUES (1, 10, \'A\', \'long text\', X\'0102\'), (2, 20, \'B\', \'long text 2\', X\'0304\')',
+      );
+
+      // Auto-filtering excludes description and raw_blob while preserving dotted column "my.val"
+      const autoRes = (await tools.get("sqlite_stats_sample")?.({
+        name: "dot.sample",
+        n: 2,
+      })) as {
+        success: boolean;
+        hint?: string;
+        rows: Record<string, unknown>[];
+      };
+      expect(autoRes.success).toBe(true);
+      expect(autoRes.hint).toContain("description");
+      expect(autoRes.hint).toContain("raw_blob");
+      expect(autoRes.rows[0]).toHaveProperty("my.val");
+      expect(autoRes.rows[0]).not.toHaveProperty("description");
+
+      // Stratified with dotted columns, seed, and selectColumns not including strataColumn
+      const stratRes = (await tools.get("sqlite_stats_sample")?.({
+        table: "dot.sample",
+        method: "stratified",
+        strata: "my.grp",
+        columns: "id, my.val",
+        filter: [{ column: "my.val", operator: ">=", value: 10 }],
+        seed: 7,
+      })) as {
+        success: boolean;
+        rows: Record<string, unknown>[];
+      };
+      expect(stratRes.success).toBe(true);
+      expect(stratRes.rows.length).toBe(2);
+      expect(stratRes.rows[0]).toHaveProperty("my.val");
+      expect(stratRes.rows[0]).not.toHaveProperty("my.grp");
+
+      // Nonexistent selectColumns should fail with COLUMN_NOT_FOUND
+      const badCol = (await tools.get("sqlite_stats_sample")?.({
+        table: "sales",
+        selectColumns: ["nonexistent_col"],
+      })) as { success: boolean; code: string };
+      expect(badCol.success).toBe(false);
+      expect(badCol.code).toBe("COLUMN_NOT_FOUND");
+    });
   });
 
   // =========================================================================

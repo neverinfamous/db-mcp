@@ -449,5 +449,63 @@ describe("Window Function Tools - Ranking", () => {
       expect(result.success).toBe(false);
       expect(String(result.error)).toMatch(/Table .* does not exist|Column .* not found in table|Invalid identifier/i);
     });
+
+    it("should support dotted identifiers, table-qualified columns, and extended aliases", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "dot.ntile" ("id" INTEGER PRIMARY KEY, "my.val" REAL, "my.grp" TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        'INSERT INTO "dot.ntile" VALUES (1, 10, \'A\'), (2, 20, \'A\'), (3, 30, \'B\'), (4, 40, \'B\')',
+      );
+
+      const dotRes = (await getTool().handler(
+        {
+          name: "dot.ntile",
+          tiles: 2,
+          sort: '"my.val"',
+          direction: "DESC",
+          groupBy: '"my.grp"',
+          columns: "id, my.val, my.grp",
+          filter: [{ column: "my.val", operator: ">=", value: 10 }],
+        },
+        mockContext,
+      )) as {
+        success: boolean;
+        rowCount: number;
+        rows: Record<string, unknown>[];
+      };
+
+      expect(dotRes.success).toBe(true);
+      expect(dotRes.rowCount).toBe(4);
+      expect(dotRes.rows[0]?.["my.val"]).toBe(20);
+      expect(dotRes.rows[0]?.["ntile"]).toBe(1);
+
+      const qualRes = (await getTool().handler(
+        {
+          table: "sales",
+          n: 3,
+          orderBy: "sales.amount DESC",
+          partitionBy: "sales.region",
+          selectColumns: ["sales.id", "sales.amount"],
+          conditions: [{ column: "sales.amount", operator: ">", value: 0 }],
+        },
+        mockContext,
+      )) as { success: boolean; rowCount: number };
+
+      expect(qualRes.success).toBe(true);
+      expect(qualRes.rowCount).toBe(6);
+
+      const badCond = (await getTool().handler(
+        {
+          table: "sales",
+          buckets: 4,
+          orderBy: "amount DESC",
+          conditions: [{ column: "nonexistent_col", operator: "=", value: 1 }],
+        },
+        mockContext,
+      )) as { success: boolean; code: string };
+      expect(badCond.success).toBe(false);
+      expect(badCond.code).toBe("COLUMN_NOT_FOUND");
+    });
   });
 });

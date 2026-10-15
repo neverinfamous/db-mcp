@@ -312,15 +312,20 @@ export const HypothesisSchema = z.preprocess(
 
 const SAMPLING_METHOD_MAP: Record<string, string> = {
   random: "random",
+  random_sampling: "random",
   systematic: "systematic",
+  systematic_sampling: "systematic",
   stratified: "stratified",
+  stratified_sampling: "stratified",
   bernoulli: "bernoulli",
+  bernoulli_sampling: "bernoulli",
   reservoir: "reservoir",
+  reservoir_sampling: "reservoir",
 };
 
 const coerceSamplingMethod = (val: unknown): unknown => {
   if (typeof val === "string") {
-    const normalized = val.trim().toLowerCase();
+    const normalized = val.trim().toLowerCase().replace(/[\s-]+/g, "_");
     return SAMPLING_METHOD_MAP[normalized] ?? val;
   }
   return val;
@@ -330,12 +335,62 @@ const resolveSampleAliases = (raw: unknown): unknown => {
   if (typeof raw !== "object" || raw === null) return raw;
   const obj = { ...(raw as Record<string, unknown>) };
   if (obj["size"] !== undefined && obj["sampleSize"] === undefined) obj["sampleSize"] = obj["size"];
+  if (obj["n"] !== undefined && obj["sampleSize"] === undefined) obj["sampleSize"] = obj["n"];
+  if (obj["count"] !== undefined && obj["sampleSize"] === undefined) obj["sampleSize"] = obj["count"];
+  if (obj["limit"] !== undefined && obj["sampleSize"] === undefined) obj["sampleSize"] = obj["limit"];
   if (obj["tableName"] !== undefined && obj["table"] === undefined) obj["table"] = obj["tableName"];
+  if (obj["name"] !== undefined && obj["table"] === undefined) obj["table"] = obj["name"];
   if (obj["samplingMethod"] !== undefined && obj["method"] === undefined) obj["method"] = obj["samplingMethod"];
+  if (obj["type"] !== undefined && obj["method"] === undefined) obj["method"] = obj["type"];
+  if (obj["mode"] !== undefined && obj["method"] === undefined) obj["method"] = obj["mode"];
   if (obj["strata"] !== undefined && obj["strataColumn"] === undefined) obj["strataColumn"] = obj["strata"];
   if (obj["stratum"] !== undefined && obj["strataColumn"] === undefined) obj["strataColumn"] = obj["stratum"];
+  if (obj["groupBy"] !== undefined && obj["strataColumn"] === undefined) obj["strataColumn"] = obj["groupBy"];
+  if (obj["groupByColumn"] !== undefined && obj["strataColumn"] === undefined) obj["strataColumn"] = obj["groupByColumn"];
+  if (obj["groupColumn"] !== undefined && obj["strataColumn"] === undefined) obj["strataColumn"] = obj["groupColumn"];
+  if (obj["partitionBy"] !== undefined && obj["strataColumn"] === undefined) obj["strataColumn"] = obj["partitionBy"];
+  if (obj["partition"] !== undefined && obj["strataColumn"] === undefined) obj["strataColumn"] = obj["partition"];
   if (obj["ratio"] !== undefined && obj["fraction"] === undefined) obj["fraction"] = obj["ratio"];
+  if (obj["rate"] !== undefined && obj["fraction"] === undefined) obj["fraction"] = obj["rate"];
+  if (obj["probability"] !== undefined && obj["fraction"] === undefined) obj["fraction"] = obj["probability"];
+  if (obj["prob"] !== undefined && obj["fraction"] === undefined) obj["fraction"] = obj["prob"];
   if (obj["percent"] !== undefined && obj["percentage"] === undefined) obj["percentage"] = obj["percent"];
+  if (obj["pct"] !== undefined && obj["percentage"] === undefined) obj["percentage"] = obj["pct"];
+  if (obj["randomSeed"] !== undefined && obj["seed"] === undefined) obj["seed"] = obj["randomSeed"];
+  if (obj["columns"] !== undefined && obj["selectColumns"] === undefined) obj["selectColumns"] = obj["columns"];
+  if (obj["select"] !== undefined && obj["selectColumns"] === undefined) obj["selectColumns"] = obj["select"];
+  if (obj["returnColumns"] !== undefined && obj["selectColumns"] === undefined) obj["selectColumns"] = obj["returnColumns"];
+  if (obj["condition"] !== undefined && obj["conditions"] === undefined) obj["conditions"] = obj["condition"];
+  if (obj["filter"] !== undefined && obj["conditions"] === undefined) obj["conditions"] = obj["filter"];
+  if (obj["where"] !== undefined) {
+    if (typeof obj["where"] === "string" && obj["whereClause"] === undefined) {
+      obj["whereClause"] = obj["where"];
+    } else if (obj["conditions"] === undefined) {
+      obj["conditions"] = obj["where"];
+    }
+  }
+  if (typeof obj["whereClause"] === "object" && obj["whereClause"] !== null) {
+    if (obj["conditions"] === undefined) obj["conditions"] = obj["whereClause"];
+    delete obj["whereClause"];
+  }
+  if (typeof obj["conditions"] === "string" && obj["whereClause"] === undefined) {
+    try {
+      const parsed = JSON.parse(obj["conditions"]) as unknown;
+      if (typeof parsed !== "object" || parsed === null) {
+        obj["whereClause"] = obj["conditions"];
+        delete obj["conditions"];
+      }
+    } catch {
+      obj["whereClause"] = obj["conditions"];
+      delete obj["conditions"];
+    }
+  }
+  if (typeof obj["selectColumns"] === "string") {
+    obj["selectColumns"] = obj["selectColumns"]
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
   return obj;
 };
 
@@ -396,7 +451,7 @@ export const StatsSampleSchema = z.preprocess(
     .optional()
     .describe("Deprecated: Use conditions instead"),
   selectColumns: z
-    .array(z.string())
+    .array(z.string().trim().min(1))
     .optional()
     .describe("Columns to include in result (default: all columns)"),
 }));
@@ -667,12 +722,28 @@ export const WindowLagLeadSchema = z.preprocess(
 
 const resolveNtileAliases = (raw: unknown): unknown => {
   if (typeof raw !== "object" || raw === null) return raw;
-  const obj = { ...(raw as Record<string, unknown>) };
-  if (obj["numBuckets"] !== undefined && obj["buckets"] === undefined) obj["buckets"] = obj["numBuckets"];
-  if (obj["tiles"] !== undefined && obj["buckets"] === undefined) obj["buckets"] = obj["tiles"];
-  if (obj["n"] !== undefined && obj["buckets"] === undefined) obj["buckets"] = obj["n"];
-  if (obj["partition"] !== undefined && obj["partitionBy"] === undefined) obj["partitionBy"] = obj["partition"];
-  if (obj["order"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["order"];
+  const copy = { ...(raw as Record<string, unknown>) };
+  if (copy["numBuckets"] !== undefined && copy["buckets"] === undefined) copy["buckets"] = copy["numBuckets"];
+  if (copy["tiles"] !== undefined && copy["buckets"] === undefined) copy["buckets"] = copy["tiles"];
+  if (copy["n"] !== undefined && copy["buckets"] === undefined) copy["buckets"] = copy["n"];
+  if (copy["bucketCount"] !== undefined && copy["buckets"] === undefined) copy["buckets"] = copy["bucketCount"];
+  if (copy["ntiles"] !== undefined && copy["buckets"] === undefined) copy["buckets"] = copy["ntiles"];
+  if (copy["quantiles"] !== undefined && copy["buckets"] === undefined) copy["buckets"] = copy["quantiles"];
+  if (copy["groups"] !== undefined && copy["buckets"] === undefined) copy["buckets"] = copy["groups"];
+  delete copy["n"];
+  const obj = resolveWindowRowNumberAliases(copy) as Record<string, unknown>;
+  if (obj["valueColumn"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["valueColumn"];
+  if (obj["targetColumn"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["targetColumn"];
+  const dir = obj["direction"] ?? obj["orderDirection"];
+  if (
+    typeof obj["orderBy"] === "string" &&
+    typeof dir === "string" &&
+    /^(asc|desc)$/i.test(dir.trim()) &&
+    !/\b(asc|desc)\b/i.test(obj["orderBy"]) &&
+    !obj["orderBy"].includes(",")
+  ) {
+    obj["orderBy"] = `${obj["orderBy"].trim()} ${dir.trim().toUpperCase()}`;
+  }
   return obj;
 };
 
@@ -683,7 +754,7 @@ export const WindowNtileSchema = z.preprocess(
   buckets: z.preprocess(coerceNumber, z.number().int().min(1).describe("Number of buckets (e.g. 4 for quartiles)")),
   orderBy: z.string().trim().min(1).describe("ORDER BY clause (e.g., 'revenue DESC')"),
   partitionBy: z.string().trim().min(1).optional().describe("Optional PARTITION BY clause"),
-  selectColumns: z.array(z.string()).optional().describe("Columns to include in result (default: all non-blob columns)"),
+  selectColumns: z.array(z.string().trim().min(1)).optional().describe("Columns to include in result (default: all non-blob columns)"),
   conditions: z
     .preprocess(
       normalizeConditions,
