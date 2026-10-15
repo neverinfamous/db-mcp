@@ -1,5 +1,10 @@
-import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
 import {
+  buildRegexSelectSql,
+  buildRegexWhereClause,
+  extractRowId,
+  formatRegexTable,
+  getTableColumnSet,
+  resolveBareColumnName,
   VALID_SEARCH_TECHNIQUES,
   validateColumnExists,
   validateTableExists,
@@ -11,10 +16,9 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { quoteSingleIdentifier, parseTableReference, unquoteIdentifier } from "../../../../utils/index.js";
+import { quoteSingleIdentifier } from "../../../../utils/index.js";
 import {
   formatHandlerError,
-  isRowidColumnNotFound,
   ValidationError,
 } from "../../../../utils/errors/index.js";
 import {
@@ -23,6 +27,23 @@ import {
 } from "../../schemas/text.js";
 import { levenshtein, soundex } from "./formatting.js";
 import { isJsonbSupported } from "../../json-utils.js";
+
+function computeFuzzySimilarity(
+  a: string,
+  b: string,
+  threshold: number,
+): number {
+  const maxFullLen = Math.max(a.length, b.length);
+  if (maxFullLen === 0) return 1;
+  const lenDiff = Math.abs(a.length - b.length);
+  const lengthBoundSim = 1 - lenDiff / maxFullLen;
+  if (lengthBoundSim < threshold) return 0;
+  const compMaxLen = Math.max(Math.min(255, a.length), Math.min(255, b.length));
+  const maxDist = Math.ceil(compMaxLen * (1 - threshold));
+  const distance = levenshtein(a, b, maxDist);
+  if (distance > maxDist) return 0;
+  return Math.min(lengthBoundSim, 1 - distance / compMaxLen);
+}
 
 /**
  * Advanced search combining multiple text processing techniques
@@ -42,7 +63,6 @@ export function createAdvancedSearchTool(
     handler: async (params: unknown, _context: RequestContext) => {
       try {
         const input = AdvancedSearchSchema.parse(params);
-        const queryParams: unknown[] = [];
 
         // Handler-side enum validation (schema uses z.string() to prevent raw MCP -32602)
         for (const technique of input.techniques) {
@@ -56,87 +76,78 @@ export function createAdvancedSearchTool(
             );
           }
         }
+        const techniques = Array.from(new Set(input.techniques));
 
         // Validate table and column, then safely quote identifiers
         const tableCheck = await validateTableExists(adapter, input.table);
         await validateColumnExists(adapter, input.table, input.column);
 
-        const table = tableCheck.schema && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
-          ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}`
-          : quoteSingleIdentifier(tableCheck.table);
+        const table = formatRegexTable(input.table, tableCheck);
+        const validColumns = await getTableColumnSet(adapter, tableCheck);
+        const bareCol = resolveBareColumnName(
+          input.column,
+          tableCheck.table,
+          validColumns,
+        );
+        const column = quoteSingleIdentifier(bareCol);
 
-        const colParsed = parseTableReference(input.column);
-        const column = (colParsed.schema?.toLowerCase() === tableCheck.table.toLowerCase())
-          ? quoteSingleIdentifier(colParsed.table)
-          : quoteSingleIdentifier(unquoteIdentifier(input.column));
+        // Validate conditions/whereClause even when searchTerm is whitespace-only
+        const { whereSql, whereParams } = await buildRegexWhereClause(
+          adapter,
+          input.table,
+          table,
+          tableCheck.table,
+          input,
+          validColumns,
+        );
 
-        if (input.searchTerm.trim().length === 0) {
+        const trimmedSearch = input.searchTerm.trim();
+        if (trimmedSearch.length === 0) {
           return {
             success: true,
             searchTerm: input.searchTerm,
-            techniques: input.techniques,
+            techniques,
             matchCount: 0,
             matches: [],
             ...(input.includeFacets
-              ? { facets: Object.fromEntries(input.techniques.map((t) => [t, 0])) }
+              ? { facets: Object.fromEntries(techniques.map((t) => [t, 0])) }
               : {}),
           };
         }
 
-        // Fetch candidate rows
-        let conditions = "";
-        if (input.conditions || input.whereClause) {
-          const whereResult = buildWhereClause(input.conditions, getWhereClause(input));
-          if (whereResult.sql !== "") {
-            conditions = ` AND ${whereResult.sql}`;
-            queryParams.push(...whereResult.params);
-          }
-        }
-        const jsonValidCond = isJsonbSupported() ? `json_error_position(${column}) = 0` : `json_valid(${column}) = 1`;
-        let query = `SELECT rowid as __mcp_rowid__, CASE WHEN ${jsonValidCond} THEN json(${column}) ELSE ${column} END AS value FROM ${table} WHERE ${column} IS NOT NULL${conditions} LIMIT 10000`;
-        let result;
-        try {
-          result = await adapter.executeReadQuery(query, queryParams);
-        } catch (err: unknown) {
-          const isColError = isRowidColumnNotFound(err);
-          if (isColError) {
-            const pragmaQuery = tableCheck.schema && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
-              ? `PRAGMA ${quoteSingleIdentifier(tableCheck.schema)}.table_info(${quoteSingleIdentifier(tableCheck.table)})`
-              : `PRAGMA table_info(${quoteSingleIdentifier(tableCheck.table)})`;
-            const tableInfo = await adapter.executeReadQuery(pragmaQuery);
-            const pkCols = tableInfo.rows?.filter((r) => "pk" in r && Number(r['pk']) > 0).sort((a, b) => Number(a['pk']) - Number(b['pk'])) ?? [];
-            if (pkCols.length > 0) {
-              const pkExpr = pkCols.length === 1
-                ? quoteSingleIdentifier(typeof pkCols[0]?.["name"] === "string" ? pkCols[0]["name"] : "")
-                : `json_array(${pkCols.map(c => `quote(${quoteSingleIdentifier(typeof c["name"] === "string" ? c["name"] : "")})`).join(", ")})`;
-              query = `SELECT ${pkExpr} as __mcp_rowid__, CASE WHEN ${jsonValidCond} THEN json(${column}) ELSE ${column} END AS value FROM ${table} WHERE ${column} IS NOT NULL${conditions} LIMIT 10000`;
-              result = await adapter.executeReadQuery(query, queryParams);
-            } else {
-              query = `SELECT row_number() OVER () as __mcp_rowid__, CASE WHEN ${jsonValidCond} THEN json(${column}) ELSE ${column} END AS value FROM ${table} WHERE ${column} IS NOT NULL${conditions} LIMIT 10000`;
-              result = await adapter.executeReadQuery(query, queryParams);
-            }
-          } else {
-            throw err;
-          }
-        }
+        const queryParams: unknown[] = [...whereParams];
+        const conditions = whereSql !== "" ? ` AND (${whereSql})` : "";
+        const valExpr = isJsonbSupported()
+          ? `CASE WHEN typeof(${column}) = 'blob' AND COALESCE(json_valid(${column}, 8), 0) = 1 THEN json(${column}) ELSE ${column} END`
+          : column;
+        const baseSelect = await buildRegexSelectSql(
+          adapter,
+          table,
+          tableCheck,
+          `${valExpr} AS value`,
+        );
+        const query = `${baseSelect} WHERE ${column} IS NOT NULL${conditions} LIMIT 10000`;
+        const result = await adapter.executeReadQuery(query, queryParams);
 
         if (!result.rows || result.rows.length === 0) {
           return {
             success: true,
             searchTerm: input.searchTerm,
-            techniques: input.techniques,
+            techniques,
             matchCount: 0,
             matches: [],
             ...(input.includeFacets
-              ? { facets: Object.fromEntries(input.techniques.map((t) => [t, 0])) }
+              ? { facets: Object.fromEntries(techniques.map((t) => [t, 0])) }
               : {}),
           };
         }
 
-        const searchLower = input.searchTerm.toLowerCase();
-        const searchSoundexes = input.searchTerm
-          .trim()
-          .split(/\s+/)
+        const rawSearchLower = input.searchTerm.toLowerCase();
+        const trimmedSearchLower = trimmedSearch.toLowerCase();
+        const searchTerms = trimmedSearch.split(/\s+/).filter(Boolean).slice(0, 50);
+        const searchSoundexes = trimmedSearch
+          .split(/[\s\p{P}]+/u)
+          .filter(Boolean)
           .map((w) => soundex(w))
           .filter((s) => s !== "0000");
 
@@ -150,12 +161,18 @@ export function createAdvancedSearchTool(
 
         const allMatches: Match[] = [];
 
-        for (const row of result.rows) {
+        for (let rowIdx = 0; rowIdx < result.rows.length; rowIdx++) {
+          const row = result.rows[rowIdx];
+          if (!row) continue;
           const rawValue: unknown = row["value"];
           let text = "";
           if (typeof rawValue === "string") {
             text = rawValue;
-          } else if (typeof rawValue === "number" || typeof rawValue === "boolean" || typeof rawValue === "bigint") {
+          } else if (
+            typeof rawValue === "number" ||
+            typeof rawValue === "boolean" ||
+            typeof rawValue === "bigint"
+          ) {
             text = String(rawValue);
           } else if (rawValue !== null && rawValue !== undefined) {
             if (rawValue instanceof Uint8Array) {
@@ -174,7 +191,11 @@ export function createAdvancedSearchTool(
               }
             } else if (typeof rawValue === "object") {
               try {
-                text = JSON.stringify(rawValue, (_: string, v: unknown) => typeof v === 'bigint' ? v.toString() : v, 2);
+                text = JSON.stringify(
+                  rawValue,
+                  (_: string, v: unknown) => (typeof v === "bigint" ? v.toString() : v),
+                  2,
+                );
               } catch {
                 text = "";
               }
@@ -185,45 +206,60 @@ export function createAdvancedSearchTool(
           const matches: { type: string; score: number }[] = [];
 
           // Exact match (case-insensitive substring)
-          if (input.techniques.includes("exact") && searchLower.length > 0) {
-            if (textLower.includes(searchLower)) {
+          if (techniques.includes("exact")) {
+            if (
+              textLower.includes(rawSearchLower) ||
+              (trimmedSearchLower.length > 0 && textLower.includes(trimmedSearchLower))
+            ) {
               matches.push({ type: "exact", score: 1.0 });
             }
           }
 
           // Fuzzy match (Levenshtein ratio)
-          if (input.techniques.includes("fuzzy")) {
+          if (techniques.includes("fuzzy")) {
             let bestSim = 0;
-            const searchTerms = input.searchTerm.trim().split(/\s+/).slice(0, 50);
-            if (input.searchTerm.trim().length > 0) {
-              // Limit words to prevent CPU exhaustion on very large text
-              const words = text.split(/\s+/).slice(0, 200);
-              const n = searchTerms.length;
-              if (n === 1) {
-                for (const word of words) {
-                  const maxLen = Math.max(input.searchTerm.length, word.length);
-                  const maxDist = Math.ceil(maxLen * (1 - input.fuzzyThreshold));
-                  const distance = levenshtein(input.searchTerm, word, maxDist);
-                  const similarity = maxLen === 0 ? 1 : 1 - distance / maxLen;
-                  if (similarity > bestSim) bestSim = similarity;
-                  if (bestSim === 1) break;
-                }
-              } else if (n > 1 && words.length >= n) {
-                for (let i = 0; i <= words.length - n; i++) {
-                  const phrase = words.slice(i, i + n).join(" ");
-                  const maxLen = Math.max(input.searchTerm.length, phrase.length);
-                  const maxDist = Math.ceil(maxLen * (1 - input.fuzzyThreshold));
-                  const distance = levenshtein(input.searchTerm, phrase, maxDist);
-                  const similarity = maxLen === 0 ? 1 : 1 - distance / maxLen;
+            const words = text.split(/\s+/).filter(Boolean).slice(0, 200);
+            const cleanTokens = text.split(/[\s\p{P}]+/u).filter(Boolean).slice(0, 200);
+            const n = searchTerms.length;
+            if (n === 1) {
+              const singleTerm = searchTerms[0] ?? trimmedSearch;
+              for (const word of words) {
+                const similarity = computeFuzzySimilarity(
+                  singleTerm,
+                  word,
+                  input.fuzzyThreshold,
+                );
+                if (similarity > bestSim) bestSim = similarity;
+                if (bestSim === 1) break;
+              }
+              if (bestSim < 1) {
+                for (const token of cleanTokens) {
+                  const similarity = computeFuzzySimilarity(
+                    singleTerm,
+                    token,
+                    input.fuzzyThreshold,
+                  );
                   if (similarity > bestSim) bestSim = similarity;
                   if (bestSim === 1) break;
                 }
               }
+            } else if (n > 1 && words.length >= n) {
+              for (let i = 0; i <= words.length - n; i++) {
+                const phrase = words.slice(i, i + n).join(" ");
+                const similarity = computeFuzzySimilarity(
+                  trimmedSearch,
+                  phrase,
+                  input.fuzzyThreshold,
+                );
+                if (similarity > bestSim) bestSim = similarity;
+                if (bestSim === 1) break;
+              }
             }
-            const maxLen = Math.max(input.searchTerm.length, text.length);
-            const maxDist = Math.ceil(maxLen * (1 - input.fuzzyThreshold));
-            const distance = levenshtein(input.searchTerm, text, maxDist);
-            const fullSim = maxLen === 0 ? 1 : 1 - distance / maxLen;
+            const fullSim = computeFuzzySimilarity(
+              trimmedSearch,
+              text,
+              input.fuzzyThreshold,
+            );
             if (fullSim > bestSim) bestSim = fullSim;
 
             if (bestSim >= input.fuzzyThreshold) {
@@ -232,8 +268,8 @@ export function createAdvancedSearchTool(
           }
 
           // Phonetic match (Soundex)
-          if (input.techniques.includes("phonetic") && searchSoundexes.length > 0) {
-            const words = text.split(/\s+/).slice(0, 500);
+          if (techniques.includes("phonetic") && searchSoundexes.length > 0) {
+            const words = text.split(/[\s\p{P}]+/u).filter(Boolean).slice(0, 500);
             let phoneticMatched = false;
             for (const word of words) {
               const wordSound = soundex(word);
@@ -248,10 +284,8 @@ export function createAdvancedSearchTool(
           }
 
           if (matches.length > 0) {
-            const best = matches.reduce((a, b) => (a.score > b.score ? a : b));
-            // Safely coerce rowid to number, defaulting to 0 if undefined/null, but keep strings for text PKs
-            const rawRowid = row["__mcp_rowid__"];
-            const rowid = typeof rawRowid === "number" ? rawRowid : typeof rawRowid === "string" ? rawRowid : typeof rawRowid === "bigint" ? String(rawRowid) : Number(rawRowid) || 0;
+            const best = matches.reduce((a, b) => (a.score >= b.score ? a : b));
+            const rowid = extractRowId(row, rowIdx + 1);
             allMatches.push({
               rowid,
               text: text.length > 100 ? text.slice(0, 100) + "..." : text,
@@ -262,13 +296,14 @@ export function createAdvancedSearchTool(
           }
         }
 
-        // Sort by score and limit
+        // Sort by score and apply offset/limit
         allMatches.sort((a, b) => b.bestScore - a.bestScore);
-        const limited = allMatches.slice(0, input.limit);
+        const offset = input.offset ?? 0;
+        const limited = allMatches.slice(offset, offset + input.limit);
 
         const facets: Record<string, number> = {};
         if (input.includeFacets) {
-          for (const technique of input.techniques) {
+          for (const technique of techniques) {
             facets[technique] = 0;
           }
           for (const match of allMatches) {
@@ -280,8 +315,11 @@ export function createAdvancedSearchTool(
 
         return {
           success: true,
-          searchTerm: input.searchTerm.length > 100 ? input.searchTerm.slice(0, 100) + "..." : input.searchTerm,
-          techniques: input.techniques,
+          searchTerm:
+            input.searchTerm.length > 100
+              ? input.searchTerm.slice(0, 100) + "..."
+              : input.searchTerm,
+          techniques,
           matchCount: allMatches.length,
           matches: limited,
           ...(input.includeFacets ? { facets } : {}),
@@ -292,3 +330,4 @@ export function createAdvancedSearchTool(
     },
   };
 }
+

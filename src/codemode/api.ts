@@ -1914,15 +1914,205 @@ function normalizeParams(
   }
 
   if (
-    (methodName === "hybridSearch" || scopedKey === "text.hybridSearch" || methodName === "hybrid" || scopedKey === "text.hybrid") &&
-    args.length >= 3 &&
-    Array.isArray(args[2])
+    (methodName === "advancedSearch" ||
+      scopedKey === "text.advancedSearch" ||
+      scopedKey === "text.search" ||
+      methodName === "multiSearch" ||
+      scopedKey === "text.multiSearch") &&
+    args.length >= 4
   ) {
-    if (args.length >= 4 && typeof args[3] === "string") {
-      effectiveParamMapping = ["table", "vectorColumn", "queryVector", "query"];
-    } else {
-      effectiveParamMapping = ["table", "vectorColumn", "queryVector"];
+    const dynamicMapping: string[] = ["table", "column", "searchTerm"];
+    let assignedTechniques = false;
+    let assignedFuzzyThreshold = false;
+    let assignedLimit = false;
+    let assignedOffset = false;
+    let assignedIncludeFacets = false;
+    let assignedConditions = false;
+
+    for (let i = 3; i < args.length; i++) {
+      const arg = args[i];
+      if (Array.isArray(arg)) {
+        if (arg.length > 0 && isRecord(arg[0]) && !assignedConditions) {
+          dynamicMapping.push("conditions");
+          assignedConditions = true;
+        } else {
+          dynamicMapping.push("techniques");
+          assignedTechniques = true;
+        }
+      } else if (typeof arg === "string") {
+        if (
+          /^(exact|fuzzy|phonetic)(\s*,\s*(exact|fuzzy|phonetic))*$/i.test(
+            arg.trim(),
+          )
+        ) {
+          dynamicMapping.push("techniques");
+          assignedTechniques = true;
+        } else if (
+          /[=<>!]|\b(is|in|like|between|and|or|not|null)\b/i.test(arg) &&
+          !assignedConditions
+        ) {
+          dynamicMapping.push("conditions");
+          assignedConditions = true;
+        } else if (!assignedTechniques) {
+          dynamicMapping.push("techniques");
+          assignedTechniques = true;
+        } else {
+          dynamicMapping.push("conditions");
+          assignedConditions = true;
+        }
+      } else if (typeof arg === "number") {
+        if (
+          !assignedFuzzyThreshold &&
+          (arg < 1 ||
+            !Number.isInteger(arg) ||
+            (assignedTechniques && !assignedLimit && arg <= 1))
+        ) {
+          dynamicMapping.push("fuzzyThreshold");
+          assignedFuzzyThreshold = true;
+        } else if (!assignedLimit) {
+          dynamicMapping.push("limit");
+          assignedLimit = true;
+        } else if (!assignedOffset) {
+          dynamicMapping.push("offset");
+          assignedOffset = true;
+        } else {
+          dynamicMapping.push("fuzzyThreshold");
+          assignedFuzzyThreshold = true;
+        }
+      } else if (typeof arg === "boolean") {
+        dynamicMapping.push("includeFacets");
+        assignedIncludeFacets = true;
+      } else if (isRecord(arg)) {
+        dynamicMapping.push("conditions");
+        assignedConditions = true;
+      } else if (!assignedTechniques) {
+        dynamicMapping.push("techniques");
+        assignedTechniques = true;
+      } else {
+        dynamicMapping.push(
+          !assignedIncludeFacets ? "includeFacets" : "conditions",
+        );
+      }
     }
+    effectiveParamMapping = dynamicMapping;
+  }
+
+  if (
+    (methodName === "hybridSearch" ||
+      scopedKey === "text.hybridSearch" ||
+      methodName === "hybrid" ||
+      scopedKey === "text.hybrid") &&
+    args.length >= 2
+  ) {
+    const isVectorLikeArg = (v: unknown): boolean =>
+      (Array.isArray(v) &&
+        (v.length === 0 || typeof v[0] !== "object" || v[0] === null)) ||
+      ArrayBuffer.isView(v) ||
+      (typeof v === "string" && /^\s*\[[\d\s,eE.+-]*\]\s*$/.test(v));
+
+    const hasAnyVectorArg = args.slice(1).some(isVectorLikeArg);
+    const stringArgCount = args
+      .slice(1)
+      .filter((v) => typeof v === "string" && !isVectorLikeArg(v)).length;
+
+    const dynamicMapping: string[] = ["table"];
+    let assignedVectorColumn = false;
+    let assignedQuery = false;
+    let assignedQueryVector = false;
+    let assignedFtsTable = false;
+    let assignedMetric = false;
+    let assignedLimit = false;
+    let assignedRrfK = false;
+    let assignedFtsWeight = false;
+    let assignedVectorWeight = false;
+    let assignedConditions = false;
+
+    for (let i = 1; i < args.length; i++) {
+      const arg = args[i];
+      if (isVectorLikeArg(arg) && !assignedQueryVector) {
+        dynamicMapping.push("queryVector");
+        assignedQueryVector = true;
+      } else if (
+        Array.isArray(arg) &&
+        arg.length > 0 &&
+        isRecord(arg[0]) &&
+        !assignedConditions
+      ) {
+        dynamicMapping.push("conditions");
+        assignedConditions = true;
+      } else if (typeof arg === "string") {
+        if (!assignedVectorColumn && (hasAnyVectorArg || stringArgCount >= 2)) {
+          dynamicMapping.push("vectorColumn");
+          assignedVectorColumn = true;
+        } else if (!assignedQuery) {
+          dynamicMapping.push("query");
+          assignedQuery = true;
+        } else if (
+          /^(cosine|l2|euclidean|dot|inner_product|ip|manhattan)$/i.test(
+            arg.trim(),
+          ) &&
+          !assignedMetric
+        ) {
+          dynamicMapping.push("metric");
+          assignedMetric = true;
+        } else if (
+          /[=<>!]|\b(is|in|like|between|and|or|not|null)\b/i.test(arg) &&
+          !assignedConditions
+        ) {
+          dynamicMapping.push("conditions");
+          assignedConditions = true;
+        } else if (!assignedFtsTable) {
+          dynamicMapping.push("ftsTable");
+          assignedFtsTable = true;
+        } else if (!assignedMetric) {
+          dynamicMapping.push("metric");
+          assignedMetric = true;
+        } else {
+          dynamicMapping.push("conditions");
+          assignedConditions = true;
+        }
+      } else if (typeof arg === "number") {
+        if (
+          !assignedFtsWeight &&
+          !Number.isInteger(arg) &&
+          arg >= 0 &&
+          arg <= 1
+        ) {
+          dynamicMapping.push("ftsWeight");
+          assignedFtsWeight = true;
+        } else if (
+          assignedFtsWeight &&
+          !assignedVectorWeight &&
+          arg >= 0 &&
+          arg <= 1
+        ) {
+          dynamicMapping.push("vectorWeight");
+          assignedVectorWeight = true;
+        } else if (!assignedLimit) {
+          dynamicMapping.push("limit");
+          assignedLimit = true;
+        } else if (!assignedRrfK) {
+          dynamicMapping.push("rrfK");
+          assignedRrfK = true;
+        } else if (!assignedFtsWeight) {
+          dynamicMapping.push("ftsWeight");
+          assignedFtsWeight = true;
+        } else if (!assignedVectorWeight) {
+          dynamicMapping.push("vectorWeight");
+          assignedVectorWeight = true;
+        } else {
+          dynamicMapping.push("offset");
+        }
+      } else if (isRecord(arg)) {
+        dynamicMapping.push("conditions");
+        assignedConditions = true;
+      } else {
+        dynamicMapping.push(
+          !assignedQueryVector ? "queryVector" : "conditions",
+        );
+      }
+    }
+    effectiveParamMapping = dynamicMapping;
   }
 
   if (
@@ -3856,7 +4046,13 @@ function normalizeParams(
     const arg = args[i];
     
     // Check if this argument is the last one and is a plain object
-    if (i === args.length - 1 && typeof arg === "object" && arg !== null && !Array.isArray(arg)) {
+    if (
+      i === args.length - 1 &&
+      typeof arg === "object" &&
+      arg !== null &&
+      !Array.isArray(arg) &&
+      !ArrayBuffer.isView(arg)
+    ) {
       // If the expected parameter is not typically an object, treat this as the options object
       if (key === undefined || !objectParams.has(key)) {
         break; // Stop positional mapping, handle as options
@@ -4303,6 +4499,31 @@ function normalizeParams(
                     "algo",
                     "phoneticAlgorithm",
                     "type",
+                    "techniques",
+                    "technique",
+                    "methods",
+                    "fuzzyThreshold",
+                    "minSimilarity",
+                    "similarityThreshold",
+                    "includeFacets",
+                    "facets",
+                    "returnFacets",
+                    "ftsTable",
+                    "fts",
+                    "ftsIndex",
+                    "rrfK",
+                    "ftsWeight",
+                    "textWeight",
+                    "vectorWeight",
+                    "vecWeight",
+                    "embeddingWeight",
+                    "embeddingColumn",
+                    "vecColumn",
+                    "metric",
+                    "distanceMetric",
+                    "similarityMetric",
+                    "embedding",
+                    "vec",
                   ]);
           if (
             argKeys.length > 0 &&
@@ -4366,7 +4587,8 @@ function normalizeParams(
     if (
       typeof lastArg === "object" &&
       lastArg !== null &&
-      !Array.isArray(lastArg)
+      !Array.isArray(lastArg) &&
+      !ArrayBuffer.isView(lastArg)
     ) {
       const options: Record<string, unknown> = { ...lastArg };
       const restOptions: Record<string, unknown> = {};

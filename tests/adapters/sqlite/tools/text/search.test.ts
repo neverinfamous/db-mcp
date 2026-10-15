@@ -368,11 +368,59 @@ describe("Text Search Tools", () => {
         searchTerm: "Alice",
         techniques: ["exact", "fuzzy", "phonetic"],
         includeFacets: true,
-      })) as { success: boolean; facets?: { exact: number } };
+      })) as {
+        success: boolean;
+        facets?: { exact: number };
+        matches: { bestType: string; matchTypes: string[] }[];
+      };
 
       expect(result.success).toBe(true);
       expect(result.facets).toBeDefined();
       expect(typeof result.facets?.exact).toBe("number");
+      // Exact match should win tie over fuzzy (both 1.0)
+      const exactRow = result.matches.find((m) =>
+        m.matchTypes.includes("exact"),
+      );
+      expect(exactRow?.bestType).toBe("exact");
+    });
+
+    it("should prevent >255 char truncation false positives, strip punctuation in word matching, and support WITHOUT ROWID BLOB PKs", async () => {
+      await adapter.executeWriteQuery(
+        `CREATE TABLE adv_edge (id BLOB PRIMARY KEY, rowid TEXT, val TEXT) WITHOUT ROWID`,
+      );
+      const longPrefix = "A".repeat(260);
+      const longDiff = "A".repeat(260) + "B".repeat(200);
+      await adapter.executeWriteQuery(
+        `INSERT INTO adv_edge VALUES (X'CAFE', 'shadow', 'Hello, world!'), (X'BEEF', 'shadow2', '${longDiff}')`,
+      );
+
+      const punctRes = (await tools.get("sqlite_advanced_search")?.({
+        tableName: "adv_edge",
+        columnName: "val",
+        query: "  world  ",
+        techniques: "fuzzy, phonetic",
+        minSimilarity: 0.9,
+        conditions: { rowid: "shadow" },
+      })) as {
+        success: boolean;
+        matchCount: number;
+        matches: { rowid: string; bestScore: number; matchTypes: string[] }[];
+      };
+      expect(punctRes.success).toBe(true);
+      expect(punctRes.matchCount).toBe(1);
+      expect(punctRes.matches[0]?.rowid).toBe("X'CAFE'");
+      expect(punctRes.matches[0]?.bestScore).toBe(1);
+      expect(punctRes.matches[0]?.matchTypes).toContain("phonetic");
+
+      const longRes = (await tools.get("sqlite_advanced_search")?.({
+        table: "adv_edge",
+        column: "val",
+        searchTerm: longPrefix,
+        techniques: ["fuzzy"],
+        fuzzyThreshold: 0.9,
+      })) as { success: boolean; matchCount: number };
+      expect(longRes.success).toBe(true);
+      expect(longRes.matchCount).toBe(0);
     });
   });
 
@@ -403,13 +451,63 @@ describe("Text Search Tools", () => {
         queryVector: [1.0, 0.0, 0.0],
         limit: 10,
         rrfK: 60,
-      })) as any;
+      })) as {
+        success: boolean;
+        matchCount: number;
+        results: {
+          rowid: number;
+          rrfScore: number;
+          vectorSimilarity?: number;
+        }[];
+      };
 
       expect(result.success).toBe(true);
       expect(result.matchCount).toBe(3);
-      expect(result.results[0].rowid).toBeDefined();
-      expect(result.results[0].rrfScore).toBeGreaterThan(0);
-      expect(result.results[0].vectorSimilarity).toBeDefined();
+      expect(result.results[0]?.rowid).toBeDefined();
+      expect(result.results[0]?.rrfScore).toBeGreaterThan(0);
+      expect(result.results[0]?.vectorSimilarity).toBeDefined();
+    });
+
+    it("should support FTS-only, vector-only, conditions, and reject non-FTS ftsTable or zero weights", async () => {
+      await adapter.executeWriteQuery(
+        `CREATE VIRTUAL TABLE vector_docs_fts USING fts5(title, content='vector_docs', content_rowid='id')`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO vector_docs_fts(rowid, title) SELECT id, title FROM vector_docs`,
+      );
+
+      // FTS-only (no queryVector) with auto-discovered vector_docs_fts
+      const ftsOnly = (await tools.get("sqlite_hybrid_search")?.({
+        table: "vector_docs",
+        query: "Database",
+        conditions: { id: 1 },
+      })) as {
+        success: boolean;
+        matchCount: number;
+        results: { rowid: number }[];
+      };
+      expect(ftsOnly.success).toBe(true);
+      expect(ftsOnly.matchCount).toBe(1);
+      expect(ftsOnly.results[0]?.rowid).toBe(1);
+
+      // Non-FTS ftsTable rejected with VALIDATION_ERROR
+      const badFts = (await tools.get("sqlite_hybrid_search")?.({
+        table: "vector_docs",
+        query: "Database",
+        ftsTable: "vector_docs",
+      })) as { success: boolean; code?: string };
+      expect(badFts.success).toBe(false);
+      expect(badFts.code).toBe("VALIDATION_ERROR");
+
+      // Both weights 0 rejected
+      const zeroWeights = (await tools.get("sqlite_hybrid_search")?.({
+        table: "vector_docs",
+        query: "Database",
+        ftsWeight: 0,
+        vectorWeight: 0,
+      })) as { success: boolean; code?: string };
+      expect(zeroWeights.success).toBe(false);
+      expect(zeroWeights.code).toBe("VALIDATION_ERROR");
     });
 
     it("should handle edge case rrfK values", async () => {
@@ -419,7 +517,7 @@ describe("Text Search Tools", () => {
         vectorColumn: "embedding",
         queryVector: [1.0, 0.0, 0.0],
         rrfK: 0,
-      })) as any;
+      })) as { success: boolean; error?: string };
 
       expect(result.success).toBe(false);
       expect(result.error).toMatch(/rrfK|Validation error/i);

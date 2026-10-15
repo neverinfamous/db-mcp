@@ -9,7 +9,7 @@ const coerceNumber = (val: unknown): unknown => {
   }
   if (typeof val === "string") {
     const trimmed = val.trim();
-    if (trimmed === "") return undefined;
+    if (trimmed === "") return val;
     if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(trimmed)) return val;
     const num = Number(trimmed);
     return Number.isFinite(num) ? num : val;
@@ -22,7 +22,6 @@ const coerceBoolean = (val: unknown): unknown => {
     const lower = val.trim().toLowerCase();
     if (lower === "true" || lower === "1") return true;
     if (lower === "false" || lower === "0") return false;
-    if (lower === "") return undefined;
   }
   return val;
 };
@@ -32,16 +31,18 @@ const coerceNumberArray = (val: unknown): unknown => {
     return (val as unknown[]).map(coerceNumber);
   }
   if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (trimmed === "") return [];
     try {
-      const parsed: unknown = JSON.parse(val);
+      const parsed: unknown = JSON.parse(trimmed);
       if (Array.isArray(parsed)) {
         return (parsed as unknown[]).map(coerceNumber);
       }
     } catch {
       /* ignore */
     }
-    if (val.includes(",")) {
-      const parts = val.split(",").map((s) => s.trim());
+    if (trimmed.includes(",")) {
+      const parts = trimmed.split(",").map((s) => s.trim());
       return parts.map(coerceNumber);
     }
   } else if (val instanceof Float32Array || val instanceof Float64Array) {
@@ -53,12 +54,13 @@ const coerceNumberArray = (val: unknown): unknown => {
 const coerceTechniques = (val: unknown): unknown => {
   if (typeof val === "string") {
     const trimmed = val.trim();
+    if (trimmed === "") return [];
     if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
       try {
         const parsed: unknown = JSON.parse(trimmed);
         if (Array.isArray(parsed)) {
           return (parsed as unknown[]).map((item) =>
-            typeof item === "string" ? item.toLowerCase() : String(item),
+            typeof item === "string" ? item.trim().toLowerCase() : String(item),
           );
         }
       } catch {
@@ -75,7 +77,7 @@ const coerceTechniques = (val: unknown): unknown => {
   }
   if (Array.isArray(val)) {
     return (val as unknown[]).map((item) =>
-      typeof item === "string" ? item.toLowerCase() : String(item),
+      typeof item === "string" ? item.trim().toLowerCase() : String(item),
     );
   }
   return val;
@@ -316,21 +318,75 @@ export const PhoneticMatchSchema = z.preprocess(
   }),
 );
 
+const normalizeWherePolymorphism = (res: Record<string, unknown>): void => {
+  if (res["conditions"] === undefined) {
+    res["conditions"] = res["condition"] ?? res["filter"];
+  }
+  if (res["whereClause"] === undefined && res["where"] !== undefined) {
+    res["whereClause"] = res["where"];
+  }
+  if (typeof res["conditions"] === "string") {
+    const trimmed = res["conditions"].trim();
+    if (trimmed !== "") {
+      try {
+        const parsed = JSON.parse(trimmed) as unknown;
+        if (Array.isArray(parsed) || isRecord(parsed)) {
+          res["conditions"] = parsed;
+        } else {
+          res["whereClause"] = res["conditions"];
+          delete res["conditions"];
+        }
+      } catch {
+        res["whereClause"] = res["conditions"];
+        delete res["conditions"];
+      }
+    }
+  } else if (
+    res["whereClause"] !== undefined &&
+    (Array.isArray(res["whereClause"]) || isRecord(res["whereClause"]))
+  ) {
+    res["conditions"] = res["whereClause"];
+    delete res["whereClause"];
+  }
+};
+
 const resolveAdvancedSearchAliases = (val: unknown): unknown => {
   if (isRecord(val)) {
-    const table = val["table"] ?? val["tableName"];
-    const column = val["column"] ?? val["columnName"];
-    const searchTerm = val["searchTerm"] ?? val["query"] ?? val["search"];
-    const res: Record<string, unknown> = { ...val };
-    if (table !== undefined && val["table"] === undefined) {
-      res["table"] = table;
+    const res: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(val)) {
+      res[k.replace(/_([a-z])/g, (_, l: string) => l.toUpperCase())] = v;
     }
-    if (column !== undefined && val["column"] === undefined) {
-      res["column"] = column;
-    }
-    if (searchTerm !== undefined && val["searchTerm"] === undefined) {
-      res["searchTerm"] = searchTerm;
-    }
+    const table = res["table"] ?? res["tableName"] ?? res["name"] ?? res["tbl"];
+    const column = res["column"] ?? res["columnName"] ?? res["col"] ?? res["field"];
+    const searchTerm =
+      res["searchTerm"] ??
+      res["query"] ??
+      res["search"] ??
+      res["term"] ??
+      res["q"] ??
+      res["text"] ??
+      res["value"];
+    const techniques =
+      res["techniques"] ?? res["technique"] ?? res["methods"] ?? res["method"];
+    const fuzzyThreshold =
+      res["fuzzyThreshold"] ??
+      res["threshold"] ??
+      res["minSimilarity"] ??
+      res["similarityThreshold"];
+    const includeFacets =
+      res["includeFacets"] ?? res["facets"] ?? res["returnFacets"];
+    const limit = res["limit"] ?? res["maxResults"] ?? res["topK"];
+    const offset = res["offset"] ?? res["skip"];
+
+    if (table !== undefined) res["table"] = table;
+    if (column !== undefined) res["column"] = column;
+    if (searchTerm !== undefined) res["searchTerm"] = searchTerm;
+    if (techniques !== undefined) res["techniques"] = techniques;
+    if (fuzzyThreshold !== undefined) res["fuzzyThreshold"] = fuzzyThreshold;
+    if (includeFacets !== undefined) res["includeFacets"] = includeFacets;
+    if (limit !== undefined) res["limit"] = limit;
+    if (offset !== undefined) res["offset"] = offset;
+    normalizeWherePolymorphism(res);
     return res;
   }
   return val;
@@ -339,9 +395,21 @@ const resolveAdvancedSearchAliases = (val: unknown): unknown => {
 export const AdvancedSearchSchema = z.preprocess(
   resolveAdvancedSearchAliases,
   z.object({
-    table: z.string().describe("Table name"),
+    table: z
+      .string()
+      .min(1, "Table name is required")
+      .refine((t) => t.trim().length > 0, {
+        message: "Table name cannot be empty",
+      })
+      .describe("Table name"),
     tableName: z.string().optional().describe("Alias for table"),
-    column: z.string().describe("Column to search"),
+    column: z
+      .string()
+      .min(1, "Column name is required")
+      .refine((c) => c.trim().length > 0, {
+        message: "Column name cannot be empty",
+      })
+      .describe("Column to search"),
     columnName: z.string().optional().describe("Alias for column"),
     searchTerm: z.string().max(1000, "Search term is too long").describe("Search term"),
     query: z.string().optional().describe("Alias for searchTerm"),
@@ -349,7 +417,11 @@ export const AdvancedSearchSchema = z.preprocess(
     techniques: z
       .preprocess(
         coerceTechniques,
-        z.array(z.string()).optional().default(["exact", "fuzzy", "phonetic"]),
+        z
+          .array(z.string())
+          .min(1, "techniques cannot be empty")
+          .optional()
+          .default(["exact", "fuzzy", "phonetic"]),
       )
       .describe("Search techniques to use"),
     fuzzyThreshold: z.preprocess(
@@ -367,14 +439,24 @@ export const AdvancedSearchSchema = z.preprocess(
     conditions: z
       .preprocess(
         normalizeConditions,
-        z.array(WhereConditionSchema).optional(),
+        z
+          .array(WhereConditionSchema)
+          .min(1, "conditions cannot be empty when provided")
+          .optional(),
       )
       .describe("Optional WHERE conditions"),
     whereClause: z
       .string()
+      .refine((w) => w.trim().length > 0, {
+        message: "WHERE clause cannot be empty",
+      })
       .optional()
       .describe("Deprecated: Use conditions instead"),
     limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(100)),
+    offset: z.preprocess(
+      coerceNumber,
+      z.number().int().min(0).optional().describe("Offset for pagination"),
+    ),
     includeFacets: z.preprocess(
       coerceBoolean,
       z
@@ -388,36 +470,59 @@ export const AdvancedSearchSchema = z.preprocess(
 
 const resolveHybridSearchAliases = (val: unknown): unknown => {
   if (isRecord(val)) {
-    const table = val["table"] ?? val["tableName"];
-    const query = val["query"] ?? val["searchTerm"] ?? val["search"] ?? val["text"];
-    let vectorColumn = val["vectorColumn"] ?? val["vector_column"] ?? val["embeddingColumn"];
-    let queryVector = val["queryVector"] ?? val["query_vector"];
-    if (val["vector"] !== undefined) {
-      if (typeof val["vector"] === "string" && vectorColumn === undefined) {
-        vectorColumn = val["vector"];
+    const res: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(val)) {
+      res[k.replace(/_([a-z])/g, (_, l: string) => l.toUpperCase())] = v;
+    }
+    const table = res["table"] ?? res["tableName"] ?? res["name"] ?? res["tbl"];
+    const query =
+      res["query"] ??
+      res["searchTerm"] ??
+      res["search"] ??
+      res["text"] ??
+      res["term"] ??
+      res["q"];
+    let vectorColumn =
+      res["vectorColumn"] ??
+      res["embeddingColumn"] ??
+      res["vecColumn"] ??
+      res["column"] ??
+      res["columnName"] ??
+      res["col"];
+    let queryVector = res["queryVector"] ?? res["embedding"] ?? res["vec"];
+    if (res["vector"] !== undefined) {
+      if (typeof res["vector"] === "string" && !res["vector"].trim().startsWith("[") && !res["vector"].includes(",") && vectorColumn === undefined) {
+        vectorColumn = res["vector"];
       } else if (
-        (Array.isArray(val["vector"]) ||
-          val["vector"] instanceof Float32Array ||
-          (typeof val["vector"] === "string" && val["vector"].trim().startsWith("["))) &&
+        (Array.isArray(res["vector"]) ||
+          res["vector"] instanceof Float32Array ||
+          res["vector"] instanceof Float64Array ||
+          (typeof res["vector"] === "string" && (res["vector"].trim().startsWith("[") || res["vector"].includes(",")))) &&
         queryVector === undefined
       ) {
-        queryVector = val["vector"];
+        queryVector = res["vector"];
       }
     }
-    const ftsTable = val["ftsTable"] ?? val["fts_table"];
-    const rrfK = val["rrfK"] ?? val["k"] ?? val["rrf_k"];
-    const ftsWeight = val["ftsWeight"] ?? val["fts_weight"] ?? val["textWeight"] ?? val["text_weight"];
-    const vectorWeight = val["vectorWeight"] ?? val["vector_weight"];
+    const ftsTable = res["ftsTable"] ?? res["fts"] ?? res["ftsIndex"];
+    const rrfK = res["rrfK"] ?? res["k"];
+    const ftsWeight = res["ftsWeight"] ?? res["textWeight"];
+    const vectorWeight = res["vectorWeight"] ?? res["vecWeight"] ?? res["embeddingWeight"];
+    const metric = res["metric"] ?? res["distanceMetric"] ?? res["similarityMetric"];
+    const limit = res["limit"] ?? res["maxResults"] ?? res["topK"];
+    const offset = res["offset"] ?? res["skip"];
 
-    const res: Record<string, unknown> = { ...val };
-    if (table !== undefined && val["table"] === undefined) res["table"] = table;
-    if (query !== undefined && val["query"] === undefined) res["query"] = query;
-    if (vectorColumn !== undefined && val["vectorColumn"] === undefined) res["vectorColumn"] = vectorColumn;
-    if (queryVector !== undefined && val["queryVector"] === undefined) res["queryVector"] = queryVector;
-    if (ftsTable !== undefined && val["ftsTable"] === undefined) res["ftsTable"] = ftsTable;
-    if (rrfK !== undefined && val["rrfK"] === undefined) res["rrfK"] = rrfK;
-    if (ftsWeight !== undefined && val["ftsWeight"] === undefined) res["ftsWeight"] = ftsWeight;
-    if (vectorWeight !== undefined && val["vectorWeight"] === undefined) res["vectorWeight"] = vectorWeight;
+    if (table !== undefined) res["table"] = table;
+    if (query !== undefined) res["query"] = query;
+    if (vectorColumn !== undefined) res["vectorColumn"] = vectorColumn;
+    if (queryVector !== undefined) res["queryVector"] = queryVector;
+    if (ftsTable !== undefined) res["ftsTable"] = ftsTable;
+    if (rrfK !== undefined) res["rrfK"] = rrfK;
+    if (ftsWeight !== undefined) res["ftsWeight"] = ftsWeight;
+    if (vectorWeight !== undefined) res["vectorWeight"] = vectorWeight;
+    if (metric !== undefined) res["metric"] = metric;
+    if (limit !== undefined) res["limit"] = limit;
+    if (offset !== undefined) res["offset"] = offset;
+    normalizeWherePolymorphism(res);
     return res;
   }
   return val;
@@ -426,19 +531,40 @@ const resolveHybridSearchAliases = (val: unknown): unknown => {
 export const HybridSearchSchema = z.preprocess(
   resolveHybridSearchAliases,
   z.object({
-    table: z.string().describe("Table name"),
+    table: z
+      .string()
+      .min(1, "Table name is required")
+      .refine((t) => t.trim().length > 0, {
+        message: "Table name cannot be empty",
+      })
+      .describe("Table name"),
     tableName: z.string().optional().describe("Alias for table"),
     query: z.string().max(1000, "Query is too long").optional().default("").describe("Text search query (FTS5)"),
     searchTerm: z.string().optional().describe("Alias for query"),
-    vectorColumn: z.string().describe("Vector column to search"),
+    vectorColumn: z
+      .string()
+      .min(1, "Vector column name is required")
+      .refine((c) => c.trim().length > 0, {
+        message: "Vector column name cannot be empty",
+      })
+      .optional()
+      .describe("Vector column to search"),
     vector_column: z.string().optional().describe("Alias for vectorColumn"),
     embeddingColumn: z.string().optional().describe("Alias for vectorColumn"),
     queryVector: z.preprocess(
       coerceNumberArray,
-      z.array(z.number()).min(1).describe("Vector embedding of the query"),
+      z
+        .array(z.number())
+        .min(1, "queryVector cannot be empty")
+        .optional()
+        .describe("Vector embedding of the query"),
     ),
     query_vector: z.unknown().optional().describe("Alias for queryVector"),
     limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(100)),
+    offset: z.preprocess(
+      coerceNumber,
+      z.number().int().min(0).optional().describe("Offset for pagination"),
+    ),
     rrfK: z.preprocess(
       coerceNumber,
       z.number().min(1).optional().default(60).describe("RRF k constant"),
@@ -449,17 +575,24 @@ export const HybridSearchSchema = z.preprocess(
         if (typeof val === "string") {
           const lower = val.trim().toLowerCase();
           if (lower === "l2" || lower === "euclidean_distance") return "euclidean";
-          if (lower === "inner_product" || lower === "innerproduct" || lower === "ip") return "dot";
+          if (lower === "inner_product" || lower === "innerproduct" || lower === "ip" || lower === "dot_product") return "dot";
           return lower;
         }
         return val;
       },
       z.enum(["cosine", "euclidean", "dot"])
-      .optional()
-      .default("cosine")
-      .describe("Vector similarity metric")
+        .optional()
+        .default("cosine")
+        .describe("Vector similarity metric"),
     ),
-    ftsTable: z.string().optional().describe("Optional FTS virtual table name. If provided, text search runs against this table and vector search against 'table' (assuming they share rowids)."),
+    ftsTable: z
+      .string()
+      .min(1, "FTS table name cannot be empty")
+      .refine((t) => t.trim().length > 0, {
+        message: "FTS table name cannot be empty",
+      })
+      .optional()
+      .describe("Optional FTS virtual table name. If provided, text search runs against this table and vector search against 'table' (assuming they share rowids)."),
     fts_table: z.string().optional().describe("Alias for ftsTable"),
     ftsWeight: z.preprocess(
       coerceNumber,
@@ -471,6 +604,22 @@ export const HybridSearchSchema = z.preprocess(
       z.number().min(0).optional().default(1.0).describe("Weight for vector score in RRF (default: 1.0)"),
     ),
     vector_weight: z.preprocess(coerceNumber, z.number().optional()).describe("Alias for vectorWeight"),
+    conditions: z
+      .preprocess(
+        normalizeConditions,
+        z
+          .array(WhereConditionSchema)
+          .min(1, "conditions cannot be empty when provided")
+          .optional(),
+      )
+      .describe("Optional WHERE conditions"),
+    whereClause: z
+      .string()
+      .refine((w) => w.trim().length > 0, {
+        message: "WHERE clause cannot be empty",
+      })
+      .optional()
+      .describe("Deprecated: Use conditions instead"),
   }),
 );
 
