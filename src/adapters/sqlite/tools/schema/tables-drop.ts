@@ -45,10 +45,13 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
 
         parsed = parseTableReference(input.table);
         if (parsed.schema === "") {
-          if (input.table.trim().startsWith(".")) {
+          if (
+            input.table.trim().startsWith(".") &&
+            rawUnquotedTable.slice(1).trim() !== ""
+          ) {
             parsed = { table: rawUnquotedTable };
           } else {
-            throw new Error("Schema name cannot be empty");
+            throw new Error("Schema or table name cannot be empty");
           }
         }
         if (parsed.table.trim() === "") {
@@ -56,6 +59,7 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         if (parsed.schema && parsed.schema.toLowerCase() !== "main") {
+          let resolvedLiteral = false;
           try {
             const mainCheck = await adapter.executeQuery(
               "SELECT 1 FROM sqlite_master WHERE type='table' AND name=? COLLATE NOCASE",
@@ -63,9 +67,50 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
             );
             if ((mainCheck.rows?.length ?? 0) > 0) {
               parsed = { table: rawUnquotedTable };
+              resolvedLiteral = true;
             }
           } catch {
             // ignore
+          }
+          if (!resolvedLiteral) {
+            try {
+              const tempCheck = await adapter.executeQuery(
+                "SELECT 1 FROM sqlite_temp_master WHERE type='table' AND name=? COLLATE NOCASE",
+                [rawUnquotedTable],
+              );
+              if ((tempCheck.rows?.length ?? 0) > 0) {
+                parsed = { table: rawUnquotedTable };
+                resolvedLiteral = true;
+              }
+            } catch {
+              // ignore
+            }
+          }
+          if (
+            !resolvedLiteral &&
+            parsed.schema &&
+            parsed.schema.toLowerCase() !== "temp"
+          ) {
+            try {
+              const dbList = await adapter.executeQuery("PRAGMA database_list");
+              if (dbList.rows && dbList.rows.length > 0) {
+                const knownSchemas = new Set(
+                  dbList.rows
+                    .map((r) =>
+                      typeof r["name"] === "string"
+                        ? r["name"].toLowerCase()
+                        : "",
+                    )
+                    .filter(Boolean),
+                );
+                const targetSchema = parsed.schema.toLowerCase();
+                if (!knownSchemas.has(targetSchema)) {
+                  parsed = { table: rawUnquotedTable };
+                }
+              }
+            } catch {
+              // ignore
+            }
           }
         }
 
@@ -109,6 +154,45 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
         // If querying sqlite_master fails (e.g. unknown schema), table doesn't exist
       }
 
+      // If unqualified table was not found in main, check temp and attached databases
+      if (!tableExists && !parsed.schema) {
+        try {
+          const tempResult = await adapter.executeQuery(
+            `SELECT 1 FROM sqlite_temp_master WHERE type='table' AND name=? COLLATE NOCASE`,
+            [tableNameToCheck],
+          );
+          if ((tempResult.rows?.length ?? 0) > 0) {
+            tableExists = true;
+            parsed.schema = "temp";
+            safeTable = `${quoteSingleIdentifier("temp")}.${quoteSingleIdentifier(parsed.table)}`;
+          }
+        } catch {
+          // ignore
+        }
+
+        if (!tableExists) {
+          try {
+            const dbList = await adapter.executeQuery("PRAGMA database_list");
+            for (const dbRow of dbList.rows ?? []) {
+              const dbName = typeof dbRow["name"] === "string" ? dbRow["name"] : "";
+              if (!dbName || dbName === "main" || dbName === "temp") continue;
+              const attachedCheck = await adapter.executeQuery(
+                `SELECT 1 FROM ${quoteSingleIdentifier(dbName)}.sqlite_master WHERE type='table' AND name=? COLLATE NOCASE`,
+                [tableNameToCheck],
+              );
+              if ((attachedCheck.rows?.length ?? 0) > 0) {
+                tableExists = true;
+                parsed.schema = dbName;
+                safeTable = `${quoteSingleIdentifier(dbName)}.${quoteSingleIdentifier(parsed.table)}`;
+                break;
+              }
+            }
+          } catch {
+            // ignore
+          }
+        }
+      }
+
       if (!tableExists) {
         if (input.ifExists) {
           return {
@@ -137,9 +221,9 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
         ];
 
         try {
-            let triggerQuery = `SELECT name, sql FROM sqlite_master WHERE type='trigger' AND name IN (?, ?, ?)`;
+            let triggerQuery = `SELECT name, sql FROM sqlite_master WHERE type='trigger' AND (name = ? COLLATE NOCASE OR name = ? COLLATE NOCASE OR name = ? COLLATE NOCASE)`;
             if (parsed.schema) {
-              triggerQuery = `SELECT name, sql FROM ${quoteSingleIdentifier(parsed.schema)}.sqlite_master WHERE type='trigger' AND name IN (?, ?, ?)`;
+              triggerQuery = `SELECT name, sql FROM ${quoteSingleIdentifier(parsed.schema)}.sqlite_master WHERE type='trigger' AND (name = ? COLLATE NOCASE OR name = ? COLLATE NOCASE OR name = ? COLLATE NOCASE)`;
             }
             const triggersResult = await adapter.executeQuery(
               triggerQuery,
@@ -154,12 +238,12 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
 
                 if (typeof triggerName !== "string") continue;
 
-                const quoted = quoteIdentifier(baseTableName);
+                const singleQuoted = quoteSingleIdentifier(baseTableName);
                 const backticked = `\`${baseTableName.replace(/`/g, '``')}\``;
                 const bracketed = `[${baseTableName.replace(/]/g, ']]')}]`;
                 
                 if (
-                  sql.includes(quoted) ||
+                  sql.includes(singleQuoted) ||
                   sql.includes(backticked) ||
                   sql.includes(bracketed) ||
                   sql.includes(baseTableName) ||

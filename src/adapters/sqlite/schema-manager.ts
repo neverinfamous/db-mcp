@@ -90,7 +90,16 @@ export class SchemaManager {
    * Clear cache for a specific table
    */
   clearTableCache(tableName: string): void {
+    const unquoted = unquoteIdentifier(tableName).toLowerCase();
     this.metadataCache.delete(`table_${tableName}`);
+    for (const key of this.metadataCache.keys()) {
+      if (key.startsWith("table_")) {
+        const cachedName = unquoteIdentifier(key.slice(6)).toLowerCase();
+        if (cachedName === unquoted || cachedName.endsWith(`.${unquoted}`)) {
+          this.metadataCache.delete(key);
+        }
+      }
+    }
     this.metadataCache.delete("tables");
     this.metadataCache.delete("schema");
     this.metadataCache.delete("raw_tables");
@@ -365,22 +374,62 @@ export class SchemaManager {
     const cached = this.getCached(cacheKey) as TableInfo | undefined;
     if (cached) return cached;
 
-    // Check if table exists in main schema first if parsed.schema is not main
+    // Check if table exists in main/temp schema first if parsed.schema is not main
     let parsed = parseTableReference(tableName);
     if (parsed.schema === "") {
       parsed = { table: unquoteIdentifier(tableName) };
-    } else if (parsed.schema && parsed.schema !== "main") {
+    } else if (parsed.schema && parsed.schema.toLowerCase() !== "main") {
+      const unquoted = unquoteIdentifier(tableName);
+      let resolvedLiteral = false;
       try {
-        const unquoted = unquoteIdentifier(tableName);
         const mainCheck = await this.executor.executeReadQuery(
           "SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name = ? COLLATE NOCASE",
           [unquoted],
         );
         if ((mainCheck.rows?.length ?? 0) > 0) {
           parsed = { table: unquoted };
+          resolvedLiteral = true;
         }
       } catch {
         // ignore
+      }
+      if (!resolvedLiteral) {
+        try {
+          const tempCheck = await this.executor.executeReadQuery(
+            "SELECT 1 FROM sqlite_temp_master WHERE type IN ('table', 'view') AND name = ? COLLATE NOCASE",
+            [unquoted],
+          );
+          if ((tempCheck.rows?.length ?? 0) > 0) {
+            parsed = { table: unquoted };
+            resolvedLiteral = true;
+          }
+        } catch {
+          // ignore
+        }
+      }
+      if (
+        !resolvedLiteral &&
+        parsed.schema &&
+        parsed.schema.toLowerCase() !== "temp"
+      ) {
+        try {
+          const dbList = await this.executor.executeReadQuery(
+            "PRAGMA database_list",
+          );
+          if (dbList.rows && dbList.rows.length > 0) {
+            const knownSchemas = new Set(
+              dbList.rows
+                .map((r) => rowString(r, "name").toLowerCase())
+                .filter(Boolean),
+            );
+            const targetSchema = parsed.schema.toLowerCase();
+            if (!knownSchemas.has(targetSchema)) {
+              parsed = { table: unquoted };
+            }
+          }
+        } catch {
+          // ignore
+        }
       }
     }
 
@@ -450,8 +499,20 @@ export class SchemaManager {
       }
       const listResult = await this.executor.executeReadQuery(listQuery);
       if (listResult.rows && listResult.rows.length > 0) {
-        strict = listResult.rows[0]?.["strict"] === 1;
-        withoutRowid = listResult.rows[0]?.["wr"] === 1;
+        const targetSchema = parsed.schema?.toLowerCase();
+        const matchingRow = targetSchema
+          ? (listResult.rows.find(
+              (r) =>
+                typeof r["schema"] === "string" &&
+                r["schema"].toLowerCase() === targetSchema,
+            ) ?? listResult.rows[0])
+          : (listResult.rows.find(
+              (r) =>
+                typeof r["schema"] === "string" &&
+                r["schema"].toLowerCase() === "temp",
+            ) ?? listResult.rows[0]);
+        strict = matchingRow?.["strict"] === 1;
+        withoutRowid = matchingRow?.["wr"] === 1;
       }
     } catch {
       try {

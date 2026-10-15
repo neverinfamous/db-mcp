@@ -160,18 +160,20 @@ export const CreateTableSchema = z.preprocess(
 
 
 export const DescribeTableSchema = z.preprocess(
-  (val) => resolveAliases(val, { tableName: "table" }),
+  (val) => resolveAliases(val, { tableName: "table", name: "table" }),
   z.object({
     table: z.string().min(1, "Table name cannot be empty").describe("Name of the table to describe"),
     tableName: z.string().min(1, "Table name cannot be empty").optional().describe("Alias for table"),
+    name: z.string().min(1, "Table name cannot be empty").optional().describe("Alias for table"),
   })
 );
 
 export const DropTableSchema = z.preprocess(
-  (val) => resolveAliases(val, { tableName: "table" }),
+  (val) => resolveAliases(val, { tableName: "table", name: "table" }),
   z.object({
     table: z.string().min(1, "Table name cannot be empty").describe("Name of the table to drop"),
     tableName: z.string().min(1, "Table name cannot be empty").optional().describe("Alias for table"),
+    name: z.string().min(1, "Table name cannot be empty").optional().describe("Alias for table"),
     ifExists: z.preprocess(coerceBoolean, z.boolean().optional().default(false).describe("Add IF EXISTS clause")),
   })
 );

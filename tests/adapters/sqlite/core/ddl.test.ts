@@ -284,7 +284,7 @@ describe("Core Tools - DDL", () => {
     });
 
     it("should reject empty-quoted, whitespace, trailing-dot, and reserved sqlite_ table or column names", async () => {
-      for (const badTable of ['""', "   ", "main.", '"".foo', "sqlite_reserved"]) {
+      for (const badTable of ['""', "   ", ".", "main.", '"".foo', "sqlite_reserved"]) {
         const res = (await tools.get("sqlite_create_table")?.({
           table: badTable,
           columns: [{ name: "id", type: "INTEGER" }],
@@ -406,15 +406,30 @@ describe("Core Tools - DDL", () => {
     });
 
     it("should return validation error for invalid table name", async () => {
-      const result = (await tools.get("sqlite_drop_table")?.({
-        table: "invalid\x00table",
-      })) as { success: boolean; error: string };
+      for (const badTable of ["invalid\x00table", ".", '""', "   ", "main."]) {
+        const result = (await tools.get("sqlite_drop_table")?.({
+          table: badTable,
+        })) as { success: boolean; code: string; error: string };
 
-      expect(result.success).toBe(false);
-      expect(result.error).toContain("Invalid table name");
+        expect(result.success).toBe(false);
+        expect(result.code).toBe("VALIDATION_ERROR");
+      }
     });
 
-    it("should clean up FTS triggers on drop", async () => {
+    it("should drop unqualified TEMP tables and support name alias", async () => {
+      await adapter.executeWriteQuery("CREATE TEMP TABLE temp_to_drop (id INTEGER)");
+      const res = (await tools.get("sqlite_drop_table")?.({
+        name: "temp_to_drop",
+      })) as { success: boolean };
+      expect(res.success).toBe(true);
+
+      const check = await adapter.executeReadQuery(
+        "SELECT name FROM sqlite_temp_master WHERE type='table' AND name='temp_to_drop'",
+      );
+      expect(check.rows?.length ?? 0).toBe(0);
+    });
+
+    it("should clean up FTS triggers on drop including case-insensitive table names", async () => {
       await adapter.executeWriteQuery(
         "CREATE TABLE search_data (id INTEGER, text TEXT)",
       );
@@ -427,7 +442,7 @@ describe("Core Tools - DDL", () => {
       `);
 
       const result = (await tools.get("sqlite_drop_table")?.({
-        table: "search_data",
+        table: "SEARCH_DATA",
       })) as { success: boolean };
 
       expect(result.success).toBe(true);

@@ -93,10 +93,13 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
 
         parsed = parseTableReference(input.table);
         if (parsed.schema === "") {
-          if (input.table.trim().startsWith(".")) {
+          if (
+            input.table.trim().startsWith(".") &&
+            rawUnquotedTable.slice(1).trim() !== ""
+          ) {
             parsed = { table: rawUnquotedTable };
           } else {
-            throw new Error("Schema name cannot be empty");
+            throw new Error("Schema or table name cannot be empty");
           }
         }
         if (parsed.table.trim() === "") {
@@ -518,7 +521,7 @@ export function extractGeneratedExpression(
   const escapedRaw = colName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
   const colPattern = new RegExp(
-    `(?:^|[,(])\\s*(?:"${doubleQuoted}"|\`${backticked}\`|\\[${bracketed}\\]|\\b${escapedRaw}\\b)(?:[^,()'"\`]|"[^"]*"|'[^']*'|\`[^\`]*\`|\\([^)]*\\))*?\\s+(?:GENERATED\\s+ALWAYS\\s+)?AS\\s*\\(`,
+    `(?:^|[,(])\\s*(?:"${doubleQuoted}"|\`${backticked}\`|\\[${bracketed}\\]|\\b${escapedRaw}\\b)(?:[^,()'"\`]|"[^"]*"|'[^']*'|\`[^\`]*\`|\\((?:[^()'"\`]|"[^"]*"|'[^']*'|\`[^\`]*\`|\\([^)]*\\))*\\))*?\\s+(?:GENERATED\\s+ALWAYS\\s+)?AS\\s*\\(`,
     "i",
   );
 
@@ -599,7 +602,7 @@ export function createDescribeTableTool(
       let input;
       try {
         input = DescribeTableSchema.parse(
-          resolveAliases(params, { tableName: "table" }),
+          resolveAliases(params, { tableName: "table", name: "table" }),
         );
       } catch (error: unknown) {
         return {
@@ -610,7 +613,24 @@ export function createDescribeTableTool(
       }
 
       try {
+        const rawUnquotedTable = unquoteIdentifier(input.table);
+        if (rawUnquotedTable.trim() === "") {
+          throw new Error("Identifier cannot be empty or whitespace");
+        }
+        quoteSingleIdentifier(rawUnquotedTable);
         quoteIdentifier(input.table);
+
+        const parsedValidation = parseTableReference(input.table);
+        if (parsedValidation.schema === "") {
+          if (
+            !input.table.trim().startsWith(".") ||
+            rawUnquotedTable.slice(1).trim() === ""
+          ) {
+            throw new Error("Schema or table name cannot be empty");
+          }
+        } else if (parsedValidation.table.trim() === "") {
+          throw new Error("Table name cannot be empty or whitespace");
+        }
       } catch (err: unknown) {
         return {
           ...formatHandlerError(
@@ -622,8 +642,6 @@ export function createDescribeTableTool(
           columns: [],
         };
       }
-
-
 
       try {
         const tableInfo = await adapter.describeTable(input.table);
@@ -653,18 +671,36 @@ export function createDescribeTableTool(
         // Enrich with generated column info from PRAGMA table_xinfo
         // table_xinfo returns 'hidden' field: 0=normal, 2=virtual generated, 3=stored generated
         try {
+          const unquotedTable = unquoteIdentifier(input.table);
           let parsed = parseTableReference(input.table);
-          if (parsed.schema && parsed.schema !== "main") {
+          if (parsed.schema === "") {
+            parsed = { table: unquotedTable };
+          } else if (parsed.schema && parsed.schema.toLowerCase() !== "main") {
+            let resolvedLiteral = false;
             try {
               const mainCheck = await adapter.executeReadQuery(
                 "SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name = ? COLLATE NOCASE",
-                [input.table],
+                [unquotedTable],
               );
               if ((mainCheck.rows?.length ?? 0) > 0) {
-                parsed = { table: input.table };
+                parsed = { table: unquotedTable };
+                resolvedLiteral = true;
               }
             } catch {
               // ignore
+            }
+            if (!resolvedLiteral) {
+              try {
+                const tempCheck = await adapter.executeReadQuery(
+                  "SELECT 1 FROM sqlite_temp_master WHERE type IN ('table', 'view') AND name = ? COLLATE NOCASE",
+                  [unquotedTable],
+                );
+                if ((tempCheck.rows?.length ?? 0) > 0) {
+                  parsed = { table: unquotedTable };
+                }
+              } catch {
+                // ignore
+              }
             }
           }
           let pragmaQuery = `PRAGMA table_xinfo(${quoteSingleIdentifier(parsed.table)})`;
@@ -688,14 +724,48 @@ export function createDescribeTableTool(
               // Parse DDL to extract generated column expressions
               const schemaName = parsed.schema ? parsed.schema : null;
               const baseName = parsed.table;
-              const safeLiteral = `'${baseName.replace(/'/g, "''")}'`;
-              
-              let ddlQuery = `SELECT sql FROM sqlite_master WHERE type IN ('table', 'view') AND name = ${safeLiteral} COLLATE NOCASE`;
+              let ddl = "";
+
               if (schemaName) {
-                ddlQuery = `SELECT sql FROM ${quoteSingleIdentifier(schemaName)}.sqlite_master WHERE type IN ('table', 'view') AND name = ${safeLiteral} COLLATE NOCASE`;
+                const ddlQuery = `SELECT sql FROM ${quoteSingleIdentifier(schemaName)}.sqlite_master WHERE type IN ('table', 'view') AND name = ? COLLATE NOCASE`;
+                const ddlResult = await adapter.executeReadQuery(ddlQuery, [baseName]);
+                ddl = rowString(ddlResult.rows?.[0], "sql");
+              } else {
+                // Unqualified table: check temp first (matches SQLite resolution order), then main, then attached schemas
+                try {
+                  const tempDdlResult = await adapter.executeReadQuery(
+                    "SELECT sql FROM sqlite_temp_master WHERE type IN ('table', 'view') AND name = ? COLLATE NOCASE",
+                    [baseName],
+                  );
+                  ddl = rowString(tempDdlResult.rows?.[0], "sql");
+                } catch {
+                  // ignore
+                }
+                if (!ddl) {
+                  const mainDdlResult = await adapter.executeReadQuery(
+                    "SELECT sql FROM sqlite_master WHERE type IN ('table', 'view') AND name = ? COLLATE NOCASE",
+                    [baseName],
+                  );
+                  ddl = rowString(mainDdlResult.rows?.[0], "sql");
+                }
+                if (!ddl) {
+                  try {
+                    const dbList = await adapter.executeReadQuery("PRAGMA database_list");
+                    for (const dbRow of dbList.rows ?? []) {
+                      const dbName = rowString(dbRow, "name");
+                      if (!dbName || dbName === "main" || dbName === "temp") continue;
+                      const attachedDdl = await adapter.executeReadQuery(
+                        `SELECT sql FROM ${quoteSingleIdentifier(dbName)}.sqlite_master WHERE type IN ('table', 'view') AND name = ? COLLATE NOCASE`,
+                        [baseName],
+                      );
+                      ddl = rowString(attachedDdl.rows?.[0], "sql");
+                      if (ddl) break;
+                    }
+                  } catch {
+                    // ignore
+                  }
+                }
               }
-              const ddlResult = await adapter.executeReadQuery(ddlQuery);
-              const ddl = rowString(ddlResult.rows?.[0], "sql");
 
               // Add columns from xinfoResult that are missing in enrichedColumns (e.g. generated columns hidden by table_info)
               for (const row of xinfoResult.rows) {

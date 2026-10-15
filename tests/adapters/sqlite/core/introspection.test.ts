@@ -174,6 +174,113 @@ describe("Core Tools - Introspection", () => {
       expect(cCol.generatedType).toBe("STORED");
       expect(cCol.generatedExpression).toBe("a || 'x'");
     });
+
+    it("should support name and tableName aliases and reject invalid identifiers", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE alias_items (id INTEGER PRIMARY KEY, label TEXT)",
+      );
+
+      for (const params of [
+        { name: "alias_items" },
+        { tableName: "alias_items" },
+      ]) {
+        const res = (await tools.get("sqlite_describe_table")?.(params)) as {
+          success: boolean;
+          columns: { name: string }[];
+        };
+        expect(res.success).toBe(true);
+        expect(res.columns.map((c) => c.name)).toEqual(["id", "label"]);
+      }
+
+      for (const badTable of ["", "   ", ".", '""', "[]", "main."]) {
+        const res = (await tools.get("sqlite_describe_table")?.({
+          table: badTable,
+        })) as {
+          success: boolean;
+          code?: string;
+        };
+        expect(res.success).toBe(false);
+        expect(res.code).toBe("VALIDATION_ERROR");
+      }
+    });
+
+    it("should extract generated expressions for leading-dot tables, TEMP tables, and nested CHECK constraints", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TABLE ".lead_gen" (id INTEGER PRIMARY KEY, val INTEGER, calc INTEGER CHECK ((val > 0)) GENERATED ALWAYS AS (val + 10) STORED)',
+      );
+      await adapter.executeWriteQuery(
+        "CREATE TEMP TABLE temp_gen_tbl (id INTEGER PRIMARY KEY, x INTEGER, y INTEGER GENERATED ALWAYS AS (x * 3) VIRTUAL)",
+      );
+
+      const leadRes = (await tools.get("sqlite_describe_table")?.({
+        table: ".lead_gen",
+      })) as {
+        success: boolean;
+        columns: {
+          name: string;
+          isGenerated?: boolean;
+          generatedType?: string;
+          generatedExpression?: string;
+        }[];
+      };
+      expect(leadRes.success).toBe(true);
+      const calcCol = leadRes.columns.find((c) => c.name === "calc");
+      expect(calcCol?.isGenerated).toBe(true);
+      expect(calcCol?.generatedType).toBe("STORED");
+      expect(calcCol?.generatedExpression).toBe("val + 10");
+
+      const tempRes = (await tools.get("sqlite_describe_table")?.({
+        table: "temp_gen_tbl",
+      })) as {
+        success: boolean;
+        columns: {
+          name: string;
+          isGenerated?: boolean;
+          generatedType?: string;
+          generatedExpression?: string;
+        }[];
+      };
+      expect(tempRes.success).toBe(true);
+      const yCol = tempRes.columns.find((c) => c.name === "y");
+      expect(yCol?.isGenerated).toBe(true);
+      expect(yCol?.generatedType).toBe("VIRTUAL");
+      expect(yCol?.generatedExpression).toBe("x * 3");
+    });
+
+    it("should resolve strict and withoutRowid flags from TEMP table when shadowing main table", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE shadow_tbl (id INTEGER PRIMARY KEY, name TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        "CREATE TEMP TABLE shadow_tbl (id INTEGER PRIMARY KEY, code TEXT) STRICT, WITHOUT ROWID",
+      );
+
+      const unqualified = (await tools.get("sqlite_describe_table")?.({
+        table: "shadow_tbl",
+      })) as {
+        success: boolean;
+        strict?: boolean;
+        withoutRowid?: boolean;
+        columns: { name: string }[];
+      };
+      expect(unqualified.success).toBe(true);
+      expect(unqualified.columns.map((c) => c.name)).toEqual(["id", "code"]);
+      expect(unqualified.strict).toBe(true);
+      expect(unqualified.withoutRowid).toBe(true);
+
+      const mainQualified = (await tools.get("sqlite_describe_table")?.({
+        table: "main.shadow_tbl",
+      })) as {
+        success: boolean;
+        strict?: boolean;
+        withoutRowid?: boolean;
+        columns: { name: string }[];
+      };
+      expect(mainQualified.success).toBe(true);
+      expect(mainQualified.columns.map((c) => c.name)).toEqual(["id", "name"]);
+      expect(mainQualified.strict).toBe(false);
+      expect(mainQualified.withoutRowid).toBe(false);
+    });
   });
 
   describe("sqlite_get_indexes", () => {
