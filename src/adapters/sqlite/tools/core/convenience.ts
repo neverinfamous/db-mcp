@@ -66,6 +66,15 @@ export function quoteTableColumn(
   if (colParsed.schema !== undefined && colParsed.table === "") {
     quoteSingleIdentifier("");
   }
+  const prefix = `${resolvedTableName.toLowerCase()}.`;
+  if (
+    rawUnquoted.toLowerCase().startsWith(prefix) &&
+    rawUnquoted.length > prefix.length
+  ) {
+    return quoteSingleIdentifier(
+      unquoteIdentifier(rawUnquoted.slice(prefix.length)),
+    );
+  }
   return colParsed.schema !== undefined &&
     colParsed.schema !== "" &&
     colParsed.schema.toLowerCase() === resolvedTableName.toLowerCase()

@@ -1849,6 +1849,195 @@ function normalizeParams(
   }
 
   if (
+    methodName === "windowRunningTotal" ||
+    scopedKey === "stats.windowRunningTotal" ||
+    methodName === "runningTotal" ||
+    scopedKey === "stats.runningTotal" ||
+    methodName === "cumulativeSum" ||
+    scopedKey === "stats.cumulativeSum" ||
+    methodName === "cumsum" ||
+    scopedKey === "stats.cumsum" ||
+    methodName === "runningSum" ||
+    scopedKey === "stats.runningSum"
+  ) {
+    const isWhereString = (v: unknown): boolean =>
+      typeof v === "string" &&
+      !/[;]|--|\/\*/.test(v) &&
+      (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
+    const isNumericArg = (v: unknown): boolean =>
+      typeof v === "number" ||
+      (typeof v === "string" &&
+        v.trim() !== "" &&
+        !/^0[xbo]/i.test(v.trim()) &&
+        Number.isFinite(Number(v.trim())));
+    const isStringArray = (v: unknown): v is string[] =>
+      Array.isArray(v) &&
+      v.length > 0 &&
+      v.every((item) => typeof item === "string");
+
+    const isSwappedPartitionOrder =
+      args.length >= 4 &&
+      typeof args[2] === "string" &&
+      typeof args[3] === "string" &&
+      !isNumericArg(args[2]) &&
+      !isNumericArg(args[3]) &&
+      /\b(asc|desc|nulls)\b/i.test(args[3]) &&
+      !/\b(asc|desc|nulls)\b/i.test(args[2]);
+
+    const dynamicMapping: string[] = isSwappedPartitionOrder
+      ? ["table", "column", "partitionBy", "orderBy"]
+      : ["table", "column", "orderBy"];
+    const startIdx = isSwappedPartitionOrder ? 4 : 3;
+    const restKeys = [
+      "partitionBy",
+      "selectColumns",
+      "limit",
+      "offset",
+      "conditions",
+    ];
+
+    for (let i = startIdx; i < args.length; i++) {
+      const arg = args[i];
+      if (isNumericArg(arg)) {
+        if (!dynamicMapping.includes("limit")) {
+          dynamicMapping.push("limit");
+        } else if (!dynamicMapping.includes("offset")) {
+          dynamicMapping.push("offset");
+        }
+      } else if (
+        isStringArray(arg) &&
+        args.slice(i + 1).some((later) => isStringArray(later)) &&
+        !dynamicMapping.includes("partitionBy")
+      ) {
+        dynamicMapping.push("partitionBy");
+      } else if (
+        isStringArray(arg) &&
+        !dynamicMapping.includes("selectColumns")
+      ) {
+        dynamicMapping.push("selectColumns");
+      } else if (
+        (Array.isArray(arg) || isRecord(arg) || isWhereString(arg)) &&
+        !dynamicMapping.includes("conditions")
+      ) {
+        dynamicMapping.push("conditions");
+      } else if (
+        typeof arg === "string" &&
+        !dynamicMapping.includes("partitionBy")
+      ) {
+        dynamicMapping.push("partitionBy");
+      } else if (
+        typeof arg === "string" &&
+        !dynamicMapping.includes("selectColumns")
+      ) {
+        dynamicMapping.push("selectColumns");
+      } else if (!dynamicMapping.includes("conditions")) {
+        dynamicMapping.push("conditions");
+      } else {
+        const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+        if (fallback !== undefined) dynamicMapping.push(fallback);
+      }
+    }
+    effectiveParamMapping = dynamicMapping;
+  }
+
+  if (
+    methodName === "windowMovingAvg" ||
+    scopedKey === "stats.windowMovingAvg" ||
+    methodName === "windowMovingAverage" ||
+    scopedKey === "stats.windowMovingAverage" ||
+    methodName === "movingAvg" ||
+    scopedKey === "stats.movingAvg" ||
+    methodName === "movingAverage" ||
+    scopedKey === "stats.movingAverage" ||
+    methodName === "rollingAvg" ||
+    scopedKey === "stats.rollingAvg" ||
+    methodName === "rollingAverage" ||
+    scopedKey === "stats.rollingAverage"
+  ) {
+    const isWhereString = (v: unknown): boolean =>
+      typeof v === "string" &&
+      !/[;]|--|\/\*/.test(v) &&
+      (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
+    const isNumericArg = (v: unknown): boolean =>
+      typeof v === "number" ||
+      (typeof v === "string" &&
+        v.trim() !== "" &&
+        !/^0[xbo]/i.test(v.trim()) &&
+        Number.isFinite(Number(v.trim())));
+    const isStringArray = (v: unknown): v is string[] =>
+      Array.isArray(v) &&
+      v.length > 0 &&
+      v.every((item) => typeof item === "string");
+
+    const isSwappedPartitionOrder =
+      args.length >= 4 &&
+      typeof args[2] === "string" &&
+      typeof args[3] === "string" &&
+      !isNumericArg(args[2]) &&
+      !isNumericArg(args[3]) &&
+      /\b(asc|desc|nulls)\b/i.test(args[3]) &&
+      !/\b(asc|desc|nulls)\b/i.test(args[2]);
+
+    const dynamicMapping: string[] = isSwappedPartitionOrder
+      ? ["table", "column", "partitionBy", "orderBy"]
+      : ["table", "column", "orderBy"];
+    const startIdx = isSwappedPartitionOrder ? 4 : 3;
+    const restKeys = [
+      "windowSize",
+      "partitionBy",
+      "selectColumns",
+      "limit",
+      "offset",
+      "conditions",
+    ];
+
+    for (let i = startIdx; i < args.length; i++) {
+      const arg = args[i];
+      if (isNumericArg(arg)) {
+        if (!dynamicMapping.includes("windowSize")) {
+          dynamicMapping.push("windowSize");
+        } else if (!dynamicMapping.includes("limit")) {
+          dynamicMapping.push("limit");
+        } else if (!dynamicMapping.includes("offset")) {
+          dynamicMapping.push("offset");
+        }
+      } else if (
+        isStringArray(arg) &&
+        args.slice(i + 1).some((later) => isStringArray(later)) &&
+        !dynamicMapping.includes("partitionBy")
+      ) {
+        dynamicMapping.push("partitionBy");
+      } else if (
+        isStringArray(arg) &&
+        !dynamicMapping.includes("selectColumns")
+      ) {
+        dynamicMapping.push("selectColumns");
+      } else if (
+        (Array.isArray(arg) || isRecord(arg) || isWhereString(arg)) &&
+        !dynamicMapping.includes("conditions")
+      ) {
+        dynamicMapping.push("conditions");
+      } else if (
+        typeof arg === "string" &&
+        !dynamicMapping.includes("partitionBy")
+      ) {
+        dynamicMapping.push("partitionBy");
+      } else if (
+        typeof arg === "string" &&
+        !dynamicMapping.includes("selectColumns")
+      ) {
+        dynamicMapping.push("selectColumns");
+      } else if (!dynamicMapping.includes("conditions")) {
+        dynamicMapping.push("conditions");
+      } else {
+        const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+        if (fallback !== undefined) dynamicMapping.push(fallback);
+      }
+    }
+    effectiveParamMapping = dynamicMapping;
+  }
+
+  if (
     methodName === "dateAdd" ||
     scopedKey === "core.dateAdd" ||
     methodName === "addDate" ||
@@ -3174,6 +3363,27 @@ function normalizeParams(
                     "skip",
                     "step",
                     "shift",
+                    "windowSize",
+                    "window",
+                    "preceding",
+                    "following",
+                    "precedingRows",
+                    "followingRows",
+                    "period",
+                    "periods",
+                    "span",
+                    "k",
+                    "length",
+                    "before",
+                    "after",
+                    "lookback",
+                    "lookahead",
+                    "sumColumn",
+                    "totalColumn",
+                    "avgColumn",
+                    "averageColumn",
+                    "orderColumn",
+                    "partitionColumn",
                   ]);
           if (
             argKeys.length > 0 &&

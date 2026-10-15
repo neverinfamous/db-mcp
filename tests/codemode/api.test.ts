@@ -1629,6 +1629,90 @@ describe("codemode api", () => {
         expect.any(Object),
       );
     });
+
+    it("should disambiguate windowRunningTotal and windowMovingAvg positional arguments and aliases", async () => {
+      const rtTool: ToolDefinition = {
+        name: "sqlite_window_running_total",
+        description: "Running total",
+        group: "stats",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const maTool: ToolDefinition = {
+        name: "sqlite_window_moving_avg",
+        description: "Moving avg",
+        group: "stats",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const api = createSqliteApi([rtTool, maTool]);
+      const statsApi = api.stats as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      await statsApi["windowRunningTotal"]?.("sales", "amount", "id", 10, 5);
+      expect(rtTool.handler).toHaveBeenCalledWith(
+        {
+          table: "sales",
+          column: "amount",
+          orderBy: "id",
+          limit: 10,
+          offset: 5,
+        },
+        expect.any(Object),
+      );
+
+      await statsApi["cumsum"]?.("sales", "amount", "region", "id DESC", 10);
+      expect(rtTool.handler).toHaveBeenCalledWith(
+        {
+          table: "sales",
+          column: "amount",
+          partitionBy: "region",
+          orderBy: "id DESC",
+          limit: 10,
+        },
+        expect.any(Object),
+      );
+
+      await statsApi["windowMovingAvg"]?.("sales", "amount", "id", 3, "region", 10, 2);
+      expect(maTool.handler).toHaveBeenCalledWith(
+        {
+          table: "sales",
+          column: "amount",
+          orderBy: "id",
+          windowSize: 3,
+          partitionBy: "region",
+          limit: 10,
+          offset: 2,
+        },
+        expect.any(Object),
+      );
+
+      await statsApi["rollingAvg"]?.("sales", "amount", "region", "id DESC", 3, 10);
+      expect(maTool.handler).toHaveBeenCalledWith(
+        {
+          table: "sales",
+          column: "amount",
+          partitionBy: "region",
+          orderBy: "id DESC",
+          windowSize: 3,
+          limit: 10,
+        },
+        expect.any(Object),
+      );
+
+      await statsApi["movingAvg"]?.("sales", "amount", "id", { windowSize: 4, preceding: 2 });
+      expect(maTool.handler).toHaveBeenCalledWith(
+        {
+          table: "sales",
+          column: "amount",
+          orderBy: "id",
+          windowSize: 4,
+          preceding: 2,
+        },
+        expect.any(Object),
+      );
+    });
   });
 
   describe("getGroupMethods", () => {

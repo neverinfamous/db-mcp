@@ -179,11 +179,20 @@ export async function validateColumnInTable(
   if (colParsed.schema !== undefined && colParsed.table === "") {
     quoteSingleIdentifier("");
   }
+  const prefix = `${resolvedTable.toLowerCase()}.`;
+  const hasTablePrefix =
+    unquotedCol.toLowerCase().startsWith(prefix) &&
+    unquotedCol.length > prefix.length;
   const isTableQualified =
-    colParsed.schema !== undefined &&
-    colParsed.schema !== "" &&
-    colParsed.schema.toLowerCase() === resolvedTable.toLowerCase();
-  const bareCol = isTableQualified ? colParsed.table : unquotedCol;
+    hasTablePrefix ||
+    (colParsed.schema !== undefined &&
+      colParsed.schema !== "" &&
+      colParsed.schema.toLowerCase() === resolvedTable.toLowerCase());
+  const bareCol = hasTablePrefix
+    ? unquoteIdentifier(unquotedCol.slice(prefix.length))
+    : isTableQualified
+      ? colParsed.table
+      : unquotedCol;
 
   let tableInfo: { rows?: unknown[] } | undefined;
   try {
@@ -381,7 +390,7 @@ export async function resolveSelectColumns(
   let tableInfo: { rows?: Record<string, unknown>[] } | undefined;
   try {
     tableInfo = await adapter.executeReadQuery(
-      `SELECT * FROM pragma_table_info(?, ?)`,
+      `SELECT * FROM pragma_table_xinfo(?, ?) WHERE hidden != 1`,
       [resolvedTable, resolvedSchema],
     );
   } catch {
@@ -390,7 +399,7 @@ export async function resolveSelectColumns(
   if (!tableInfo?.rows || tableInfo.rows.length === 0) {
     try {
       tableInfo = await adapter.executeReadQuery(
-        `SELECT * FROM pragma_table_info(?)`,
+        `SELECT * FROM pragma_table_xinfo(?) WHERE hidden != 1`,
         [resolvedTable],
       );
     } catch {
@@ -429,6 +438,7 @@ export async function resolveSelectColumns(
     "doc",
     "json",
     "jsonb",
+    "metadata",
     "embedding",
     "vector",
   ];
@@ -450,12 +460,15 @@ export async function resolveSelectColumns(
     );
     const isRankCol =
       normalizedRankCol !== undefined ? nameLower === normalizedRankCol : false;
-    const isLongContent = LONG_CONTENT_PATTERNS.some(
-      (p) =>
-        nameLower === p ||
-        nameLower.endsWith(`_${p}`) ||
-        nameLower.startsWith(`${p}_`),
-    );
+    const isLongContent =
+      LONG_CONTENT_PATTERNS.some(
+        (p) =>
+          nameLower === p ||
+          nameLower.endsWith(`_${p}`) ||
+          nameLower.startsWith(`${p}_`),
+      ) ||
+      colType === "blob" ||
+      colType === "clob";
 
     if (isText && !isRankCol && isLongContent) {
       excluded.push(colName);
@@ -601,27 +614,39 @@ export function validateDefaultValue(value: string): void {
  * Numeric column types for validation.
  */
 export const NUMERIC_TYPES = new Set([
-  'integer',
-  'int',
-  'real',
-  'float',
-  'double',
-  'numeric',
-  'decimal',
-  'number',
-  'smallint',
-  'bigint',
-  'tinyint',
-  'mediumint',
+  "integer",
+  "int",
+  "int2",
+  "int4",
+  "int8",
+  "real",
+  "float",
+  "double",
+  "numeric",
+  "decimal",
+  "number",
+  "smallint",
+  "bigint",
+  "tinyint",
+  "mediumint",
+  "boolean",
+  "bool",
 ]);
 
 /**
  * Check if a column type string matches a known numeric type.
  */
 export function isNumericType(typeStr: string): boolean {
-  const lower = typeStr.toLowerCase();
+  const lower = typeStr.trim().toLowerCase();
   if (lower === "" || lower === "any") return true;
-  return [...NUMERIC_TYPES].some((nt) => lower === nt || lower.startsWith(nt));
+  const normalized = lower.replace(/^unsigned\s+/, "");
+  if (normalized.startsWith("big int")) return true;
+  return [...NUMERIC_TYPES].some(
+    (nt) =>
+      normalized === nt ||
+      normalized.startsWith(`${nt}(`) ||
+      normalized.startsWith(`${nt} `),
+  );
 }
 
 /**
@@ -632,14 +657,13 @@ export async function validateNumericColumn(
   tableNameRef: string,
   columnName: string,
 ): Promise<void> {
-  const { schema, table: tableName } = parseTableReference(tableNameRef);
-  const unquotedTable = unquoteIdentifier(tableNameRef);
+  const tableCheck = await validateWindowTableExists(adapter, tableNameRef);
 
   let tableInfo: { rows?: Record<string, unknown>[] } | undefined;
   try {
     tableInfo = await adapter.executeReadQuery(
-      `SELECT * FROM pragma_table_info(?, ?)`,
-      [tableName, schema ?? null]
+      `SELECT name, type FROM pragma_table_xinfo(?, ?)`,
+      [tableCheck.table, tableCheck.schema ?? null],
     );
   } catch {
     // Schema may not exist (e.g., table with literal dot)
@@ -647,8 +671,8 @@ export async function validateNumericColumn(
   if (!tableInfo?.rows || tableInfo.rows.length === 0) {
     try {
       tableInfo = await adapter.executeReadQuery(
-        `SELECT * FROM pragma_table_info(?)`,
-        [unquotedTable]
+        `SELECT name, type FROM pragma_table_xinfo(?)`,
+        [tableCheck.table],
       );
     } catch {
       // Ignore
@@ -656,22 +680,48 @@ export async function validateNumericColumn(
   }
   const columnMap = new Map(
     (tableInfo?.rows ?? []).map((c) => [
-      rowString(c, 'name').toLowerCase(),
-      rowString(c, 'type').toLowerCase(),
+      rowString(c, "name").toLowerCase(),
+      rowString(c, "type").toLowerCase(),
     ]),
   );
+  if (columnMap.size === 0) {
+    try {
+      const desc = await adapter.describeTable(tableNameRef);
+      for (const c of desc.columns ?? []) {
+        columnMap.set(c.name.toLowerCase(), (c.type ?? "").toLowerCase());
+      }
+    } catch {
+      // Ignore
+    }
+  }
+  const colParsed = parseTableReference(columnName);
   const unquotedCol = unquoteIdentifier(columnName).toLowerCase();
-  const parsedCol = parseTableReference(columnName).table.toLowerCase();
-  const colType = columnMap.get(columnName.toLowerCase()) ?? columnMap.get(unquotedCol) ?? columnMap.get(parsedCol) ?? '';
+  const prefix = `${tableCheck.table.toLowerCase()}.`;
+  const parsedCol =
+    unquotedCol.startsWith(prefix) && unquotedCol.length > prefix.length
+      ? unquoteIdentifier(unquotedCol.slice(prefix.length))
+      : colParsed.schema?.toLowerCase() === tableCheck.table.toLowerCase()
+        ? colParsed.table.toLowerCase()
+        : unquotedCol;
+  const colType =
+    columnMap.get(columnName.toLowerCase()) ??
+    columnMap.get(unquotedCol) ??
+    columnMap.get(parsedCol) ??
+    "";
 
   if (!isNumericType(colType)) {
     throw new ValidationError(
-      `Column '${columnName}' in table '${tableNameRef}' is not numeric (type: ${colType || 'unknown'}). This operation requires a numeric column.`,
-      'INVALID_INPUT',
+      `Column '${columnName}' in table '${tableNameRef}' is not numeric (type: ${colType || "unknown"}). This operation requires a numeric column.`,
+      "VALIDATION_ERROR",
       {
         suggestion:
-          'Use numeric columns (INTEGER, REAL, FLOAT, etc.) for statistical analysis.',
-      }
+          "Use numeric columns (INTEGER, REAL, FLOAT, etc.) for statistical analysis.",
+        details: {
+          resourceType: "column",
+          resourceName: columnName,
+          table: tableNameRef,
+        },
+      },
     );
   }
 }

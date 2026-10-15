@@ -141,6 +141,97 @@ describe("Window Function Tools - Aggregate", () => {
       expect(result.success).toBe(false);
       expect(String(result.error)).toMatch(/Table .* does not exist|Column .* not found in table|Invalid identifier/i);
     });
+
+    it("should support table-qualified columns, dotted columns, and schema aliases", async () => {
+      await adapter.executeWriteQuery(`
+        CREATE TABLE "dot.rt" (
+          "id.col" INTEGER PRIMARY KEY,
+          "my.part" TEXT,
+          "val.col" REAL
+        )
+      `);
+      await adapter.executeWriteQuery(`
+        INSERT INTO "dot.rt" VALUES (1, 'A', 10), (2, 'A', 20), (3, 'B', 5)
+      `);
+
+      const result = (await getTool().handler(
+        {
+          tableName: "dot.rt",
+          valueColumn: "dot.rt.val.col",
+          order: ["id.col"],
+          direction: "asc",
+          partition: "my.part",
+          columns: "id.col, val.col",
+          where: { "my.part": "A" },
+          n: 10,
+          skip: 0,
+        },
+        mockContext,
+      )) as {
+        success: boolean;
+        rows: { "id.col": number; running_total: number }[];
+      };
+
+      expect(result.success).toBe(true);
+      expect(result.rows).toHaveLength(2);
+      expect(result.rows[0].running_total).toBe(10);
+      expect(result.rows[1].running_total).toBe(30);
+    });
+
+    it("should handle 64-bit integer overflow and extreme float recovery without throwing", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE rt_overflow (id INTEGER PRIMARY KEY, big_int INTEGER, big_flt REAL)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO rt_overflow VALUES (1, 9000000000000000000, 1e308), (2, 1000000000000000000, 1e308), (3, 500, -1e308)",
+      );
+
+      const intRes = (await getTool().handler(
+        { table: "rt_overflow", column: "big_int", orderBy: "id" },
+        mockContext,
+      )) as { success: boolean; rows: { running_total: number }[] };
+
+      expect(intRes.success).toBe(true);
+      expect(intRes.rows[1].running_total).toBeGreaterThan(9e18);
+
+      const fltRes = (await getTool().handler(
+        { table: "rt_overflow", column: "big_flt", orderBy: "id" },
+        mockContext,
+      )) as {
+        success: boolean;
+        rows: { running_total: number | string }[];
+      };
+
+      expect(fltRes.success).toBe(true);
+      expect(fltRes.rows[0].running_total).toBe(1e308);
+      expect(fltRes.rows[1].running_total).toBe("Infinity");
+      expect(fltRes.rows[2].running_total).toBe(1e308);
+    });
+
+    it("should reject INTERVAL and generated TEXT columns as non-numeric", async () => {
+      await adapter.executeWriteQuery(`
+        CREATE TABLE rt_types (
+          id INTEGER PRIMARY KEY,
+          dur INTERVAL,
+          gen_txt TEXT GENERATED ALWAYS AS ('x') VIRTUAL
+        )
+      `);
+      await adapter.executeWriteQuery("INSERT INTO rt_types (id, dur) VALUES (1, '1 day')");
+
+      const res1 = (await getTool().handler(
+        { table: "rt_types", column: "dur", orderBy: "id" },
+        mockContext,
+      )) as { success: boolean; code: string };
+      expect(res1.success).toBe(false);
+      expect(res1.code).toBe("VALIDATION_ERROR");
+
+      const res2 = (await getTool().handler(
+        { table: "rt_types", column: "gen_txt", orderBy: "id" },
+        mockContext,
+      )) as { success: boolean; code: string };
+      expect(res2.success).toBe(false);
+      expect(res2.code).toBe("VALIDATION_ERROR");
+    });
   });
 
   describe("sqlite_window_moving_avg", () => {
@@ -251,6 +342,34 @@ describe("Window Function Tools - Aggregate", () => {
 
       expect(result.success).toBe(false);
       expect(String(result.error)).toMatch(/Table .* does not exist|Column .* not found in table|Invalid identifier/i);
+    });
+
+    it("should recover from sliding window float overflow and support custom preceding/following aliases", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE ma_overflow (id INTEGER PRIMARY KEY, val REAL)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO ma_overflow VALUES (1, 1e308), (2, 1e308), (3, 10), (4, 20)",
+      );
+
+      const res = (await getTool().handler(
+        {
+          tableName: "ma_overflow",
+          avgColumn: "ma_overflow.val",
+          order: "id",
+          window: 2,
+        },
+        mockContext,
+      )) as {
+        success: boolean;
+        rows: { id: number; moving_avg: number }[];
+      };
+
+      expect(res.success).toBe(true);
+      expect(res.rows[0].moving_avg).toBe(1e308);
+      expect(res.rows[1].moving_avg).toBe(1e308);
+      expect(res.rows[2].moving_avg).toBeCloseTo(5e307, -295);
+      expect(res.rows[3].moving_avg).toBeCloseTo(15, 5);
     });
   });
 });

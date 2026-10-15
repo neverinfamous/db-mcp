@@ -306,86 +306,192 @@ export const LagLeadSchema = z.preprocess(
   }),
 );
 
-export const RunningTotalSchema = z.object({
-  table: z.string().trim().min(1).describe("Table name"),
-  column: z.string().trim().min(1).describe("Column to sum"),
-  orderBy: z.string().trim().min(1).describe("Column(s) to order by"),
-  partitionBy: z
-    .string()
-    .trim()
-    .min(1)
-    .optional()
-    .describe("Reset running total for each partition"),
-  selectColumns: z
-    .array(z.string())
-    .optional()
-    .describe("Columns to include in result"),
-  conditions: z
-    .preprocess(
-      normalizeConditions,
-      z.array(WhereConditionSchema).optional(),
-    )
-    .describe("Optional WHERE clause conditions"),
-  whereClause: z
-    .string()
-    .optional()
-    .describe("Deprecated: Use conditions instead"),
-  limit: z.preprocess(
-    coerceNumber,
-    z.number().int().min(1).max(1000).optional().default(20).describe("Maximum rows to return"),
-  ),
-  offset: z.preprocess(
-    coerceNumber,
-    z.number().int().min(0).optional().describe("Number of rows to skip"),
-  ),
-});
+const resolveRunningTotalAliases = (raw: unknown): unknown => {
+  if (typeof raw !== "object" || raw === null) return raw;
+  const obj = { ...(raw as Record<string, unknown>) };
+  if (obj["tableName"] !== undefined && obj["table"] === undefined) obj["table"] = obj["tableName"];
+  if (obj["name"] !== undefined && obj["table"] === undefined) obj["table"] = obj["name"];
+  if (obj["valueColumn"] !== undefined && obj["column"] === undefined) obj["column"] = obj["valueColumn"];
+  if (obj["targetColumn"] !== undefined && obj["column"] === undefined) obj["column"] = obj["targetColumn"];
+  if (obj["col"] !== undefined && obj["column"] === undefined) obj["column"] = obj["col"];
+  if (obj["columnName"] !== undefined && obj["column"] === undefined) obj["column"] = obj["columnName"];
+  if (obj["sumColumn"] !== undefined && obj["column"] === undefined) obj["column"] = obj["sumColumn"];
+  if (obj["totalColumn"] !== undefined && obj["column"] === undefined) obj["column"] = obj["totalColumn"];
+  if (obj["avgColumn"] !== undefined && obj["column"] === undefined) obj["column"] = obj["avgColumn"];
+  if (obj["averageColumn"] !== undefined && obj["column"] === undefined) obj["column"] = obj["averageColumn"];
+  if (obj["order"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["order"];
+  if (obj["sort"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["sort"];
+  if (obj["sortBy"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["sortBy"];
+  if (obj["orderColumn"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["orderColumn"];
+  if (obj["partition"] !== undefined && obj["partitionBy"] === undefined) obj["partitionBy"] = obj["partition"];
+  if (obj["groupBy"] !== undefined && obj["partitionBy"] === undefined) obj["partitionBy"] = obj["groupBy"];
+  if (obj["groupByColumn"] !== undefined && obj["partitionBy"] === undefined) obj["partitionBy"] = obj["groupByColumn"];
+  if (obj["groupColumn"] !== undefined && obj["partitionBy"] === undefined) obj["partitionBy"] = obj["groupColumn"];
+  if (obj["partitionColumn"] !== undefined && obj["partitionBy"] === undefined) obj["partitionBy"] = obj["partitionColumn"];
+  if (obj["columns"] !== undefined && obj["selectColumns"] === undefined) obj["selectColumns"] = obj["columns"];
+  if (obj["select"] !== undefined && obj["selectColumns"] === undefined) obj["selectColumns"] = obj["select"];
+  if (obj["returnColumns"] !== undefined && obj["selectColumns"] === undefined) obj["selectColumns"] = obj["returnColumns"];
+  if (obj["n"] !== undefined && obj["limit"] === undefined) obj["limit"] = obj["n"];
+  if (obj["top"] !== undefined && obj["limit"] === undefined) obj["limit"] = obj["top"];
+  if (obj["max"] !== undefined && obj["limit"] === undefined) obj["limit"] = obj["max"];
+  if (obj["pageOffset"] !== undefined && obj["offset"] === undefined) obj["offset"] = obj["pageOffset"];
+  if (obj["skip"] !== undefined && obj["offset"] === undefined) obj["offset"] = obj["skip"];
+  if (obj["condition"] !== undefined && obj["conditions"] === undefined) obj["conditions"] = obj["condition"];
+  if (obj["filter"] !== undefined && obj["conditions"] === undefined) obj["conditions"] = obj["filter"];
+  if (obj["where"] !== undefined) {
+    if (typeof obj["where"] === "string" && obj["whereClause"] === undefined) {
+      obj["whereClause"] = obj["where"];
+    } else if (obj["conditions"] === undefined) {
+      obj["conditions"] = obj["where"];
+    }
+  }
+  if (typeof obj["whereClause"] === "object" && obj["whereClause"] !== null) {
+    if (obj["conditions"] === undefined) obj["conditions"] = obj["whereClause"];
+    delete obj["whereClause"];
+  }
+  if (typeof obj["conditions"] === "string" && obj["whereClause"] === undefined) {
+    try {
+      const parsed = JSON.parse(obj["conditions"]) as unknown;
+      if (typeof parsed !== "object" || parsed === null) {
+        obj["whereClause"] = obj["conditions"];
+        delete obj["conditions"];
+      }
+    } catch {
+      obj["whereClause"] = obj["conditions"];
+      delete obj["conditions"];
+    }
+  }
+  if (Array.isArray(obj["orderBy"]) && obj["orderBy"].every((v) => typeof v === "string")) {
+    obj["orderBy"] = obj["orderBy"].join(", ");
+  }
+  const dir = obj["direction"] ?? obj["orderDirection"];
+  if (
+    typeof obj["orderBy"] === "string" &&
+    typeof dir === "string" &&
+    /^(asc|desc)$/i.test(dir.trim()) &&
+    !/\b(asc|desc)\b/i.test(obj["orderBy"]) &&
+    !obj["orderBy"].includes(",")
+  ) {
+    obj["orderBy"] = `${obj["orderBy"].trim()} ${dir.trim().toUpperCase()}`;
+  }
+  if (Array.isArray(obj["partitionBy"]) && obj["partitionBy"].every((v) => typeof v === "string")) {
+    obj["partitionBy"] = obj["partitionBy"].join(", ");
+  }
+  if (typeof obj["selectColumns"] === "string") {
+    obj["selectColumns"] = obj["selectColumns"]
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+  return obj;
+};
 
-export const MovingAverageSchema = z.object({
-  table: z.string().trim().min(1).describe("Table name"),
-  column: z.string().trim().min(1).describe("Column to average"),
-  orderBy: z.string().trim().min(1).describe("Column(s) to order by"),
-  windowSize: z.preprocess(
-    coerceNumber,
-    z
-      .number()
-      .int()
+const resolveMovingAverageAliases = (raw: unknown): unknown => {
+  const base = resolveRunningTotalAliases(raw);
+  if (typeof base !== "object" || base === null) return base;
+  const obj = { ...(base as Record<string, unknown>) };
+  if (obj["window"] !== undefined && obj["windowSize"] === undefined) obj["windowSize"] = obj["window"];
+  if (obj["size"] !== undefined && obj["windowSize"] === undefined) obj["windowSize"] = obj["size"];
+  if (obj["period"] !== undefined && obj["windowSize"] === undefined) obj["windowSize"] = obj["period"];
+  if (obj["periods"] !== undefined && obj["windowSize"] === undefined) obj["windowSize"] = obj["periods"];
+  if (obj["span"] !== undefined && obj["windowSize"] === undefined) obj["windowSize"] = obj["span"];
+  if (obj["k"] !== undefined && obj["windowSize"] === undefined) obj["windowSize"] = obj["k"];
+  if (obj["length"] !== undefined && obj["windowSize"] === undefined) obj["windowSize"] = obj["length"];
+  if (obj["precedingRows"] !== undefined && obj["preceding"] === undefined) obj["preceding"] = obj["precedingRows"];
+  if (obj["before"] !== undefined && obj["preceding"] === undefined) obj["preceding"] = obj["before"];
+  if (obj["lookback"] !== undefined && obj["preceding"] === undefined) obj["preceding"] = obj["lookback"];
+  if (obj["followingRows"] !== undefined && obj["following"] === undefined) obj["following"] = obj["followingRows"];
+  if (obj["after"] !== undefined && obj["following"] === undefined) obj["following"] = obj["after"];
+  if (obj["lookahead"] !== undefined && obj["following"] === undefined) obj["following"] = obj["lookahead"];
+  return obj;
+};
+
+export const RunningTotalSchema = z.preprocess(
+  resolveRunningTotalAliases,
+  z.object({
+    table: z.string().trim().min(1).describe("Table name"),
+    column: z.string().trim().min(1).describe("Column to sum"),
+    orderBy: z.string().trim().min(1).describe("Column(s) to order by"),
+    partitionBy: z
+      .string()
+      .trim()
       .min(1)
       .optional()
-      .default(7)
-      .describe("Number of rows in the moving window (default: 7)"),
-  ),
-  preceding: z.preprocess(
-    coerceNumber,
-    z.number().int().min(0).optional().describe("Number of preceding rows in the moving window"),
-  ),
-  following: z.preprocess(
-    coerceNumber,
-    z.number().int().min(0).optional().describe("Number of following rows in the moving window"),
-  ),
-  partitionBy: z.string().trim().min(1).optional().describe("Column(s) to partition by"),
-  selectColumns: z
-    .array(z.string())
-    .optional()
-    .describe("Columns to include in result"),
-  conditions: z
-    .preprocess(
-      normalizeConditions,
-      z.array(WhereConditionSchema).optional(),
-    )
-    .describe("Optional WHERE clause conditions"),
-  whereClause: z
-    .string()
-    .optional()
-    .describe("Deprecated: Use conditions instead"),
-  limit: z.preprocess(
-    coerceNumber,
-    z.number().int().min(1).max(1000).optional().default(20).describe("Maximum rows to return"),
-  ),
-  offset: z.preprocess(
-    coerceNumber,
-    z.number().int().min(0).optional().describe("Number of rows to skip"),
-  ),
-});
+      .describe("Reset running total for each partition"),
+    selectColumns: z
+      .array(z.string())
+      .optional()
+      .describe("Columns to include in result"),
+    conditions: z
+      .preprocess(
+        normalizeConditions,
+        z.array(WhereConditionSchema).optional(),
+      )
+      .describe("Optional WHERE clause conditions"),
+    whereClause: z
+      .string()
+      .optional()
+      .describe("Deprecated: Use conditions instead"),
+    limit: z.preprocess(
+      coerceNumber,
+      z.number().int().min(1).max(1000).optional().default(20).describe("Maximum rows to return"),
+    ),
+    offset: z.preprocess(
+      coerceNumber,
+      z.number().int().min(0).optional().describe("Number of rows to skip"),
+    ),
+  }),
+);
+
+export const MovingAverageSchema = z.preprocess(
+  resolveMovingAverageAliases,
+  z.object({
+    table: z.string().trim().min(1).describe("Table name"),
+    column: z.string().trim().min(1).describe("Column to average"),
+    orderBy: z.string().trim().min(1).describe("Column(s) to order by"),
+    windowSize: z.preprocess(
+      coerceNumber,
+      z
+        .number()
+        .int()
+        .min(1)
+        .optional()
+        .default(7)
+        .describe("Number of rows in the moving window (default: 7)"),
+    ),
+    preceding: z.preprocess(
+      coerceNumber,
+      z.number().int().min(0).optional().describe("Number of preceding rows in the moving window"),
+    ),
+    following: z.preprocess(
+      coerceNumber,
+      z.number().int().min(0).optional().describe("Number of following rows in the moving window"),
+    ),
+    partitionBy: z.string().trim().min(1).optional().describe("Column(s) to partition by"),
+    selectColumns: z
+      .array(z.string())
+      .optional()
+      .describe("Columns to include in result"),
+    conditions: z
+      .preprocess(
+        normalizeConditions,
+        z.array(WhereConditionSchema).optional(),
+      )
+      .describe("Optional WHERE clause conditions"),
+    whereClause: z
+      .string()
+      .optional()
+      .describe("Deprecated: Use conditions instead"),
+    limit: z.preprocess(
+      coerceNumber,
+      z.number().int().min(1).max(1000).optional().default(20).describe("Maximum rows to return"),
+    ),
+    offset: z.preprocess(
+      coerceNumber,
+      z.number().int().min(0).optional().describe("Number of rows to skip"),
+    ),
+  }),
+);
 
 const resolveNtileAliases = (raw: unknown): unknown => {
   if (typeof raw !== "object" || raw === null) return raw;
