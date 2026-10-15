@@ -41,18 +41,25 @@ const SavepointSchema = z.preprocess(
   (val) => {
     if (typeof val === "object" && val !== null && !Array.isArray(val)) {
       const obj = { ...(val as Record<string, unknown>) };
-      if (obj["name"] === undefined) {
-        if (obj["savepoint"] !== undefined) {
-          obj["name"] = obj["savepoint"];
-        } else if (obj["savepointName"] !== undefined) {
-          obj["name"] = obj["savepointName"];
-        } else if (obj["savepoint_name"] !== undefined) {
-          obj["name"] = obj["savepoint_name"];
+      const hasNonEmptyString = (v: unknown): boolean =>
+        typeof v === "string" && v.trim().length > 0;
+      if (obj["name"] === undefined || !hasNonEmptyString(obj["name"])) {
+        const aliasKeys = ["savepoint", "savepointName", "savepoint_name", "target", "to"];
+        const nonEmptyAlias = aliasKeys.find((k) => hasNonEmptyString(obj[k]));
+        if (nonEmptyAlias !== undefined) {
+          obj["name"] = obj[nonEmptyAlias];
+        } else if (obj["name"] === undefined) {
+          const definedAlias = aliasKeys.find((k) => obj[k] !== undefined);
+          if (definedAlias !== undefined) {
+            obj["name"] = obj[definedAlias];
+          }
         }
       }
       delete obj["savepoint"];
       delete obj["savepointName"];
       delete obj["savepoint_name"];
+      delete obj["target"];
+      delete obj["to"];
       return obj;
     }
     return val;

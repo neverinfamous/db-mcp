@@ -3,37 +3,131 @@ import type { RequestContext, ToolDefinition } from "../../../types/index.js";
 import { write } from "../../../utils/annotations.js";
 import { formatHandlerError, ValidationError, TransactionError } from "../../../utils/errors/index.js";
 import { TransactionExecuteOutputSchema } from "../../sqlite/schemas/index.js";
+import { validateQuery } from "../../query-validation.js";
 import type { NativeSqliteAdapter } from "../native-sqlite-adapter.js";
 
 const coerceBoolean = (val: unknown): unknown => {
   if (typeof val === "string") {
-    const lower = val.toLowerCase();
+    const lower = val.trim().toLowerCase();
     if (lower === "true" || lower === "1") return true;
     if (lower === "false" || lower === "0") return false;
   }
   return val;
 };
 
-const ExecuteInTransactionSchema = z.object({
+const ExecuteInTransactionSchema = z.preprocess(
+  (val) => {
+    if (typeof val === "object" && val !== null && !Array.isArray(val)) {
+      const obj = { ...(val as Record<string, unknown>) };
+      const hasStatements =
+        (Array.isArray(obj["statements"]) && obj["statements"].length > 0) ||
+        (typeof obj["statements"] === "string" && obj["statements"].trim().length > 0);
+      if (!hasStatements) {
+        const stmtAliases = ["queries", "sql", "query", "statement"];
+        const nonEmptyAlias = stmtAliases.find((k) => {
+          const v = obj[k];
+          return (
+            (Array.isArray(v) && v.length > 0) ||
+            (typeof v === "string" && v.trim().length > 0)
+          );
+        });
+        if (nonEmptyAlias !== undefined) {
+          obj["statements"] = obj[nonEmptyAlias];
+        } else if (obj["statements"] === undefined) {
+          const definedAlias = stmtAliases.find((k) => obj[k] !== undefined);
+          if (definedAlias !== undefined) {
+            obj["statements"] = obj[definedAlias];
+          }
+        }
+      }
+      delete obj["queries"];
+      delete obj["sql"];
+      delete obj["query"];
+      delete obj["statement"];
+
+      if (obj["rollbackOnError"] === undefined) {
+        const rbAliases = ["rollback_on_error", "atomic", "allOrNothing", "all_or_nothing"];
+        const definedRb = rbAliases.find((k) => obj[k] !== undefined);
+        if (definedRb !== undefined) {
+          obj["rollbackOnError"] = obj[definedRb];
+        }
+      }
+      delete obj["rollback_on_error"];
+      delete obj["atomic"];
+      delete obj["allOrNothing"];
+      delete obj["all_or_nothing"];
+      return obj;
+    }
+    return val;
+  },
+  z
+    .object({
       statements: z
         .preprocess(
-          (val) => (typeof val === "string" ? [val] : Array.isArray(val) ? (val as unknown[]) : []),
-          z.array(z.string())
+          (val) =>
+            typeof val === "string"
+              ? [val]
+              : Array.isArray(val)
+                ? (val as unknown[])
+                : val === undefined
+                  ? []
+                  : val,
+          z.array(z.string()),
         )
         .describe("Array of SQL statements to execute in order"),
       rollbackOnError: z
-        .preprocess(
-          coerceBoolean,
-          z.boolean().optional().default(true)
-        )
+        .preprocess(coerceBoolean, z.boolean().optional().default(true))
         .describe("If true, rollback all changes when any statement fails"),
-    }).strict();
+    })
+    .strict(),
+);
+
+interface StatementResultItem {
+  statement: string;
+  rowsAffected?: number;
+  rowCount?: number;
+  rows?: Record<string, unknown>[];
+  error?: string;
+}
+
+function truncateTransactionResults(results: StatementResultItem[]): void {
+  if (results.length <= 50) return;
+  const originalLength = results.length;
+  const errors = results.filter((r) => r.error);
+
+  if (errors.length > 0) {
+    const successes = results.filter((r) => !r.error);
+    results.length = 0;
+    if (errors.length >= 50) {
+      results.push(...errors.slice(0, 50));
+      results.push({
+        statement: "TRUNCATED",
+        error: `Results array truncated. Omitted ${originalLength - 50} results. Showing only errors.`,
+      });
+    } else {
+      const successesToKeep = 49 - errors.length;
+      results.push(...successes.slice(0, successesToKeep));
+      results.push({
+        statement: "TRUNCATED",
+        error: `Results array truncated. Omitted ${originalLength - errors.length - successesToKeep} successful results.`,
+      });
+      results.push(...errors);
+    }
+  } else {
+    const omitted = originalLength - 50;
+    results.splice(50);
+    results.push({
+      statement: "TRUNCATED",
+      error: `Results array truncated. Omitted ${omitted} results to conserve payload size.`,
+    });
+  }
+}
 
 /**
  * Execute multiple statements in a transaction
  */
 export function createExecuteInTransactionTool(adapter: NativeSqliteAdapter): ToolDefinition {
-    return {
+  return {
     name: "sqlite_transaction_execute",
     description:
       "Execute multiple SQL statements in a single transaction. Automatically commits on success or rolls back on error.",
@@ -51,31 +145,51 @@ export function createExecuteInTransactionTool(adapter: NativeSqliteAdapter): To
           throw new ValidationError("Must provide at least one SQL statement");
         }
 
-        // Validate that no transaction control statements are used
+        // Validate that no transaction control, empty, stacked, or unsafe statements are used
         // We use a safe, non-backtracking approach instead of a complex regex to avoid ReDoS
         const txControlRegex = /^(?:BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE|END)\b/i;
         let stmtIdx = 0;
         for (const stmt of input.statements) {
-          if (stmt) {
-            // Strip leading whitespace and comments manually to avoid ReDoS
-            let cleanedStmt = stmt.trimStart();
-            let changed = true;
-            while (changed) {
-              changed = false;
-              if (cleanedStmt.startsWith('--')) {
-                const newlineIdx = cleanedStmt.indexOf('\n');
-                cleanedStmt = newlineIdx !== -1 ? cleanedStmt.substring(newlineIdx + 1).trimStart() : '';
-                changed = true;
-              } else if (cleanedStmt.startsWith('/*')) {
-                const closeIdx = cleanedStmt.indexOf('*/');
-                cleanedStmt = closeIdx !== -1 ? cleanedStmt.substring(closeIdx + 2).trimStart() : '';
-                changed = true;
-              }
-            }
-            if (txControlRegex.test(cleanedStmt)) {
-              throw new ValidationError(`Transaction control statement found at index ${stmtIdx}. The sqlite_transaction_execute tool automatically manages the transaction. For manual control, use the sqlite_transaction_begin, commit, and rollback tools instead.`);
+          // Strip leading whitespace, comments, and semicolons manually to avoid ReDoS
+          let cleanedStmt = stmt.trimStart();
+          let changed = true;
+          while (changed) {
+            changed = false;
+            if (cleanedStmt.startsWith("--")) {
+              const newlineIdx = cleanedStmt.indexOf("\n");
+              cleanedStmt =
+                newlineIdx !== -1
+                  ? cleanedStmt.substring(newlineIdx + 1).trimStart()
+                  : "";
+              changed = true;
+            } else if (cleanedStmt.startsWith("/*")) {
+              const closeIdx = cleanedStmt.indexOf("*/");
+              cleanedStmt =
+                closeIdx !== -1
+                  ? cleanedStmt.substring(closeIdx + 2).trimStart()
+                  : "";
+              changed = true;
+            } else if (cleanedStmt.startsWith(";")) {
+              cleanedStmt = cleanedStmt.substring(1).trimStart();
+              changed = true;
             }
           }
+          if (cleanedStmt.length === 0) {
+            throw new ValidationError(
+              `The supplied SQL string at index ${stmtIdx} contains no statements.`,
+              "EMPTY_STATEMENT",
+              {
+                suggestion:
+                  "The supplied SQL string contains no statements. Ensure that the statement is not empty.",
+              },
+            );
+          }
+          if (txControlRegex.test(cleanedStmt)) {
+            throw new ValidationError(
+              `Transaction control statement found at index ${stmtIdx}. The sqlite_transaction_execute tool automatically manages the transaction. For manual control, use the sqlite_transaction_begin, commit, and rollback tools instead.`,
+            );
+          }
+          validateQuery(stmt, false);
           stmtIdx++;
         }
       } catch (error: unknown) {
@@ -88,13 +202,8 @@ export function createExecuteInTransactionTool(adapter: NativeSqliteAdapter): To
         };
       }
 
-      const results: {
-        statement: string;
-        rowsAffected?: number;
-        rowCount?: number;
-        rows?: Record<string, unknown>[];
-        error?: string;
-      }[] = [];
+      const results: StatementResultItem[] = [];
+      let executedCount = 0;
       let success = true;
 
       let transactionStarted = false;
@@ -113,15 +222,10 @@ export function createExecuteInTransactionTool(adapter: NativeSqliteAdapter): To
         }
 
         for (const statement of input.statements) {
+          executedCount++;
           try {
             const result = await adapter.executeQuery(statement, queryParams);
-            const statementResult: {
-              statement: string;
-              rowsAffected?: number;
-              rowCount?: number;
-              rows?: Record<string, unknown>[];
-              error?: string;
-            } = {
+            const statementResult: StatementResultItem = {
               statement:
                 statement.substring(0, 100) +
                 (statement.length > 100 ? "..." : ""),
@@ -141,7 +245,7 @@ export function createExecuteInTransactionTool(adapter: NativeSqliteAdapter): To
               statementResult.rowsAffected = result.rowsAffected;
             }
             results.push(statementResult);
-            
+
             if (transactionStarted || savepointCreated) {
               if (!adapter.getDatabase().inTransaction) {
                 results.push({
@@ -164,17 +268,21 @@ export function createExecuteInTransactionTool(adapter: NativeSqliteAdapter): To
             if (input.rollbackOnError) {
               throw error;
             }
-            
+
             if (transactionStarted || savepointCreated) {
               if (!adapter.getDatabase().inTransaction) {
                 results.push({
                   statement: "ABORTED",
                   error: "Transaction was automatically aborted by SQLite. Halting further execution.",
                 });
-                throw new TransactionError("Transaction aborted by SQLite", "TRANSACTION_ABORTED", { cause: error instanceof Error ? error : new Error(String(error)) });
+                throw new TransactionError(
+                  "Transaction aborted by SQLite",
+                  "TRANSACTION_ABORTED",
+                  { cause: error instanceof Error ? error : new Error(String(error)) },
+                );
               }
             }
-            
+
             success = false;
           }
         }
@@ -191,50 +299,23 @@ export function createExecuteInTransactionTool(adapter: NativeSqliteAdapter): To
           }
         }
 
-        if (results.length > 50) {
-          const originalLength = results.length;
-          const errors = results.filter(r => r.error);
-          
-          if (errors.length > 0) {
-            const successes = results.filter(r => !r.error);
-            results.length = 0;
-            if (errors.length >= 50) {
-              results.push(...errors.slice(0, 50));
-              results.push({
-                statement: "TRUNCATED",
-                error: `Results array truncated. Omitted ${originalLength - 50} results. Showing only errors.`,
-              });
-            } else {
-              const successesToKeep = 49 - errors.length;
-              results.push(...successes.slice(0, successesToKeep));
-              results.push({
-                statement: "TRUNCATED",
-                error: `Results array truncated. Omitted ${originalLength - errors.length - successesToKeep} successful results.`,
-              });
-              results.push(...errors);
-            }
-          } else {
-            const omitted = originalLength - 50;
-            results.splice(50);
-            results.push({
-              statement: "TRUNCATED",
-              error: `Results array truncated. Omitted ${omitted} results to conserve payload size.`,
-            });
-          }
-        }
+        truncateTransactionResults(results);
 
         return {
           success,
-          ...(success ? {} : {
-            error: "Transaction completed with errors",
-            code: "TRANSACTION_ERROR",
-            category: "query",
-            recoverable: false,
-          }),
+          ...(success
+            ? {}
+            : {
+                error: "Transaction completed with errors",
+                code: "TRANSACTION_ERROR",
+                category: "query",
+                suggestion: "Inspect the individual statement results for specific error messages.",
+                recoverable: false,
+              }),
           message: success
             ? "Transaction completed successfully"
             : "Transaction completed with errors",
-          statementsExecuted: input.statements.length,
+          statementsExecuted: executedCount,
           results,
         };
       } catch (error: unknown) {
@@ -243,16 +324,24 @@ export function createExecuteInTransactionTool(adapter: NativeSqliteAdapter): To
           try {
             if (adapter.getDatabase().inTransaction) {
               adapter.rollbackTransaction();
+            } else {
+              adapter.clearSchemaCache();
+              adapter.emit("schemaChanged");
             }
           } catch (rbError) {
             rollbackFailure =
               rbError instanceof Error ? rbError.message : String(rbError);
           }
-        } else if (savepointCreated && input.rollbackOnError) {
+        } else if (savepointCreated) {
           try {
             if (adapter.getDatabase().inTransaction) {
-              adapter.rollbackToSavepoint(savepointName);
-              adapter.releaseSavepoint(savepointName);
+              if (input.rollbackOnError) {
+                adapter.rollbackToSavepoint(savepointName);
+                adapter.releaseSavepoint(savepointName);
+              }
+            } else {
+              adapter.clearSchemaCache();
+              adapter.emit("schemaChanged");
             }
           } catch (rbError) {
             rollbackFailure =
@@ -261,7 +350,7 @@ export function createExecuteInTransactionTool(adapter: NativeSqliteAdapter): To
         }
         const message = error instanceof Error ? error.message : String(error);
         const formatted = formatHandlerError(error);
-        let rollbackMessage = savepointCreated 
+        let rollbackMessage = savepointCreated
           ? `Savepoint rolled back: ${message}`
           : `Transaction rolled back: ${message}`;
         if (rollbackFailure) {
@@ -270,47 +359,16 @@ export function createExecuteInTransactionTool(adapter: NativeSqliteAdapter): To
           rollbackMessage = `Transaction failed to start: ${message}`;
         }
 
-        const totalExecuted = results.length;
-        if (results.length > 50) {
-          const originalLength = results.length;
-          const errors = results.filter(r => r.error);
-          
-          if (errors.length > 0) {
-            const successes = results.filter(r => !r.error);
-            results.length = 0;
-            if (errors.length >= 50) {
-              results.push(...errors.slice(0, 50));
-              results.push({
-                statement: "TRUNCATED",
-                error: `Results array truncated. Omitted ${originalLength - 50} results. Showing only errors.`,
-              });
-            } else {
-              const successesToKeep = 49 - errors.length;
-              results.push(...successes.slice(0, successesToKeep));
-              results.push({
-                statement: "TRUNCATED",
-                error: `Results array truncated. Omitted ${originalLength - errors.length - successesToKeep} successful results.`,
-              });
-              results.push(...errors);
-            }
-          } else {
-            const omitted = originalLength - 50;
-            results.splice(50);
-            results.push({
-              statement: "TRUNCATED",
-              error: `Results array truncated. Omitted ${omitted} results to conserve payload size.`,
-            });
-          }
-        }
+        truncateTransactionResults(results);
 
         return {
           ...formatted,
           error: formatted.error ?? rollbackMessage,
           message: rollbackMessage,
-          statementsExecuted: totalExecuted,
+          statementsExecuted: executedCount,
           results,
         };
       }
     },
-    };
+  };
 }

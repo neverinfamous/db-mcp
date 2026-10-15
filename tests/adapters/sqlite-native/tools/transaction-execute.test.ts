@@ -1,0 +1,338 @@
+/**
+ * Transaction Execute Tool Tests
+ *
+ * Tests for sqlite_transaction_execute tool in native adapter.
+ */
+
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { getTransactionTools } from "../../../../src/adapters/sqlite-native/tools/transactions.js";
+import { NativeSqliteAdapter } from "../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
+import { createSqliteApi } from "../../../../src/codemode/api.js";
+import type {
+  RequestContext,
+  ToolDefinition,
+} from "../../../../src/types/index.js";
+
+describe("sqlite_transaction_execute", () => {
+  let adapter: NativeSqliteAdapter;
+  let tools: ToolDefinition[];
+  let mockContext: RequestContext;
+
+  const getExecuteTool = () =>
+    tools.find((t) => t.name === "sqlite_transaction_execute")!;
+
+  beforeEach(async () => {
+    adapter = new NativeSqliteAdapter();
+    await adapter.connect({ type: "sqlite", connectionString: ":memory:" });
+
+    await adapter.executeWriteQuery(
+      "CREATE TABLE test_txn (id INTEGER PRIMARY KEY, value TEXT UNIQUE)",
+    );
+
+    tools = getTransactionTools(adapter);
+    mockContext = {
+      requestId: "test-req-exec-1",
+      timestamp: new Date(),
+    };
+
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  afterEach(async () => {
+    if (adapter.isConnected()) {
+      await adapter.disconnect();
+    }
+    vi.restoreAllMocks();
+  });
+
+  it("should execute multiple statements in a transaction", async () => {
+    const result = (await getExecuteTool().handler(
+      {
+        statements: [
+          "INSERT INTO test_txn (value) VALUES ('one')",
+          "INSERT INTO test_txn (value) VALUES ('two')",
+        ],
+      },
+      mockContext,
+    )) as {
+      success: boolean;
+      statementsExecuted: number;
+      results: unknown[];
+    };
+
+    expect(result.success).toBe(true);
+    expect(result.statementsExecuted).toBe(2);
+    expect(result.results).toHaveLength(2);
+
+    const check = await adapter.executeReadQuery(
+      "SELECT COUNT(*) as cnt FROM test_txn",
+    );
+    expect(check.rows?.[0]?.cnt).toBe(2);
+  });
+
+  it("should handle SELECT statements and return rows", async () => {
+    await adapter.executeWriteQuery(
+      "INSERT INTO test_txn (value) VALUES ('existing')",
+    );
+
+    const result = (await getExecuteTool().handler(
+      {
+        statements: ["SELECT * FROM test_txn"],
+      },
+      mockContext,
+    )) as {
+      success: boolean;
+      results: { rowCount: number; rows?: { value: string }[] }[];
+    };
+
+    expect(result.success).toBe(true);
+    expect(result.results[0].rowCount).toBe(1);
+    expect(result.results[0].rows).toBeDefined();
+    expect(result.results[0].rows?.[0]?.value).toBe("existing");
+  });
+
+  it("should route comment-prefixed SELECT, CTE SELECT, VALUES, and PRAGMA function reads to executeReadQuery", async () => {
+    await adapter.executeWriteQuery(
+      "INSERT INTO test_txn (value) VALUES ('r1')",
+    );
+
+    const result = (await getExecuteTool().handler(
+      {
+        statements: [
+          "/* comment */ SELECT * FROM test_txn",
+          "WITH cte AS (SELECT value FROM test_txn) SELECT * FROM cte",
+          "VALUES (1, 'a'), (2, 'b')",
+          "PRAGMA table_info('test_txn')",
+        ],
+      },
+      mockContext,
+    )) as {
+      success: boolean;
+      results: {
+        rowCount?: number;
+        rowsAffected?: number;
+        rows?: Record<string, unknown>[];
+      }[];
+    };
+
+    expect(result.success).toBe(true);
+    expect(result.results).toHaveLength(4);
+    for (const entry of result.results) {
+      expect(entry.rowsAffected).toBeUndefined();
+      expect(entry.rows).toBeDefined();
+    }
+    expect(result.results[0].rowCount).toBe(1);
+    expect(result.results[1].rowCount).toBe(1);
+    expect(result.results[2].rowCount).toBe(2);
+    expect(result.results[3].rowCount).toBe(2);
+  });
+
+  it("should rollback on error when rollbackOnError is true", async () => {
+    const result = (await getExecuteTool().handler(
+      {
+        statements: [
+          "INSERT INTO test_txn (value) VALUES ('will_rollback')",
+          "INSERT INTO nonexistent_table (x) VALUES (1)",
+        ],
+        rollbackOnError: true,
+      },
+      mockContext,
+    )) as { success: boolean; message: string };
+
+    expect(result.success).toBe(false);
+    expect(result.message).toContain("rolled back");
+
+    const check = await adapter.executeReadQuery(
+      "SELECT COUNT(*) as cnt FROM test_txn",
+    );
+    expect(check.rows?.[0]?.cnt).toBe(0);
+  });
+
+  it("should continue on error when rollbackOnError is false", async () => {
+    const result = (await getExecuteTool().handler(
+      {
+        statements: [
+          "INSERT INTO test_txn (value) VALUES ('success')",
+          "INSERT INTO nonexistent_table (x) VALUES (1)",
+          "INSERT INTO test_txn (value) VALUES ('also_success')",
+        ],
+        rollbackOnError: false,
+      },
+      mockContext,
+    )) as {
+      success: boolean;
+      message: string;
+      results: { error?: string }[];
+    };
+
+    expect(result.success).toBe(false);
+    expect(result.message).toContain("completed with errors");
+    expect(result.results).toHaveLength(3);
+    expect(result.results[1].error).toBeDefined();
+
+    const check = await adapter.executeReadQuery(
+      "SELECT COUNT(*) as cnt FROM test_txn",
+    );
+    expect(check.rows?.[0]?.cnt).toBe(2);
+  });
+
+  it("should accept queries, sql, query, statement, and rollbackOnError aliases", async () => {
+    const res1 = (await getExecuteTool().handler(
+      {
+        queries: ["INSERT INTO test_txn (value) VALUES ('q1')"],
+        rollback_on_error: "false",
+      },
+      mockContext,
+    )) as { success: boolean; statementsExecuted: number };
+    expect(res1.success).toBe(true);
+    expect(res1.statementsExecuted).toBe(1);
+
+    const res2 = (await getExecuteTool().handler(
+      {
+        sql: "INSERT INTO test_txn (value) VALUES ('q2')",
+        atomic: "true",
+      },
+      mockContext,
+    )) as { success: boolean; statementsExecuted: number };
+    expect(res2.success).toBe(true);
+    expect(res2.statementsExecuted).toBe(1);
+  });
+
+  it("should pre-validate empty, comment-only, and stacked statements before executing any statement", async () => {
+    const emptyRes = (await getExecuteTool().handler(
+      { statements: ["   ", "-- comment only"] },
+      mockContext,
+    )) as { success: boolean; code?: string };
+    expect(emptyRes.success).toBe(false);
+    expect(emptyRes.code).toBe("EMPTY_STATEMENT");
+
+    const dangerousRes = (await getExecuteTool().handler(
+      {
+        statements: [
+          "INSERT INTO test_txn (value) VALUES ('should_not_execute')",
+          "SELECT 1; DROP TABLE test_txn",
+        ],
+        rollbackOnError: false,
+      },
+      mockContext,
+    )) as { success: boolean; code?: string };
+    expect(dangerousRes.success).toBe(false);
+    expect(dangerousRes.code).toBe("DB_DANGEROUS_PATTERN");
+
+    const stackedRes = (await getExecuteTool().handler(
+      {
+        statements: [
+          "INSERT INTO test_txn (value) VALUES ('should_not_execute')",
+          "SELECT 1; SELECT 2",
+        ],
+        rollbackOnError: false,
+      },
+      mockContext,
+    )) as { success: boolean; code?: string };
+    expect(stackedRes.success).toBe(false);
+    expect(stackedRes.code).toBe("DB_DANGEROUS_PATTERN");
+
+    const check = await adapter.executeReadQuery(
+      "SELECT COUNT(*) as cnt FROM test_txn",
+    );
+    expect(check.rows?.[0]?.cnt).toBe(0);
+  });
+
+  it("should not inflate statementsExecuted with synthetic ABORTED marker and should clear schema cache on OR ROLLBACK abort", async () => {
+    const clearSpy = vi.spyOn(adapter, "clearSchemaCache");
+    await adapter.executeWriteQuery(
+      "INSERT INTO test_txn (id, value) VALUES (1, 'dup')",
+    );
+
+    const result = (await getExecuteTool().handler(
+      {
+        statements: [
+          "ALTER TABLE test_txn ADD COLUMN extra_col TEXT",
+          "INSERT OR ROLLBACK INTO test_txn (id, value) VALUES (1, 'dup')",
+          "INSERT INTO test_txn (id, value) VALUES (2, 'unreached')",
+        ],
+        rollbackOnError: false,
+      },
+      mockContext,
+    )) as {
+      success: boolean;
+      statementsExecuted: number;
+      results: { statement: string; error?: string }[];
+    };
+
+    expect(result.success).toBe(false);
+    expect(result.statementsExecuted).toBe(2);
+    expect(result.results).toHaveLength(3);
+    expect(result.results[2].statement).toBe("ABORTED");
+    expect(clearSpy).toHaveBeenCalled();
+  });
+
+  it("should truncate long statement text in results", async () => {
+    const longStatement =
+      "INSERT INTO test_txn (value) VALUES ('" + "x".repeat(200) + "')";
+
+    const result = (await getExecuteTool().handler(
+      {
+        statements: [longStatement],
+      },
+      mockContext,
+    )) as { success: boolean; results: { statement: string }[] };
+
+    expect(result.success).toBe(true);
+    expect(result.results[0].statement.length).toBeLessThanOrEqual(103);
+    expect(result.results[0].statement).toContain("...");
+  });
+
+  it("should handle rollback failure when transaction fails to start", async () => {
+    vi.spyOn(adapter, "beginTransaction").mockImplementation(() => {
+      throw new Error("Cannot start transaction");
+    });
+
+    const result = (await getExecuteTool().handler(
+      { statements: ["SELECT 1"] },
+      mockContext,
+    )) as { success: boolean; message: string };
+
+    expect(result.success).toBe(false);
+    expect(result.message).toContain(
+      "Transaction failed to start: Cannot start transaction",
+    );
+  });
+
+  it("should handle rollback failure during rollback", async () => {
+    vi.spyOn(adapter, "rollbackTransaction").mockImplementation(() => {
+      throw new Error("Rollback exploded");
+    });
+
+    const result = (await getExecuteTool().handler(
+      { statements: ["INVALID SYNTAX"] },
+      mockContext,
+    )) as { success: boolean; message: string };
+
+    expect(result.success).toBe(false);
+    expect(result.message).toContain("rollback error: Rollback exploded");
+  });
+
+  it("should support multi-string positional arguments and rollback_to alias in Code Mode API", async () => {
+    const api = createSqliteApi(tools);
+
+    const execRes = (await api.transactions["execute"]?.(
+      "INSERT INTO test_txn (value) VALUES ('cm1')",
+      "INSERT INTO test_txn (value) VALUES ('cm2')",
+      false,
+    )) as { success: boolean; statementsExecuted: number };
+    expect(execRes.success).toBe(true);
+    expect(execRes.statementsExecuted).toBe(2);
+
+    await api.transactions["begin"]?.();
+    await api.transactions["savepoint"]?.("sp_cm");
+    const rbRes = (await api.transactions["rollback_to"]?.("sp_cm")) as {
+      success: boolean;
+      savepoint: string;
+    };
+    expect(rbRes.success).toBe(true);
+    expect(rbRes.savepoint).toBe("sp_cm");
+    await api.transactions["rollback"]?.();
+  });
+});
+

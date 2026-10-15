@@ -633,6 +633,39 @@ function normalizeParams(
     return result;
   }
 
+  if (
+    (methodName === "execute" ||
+      (methodName === "exec" && groupName !== "core") ||
+      scopedKey === "transactions.execute" ||
+      scopedKey === "transactions.exec") &&
+    typeof args[0] === "string" &&
+    typeof args[1] === "string"
+  ) {
+    const stmts: string[] = [];
+    const result: Record<string, unknown> = { statements: stmts };
+    for (let i = 0; i < args.length; i++) {
+      const a = args[i];
+      if (typeof a === "string") {
+        stmts.push(a);
+      } else if (
+        typeof a === "boolean" &&
+        result["rollbackOnError"] === undefined
+      ) {
+        result["rollbackOnError"] = a;
+      } else if (i === args.length - 1 && isRecord(a)) {
+        for (const [k, v] of Object.entries(a)) {
+          const camelKey = k.replace(/_([a-z])/g, (_, letter: string) =>
+            letter.toUpperCase(),
+          );
+          if (camelKey !== "statements") {
+            result[camelKey] = v;
+          }
+        }
+      }
+    }
+    return result;
+  }
+
   // Array mapping — map positional args to named params
   const result: Record<string, unknown> = {};
   const objectParams = new Set(["data", "value", "sets", "otherColumns", "mergeData", "metadata", "json", "filterPaths", "parameters", "params", "additionalData", "conditions", "baseline", "target"]);

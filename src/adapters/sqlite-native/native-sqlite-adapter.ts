@@ -65,6 +65,7 @@ import { isDDL } from "../sqlite-helpers.js";
 
 // Query execution logic (extracted for modularity)
 import {
+  isNativeReadQuery,
   nativeExecuteRead,
   nativeExecuteWrite,
 } from "./native-query-executor.js";
@@ -218,32 +219,32 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
   ): Promise<QueryResult> {
     this.ensureConnected();
     this.validateQuery(sql, false);
-    const result = await nativeExecuteWrite(this.ensureDb(), sql, params, log);
+    const db = this.ensureDb();
+    const wasInTransaction = db.inTransaction;
+    try {
+      const result = await nativeExecuteWrite(db, sql, params, log);
 
-    // Auto-invalidate schema cache on DDL operations
-    if (isDDL(sql)) {
-      this.clearSchemaCache();
-      this.emit("schemaChanged");
+      // Auto-invalidate schema cache on DDL operations or automatic transaction rollback
+      if (isDDL(sql) || (wasInTransaction && !db.inTransaction)) {
+        this.clearSchemaCache();
+        this.emit("schemaChanged");
+      }
+
+      return result;
+    } catch (error: unknown) {
+      if (wasInTransaction && !db.inTransaction) {
+        this.clearSchemaCache();
+        this.emit("schemaChanged");
+      }
+      throw error;
     }
-
-    return result;
   }
 
   /**
    * Execute any query
    */
   override async executeQuery(sql: string, params?: unknown[] | Record<string, unknown>): Promise<QueryResult> {
-    const trimmed = sql.trim().toUpperCase();
-
-    // PRAGMAs that mutate state must go through write validation
-    if (trimmed.startsWith("PRAGMA")) {
-      if (sql.includes("=") || sql.includes("(")) {
-        return this.executeWriteQuery(sql, params);
-      }
-      return this.executeReadQuery(sql, params);
-    }
-
-    if (trimmed.startsWith("SELECT") || trimmed.startsWith("EXPLAIN")) {
+    if (isNativeReadQuery(sql)) {
       return this.executeReadQuery(sql, params);
     }
     return this.executeWriteQuery(sql, params);
@@ -428,23 +429,25 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
    * Execute raw SQL and return results (for tools)
    */
   async rawQuery(sql: string, params?: unknown[] | Record<string, unknown>): Promise<QueryResult> {
-    const trimmed = sql.trim().toUpperCase();
-    if (
-      trimmed.startsWith("SELECT") ||
-      trimmed.startsWith("EXPLAIN") ||
-      (trimmed.startsWith("PRAGMA") && !sql.includes("=") && !sql.includes("("))
-    ) {
-      return await nativeExecuteRead(this.ensureDb(), sql, params, log);
+    const db = this.ensureDb();
+    if (isNativeReadQuery(sql)) {
+      return await nativeExecuteRead(db, sql, params, log);
     }
-    const result = await nativeExecuteWrite(this.ensureDb(), sql, params, log);
-    
-    // Auto-invalidate schema cache on DDL operations executed via rawQuery
-    if (isDDL(sql)) {
-      this.clearSchemaCache();
-      this.emit("schemaChanged");
+    const wasInTransaction = db.inTransaction;
+    try {
+      const result = await nativeExecuteWrite(db, sql, params, log);
+      if (isDDL(sql) || (wasInTransaction && !db.inTransaction)) {
+        this.clearSchemaCache();
+        this.emit("schemaChanged");
+      }
+      return result;
+    } catch (error: unknown) {
+      if (wasInTransaction && !db.inTransaction) {
+        this.clearSchemaCache();
+        this.emit("schemaChanged");
+      }
+      throw error;
     }
-    
-    return result;
   }
 
   /**

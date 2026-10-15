@@ -355,155 +355,34 @@ describe("Transaction Tools", () => {
       expect(result.success).toBe(false);
       expect(result.code).toBe("SAVEPOINT_NOT_FOUND");
     });
-  });
 
-  describe("sqlite_transaction_execute", () => {
-    const getExecuteTool = () =>
-      tools.find((t) => t.name === "sqlite_transaction_execute")!;
+    it("should accept target and to aliases and fallback when name is whitespace", async () => {
+      adapter.beginTransaction();
+      await getSavepointTool().handler({ name: "sp_target" }, mockContext);
 
-    it("should execute multiple statements in a transaction", async () => {
-      const result = (await getExecuteTool().handler(
-        {
-          statements: [
-            "INSERT INTO test_txn (value) VALUES ('one')",
-            "INSERT INTO test_txn (value) VALUES ('two')",
-          ],
-        },
+      const res1 = (await getRollbackToTool().handler(
+        { target: "sp_target" },
         mockContext,
-      )) as {
-        success: boolean;
-        statementsExecuted: number;
-        results: unknown[];
-      };
+      )) as { success: boolean; savepoint: string };
+      expect(res1.success).toBe(true);
+      expect(res1.savepoint).toBe("sp_target");
 
-      expect(result.success).toBe(true);
-      expect(result.statementsExecuted).toBe(2);
-      expect(result.results).toHaveLength(2);
-
-      // Verify both were committed
-      const check = await adapter.executeReadQuery(
-        "SELECT COUNT(*) as cnt FROM test_txn",
-      );
-      expect(check.rows?.[0]?.cnt).toBe(2);
-    });
-
-    it("should handle SELECT statements and return rows", async () => {
-      await adapter.executeWriteQuery(
-        "INSERT INTO test_txn (value) VALUES ('existing')",
-      );
-
-      const result = (await getExecuteTool().handler(
-        {
-          statements: ["SELECT * FROM test_txn"],
-        },
+      const res2 = (await getRollbackToTool().handler(
+        { to: '"sp_target"' },
         mockContext,
-      )) as {
-        success: boolean;
-        results: { rowCount: number; rows?: { value: string }[] }[];
-      };
+      )) as { success: boolean; savepoint: string };
+      expect(res2.success).toBe(true);
+      expect(res2.savepoint).toBe("sp_target");
 
-      expect(result.success).toBe(true);
-      expect(result.results[0].rowCount).toBe(1);
-      expect(result.results[0].rows).toBeDefined();
-      expect(result.results[0].rows?.[0]?.value).toBe("existing");
-    });
-
-    it("should rollback on error when rollbackOnError is true", async () => {
-      // First insert should work, second should fail, all should be rolled back
-      const result = (await getExecuteTool().handler(
-        {
-          statements: [
-            "INSERT INTO test_txn (value) VALUES ('will_rollback')",
-            "INSERT INTO nonexistent_table (x) VALUES (1)",
-          ],
-          rollbackOnError: true,
-        },
+      const res3 = (await getRollbackToTool().handler(
+        { name: "   ", savepoint: "sp_target" },
         mockContext,
-      )) as { success: boolean; message: string };
+      )) as { success: boolean; savepoint: string };
+      expect(res3.success).toBe(true);
+      expect(res3.savepoint).toBe("sp_target");
 
-      expect(result.success).toBe(false);
-      expect(result.message).toContain("rolled back");
-
-      // Verify nothing was committed
-      const check = await adapter.executeReadQuery(
-        "SELECT COUNT(*) as cnt FROM test_txn",
-      );
-      expect(check.rows?.[0]?.cnt).toBe(0);
-    });
-
-    it("should continue on error when rollbackOnError is false", async () => {
-      const result = (await getExecuteTool().handler(
-        {
-          statements: [
-            "INSERT INTO test_txn (value) VALUES ('success')",
-            "INSERT INTO nonexistent_table (x) VALUES (1)",
-            "INSERT INTO test_txn (value) VALUES ('also_success')",
-          ],
-          rollbackOnError: false,
-        },
-        mockContext,
-      )) as {
-        success: boolean;
-        message: string;
-        results: { error?: string }[];
-      };
-
-      expect(result.success).toBe(false);
-      expect(result.message).toContain("completed with errors");
-      expect(result.results).toHaveLength(3);
-      expect(result.results[1].error).toBeDefined();
-
-      // First and third should be committed
-      const check = await adapter.executeReadQuery(
-        "SELECT COUNT(*) as cnt FROM test_txn",
-      );
-      expect(check.rows?.[0]?.cnt).toBe(2);
-    });
-
-    it("should truncate long statement text in results", async () => {
-      const longStatement =
-        "INSERT INTO test_txn (value) VALUES ('" + "x".repeat(200) + "')";
-
-      const result = (await getExecuteTool().handler(
-        {
-          statements: [longStatement],
-        },
-        mockContext,
-      )) as { success: boolean; results: { statement: string }[] };
-
-      expect(result.success).toBe(true);
-      expect(result.results[0].statement.length).toBeLessThanOrEqual(103); // 100 + "..."
-      expect(result.results[0].statement).toContain("...");
-    });
-
-    it("should handle rollback failure when transaction fails to start", async () => {
-      // Mock beginTransaction to throw
-      vi.spyOn(adapter, "beginTransaction").mockImplementation(() => {
-        throw new Error("Cannot start transaction");
-      });
-
-      const result = (await getExecuteTool().handler(
-        { statements: ["SELECT 1"] },
-        mockContext,
-      )) as { success: boolean; message: string };
-
-      expect(result.success).toBe(false);
-      expect(result.message).toContain("Transaction failed to start: Cannot start transaction");
-    });
-
-    it("should handle rollback failure during rollback", async () => {
-      // Allow beginTransaction but make rollbackTransaction fail
-      vi.spyOn(adapter, "rollbackTransaction").mockImplementation(() => {
-        throw new Error("Rollback exploded");
-      });
-
-      const result = (await getExecuteTool().handler(
-        { statements: ["INVALID SYNTAX"] },
-        mockContext,
-      )) as { success: boolean; message: string };
-
-      expect(result.success).toBe(false);
-      expect(result.message).toContain("rollback error: Rollback exploded");
+      adapter.rollbackTransaction();
     });
   });
 });
+

@@ -8,10 +8,45 @@
 import type { Database as BetterSqliteDb } from "better-sqlite3";
 import type { QueryResult } from "../../types/index.js";
 import type { ModuleLogger } from "../../utils/logger/index.js";
-import { normalizeSqliteParams } from "../sqlite-helpers.js";
+import { normalizeSqliteParams, stripSqlComments } from "../sqlite-helpers.js";
+import { extractMainStatementAfterWith } from "../query-validation.js";
 import { translateSqliteError } from "../sqlite/query-executor.js";
 import { ValidationError } from "../../utils/errors/index.js";
 import { isRecord } from "../../utils/type-guards.js";
+
+const READ_ONLY_PRAGMA_FN_PATTERN =
+  /^\s*PRAGMA\s+(?:(?:["'`[]?[\w_]+["'`\]]?)\s*\.\s*)?["'`[]?(?:table_info|table_xinfo|table_list|index_list|index_info|index_xinfo|foreign_key_list|foreign_key_check|integrity_check|quick_check|database_list|compile_options|function_list|module_list|pragma_list|collation_list)["'`\]]?\s*\(/i;
+
+/**
+ * Determine whether a SQL string is a read-only query (SELECT, EXPLAIN, VALUES,
+ * WITH ... SELECT/VALUES, or read-only PRAGMA) after stripping leading SQL comments.
+ */
+export function isNativeReadQuery(sql: string): boolean {
+  const cleanSql = stripSqlComments(sql).trim();
+  const cleanUpper = cleanSql.toUpperCase();
+
+  if (cleanUpper.startsWith("PRAGMA")) {
+    if (cleanSql.includes("=") || cleanSql.includes("(")) {
+      return READ_ONLY_PRAGMA_FN_PATTERN.test(cleanSql);
+    }
+    return true;
+  }
+
+  if (
+    cleanUpper.startsWith("SELECT") ||
+    cleanUpper.startsWith("EXPLAIN") ||
+    cleanUpper.startsWith("VALUES")
+  ) {
+    return true;
+  }
+
+  if (cleanUpper.startsWith("WITH")) {
+    const mainStmt = extractMainStatementAfterWith(cleanSql);
+    return mainStmt !== null && /^\s*(?:SELECT|VALUES)\b/i.test(mainStmt);
+  }
+
+  return false;
+}
 
 /**
  * Execute a read query against a better-sqlite3 Database.
@@ -133,12 +168,7 @@ export function nativeExecuteGeneral(
   params: unknown[] | Record<string, unknown> | undefined,
   log: ModuleLogger,
 ): Promise<QueryResult> {
-  const trimmed = sql.trim().toUpperCase();
-  if (
-    trimmed.startsWith("SELECT") ||
-    trimmed.startsWith("PRAGMA") ||
-    trimmed.startsWith("EXPLAIN")
-  ) {
+  if (isNativeReadQuery(sql)) {
     return nativeExecuteRead(db, sql, params, log);
   }
   return nativeExecuteWrite(db, sql, params, log);
