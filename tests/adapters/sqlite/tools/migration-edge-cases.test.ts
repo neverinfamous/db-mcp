@@ -405,6 +405,74 @@ describe("Migration Tools Edge Cases", () => {
       expect(res.success).toBe(false);
       expect(res.code).toBe("VALIDATION_ERROR");
     });
+
+    it("should support rolledBack/rolled-back status coercion and source_system/source aliases in migrationHistory", async () => {
+      await tools.get("sqlite_migration_apply")?.({
+        version: "1.0.0-hist",
+        migrationSql: "CREATE TABLE hist_t1 (id INT)",
+        rollbackSql: "DROP TABLE hist_t1",
+        sourceSystem: "  agent  ",
+      });
+      await tools.get("sqlite_migration_rollback")?.({
+        version: "1.0.0-hist",
+      });
+
+      const byCamelStatus = (await tools.get("sqlite_migration_history")?.({
+        status: "rolledBack",
+        source_system: "agent",
+      })) as {
+        success: boolean;
+        total: number;
+        records: { version: string; status: string }[];
+      };
+      expect(byCamelStatus.success).toBe(true);
+      expect(byCamelStatus.total).toBe(1);
+      expect(byCamelStatus.records[0]?.status).toBe("rolled_back");
+
+      const byHyphenStatus = (await tools.get("sqlite_migration_history")?.({
+        status: " ROLLED-BACK ",
+        source: "  agent ",
+        compact: "true",
+        limit: "5",
+      })) as {
+        success: boolean;
+        total: number;
+        records: Record<string, unknown>[];
+      };
+      expect(byHyphenStatus.success).toBe(true);
+      expect(byHyphenStatus.total).toBe(1);
+      expect(byHyphenStatus.records[0]).not.toHaveProperty("migrationHash");
+      expect(byHyphenStatus.records[0]).not.toHaveProperty("sourceSystem");
+    });
+
+    it("should order latestVersion chronologically via julianday(applied_at) and exclude blank sourceSystems in migrationStatus", async () => {
+      await tools.get("sqlite_migration_record")?.({
+        version: "1.0.0-blank-src",
+        sql: "CREATE TABLE src_t1 (id INT)",
+        sourceSystem: "   ",
+        appliedAt: "2025-01-01T10:00:00Z",
+      });
+
+      // Manually insert a row with space-separated SQLite timestamp that is 2 hours LATER than 10:00:00Z
+      // (ASCII ' ' < 'T', so naive string sort would rank 10:00:00Z above 12:00:00)
+      await adapter.executeQuery(
+        `INSERT INTO "main"."_mcp_migrations" (version, migration_sql, migration_hash, source_system, applied_at, status)
+         VALUES ('2.0.0-space-ts', 'CREATE TABLE src_t2 (id INT)', 'hash_space_ts', '', '2025-01-01 12:00:00', 'recorded')`,
+      );
+
+      const status = (await tools.get("sqlite_migration_status")?.({})) as {
+        success: boolean;
+        latestVersion: string;
+        sourceSystems: string[];
+        counts: { total: number; recorded: number };
+      };
+      expect(status.success).toBe(true);
+      expect(status.latestVersion).toBe("2.0.0-space-ts");
+      expect(status.sourceSystems).toEqual(["manual"]);
+      expect(status.counts.total).toBe(2);
+      expect(status.counts.recorded).toBe(2);
+    });
   });
 });
+
 

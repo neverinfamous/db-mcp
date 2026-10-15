@@ -3,12 +3,18 @@ import { ErrorFieldsMixin } from "./error-mixin.js";
 
 const coerceEnumValues =
   (allowed: readonly string[]) =>
-  (val: unknown): unknown =>
-    typeof val === "string"
-      ? allowed.includes(val.trim().toLowerCase())
-        ? val.trim().toLowerCase()
-        : val
-      : val;
+  (val: unknown): unknown => {
+    if (typeof val !== "string") return val;
+    const normalized = val.trim().toLowerCase();
+    if (allowed.includes(normalized)) return normalized;
+    if (
+      (normalized === "rolledback" || normalized === "rolled-back") &&
+      allowed.includes("rolled_back")
+    ) {
+      return "rolled_back";
+    }
+    return val;
+  };
 
 const coerceNumber = (val: unknown): unknown => {
   if (typeof val === "string") {
@@ -363,6 +369,27 @@ export const MigrationRollbackValidationSchema = z.preprocess(
   }),
 );
 
+function normalizeMigrationHistoryInput(val: unknown): unknown {
+  if (val === null || typeof val !== "object" || Array.isArray(val)) return val;
+  const aliasMap: Record<string, string> = {
+    source_system: "sourceSystem",
+    source: "sourceSystem",
+  };
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(val)) {
+    if (!(k in aliasMap)) {
+      out[k] = v;
+    }
+  }
+  for (const [k, v] of Object.entries(val)) {
+    const canonical = aliasMap[k];
+    if (canonical !== undefined && out[canonical] === undefined) {
+      out[canonical] = v;
+    }
+  }
+  return out;
+}
+
 export const MigrationHistorySchema = z
   .object({
     status: z.preprocess(
@@ -390,6 +417,11 @@ export const MigrationHistorySchema = z
   .strict()
   .default({});
 
+export const MigrationHistoryValidationSchema = z.preprocess(
+  normalizeMigrationHistoryInput,
+  MigrationHistorySchema,
+);
+
 export const MigrationStatusSchema = z.object({}).strict().default({});
 
 // =============================================================================
@@ -410,4 +442,7 @@ export type MigrationRollbackValidationInput = z.infer<
   typeof MigrationRollbackValidationSchema
 >;
 export type MigrationHistoryInput = z.infer<typeof MigrationHistorySchema>;
+export type MigrationHistoryValidationInput = z.infer<
+  typeof MigrationHistoryValidationSchema
+>;
 export type MigrationStatusInput = z.infer<typeof MigrationStatusSchema>;

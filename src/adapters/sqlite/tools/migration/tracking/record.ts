@@ -108,6 +108,7 @@ export function createMigrationRecordTool(
         }
 
         const formattedAppliedAt = input.appliedAt ? new Date(input.appliedAt.trim()).toISOString() : undefined;
+        const normalizedSourceSystem = input.sourceSystem?.trim() || undefined;
         let record;
         try {
           if (existingId !== undefined) {
@@ -131,7 +132,7 @@ export function createMigrationRecordTool(
                 input.rollbackSql !== undefined ? 1 : 0,
                 input.rollbackSql || null,
                 hash,
-                input.sourceSystem ?? null, // use null instead of manual so COALESCE works
+                normalizedSourceSystem ?? null, // use null instead of manual so COALESCE works
                 input.appliedBy !== undefined ? 1 : 0,
                 input.appliedBy ?? null,
                 formattedAppliedAt ?? null,
@@ -150,7 +151,7 @@ export function createMigrationRecordTool(
                 actualSql,
                 input.rollbackSql || null,
                 hash,
-                input.sourceSystem ?? "manual",
+                normalizedSourceSystem ?? "manual",
                 input.appliedBy ?? null,
                 ...(formattedAppliedAt ? [formattedAppliedAt] : []),
               ],

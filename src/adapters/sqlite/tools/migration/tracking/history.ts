@@ -7,6 +7,7 @@ import { readOnly } from "../../../../../utils/annotations.js";
 import { formatHandlerError, ConfigurationError } from "../../../../../utils/errors/index.js";
 import {
   MigrationHistorySchema,
+  MigrationHistoryValidationSchema,
   MigrationHistoryOutputSchema,
 } from "../../../schemas/migration.js";
 import {
@@ -30,7 +31,7 @@ export function createMigrationHistoryTool(
     handler: async (params: unknown, _context: RequestContext) => {
       try {
         const queryParams: unknown[] = [];
-        const input = MigrationHistorySchema.parse(params);
+        const input = MigrationHistoryValidationSchema.parse(params);
         if (!(await isMigrationTableInitialized(adapter))) {
           return formatHandlerError(
             new ConfigurationError(
@@ -53,7 +54,7 @@ export function createMigrationHistoryTool(
         }
         if (input.sourceSystem !== undefined) {
           conditions.push("source_system = ?");
-          queryParams.push(input.sourceSystem);
+          queryParams.push(input.sourceSystem.trim());
         }
 
         if (conditions.length > 0) {

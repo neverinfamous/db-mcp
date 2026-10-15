@@ -1190,7 +1190,12 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
   "migration.rollback": ["id", "version", "dryRun"],
   "migration.undo": ["id", "version", "dryRun"],
   "migration.migrationRollback": ["id", "version", "dryRun"],
-  migrationHistory: ["status", "limit", "offset"],
+  migrationHistory: ["status", "limit", "offset", "compact"],
+  history: ["status", "limit", "offset", "compact"],
+  log: ["status", "limit", "offset", "compact"],
+  "migration.migrationHistory": ["status", "limit", "offset", "compact"],
+  "migration.history": ["status", "limit", "offset", "compact"],
+  "migration.log": ["status", "limit", "offset", "compact"],
 
   // Performance
   explainQuery: ["query", "parameters"],

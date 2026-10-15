@@ -187,12 +187,12 @@ src/
 
 | Tool Name | Code Mode Method / Aliases | Implementation File | Schema File | Dependencies / Helpers |
 | --- | --- | --- | --- | --- |
-| `sqlite_migration_init` | `migrationInit`, `init`, `setup` | `src/adapters/sqlite/tools/migration/init.ts` | `src/adapters/sqlite/schemas/migration.ts` | `migration/helpers.ts`, `utils/errors/index.ts` |
+| `sqlite_migration_init` | `migrationInit`, `init`, `setup` | `src/adapters/sqlite/tools/migration/tracking/init.ts` | `src/adapters/sqlite/schemas/migration.ts` | `migration/helpers.ts`, `utils/errors/index.ts` |
 | `sqlite_migration_record` | `migrationRecord`, `record` | `src/adapters/sqlite/tools/migration/tracking/record.ts` | `src/adapters/sqlite/schemas/migration.ts` | `migration/helpers.ts`, `utils/row-accessors.ts` |
 | `sqlite_migration_apply` | `migrationApply`, `apply`, `run` | `src/adapters/sqlite/tools/migration/tracking/apply.ts` | `src/adapters/sqlite/schemas/migration.ts` | `migration/helpers.ts`, `utils/row-accessors.ts`, `utils/progress-utils.ts` |
 | `sqlite_migration_rollback` | `migrationRollback`, `rollback`, `undo` | `src/adapters/sqlite/tools/migration/tracking/rollback.ts` | `src/adapters/sqlite/schemas/migration.ts` | `migration/helpers.ts`, `utils/row-accessors.ts` |
-| `sqlite_migration_history` | `migrationHistory`, `history`, `log` | `src/adapters/sqlite/tools/migration/query.ts` | `src/adapters/sqlite/schemas/migration.ts` | `migration/helpers.ts` |
-| `sqlite_migration_status` | `migrationStatus`, `status` | `src/adapters/sqlite/tools/migration/query.ts` | `src/adapters/sqlite/schemas/migration.ts` | `migration/helpers.ts`, `utils/row-accessors.ts` |
+| `sqlite_migration_history` | `migrationHistory`, `history`, `log` | `src/adapters/sqlite/tools/migration/tracking/history.ts` | `src/adapters/sqlite/schemas/migration.ts` | `migration/helpers.ts` |
+| `sqlite_migration_status` | `migrationStatus`, `status` | `src/adapters/sqlite/tools/migration/tracking/status.ts` | `src/adapters/sqlite/schemas/migration.ts` | `migration/helpers.ts`, `utils/row-accessors.ts` |
 
 ### Utility Files (no tools, shared helpers)
 

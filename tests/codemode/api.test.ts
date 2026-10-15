@@ -1394,6 +1394,42 @@ describe("codemode api", () => {
         { id: 1, version: "2.0.0", dryRun: true },
         expect.any(Object),
       );
+
+      const historyTool: ToolDefinition = {
+        name: "sqlite_migration_history",
+        description: "Migration history",
+        group: "migration",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const apiWithHistory = createSqliteApi([historyTool]);
+      const histApi = apiWithHistory.migration as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      await histApi["migrationHistory"]?.(10);
+      expect(historyTool.handler).toHaveBeenCalledWith(
+        { limit: 10 },
+        expect.any(Object),
+      );
+
+      await histApi["history"]?.(true);
+      expect(historyTool.handler).toHaveBeenCalledWith(
+        { compact: true },
+        expect.any(Object),
+      );
+
+      await histApi["log"]?.("applied", "agent", 5, 10, true);
+      expect(historyTool.handler).toHaveBeenCalledWith(
+        {
+          status: "applied",
+          sourceSystem: "agent",
+          limit: 5,
+          offset: 10,
+          compact: true,
+        },
+        expect.any(Object),
+      );
     });
   });
 

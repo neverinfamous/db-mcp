@@ -113,6 +113,7 @@ export function createMigrationApplyTool(
         }
 
         const formattedAppliedAt = input.appliedAt ? new Date(input.appliedAt.trim()).toISOString() : undefined;
+        const normalizedSourceSystem = input.sourceSystem?.trim() || undefined;
         
         try {
           const progress = buildProgressContext(_context);
@@ -137,7 +138,7 @@ export function createMigrationApplyTool(
                   input.rollbackSql !== undefined ? 1 : 0,
                   input.rollbackSql || null,
                   hash,
-                  input.sourceSystem ?? null,
+                  normalizedSourceSystem ?? null,
                   input.appliedBy !== undefined ? 1 : 0,
                   input.appliedBy ?? null,
                   formattedAppliedAt ?? null,
@@ -154,7 +155,7 @@ export function createMigrationApplyTool(
                   actualSql,
                   input.rollbackSql || null,
                   hash,
-                  input.sourceSystem ?? "agent",
+                  normalizedSourceSystem ?? "agent",
                   input.appliedBy ?? null,
                   ...(formattedAppliedAt ? [formattedAppliedAt] : []),
                 ],
@@ -184,7 +185,7 @@ export function createMigrationApplyTool(
                 input.rollbackSql !== undefined ? 1 : 0,
                 input.rollbackSql || null,
                 hash,
-                input.sourceSystem ?? null,
+                normalizedSourceSystem ?? null,
                 input.appliedBy !== undefined ? 1 : 0,
                 input.appliedBy ?? null,
                 formattedAppliedAt ?? null,
@@ -202,7 +203,7 @@ export function createMigrationApplyTool(
                   actualSql,
                   input.rollbackSql || null,
                   hash,
-                  input.sourceSystem ?? "agent",
+                  normalizedSourceSystem ?? "agent",
                   input.appliedBy ?? null,
                   ...(formattedAppliedAt ? [formattedAppliedAt] : []),
                 ],

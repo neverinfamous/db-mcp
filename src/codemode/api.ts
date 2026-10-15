@@ -303,6 +303,24 @@ function normalizeParams(
             return { dryRun: arg };
           }
         }
+        if (
+          methodName === "migrationHistory" ||
+          methodName === "history" ||
+          methodName === "log" ||
+          scopedKey === "migration.migrationHistory" ||
+          scopedKey === "migration.history" ||
+          scopedKey === "migration.log"
+        ) {
+          if (typeof arg === "number") {
+            return { limit: arg };
+          }
+          if (typeof arg === "boolean") {
+            return { compact: arg };
+          }
+          if (typeof arg === "string") {
+            return { status: arg };
+          }
+        }
         return { [paramMapping[0]]: arg };
       }
 
@@ -649,6 +667,36 @@ function normalizeParams(
       effectiveParamMapping = ["version", "dryRun"];
     } else if (typeof args[0] === "number" && typeof args[1] === "boolean") {
       effectiveParamMapping = ["id", "dryRun"];
+    }
+  }
+  if (
+    methodName === "migrationHistory" ||
+    methodName === "history" ||
+    methodName === "log" ||
+    scopedKey === "migration.migrationHistory" ||
+    scopedKey === "migration.history" ||
+    scopedKey === "migration.log"
+  ) {
+    const dynamicMapping: string[] = [];
+    for (const arg of args) {
+      if (typeof arg === "boolean" && !dynamicMapping.includes("compact")) {
+        dynamicMapping.push("compact");
+      } else if (typeof arg === "number") {
+        if (!dynamicMapping.includes("limit")) {
+          dynamicMapping.push("limit");
+        } else if (!dynamicMapping.includes("offset")) {
+          dynamicMapping.push("offset");
+        }
+      } else if (typeof arg === "string") {
+        if (!dynamicMapping.includes("status")) {
+          dynamicMapping.push("status");
+        } else if (!dynamicMapping.includes("sourceSystem")) {
+          dynamicMapping.push("sourceSystem");
+        }
+      }
+    }
+    if (dynamicMapping.length > 0) {
+      effectiveParamMapping = dynamicMapping;
     }
   }
 

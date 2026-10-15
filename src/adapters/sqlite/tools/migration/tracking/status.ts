@@ -47,7 +47,7 @@ export function createMigrationStatusTool(
         }
 
         const latestResult = await adapter.executeReadQuery(
-          `SELECT version, applied_at FROM "main"."${MIGRATIONS_TABLE}" WHERE status IN ('applied', 'recorded') ORDER BY applied_at DESC, id DESC LIMIT 1`,
+          `SELECT version, applied_at FROM "main"."${MIGRATIONS_TABLE}" WHERE status IN ('applied', 'recorded') ORDER BY COALESCE(julianday(applied_at), -1) DESC, applied_at DESC, id DESC LIMIT 1`,
         );
         const latest = latestResult.rows?.[0];
 
@@ -62,17 +62,22 @@ export function createMigrationStatusTool(
           failed: 0,
         };
         for (const row of countsResult.rows ?? []) {
-          const status = rowString(row, "status");
+          const status = rowString(row, "status").trim().toLowerCase();
           const cnt = Number(row["cnt"]);
           counts.total += cnt;
-          if (status === "applied") counts.applied = cnt;
-          else if (status === "recorded") counts.recorded = cnt;
-          else if (status === "rolled_back") counts.rolledBack = cnt;
-          else if (status === "failed") counts.failed = cnt;
+          if (status === "applied") counts.applied += cnt;
+          else if (status === "recorded") counts.recorded += cnt;
+          else if (
+            status === "rolled_back" ||
+            status === "rolledback" ||
+            status === "rolled-back"
+          ) {
+            counts.rolledBack += cnt;
+          } else if (status === "failed") counts.failed += cnt;
         }
 
         const systemsResult = await adapter.executeReadQuery(
-          `SELECT DISTINCT source_system FROM "main"."${MIGRATIONS_TABLE}" WHERE source_system IS NOT NULL ORDER BY source_system LIMIT 50`,
+          `SELECT DISTINCT trim(source_system) AS source_system FROM "main"."${MIGRATIONS_TABLE}" WHERE source_system IS NOT NULL AND trim(source_system) != '' ORDER BY source_system LIMIT 50`,
         );
         const sourceSystems = (systemsResult.rows ?? []).map(
           (r) => rowString(r, "source_system"),
