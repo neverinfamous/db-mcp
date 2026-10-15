@@ -62,6 +62,19 @@ const TRIM_PARAM_ALIASES: Record<string, string> = {
   chars: "characters", char: "characters", trimChars: "characters",
   condition: "conditions", filter: "conditions", where: "whereClause",
 };
+const CASE_PARAM_ALIASES: Record<string, string> = {
+  tableName: "table", name: "table",
+  columnName: "column", col: "column", field: "column",
+  case: "mode", type: "mode", operation: "mode", action: "mode", format: "mode", to: "mode", direction: "mode",
+  condition: "conditions", filter: "conditions", where: "whereClause",
+};
+const SUBSTRING_PARAM_ALIASES: Record<string, string> = {
+  tableName: "table", name: "table",
+  columnName: "column", col: "column", field: "column",
+  startIndex: "start", startPos: "start", position: "start", pos: "start", from: "start", index: "start",
+  len: "length", count: "length", size: "length", numChars: "length",
+  condition: "conditions", filter: "conditions", where: "whereClause",
+};
 
 function preprocessTextToolParams(
   params: unknown,
@@ -182,6 +195,20 @@ export function preprocessReplaceParams(params: unknown): unknown {
  */
 export function preprocessTrimParams(params: unknown): unknown {
   return preprocessTextToolParams(params, TRIM_PARAM_ALIASES);
+}
+
+/**
+ * Preprocess parameters for sqlite_text_case.
+ */
+export function preprocessCaseParams(params: unknown): unknown {
+  return preprocessTextToolParams(params, CASE_PARAM_ALIASES);
+}
+
+/**
+ * Preprocess parameters for sqlite_text_substring.
+ */
+export function preprocessSubstringParams(params: unknown): unknown {
+  return preprocessTextToolParams(params, SUBSTRING_PARAM_ALIASES);
 }
 
 /**

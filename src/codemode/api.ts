@@ -176,6 +176,34 @@ function applyMethodAliasDefaults(
     target["rankType"] = "percent_rank";
   } else if ((methodName === "cumeDist" || methodName === "windowCumeDist") && !hasRankTypeKey) {
     target["rankType"] = "cume_dist";
+  } else if (
+    (methodName === "upper" ||
+      methodName === "uppercase" ||
+      methodName === "toUpperCase") &&
+    target["mode"] === undefined &&
+    target["case"] === undefined &&
+    target["type"] === undefined &&
+    target["operation"] === undefined &&
+    target["action"] === undefined &&
+    target["format"] === undefined &&
+    target["to"] === undefined &&
+    target["direction"] === undefined
+  ) {
+    target["mode"] = "upper";
+  } else if (
+    (methodName === "lower" ||
+      methodName === "lowercase" ||
+      methodName === "toLowerCase") &&
+    target["mode"] === undefined &&
+    target["case"] === undefined &&
+    target["type"] === undefined &&
+    target["operation"] === undefined &&
+    target["action"] === undefined &&
+    target["format"] === undefined &&
+    target["to"] === undefined &&
+    target["direction"] === undefined
+  ) {
+    target["mode"] = "lower";
   }
 }
 
@@ -1173,6 +1201,155 @@ function normalizeParams(
             const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
             if (fallback !== undefined) dynamicMapping.push(fallback);
           }
+        } else {
+          const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
+        }
+      }
+      effectiveParamMapping = dynamicMapping;
+    }
+  }
+  if (
+    methodName === "case" ||
+    scopedKey === "text.case" ||
+    methodName === "textCase" ||
+    scopedKey === "text.textCase" ||
+    methodName === "upper" ||
+    scopedKey === "text.upper" ||
+    methodName === "uppercase" ||
+    scopedKey === "text.uppercase" ||
+    methodName === "toUpperCase" ||
+    scopedKey === "text.toUpperCase" ||
+    methodName === "lower" ||
+    scopedKey === "text.lower" ||
+    methodName === "lowercase" ||
+    scopedKey === "text.lowercase" ||
+    methodName === "toLowerCase" ||
+    scopedKey === "text.toLowerCase"
+  ) {
+    const isFixedModeMethod =
+      methodName === "upper" ||
+      scopedKey === "text.upper" ||
+      methodName === "uppercase" ||
+      scopedKey === "text.uppercase" ||
+      methodName === "toUpperCase" ||
+      scopedKey === "text.toUpperCase" ||
+      methodName === "lower" ||
+      scopedKey === "text.lower" ||
+      methodName === "lowercase" ||
+      scopedKey === "text.lowercase" ||
+      methodName === "toLowerCase" ||
+      scopedKey === "text.toLowerCase";
+    const isWhereString = (v: unknown): boolean =>
+      typeof v === "string" &&
+      !/[;]|--|\/\*/.test(v) &&
+      (/[a-zA-Z0-9_"'\s]\s*(?:[=<>!]+|\b(?:is|in|like|glob|between|and|or)\b)\s*[a-zA-Z0-9_"'\s(]/i.test(
+        v,
+      ));
+    const isNumericArg = (v: unknown): boolean =>
+      typeof v === "number" ||
+      (typeof v === "string" &&
+        v.trim() !== "" &&
+        !/^0[xbo]/i.test(v.trim()) &&
+        Number.isFinite(Number(v.trim())));
+
+    if (args.length >= 3) {
+      const dynamicMapping: string[] = ["table", "column"];
+      const restKeys = isFixedModeMethod
+        ? ["conditions", "limit", "offset", "mode"]
+        : ["mode", "conditions", "limit", "offset"];
+      for (let i = 2; i < args.length; i++) {
+        const arg = args[i];
+        if (
+          typeof arg === "number" ||
+          (isNumericArg(arg) &&
+            (isFixedModeMethod || dynamicMapping.includes("mode")))
+        ) {
+          if (!dynamicMapping.includes("limit")) {
+            dynamicMapping.push("limit");
+          } else if (!dynamicMapping.includes("offset")) {
+            dynamicMapping.push("offset");
+          } else {
+            const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+            if (fallback !== undefined) dynamicMapping.push(fallback);
+          }
+        } else if (
+          (Array.isArray(arg) || isRecord(arg) || isWhereString(arg)) &&
+          !dynamicMapping.includes("conditions")
+        ) {
+          dynamicMapping.push("conditions");
+        } else if (typeof arg === "string") {
+          if (
+            !dynamicMapping.includes("mode") &&
+            (!isFixedModeMethod ||
+              /^(upper|uppercase|lower|lowercase)$/i.test(arg.trim()))
+          ) {
+            dynamicMapping.push("mode");
+          } else if (!dynamicMapping.includes("conditions")) {
+            dynamicMapping.push("conditions");
+          } else {
+            const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+            if (fallback !== undefined) dynamicMapping.push(fallback);
+          }
+        } else {
+          const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
+        }
+      }
+      effectiveParamMapping = dynamicMapping;
+    }
+  }
+  if (
+    methodName === "substring" ||
+    scopedKey === "text.substring" ||
+    methodName === "textSubstring" ||
+    scopedKey === "text.textSubstring" ||
+    methodName === "substr" ||
+    scopedKey === "text.substr" ||
+    methodName === "textSubstr" ||
+    scopedKey === "text.textSubstr"
+  ) {
+    const isWhereString = (v: unknown): boolean =>
+      typeof v === "string" &&
+      !/[;]|--|\/\*/.test(v) &&
+      (/[a-zA-Z0-9_"'\s]\s*(?:[=<>!]+|\b(?:is|in|like|glob|between|and|or)\b)\s*[a-zA-Z0-9_"'\s(]/i.test(
+        v,
+      ));
+    const isNumericArg = (v: unknown): boolean =>
+      typeof v === "number" ||
+      (typeof v === "string" &&
+        v.trim() !== "" &&
+        !/^0[xbo]/i.test(v.trim()) &&
+        Number.isFinite(Number(v.trim())));
+
+    if (args.length >= 4) {
+      const dynamicMapping: string[] = ["table", "column", "start"];
+      const restKeys = ["length", "conditions", "limit", "offset"];
+      for (let i = 3; i < args.length; i++) {
+        const arg = args[i];
+        if (arg === undefined && i === 3 && !dynamicMapping.includes("length")) {
+          dynamicMapping.push("length");
+        } else if (
+          (Array.isArray(arg) || isRecord(arg) || isWhereString(arg)) &&
+          !dynamicMapping.includes("conditions")
+        ) {
+          dynamicMapping.push("conditions");
+        } else if (isNumericArg(arg)) {
+          if (
+            !dynamicMapping.includes("length") &&
+            !dynamicMapping.includes("conditions")
+          ) {
+            dynamicMapping.push("length");
+          } else if (!dynamicMapping.includes("limit")) {
+            dynamicMapping.push("limit");
+          } else if (!dynamicMapping.includes("offset")) {
+            dynamicMapping.push("offset");
+          } else {
+            const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+            if (fallback !== undefined) dynamicMapping.push(fallback);
+          }
+        } else if (!dynamicMapping.includes("conditions")) {
+          dynamicMapping.push("conditions");
         } else {
           const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
           if (fallback !== undefined) dynamicMapping.push(fallback);
@@ -3859,6 +4036,18 @@ function normalizeParams(
                     "replaceWith",
                     "newText",
                     "side",
+                    "start",
+                    "startIndex",
+                    "startPos",
+                    "pos",
+                    "position",
+                    "from",
+                    "len",
+                    "numChars",
+                    "case",
+                    "action",
+                    "operation",
+                    "to",
                   ]);
           if (
             argKeys.length > 0 &&
@@ -3982,6 +4171,12 @@ const ALIASES_WITH_CUSTOM_NORMALIZATION = new Set([
   "windowPercentRank",
   "cumeDist",
   "windowCumeDist",
+  "upper",
+  "uppercase",
+  "toUpperCase",
+  "lower",
+  "lowercase",
+  "toLowerCase",
 ]);
 
 /**

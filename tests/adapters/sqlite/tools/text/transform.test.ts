@@ -474,6 +474,58 @@ describe("Text Transform Tools", () => {
       expect(result.success).toBe(true);
       expect(result.results[0]?.transformed).toBe("ALICE SMITH");
     });
+
+    it("should preserve whitespace in TEXT columns containing JSON literals, decode binary JSONB, and handle aliases, dotted columns, shadowed rowid, and WITHOUT ROWID PKs", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "case.tbl" (id INTEGER PRIMARY KEY, rowid TEXT, "case.tbl.val" TEXT, jb BLOB)',
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO "case.tbl" VALUES (11, 'custom_r1', '  {"a":   "hello"}  ', jsonb('{"k":"val"}'))`,
+      );
+
+      const jsonTextUpper = (await tools.get("sqlite_text_case")?.({
+        tableName: "case.tbl",
+        col: "case.tbl.val",
+        case: "uppercase",
+        conditions: { id: 11 },
+      })) as {
+        success: boolean;
+        results: { rowid: number | string; transformed: string }[];
+      };
+      expect(jsonTextUpper.success).toBe(true);
+      expect(jsonTextUpper.results[0]?.rowid).toBe(11);
+      expect(jsonTextUpper.results[0]?.transformed).toBe('  {"A":   "HELLO"}  ');
+
+      const jbUpper = (await tools.get("sqlite_text_case")?.({
+        table: "case.tbl",
+        column: "jb",
+        mode: "upper",
+        conditions: { id: 11 },
+      })) as {
+        success: boolean;
+        results: { rowid: number | string; transformed: string }[];
+      };
+      expect(jbUpper.success).toBe(true);
+      expect(jbUpper.results[0]?.transformed).toBe('{"K":"VAL"}');
+
+      await adapter.executeWriteQuery(
+        "CREATE TABLE wr_case (k BLOB PRIMARY KEY, v TEXT) WITHOUT ROWID",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO wr_case VALUES (X'CAFE', 'HeLLo')",
+      );
+      const wrCase = (await tools.get("sqlite_text_case")?.({
+        table: "wr_case",
+        column: "v",
+        mode: "lowercase",
+      })) as {
+        success: boolean;
+        results: { rowid: number | string; transformed: string }[];
+      };
+      expect(wrCase.success).toBe(true);
+      expect(wrCase.results[0]?.rowid).toBe("X'CAFE'");
+      expect(wrCase.results[0]?.transformed).toBe("hello");
+    });
   });
 
   describe("sqlite_text_substring", () => {
@@ -507,6 +559,67 @@ describe("Text Transform Tools", () => {
 
       expect(result.success).toBe(true);
       expect(result.results[0]?.substring).toBe("alice");
+    });
+
+    it("should preserve SQLite substr semantics for start <= 0 without length, preserve JSON literal whitespace, decode binary JSONB, and handle WITHOUT ROWID BLOB PKs", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "sub.tbl" (id INTEGER PRIMARY KEY, rowid TEXT, "sub.tbl.val" TEXT, jb BLOB)',
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO "sub.tbl" VALUES (1, 'r1', 'abcdef', jsonb('{"k":"val"}')), (2, 'r2', '  {"a":   123}  ', NULL)`,
+      );
+
+      const negNoLen = (await tools.get("sqlite_text_substring")?.({
+        tableName: "sub.tbl",
+        col: "sub.tbl.val",
+        startIndex: -10,
+        conditions: { id: 1 },
+      })) as {
+        success: boolean;
+        results: { rowid: number | string; substring: string }[];
+      };
+      expect(negNoLen.success).toBe(true);
+      expect(negNoLen.results[0]?.rowid).toBe(1);
+      expect(negNoLen.results[0]?.substring).toBe("abcdef");
+
+      const negWithLen = (await tools.get("sqlite_text_substring")?.({
+        table: "sub.tbl",
+        column: "sub.tbl.val",
+        start: -4,
+        len: 2,
+        conditions: { id: 1 },
+      })) as {
+        success: boolean;
+        results: { substring: string }[];
+      };
+      expect(negWithLen.success).toBe(true);
+      expect(negWithLen.results[0]?.substring).toBe("cd");
+
+      const jsonTextSub = (await tools.get("sqlite_text_substring")?.({
+        table: "sub.tbl",
+        column: "sub.tbl.val",
+        start: 1,
+        length: 10,
+        conditions: { id: 2 },
+      })) as {
+        success: boolean;
+        results: { substring: string }[];
+      };
+      expect(jsonTextSub.success).toBe(true);
+      expect(jsonTextSub.results[0]?.substring).toBe('  {"a":   ');
+
+      const jbSub = (await tools.get("sqlite_text_substring")?.({
+        table: "sub.tbl",
+        column: "jb",
+        start: 2,
+        length: 5,
+        conditions: { id: 1 },
+      })) as {
+        success: boolean;
+        results: { substring: string }[];
+      };
+      expect(jbSub.success).toBe(true);
+      expect(jbSub.results[0]?.substring).toBe('"k":"');
     });
   });
 

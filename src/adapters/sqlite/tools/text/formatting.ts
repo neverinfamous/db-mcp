@@ -1,4 +1,3 @@
-import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
 import {
   VALID_TEXT_CASE_MODES,
   VALID_TRIM_MODES,
@@ -7,6 +6,7 @@ import {
   validateColumnsExist,
   preprocessConcatParams,
   preprocessTrimParams,
+  preprocessCaseParams,
   getTableColumnSet,
   formatRegexTable,
   resolveBareColumnName,
@@ -26,9 +26,9 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { quoteSingleIdentifier, unquoteIdentifier, parseTableReference } from "../../../../utils/identifiers.js";
+import { quoteSingleIdentifier } from "../../../../utils/identifiers.js";
 import {
-  formatHandlerError, isDbMcpError,
+  formatHandlerError,
   ValidationError,
 } from "../../../../utils/errors/index.js";
 import {
@@ -309,10 +309,16 @@ export function createTextCaseTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Text Case"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = TextCaseSchema.parse(params);
+        const input = TextCaseSchema.parse(preprocessCaseParams(params));
         const queryParams: unknown[] = [];
 
-        const normalizedMode = input.mode ? input.mode.trim().toLowerCase() : "";
+        const rawMode = input.mode ? input.mode.trim().toLowerCase() : "";
+        const normalizedMode =
+          rawMode === "uppercase"
+            ? "upper"
+            : rawMode === "lowercase"
+              ? "lower"
+              : rawMode;
 
         // Handler-side enum validation (schema uses z.string() to provide friendly error messages)
         if (
@@ -327,67 +333,47 @@ export function createTextCaseTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Validate and quote identifiers, then verify column exists
-        const tableStr = input.table || input.tableName || "";
-        const columnStr = input.column || input.columnName || "";
-        if (!tableStr || !columnStr) throw new ValidationError("Table and column are required");
-        const tableCheck = await validateTableExists(adapter, tableStr);
-        await validateColumnExists(adapter, tableStr, columnStr);
+        const tableCheck = await validateTableExists(adapter, input.table);
+        await validateColumnExists(adapter, input.table, input.column);
 
-        const table = tableCheck.schema && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
-          ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}`
-          : quoteSingleIdentifier(tableCheck.table);
-
-        const colParsed = parseTableReference(columnStr);
-        const colName = colParsed.schema?.toLowerCase() === tableCheck.table.toLowerCase()
-          ? colParsed.table
-          : unquoteIdentifier(columnStr);
+        const table = formatRegexTable(input.table, tableCheck);
+        const existingColumns = await getTableColumnSet(adapter, tableCheck);
+        const colName = resolveBareColumnName(
+          input.column,
+          tableCheck.table,
+          existingColumns,
+        );
         const column = quoteSingleIdentifier(colName);
 
-        const valExpr = `CASE WHEN json_valid(${column}, 9) THEN json(${column}) ELSE ${column} END`;
+        const valExpr = `CASE WHEN typeof(${column}) = 'blob' AND COALESCE(json_valid(${column}, 8), 0) = 1 THEN json(${column}) ELSE ${column} END`;
         const sqlFunc = normalizedMode === "upper" ? "upper" : "lower";
-        let sql = `SELECT rowid as __rowid, ${sqlFunc}(substr(${valExpr}, 1, 10000)) as transformed FROM ${table}`;
+        const caseExpr = `${sqlFunc}(substr(${valExpr}, 1, 10000)) AS transformed`;
+        let sql = await buildRegexSelectSql(
+          adapter,
+          table,
+          tableCheck,
+          caseExpr,
+        );
         if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
+          const { whereSql, whereParams } = await buildRegexWhereClause(
+            adapter,
+            input.table,
+            table,
+            tableCheck.table,
+            input,
+            existingColumns,
+          );
           if (whereSql !== "") {
             sql += ` WHERE ${whereSql}`;
             queryParams.push(...whereParams);
           }
         }
-        sql += ` LIMIT ${input.limit}`;
+        sql += ` LIMIT ${String(input.limit)}`;
         if (input.offset !== undefined && input.offset > 0) {
-          sql += ` OFFSET ${input.offset}`;
+          sql += ` OFFSET ${String(input.offset)}`;
         }
 
-        let result;
-        try {
-          result = await adapter.executeReadQuery(sql, queryParams);
-        } catch (error: unknown) {
-          let isRowidError = false;
-          if (error instanceof Error && (error.message.includes("no such column: rowid") || error.message.includes("Column 'rowid' not found"))) {
-            isRowidError = true;
-          } else if (isDbMcpError(error) && error.code === "COLUMN_NOT_FOUND" && error.details !== undefined && error.details !== null && "resourceName" in error.details && error.details["resourceName"] === "rowid") {
-            isRowidError = true;
-          }
-          if (isRowidError) {
-            const pragmaQuery = tableCheck.schema && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
-              ? `PRAGMA ${quoteSingleIdentifier(tableCheck.schema)}.table_info(${quoteSingleIdentifier(tableCheck.table)})`
-              : `PRAGMA table_info(${quoteSingleIdentifier(tableCheck.table)})`;
-            const tableInfo = await adapter.executeReadQuery(pragmaQuery);
-            const pkCols = tableInfo.rows?.filter((r) => "pk" in r && Number(r['pk']) > 0).sort((a, b) => Number(a['pk']) - Number(b['pk'])) ?? [];
-            let fallbackSql;
-            if (pkCols.length > 0) {
-              const pkExpr = pkCols.length === 1
-                ? quoteSingleIdentifier(typeof pkCols[0]?.["name"] === "string" ? pkCols[0]["name"] : "")
-                : `json_array(${pkCols.map(c => `quote(${quoteSingleIdentifier(typeof c["name"] === "string" ? c["name"] : "")})`).join(", ")})`;
-              fallbackSql = sql.replace("rowid as id, ", `${pkExpr} as id, `).replace("rowid as __rowid, ", `${pkExpr} as __rowid, `);
-            } else {
-              fallbackSql = sql.replace("rowid as id, ", "").replace("rowid as __rowid, ", "");
-            }
-            result = await adapter.executeReadQuery(fallbackSql, queryParams);
-          } else {
-            throw error;
-          }
-        }
+        const result = await adapter.executeReadQuery(sql, queryParams);
 
         const rows = result.rows ?? [];
         const n = rows.length;
@@ -395,14 +381,7 @@ export function createTextCaseTool(adapter: SqliteAdapter): ToolDefinition {
         for (let i = 0; i < n; i++) {
           const row = rows[i];
           if (row) {
-            const rawRowid = row["__rowid"];
-            const rowid =
-              typeof rawRowid === "number"
-                ? rawRowid
-                : typeof rawRowid === "bigint" ? (rawRowid > BigInt(Number.MAX_SAFE_INTEGER) || rawRowid < BigInt(Number.MIN_SAFE_INTEGER) ? rawRowid.toString() : Number(rawRowid))
-                  : typeof rawRowid === "string"
-                    ? rawRowid
-                    : i;
+            const rowid = extractRowId(row, i);
             let transformed = row["transformed"];
             if (transformed !== null && transformed !== undefined) {
               if (transformed instanceof Uint8Array) {

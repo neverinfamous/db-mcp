@@ -1842,6 +1842,98 @@ describe("codemode api", () => {
         expect.any(Object),
       );
     });
+
+    it("should disambiguate positional arguments for text.case, text.upper, text.lower, and text.substring", async () => {
+      const caseTool: ToolDefinition = {
+        name: "sqlite_text_case",
+        description: "Case",
+        group: "text",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const substringTool: ToolDefinition = {
+        name: "sqlite_text_substring",
+        description: "Substring",
+        group: "text",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const api = createSqliteApi([caseTool, substringTool]);
+      const textApi = api.text as Record<string, (...args: unknown[]) => Promise<unknown>>;
+
+      await textApi["case"]?.("users", "name", "upper", { id: 1 }, 5, 2);
+      expect(caseTool.handler).toHaveBeenCalledWith(
+        {
+          table: "users",
+          column: "name",
+          mode: "upper",
+          conditions: [{ column: "id", operator: "=", value: 1 }],
+          limit: 5,
+          offset: 2,
+        },
+        expect.any(Object),
+      );
+
+      await textApi["upper"]?.("users", "name", { id: 2 }, 3);
+      expect(caseTool.handler).toHaveBeenCalledWith(
+        {
+          table: "users",
+          column: "name",
+          mode: "upper",
+          conditions: [{ column: "id", operator: "=", value: 2 }],
+          limit: 3,
+        },
+        expect.any(Object),
+      );
+
+      await textApi["lower"]?.("users", "name", 10);
+      expect(caseTool.handler).toHaveBeenCalledWith(
+        {
+          table: "users",
+          column: "name",
+          mode: "lower",
+          limit: 10,
+        },
+        expect.any(Object),
+      );
+
+      await textApi["substring"]?.("users", "email", 1, 5, { id: 1 }, 10, 0);
+      expect(substringTool.handler).toHaveBeenCalledWith(
+        {
+          table: "users",
+          column: "email",
+          start: 1,
+          length: 5,
+          conditions: [{ column: "id", operator: "=", value: 1 }],
+          limit: 10,
+          offset: 0,
+        },
+        expect.any(Object),
+      );
+
+      await textApi["substring"]?.("users", "email", -3, { id: 1 }, 5);
+      expect(substringTool.handler).toHaveBeenCalledWith(
+        {
+          table: "users",
+          column: "email",
+          start: -3,
+          conditions: [{ column: "id", operator: "=", value: 1 }],
+          limit: 5,
+        },
+        expect.any(Object),
+      );
+
+      await textApi["substring"]?.("users", "email", 2, { length: 4, limit: 5 });
+      expect(substringTool.handler).toHaveBeenCalledWith(
+        {
+          table: "users",
+          column: "email",
+          start: 2,
+          length: 4,
+          limit: 5,
+        },
+        expect.any(Object),
+      );
+    });
   });
 
   describe("getGroupMethods", () => {
