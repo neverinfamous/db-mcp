@@ -19,6 +19,32 @@ const toNum = (v: unknown): unknown => {
     : v;
 };
 
+const isRawArrayBuffer = (val: unknown): val is ArrayBuffer =>
+  val instanceof ArrayBuffer ||
+  Object.prototype.toString.call(val) === "[object ArrayBuffer]" ||
+  Object.prototype.toString.call(val) === "[object SharedArrayBuffer]";
+
+const isBinaryBufferOrView = (
+  val: unknown,
+): val is ArrayBuffer | ArrayBufferView => {
+  if (val === null || typeof val !== "object") return false;
+  if (
+    (typeof Buffer !== "undefined" && Buffer.isBuffer(val)) ||
+    val instanceof Uint8Array ||
+    val instanceof ArrayBuffer ||
+    ArrayBuffer.isView(val)
+  ) {
+    return true;
+  }
+  const tag = Object.prototype.toString.call(val);
+  return (
+    tag === "[object Uint8Array]" ||
+    tag === "[object ArrayBuffer]" ||
+    tag === "[object SharedArrayBuffer]" ||
+    tag === "[object DataView]"
+  );
+};
+
 const coerceNumberArray = (val: unknown): unknown => {
   if (Array.isArray(val)) {
     return (val as unknown[]).map(toNum);
@@ -33,28 +59,40 @@ const coerceNumberArray = (val: unknown): unknown => {
       /* ignore */
     }
     if (val.includes(",")) {
-      const parts = val.split(",").map((s) => s.trim());
-      return parts.map(toNum);
+      const trimmed = val.trim();
+      const cleaned = /^\[.*\]$/s.test(trimmed)
+        ? trimmed.slice(1, -1)
+        : trimmed;
+      const parts = cleaned
+        .split(",")
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0);
+      if (parts.length > 0) {
+        return parts.map(toNum);
+      }
     }
-  } else if (val instanceof Float32Array || val instanceof Float64Array) {
-    return Array.from(val);
   } else if (
-    val !== null &&
-    typeof val === "object" &&
-    ((typeof Buffer !== "undefined" && Buffer.isBuffer(val)) ||
-      val instanceof Uint8Array ||
-      val instanceof ArrayBuffer)
+    val instanceof Float32Array ||
+    val instanceof Float64Array ||
+    (val !== null &&
+      typeof val === "object" &&
+      (Object.prototype.toString.call(val) === "[object Float32Array]" ||
+        Object.prototype.toString.call(val) === "[object Float64Array]"))
   ) {
+    return Array.from(val as ArrayLike<number>);
+  } else if (isBinaryBufferOrView(val)) {
     try {
+      const bytes = isRawArrayBuffer(val)
+        ? new Uint8Array(val)
+        : new Uint8Array(val.buffer, val.byteOffset, val.byteLength);
       let str = "";
       // Prevent OOM by slicing huge buffers. If it's a massive valid JSON array, it's out of scope for text parsing here anyway.
-      if (val.byteLength > 10 * 1024 * 1024) {
-        const slice = val instanceof ArrayBuffer ? val.slice(0, 1024) : val.subarray(0, 1024);
-        str = new TextDecoder().decode(slice);
+      if (bytes.byteLength > 10 * 1024 * 1024) {
+        str = new TextDecoder().decode(bytes.subarray(0, 1024));
       } else {
-        str = new TextDecoder().decode(val);
+        str = new TextDecoder().decode(bytes);
       }
-      
+
       try {
         const parsed: unknown = JSON.parse(str);
         if (Array.isArray(parsed)) {
@@ -66,15 +104,15 @@ const coerceNumberArray = (val: unknown): unknown => {
         // Pure printable ASCII text without nulls or control chars is unlikely to be valid Float32 binary data.
         const isPrintableAscii = /^[\x20-\x7E]*$/.test(str);
         if (isPrintableAscii && !str.includes("\uFFFD")) {
-           return val; // It's just a string, let Zod fail it.
+          return val; // It's just a string, let Zod fail it.
         }
       }
-      
+
       try {
-        const buffer =
-          val instanceof ArrayBuffer
-            ? val
-            : val.buffer.slice(val.byteOffset, val.byteOffset + val.byteLength);
+        const buffer = bytes.buffer.slice(
+          bytes.byteOffset,
+          bytes.byteOffset + bytes.byteLength,
+        );
         const floatArray = new Float32Array(buffer);
         if (floatArray.length > 0) return Array.from(floatArray);
       } catch {
@@ -395,7 +433,15 @@ export const VectorCreateTableSchema = z.preprocess(
 );
 
 export const VectorNormalizeSchema = z.preprocess(
-  (val) => resolveAliases(val, { vec: "vector", v: "vector" }),
+  (val) =>
+    resolveAliases(val, {
+      vec: "vector",
+      v: "vector",
+      embedding: "vector",
+      values: "vector",
+      data: "vector",
+      input: "vector",
+    }),
   z.object({
     vector: z.preprocess(
       coerceNumberArray,
@@ -627,10 +673,23 @@ export const VectorStatsSchema = z.preprocess(
 );
 
 export const VectorDimensionsSchema = z.preprocess(
-  (val) => resolveAliases(val, { tableName: "table" }),
+  (val) =>
+    resolveAliases(val, {
+      tableName: "table",
+      name: "table",
+      vectorCol: "vectorColumn",
+      embeddingColumn: "vectorColumn",
+      vecColumn: "vectorColumn",
+      column: "vectorColumn",
+      col: "vectorColumn",
+    }),
   z.object({
     table: z.string().describe("Table name"),
-    vectorColumn: z.string().describe("Vector column name"),
+    vectorColumn: z
+      .string()
+      .optional()
+      .default("vector")
+      .describe("Vector column name (default: 'vector')"),
   }),
 );
 

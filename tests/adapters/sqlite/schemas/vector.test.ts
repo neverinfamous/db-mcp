@@ -4,6 +4,7 @@ import {
   VectorBatchStoreSchema,
   VectorCountSchema,
   VectorStatsSchema,
+  VectorDimensionsSchema,
   VectorDeleteSchema,
   VectorCreateTableSchema,
   VectorGetSchema,
@@ -201,5 +202,33 @@ describe("Vector Schemas Coercion", () => {
     expect(statsAliases.table).toBe("alias_stats");
     expect(statsAliases.vectorColumn).toBe("embedding");
     expect(statsAliases.sampleSize).toBe(25);
+
+    // VectorDimensionsSchema: default vectorColumn ("vector") and aliases
+    const dimsDefault = VectorDimensionsSchema.parse({
+      table: "default_dims_tbl",
+    });
+    expect(dimsDefault.vectorColumn).toBe("vector");
+
+    const dimsAliases = VectorDimensionsSchema.parse({
+      name: "alias_dims",
+      embeddingColumn: "emb_col",
+    });
+    expect(dimsAliases.table).toBe("alias_dims");
+    expect(dimsAliases.vectorColumn).toBe("emb_col");
+
+    // VectorNormalizeSchema: embedding/values/data/input aliases and DataView/bracketed CSV coercion
+    expect(VectorNormalizeSchema.parse({ embedding: [3, 4] }).vector).toEqual([
+      3, 4,
+    ]);
+    expect(VectorNormalizeSchema.parse({ values: "[3, 4,]" }).vector).toEqual([
+      3, 4,
+    ]);
+    const f32 = new Float32Array([3, 4]);
+    const dv = new DataView(f32.buffer);
+    expect(VectorNormalizeSchema.parse({ data: dv }).vector).toEqual([3, 4]);
+    expect(
+      VectorNormalizeSchema.safeParse({ input: "[3, 4" }).success,
+    ).toBe(false);
   });
 });
+

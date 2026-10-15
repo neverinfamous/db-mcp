@@ -415,32 +415,6 @@ export async function validateDimensions(
     }
   }
 
-  // Fallback: check existing row data (only if column exists and no custom vectorColumn was specified)
-  if (expectedDims === undefined && hasDimsColumn && !rawVectorCol) {
-    try {
-      const dimCheck = await adapter.executeReadQuery(
-        `SELECT DISTINCT dimensions FROM ${quotedTable} WHERE dimensions IS NOT NULL LIMIT 2`,
-      );
-      if (dimCheck.rows && dimCheck.rows.length > 1) {
-        return {
-          hasDimsColumn,
-          inferred: false,
-          uniform: false,
-        };
-      }
-      const rowDimsVal = dimCheck.rows?.[0]?.["dimensions"];
-      if (rowDimsVal !== undefined && rowDimsVal !== null) {
-        const parsedDim = Number(rowDimsVal);
-        if (Number.isFinite(parsedDim) && parsedDim > 0) {
-          expectedDims = Math.floor(parsedDim);
-          inferred = true;
-        }
-      }
-    } catch {
-      hasDimsColumn = false;
-    }
-  }
-
   // Fallback: infer from existing vector data in the vector column
   if (expectedDims === undefined && rawVectorCol) {
     const quotedVecCol = quoteSingleIdentifier(rawVectorCol);
@@ -468,23 +442,63 @@ export async function validateDimensions(
           }
         }
       }
-      if (uniform && inferredDim !== undefined) {
+      if (!uniform) {
+        return {
+          hasDimsColumn,
+          inferred: false,
+          uniform: false,
+        };
+      }
+      if (inferredDim !== undefined) {
         expectedDims = inferredDim;
         inferred = true;
+        return {
+          expectedDims,
+          hasDimsColumn,
+          inferred,
+          uniform: true,
+        };
       }
-      return {
-        ...(expectedDims !== undefined ? { expectedDims } : {}),
-        hasDimsColumn,
-        inferred,
-        uniform
-      };
+      if (!hasDimsColumn) {
+        return {
+          hasDimsColumn,
+          inferred,
+          uniform,
+        };
+      }
+    }
+  }
+
+  // Fallback: check existing row data in dimensions column (when column applies to target vectorColumn)
+  if (expectedDims === undefined && hasDimsColumn) {
+    try {
+      const dimCheck = await adapter.executeReadQuery(
+        `SELECT DISTINCT dimensions FROM ${quotedTable} WHERE dimensions IS NOT NULL LIMIT 2`,
+      );
+      if (dimCheck.rows && dimCheck.rows.length > 1) {
+        return {
+          hasDimsColumn,
+          inferred: false,
+          uniform: false,
+        };
+      }
+      const rowDimsVal = dimCheck.rows?.[0]?.["dimensions"];
+      if (rowDimsVal !== undefined && rowDimsVal !== null) {
+        const parsedDim = Number(rowDimsVal);
+        if (Number.isFinite(parsedDim) && parsedDim > 0) {
+          expectedDims = Math.floor(parsedDim);
+          inferred = true;
+        }
+      }
+    } catch {
+      hasDimsColumn = false;
     }
   }
 
   return {
     ...(expectedDims !== undefined ? { expectedDims } : {}),
     hasDimsColumn,
-    inferred
+    inferred,
   };
 }
 

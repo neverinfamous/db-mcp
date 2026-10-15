@@ -37,4 +37,4 @@ sqlite_vector_distance({ vector1: [...], vector2: [...], metric: "cosine" }); //
 
 ## ⚠️ Vector Gotchas
 
-- **Vector tool schemas**: Vector tools use distinct schemas for specific operations. E.g., \`sqlite.vector.dimensions\` requires \`vectorColumn\`. Additionally, \`sqlite_vector_get\` wraps metadata inside a \`metadata\` object (e.g., \`metadata.content\`), and \`sqlite_vector_stats\` returns \`sampleSize\` and \`magnitudeStats\` (not \`count\` and \`stats\`).`;
+- **Vector tool schemas**: Vector tools default \`vectorColumn\` to \`'vector'\` (specify \`vectorColumn\` explicitly when querying custom columns like \`'embedding'\`). Additionally, \`sqlite_vector_get\` wraps metadata inside a \`metadata\` object (e.g., \`metadata.content\`), and \`sqlite_vector_stats\` returns \`sampleSize\` and \`magnitudeStats\` (not \`count\` and \`stats\`).`;

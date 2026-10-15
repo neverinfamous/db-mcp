@@ -133,13 +133,45 @@ export function normalizeVector(v: number[]): number[] {
   const sqrtSum = Math.sqrt(sum);
   if (sqrtSum === 0 || Number.isNaN(sqrtSum)) return v;
 
-  return v.map((val) => ((val ?? 0) / max) / sqrtSum);
+  return v.map((val) => {
+    const res = (val ?? 0) / max / sqrtSum;
+    return Object.is(res, -0) ? 0 : res;
+  });
 }
 
 const strictNum = (n: unknown): number => {
-  if (typeof n === 'number') return n;
-  if (typeof n === 'string' && n.trim() !== '') return Number(n);
+  if (typeof n === "number") return n;
+  if (typeof n === "string") {
+    const trimmed = n.trim();
+    if (trimmed !== "" && !/^0[xbo]/i.test(trimmed)) return Number(trimmed);
+  }
   return NaN;
+};
+
+const isRawArrayBuffer = (val: unknown): val is ArrayBuffer =>
+  val instanceof ArrayBuffer ||
+  Object.prototype.toString.call(val) === "[object ArrayBuffer]" ||
+  Object.prototype.toString.call(val) === "[object SharedArrayBuffer]";
+
+const isBinaryBufferOrView = (
+  val: unknown,
+): val is ArrayBuffer | ArrayBufferView => {
+  if (val === null || typeof val !== "object") return false;
+  if (
+    (typeof Buffer !== "undefined" && Buffer.isBuffer(val)) ||
+    val instanceof Uint8Array ||
+    val instanceof ArrayBuffer ||
+    ArrayBuffer.isView(val)
+  ) {
+    return true;
+  }
+  const tag = Object.prototype.toString.call(val);
+  return (
+    tag === "[object Uint8Array]" ||
+    tag === "[object ArrayBuffer]" ||
+    tag === "[object SharedArrayBuffer]" ||
+    tag === "[object DataView]"
+  );
 };
 
 export function parseVector(value: unknown): number[] {
@@ -157,22 +189,37 @@ export function parseVector(value: unknown): number[] {
       // Not valid JSON
     }
     if (result === undefined && value.includes(",")) {
-      const cleaned = value.trim().replace(/^\[|\]$/g, "");
-      const parts = cleaned.split(",").map((s) => s.trim()).filter((s) => s.length > 0);
+      const trimmed = value.trim();
+      const cleaned = /^\[.*\]$/s.test(trimmed)
+        ? trimmed.slice(1, -1)
+        : trimmed;
+      const parts = cleaned
+        .split(",")
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0);
       if (parts.length > 0) {
         result = parts.map(strictNum);
       }
     }
-  } else if (value instanceof Float32Array || value instanceof Float64Array) {
-    result = Array.from(value);
-  } else if (value !== null && typeof value === "object" && ((typeof Buffer !== "undefined" && Buffer.isBuffer(value)) || value instanceof Uint8Array || value instanceof ArrayBuffer)) {
+  } else if (
+    value instanceof Float32Array ||
+    value instanceof Float64Array ||
+    (value !== null &&
+      typeof value === "object" &&
+      (Object.prototype.toString.call(value) === "[object Float32Array]" ||
+        Object.prototype.toString.call(value) === "[object Float64Array]"))
+  ) {
+    result = Array.from(value as ArrayLike<number>);
+  } else if (isBinaryBufferOrView(value)) {
+    const bytes = isRawArrayBuffer(value)
+      ? new Uint8Array(value)
+      : new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
     let str = "";
     try {
-      if (value.byteLength > 10 * 1024 * 1024) {
-        const slice = value instanceof ArrayBuffer ? value.slice(0, 1024) : value.subarray(0, 1024);
-        str = new TextDecoder().decode(slice);
+      if (bytes.byteLength > 10 * 1024 * 1024) {
+        str = new TextDecoder().decode(bytes.subarray(0, 1024));
       } else {
-        str = new TextDecoder().decode(value);
+        str = new TextDecoder().decode(bytes);
       }
       const parsed: unknown = JSON.parse(str);
       if (Array.isArray(parsed)) {
@@ -182,11 +229,18 @@ export function parseVector(value: unknown): number[] {
       if (str) {
         const isPrintableAscii = /^[\x20-\x7E]*$/.test(str);
         if (isPrintableAscii && !str.includes("\uFFFD")) {
-          throw new DbMcpError("Invalid vector format", "VECTOR_INVALID", ErrorCategory.VALIDATION);
+          throw new DbMcpError(
+            "Invalid vector format",
+            "VECTOR_INVALID",
+            ErrorCategory.VALIDATION,
+          );
         }
       }
       try {
-        const buffer = value instanceof ArrayBuffer ? value : value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength);
+        const buffer = bytes.buffer.slice(
+          bytes.byteOffset,
+          bytes.byteOffset + bytes.byteLength,
+        );
         const floatArray = new Float32Array(buffer);
         if (floatArray.length > 0) {
           result = Array.from(floatArray);

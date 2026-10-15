@@ -21,9 +21,7 @@ import type {
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import {
-  quoteIdentifier,
   quoteSingleIdentifier,
-  parseTableReference,
   unquoteIdentifier,
 } from "../../../../utils/index.js";
 import {
@@ -308,37 +306,52 @@ export function createVectorDimensionsTool(
       try {
         const input = VectorDimensionsSchema.parse(params);
 
-        // Validate table and column exist before returning inferred dimensions
-        const { schema, table } = parseTableReference(input.table);
-        const schemaPrefix = schema ? `${quoteSingleIdentifier(schema)}.` : "";
-        const pragmaResult = await adapter.executeReadQuery(
-          `PRAGMA ${schemaPrefix}table_info(${quoteSingleIdentifier(table)})`
+        // Validate table and column exist before returning inferred dimensions (supports literal dotted tables and quoted/qualified columns)
+        const resolvedTable = await resolveVectorTableTarget(
+          adapter,
+          input.table,
         );
-        
+        const vectorColumn = quoteTableColumn(
+          input.vectorColumn,
+          resolvedTable.table,
+        );
+        const rawVectorCol = unquoteIdentifier(vectorColumn);
+        const schemaPrefix = resolvedTable.schema
+          ? `${quoteSingleIdentifier(resolvedTable.schema)}.`
+          : "";
+        const pragmaResult = await adapter.executeReadQuery(
+          `PRAGMA ${schemaPrefix}table_info(${quoteSingleIdentifier(resolvedTable.table)})`,
+        );
+
         if (!pragmaResult.rows || pragmaResult.rows.length === 0) {
           throw new ResourceNotFoundError(
             `Table '${input.table}' not found`,
             "TABLE_NOT_FOUND",
-            { resourceType: "table", resourceName: input.table }
+            { resourceType: "table", resourceName: input.table },
           );
         }
-        
-        const colExists = pragmaResult.rows.some((r: unknown) => 
-          typeof r === 'object' && r !== null && 'name' in r && typeof r.name === 'string' && r.name.toLowerCase() === input.vectorColumn.toLowerCase()
+
+        const colExists = pragmaResult.rows.some(
+          (r: unknown) =>
+            typeof r === "object" &&
+            r !== null &&
+            "name" in r &&
+            typeof r.name === "string" &&
+            r.name.toLowerCase() === rawVectorCol.toLowerCase(),
         );
         if (!colExists) {
-           throw new ResourceNotFoundError(
-            `Column '${input.vectorColumn}' not found in table '${input.table}'`,
+          throw new ResourceNotFoundError(
+            `Column '${rawVectorCol}' not found in table '${input.table}'`,
             "COLUMN_NOT_FOUND",
-            { resourceType: "column", resourceName: input.vectorColumn }
+            { resourceType: "column", resourceName: input.vectorColumn },
           );
         }
 
         const { expectedDims, uniform } = await validateDimensions(
           adapter,
           input.table,
-          quoteIdentifier(input.table),
-          input.vectorColumn,
+          resolvedTable.safeTable,
+          rawVectorCol,
         );
 
         if (expectedDims === undefined) {

@@ -141,5 +141,117 @@ describe("Vector Tools", () => {
       expect(result.normalized[0]).toBeCloseTo(0.6, 5);
       expect(result.normalized[1]).toBeCloseTo(0.8, 5);
     });
+
+    it("should support aliases, DataView/Float32Array inputs, -0 normalization, and extreme float magnitudes without overflow", async () => {
+      const negZeroRes = (await tools.get("sqlite_vector_normalize")?.({
+        embedding: [-0, 4],
+      })) as {
+        success: boolean;
+        normalized: number[];
+        originalMagnitude: number;
+      };
+      expect(negZeroRes.success).toBe(true);
+      expect(Object.is(negZeroRes.normalized[0], -0)).toBe(false);
+      expect(negZeroRes.normalized[0]).toBe(0);
+      expect(negZeroRes.normalized[1]).toBe(1);
+      expect(negZeroRes.originalMagnitude).toBe(4);
+
+      const f32 = new Float32Array([3, 4]);
+      const dvRes = (await tools.get("sqlite_vector_normalize")?.({
+        data: new DataView(f32.buffer),
+      })) as {
+        success: boolean;
+        normalized: number[];
+        originalMagnitude: number;
+      };
+      expect(dvRes.success).toBe(true);
+      expect(dvRes.normalized[0]).toBeCloseTo(0.6, 5);
+      expect(dvRes.normalized[1]).toBeCloseTo(0.8, 5);
+
+      const maxValRes = (await tools.get("sqlite_vector_normalize")?.({
+        input: [Number.MAX_VALUE, Number.MAX_VALUE],
+      })) as {
+        success: boolean;
+        normalized: number[];
+        originalMagnitude?: number;
+      };
+      expect(maxValRes.success).toBe(true);
+      expect(maxValRes.normalized[0]).toBeCloseTo(Math.SQRT1_2, 5);
+      expect(maxValRes.normalized[1]).toBeCloseTo(Math.SQRT1_2, 5);
+      expect(maxValRes.originalMagnitude).toBeUndefined();
+    });
+  });
+
+  describe("sqlite_vector_dimensions hardening", () => {
+    it("should support unquoted/quoted dotted tables, default vectorColumn, quoted/qualified vectorColumn, and mixed/empty dimension fallback", async () => {
+      await tools.get("sqlite_vector_create_table")?.({
+        tableName: "dims.vec_tbl",
+        dimensions: 4,
+        additionalColumns: [{ name: "my.emb", type: "ANY" }],
+      });
+
+      // Empty standard vector table with default vectorColumn ("vector") and unquoted dotted table name
+      const defaultDims = (await tools.get("sqlite_vector_dimensions")?.({
+        table: "dims.vec_tbl",
+      })) as { success: boolean; dimensions: number | null };
+      expect(defaultDims.success).toBe(true);
+      expect(defaultDims.dimensions).toBe(4);
+
+      // Quoted dotted table and table-qualified column
+      const quotedDims = (await tools.get("sqlite_vector_dimensions")?.({
+        tableName: '"dims.vec_tbl"',
+        embeddingColumn: '"dims.vec_tbl"."vector"',
+      })) as { success: boolean; dimensions: number | null };
+      expect(quotedDims.success).toBe(true);
+      expect(quotedDims.dimensions).toBe(4);
+
+      // Secondary custom column with no rows yet -> dimensions: null
+      const emptyCustomDims = (await tools.get("sqlite_vector_dimensions")?.({
+        table: "dims.vec_tbl",
+        vectorColumn: '"my.emb"',
+      })) as { success: boolean; dimensions: number | null; message?: string };
+      expect(emptyCustomDims.success).toBe(true);
+      expect(emptyCustomDims.dimensions).toBeNull();
+
+      // Store mixed dimensions in custom column (2D and 3D)
+      await tools.get("sqlite_vector_batch_store")?.({
+        table: "dims.vec_tbl",
+        items: [
+          { id: 1, vector: [1, 0, 0, 0], metadata: { "my.emb": "[1, 2]" } },
+          { id: 2, vector: [0, 1, 0, 0], metadata: { "my.emb": "[1, 2, 3]" } },
+        ],
+      });
+
+      const mixedCustomDims = (await tools.get("sqlite_vector_dimensions")?.({
+        table: "dims.vec_tbl",
+        col: "my.emb",
+      })) as { success: boolean; dimensions: number | null; message?: string };
+      expect(mixedCustomDims.success).toBe(true);
+      expect(mixedCustomDims.dimensions).toBeNull();
+      expect(mixedCustomDims.message).toMatch(/mixed dimensions/i);
+
+      // Reject wrong table-qualified column with COLUMN_NOT_FOUND and trailing-dot/empty column with INVALID_IDENTIFIER
+      const wrongQual = (await tools.get("sqlite_vector_dimensions")?.({
+        table: "dims.vec_tbl",
+        vectorColumn: "other_tbl.vector",
+      })) as { success: boolean; code?: string };
+      expect(wrongQual.success).toBe(false);
+      expect(wrongQual.code).toBe("COLUMN_NOT_FOUND");
+
+      const trailingDotCol = (await tools.get("sqlite_vector_dimensions")?.({
+        table: "dims.vec_tbl",
+        vectorColumn: "other_tbl.",
+      })) as { success: boolean; code?: string };
+      expect(trailingDotCol.success).toBe(false);
+      expect(trailingDotCol.code).toBe("INVALID_IDENTIFIER");
+
+      const emptyCol = (await tools.get("sqlite_vector_dimensions")?.({
+        table: "dims.vec_tbl",
+        vectorColumn: "   ",
+      })) as { success: boolean; code?: string };
+      expect(emptyCol.success).toBe(false);
+      expect(emptyCol.code).toBe("INVALID_IDENTIFIER");
+    });
   });
 });
+
