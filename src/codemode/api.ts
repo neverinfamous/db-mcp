@@ -4340,6 +4340,53 @@ function normalizeParams(
     }
   }
 
+  if (
+    (groupName === "vector" && methodName === "createTable") ||
+    scopedKey === "vector.createTable" ||
+    methodName === "vectorCreateTable" ||
+    scopedKey === "vector.vectorCreateTable"
+  ) {
+    if (args.length >= 3 && typeof args[2] === "string") {
+      effectiveParamMapping = [
+        "tableName",
+        "dimensions",
+        "idType",
+        "additionalColumns",
+      ];
+    } else if (
+      args.length >= 4 &&
+      Array.isArray(args[2]) &&
+      typeof args[3] === "string"
+    ) {
+      effectiveParamMapping = [
+        "tableName",
+        "dimensions",
+        "additionalColumns",
+        "idType",
+      ];
+    }
+  }
+
+  if (
+    (groupName === "vector" &&
+      (methodName === "store" || methodName === "insert")) ||
+    scopedKey === "vector.store" ||
+    scopedKey === "vector.insert" ||
+    methodName === "vectorStore" ||
+    scopedKey === "vector.vectorStore"
+  ) {
+    if (
+      args.length >= 3 &&
+      args.length <= 4 &&
+      (typeof args[1] === "number" ||
+        Array.isArray(args[2]) ||
+        isBinaryOrDateValue(args[2]) ||
+        args.length === 3)
+    ) {
+      effectiveParamMapping = ["table", "id", "vector", "metadata"];
+    }
+  }
+
   let posCount = 0;
   for (let i = 0; i < effectiveParamMapping.length && i < args.length; i++) {
     const key = effectiveParamMapping[i];
@@ -4351,11 +4398,37 @@ function normalizeParams(
       typeof arg === "object" &&
       arg !== null &&
       !Array.isArray(arg) &&
-      !ArrayBuffer.isView(arg)
+      !ArrayBuffer.isView(arg) &&
+      !isBinaryOrDateValue(arg)
     ) {
       // If the expected parameter is not typically an object, treat this as the options object
       if (key === undefined || !objectParams.has(key)) {
         break; // Stop positional mapping, handle as options
+      }
+      if (key === "metadata" && "metadata" in arg) {
+        const argKeys = Object.keys(arg);
+        const storeOptionKeys = new Set([
+          "table",
+          "tableName",
+          "name",
+          "idColumn",
+          "id_column",
+          "idCol",
+          "vectorColumn",
+          "vector_column",
+          "vectorCol",
+          "embeddingColumn",
+          "vecColumn",
+          "id",
+          "vector",
+          "vec",
+          "embedding",
+          "metadata",
+          "meta",
+        ]);
+        if (argKeys.length > 0 && argKeys.every((k) => storeOptionKeys.has(k))) {
+          break; // It wraps metadata/options in a tool options object
+        }
       }
       if (key === "filterPaths") {
         const argKeys = Object.keys(arg);
@@ -4888,7 +4961,8 @@ function normalizeParams(
       typeof lastArg === "object" &&
       lastArg !== null &&
       !Array.isArray(lastArg) &&
-      !ArrayBuffer.isView(lastArg)
+      !ArrayBuffer.isView(lastArg) &&
+      !isBinaryOrDateValue(lastArg)
     ) {
       const options: Record<string, unknown> = { ...lastArg };
       const restOptions: Record<string, unknown> = {};

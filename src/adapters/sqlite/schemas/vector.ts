@@ -7,10 +7,15 @@ import { z } from "zod";
 import { ErrorFieldsMixin } from "./error-mixin.js";
 import { resolveAliases } from "../types.js";
 
+const isDecimalNumberString = (s: string): boolean => {
+  const trimmed = s.trim();
+  if (trimmed === "" || /^0[xbo]/i.test(trimmed)) return false;
+  return Number.isFinite(Number(trimmed));
+};
+
 const toNum = (v: unknown): unknown => {
-  
-  return typeof v === "string" && v.trim() !== "" && !isNaN(Number(v))
-    ? Number(v)
+  return typeof v === "string" && isDecimalNumberString(v)
+    ? Number(v.trim())
     : v;
 };
 
@@ -100,8 +105,8 @@ const coerceArray = (val: unknown): unknown => {
 const coerceNumber = (val: unknown): unknown => {
   if (typeof val === "string") {
     if (val.trim() === "") return undefined;
-    const num = Number(val);
-    return isNaN(num) ? val : num;
+    if (!isDecimalNumberString(val)) return val;
+    return Number(val.trim());
   }
   return val;
 };
@@ -261,11 +266,22 @@ export const VectorDistanceOutputSchema = z
 // =============================================================================
 
 export const VectorStoreSchema = z.preprocess(
-  (val) => resolveAliases(val, { tableName: "table" }),
+  (val) =>
+    resolveAliases(val, {
+      tableName: "table",
+      name: "table",
+      idCol: "idColumn",
+      vectorCol: "vectorColumn",
+      embeddingColumn: "vectorColumn",
+      vecColumn: "vectorColumn",
+      vec: "vector",
+      embedding: "vector",
+      meta: "metadata",
+    }),
   z.object({
     table: z.string().describe("Table name"),
-    idColumn: z.string().describe("ID column name"),
-    vectorColumn: z.string().describe("Vector column name"),
+    idColumn: z.string().optional().default("id").describe("ID column name"),
+    vectorColumn: z.string().optional().default("vector").describe("Vector column name"),
     id: z.union([z.string(), z.number()]).describe("Row identifier"),
     vector: z.preprocess(
       coerceNumberArray,
@@ -325,14 +341,27 @@ export const VectorSearchSchema = z.preprocess(
 );
 
 export const VectorCreateTableSchema = z.preprocess(
-  (val) => resolveAliases(val, { table: "tableName" }),
+  (val) =>
+    resolveAliases(val, {
+      table: "tableName",
+      name: "tableName",
+      dims: "dimensions",
+      dimension: "dimensions",
+      columns: "additionalColumns",
+      extraColumns: "additionalColumns",
+    }),
   z.object({
     tableName: z.string().describe("Name of the vector table"),
     dimensions: z.preprocess(
       coerceNumber,
       z.number().int().min(1).describe("Number of dimensions for vectors"),
     ),
-    idType: z.enum(["INTEGER", "TEXT", "ANY"]).optional().default("INTEGER").describe("Type of the ID column (INTEGER, TEXT, ANY)"),
+    idType: z
+      .preprocess(
+        (val) => (typeof val === "string" ? val.trim().toUpperCase() : val),
+        z.enum(["INTEGER", "TEXT", "ANY"]).optional().default("INTEGER"),
+      )
+      .describe("Type of the ID column (INTEGER, TEXT, ANY)"),
     additionalColumns: z
       .array(
         z.object({

@@ -421,4 +421,106 @@ describe("Vector Tools", () => {
       expect(String(result.error)).toMatch(/zero vector/i);
     });
   });
+
+  describe("sqlite_vector_create_table and sqlite_vector_store hardening", () => {
+    it("should support lowercase idType, dotted table names, default idColumn/vectorColumn, and binary BLOB metadata on STRICT tables", async () => {
+      const createRes = (await tools.get("sqlite_vector_create_table")?.({
+        tableName: "dot.vec_tbl",
+        dimensions: 3,
+        idType: "text",
+        additionalColumns: [
+          { name: "label", type: " TEXT " },
+          { name: "raw_blob", type: "BLOB" },
+        ],
+      })) as { success: boolean };
+      expect(createRes.success).toBe(true);
+
+      const storeRes = (await tools.get("sqlite_vector_store")?.({
+        table: "dot.vec_tbl",
+        id: "doc_1",
+        vector: [0.1, 0.2, 0.3],
+        metadata: {
+          label: "hello",
+          raw_blob: new Uint8Array([1, 2, 3, 4]),
+        },
+      })) as { success: boolean; dimensions: number };
+      expect(storeRes.success).toBe(true);
+      expect(storeRes.dimensions).toBe(3);
+
+      const getRes = (await tools.get("sqlite_vector_get")?.({
+        table: '"dot.vec_tbl"',
+        idColumn: "id",
+        vectorColumn: "vector",
+        id: "doc_1",
+      })) as { success: boolean; metadata: Record<string, unknown> };
+      expect(getRes.success).toBe(true);
+      expect(getRes.metadata["label"]).toBe("hello");
+    });
+
+    it("should reject invalid additionalColumns, reserved prefixes, hex dimensions, and invalid metadata", async () => {
+      const hexDims = (await tools.get("sqlite_vector_create_table")?.({
+        tableName: "hex_vecs",
+        dimensions: "0x10",
+      })) as { success: boolean };
+      expect(hexDims.success).toBe(false);
+
+      const mcpPrefix = (await tools.get("sqlite_vector_create_table")?.({
+        tableName: "_mcp_internal_vecs",
+        dimensions: 3,
+      })) as { success: boolean };
+      expect(mcpPrefix.success).toBe(false);
+
+      const quotedReserved = (await tools.get("sqlite_vector_create_table")?.({
+        tableName: "res_vecs",
+        dimensions: 3,
+        additionalColumns: [{ name: '"id"', type: "TEXT" }],
+      })) as { success: boolean };
+      expect(quotedReserved.success).toBe(false);
+
+      const emptyType = (await tools.get("sqlite_vector_create_table")?.({
+        tableName: "empty_type_vecs",
+        dimensions: 3,
+        additionalColumns: [{ name: "col1", type: "   " }],
+      })) as { success: boolean };
+      expect(emptyType.success).toBe(false);
+
+      await tools.get("sqlite_vector_create_table")?.({
+        tableName: "meta_guard_vecs",
+        dimensions: 3,
+        additionalColumns: [{ name: "score", type: "REAL" }],
+      });
+
+      const nanMeta = (await tools.get("sqlite_vector_store")?.({
+        table: "meta_guard_vecs",
+        id: 1,
+        vector: [0.1, 0.2, 0.3],
+        metadata: { score: Number.NaN },
+      })) as { success: boolean };
+      expect(nanMeta.success).toBe(false);
+
+      const versionMeta = (await tools.get("sqlite_vector_store")?.({
+        table: "meta_guard_vecs",
+        id: 1,
+        vector: [0.1, 0.2, 0.3],
+        metadata: { _version: 2 },
+      })) as { success: boolean };
+      expect(versionMeta.success).toBe(false);
+
+      const quotedCoreMeta = (await tools.get("sqlite_vector_store")?.({
+        table: "meta_guard_vecs",
+        id: 1,
+        vector: [0.1, 0.2, 0.3],
+        metadata: { '"id"': 99 },
+      })) as { success: boolean };
+      expect(quotedCoreMeta.success).toBe(false);
+
+      const hexVec = (await tools.get("sqlite_vector_store")?.({
+        table: "meta_guard_vecs",
+        id: 1,
+        vector: ["0x10", "0.2", "0.3"],
+      })) as { success: boolean };
+      expect(hexVec.success).toBe(false);
+    });
+  });
 });
+

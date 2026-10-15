@@ -1293,9 +1293,13 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
 
   // Vector
   "vector.createTable": ["tableName", "dimensions", "additionalColumns"],
+  "vector.vectorCreateTable": ["tableName", "dimensions", "additionalColumns"],
   vectorCreateTable: ["tableName", "dimensions", "additionalColumns"],
   store: ["table", "idColumn", "vectorColumn", "id", "vector", "metadata"],
   "vector.store": ["table", "idColumn", "vectorColumn", "id", "vector", "metadata"],
+  "vector.insert": ["table", "idColumn", "vectorColumn", "id", "vector", "metadata"],
+  "vector.vectorStore": ["table", "idColumn", "vectorColumn", "id", "vector", "metadata"],
+  vectorStore: ["table", "idColumn", "vectorColumn", "id", "vector", "metadata"],
   batchStore: ["table", "idColumn", "vectorColumn", "items"],
   "vector.batchStore": ["table", "idColumn", "vectorColumn", "items"],
   search: ["table", "vectorColumn", "queryVector", "limit", "conditions"],

@@ -12,19 +12,25 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 
-function getUnqualifiedTableName(tableName: string): string {
-  const { table } = parseTableReference(tableName);
-  return table;
-}
-
 import {
   write,
   idempotent,
   destructive,
 } from "../../../../utils/annotations.js";
-import { quoteSingleIdentifier, validateColumnType, parseTableReference, quoteIdentifier, sanitizeIdentifier } from "../../../../utils/index.js";
+import {
+  quoteSingleIdentifier,
+  validateColumnType,
+  parseTableReference,
+  quoteIdentifier,
+  sanitizeIdentifier,
+  unquoteIdentifier,
+  InvalidIdentifierError,
+} from "../../../../utils/index.js";
 import { rowString, rowStringOrNull } from "../../../../utils/row-accessors.js";
 import { formatHandlerError, ValidationError, ResourceNotFoundError } from "../../../../utils/errors/index.js";
+import { resolveConvenienceTableTarget } from "../core/convenience-schemas.js";
+import { quoteTableColumn } from "../core/convenience.js";
+import { normalizeBindValue } from "../core/bind-values.js";
 import {
   VectorStoreOutputSchema,
   VectorBatchStoreOutputSchema,
@@ -36,6 +42,50 @@ import {
   VectorBatchStoreSchema,
   VectorDeleteSchema,
 } from "../../schemas/vector.js";
+
+/**
+ * Resolve a table reference for vector tools, supporting literal dotted table names
+ * and schema-qualified tables while avoiding extra queries for simple table names.
+ */
+async function resolveVectorTableTarget(
+  adapter: SqliteAdapter,
+  tableName: string,
+): Promise<{ safeTable: string; schema?: string; table: string }> {
+  const rawUnquoted = unquoteIdentifier(tableName);
+  if (rawUnquoted.trim() === "") {
+    throw new InvalidIdentifierError(tableName, "Table name cannot be empty");
+  }
+  quoteSingleIdentifier(rawUnquoted);
+  const parsed = parseTableReference(tableName);
+  if (parsed.schema === "") {
+    throw new InvalidIdentifierError(tableName, "Schema name cannot be empty");
+  }
+  if (parsed.table.trim() === "") {
+    throw new InvalidIdentifierError(tableName, "Table name cannot be empty");
+  }
+  if (parsed.schema !== undefined) {
+    quoteSingleIdentifier(parsed.schema);
+    quoteSingleIdentifier(parsed.table);
+    try {
+      const resolved = await resolveConvenienceTableTarget(adapter, tableName);
+      return {
+        safeTable: resolved.safeTable,
+        schema: resolved.schema,
+        table: resolved.table,
+      };
+    } catch {
+      return {
+        safeTable: quoteIdentifier(tableName),
+        schema: parsed.schema,
+        table: parsed.table,
+      };
+    }
+  }
+  return {
+    safeTable: quoteSingleIdentifier(parsed.table),
+    table: parsed.table,
+  };
+}
 
 /**
  * Create a table for vector storage
@@ -60,18 +110,100 @@ export function createVectorCreateTableTool(
           throw new ValidationError("Dimensions must be at least 1");
         }
 
-        // Validate and sanitize table name (explicitly rejects injection payloads)
-        const tableName = sanitizeIdentifier(input.tableName);
+        const rawUnquotedTable = unquoteIdentifier(input.tableName);
+        if (rawUnquotedTable.trim() === "") {
+          throw new InvalidIdentifierError(
+            input.tableName,
+            "Identifier cannot be empty or whitespace",
+          );
+        }
+        const trimmedInputTable = input.tableName.trim();
+        const isQuotedTable =
+          trimmedInputTable.length >= 2 &&
+          ((trimmedInputTable.startsWith('"') && trimmedInputTable.endsWith('"')) ||
+            (trimmedInputTable.startsWith("'") && trimmedInputTable.endsWith("'")) ||
+            (trimmedInputTable.startsWith("`") && trimmedInputTable.endsWith("`")) ||
+            (trimmedInputTable.startsWith("[") && trimmedInputTable.endsWith("]")));
+        if (
+          rawUnquotedTable.includes("\x00") ||
+          /[;'"`\\]|--|\/\*|\*\//.test(rawUnquotedTable) ||
+          (!isQuotedTable && !/^[a-zA-Z_][a-zA-Z0-9_.]*$/.test(trimmedInputTable))
+        ) {
+          sanitizeIdentifier(input.tableName);
+        }
+
+        let parsed = parseTableReference(input.tableName);
+        if (parsed.schema === "" || parsed.table.trim() === "") {
+          throw new InvalidIdentifierError(
+            input.tableName,
+            "Schema or table name cannot be empty",
+          );
+        }
+
+        if (
+          parsed.schema !== undefined &&
+          parsed.schema.toLowerCase() !== "main" &&
+          parsed.schema.toLowerCase() !== "temp"
+        ) {
+          try {
+            const dbsResult = await adapter.executeReadQuery("PRAGMA database_list");
+            const dbNames = (dbsResult.rows ?? [])
+              .map((r) => (typeof r["name"] === "string" ? r["name"] : ""))
+              .filter(Boolean);
+            const matchedDb = dbNames.find(
+              (n) => n.toLowerCase() === parsed.schema?.toLowerCase(),
+            );
+            if (matchedDb) {
+              parsed = { schema: matchedDb, table: parsed.table };
+            } else {
+              parsed = { table: rawUnquotedTable };
+            }
+          } catch {
+            parsed = { table: rawUnquotedTable };
+          }
+        }
+
+        const lowerTableName = parsed.table.toLowerCase();
+        if (
+          lowerTableName.startsWith("sqlite_") ||
+          lowerTableName.startsWith("_mcp_")
+        ) {
+          throw new ValidationError(
+            `Table names starting with 'sqlite_' or '_mcp_' are reserved for internal use`,
+            "INVALID_IDENTIFIER",
+          );
+        }
+
+        const tableName = parsed.schema
+          ? `${quoteSingleIdentifier(parsed.schema)}.${quoteSingleIdentifier(parsed.table)}`
+          : quoteSingleIdentifier(parsed.table);
 
         // Check if table already exists
-        const unqualifiedName = getUnqualifiedTableName(input.tableName);
-        const tableCheck = await adapter.executeReadQuery(
-          `SELECT type, name FROM sqlite_master WHERE name COLLATE NOCASE = ? UNION ALL SELECT type, name FROM sqlite_temp_master WHERE name COLLATE NOCASE = ?`,
-          [unqualifiedName, unqualifiedName]
-        );
+        const unqualifiedName = parsed.table;
+        let tableCheck;
+        if (parsed.schema?.toLowerCase() === "temp") {
+          tableCheck = await adapter.executeReadQuery(
+            `SELECT type, name FROM sqlite_temp_master WHERE name COLLATE NOCASE = ?`,
+            [unqualifiedName],
+          );
+        } else if (parsed.schema && parsed.schema.toLowerCase() !== "main") {
+          tableCheck = await adapter.executeReadQuery(
+            `SELECT type, name FROM ${quoteSingleIdentifier(parsed.schema)}.sqlite_master WHERE name COLLATE NOCASE = ?`,
+            [unqualifiedName],
+          );
+        } else {
+          tableCheck = await adapter.executeReadQuery(
+            `SELECT type, name FROM sqlite_master WHERE name COLLATE NOCASE = ? UNION ALL SELECT type, name FROM sqlite_temp_master WHERE name COLLATE NOCASE = ?`,
+            [unqualifiedName, unqualifiedName],
+          );
+        }
         const tableExists = tableCheck.rows && tableCheck.rows.length > 0;
 
-        const { expectedDims, hasDimsColumn } = await validateDimensions(adapter, input.tableName, tableName);
+        const { expectedDims, hasDimsColumn } = await validateDimensions(
+          adapter,
+          tableName,
+          tableName,
+        );
         
         if (tableExists) {
           const objType = rowString(tableCheck.rows?.[0], 'type');
@@ -85,8 +217,9 @@ export function createVectorCreateTableTool(
               `Vector table '${input.tableName}' already exists with ${expectedDims} dimensions (requested ${input.dimensions})`
             );
           } else if (expectedDims === undefined) {
-            const parsedRef = parseTableReference(input.tableName);
-            const pragmaQuery = parsedRef.schema ? `PRAGMA ${quoteIdentifier(parsedRef.schema)}.table_info(${quoteIdentifier(parsedRef.table)})` : `PRAGMA table_info(${quoteIdentifier(parsedRef.table)})`;
+            const pragmaQuery = parsed.schema
+              ? `PRAGMA ${quoteSingleIdentifier(parsed.schema)}.table_info(${quoteSingleIdentifier(parsed.table)})`
+              : `PRAGMA table_info(${quoteSingleIdentifier(parsed.table)})`;
             const pragma = await adapter.executeReadQuery(pragmaQuery);
             const cols = Array.isArray(pragma.rows) ? pragma.rows.map(r => typeof r['name'] === 'string' ? r['name'].toLowerCase() : '') : [];
             if (!cols.includes('id') || !cols.includes('vector')) {
@@ -109,21 +242,61 @@ export function createVectorCreateTableTool(
         ];
 
         if (input.additionalColumns.length > 0) {
-          const reservedNames = ["id", "vector", "dimensions"];
+          const reservedNames = new Set([
+            "id",
+            "vector",
+            "dimensions",
+            "_version",
+            "rowid",
+            "_rowid_",
+            "oid",
+          ]);
+          const seenCols = new Set<string>();
           for (const col of input.additionalColumns) {
-            if (reservedNames.includes(col.name.toLowerCase())) {
+            const unquotedCol = unquoteIdentifier(col.name).trim();
+            if (unquotedCol === "") {
               throw new ValidationError(
-                `Column name '${col.name}' is reserved in vector tables`
+                `Invalid column name '${col.name}': column name cannot be empty or whitespace`,
+                "INVALID_IDENTIFIER",
               );
             }
-            const colName = quoteSingleIdentifier(col.name);
+            if (
+              unquotedCol.includes("\x00") ||
+              /[;'"`\\]|--|\/\*|\*\//.test(unquotedCol)
+            ) {
+              throw new ValidationError(
+                `Invalid column name '${col.name}': contains prohibited characters`,
+                "INVALID_IDENTIFIER",
+              );
+            }
+            const lowerCol = unquotedCol.toLowerCase();
+            if (reservedNames.has(lowerCol)) {
+              throw new ValidationError(
+                `Column name '${col.name}' is reserved in vector tables`,
+              );
+            }
+            if (seenCols.has(lowerCol)) {
+              throw new ValidationError(
+                `Duplicate column name '${col.name}' in additionalColumns`,
+              );
+            }
+            seenCols.add(lowerCol);
+            const colName = quoteSingleIdentifier(unquotedCol);
+            const trimmedType = col.type.trim();
+            if (trimmedType === "") {
+              throw new ValidationError(
+                `Invalid type '${col.type}' for column '${col.name}': Column type cannot be empty`,
+              );
+            }
             let safeType = "";
             try {
-              safeType = validateColumnType(col.type);
+              safeType = validateColumnType(trimmedType);
               const upperType = safeType.toUpperCase();
               const strictTypes = ["INT", "INTEGER", "REAL", "TEXT", "BLOB", "ANY"];
               if (!strictTypes.includes(upperType)) {
                 safeType = "ANY";
+              } else {
+                safeType = upperType;
               }
             } catch (error: unknown) {
               throw new ValidationError(
@@ -164,8 +337,9 @@ export async function validateDimensions(
   let hasDimsColumn = false;
   let inferred = false;
 
-  const { schema, table } = parseTableReference(tableName);
+  const { schema, table } = parseTableReference(quotedTable || tableName);
   const schemaPrefix = schema ? `${quoteSingleIdentifier(schema)}.` : "";
+  const rawVectorCol = vectorColumn ? unquoteIdentifier(vectorColumn) : undefined;
 
   // Safely check for dimensions column using PRAGMA
   const pragmaResult = await adapter.executeReadQuery(
@@ -195,6 +369,12 @@ export async function validateDimensions(
       [table],
     );
     ddlSql = rowStringOrNull(ddlResult.rows?.[0], "sql") ?? undefined;
+  } else if (schema?.toLowerCase() === 'temp') {
+    const ddlResult = await adapter.executeReadQuery(
+      `SELECT sql FROM sqlite_temp_master WHERE type='table' AND name COLLATE NOCASE = ?`,
+      [table],
+    );
+    ddlSql = rowStringOrNull(ddlResult.rows?.[0], "sql") ?? undefined;
   } else {
     const ddlResult = await adapter.executeReadQuery(
       `SELECT sql FROM sqlite_master WHERE type='table' AND name COLLATE NOCASE = ? UNION ALL SELECT sql FROM sqlite_temp_master WHERE type='table' AND name COLLATE NOCASE = ?`,
@@ -204,8 +384,8 @@ export async function validateDimensions(
   }
 
   if (ddlSql) {
-    if (expectedDims === undefined && vectorColumn) {
-      const escapedCol = vectorColumn.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (expectedDims === undefined && rawVectorCol) {
+      const escapedCol = rawVectorCol.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const typeMatch = new RegExp(`(?:"|'|\\[|\`)?${escapedCol}(?:"|'|\\]|\`)?\\s+(?:FLOAT32|FLOAT|NUMERIC|VECTOR)\\s*\\(\\s*(\\d+)\\s*\\)`, 'i').exec(ddlSql);
       if (typeMatch?.[1]) {
         expectedDims = parseInt(typeMatch[1], 10);
@@ -232,8 +412,8 @@ export async function validateDimensions(
   }
 
   // Fallback: infer from existing vector data in the vector column
-  if (expectedDims === undefined && vectorColumn) {
-    const quotedVecCol = quoteSingleIdentifier(vectorColumn);
+  if (expectedDims === undefined && rawVectorCol) {
+    const quotedVecCol = quoteSingleIdentifier(rawVectorCol);
     const vecCheck = await adapter.executeReadQuery(
       `SELECT CASE WHEN ${getJsonArrayValidCondition(quotedVecCol)} THEN json(${quotedVecCol}) ELSE ${quotedVecCol} END as _vec FROM ${quotedTable} WHERE ${quotedVecCol} IS NOT NULL LIMIT 50`,
     );
@@ -299,11 +479,27 @@ export function createVectorStoreTool(adapter: SqliteAdapter): ToolDefinition {
             "vector is required and must be a non-empty array of numbers",
           );
         }
+        if (typeof input.id === "number" && !Number.isFinite(input.id)) {
+          throw new ValidationError(
+            "id must be a finite number",
+            "VALIDATION_ERROR",
+          );
+        }
 
-        // Validate and quote identifiers
-        const table = quoteIdentifier(input.table);
-        const idColumn = quoteSingleIdentifier(input.idColumn);
-        const vectorColumn = quoteSingleIdentifier(input.vectorColumn);
+        // Validate and quote identifiers (supports literal dotted tables and quoted/qualified columns)
+        const resolvedTable = await resolveVectorTableTarget(adapter, input.table);
+        const table = resolvedTable.safeTable;
+        const idColumn = quoteTableColumn(input.idColumn, resolvedTable.table);
+        const vectorColumn = quoteTableColumn(input.vectorColumn, resolvedTable.table);
+        const rawIdCol = unquoteIdentifier(idColumn);
+        const rawVectorCol = unquoteIdentifier(vectorColumn);
+
+        if (rawIdCol.toLowerCase() === rawVectorCol.toLowerCase()) {
+          throw new ValidationError(
+            "idColumn and vectorColumn cannot refer to the same column",
+            "INVALID_IDENTIFIER",
+          );
+        }
 
         // Validate dimensions against table schema
         let hasDimsColumn = false;
@@ -313,7 +509,7 @@ export function createVectorStoreTool(adapter: SqliteAdapter): ToolDefinition {
             adapter,
             input.table,
             table,
-            input.vectorColumn,
+            rawVectorCol,
           );
           hasDimsColumn = dims.hasDimsColumn;
           expectedDims = dims.expectedDims;
@@ -338,31 +534,62 @@ export function createVectorStoreTool(adapter: SqliteAdapter): ToolDefinition {
         let metadataUpdates = "";
         const metadataParams: unknown[] = [];
         
-        if (input.metadata && Object.keys(input.metadata).length > 0) {
-          const keys = Object.keys(input.metadata);
-          
-          const coreCols = new Set(["id", "vector", "dimensions", input.idColumn.toLowerCase(), input.vectorColumn.toLowerCase()]);
-          for (const key of keys) {
-            if (coreCols.has(key.toLowerCase())) {
-              throw new ValidationError(`Metadata key '${key}' conflicts with core column`, "INVALID_METADATA");
+        const metadataEntries = input.metadata
+          ? Object.entries(input.metadata).filter(([, v]) => v !== undefined)
+          : [];
+        if (metadataEntries.length > 0) {
+          const coreCols = new Set([
+            "id",
+            "vector",
+            "dimensions",
+            rawIdCol.toLowerCase(),
+            rawVectorCol.toLowerCase(),
+          ]);
+          const seenMetaCols = new Set<string>();
+          const quotedMetaCols: string[] = [];
+
+          for (const [key, rawVal] of metadataEntries) {
+            const quotedKey = quoteTableColumn(key, resolvedTable.table);
+            const rawKey = unquoteIdentifier(quotedKey);
+            const lowerKey = rawKey.toLowerCase();
+
+            if (lowerKey === "_version") {
+              throw new ValidationError(
+                "Cannot manually update _version column in metadata. It is managed automatically by OCC triggers.",
+                "INVALID_METADATA",
+              );
             }
+            if (coreCols.has(lowerKey)) {
+              throw new ValidationError(
+                `Metadata key '${key}' conflicts with core column`,
+                "INVALID_METADATA",
+              );
+            }
+            if (seenMetaCols.has(lowerKey)) {
+              throw new ValidationError(
+                `Duplicate metadata key '${key}' (case-insensitive conflict)`,
+                "INVALID_METADATA",
+              );
+            }
+            seenMetaCols.add(lowerKey);
+            quotedMetaCols.push(quotedKey);
+
+            if (typeof rawVal === "number" && !Number.isFinite(rawVal)) {
+              throw new ValidationError(
+                `Invalid numeric value for metadata key '${key}': must be a finite number`,
+                "VALIDATION_ERROR",
+              );
+            }
+            metadataParams.push(normalizeBindValue(rawVal));
           }
 
-          metadataCols = ", " + keys.map(k => quoteSingleIdentifier(k)).join(", ");
-          metadataVals = ", " + keys.map(() => "?").join(", ");
-          metadataUpdates = ", " + keys.map(k => `${quoteSingleIdentifier(k)} = excluded.${quoteSingleIdentifier(k)}`).join(", ");
-          for (const key of keys) {
-            let val = input.metadata[key];
-            if (val instanceof Date) {
-              if (isNaN(val.getTime())) {
-                throw new ValidationError(`Invalid date value for metadata key '${key}'`, "VALIDATION_ERROR");
-              }
-              val = val.toISOString();
-            } else if (typeof val === "object" && val !== null) {
-              val = JSON.stringify(val);
-            }
-            metadataParams.push(val);
-          }
+          metadataCols = ", " + quotedMetaCols.join(", ");
+          metadataVals = ", " + quotedMetaCols.map(() => "?").join(", ");
+          metadataUpdates =
+            ", " +
+            quotedMetaCols
+              .map((qCol) => `${qCol} = excluded.${qCol}`)
+              .join(", ");
         }
 
         // Use UPSERT to atomically insert or update, preserving other columns and avoiding race conditions
