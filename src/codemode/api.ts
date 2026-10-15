@@ -1073,6 +1073,67 @@ function normalizeParams(
   }
 
   if (
+    methodName === "statsGroupBy" ||
+    scopedKey === "stats.statsGroupBy" ||
+    methodName === "groupBy" ||
+    scopedKey === "stats.groupBy"
+  ) {
+    const isWhereString = (v: unknown): boolean =>
+      typeof v === "string" &&
+      !/[;]|--|\/\*/.test(v) &&
+      (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
+    const hasGroupOption = (v: unknown): boolean =>
+      isRecord(v) &&
+      ("groupBy" in v ||
+        "group_by" in v ||
+        "groupByColumn" in v ||
+        "group_by_column" in v ||
+        "groupColumn" in v ||
+        "group_column" in v ||
+        "by" in v);
+
+    if (args.length === 2 && typeof args[1] === "string") {
+      effectiveParamMapping = ["table", "groupByColumn"];
+    } else if (
+      args.length === 3 &&
+      typeof args[1] === "string" &&
+      (Array.isArray(args[2]) ||
+        isWhereString(args[2]) ||
+        (isRecord(args[2]) && !hasGroupOption(args[2])))
+    ) {
+      effectiveParamMapping = ["table", "groupByColumn", "conditions"];
+    } else if (
+      args.length >= 4 &&
+      (Array.isArray(args[3]) || isRecord(args[3]) || isWhereString(args[3]))
+    ) {
+      effectiveParamMapping = [
+        "table",
+        "valueColumn",
+        "groupByColumn",
+        "conditions",
+      ];
+    }
+  }
+
+  if (
+    methodName === "statsHistogram" ||
+    scopedKey === "stats.statsHistogram" ||
+    methodName === "histogram" ||
+    scopedKey === "stats.histogram"
+  ) {
+    const isWhereString = (v: unknown): boolean =>
+      typeof v === "string" &&
+      !/[;]|--|\/\*/.test(v) &&
+      (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
+    if (
+      args.length >= 3 &&
+      (Array.isArray(args[2]) || isRecord(args[2]) || isWhereString(args[2]))
+    ) {
+      effectiveParamMapping = ["table", "column", "conditions"];
+    }
+  }
+
+  if (
     methodName === "dateAdd" ||
     scopedKey === "core.dateAdd" ||
     methodName === "addDate" ||
@@ -2319,6 +2380,16 @@ function normalizeParams(
                     "groupByColumn",
                     "groupBy",
                     "groupColumn",
+                    "by",
+                    "stat",
+                    "statistic",
+                    "orderBy",
+                    "orderDirection",
+                    "direction",
+                    "buckets",
+                    "numBuckets",
+                    "bins",
+                    "bucketCount",
                     "allowExpressions",
                     "expressions",
                     "rawExpression",

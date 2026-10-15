@@ -1,8 +1,9 @@
-import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
 import {
   validateColumnExists,
   validateNumericColumn,
   validateTableExists,
+  formatStatTable,
+  buildStatWhereClause,
 } from "./helpers.js";
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
@@ -41,41 +42,53 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Histogram"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const aliasedParams = resolveAliases(params, {
+        let aliasedParams = resolveAliases(params, {
           tableName: "table",
+          name: "table",
           columnName: "column",
+          col: "column",
+          numBuckets: "buckets",
+          bins: "buckets",
+          bucketCount: "buckets",
+        });
+        aliasedParams = resolveAliases(aliasedParams, {
+          condition: "conditions",
+          filter: "conditions",
+          where: "whereClause",
         });
         const input = HistogramSchema.parse(aliasedParams);
-        const queryParams1: unknown[] = [];
         const tableCheck = await validateTableExists(adapter, input.table);
         await validateColumnExists(adapter, input.table, input.column);
         await validateNumericColumn(adapter, input.table, input.column);
 
-        const table = tableCheck.schema && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
-          ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}`
-          : quoteSingleIdentifier(tableCheck.table);
+        const table = formatStatTable(input.table, tableCheck);
 
         const colParsed = parseTableReference(input.column);
-        const column = (colParsed.schema?.toLowerCase() === tableCheck.table.toLowerCase())
-          ? quoteSingleIdentifier(colParsed.table)
-          : quoteSingleIdentifier(unquoteIdentifier(input.column));
+        const column =
+          colParsed.schema?.toLowerCase() === tableCheck.table.toLowerCase()
+            ? quoteSingleIdentifier(colParsed.table)
+            : quoteSingleIdentifier(unquoteIdentifier(input.column));
+
+        const { whereSql: whereClauseSql, whereParams } =
+          await buildStatWhereClause(
+            adapter,
+            input.table,
+            tableCheck.table,
+            input,
+          );
 
         let minMaxSql = `SELECT 
           MIN(CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN ${column} END) as min_val, 
           MAX(CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN ${column} END) as max_val, 
           COUNT(CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN ${column} END) as cnt 
         FROM ${table}`;
-        if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
-          if (whereSql !== "") {
-            minMaxSql += ` WHERE ${whereSql}`;
-            queryParams1.push(...whereParams);
-          }
+        if (whereClauseSql !== "") {
+          minMaxSql += ` WHERE ${whereClauseSql}`;
         }
 
         const minMaxResult = await adapter.executeReadQuery(
           minMaxSql,
-          queryParams1,
+          whereParams,
         );
         const rawMin = minMaxResult.rows?.[0]?.["min_val"];
         const rowCount = rowNumber(minMaxResult.rows?.[0], "cnt", 0);
@@ -94,7 +107,7 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
         const minVal = rowNumber(minMaxResult.rows?.[0], "min_val");
         const maxVal = rowNumber(minMaxResult.rows?.[0], "max_val");
         const range = maxVal - minVal;
-        
+
         if (!Number.isFinite(range)) {
           throw new ValidationError(
             `Data range is too large to calculate buckets for column '${input.column}' in table '${input.table}'`,
@@ -118,7 +131,9 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
             column: input.column,
             range: { min: minVal, max: maxVal },
             bucketSize: 0,
-            buckets: [{ bucket: 0, min: minVal, max: maxVal, count: rowCount }],
+            buckets: [
+              { bucket: 0, min: minVal, max: maxVal, count: rowCount },
+            ],
           };
         }
 
@@ -127,8 +142,12 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
           const bucketMin = minVal + i * bucketSize;
           const bucketMax = minVal + (i + 1) * bucketSize;
           let caseSql: string;
-          if (i === input.buckets - 1) {
-            caseSql = `SUM(CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} >= ${bucketMin} THEN 1 ELSE 0 END) as bucket_${i}`;
+          if (input.buckets === 1) {
+            caseSql = `SUM(CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN 1 ELSE 0 END) as bucket_${i}`;
+          } else if (i === 0) {
+            caseSql = `SUM(CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < ${bucketMax} THEN 1 ELSE 0 END) as bucket_${i}`;
+          } else if (i === input.buckets - 1) {
+            caseSql = `SUM(CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} >= ${bucketMin} AND ${column} < 9e999 THEN 1 ELSE 0 END) as bucket_${i}`;
           } else {
             caseSql = `SUM(CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} >= ${bucketMin} AND ${column} < ${bucketMax} THEN 1 ELSE 0 END) as bucket_${i}`;
           }
@@ -136,16 +155,11 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         let sql = `SELECT ${bucketCases.join(", ")} FROM ${table}`;
-        const queryParams2: unknown[] = [];
-        if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
-          if (whereSql !== "") {
-            sql += ` WHERE ${whereSql}`;
-            queryParams2.push(...whereParams);
-          }
+        if (whereClauseSql !== "") {
+          sql += ` WHERE ${whereClauseSql}`;
         }
 
-        const result = await adapter.executeReadQuery(sql, queryParams2);
+        const result = await adapter.executeReadQuery(sql, whereParams);
 
         const buckets = [];
         for (let i = 0; i < input.buckets; i++) {
@@ -155,7 +169,7 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
             bucket: i,
             min: bucketMin,
             max: bucketMax,
-            count: result.rows?.[0]?.[`bucket_${i}`] ?? 0,
+            count: Number(result.rows?.[0]?.[`bucket_${i}`] ?? 0),
           });
         }
 

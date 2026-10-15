@@ -1,0 +1,291 @@
+/**
+ * Edge-Case & Code Mode Positional Tests for sqlite_stats_group_by and sqlite_stats_histogram
+ */
+
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import {
+  createTestAdapter,
+  type TestAdapter,
+} from "../../../utils/test-adapter.js";
+import { createSqliteApi } from "../../../../src/codemode/api.js";
+
+describe("Statistics GroupBy & Histogram Edge Cases", () => {
+  let adapter: TestAdapter;
+  let tools: Map<string, (params: unknown) => Promise<unknown>>;
+
+  beforeEach(async () => {
+    adapter = createTestAdapter();
+    await adapter.connect({
+      type: "sqlite",
+      connectionString: ":memory:",
+    });
+
+    await adapter.executeWriteQuery(`
+      CREATE TABLE sales (
+        id INTEGER PRIMARY KEY,
+        product TEXT,
+        category TEXT,
+        price REAL,
+        quantity INTEGER
+      )
+    `);
+
+    await adapter.executeWriteQuery(`
+      INSERT INTO sales (id, product, category, price, quantity) VALUES
+      (1, 'Apple', 'Fruit', 1.50, 10),
+      (2, 'Banana', 'Fruit', 0.75, 20),
+      (3, 'Orange', 'Fruit', 1.25, 15),
+      (4, 'Carrot', 'Vegetable', 0.50, 30),
+      (5, 'Milk', 'Dairy', 2.50, 8)
+    `);
+
+    tools = new Map();
+    const toolDefs = adapter.getToolDefinitions();
+    const context = { scopes: ["read", "write", "admin"] };
+
+    for (const tool of toolDefs) {
+      tools.set(tool.name, (params) => tool.handler(params, context as never));
+    }
+  });
+
+  afterEach(async () => {
+    await adapter.disconnect();
+  });
+
+  it("handles dotted/leading-dot tables, columns, conditions, and shadowed main.table in statsGroupBy and statsHistogram", async () => {
+    await adapter.executeWriteQuery(
+      'CREATE TABLE "dot.stats" ("my.id" INTEGER PRIMARY KEY, "my.val" REAL, "my.cat" TEXT)',
+    );
+    await adapter.executeWriteQuery(
+      `INSERT INTO "dot.stats" VALUES (1, 10.0, 'a'), (2, 20.0, 'a'), (3, 30.0, 'b')`,
+    );
+
+    const dotGroupBy = (await tools.get("sqlite_stats_group_by")?.({
+      name: "dot.stats",
+      col: "my.val",
+      by: "my.cat",
+      stat: " sum ",
+      filter: [{ column: "my.val", operator: ">=", value: 10 }],
+    })) as {
+      success: boolean;
+      statistic: string;
+      results: Record<string, unknown>[];
+    };
+    expect(dotGroupBy.success).toBe(true);
+    expect(dotGroupBy.statistic).toBe("sum");
+    const groupA = dotGroupBy.results.find((r) => r["my.cat"] === "a");
+    expect(groupA?.["_mcp_stat_value"]).toBe(30);
+
+    const dotHist = (await tools.get("sqlite_stats_histogram")?.({
+      name: "dot.stats",
+      col: "my.val",
+      bins: 2,
+      condition: [{ column: "my.cat", operator: "=", value: "a" }],
+    })) as {
+      success: boolean;
+      buckets: { count: number }[];
+    };
+    expect(dotHist.success).toBe(true);
+    expect(dotHist.buckets.reduce((s, b) => s + b.count, 0)).toBe(2);
+
+    await adapter.executeWriteQuery(
+      "CREATE TEMP TABLE sales (category TEXT, price REAL)",
+    );
+    await adapter.executeWriteQuery(
+      "INSERT INTO temp.sales VALUES ('TempCat', 999.0)",
+    );
+
+    const mainGroupBy = (await tools.get("sqlite_stats_group_by")?.({
+      table: "main.sales",
+      valueColumn: "price",
+      groupByColumn: "category",
+      stat: "count",
+    })) as { success: boolean; rowCount: number };
+    expect(mainGroupBy.success).toBe(true);
+    expect(mainGroupBy.rowCount).toBe(3);
+
+    const mainHist = (await tools.get("sqlite_stats_histogram")?.({
+      table: "main.sales",
+      column: "price",
+      buckets: 2,
+    })) as { success: boolean; buckets: { count: number }[] };
+    expect(mainHist.success).toBe(true);
+    expect(mainHist.buckets.reduce((s, b) => s + b.count, 0)).toBe(5);
+  });
+
+  it("handles Inf exclusion and 64-bit integer boundary precision in statsHistogram and overflow in statsGroupBy", async () => {
+    await adapter.executeWriteQuery(
+      "CREATE TABLE extreme_stats (grp TEXT, val REAL, big_int INTEGER)",
+    );
+    await adapter.executeWriteQuery(
+      "INSERT INTO extreme_stats VALUES ('A', 10.0, 9007199254740995), ('A', 20.0, 9007199254741005), ('B', 30.0, 9007199254741015), ('A', 9e999, 9007199254741015), ('B', -9e999, 9007199254740995)",
+    );
+
+    const histInf = (await tools.get("sqlite_stats_histogram")?.({
+      table: "extreme_stats",
+      column: "val",
+      buckets: 2,
+    })) as {
+      success: boolean;
+      buckets: { bucket: number; count: number }[];
+    };
+    expect(histInf.success).toBe(true);
+    // Only the 3 finite values (10, 20, 30) should be counted across buckets; +Inf and -Inf must be excluded
+    expect(histInf.buckets.reduce((s, b) => s + b.count, 0)).toBe(3);
+    expect(histInf.buckets[0]?.count).toBe(1);
+    expect(histInf.buckets[1]?.count).toBe(2);
+
+    const histBigInt = (await tools.get("sqlite_stats_histogram")?.({
+      table: "extreme_stats",
+      column: "big_int",
+      buckets: 2,
+    })) as {
+      success: boolean;
+      buckets: { bucket: number; count: number }[];
+    };
+    expect(histBigInt.success).toBe(true);
+    // All 5 finite 64-bit integer rows must be preserved without losing the min value to IEEE-754 rounding
+    expect(histBigInt.buckets.reduce((s, b) => s + b.count, 0)).toBe(5);
+
+    await adapter.executeWriteQuery(
+      "CREATE TABLE overflow_groups (grp TEXT, val REAL)",
+    );
+    await adapter.executeWriteQuery(
+      "INSERT INTO overflow_groups VALUES ('A', 1e308), ('A', 1e308), ('B', -1e308)",
+    );
+
+    const gbAvg = (await tools.get("sqlite_stats_group_by")?.({
+      table: "overflow_groups",
+      valueColumn: "val",
+      groupByColumn: "grp",
+      stat: "avg",
+    })) as {
+      success: boolean;
+      results: Record<string, unknown>[];
+    };
+    expect(gbAvg.success).toBe(true);
+    const avgA = gbAvg.results.find((r) => r["grp"] === "A");
+    expect(avgA?.["_mcp_stat_value"]).toBe(1e308);
+
+    const gbSum = (await tools.get("sqlite_stats_group_by")?.({
+      table: "overflow_groups",
+      valueColumn: "val",
+      groupByColumn: "grp",
+      stat: "sum",
+    })) as {
+      success: boolean;
+      results: Record<string, unknown>[];
+    };
+    expect(gbSum.success).toBe(true);
+    const sumA = gbSum.results.find((r) => r["grp"] === "A");
+    expect(sumA?.["_mcp_stat_value"]).toBeNull();
+
+    const gbCountOne = (await tools.get("sqlite_stats_group_by")?.({
+      table: "sales",
+      valueColumn: "1",
+      groupByColumn: "category",
+      stat: "count",
+    })) as {
+      success: boolean;
+      results: Record<string, unknown>[];
+    };
+    expect(gbCountOne.success).toBe(true);
+    const fruitCount = gbCountOne.results.find((r) => r["category"] === "Fruit");
+    expect(fruitCount?.["_mcp_stat_value"]).toBe(3);
+
+    const gbSumOne = (await tools.get("sqlite_stats_group_by")?.({
+      table: "sales",
+      valueColumn: "1",
+      groupByColumn: "category",
+      stat: "sum",
+    })) as { success: boolean; code: string };
+    expect(gbSumOne.success).toBe(false);
+    expect(gbSumOne.code).toBe("VALIDATION_ERROR");
+  });
+
+  it("supports Code Mode positional variations and aliases for statsGroupBy and statsHistogram", async () => {
+    const api = createSqliteApi(adapter.getToolDefinitions(), {
+      timestamp: new Date(),
+      requestId: "test-req",
+    });
+    const bindings = api.createSandboxBindings();
+    const statsApi = bindings["stats"] as Record<
+      string,
+      (...args: unknown[]) => Promise<unknown>
+    >;
+
+    const gb2 = (await statsApi["groupBy"]?.("sales", "category")) as {
+      success: boolean;
+      statistic: string;
+      rowCount: number;
+    };
+    expect(gb2.success).toBe(true);
+    expect(gb2.statistic).toBe("count");
+    expect(gb2.rowCount).toBe(3);
+
+    const gb3Where = (await statsApi["statsGroupBy"]?.(
+      "sales",
+      "category",
+      "price > 1.0",
+    )) as {
+      success: boolean;
+      results: Record<string, unknown>[];
+    };
+    expect(gb3Where.success).toBe(true);
+    const fruitFiltered = gb3Where.results.find(
+      (r) => r["category"] === "Fruit",
+    );
+    expect(fruitFiltered?.["_mcp_stat_value"]).toBe(2);
+
+    const gb5Map = (await statsApi["statsGroupBy"]?.(
+      "sales",
+      "price",
+      "category",
+      "sum",
+      { category: "Fruit" },
+    )) as {
+      success: boolean;
+      rowCount: number;
+      results: Record<string, unknown>[];
+    };
+    expect(gb5Map.success).toBe(true);
+    expect(gb5Map.rowCount).toBe(1);
+    expect(gb5Map.results[0]?.["_mcp_stat_value"]).toBe(3.5);
+
+    const gb5Opts = (await statsApi["statsGroupBy"]?.(
+      "sales",
+      "price",
+      "category",
+      "sum",
+      { limit: 2, orderBy: "value", orderDirection: "asc" },
+    )) as {
+      success: boolean;
+      rowCount: number;
+    };
+    expect(gb5Opts.success).toBe(true);
+    expect(gb5Opts.rowCount).toBe(2);
+
+    const hist3Where = (await statsApi["histogram"]?.(
+      "sales",
+      "price",
+      "price > 1.0",
+    )) as {
+      success: boolean;
+      buckets: { count: number }[];
+    };
+    expect(hist3Where.success).toBe(true);
+    expect(hist3Where.buckets.reduce((s, b) => s + b.count, 0)).toBe(3);
+
+    const hist4Map = (await statsApi["statsHistogram"]?.(
+      "sales",
+      "price",
+      2,
+      { category: "Fruit" },
+    )) as {
+      success: boolean;
+      buckets: { count: number }[];
+    };
+    expect(hist4Map.success).toBe(true);
+    expect(hist4Map.buckets.reduce((s, b) => s + b.count, 0)).toBe(3);
+  });
+});

@@ -7,7 +7,17 @@
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 
 import { ValidationError } from "../../../../utils/errors/index.js";
-import { parseTableReference, unquoteIdentifier } from "../../../../utils/index.js";
+import {
+  parseTableReference,
+  quoteSingleIdentifier,
+  unquoteIdentifier,
+} from "../../../../utils/index.js";
+import {
+  buildWhereClause,
+  getWhereClause,
+  type WhereCondition,
+} from "../../../../utils/where-clause.js";
+import { normalizeConvenienceConditions } from "../core/convenience.js";
 
 /**
  * Valid enum values for handler-side validation.
@@ -27,6 +37,87 @@ import {
   validateTableExists,
 } from "../column-validation.js";
 export { validateColumnExists, validateColumnsExist, validateTableExists };
+
+/**
+ * Format a resolved table reference, preserving explicit schema qualification
+ * (e.g. main.table when shadowed by temp.table).
+ */
+export function formatStatTable(
+  rawTableInput: string,
+  tableCheck: { schema: string; table: string },
+): string {
+  const parsedInput = parseTableReference(rawTableInput);
+  const hasExplicitSchema =
+    parsedInput.schema !== undefined &&
+    parsedInput.schema !== "" &&
+    parsedInput.schema.toLowerCase() === tableCheck.schema.toLowerCase();
+  const lowerTable = tableCheck.table.toLowerCase();
+  const isTempSystemTable =
+    lowerTable === "sqlite_temp_master" || lowerTable === "sqlite_temp_schema";
+  if (
+    tableCheck.schema &&
+    !isTempSystemTable &&
+    ((tableCheck.schema.toLowerCase() !== "main" &&
+      tableCheck.schema.toLowerCase() !== "temp") ||
+      hasExplicitSchema)
+  ) {
+    return `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}`;
+  }
+  return quoteSingleIdentifier(tableCheck.table);
+}
+
+/**
+ * Validate condition columns, normalize dotted/qualified column references,
+ * and build a combined WHERE clause for stats tools.
+ */
+export async function buildStatWhereClause(
+  adapter: SqliteAdapter,
+  rawTableInput: string,
+  resolvedTableName: string,
+  input: {
+    conditions?: WhereCondition[] | undefined;
+    whereClause?: string | undefined;
+  },
+): Promise<{ whereSql: string; whereParams: unknown[] }> {
+  const clauses: string[] = [];
+  const whereParams: unknown[] = [];
+  if (input.conditions && input.conditions.length > 0) {
+    const nonExprCols = input.conditions
+      .filter(
+        (c) =>
+          !c.isExpression &&
+          !["rowid", "oid", "_rowid_"].includes(
+            unquoteIdentifier(c.column).toLowerCase(),
+          ),
+      )
+      .map((c) => c.column);
+    if (nonExprCols.length > 0) {
+      await validateColumnsExist(adapter, rawTableInput, nonExprCols);
+    }
+    const normalizedConditions = normalizeConvenienceConditions(
+      input.conditions,
+      resolvedTableName,
+    );
+    const { sql: condSql, params: condParams } =
+      buildWhereClause(normalizedConditions);
+    if (condSql !== "") {
+      clauses.push(condSql);
+      whereParams.push(...condParams);
+    }
+  }
+  const rawWhere = getWhereClause(input);
+  if (rawWhere && rawWhere.trim() !== "") {
+    const { sql: rawSql } = buildWhereClause(undefined, rawWhere);
+    if (rawSql !== "") {
+      clauses.push(rawSql);
+    }
+  }
+  const whereSql =
+    clauses.length > 1
+      ? clauses.map((c) => `(${c})`).join(" AND ")
+      : (clauses[0] ?? "");
+  return { whereSql, whereParams };
+}
 
 /**
  * Numeric column types for validation.
