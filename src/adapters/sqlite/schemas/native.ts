@@ -132,12 +132,14 @@ export const WindowRowNumberOutputSchema = z
 /**
  * Result item with rank values
  */
+const RankValueSchema = z.union([z.number(), z.string(), z.null()]).optional();
+
 const RankResultSchema = z
   .object({
-    rank: z.number().optional(),
-    dense_rank: z.number().optional(),
-    percent_rank: z.number().optional(),
-    cume_dist: z.number().optional(),
+    rank: RankValueSchema,
+    dense_rank: RankValueSchema,
+    percent_rank: RankValueSchema,
+    cume_dist: RankValueSchema,
   })
   .loose();
 

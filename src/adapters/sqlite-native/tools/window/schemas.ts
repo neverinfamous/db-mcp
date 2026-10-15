@@ -1,6 +1,32 @@
 import { z } from "zod";
 import { WhereConditionSchema, normalizeConditions } from "../../../sqlite/schemas/where.js";
-import { coerceNumber, coerceEnumValues } from "./helpers.js";
+import { coerceNumber } from "./helpers.js";
+
+const RANK_TYPE_MAP: Record<string, string> = {
+  rank: "rank",
+  dense_rank: "dense_rank",
+  denserank: "dense_rank",
+  "dense-rank": "dense_rank",
+  dense: "dense_rank",
+  percent_rank: "percent_rank",
+  percentrank: "percent_rank",
+  "percent-rank": "percent_rank",
+  percent: "percent_rank",
+  cume_dist: "cume_dist",
+  cumedist: "cume_dist",
+  "cume-dist": "cume_dist",
+  cume: "cume_dist",
+  cumulative: "cume_dist",
+  cumulative_dist: "cume_dist",
+};
+
+const coerceRankType = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    const normalized = val.trim().toLowerCase();
+    return RANK_TYPE_MAP[normalized] ?? val;
+  }
+  return val;
+};
 
 const resolveRowNumberAliases = (raw: unknown): unknown => {
   if (typeof raw !== "object" || raw === null) return raw;
@@ -23,6 +49,105 @@ const resolveRowNumberAliases = (raw: unknown): unknown => {
   if (obj["max"] !== undefined && obj["limit"] === undefined) obj["limit"] = obj["max"];
   if (obj["pageOffset"] !== undefined && obj["offset"] === undefined) obj["offset"] = obj["pageOffset"];
   if (obj["skip"] !== undefined && obj["offset"] === undefined) obj["offset"] = obj["skip"];
+  if (obj["condition"] !== undefined && obj["conditions"] === undefined) obj["conditions"] = obj["condition"];
+  if (obj["filter"] !== undefined && obj["conditions"] === undefined) obj["conditions"] = obj["filter"];
+  if (obj["where"] !== undefined) {
+    if (typeof obj["where"] === "string" && obj["whereClause"] === undefined) {
+      obj["whereClause"] = obj["where"];
+    } else if (obj["conditions"] === undefined) {
+      obj["conditions"] = obj["where"];
+    }
+  }
+  if (typeof obj["whereClause"] === "object" && obj["whereClause"] !== null) {
+    if (obj["conditions"] === undefined) obj["conditions"] = obj["whereClause"];
+    delete obj["whereClause"];
+  }
+  if (typeof obj["conditions"] === "string" && obj["whereClause"] === undefined) {
+    try {
+      const parsed = JSON.parse(obj["conditions"]) as unknown;
+      if (typeof parsed !== "object" || parsed === null) {
+        obj["whereClause"] = obj["conditions"];
+        delete obj["conditions"];
+      }
+    } catch {
+      obj["whereClause"] = obj["conditions"];
+      delete obj["conditions"];
+    }
+  }
+  if (Array.isArray(obj["orderBy"]) && obj["orderBy"].every((v) => typeof v === "string")) {
+    obj["orderBy"] = obj["orderBy"].join(", ");
+  }
+  if (Array.isArray(obj["partitionBy"]) && obj["partitionBy"].every((v) => typeof v === "string")) {
+    obj["partitionBy"] = obj["partitionBy"].join(", ");
+  }
+  if (typeof obj["selectColumns"] === "string") {
+    obj["selectColumns"] = obj["selectColumns"]
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+  return obj;
+};
+
+const resolveRankAliases = (raw: unknown): unknown => {
+  const base = resolveRowNumberAliases(raw);
+  if (typeof base !== "object" || base === null) return base;
+  const obj = { ...(base as Record<string, unknown>) };
+  if (obj["valueColumn"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["valueColumn"];
+  if (obj["targetColumn"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["targetColumn"];
+  if (obj["rankColumn"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["rankColumn"];
+  const dir = obj["direction"] ?? obj["orderDirection"];
+  if (
+    typeof obj["orderBy"] === "string" &&
+    typeof dir === "string" &&
+    /^(asc|desc)$/i.test(dir.trim()) &&
+    !/\b(asc|desc)\b/i.test(obj["orderBy"]) &&
+    !obj["orderBy"].includes(",")
+  ) {
+    obj["orderBy"] = `${obj["orderBy"].trim()} ${dir.trim().toUpperCase()}`;
+  }
+  if (obj["type"] !== undefined && obj["rankType"] === undefined) obj["rankType"] = obj["type"];
+  if (obj["method"] !== undefined && obj["rankType"] === undefined) obj["rankType"] = obj["method"];
+  if (obj["function"] !== undefined && obj["rankType"] === undefined) obj["rankType"] = obj["function"];
+  if (obj["rankFunction"] !== undefined && obj["rankType"] === undefined) obj["rankType"] = obj["rankFunction"];
+  if (obj["func"] !== undefined && obj["rankType"] === undefined) obj["rankType"] = obj["func"];
+  return obj;
+};
+
+const resolveLagLeadAliases = (raw: unknown): unknown => {
+  if (typeof raw !== "object" || raw === null) return raw;
+  const obj = { ...(raw as Record<string, unknown>) };
+  if (obj["tableName"] !== undefined && obj["table"] === undefined) obj["table"] = obj["tableName"];
+  if (obj["name"] !== undefined && obj["table"] === undefined) obj["table"] = obj["name"];
+  if (obj["valueColumn"] !== undefined && obj["column"] === undefined) obj["column"] = obj["valueColumn"];
+  if (obj["targetColumn"] !== undefined && obj["column"] === undefined) obj["column"] = obj["targetColumn"];
+  if (obj["col"] !== undefined && obj["column"] === undefined) obj["column"] = obj["col"];
+  if (obj["columnName"] !== undefined && obj["column"] === undefined) obj["column"] = obj["columnName"];
+  if (obj["order"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["order"];
+  if (obj["sort"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["sort"];
+  if (obj["sortBy"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["sortBy"];
+  if (obj["operation"] !== undefined && obj["direction"] === undefined) obj["direction"] = obj["operation"];
+  if (obj["type"] !== undefined && obj["direction"] === undefined) obj["direction"] = obj["type"];
+  if (obj["func"] !== undefined && obj["direction"] === undefined) obj["direction"] = obj["func"];
+  if (obj["function"] !== undefined && obj["direction"] === undefined) obj["direction"] = obj["function"];
+  if (obj["mode"] !== undefined && obj["direction"] === undefined) obj["direction"] = obj["mode"];
+  if (obj["lagOffset"] !== undefined && obj["offset"] === undefined) obj["offset"] = obj["lagOffset"];
+  if (obj["leadOffset"] !== undefined && obj["offset"] === undefined) obj["offset"] = obj["leadOffset"];
+  if (obj["step"] !== undefined && obj["offset"] === undefined) obj["offset"] = obj["step"];
+  if (obj["shift"] !== undefined && obj["offset"] === undefined) obj["offset"] = obj["shift"];
+  if (obj["default"] !== undefined && obj["defaultValue"] === undefined) obj["defaultValue"] = obj["default"];
+  if (obj["fallback"] !== undefined && obj["defaultValue"] === undefined) obj["defaultValue"] = obj["fallback"];
+  if (obj["partition"] !== undefined && obj["partitionBy"] === undefined) obj["partitionBy"] = obj["partition"];
+  if (obj["groupBy"] !== undefined && obj["partitionBy"] === undefined) obj["partitionBy"] = obj["groupBy"];
+  if (obj["groupByColumn"] !== undefined && obj["partitionBy"] === undefined) obj["partitionBy"] = obj["groupByColumn"];
+  if (obj["groupColumn"] !== undefined && obj["partitionBy"] === undefined) obj["partitionBy"] = obj["groupColumn"];
+  if (obj["columns"] !== undefined && obj["selectColumns"] === undefined) obj["selectColumns"] = obj["columns"];
+  if (obj["select"] !== undefined && obj["selectColumns"] === undefined) obj["selectColumns"] = obj["select"];
+  if (obj["returnColumns"] !== undefined && obj["selectColumns"] === undefined) obj["selectColumns"] = obj["returnColumns"];
+  if (obj["n"] !== undefined && obj["limit"] === undefined) obj["limit"] = obj["n"];
+  if (obj["top"] !== undefined && obj["limit"] === undefined) obj["limit"] = obj["top"];
+  if (obj["max"] !== undefined && obj["limit"] === undefined) obj["limit"] = obj["max"];
+  if (obj["skip"] !== undefined && obj["pageOffset"] === undefined) obj["pageOffset"] = obj["skip"];
   if (obj["condition"] !== undefined && obj["conditions"] === undefined) obj["conditions"] = obj["condition"];
   if (obj["filter"] !== undefined && obj["conditions"] === undefined) obj["conditions"] = obj["filter"];
   if (obj["where"] !== undefined) {
@@ -95,85 +220,91 @@ export const RowNumberSchema = z.preprocess(
   }),
 );
 
-export const RankSchema = z.object({
-  table: z.string().trim().min(1).describe("Table name"),
-  orderBy: z.string().trim().min(1).describe("Column(s) to order by (determines rank)"),
-  partitionBy: z.string().trim().min(1).optional().describe("Column(s) to partition by"),
-  selectColumns: z
-    .array(z.string())
-    .optional()
-    .describe("Columns to include in result"),
-  rankType: z.preprocess(
-    coerceEnumValues(["rank", "dense_rank", "percent_rank", "cume_dist"]),
-    z
-      .enum(["rank", "dense_rank", "percent_rank", "cume_dist"])
+export const RankSchema = z.preprocess(
+  resolveRankAliases,
+  z.object({
+    table: z.string().trim().min(1).describe("Table name"),
+    orderBy: z.string().trim().min(1).describe("Column(s) to order by (determines rank)"),
+    partitionBy: z.string().trim().min(1).optional().describe("Column(s) to partition by"),
+    selectColumns: z
+      .array(z.string())
       .optional()
-      .default("rank")
-      .describe("Rank function type"),
-  ),
-  conditions: z
-    .preprocess(
-      normalizeConditions,
-      z.array(WhereConditionSchema).optional(),
-    )
-    .describe("Optional WHERE clause conditions"),
-  whereClause: z
-    .string()
-    .optional()
-    .describe("Deprecated: Use conditions instead"),
-  limit: z.preprocess(
-    coerceNumber,
-    z.number().int().min(1).max(1000).optional().default(20).describe("Maximum rows to return"),
-  ),
-  offset: z.preprocess(
-    coerceNumber,
-    z.number().int().min(0).optional().describe("Number of rows to skip"),
-  ),
-});
+      .describe("Columns to include in result"),
+    rankType: z.preprocess(
+      coerceRankType,
+      z
+        .enum(["rank", "dense_rank", "percent_rank", "cume_dist"])
+        .optional()
+        .default("rank")
+        .describe("Rank function type"),
+    ),
+    conditions: z
+      .preprocess(
+        normalizeConditions,
+        z.array(WhereConditionSchema).optional(),
+      )
+      .describe("Optional WHERE clause conditions"),
+    whereClause: z
+      .string()
+      .optional()
+      .describe("Deprecated: Use conditions instead"),
+    limit: z.preprocess(
+      coerceNumber,
+      z.number().int().min(1).max(1000).optional().default(20).describe("Maximum rows to return"),
+    ),
+    offset: z.preprocess(
+      coerceNumber,
+      z.number().int().min(0).optional().describe("Number of rows to skip"),
+    ),
+  }),
+);
 
-export const LagLeadSchema = z.object({
-  table: z.string().trim().min(1).describe("Table name"),
-  column: z.string().trim().min(1).describe("Column to get lag/lead value from"),
-  orderBy: z.string().trim().min(1).describe("Column(s) to order by"),
-  direction: z.preprocess(
-    (val) => typeof val === "string" ? val.toLowerCase() : val,
-    z.enum(["lag", "lead"]).optional().default("lag").describe("LAG (previous) or LEAD (next) row")
-  ),
-  offset: z.preprocess(
-    coerceNumber,
-    z
-      .number()
-      .int()
-      .min(0)
+export const LagLeadSchema = z.preprocess(
+  resolveLagLeadAliases,
+  z.object({
+    table: z.string().trim().min(1).describe("Table name"),
+    column: z.string().trim().min(1).describe("Column to get lag/lead value from"),
+    orderBy: z.string().trim().min(1).describe("Column(s) to order by"),
+    direction: z.preprocess(
+      (val) => typeof val === "string" ? val.trim().toLowerCase() : val,
+      z.enum(["lag", "lead"]).optional().default("lag").describe("LAG (previous) or LEAD (next) row")
+    ),
+    offset: z.preprocess(
+      coerceNumber,
+      z
+        .number()
+        .int()
+        .min(0)
+        .optional()
+        .default(1)
+        .describe("Number of rows to look back/ahead"),
+    ),
+    defaultValue: z.union([z.string(), z.number(), z.boolean(), z.null()]).optional().describe("Default value if no row exists"),
+    partitionBy: z.string().trim().min(1).optional().describe("Column(s) to partition by"),
+    selectColumns: z
+      .array(z.string())
       .optional()
-      .default(1)
-      .describe("Number of rows to look back/ahead"),
-  ),
-  defaultValue: z.union([z.string(), z.number(), z.boolean(), z.null()]).optional().describe("Default value if no row exists"),
-  partitionBy: z.string().trim().min(1).optional().describe("Column(s) to partition by"),
-  selectColumns: z
-    .array(z.string())
-    .optional()
-    .describe("Columns to include in result"),
-  conditions: z
-    .preprocess(
-      normalizeConditions,
-      z.array(WhereConditionSchema).optional(),
-    )
-    .describe("Optional WHERE clause conditions"),
-  whereClause: z
-    .string()
-    .optional()
-    .describe("Deprecated: Use conditions instead"),
-  limit: z.preprocess(
-    coerceNumber,
-    z.number().int().min(1).max(1000).optional().default(20).describe("Maximum rows to return"),
-  ),
-  pageOffset: z.preprocess(
-    coerceNumber,
-    z.number().int().min(0).optional().describe("Number of rows to skip for pagination"),
-  ),
-});
+      .describe("Columns to include in result"),
+    conditions: z
+      .preprocess(
+        normalizeConditions,
+        z.array(WhereConditionSchema).optional(),
+      )
+      .describe("Optional WHERE clause conditions"),
+    whereClause: z
+      .string()
+      .optional()
+      .describe("Deprecated: Use conditions instead"),
+    limit: z.preprocess(
+      coerceNumber,
+      z.number().int().min(1).max(1000).optional().default(20).describe("Maximum rows to return"),
+    ),
+    pageOffset: z.preprocess(
+      coerceNumber,
+      z.number().int().min(0).optional().describe("Number of rows to skip for pagination"),
+    ),
+  }),
+);
 
 export const RunningTotalSchema = z.object({
   table: z.string().trim().min(1).describe("Table name"),

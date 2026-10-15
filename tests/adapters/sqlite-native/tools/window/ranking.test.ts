@@ -330,6 +330,54 @@ describe("Window Function Tools - Ranking", () => {
       expect(result.success).toBe(false);
       expect(String(result.error)).toMatch(/Table .* does not exist|Column .* not found in table|Invalid identifier/i);
     });
+
+    it("should support dotted column names, table-qualified columns, rankType aliases, and parameter aliases", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TABLE dotted_rank ("val.1" INTEGER, "cat.name" TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        'INSERT INTO dotted_rank ("val.1", "cat.name") VALUES (10, \'A\'), (20, \'A\'), (20, \'A\'), (15, \'B\')',
+      );
+
+      const res = (await getTool().handler(
+        {
+          tableName: "dotted_rank",
+          valueColumn: "val.1",
+          direction: "DESC",
+          partition: ["cat.name"],
+          type: "dense",
+          columns: ["rowid", "val.1", "dotted_rank.cat.name"],
+          where: { "cat.name": "A" },
+          skip: 1,
+        },
+        mockContext,
+      )) as {
+        success: boolean;
+        rankType: string;
+        rowCount: number;
+        rows: Record<string, unknown>[];
+      };
+
+      expect(res.success).toBe(true);
+      expect(res.rankType).toBe("dense_rank");
+      expect(res.rowCount).toBe(2);
+      expect(res.rows[0]?.["dense_rank"]).toBe(1);
+      expect(res.rows[1]?.["dense_rank"]).toBe(2);
+    });
+
+    it("should reject non-existent condition columns with COLUMN_NOT_FOUND", async () => {
+      const res = (await getTool().handler(
+        {
+          table: "sales",
+          orderBy: "amount DESC",
+          conditions: [{ column: "no_such_col", operator: "=", value: 1 }],
+        },
+        mockContext,
+      )) as { success: boolean; code: string };
+
+      expect(res.success).toBe(false);
+      expect(res.code).toBe("COLUMN_NOT_FOUND");
+    });
   });
 
   describe("sqlite_window_ntile", () => {

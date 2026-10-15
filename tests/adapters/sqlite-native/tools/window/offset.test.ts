@@ -178,5 +178,58 @@ describe("Window Function Tools - Offset", () => {
       expect(result.success).toBe(false);
       expect(String(result.error)).toMatch(/Table .* does not exist|Column .* not found in table|Invalid identifier/i);
     });
+
+    it("should support table-qualified column, dotted columns, and parameter aliases", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TABLE dotted_lag ("val.1" INTEGER, "cat.name" TEXT, description TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        'INSERT INTO dotted_lag ("val.1", "cat.name", description) VALUES (10, \'A\', \'d1\'), (20, \'A\', \'d2\'), (30, \'A\', \'d3\')',
+      );
+
+      const res = (await getTool().handler(
+        {
+          tableName: "dotted_lag",
+          col: "dotted_lag.description",
+          sort: ["val.1 ASC"],
+          partition: ["cat.name"],
+          func: "LEAD",
+          leadOffset: "1",
+          fallback: "NONE",
+          where: { "cat.name": "A" },
+          skip: 1,
+        },
+        mockContext,
+      )) as {
+        success: boolean;
+        direction: string;
+        offset: number;
+        rowCount: number;
+        rows: Record<string, unknown>[];
+      };
+
+      expect(res.success).toBe(true);
+      expect(res.direction).toBe("lead");
+      expect(res.offset).toBe(1);
+      expect(res.rowCount).toBe(2);
+      expect(res.rows[0]?.["description"]).toBe("d2");
+      expect(res.rows[0]?.["lead_value"]).toBe("d3");
+      expect(res.rows[1]?.["lead_value"]).toBe("NONE");
+    });
+
+    it("should reject non-existent condition columns with COLUMN_NOT_FOUND", async () => {
+      const res = (await getTool().handler(
+        {
+          table: "sales",
+          column: "amount",
+          orderBy: "sale_date",
+          conditions: [{ column: "no_such_col", operator: "=", value: 1 }],
+        },
+        mockContext,
+      )) as { success: boolean; code: string };
+
+      expect(res.success).toBe(false);
+      expect(res.code).toBe("COLUMN_NOT_FOUND");
+    });
   });
 });

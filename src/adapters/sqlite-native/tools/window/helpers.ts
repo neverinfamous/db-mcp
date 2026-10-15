@@ -436,6 +436,10 @@ export async function resolveSelectColumns(
   const excluded: string[] = [];
   const included: string[] = [];
 
+  const normalizedRankCol = rankCol
+    ? unquoteIdentifier(quoteTableColumn(rankCol, resolvedTable)).toLowerCase()
+    : undefined;
+
   for (const c of tableInfo?.rows ?? []) {
     const colName = rowString(c, "name");
     const colType = rowString(c, "type").toLowerCase();
@@ -444,7 +448,8 @@ export async function resolveSelectColumns(
     const isText = [...TEXT_TYPES].some(
       (t) => colType === t || colType.startsWith(t),
     );
-    const isRankCol = rankCol ? nameLower === rankCol.toLowerCase() : false;
+    const isRankCol =
+      normalizedRankCol !== undefined ? nameLower === normalizedRankCol : false;
     const isLongContent = LONG_CONTENT_PATTERNS.some(
       (p) =>
         nameLower === p ||
@@ -622,18 +627,11 @@ export function isNumericType(typeStr: string): boolean {
 /**
  * Validate that a column is a numeric type.
  */
-
-
-
-/**
- * Validate that a column is a numeric type.
- */
 export async function validateNumericColumn(
   adapter: NativeSqliteAdapter,
   tableNameRef: string,
   columnName: string,
 ): Promise<void> {
-  const { parseTableReference, unquoteIdentifier } = await import("../../../../utils/identifiers.js");
   const { schema, table: tableName } = parseTableReference(tableNameRef);
   const unquotedTable = unquoteIdentifier(tableNameRef);
 

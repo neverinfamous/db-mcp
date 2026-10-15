@@ -117,6 +117,7 @@ async function getWindowColumnList(
   table: string,
   selectColumns?: string[],
   resolvedTableName?: string,
+  rankCol?: string,
 ): Promise<{ columnList: string; hint?: string }> {
   let columnList: string;
   let hint: string | undefined;
@@ -148,13 +149,22 @@ async function getWindowColumnList(
     const excluded: string[] = [];
     const included: string[] = [];
 
+    const normalizedRankCol = rankCol
+      ? unquoteIdentifier(
+          resolvedTableName !== undefined
+            ? quoteTableColumn(rankCol, resolvedTableName)
+            : rankCol,
+        ).toLowerCase()
+      : undefined;
+
     for (const c of cols) {
       const typeLower = (c.type ?? "").toLowerCase();
       const nameLower = c.name.toLowerCase();
       const isText = [...TEXT_TYPES].some((t) => typeLower === t || typeLower.startsWith(t));
+      const isRankCol = normalizedRankCol !== undefined ? nameLower === normalizedRankCol : false;
       const isLongContent = LONG_CONTENT_PATTERNS.some((p) => nameLower === p || nameLower.endsWith(`_${p}`) || nameLower.startsWith(`${p}_`)) || typeLower === "blob" || typeLower === "clob";
 
-      if (isText && isLongContent) {
+      if (isText && !isRankCol && isLongContent) {
         excluded.push(c.name);
       } else {
         included.push(c.name);
@@ -200,31 +210,36 @@ export function createWindowRankTool(
 
         const tableCheck = await validateTableExists(adapter, input.table);
 
-        const table = tableCheck.schema ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}` : quoteSingleIdentifier(tableCheck.table);
+        const table = formatStatTable(input.table, tableCheck);
         const rankFunc = input.rankType.toUpperCase();
-        
+
         let partitionSql = "";
         if (input.partitionBy) {
-           partitionSql = `PARTITION BY ${sanitizePartitionBy(input.partitionBy)}`;
+          partitionSql = `PARTITION BY ${sanitizePartitionBy(input.partitionBy, tableCheck.table)}`;
         }
-        
-        const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${sanitizeOrderByExpr(input.orderBy)})`;
 
-        const { columnList, hint } = await getWindowColumnList(adapter, input.table, input.selectColumns);
+        const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${sanitizeOrderByExpr(input.orderBy, tableCheck.table)})`;
+
+        const { columnList, hint } = await getWindowColumnList(
+          adapter,
+          input.table,
+          input.selectColumns,
+          tableCheck.table,
+        );
 
         let sql = `SELECT ${columnList}, ${rankFunc}() ${overClause} as ${input.rankType} FROM ${table}`;
 
-        if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(
-            input.conditions,
-            getWhereClause(input)
-          );
-          if (whereSql) {
-            sql += ` WHERE ${whereSql}`;
-            queryParams.push(...whereParams);
-          }
+        const { whereSql, whereParams } = await buildStatWhereClause(
+          adapter,
+          input.table,
+          tableCheck.table,
+          input,
+        );
+        if (whereSql !== "") {
+          sql += ` WHERE ${whereSql}`;
+          queryParams.push(...whereParams);
         }
-        
+
         if (input.limit) {
           sql += ` LIMIT ${input.limit}`;
         }
@@ -264,39 +279,46 @@ export function createWindowLagLeadTool(
         const queryParams: unknown[] = [];
 
         const tableCheck = await validateTableExists(adapter, input.table);
+        await validateColumnExists(adapter, input.table, input.column);
 
-        const table = tableCheck.schema ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}` : quoteSingleIdentifier(tableCheck.table);
+        const table = formatStatTable(input.table, tableCheck);
         const func = input.direction.toUpperCase();
-        
+
         let partitionSql = "";
         if (input.partitionBy) {
-           partitionSql = `PARTITION BY ${sanitizePartitionBy(input.partitionBy)}`;
+          partitionSql = `PARTITION BY ${sanitizePartitionBy(input.partitionBy, tableCheck.table)}`;
         }
-        
-        const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${sanitizeOrderByExpr(input.orderBy)})`;
 
-        const { columnList, hint } = await getWindowColumnList(adapter, input.table, input.selectColumns);
+        const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${sanitizeOrderByExpr(input.orderBy, tableCheck.table)})`;
 
-        const col = quoteSingleIdentifier(unquoteIdentifier(input.column));
+        const { columnList, hint } = await getWindowColumnList(
+          adapter,
+          input.table,
+          input.selectColumns,
+          tableCheck.table,
+          input.column,
+        );
+
+        const col = quoteTableColumn(input.column, tableCheck.table);
         let funcCall = `${func}(${col}, ${input.offset})`;
         if (input.defaultValue !== undefined) {
-           funcCall = `${func}(${col}, ${input.offset}, ?)`;
-           queryParams.push(input.defaultValue);
+          funcCall = `${func}(${col}, ${input.offset}, ?)`;
+          queryParams.push(input.defaultValue);
         }
 
         let sql = `SELECT ${columnList}, ${funcCall} ${overClause} as ${input.direction}_value FROM ${table}`;
 
-        if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(
-            input.conditions,
-            getWhereClause(input)
-          );
-          if (whereSql) {
-            sql += ` WHERE ${whereSql}`;
-            queryParams.push(...whereParams);
-          }
+        const { whereSql, whereParams } = await buildStatWhereClause(
+          adapter,
+          input.table,
+          tableCheck.table,
+          input,
+        );
+        if (whereSql !== "") {
+          sql += ` WHERE ${whereSql}`;
+          queryParams.push(...whereParams);
         }
-        
+
         if (input.limit) {
           sql += ` LIMIT ${input.limit}`;
         }

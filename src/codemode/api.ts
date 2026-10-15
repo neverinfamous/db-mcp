@@ -144,6 +144,41 @@ function isBinaryOrDateValue(val: unknown): boolean {
   );
 }
 
+function applyMethodAliasDefaults(
+  methodName: string,
+  target: Record<string, unknown>,
+): void {
+  const hasDirectionKey =
+    target["direction"] !== undefined ||
+    target["operation"] !== undefined ||
+    target["type"] !== undefined ||
+    target["method"] !== undefined ||
+    target["function"] !== undefined ||
+    target["func"] !== undefined ||
+    target["mode"] !== undefined ||
+    target["dir"] !== undefined;
+  const hasRankTypeKey =
+    target["rankType"] !== undefined ||
+    target["type"] !== undefined ||
+    target["method"] !== undefined ||
+    target["function"] !== undefined ||
+    target["rankFunction"] !== undefined ||
+    target["func"] !== undefined ||
+    target["rank"] !== undefined;
+
+  if ((methodName === "lead" || methodName === "windowLead") && !hasDirectionKey) {
+    target["direction"] = "lead";
+  } else if ((methodName === "lag" || methodName === "windowLag") && !hasDirectionKey) {
+    target["direction"] = "lag";
+  } else if ((methodName === "denseRank" || methodName === "windowDenseRank") && !hasRankTypeKey) {
+    target["rankType"] = "dense_rank";
+  } else if ((methodName === "percentRank" || methodName === "windowPercentRank") && !hasRankTypeKey) {
+    target["rankType"] = "percent_rank";
+  } else if ((methodName === "cumeDist" || methodName === "windowCumeDist") && !hasRankTypeKey) {
+    target["rankType"] = "cume_dist";
+  }
+}
+
 /**
  * Normalize parameters to support positional arguments.
  * Handles both single positional args and multiple positional args.
@@ -222,6 +257,7 @@ function normalizeParams(
       if (!preserveFilter) {
         applyConditionPolymorphism(normalized);
       }
+      applyMethodAliasDefaults(methodName, normalized);
       return normalized;
     }
 
@@ -977,14 +1013,221 @@ function normalizeParams(
   }
 
   if (
-    ["windowRowNumber", "windowRank", "windowDenseRank", "windowPercentRank", "windowCumeDist"].includes(methodName) &&
-    args.length >= 3 &&
-    typeof args[2] === "string" &&
-    /\b(asc|desc)\b/i.test(args[2]) &&
-    typeof args[1] === "string" &&
-    !/\b(asc|desc)\b/i.test(args[1])
+    [
+      "windowRowNumber",
+      "rowNumber",
+      "windowDenseRank",
+      "denseRank",
+      "windowPercentRank",
+      "percentRank",
+      "windowCumeDist",
+      "cumeDist",
+    ].includes(methodName)
   ) {
-    effectiveParamMapping = ["table", "partitionBy", "orderBy"];
+    if (args.length >= 3 && typeof args[2] === "number") {
+      effectiveParamMapping = ["table", "orderBy", "limit", "offset"];
+    } else if (
+      args.length >= 3 &&
+      typeof args[2] === "string" &&
+      /\b(asc|desc)\b/i.test(args[2]) &&
+      typeof args[1] === "string" &&
+      !/\b(asc|desc)\b/i.test(args[1])
+    ) {
+      effectiveParamMapping = ["table", "partitionBy", "orderBy", "limit", "offset"];
+    } else {
+      effectiveParamMapping = ["table", "orderBy", "partitionBy", "limit", "offset"];
+    }
+  }
+
+  if (
+    methodName === "windowRank" ||
+    methodName === "rank" ||
+    scopedKey === "stats.windowRank" ||
+    scopedKey === "stats.rank"
+  ) {
+    const knownRankTypes = new Set([
+      "rank",
+      "dense_rank",
+      "dense-rank",
+      "denserank",
+      "dense",
+      "percent_rank",
+      "percent-rank",
+      "percentrank",
+      "percent",
+      "pct_rank",
+      "cume_dist",
+      "cume-dist",
+      "cumedist",
+      "cumulative_distribution",
+      "cume",
+    ]);
+    if (args.length >= 3 && typeof args[2] === "number") {
+      effectiveParamMapping = ["table", "orderBy", "limit", "offset"];
+    } else if (
+      args.length >= 3 &&
+      typeof args[2] === "string" &&
+      knownRankTypes.has(args[2].trim().toLowerCase())
+    ) {
+      if (args.length >= 4 && typeof args[3] === "string") {
+        effectiveParamMapping = [
+          "table",
+          "orderBy",
+          "rankType",
+          "partitionBy",
+          "limit",
+          "offset",
+        ];
+      } else {
+        effectiveParamMapping = ["table", "orderBy", "rankType", "limit", "offset"];
+      }
+    } else if (
+      args.length >= 3 &&
+      typeof args[2] === "string" &&
+      /\b(asc|desc)\b/i.test(args[2]) &&
+      typeof args[1] === "string" &&
+      !/\b(asc|desc)\b/i.test(args[1])
+    ) {
+      if (args.length >= 4 && typeof args[3] === "number") {
+        effectiveParamMapping = ["table", "partitionBy", "orderBy", "limit", "offset"];
+      } else {
+        effectiveParamMapping = [
+          "table",
+          "partitionBy",
+          "orderBy",
+          "rankType",
+          "limit",
+          "offset",
+        ];
+      }
+    } else if (args.length >= 4 && typeof args[3] === "number") {
+      effectiveParamMapping = ["table", "orderBy", "partitionBy", "limit", "offset"];
+    }
+  }
+
+  if (
+    [
+      "windowLagLead",
+      "lagLead",
+      "lag",
+      "lead",
+      "windowLag",
+      "windowLead",
+    ].includes(methodName) &&
+    args.length >= 4
+  ) {
+    if (
+      typeof args[3] === "string" &&
+      /\b(asc|desc)\b/i.test(args[3]) &&
+      typeof args[2] === "string" &&
+      !/\b(asc|desc)\b/i.test(args[2])
+    ) {
+      if (
+        args.length >= 5 &&
+        typeof args[4] === "string" &&
+        /^(lag|lead)$/i.test(args[4].trim())
+      ) {
+        effectiveParamMapping = [
+          "table",
+          "column",
+          "partitionBy",
+          "orderBy",
+          "direction",
+          "offset",
+          "defaultValue",
+          "limit",
+          "pageOffset",
+        ];
+      } else {
+        effectiveParamMapping = [
+          "table",
+          "column",
+          "partitionBy",
+          "orderBy",
+          "offset",
+          "defaultValue",
+          "limit",
+          "pageOffset",
+        ];
+      }
+    } else if (
+      typeof args[3] === "string" &&
+      /^(lag|lead)$/i.test(args[3].trim())
+    ) {
+      if (
+        args.length >= 5 &&
+        typeof args[4] === "string" &&
+        args[4].trim() !== "" &&
+        Number.isNaN(Number(args[4].trim()))
+      ) {
+        effectiveParamMapping = [
+          "table",
+          "column",
+          "orderBy",
+          "direction",
+          "partitionBy",
+          "limit",
+          "pageOffset",
+        ];
+      } else {
+        effectiveParamMapping = [
+          "table",
+          "column",
+          "orderBy",
+          "direction",
+          "offset",
+          "defaultValue",
+          "partitionBy",
+          "limit",
+          "pageOffset",
+        ];
+      }
+    } else if (
+      typeof args[3] === "number" ||
+      (typeof args[3] === "string" &&
+        args[3].trim() !== "" &&
+        !Number.isNaN(Number(args[3].trim())))
+    ) {
+      effectiveParamMapping = [
+        "table",
+        "column",
+        "orderBy",
+        "offset",
+        "defaultValue",
+        "partitionBy",
+        "limit",
+        "pageOffset",
+      ];
+    } else if (typeof args[3] === "string") {
+      if (
+        args.length >= 5 &&
+        typeof args[4] === "string" &&
+        /^(lag|lead)$/i.test(args[4].trim())
+      ) {
+        effectiveParamMapping = [
+          "table",
+          "column",
+          "orderBy",
+          "partitionBy",
+          "direction",
+          "offset",
+          "defaultValue",
+          "limit",
+          "pageOffset",
+        ];
+      } else {
+        effectiveParamMapping = [
+          "table",
+          "column",
+          "orderBy",
+          "partitionBy",
+          "offset",
+          "defaultValue",
+          "limit",
+          "pageOffset",
+        ];
+      }
+    }
   }
 
   if (
@@ -2920,6 +3163,17 @@ function normalizeParams(
                     "targetMean",
                     "partitionBy",
                     "partition",
+                    "rankType",
+                    "rankFunction",
+                    "defaultValue",
+                    "default",
+                    "fallback",
+                    "pageOffset",
+                    "lagOffset",
+                    "leadOffset",
+                    "skip",
+                    "step",
+                    "shift",
                   ]);
           if (
             argKeys.length > 0 &&
@@ -3018,6 +3272,7 @@ function normalizeParams(
   if (!preserveFilter) {
     applyConditionPolymorphism(result);
   }
+  applyMethodAliasDefaults(methodName, result);
 
   return result;
 }
@@ -3031,6 +3286,19 @@ import type { ApiBindings, ApiBindingFn } from "./types.js";
 /** Type alias for group API record */
 type GroupApiRecord = Record<string, ApiBindingFn>;
 
+const ALIASES_WITH_CUSTOM_NORMALIZATION = new Set([
+  "lag",
+  "windowLag",
+  "lead",
+  "windowLead",
+  "denseRank",
+  "windowDenseRank",
+  "percentRank",
+  "windowPercentRank",
+  "cumeDist",
+  "windowCumeDist",
+]);
+
 /**
  * Create a group API from tool definitions.
  * Each tool becomes a method on the group object.
@@ -3041,11 +3309,11 @@ function createGroupApi(
   baseContext?: RequestContext,
 ): GroupApiRecord {
   const api: GroupApiRecord = {};
+  const toolByCanonicalName = new Map<string, ToolDefinition>();
 
-  for (const tool of tools) {
-    const methodName = toolNameToMethodName(tool.name, groupName);
-
-    api[methodName] = async (...args: unknown[]) => {
+  const createBoundMethod =
+    (invokedName: string, tool: ToolDefinition): ApiBindingFn =>
+    async (...args: unknown[]) => {
       try {
         if (baseContext?.auth !== undefined) {
           if (!scopesGrantToolAccess(baseContext.auth.scopes ?? [], tool.name)) {
@@ -3055,7 +3323,7 @@ function createGroupApi(
           }
         }
 
-        const normalizedParams = normalizeParams(methodName, args, groupName) ?? {};
+        const normalizedParams = normalizeParams(invokedName, args, groupName) ?? {};
         const context: RequestContext = {
           timestamp: baseContext?.timestamp ?? new Date(),
           requestId: baseContext?.requestId ?? crypto.randomUUID(),
@@ -3073,6 +3341,11 @@ function createGroupApi(
         return formatHandlerError(error);
       }
     };
+
+  for (const tool of tools) {
+    const methodName = toolNameToMethodName(tool.name, groupName);
+    toolByCanonicalName.set(methodName, tool);
+    api[methodName] = createBoundMethod(methodName, tool);
   }
 
   // Add method aliases
@@ -3080,7 +3353,15 @@ function createGroupApi(
   if (aliases) {
     for (const [aliasName, canonicalName] of Object.entries(aliases)) {
       if (api[canonicalName] !== undefined) {
-        api[aliasName] = api[canonicalName];
+        const targetTool = toolByCanonicalName.get(canonicalName);
+        if (
+          targetTool !== undefined &&
+          ALIASES_WITH_CUSTOM_NORMALIZATION.has(aliasName)
+        ) {
+          api[aliasName] = createBoundMethod(aliasName, targetTool);
+        } else {
+          api[aliasName] = api[canonicalName];
+        }
       }
     }
   }
