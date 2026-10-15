@@ -607,6 +607,47 @@ describe("Statistics Tools", () => {
       // Should auto-detect price, quantity, and id as numeric
       expect(result.summaries.length).toBeGreaterThan(0);
     });
+
+    it("should handle dotted identifiers, table-qualified columns, aliases, and extreme float magnitudes", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "dot.sum" ("my.num" REAL, "big.val" REAL, "tag.col" TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO "dot.sum" VALUES (10.5, 1e308, 'a'), (20.5, 1e308, 'a'), (30.5, 1e308, 'b')`,
+      );
+
+      const dotAll = (await tools.get("sqlite_stats_summary")?.({
+        name: "dot.sum",
+        filter: [{ column: "tag.col", operator: "=", value: "a" }],
+      })) as {
+        success: boolean;
+        summaries: { column: string; count: number; avg: number | null }[];
+      };
+      expect(dotAll.success).toBe(true);
+      expect(dotAll.summaries).toEqual([
+        { column: "my.num", count: 2, avg: 15.5, min: 10.5, max: 20.5 },
+        { column: "big.val", count: 2, avg: 1e308, min: 1e308, max: 1e308 },
+      ]);
+
+      const singleAlias = (await tools.get("sqlite_stats_summary")?.({
+        table: "sales",
+        col: "sales.price",
+      })) as {
+        success: boolean;
+        summaries: { column: string; count: number }[];
+      };
+      expect(singleAlias.success).toBe(true);
+      expect(singleAlias.summaries[0]?.column).toBe("price");
+      expect(singleAlias.summaries[0]?.count).toBe(10);
+
+      const badCond = (await tools.get("sqlite_stats_summary")?.({
+        table: "sales",
+        columns: ["price"],
+        conditions: [{ column: "nonexistent_col", operator: "=", value: 1 }],
+      })) as { success: boolean; code: string };
+      expect(badCond.success).toBe(false);
+      expect(badCond.code).toBe("COLUMN_NOT_FOUND");
+    });
   });
 
   describe("sqlite_stats_frequency", () => {
@@ -621,6 +662,45 @@ describe("Statistics Tools", () => {
 
       expect(result.success).toBe(true);
       expect(result.distribution.length).toBe(4);
+    });
+
+    it("should handle dotted identifiers, parameter aliases, and condition column validation", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "dot.freq" ("my.cat" TEXT, "other.col" TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO "dot.freq" VALUES ('x', 'a'), ('x', 'a'), ('y', 'a'), ('z', 'b')`,
+      );
+
+      const dotRes = (await tools.get("sqlite_stats_frequency")?.({
+        name: "dot.freq",
+        col: "my.cat",
+        top: 1,
+        filter: [{ column: "other.col", operator: "=", value: "a" }],
+      })) as {
+        success: boolean;
+        distinctValues: number;
+        distribution: { value: string; frequency: number }[];
+      };
+      expect(dotRes.success).toBe(true);
+      expect(dotRes.distinctValues).toBe(2);
+      expect(dotRes.distribution).toEqual([{ value: "x", frequency: 2 }]);
+
+      const badCond = (await tools.get("sqlite_stats_frequency")?.({
+        table: "sales",
+        column: "category",
+        conditions: [{ column: "nonexistent_col", operator: "=", value: "a" }],
+      })) as { success: boolean; code: string };
+      expect(badCond.success).toBe(false);
+      expect(badCond.code).toBe("COLUMN_NOT_FOUND");
+
+      const hexLimit = (await tools.get("sqlite_stats_frequency")?.({
+        table: "sales",
+        column: "category",
+        limit: "0x02",
+      })) as { success: boolean; code: string };
+      expect(hexLimit.success).toBe(false);
+      expect(hexLimit.code).toBe("VALIDATION_ERROR");
     });
   });
 

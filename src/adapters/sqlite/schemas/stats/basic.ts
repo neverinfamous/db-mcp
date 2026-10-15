@@ -240,9 +240,10 @@ export const SummaryStatsSchema = z.object({
   table: z.string().trim().min(1).describe("Table name"),
   tableName: z.string().trim().min(1).optional().describe("Alias for table name"),
   columns: z
-    .array(z.string())
-    .max(100)
-    .optional()
+    .preprocess(
+      (val: unknown) => (typeof val === "string" ? [val] : val),
+      z.array(z.string().trim().min(1)).max(100).optional(),
+    )
     .describe("Columns to summarize (default: all numeric)"),
   conditions: z
     .preprocess(

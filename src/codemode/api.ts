@@ -1249,7 +1249,13 @@ function normalizeParams(
     methodName === "distinct" ||
     scopedKey === "stats.distinct" ||
     methodName === "distinctValues" ||
-    scopedKey === "stats.distinctValues"
+    scopedKey === "stats.distinctValues" ||
+    methodName === "statsFrequency" ||
+    scopedKey === "stats.statsFrequency" ||
+    methodName === "frequency" ||
+    scopedKey === "stats.frequency" ||
+    methodName === "freq" ||
+    scopedKey === "stats.freq"
   ) {
     const isWhereString = (v: unknown): boolean =>
       typeof v === "string" &&
@@ -1259,7 +1265,30 @@ function normalizeParams(
       args.length >= 3 &&
       (Array.isArray(args[2]) || isRecord(args[2]) || isWhereString(args[2]))
     ) {
-      effectiveParamMapping = ["table", "column", "conditions"];
+      effectiveParamMapping = ["table", "column", "conditions", "limit"];
+    }
+  }
+
+  if (
+    methodName === "statsSummary" ||
+    scopedKey === "stats.statsSummary" ||
+    methodName === "summary" ||
+    scopedKey === "stats.summary" ||
+    scopedKey === "stats.describe"
+  ) {
+    const isWhereString = (v: unknown): boolean =>
+      typeof v === "string" &&
+      !/[;]|--|\/\*/.test(v) &&
+      (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
+    const isStringArray = (v: unknown): boolean =>
+      Array.isArray(v) && v.every((item) => typeof item === "string");
+    if (
+      args.length >= 2 &&
+      ((Array.isArray(args[1]) && !isStringArray(args[1])) ||
+        isRecord(args[1]) ||
+        isWhereString(args[1]))
+    ) {
+      effectiveParamMapping = ["table", "conditions", "columns"];
     }
   }
 

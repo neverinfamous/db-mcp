@@ -1,6 +1,6 @@
-import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
 import {
   validateColumnExists,
+  validateColumnsExist,
   validateTableExists,
   isNumericType,
   formatCellValue,
@@ -21,14 +21,12 @@ import type {
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import {
-  quoteIdentifier,
   quoteSingleIdentifier,
   parseTableReference,
   unquoteIdentifier,
 } from "../../../../utils/index.js";
 import {
   formatHandlerError,
-  ResourceNotFoundError,
   ValidationError,
 } from "../../../../utils/errors/index.js";
 import {
@@ -147,59 +145,139 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Summary Stats"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const aliasedParams = resolveAliases(params, {
+        let aliasedParams = resolveAliases(params, {
           tableName: "table",
+          name: "table",
+          column: "columns",
+          columnName: "columns",
+          col: "columns",
+          selectColumns: "columns",
+          select: "columns",
+        });
+        aliasedParams = resolveAliases(aliasedParams, {
+          condition: "conditions",
+          filter: "conditions",
+          where: "whereClause",
         });
         const input = SummaryStatsSchema.parse(aliasedParams);
-        const queryParams: unknown[] = [];
 
-        const table = quoteIdentifier(input.table);
+        const tableName = input.table ?? input.tableName;
+        if (tableName === undefined || tableName === null)
+          throw new ValidationError("table is required");
 
-        await validateTableExists(adapter, input.table);
+        const tableCheck = await validateTableExists(adapter, tableName);
+        const table = formatStatTable(tableName, tableCheck);
 
-        const tableInfo = await adapter.describeTable(input.table);
+        const pragmaQuery = tableCheck.schema
+          ? "SELECT name, type, hidden FROM pragma_table_xinfo(?, ?)"
+          : "SELECT name, type, hidden FROM pragma_table_xinfo(?)";
+        const pragmaParams: unknown[] = tableCheck.schema
+          ? [tableCheck.table, tableCheck.schema]
+          : [tableCheck.table];
+        let tableColumns: { name: string; type: string; hidden: number }[] = [];
+        try {
+          const pragmaRes = await adapter.executeReadQuery(
+            pragmaQuery,
+            pragmaParams,
+          );
+          tableColumns = (pragmaRes.rows ?? [])
+            .map((r) => ({
+              name: typeof r["name"] === "string" ? r["name"] : "",
+              type: typeof r["type"] === "string" ? r["type"] : "",
+              hidden: Number(r["hidden"] ?? 0),
+            }))
+            .filter((c) => c.name !== "");
+        } catch {
+          tableColumns = [];
+        }
+        if (tableColumns.length === 0) {
+          try {
+            const tableInfo = await adapter.describeTable(tableCheck.table);
+            tableColumns = (tableInfo.columns ?? []).map((c) => ({
+              name: c.name,
+              type: c.type ?? "",
+              hidden: 0,
+            }));
+          } catch {
+            tableColumns = [];
+          }
+        }
+
         const columnTypeMap = new Map(
-          (tableInfo.columns ?? []).map((c) => [
+          tableColumns.map((c) => [
             c.name.toLowerCase(),
-            (c.type ?? "").toLowerCase(),
+            { canonicalName: c.name, type: c.type.toLowerCase() },
           ]),
         );
 
-        let columns: string[];
+        let resolvedCols: { outputName: string; sqlCol: string; type: string }[];
         if (input.columns !== undefined) {
-          for (const col of input.columns) {
-            quoteIdentifier(col);
-            if (!columnTypeMap.has(col.toLowerCase())) {
-              throw new ResourceNotFoundError(
-                `Column '${col}' not found in table '${input.table}'`,
-                "COLUMN_NOT_FOUND",
-                {
-                  suggestion:
-                    "Column not found. Use sqlite_describe_table to see available columns.",
-                  resourceType: "column",
-                  resourceName: col,
-                },
-              );
-            }
+          const colsToValidate = input.columns.filter((col) => {
+            const colParsed = parseTableReference(col);
+            const rawColName =
+              colParsed.schema !== undefined &&
+              colParsed.schema !== "" &&
+              colParsed.schema.toLowerCase() === tableCheck.table.toLowerCase()
+                ? colParsed.table
+                : unquoteIdentifier(col);
+            return !["rowid", "oid", "_rowid_"].includes(
+              rawColName.toLowerCase(),
+            );
+          });
+          if (colsToValidate.length > 0) {
+            await validateColumnsExist(adapter, tableName, colsToValidate);
           }
-          columns = input.columns;
+          resolvedCols = input.columns.map((col) => {
+            const colParsed = parseTableReference(col);
+            const rawColName =
+              colParsed.schema !== undefined &&
+              colParsed.schema !== "" &&
+              colParsed.schema.toLowerCase() === tableCheck.table.toLowerCase()
+                ? colParsed.table
+                : unquoteIdentifier(col);
+            const isRowid = ["rowid", "oid", "_rowid_"].includes(
+              rawColName.toLowerCase(),
+            );
+            const matched =
+              columnTypeMap.get(rawColName.toLowerCase()) ??
+              columnTypeMap.get(unquoteIdentifier(col).toLowerCase()) ??
+              columnTypeMap.get(col.toLowerCase());
+            const canonicalName = matched?.canonicalName ?? rawColName;
+            return {
+              outputName: canonicalName,
+              sqlCol: canonicalName,
+              type: matched?.type ?? (isRowid ? "integer" : ""),
+            };
+          });
         } else {
-          columns = (tableInfo.columns ?? [])
-            .filter((c) => isNumericType(c.type ?? ""))
-            .map((c) => c.name);
+          resolvedCols = tableColumns
+            .filter((c) => c.hidden !== 1 && isNumericType(c.type))
+            .map((c) => ({
+              outputName: c.name,
+              sqlCol: c.name,
+              type: c.type.toLowerCase(),
+            }));
         }
 
-        if (columns.length === 0) {
+        const { whereSql, whereParams: queryParams } =
+          await buildStatWhereClause(
+            adapter,
+            tableName,
+            tableCheck.table,
+            input,
+          );
+
+        if (resolvedCols.length === 0) {
           return {
             success: true,
-            table: input.table,
+            table: tableName,
             summaries: [],
           };
         }
 
         // Cap columns to 100 to prevent SQLite "too many columns in result set" (4 output cols per input)
-        if (columns.length > 100) {
-          columns = columns.slice(0, 100);
+        if (resolvedCols.length > 100) {
+          resolvedCols = resolvedCols.slice(0, 100);
         }
 
         const summaries: {
@@ -211,11 +289,10 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
           error?: string;
         }[] = [];
 
-        const validColumns: string[] = [];
-        for (const col of columns) {
-          const colType = columnTypeMap.get(col.toLowerCase()) ?? "";
-          if (!isNumericType(colType)) {
-            summaries.push({ column: col, error: "Not numeric" });
+        const validColumns: { outputName: string; sqlCol: string }[] = [];
+        for (const col of resolvedCols) {
+          if (!isNumericType(col.type)) {
+            summaries.push({ column: col.outputName, error: "Not numeric" });
           } else {
             validColumns.push(col);
           }
@@ -223,49 +300,47 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
 
         if (validColumns.length > 0) {
           const selectParts = validColumns.map((col, i) => {
-            const qc = quoteIdentifier(col);
+            const qc = quoteSingleIdentifier(col.sqlCol);
             const numCheck = `typeof(${qc}) IN ('integer', 'real') AND ${qc} > -9e999 AND ${qc} < 9e999`;
-            return `COUNT(CASE WHEN ${numCheck} THEN 1 END) as cnt_${i}, AVG(CASE WHEN ${numCheck} THEN ${qc} END) as avg_${i}, MIN(CASE WHEN ${numCheck} THEN ${qc} END) as min_${i}, MAX(CASE WHEN ${numCheck} THEN ${qc} END) as max_${i}`;
+            const finiteExpr = `CASE WHEN ${numCheck} THEN ${qc} END`;
+            const scaledExpr = `CASE WHEN ${numCheck} THEN ${qc} / 4294967296.0 END`;
+            return `COUNT(CASE WHEN ${numCheck} THEN 1 END) as cnt_${i}, CASE WHEN ABS(AVG(${finiteExpr})) < 9e999 THEN AVG(${finiteExpr}) ELSE AVG(${scaledExpr}) * 4294967296.0 END as avg_${i}, MIN(${finiteExpr}) as min_${i}, MAX(${finiteExpr}) as max_${i}`;
           });
 
           let sql = `SELECT ${selectParts.join(", ")} FROM ${table}`;
-          if (input.conditions || input.whereClause) {
-            const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
-            if (whereSql !== "") {
-              sql += ` WHERE ${whereSql}`;
-              queryParams.push(...whereParams);
-            }
+          if (whereSql !== "") {
+            sql += ` WHERE ${whereSql}`;
           }
 
-            const result = await adapter.executeReadQuery(sql, queryParams);
-            const row = result.rows?.[0] ?? {};
+          const result = await adapter.executeReadQuery(sql, queryParams);
+          const row = result.rows?.[0] ?? {};
 
-            for (const [i, col] of validColumns.entries()) {
-              const count = Number(row[`cnt_${i}`] ?? 0);
-              const avg = row[`avg_${i}`];
-              const min = row[`min_${i}`];
-              const max = row[`max_${i}`];
+          const toNumberOrNull = (val: unknown): number | null => {
+            if (val === null || val === undefined) return null;
+            if (typeof val === "number") return Number.isFinite(val) ? val : null;
+            const num = Number(val);
+            return Number.isFinite(num) ? num : null;
+          };
 
-              const toNumberOrNull = (val: unknown): number | null => {
-                if (val === null || val === undefined) return null;
-                if (typeof val === "number") return Number.isFinite(val) ? val : null;
-                const num = Number(val);
-                return Number.isFinite(num) ? num : null;
-              };
+          for (const [i, col] of validColumns.entries()) {
+            const count = Number(row[`cnt_${i}`] ?? 0);
+            const avg = row[`avg_${i}`];
+            const min = row[`min_${i}`];
+            const max = row[`max_${i}`];
 
-              summaries.push({
-                column: col,
-                count,
-                avg: toNumberOrNull(avg),
-                min: toNumberOrNull(min),
-                max: toNumberOrNull(max),
-              });
-            }
+            summaries.push({
+              column: col.outputName,
+              count,
+              avg: toNumberOrNull(avg),
+              min: toNumberOrNull(min),
+              max: toNumberOrNull(max),
+            });
+          }
         }
 
         return {
           success: true,
-          table: input.table,
+          table: tableName,
           summaries,
         };
       } catch (error: unknown) {
@@ -289,35 +364,59 @@ export function createFrequencyTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Frequency"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const aliasedParams = resolveAliases(params, {
+        let aliasedParams = resolveAliases(params, {
           tableName: "table",
+          name: "table",
           columnName: "column",
+          col: "column",
+          n: "limit",
+          top: "limit",
+          count: "limit",
+          max: "limit",
+        });
+        aliasedParams = resolveAliases(aliasedParams, {
+          condition: "conditions",
+          filter: "conditions",
+          where: "whereClause",
         });
         const input = FrequencySchema.parse(aliasedParams);
-        const queryParams: unknown[] = [];
 
-        const tableCheck = await validateTableExists(adapter, input.table);
-        await validateColumnExists(adapter, input.table, input.column);
+        const tableName = input.table ?? input.tableName;
+        const columnName = input.column ?? input.columnName;
 
-        const table = tableCheck.schema && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
-          ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}`
-          : quoteSingleIdentifier(tableCheck.table);
+        if (tableName === undefined || tableName === null)
+          throw new ValidationError("table is required");
+        if (columnName === undefined || columnName === null)
+          throw new ValidationError("column is required");
 
-        const colParsed = parseTableReference(input.column);
-        const column = (colParsed.schema?.toLowerCase() === tableCheck.table.toLowerCase())
-          ? quoteSingleIdentifier(colParsed.table)
-          : quoteSingleIdentifier(unquoteIdentifier(input.column));
+        const tableCheck = await validateTableExists(adapter, tableName);
+
+        const colParsed = parseTableReference(columnName);
+        const rawColName =
+          colParsed.schema?.toLowerCase() === tableCheck.table.toLowerCase()
+            ? colParsed.table
+            : unquoteIdentifier(columnName);
+
+        if (!["rowid", "oid", "_rowid_"].includes(rawColName.toLowerCase())) {
+          await validateColumnExists(adapter, tableName, columnName);
+        }
+
+        const table = formatStatTable(tableName, tableCheck);
+        const column = quoteSingleIdentifier(rawColName);
 
         let sql = `SELECT ${column} as value, COUNT(*) as frequency
                   FROM ${table}`;
+        const { whereSql, whereParams: queryParams } =
+          await buildStatWhereClause(
+            adapter,
+            tableName,
+            tableCheck.table,
+            input,
+          );
         let whereSqlStr = "";
-        if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
-          if (whereSql !== "") {
-            whereSqlStr = ` WHERE ${whereSql}`;
-            sql += whereSqlStr;
-            queryParams.push(...whereParams);
-          }
+        if (whereSql !== "") {
+          whereSqlStr = ` WHERE ${whereSql}`;
+          sql += whereSqlStr;
         }
         sql += ` GROUP BY ${column} ORDER BY frequency DESC LIMIT ${input.limit}`;
 
@@ -329,11 +428,11 @@ export function createFrequencyTool(adapter: SqliteAdapter): ToolDefinition {
 
         return {
           success: true,
-          column: input.column,
+          column: columnName,
           distinctValues: distinctValues,
           distribution: result.rows?.map((r) => ({
             value: formatCellValue(r["value"]),
-            frequency: Number(r["frequency"])
+            frequency: Number(r["frequency"]),
           })),
         };
       } catch (error: unknown) {
