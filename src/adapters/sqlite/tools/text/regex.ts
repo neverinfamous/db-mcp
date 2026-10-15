@@ -1,5 +1,19 @@
-import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
-import { validateColumnExists, validateTableExists } from "./helpers.js";
+import {
+  buildWhereClause,
+  getWhereClause,
+  type WhereCondition,
+} from "../../../../utils/where-clause.js";
+import {
+  validateColumnExists,
+  validateTableExists,
+  preprocessRegexParams,
+  formatRegexTable,
+  resolveBareColumnName,
+  buildRegexSelectSql,
+  buildRegexWhereClause,
+  sanitizeCleanRow,
+  extractCellStringValues,
+} from "./helpers.js";
 /**
  * Regex and Split Tools
  *
@@ -12,8 +26,17 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { quoteSingleIdentifier, unquoteIdentifier, parseTableReference } from "../../../../utils/identifiers.js";
-import { formatHandlerError, isDbMcpError, TimeoutError, ValidationError } from "../../../../utils/errors/index.js";
+import {
+  quoteSingleIdentifier,
+  unquoteIdentifier,
+  parseTableReference,
+} from "../../../../utils/identifiers.js";
+import {
+  formatHandlerError,
+  isDbMcpError,
+  TimeoutError,
+  ValidationError,
+} from "../../../../utils/errors/index.js";
 import vm from "node:vm";
 import {
   RegexMatchOutputSchema,
@@ -41,11 +64,12 @@ export function executeRegexSafely(
     groupIndex,
     matchLimit,
     invertMatch,
-    results: []
+    results: [],
   });
 
-  const code = operation === "match" 
-    ? `
+  const code =
+    operation === "match"
+      ? `
       const regex = new RegExp(pattern, flags);
       let count = 0;
       for (let i = 0; i < values.length; i++) {
@@ -63,8 +87,16 @@ export function executeRegexSafely(
         }
       }
     `
-    : `
+      : `
       const regex = new RegExp(pattern, flags);
+      if (groupIndex > 0) {
+        const countRegex = new RegExp("(?:|" + pattern + ")", flags);
+        const countMatch = countRegex.exec("");
+        const maxGroupIndex = countMatch ? countMatch.length - 1 : 0;
+        if (groupIndex > maxGroupIndex) {
+          throw new Error("INVALID_GROUP_INDEX:" + String(maxGroupIndex));
+        }
+      }
       let count = 0;
       for (let i = 0; i < values.length; i++) {
         if (values[i] === null) {
@@ -103,15 +135,153 @@ export function executeRegexSafely(
         { timeoutMs: 1000 },
       );
     }
-    if (/Invalid regular expression/i.test(errorMsg) || /Invalid flags/i.test(errorMsg)) {
+    if (errorMsg.startsWith("INVALID_GROUP_INDEX:")) {
+      const maxGroupStr = errorMsg.slice("INVALID_GROUP_INDEX:".length);
       throw new ValidationError(
-        `Invalid regex pattern or flags: ${errorMsg}`,
+        `Capture group index ${String(groupIndex)} exceeds the number of capture groups in pattern (max group index: ${maxGroupStr}).`,
+        "INVALID_GROUP_INDEX",
+        {
+          suggestion: `Use groupIndex between 0 and ${maxGroupStr}.`,
+        },
+      );
+    }
+    if (
+      /Invalid regular expression/i.test(errorMsg) ||
+      /Invalid flags/i.test(errorMsg)
+    ) {
+      // Strip V8's `/pattern/flags:` segment so DbMcpError path sanitization does not mistake it for a file path
+      const cleanErrorMsg = errorMsg.replace(
+        /Invalid regular expression:\s*\/.*\/[a-z]*:\s*/i,
+        "Invalid regular expression: ",
+      );
+      throw new ValidationError(
+        `Invalid regex pattern or flags: ${cleanErrorMsg}`,
         "INVALID_REGEX_PATTERN",
-        { suggestion: "Check your regex pattern and flags for syntax errors." }
+        { suggestion: "Check your regex pattern and flags for syntax errors." },
       );
     }
     throw err instanceof Error ? err : new Error(errorMsg);
   }
+}
+
+async function runChunkedRegexOperation(
+  adapter: SqliteAdapter,
+  input: {
+    table: string;
+    column: string;
+    pattern: string;
+    flags?: string | undefined;
+    groupIndex?: number | undefined;
+    invertMatch?: boolean | undefined;
+    conditions?: WhereCondition[] | undefined;
+    whereClause?: string | undefined;
+    limit?: number | undefined;
+    offset?: number | undefined;
+    includeRowData?: boolean | undefined;
+  },
+  operation: "extract" | "match",
+): Promise<{
+  success: true;
+  rowCount: number;
+  matches: Record<string, unknown>[];
+}> {
+  const queryParams: unknown[] = [];
+  const tableCheck = await validateTableExists(adapter, input.table);
+  await validateColumnExists(adapter, input.table, input.column);
+
+  executeRegexSafely(
+    input.pattern,
+    [],
+    operation,
+    input.groupIndex ?? 0,
+    1,
+    input.flags ?? "",
+    input.invertMatch ?? false,
+  );
+
+  const table = formatRegexTable(input.table, tableCheck);
+  const colName = resolveBareColumnName(input.column, tableCheck.table);
+  const quotedCol = quoteSingleIdentifier(colName);
+  const selectCols = input.includeRowData ? "*" : quotedCol;
+  let sql = await buildRegexSelectSql(adapter, table, tableCheck, selectCols);
+
+  if (input.conditions || input.whereClause) {
+    const { whereSql, whereParams } = await buildRegexWhereClause(
+      adapter,
+      input.table,
+      table,
+      tableCheck.table,
+      input,
+    );
+    if (whereSql !== "") {
+      sql += ` WHERE ${whereSql}`;
+      queryParams.push(...whereParams);
+    }
+  }
+
+  const targetLimit = input.limit ?? 100;
+  const targetOffset = input.offset ?? 0;
+  const totalMatchesNeeded = targetOffset + targetLimit;
+
+  const matches: Record<string, unknown>[] = [];
+  let matchesFound = 0;
+  let currentSqlOffset = 0;
+  const chunkSize = 10000;
+
+  while (matchesFound < totalMatchesNeeded) {
+    const chunkSql =
+      sql + ` LIMIT ${String(chunkSize)} OFFSET ${String(currentSqlOffset)}`;
+    const result = await adapter.executeReadQuery(chunkSql, queryParams);
+    const rawRows = result.rows ?? [];
+    if (rawRows.length === 0) break;
+
+    const values = extractCellStringValues(rawRows, colName);
+    const remainingNeeded = totalMatchesNeeded - matchesFound;
+    const evalResults = executeRegexSafely(
+      input.pattern,
+      values,
+      operation,
+      input.groupIndex ?? 0,
+      remainingNeeded,
+      input.flags ?? "",
+      input.invertMatch ?? false,
+    );
+
+    for (let i = 0; i < rawRows.length; i++) {
+      if (matchesFound >= totalMatchesNeeded) break;
+      const evalItem = evalResults[i];
+      const row = rawRows[i];
+      const isHit =
+        operation === "extract" ? evalItem !== undefined : Boolean(evalItem);
+      if (isHit && row) {
+        matchesFound++;
+        if (matchesFound > targetOffset) {
+          const cleanRow = { ...row };
+          if (cleanRow["__mcp_rowid__"] !== undefined) {
+            if (cleanRow["rowid"] === undefined) {
+              cleanRow["rowid"] = cleanRow["__mcp_rowid__"];
+            }
+            delete cleanRow["__mcp_rowid__"];
+          }
+          sanitizeCleanRow(cleanRow);
+          matches.push(
+            operation === "extract"
+              ? { ...cleanRow, extracted: evalItem }
+              : cleanRow,
+          );
+        }
+      }
+    }
+
+    if (rawRows.length < chunkSize) break;
+    currentSqlOffset += chunkSize;
+  }
+
+  return {
+    success: true,
+    rowCount: matches.length,
+    matches,
+  };
 }
 
 /**
@@ -129,137 +299,9 @@ export function createRegexExtractTool(adapter: SqliteAdapter): ToolDefinition {
     requiredScopes: ["read"],
     annotations: readOnly("Regex Extract"),
     handler: async (params: unknown, _context: RequestContext) => {
-      const queryParams: unknown[] = [];
       try {
-        const input = RegexExtractSchema.parse(params);
-
-        // Validate and quote identifiers, then verify column exists
-        const tableCheck = await validateTableExists(adapter, input.table);
-        await validateColumnExists(adapter, input.table, input.column);
-
-        const table = tableCheck.schema && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
-          ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}`
-          : quoteSingleIdentifier(tableCheck.table);
-
-        const colParsed = parseTableReference(input.column);
-        const colName = colParsed.schema?.toLowerCase() === tableCheck.table.toLowerCase()
-          ? colParsed.table
-          : unquoteIdentifier(input.column);
-        const quotedCol = quoteSingleIdentifier(colName);
-        const selectCols = input.includeRowData ? "*" : quotedCol;
-        let sql = `SELECT rowid as __mcp_rowid__, ${selectCols} FROM ${table}`;
-        
-        try {
-          await adapter.executeReadQuery(`SELECT rowid FROM ${table} LIMIT 1`);
-        } catch (err: unknown) {
-          const isRowidError =
-            (err instanceof Error && (err.message.includes("no such column: rowid") || err.message.includes("Column 'rowid' not found"))) ||
-            (isDbMcpError(err) && err.code === "COLUMN_NOT_FOUND" && err.details !== undefined && err.details !== null && "resourceName" in err.details && err.details["resourceName"] === "rowid");
-          if (isRowidError) {
-            const pragmaQuery = tableCheck.schema && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
-              ? `PRAGMA ${quoteSingleIdentifier(tableCheck.schema)}.table_info(${quoteSingleIdentifier(tableCheck.table)})`
-              : `PRAGMA table_info(${quoteSingleIdentifier(tableCheck.table)})`;
-            const tableInfo = await adapter.executeReadQuery(pragmaQuery);
-            const pkCols = tableInfo.rows?.filter((r) => "pk" in r && Number(r['pk']) > 0).sort((a, b) => Number(a['pk']) - Number(b['pk'])) ?? [];
-            if (pkCols.length > 0) {
-              const pkExpr = pkCols.length === 1
-                ? quoteSingleIdentifier(typeof pkCols[0]?.["name"] === "string" ? pkCols[0]["name"] : "")
-                : `json_array(${pkCols.map(c => `quote(${quoteSingleIdentifier(typeof c["name"] === "string" ? c["name"] : "")})`).join(", ")})`;
-              sql = `SELECT ${pkExpr} as __mcp_rowid__, ${selectCols} FROM ${table}`;
-            } else {
-              sql = `SELECT ${selectCols} FROM ${table}`;
-            }
-          } else {
-            throw err;
-          }
-        }
-
-        if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
-          if (whereSql !== "") {
-            sql += ` WHERE ${whereSql}`;
-            queryParams.push(...whereParams);
-          }
-        }
-        const targetLimit = input.limit ?? 100;
-        const targetOffset = input.offset ?? 0;
-        const totalMatchesNeeded = targetOffset + targetLimit;
-
-        const extracts: Record<string, unknown>[] = [];
-        let matchesFound = 0;
-        let currentSqlOffset = 0;
-        const chunkSize = 10000;
-
-        while (matchesFound < totalMatchesNeeded) {
-          const chunkSql = sql + ` LIMIT ${chunkSize} OFFSET ${currentSqlOffset}`;
-          const result = await adapter.executeReadQuery(chunkSql, queryParams);
-          const rawRows = result.rows ?? [];
-          if (rawRows.length === 0) break;
-
-          const values = rawRows.map(row => {
-            const expectedCol = colName;
-            const colKey = Object.keys(row).find(k => k.toLowerCase() === expectedCol.toLowerCase()) || expectedCol;
-            const rawValue = row[colKey];
-            let value: string | null;
-            if (rawValue === null || rawValue === undefined) {
-              value = null;
-            } else if (typeof rawValue === "string") {
-              value = rawValue.length > 500000 ? rawValue.substring(0, 500000) : rawValue;
-            } else if (rawValue instanceof Uint8Array) {
-              const slice = rawValue.length > 30000 ? rawValue.subarray(0, 30000) : rawValue;
-              value = new TextDecoder().decode(slice);
-            } else if (typeof rawValue === "object") {
-              try {
-                value = JSON.stringify(rawValue, (_: string, v: unknown) => typeof v === 'bigint' ? v.toString() : v, 2);
-              } catch {
-                value = "[unserializable]";
-              }
-            } else {
-              value = typeof rawValue === "string" ? rawValue : (typeof rawValue === "number" || typeof rawValue === "boolean") ? String(rawValue) : (typeof rawValue === "bigint" ? rawValue.toString() : "");
-            }
-            return value;
-          });
-
-          const remainingNeeded = totalMatchesNeeded - matchesFound;
-          const extractResults = executeRegexSafely(input.pattern, values, "extract", input.groupIndex, remainingNeeded, input.flags) as (string | null | undefined)[];
-
-          for (let i = 0; i < rawRows.length; i++) {
-            if (matchesFound >= totalMatchesNeeded) break;
-            const extracted = extractResults[i];
-            const row = rawRows[i];
-            if (extracted !== undefined && row) {
-              matchesFound++;
-              if (matchesFound > targetOffset) {
-                const cleanRow = { ...row };
-                if (cleanRow["__mcp_rowid__"] !== undefined) {
-                  if (cleanRow["rowid"] === undefined) {
-                    cleanRow["rowid"] = cleanRow["__mcp_rowid__"];
-                  }
-                  delete cleanRow["__mcp_rowid__"];
-                }
-                if (input.includeRowData) {
-                  for (const k of Object.keys(cleanRow)) {
-                    if (typeof cleanRow[k] === "string" && cleanRow[k].length > 500000) {
-                      cleanRow[k] = cleanRow[k].substring(0, 500000);
-                    } else if (cleanRow[k] instanceof Uint8Array || (typeof Buffer !== "undefined" && Buffer.isBuffer(cleanRow[k]))) {
-                      cleanRow[k] = "[Blob: " + cleanRow[k].length + " bytes]";
-                    }
-                  }
-                }
-                extracts.push({ ...cleanRow, extracted });
-              }
-            }
-          }
-          
-          if (rawRows.length < chunkSize) break;
-          currentSqlOffset += chunkSize;
-        }
-
-        return {
-          success: true,
-          rowCount: extracts.length,
-          matches: extracts,
-        };
+        const input = RegexExtractSchema.parse(preprocessRegexParams(params));
+        return await runChunkedRegexOperation(adapter, input, "extract");
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
@@ -282,134 +324,8 @@ export function createRegexMatchTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Regex Match"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = RegexMatchSchema.parse(params);
-        const queryParams: unknown[] = [];
-        // Validate and quote identifiers, then verify column exists
-        const tableCheck = await validateTableExists(adapter, input.table);
-        await validateColumnExists(adapter, input.table, input.column);
-
-        const table = tableCheck.schema && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
-          ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}`
-          : quoteSingleIdentifier(tableCheck.table);
-
-        const colParsed = parseTableReference(input.column);
-        const colName = colParsed.schema?.toLowerCase() === tableCheck.table.toLowerCase()
-          ? colParsed.table
-          : unquoteIdentifier(input.column);
-        const quotedCol = quoteSingleIdentifier(colName);
-        const selectCols = input.includeRowData ? "*" : quotedCol;
-        let sql = `SELECT rowid as __mcp_rowid__, ${selectCols} FROM ${table}`;
-        
-        try {
-          await adapter.executeReadQuery(`SELECT rowid FROM ${table} LIMIT 1`);
-        } catch (err: unknown) {
-          const isRowidError =
-            (err instanceof Error && (err.message.includes("no such column: rowid") || err.message.includes("Column 'rowid' not found"))) ||
-            (isDbMcpError(err) && err.code === "COLUMN_NOT_FOUND" && err.details !== undefined && err.details !== null && "resourceName" in err.details && err.details["resourceName"] === "rowid");
-          if (isRowidError) {
-            const pragmaQuery = tableCheck.schema && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
-              ? `PRAGMA ${quoteSingleIdentifier(tableCheck.schema)}.table_info(${quoteSingleIdentifier(tableCheck.table)})`
-              : `PRAGMA table_info(${quoteSingleIdentifier(tableCheck.table)})`;
-            const tableInfo = await adapter.executeReadQuery(pragmaQuery);
-            const pkCols = tableInfo.rows?.filter((r) => "pk" in r && Number(r['pk']) > 0).sort((a, b) => Number(a['pk']) - Number(b['pk'])) ?? [];
-            if (pkCols.length > 0) {
-              const pkExpr = pkCols.length === 1
-                ? quoteSingleIdentifier(typeof pkCols[0]?.["name"] === "string" ? pkCols[0]["name"] : "")
-                : `json_array(${pkCols.map(c => `quote(${quoteSingleIdentifier(typeof c["name"] === "string" ? c["name"] : "")})`).join(", ")})`;
-              sql = `SELECT ${pkExpr} as __mcp_rowid__, ${selectCols} FROM ${table}`;
-            } else {
-              sql = `SELECT ${selectCols} FROM ${table}`;
-            }
-          } else {
-            throw err;
-          }
-        }
-
-        if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
-          if (whereSql !== "") {
-            sql += ` WHERE ${whereSql}`;
-            queryParams.push(...whereParams);
-          }
-        }
-        const targetLimit = input.limit ?? 100;
-        const targetOffset = input.offset ?? 0;
-        const totalMatchesNeeded = targetOffset + targetLimit;
-
-        const matches: Record<string, unknown>[] = [];
-        let matchesFound = 0;
-        let currentSqlOffset = 0;
-        const chunkSize = 10000;
-
-        while (matchesFound < totalMatchesNeeded) {
-          const chunkSql = sql + ` LIMIT ${chunkSize} OFFSET ${currentSqlOffset}`;
-          const result = await adapter.executeReadQuery(chunkSql, queryParams);
-          const rawRows = result.rows ?? [];
-          if (rawRows.length === 0) break;
-
-          const values = rawRows.map(row => {
-            const expectedCol = colName;
-            const colKey = Object.keys(row).find(k => k.toLowerCase() === expectedCol.toLowerCase()) || expectedCol;
-            const rawValue = row[colKey];
-            let value: string | null;
-            if (rawValue === null || rawValue === undefined) {
-              value = null;
-            } else if (typeof rawValue === "string") {
-              value = rawValue.length > 500000 ? rawValue.substring(0, 500000) : rawValue;
-            } else if (rawValue instanceof Uint8Array) {
-              const slice = rawValue.length > 30000 ? rawValue.subarray(0, 30000) : rawValue;
-              value = new TextDecoder().decode(slice);
-            } else if (typeof rawValue === "object") {
-              try {
-                value = JSON.stringify(rawValue, (_: string, v: unknown) => typeof v === 'bigint' ? v.toString() : v, 2);
-              } catch {
-                value = "[unserializable]";
-              }
-            } else {
-              value = typeof rawValue === "string" ? rawValue : (typeof rawValue === "number" || typeof rawValue === "boolean") ? String(rawValue) : (typeof rawValue === "bigint" ? rawValue.toString() : "");
-            }
-            return value;
-          });
-
-          const remainingNeeded = totalMatchesNeeded - matchesFound;
-          const matchResults = executeRegexSafely(input.pattern, values, "match", 0, remainingNeeded, input.flags, input.invertMatch) as (boolean | undefined)[];
-
-          for (let i = 0; i < rawRows.length; i++) {
-            if (matchesFound >= totalMatchesNeeded) break;
-            const row = rawRows[i];
-            if (matchResults[i] && row) {
-              matchesFound++;
-              if (matchesFound > targetOffset) {
-                const cleanRow = { ...row };
-                if (cleanRow["__mcp_rowid__"] !== undefined) {
-                  if (cleanRow["rowid"] === undefined) {
-                    cleanRow["rowid"] = cleanRow["__mcp_rowid__"];
-                  }
-                  delete cleanRow["__mcp_rowid__"];
-                }
-                if (input.includeRowData) {
-                  for (const k of Object.keys(cleanRow)) {
-                    if (typeof cleanRow[k] === "string" && cleanRow[k].length > 500000) {
-                      cleanRow[k] = cleanRow[k].substring(0, 500000);
-                    } else if (cleanRow[k] instanceof Uint8Array || (typeof Buffer !== "undefined" && Buffer.isBuffer(cleanRow[k]))) {
-                      cleanRow[k] = "[Blob: " + cleanRow[k].length + " bytes]";
-                    }
-                  }
-                }
-                matches.push(cleanRow);
-              }
-            }
-          }
-
-          if (rawRows.length < chunkSize) break;
-          currentSqlOffset += chunkSize;
-        }
-
-        return {
-          success: true,
-          rowCount: matches.length,
-          matches: matches,
-        };
+        const input = RegexMatchSchema.parse(preprocessRegexParams(params));
+        return await runChunkedRegexOperation(adapter, input, "match");
       } catch (error: unknown) {
         return formatHandlerError(error);
       }

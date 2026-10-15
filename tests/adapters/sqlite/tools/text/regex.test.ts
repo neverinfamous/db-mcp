@@ -190,5 +190,177 @@ describe("Text Regex Tools", () => {
       expect(result.code).toBe("REGEX_TIMEOUT");
       expect(result.category).toBe("timeout");
     });
+
+    it("should reject out-of-bounds groupIndex with INVALID_GROUP_INDEX", async () => {
+      const result = (await tools.get("sqlite_regex_extract")?.({
+        table: "texts",
+        column: "email",
+        pattern: "@([a-z.]+)",
+        groupIndex: 5,
+      })) as { success: boolean; error?: string; code?: string };
+
+      expect(result.success).toBe(false);
+      expect(result.code).toBe("INVALID_GROUP_INDEX");
+    });
+
+    it("should allow optional capture groups that do not match on a row to return extracted: null", async () => {
+      const result = (await tools.get("sqlite_regex_extract")?.({
+        table: "texts",
+        column: "email",
+        pattern: "@([a-z]+)(\\.org)?",
+        groupIndex: 2,
+        limit: 2,
+      })) as {
+        success: boolean;
+        rowCount: number;
+        matches: Record<string, unknown>[];
+      };
+
+      expect(result.success).toBe(true);
+      expect(result.rowCount).toBe(2);
+      expect(result.matches[0]?.["extracted"]).toBeNull();
+      expect(result.matches[1]?.["extracted"]).toBe(".org");
+    });
+
+    it("should support Unicode escape patterns with flags: 'u' and avoid <redacted_path> on invalid escapes", async () => {
+      const validResult = (await tools.get("sqlite_regex_Extract".toLowerCase())?.({
+        table: "texts",
+        column: "email",
+        pattern: "@([\\u{0061}-\\u{007A}.]+)",
+        flags: "u",
+        groupIndex: 1,
+        limit: 1,
+      })) as {
+        success: boolean;
+        rowCount: number;
+        matches: Record<string, unknown>[];
+      };
+
+      expect(validResult.success).toBe(true);
+      expect(validResult.matches[0]?.["extracted"]).toBe("example.com");
+
+      const invalidResult = (await tools.get("sqlite_regex_match")?.({
+        table: "texts",
+        column: "email",
+        pattern: "\\a",
+        flags: "u",
+      })) as { success: boolean; error?: string; code?: string };
+
+      expect(invalidResult.success).toBe(false);
+      expect(invalidResult.code).toBe("INVALID_REGEX_PATTERN");
+      expect(invalidResult.error).not.toContain("<redacted_path>");
+    });
+
+    it("should handle TEMP table shadowing main table, WITHOUT ROWID composite PKs, and user-defined rowid column", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TEMP TABLE texts (id INTEGER PRIMARY KEY, email TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO temp.texts VALUES (1, 'temp@shadow.io')",
+      );
+
+      const mainRes = (await tools.get("sqlite_regex_extract")?.({
+        table: "main.texts",
+        column: "email",
+        pattern: "@([a-z.]+)",
+        groupIndex: 1,
+        limit: 1,
+      })) as {
+        success: boolean;
+        matches: Record<string, unknown>[];
+      };
+      expect(mainRes.success).toBe(true);
+      expect(mainRes.matches[0]?.["extracted"]).toBe("example.com");
+
+      const tempRes = (await tools.get("sqlite_regex_extract")?.({
+        table: "temp.texts",
+        column: "email",
+        pattern: "@([a-z.]+)",
+        groupIndex: 1,
+      })) as {
+        success: boolean;
+        matches: Record<string, unknown>[];
+      };
+      expect(tempRes.success).toBe(true);
+      expect(tempRes.matches[0]?.["extracted"]).toBe("shadow.io");
+
+      await adapter.executeWriteQuery(
+        "CREATE TABLE wr_comp (k1 TEXT, k2 INT, val TEXT, PRIMARY KEY (k1, k2)) WITHOUT ROWID",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO wr_comp VALUES ('a', 1, 'err:42')",
+      );
+      const wrRes = (await tools.get("sqlite_regex_extract")?.({
+        table: "wr_comp",
+        column: "val",
+        pattern: "\\d+",
+      })) as {
+        success: boolean;
+        matches: Record<string, unknown>[];
+      };
+      expect(wrRes.success).toBe(true);
+      expect(wrRes.matches[0]?.["rowid"]).toBe('["a",1]');
+
+      await adapter.executeWriteQuery(
+        "CREATE TABLE custom_rowid (id INTEGER PRIMARY KEY, rowid TEXT, val TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO custom_rowid VALUES (10, 'custom_str', 'err:99')",
+      );
+      const customRes = (await tools.get("sqlite_regex_extract")?.({
+        table: "custom_rowid",
+        column: "val",
+        pattern: "\\d+",
+        includeRowData: false,
+      })) as {
+        success: boolean;
+        matches: Record<string, unknown>[];
+      };
+      expect(customRes.success).toBe(true);
+      expect(customRes.matches[0]?.["rowid"]).toBe(10);
+    });
+
+    it("should handle dotted tables, dotted condition columns, BLOB sanitization when includeRowData is false, and parameter aliases", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "dot.tbl" (id INTEGER PRIMARY KEY, "my.email" TEXT, "tag.col" TEXT, raw_blob BLOB)',
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO "dot.tbl" VALUES (1, 'user@domain.dev', 'v1', CAST('ERROR: 500' AS BLOB))`,
+      );
+
+      const dotRes = (await tools.get("sqlite_regex_extract")?.({
+        tableName: "dot.tbl",
+        col: "dot.tbl.my.email",
+        regex: "@([a-z.]+)",
+        group: 1,
+        conditions: [{ column: "tag.col", operator: "=", value: "v1" }],
+      })) as {
+        success: boolean;
+        matches: Record<string, unknown>[];
+      };
+      expect(dotRes.success).toBe(true);
+      expect(dotRes.matches[0]?.["extracted"]).toBe("domain.dev");
+
+      const blobRes = (await tools.get("sqlite_regex_match")?.({
+        table: "dot.tbl",
+        column: "raw_blob",
+        pattern: "ERROR:\\s*\\d+",
+        includeRowData: false,
+      })) as {
+        success: boolean;
+        matches: Record<string, unknown>[];
+      };
+      expect(blobRes.success).toBe(true);
+      expect(blobRes.matches[0]?.["raw_blob"]).toBe("[Blob: 10 bytes]");
+
+      const badCondCol = (await tools.get("sqlite_regex_match")?.({
+        table: "dot.tbl",
+        column: "my.email",
+        pattern: "@",
+        conditions: [{ column: "nonexistent_cond_col", operator: "=", value: "x" }],
+      })) as { success: boolean; code?: string };
+      expect(badCondCol.success).toBe(false);
+      expect(badCondCol.code).toBe("COLUMN_NOT_FOUND");
+    });
   });
 });

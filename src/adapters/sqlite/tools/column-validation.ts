@@ -137,6 +137,35 @@ export async function validateTableExists(
  * Validate that a column exists in a table.
  * Prevents silent success when SQLite treats quoted nonexistent identifiers as string literals.
  */
+function extractColumnCandidate(
+  columnName: string,
+  resolvedTableName: string,
+): { colParsed: { schema?: string; table: string }; colNameToCheck: string } {
+  const rawUnquoted = unquoteIdentifier(columnName);
+  const tablePrefix = `${resolvedTableName.toLowerCase()}.`;
+  const colParsed = parseTableReference(columnName);
+  if (
+    rawUnquoted.toLowerCase().startsWith(tablePrefix) &&
+    rawUnquoted.length > tablePrefix.length
+  ) {
+    return {
+      colParsed,
+      colNameToCheck: unquoteIdentifier(rawUnquoted.slice(tablePrefix.length)),
+    };
+  }
+  const colNameToCheck =
+    colParsed.schema === "" ||
+    (colParsed.schema !== undefined &&
+      colParsed.schema.toLowerCase() !== resolvedTableName.toLowerCase())
+      ? rawUnquoted
+      : colParsed.table;
+  return { colParsed, colNameToCheck };
+}
+
+/**
+ * Validate that a column exists in a table.
+ * Prevents silent success when SQLite treats quoted nonexistent identifiers as string literals.
+ */
 export async function validateColumnExists(
   adapter: SqliteAdapter,
   tableName: string,
@@ -148,13 +177,10 @@ export async function validateColumnExists(
   const table = resolved.table;
 
   validateIdentifierReference(columnName);
-  const colParsed = parseTableReference(columnName);
-  const colNameToCheck =
-    colParsed.schema === "" ||
-    (colParsed.schema !== undefined &&
-      colParsed.schema.toLowerCase() !== table.toLowerCase())
-      ? unquoteIdentifier(columnName)
-      : colParsed.table;
+  const { colParsed, colNameToCheck } = extractColumnCandidate(
+    columnName,
+    table,
+  );
   if (!colNameToCheck) {
     throw new ResourceNotFoundError(
       `Invalid column identifier: '${columnName}'`,
@@ -212,7 +238,8 @@ export async function validateColumnExists(
     const reportedCol =
       colParsed.schema !== undefined &&
       colParsed.schema !== "" &&
-      colParsed.schema.toLowerCase() !== table.toLowerCase()
+      colParsed.schema.toLowerCase() !== table.toLowerCase() &&
+      !unquoteIdentifier(columnName).toLowerCase().startsWith(`${table.toLowerCase()}.`)
         ? unquoteIdentifier(columnName)
         : colNameToCheck;
     throw new ResourceNotFoundError(
@@ -278,13 +305,7 @@ export async function validateColumnsExist(
 
   for (const col of columnNames) {
     validateIdentifierReference(col);
-    const colParsed = parseTableReference(col);
-    const colNameToCheck =
-      colParsed.schema === "" ||
-      (colParsed.schema !== undefined &&
-        colParsed.schema.toLowerCase() !== table.toLowerCase())
-        ? unquoteIdentifier(col)
-        : colParsed.table;
+    const { colParsed, colNameToCheck } = extractColumnCandidate(col, table);
     if (!colNameToCheck) {
       throw new ResourceNotFoundError(
         `Invalid column identifier: '${col}'`,
@@ -317,7 +338,8 @@ export async function validateColumnsExist(
       const reportedCol =
         colParsed.schema !== undefined &&
         colParsed.schema !== "" &&
-        colParsed.schema.toLowerCase() !== table.toLowerCase()
+        colParsed.schema.toLowerCase() !== table.toLowerCase() &&
+        !unquoted.startsWith(`${table.toLowerCase()}.`)
           ? unquoteIdentifier(col)
           : colNameToCheck;
       throw new ResourceNotFoundError(

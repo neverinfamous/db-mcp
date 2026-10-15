@@ -4,19 +4,40 @@ import { RowRecordSchema } from "../common.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 
 const coerceNumber = (val: unknown): unknown => {
+  if (typeof val === "number") {
+    return Number.isFinite(val) ? val : String(val);
+  }
   if (typeof val === "string") {
-    if (val.trim() === "") return undefined;
-    const num = Number(val);
-    return isNaN(num) ? val : num;
+    const trimmed = val.trim();
+    if (trimmed === "") return undefined;
+    if (!/^-?\d+$/.test(trimmed)) return val;
+    const num = Number(trimmed);
+    return Number.isFinite(num) ? num : val;
   }
   return val;
 };
 const coerceBoolean = (val: unknown): unknown => {
   if (typeof val === "string") {
-    if (val.toLowerCase() === "true") return true;
-    if (val.toLowerCase() === "false") return false;
+    const lower = val.trim().toLowerCase();
+    if (lower === "true" || lower === "1") return true;
+    if (lower === "false" || lower === "0") return false;
+    if (lower === "") return undefined;
   }
   return val;
+};
+
+const isValidRegexPattern = (val: string): boolean => {
+  try {
+    new RegExp(val);
+    return true;
+  } catch {
+    try {
+      new RegExp(val, "u");
+      return true;
+    } catch {
+      return false;
+    }
+  }
 };
 
 export const RegexMatchOutputSchema = z
@@ -35,19 +56,28 @@ export const RegexReplaceOutputSchema = z
   .extend(ErrorFieldsMixin.shape);
 
 export const RegexExtractSchema = z.object({
-  table: z.string().describe("Table name"),
-  column: z.string().describe("Column to extract from"),
-  pattern: z.string().max(200).describe("Regular expression pattern (JS syntax, NO inline flags like (?i))").refine(
-    (val) => {
-      try {
-        new RegExp(val);
-        return true;
-      } catch {
-        return false;
-      }
-    },
-    { message: "Invalid regular expression pattern" }
-  ),
+  table: z
+    .string()
+    .min(1, "Table name is required")
+    .refine((t) => t.trim().length > 0, {
+      message: "Table name cannot be empty",
+    })
+    .describe("Table name"),
+  column: z
+    .string()
+    .min(1, "Column name is required")
+    .refine((c) => c.trim().length > 0, {
+      message: "Column name cannot be empty",
+    })
+    .describe("Column to extract from"),
+  pattern: z
+    .string()
+    .min(1, "Regular expression pattern cannot be empty")
+    .max(200)
+    .describe("Regular expression pattern (JS syntax, NO inline flags like (?i))")
+    .refine(isValidRegexPattern, {
+      message: "Invalid regular expression pattern",
+    }),
   groupIndex: z.preprocess(
     coerceNumber,
     z.number().int().min(0).optional().default(0).describe("Capture group index"),
@@ -56,11 +86,17 @@ export const RegexExtractSchema = z.object({
   conditions: z
     .preprocess(
       normalizeConditions,
-      z.array(WhereConditionSchema).optional(),
+      z
+        .array(WhereConditionSchema)
+        .min(1, "conditions cannot be empty when provided")
+        .optional(),
     )
     .describe("Optional WHERE conditions"),
   whereClause: z
     .string()
+    .refine((w) => w.trim().length > 0, {
+      message: "WHERE clause cannot be empty",
+    })
     .optional()
     .describe("Deprecated: Use conditions instead"),
   limit: z.preprocess(
@@ -78,19 +114,28 @@ export const RegexExtractSchema = z.object({
 });
 
 export const RegexMatchSchema = z.object({
-  table: z.string().describe("Table name"),
-  column: z.string().describe("Column to match"),
-  pattern: z.string().max(200).describe("Regular expression pattern (JS syntax, NO inline flags like (?i))").refine(
-    (val) => {
-      try {
-        new RegExp(val);
-        return true;
-      } catch {
-        return false;
-      }
-    },
-    { message: "Invalid regular expression pattern" }
-  ),
+  table: z
+    .string()
+    .min(1, "Table name is required")
+    .refine((t) => t.trim().length > 0, {
+      message: "Table name cannot be empty",
+    })
+    .describe("Table name"),
+  column: z
+    .string()
+    .min(1, "Column name is required")
+    .refine((c) => c.trim().length > 0, {
+      message: "Column name cannot be empty",
+    })
+    .describe("Column to match"),
+  pattern: z
+    .string()
+    .min(1, "Regular expression pattern cannot be empty")
+    .max(200)
+    .describe("Regular expression pattern (JS syntax, NO inline flags like (?i))")
+    .refine(isValidRegexPattern, {
+      message: "Invalid regular expression pattern",
+    }),
   flags: z.string().max(10).regex(/^[gimsuy]*$/, { message: "Invalid flags. Only g, i, m, s, u, y are allowed." }).optional().describe("Regex flags (e.g., 'i', 'g', 'm')"),
   invertMatch: z.preprocess(
     coerceBoolean,
@@ -99,11 +144,17 @@ export const RegexMatchSchema = z.object({
   conditions: z
     .preprocess(
       normalizeConditions,
-      z.array(WhereConditionSchema).optional(),
+      z
+        .array(WhereConditionSchema)
+        .min(1, "conditions cannot be empty when provided")
+        .optional(),
     )
     .describe("Optional WHERE conditions"),
   whereClause: z
     .string()
+    .refine((w) => w.trim().length > 0, {
+      message: "WHERE clause cannot be empty",
+    })
     .optional()
     .describe("Deprecated: Use conditions instead"),
   limit: z.preprocess(

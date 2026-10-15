@@ -10,37 +10,370 @@
  * errors instead of raw MCP -32602 frames from Zod enum rejection.
  */
 export const VALID_TEXT_CASE_MODES = ["upper", "lower"] as const;
-export const VALID_NORMALIZE_MODES = [
-  "nfc",
-  "nfd",
-  "nfkc",
-  "nfkd",
-  "strip_accents",
-  "accents",
-] as const;
-export const VALID_VALIDATE_PATTERNS = [
-  "email",
-  "phone",
-  "url",
-  "uuid",
-  "ipv4",
-  "custom",
-] as const;
+export const VALID_NORMALIZE_MODES = ["nfc", "nfd", "nfkc", "nfkd", "strip_accents", "accents"] as const;
+export const VALID_VALIDATE_PATTERNS = ["email", "phone", "url", "uuid", "ipv4", "custom"] as const;
 export const VALID_PHONETIC_ALGORITHMS = ["soundex", "metaphone"] as const;
 export const VALID_TRIM_MODES = ["both", "left", "right"] as const;
 export const VALID_SEARCH_TECHNIQUES = ["exact", "fuzzy", "phonetic"] as const;
 
-// Re-export validateColumnExists/validateColumnsExist from shared utility
-export {
-  validateTableExists,
-  validateColumnExists,
-  validateColumnsExist,
-} from "../column-validation.js";
+import type { SqliteAdapter } from "../../sqlite-adapter.js";
+import { parseTableReference, quoteSingleIdentifier, unquoteIdentifier } from "../../../../utils/identifiers.js";
+import { buildWhereClause, getWhereClause, type WhereCondition } from "../../../../utils/where-clause.js";
+import { isDbMcpError } from "../../../../utils/errors/index.js";
+import { isRecord } from "../../../../utils/type-guards.js";
+import { normalizeConvenienceConditions } from "../core/convenience.js";
+import { validateTableExists, validateColumnExists, validateColumnsExist } from "../column-validation.js";
+
+export { validateTableExists, validateColumnExists, validateColumnsExist };
+
+const ROWID_ALIASES = ["rowid", "_rowid_", "oid"] as const;
+const REGEX_PARAM_ALIASES: Record<string, string> = {
+  tableName: "table", name: "table", columnName: "column", col: "column", field: "column",
+  regex: "pattern", regexp: "pattern", expr: "pattern", expression: "pattern",
+  group: "groupIndex", captureGroup: "groupIndex", index: "groupIndex",
+  invert: "invertMatch", negate: "invertMatch", not: "invertMatch",
+  includeRow: "includeRowData", returnRowData: "includeRowData", fullRow: "includeRowData",
+  condition: "conditions", filter: "conditions", where: "whereClause",
+};
 
 /**
- * Coerce string-typed numbers to actual numbers.
- * Returns undefined for non-numeric strings so the schema default kicks in.
+ * Preprocess parameters for regex tools (snake_case, aliases, conditions/whereClause polymorphism).
  */
+export function preprocessRegexParams(params: unknown): unknown {
+  if (!isRecord(params)) return params;
+  const normalized: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(params)) {
+    normalized[key.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase())] = value;
+  }
+  for (const [alias, canonical] of Object.entries(REGEX_PARAM_ALIASES)) {
+    if (normalized[canonical] === undefined && normalized[alias] !== undefined) {
+      normalized[canonical] = normalized[alias];
+    }
+  }
+
+  if (typeof normalized["conditions"] === "string") {
+    const trimmed = normalized["conditions"].trim();
+    if (trimmed !== "") {
+      try {
+        const parsed = JSON.parse(trimmed) as unknown;
+        if (Array.isArray(parsed) || isRecord(parsed)) {
+          normalized["conditions"] = parsed;
+        } else {
+          normalized["whereClause"] = normalized["conditions"];
+          delete normalized["conditions"];
+        }
+      } catch {
+        normalized["whereClause"] = normalized["conditions"];
+        delete normalized["conditions"];
+      }
+    }
+  } else if (
+    normalized["whereClause"] !== undefined &&
+    (Array.isArray(normalized["whereClause"]) || isRecord(normalized["whereClause"]))
+  ) {
+    normalized["conditions"] = normalized["whereClause"];
+    delete normalized["whereClause"];
+  }
+
+  if (isRecord(normalized["conditions"])) {
+    const cond = normalized["conditions"];
+    if (
+      ("column" in cond || "field" in cond || "col" in cond) &&
+      ("operator" in cond || "op" in cond)
+    ) {
+      normalized["conditions"] = [cond];
+    } else {
+      normalized["conditions"] = Object.entries(cond).map(([column, value]) => ({
+        column,
+        operator: value === null ? "IS" : "=",
+        value,
+      }));
+    }
+  }
+
+  if (Array.isArray(normalized["conditions"])) {
+    normalized["conditions"] = normalized["conditions"].map((item: unknown) => {
+      if (!isRecord(item)) return item;
+      const copy: Record<string, unknown> = { ...item };
+      if (copy["column"] === undefined) {
+        copy["column"] = copy["field"] ?? copy["col"];
+      }
+      if (copy["operator"] === undefined && copy["op"] !== undefined) {
+        copy["operator"] = copy["op"];
+      }
+      if (copy["value"] === undefined && copy["val"] !== undefined) {
+        copy["value"] = copy["val"];
+      }
+      return copy;
+    });
+  }
+
+  return normalized;
+}
+
+/**
+ * Format a resolved table reference, preserving explicit schema qualification
+ * (e.g. main.table when shadowed by temp.table).
+ */
+export function formatRegexTable(
+  rawTableInput: string,
+  tableCheck: { schema: string; table: string },
+): string {
+  const parsedInput = parseTableReference(rawTableInput);
+  const hasExplicitSchema =
+    parsedInput.schema !== undefined &&
+    parsedInput.schema !== "" &&
+    parsedInput.schema.toLowerCase() === tableCheck.schema.toLowerCase();
+  const lowerTable = tableCheck.table.toLowerCase();
+  const isTempSystemTable =
+    lowerTable === "sqlite_temp_master" || lowerTable === "sqlite_temp_schema";
+  if (
+    tableCheck.schema &&
+    !isTempSystemTable &&
+    ((tableCheck.schema.toLowerCase() !== "main" &&
+      tableCheck.schema.toLowerCase() !== "temp") ||
+      hasExplicitSchema)
+  ) {
+    return `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}`;
+  }
+  return quoteSingleIdentifier(tableCheck.table);
+}
+
+/**
+ * Resolve a possibly table-qualified column reference against a resolved table name,
+ * preserving literal dots in column names (including on dotted table names).
+ */
+export function resolveBareColumnName(
+  colRef: string,
+  resolvedTableName: string,
+): string {
+  const rawUnquoted = unquoteIdentifier(colRef);
+  const prefix = `${resolvedTableName.toLowerCase()}.`;
+  if (
+    rawUnquoted.toLowerCase().startsWith(prefix) &&
+    rawUnquoted.length > prefix.length
+  ) {
+    return unquoteIdentifier(rawUnquoted.slice(prefix.length));
+  }
+  const colParsed = parseTableReference(colRef);
+  return colParsed.schema !== undefined &&
+    colParsed.schema !== "" &&
+    colParsed.schema.toLowerCase() === resolvedTableName.toLowerCase()
+    ? colParsed.table
+    : rawUnquoted;
+}
+
+/**
+ * Build SELECT SQL with an unshadowed rowid or WITHOUT ROWID primary key fallback.
+ */
+export async function buildRegexSelectSql(
+  adapter: SqliteAdapter,
+  tableSql: string,
+  tableCheck: { schema: string; table: string },
+  selectCols: string,
+): Promise<string> {
+  const lowerTable = tableCheck.table.toLowerCase();
+  const isTempSystemTable =
+    lowerTable === "sqlite_temp_master" || lowerTable === "sqlite_temp_schema";
+  const pragmaQuery =
+    tableCheck.schema && !isTempSystemTable
+      ? `PRAGMA ${quoteSingleIdentifier(tableCheck.schema)}.table_info(${quoteSingleIdentifier(tableCheck.table)})`
+      : `PRAGMA table_info(${quoteSingleIdentifier(tableCheck.table)})`;
+
+  let tableRows: Record<string, unknown>[];
+  try {
+    const tableInfo = await adapter.executeReadQuery(pragmaQuery);
+    tableRows = tableInfo.rows ?? [];
+  } catch {
+    tableRows = [];
+  }
+
+  const userNonPkCols = new Set<string>();
+  for (const r of tableRows) {
+    if (typeof r["name"] === "string") {
+      const isIntPk =
+        Number(r["pk"]) === 1 &&
+        typeof r["type"] === "string" &&
+        r["type"].trim().toUpperCase() === "INTEGER";
+      if (!isIntPk) {
+        userNonPkCols.add(r["name"].toLowerCase());
+      }
+    }
+  }
+
+  const rowidAlias =
+    ROWID_ALIASES.find((alias) => !userNonPkCols.has(alias)) ?? "rowid";
+
+  try {
+    await adapter.executeReadQuery(
+      `SELECT ${rowidAlias} FROM ${tableSql} LIMIT 1`,
+    );
+    return `SELECT ${rowidAlias} as __mcp_rowid__, ${selectCols} FROM ${tableSql}`;
+  } catch (err: unknown) {
+    const isRowidError =
+      (err instanceof Error &&
+        (err.message.includes(`no such column: ${rowidAlias}`) ||
+          err.message.includes(`Column '${rowidAlias}' not found`) ||
+          err.message.includes("no such column: rowid") ||
+          err.message.includes("Column 'rowid' not found"))) ||
+      (isDbMcpError(err) &&
+        err.code === "COLUMN_NOT_FOUND" &&
+        err.details !== undefined &&
+        err.details !== null &&
+        "resourceName" in err.details &&
+        (err.details["resourceName"] === rowidAlias ||
+          err.details["resourceName"] === "rowid"));
+    if (!isRowidError) {
+      throw err;
+    }
+
+    const pkCols = tableRows
+      .filter((r) => "pk" in r && Number(r["pk"]) > 0)
+      .sort((a, b) => Number(a["pk"]) - Number(b["pk"]));
+    if (pkCols.length > 0) {
+      const pkExpr =
+        pkCols.length === 1
+          ? quoteSingleIdentifier(
+              typeof pkCols[0]?.["name"] === "string" ? pkCols[0]["name"] : "",
+            )
+          : `json_array(${pkCols
+              .map((c) => {
+                const pkCol = quoteSingleIdentifier(
+                  typeof c["name"] === "string" ? c["name"] : "",
+                );
+                return `CASE WHEN typeof(${pkCol}) = 'blob' THEN quote(${pkCol}) ELSE ${pkCol} END`;
+              })
+              .join(", ")})`;
+      return `SELECT ${pkExpr} as __mcp_rowid__, ${selectCols} FROM ${tableSql}`;
+    }
+    return `SELECT ${selectCols} FROM ${tableSql}`;
+  }
+}
+
+/**
+ * Validate condition columns and build a combined WHERE clause for regex tools.
+ */
+export async function buildRegexWhereClause(
+  adapter: SqliteAdapter,
+  rawTableInput: string,
+  tableSql: string,
+  resolvedTableName: string,
+  input: {
+    conditions?: WhereCondition[] | undefined;
+    whereClause?: string | undefined;
+  },
+): Promise<{ whereSql: string; whereParams: unknown[] }> {
+  const clauses: string[] = [];
+  const whereParams: unknown[] = [];
+
+  if (input.conditions && input.conditions.length > 0) {
+    const nonExprCols = input.conditions
+      .filter((c) => !c.isExpression)
+      .map((c) => c.column);
+    if (nonExprCols.length > 0) {
+      const regularCols: string[] = [];
+      for (const col of nonExprCols) {
+        const bareCol = resolveBareColumnName(col, resolvedTableName).toLowerCase();
+        if ((ROWID_ALIASES as readonly string[]).includes(bareCol)) {
+          try {
+            await adapter.executeReadQuery(
+              `SELECT ${quoteSingleIdentifier(bareCol)} FROM ${tableSql} LIMIT 0`,
+            );
+            continue;
+          } catch {
+            // Fall through to standard column validation
+          }
+        }
+        regularCols.push(col);
+      }
+      if (regularCols.length > 0) {
+        await validateColumnsExist(adapter, rawTableInput, regularCols);
+      }
+    }
+
+    const normalizedConditions = normalizeConvenienceConditions(
+      input.conditions,
+      resolvedTableName,
+    );
+    const { sql: condSql, params: condParams } =
+      buildWhereClause(normalizedConditions);
+    if (condSql !== "") {
+      clauses.push(condSql);
+      whereParams.push(...condParams);
+    }
+  }
+
+  const rawWhere = getWhereClause(input);
+  if (rawWhere && rawWhere.trim() !== "") {
+    const { sql: rawSql } = buildWhereClause(undefined, rawWhere);
+    if (rawSql !== "") {
+      clauses.push(rawSql);
+    }
+  }
+
+  const whereSql =
+    clauses.length > 1
+      ? clauses.map((c) => `(${c})`).join(" AND ")
+      : (clauses[0] ?? "");
+  return { whereSql, whereParams };
+}
+
+export function sanitizeCleanRow(cleanRow: Record<string, unknown>): void {
+  for (const k of Object.keys(cleanRow)) {
+    const val = cleanRow[k];
+    if (typeof val === "string" && val.length > 500000) {
+      cleanRow[k] = val.substring(0, 500000);
+    } else if (
+      val instanceof Uint8Array ||
+      (typeof Buffer !== "undefined" && Buffer.isBuffer(val))
+    ) {
+      cleanRow[k] = `[Blob: ${String(val.length)} bytes]`;
+    }
+  }
+}
+
+export function extractCellStringValues(
+  rawRows: Record<string, unknown>[],
+  colName: string,
+): (string | null)[] {
+  return rawRows.map((row) => {
+    const colKey =
+      Object.keys(row).find(
+        (k) => k.toLowerCase() === colName.toLowerCase(),
+      ) ?? colName;
+    const rawValue = row[colKey];
+    if (rawValue === null || rawValue === undefined) {
+      return null;
+    }
+    if (typeof rawValue === "string") {
+      return rawValue.length > 500000
+        ? rawValue.substring(0, 500000)
+        : rawValue;
+    }
+    if (rawValue instanceof Uint8Array) {
+      const slice =
+        rawValue.length > 30000 ? rawValue.subarray(0, 30000) : rawValue;
+      return new TextDecoder().decode(slice);
+    }
+    if (typeof rawValue === "object") {
+      try {
+        return JSON.stringify(
+          rawValue,
+          (_: string, v: unknown) =>
+            typeof v === "bigint" ? v.toString() : v,
+          2,
+        );
+      } catch {
+        return "[unserializable]";
+      }
+    }
+    return typeof rawValue === "number" || typeof rawValue === "boolean"
+      ? String(rawValue)
+      : typeof rawValue === "bigint"
+        ? rawValue.toString()
+        : "";
+  });
+}
 
 /**
  * Sanitizes an FTS5 search query by:

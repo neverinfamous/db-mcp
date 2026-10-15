@@ -926,6 +926,83 @@ function normalizeParams(
     effectiveParamMapping = ["tableName", "columns"];
   }
   if (
+    methodName === "regexExtract" ||
+    scopedKey === "text.regexExtract" ||
+    (groupName === "text" && methodName === "extract") ||
+    scopedKey === "text.extract" ||
+    methodName === "regexMatch" ||
+    scopedKey === "text.regexMatch" ||
+    methodName === "match" ||
+    scopedKey === "text.match" ||
+    methodName === "regex" ||
+    scopedKey === "text.regex"
+  ) {
+    const isExtract =
+      methodName === "regexExtract" ||
+      scopedKey === "text.regexExtract" ||
+      (groupName === "text" && methodName === "extract") ||
+      scopedKey === "text.extract";
+    const isWhereString = (v: unknown): boolean =>
+      typeof v === "string" &&
+      !/[;]|--|\/\*/.test(v) &&
+      (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
+    const isNumericArg = (v: unknown): boolean =>
+      typeof v === "number" ||
+      (typeof v === "string" &&
+        v.trim() !== "" &&
+        !/^0[xbo]/i.test(v.trim()) &&
+        Number.isFinite(Number(v.trim())));
+
+    if (args.length > 3) {
+      const dynamicMapping: string[] = ["table", "column", "pattern"];
+      const restKeys = isExtract
+        ? ["groupIndex", "flags", "conditions", "limit", "offset", "includeRowData"]
+        : ["flags", "invertMatch", "conditions", "limit", "offset", "includeRowData"];
+      for (let i = 3; i < args.length; i++) {
+        const arg = args[i];
+        if (typeof arg === "boolean") {
+          if (!isExtract && !dynamicMapping.includes("invertMatch")) {
+            dynamicMapping.push("invertMatch");
+          } else if (!dynamicMapping.includes("includeRowData")) {
+            dynamicMapping.push("includeRowData");
+          } else {
+            const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+            if (fallback !== undefined) dynamicMapping.push(fallback);
+          }
+        } else if (isNumericArg(arg)) {
+          if (isExtract && !dynamicMapping.includes("groupIndex")) {
+            dynamicMapping.push("groupIndex");
+          } else if (!dynamicMapping.includes("limit")) {
+            dynamicMapping.push("limit");
+          } else if (!dynamicMapping.includes("offset")) {
+            dynamicMapping.push("offset");
+          } else {
+            const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+            if (fallback !== undefined) dynamicMapping.push(fallback);
+          }
+        } else if (
+          (Array.isArray(arg) || isRecord(arg) || isWhereString(arg)) &&
+          !dynamicMapping.includes("conditions")
+        ) {
+          dynamicMapping.push("conditions");
+        } else if (typeof arg === "string") {
+          if (!dynamicMapping.includes("flags")) {
+            dynamicMapping.push("flags");
+          } else if (!dynamicMapping.includes("conditions")) {
+            dynamicMapping.push("conditions");
+          } else {
+            const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+            if (fallback !== undefined) dynamicMapping.push(fallback);
+          }
+        } else {
+          const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
+        }
+      }
+      effectiveParamMapping = dynamicMapping;
+    }
+  }
+  if (
     methodName === "migrationRollback" ||
     methodName === "undo" ||
     scopedKey === "migration.migrationRollback" ||
@@ -3567,6 +3644,22 @@ function normalizeParams(
                     "averageColumn",
                     "orderColumn",
                     "partitionColumn",
+                    "flags",
+                    "groupIndex",
+                    "group",
+                    "captureGroup",
+                    "index",
+                    "invertMatch",
+                    "invert",
+                    "negate",
+                    "not",
+                    "includeRowData",
+                    "includeRow",
+                    "returnRowData",
+                    "fullRow",
+                    "pattern",
+                    "regex",
+                    "regexp",
                   ]);
           if (
             argKeys.length > 0 &&
