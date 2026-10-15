@@ -321,6 +321,9 @@ export const GROUP_EXAMPLES: Record<string, string[]> = {
   ],
   transactions: [
     'sqlite.transactions.begin({ mode: "immediate" })',
+    'sqlite.transactions.savepoint({ name: "sp1" })',
+    'sqlite.transactions.rollbackTo({ name: "sp1" })',
+    'sqlite.transactions.release({ name: "sp1" })',
     'sqlite.transactions.execute({ statements: ["UPDATE a SET x=1", "UPDATE b SET y=2"] })',
     "sqlite.transactions.status()",
     "sqlite.transactions.commit()",

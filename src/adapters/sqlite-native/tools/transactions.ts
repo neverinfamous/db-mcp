@@ -10,6 +10,7 @@ import { readOnly, write } from "../../../utils/annotations.js";
 import {
     formatHandlerError,
 } from "../../../utils/errors/index.js";
+import { unquoteIdentifier } from "../../../utils/identifiers.js";
 import {
     TransactionBeginOutputSchema,
     TransactionCommitOutputSchema,
@@ -40,10 +41,18 @@ const SavepointSchema = z.preprocess(
   (val) => {
     if (typeof val === "object" && val !== null && !Array.isArray(val)) {
       const obj = { ...(val as Record<string, unknown>) };
-      if (obj["name"] === undefined && "savepoint" in obj) {
-        obj["name"] = obj["savepoint"];
+      if (obj["name"] === undefined) {
+        if (obj["savepoint"] !== undefined) {
+          obj["name"] = obj["savepoint"];
+        } else if (obj["savepointName"] !== undefined) {
+          obj["name"] = obj["savepointName"];
+        } else if (obj["savepoint_name"] !== undefined) {
+          obj["name"] = obj["savepoint_name"];
+        }
       }
       delete obj["savepoint"];
+      delete obj["savepointName"];
+      delete obj["savepoint_name"];
       return obj;
     }
     return val;
@@ -54,6 +63,8 @@ const SavepointSchema = z.preprocess(
       .min(1)
       .max(255)
       .regex(/^[^\0]*$/, "Savepoint name cannot contain null bytes")
+      .transform((s) => unquoteIdentifier(s.trim()).trim())
+      .refine((s) => s.length > 0, "Savepoint name cannot be empty or whitespace-only")
       .describe("Savepoint name"),
   }).strict()
 );

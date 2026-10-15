@@ -582,6 +582,14 @@ const ERROR_SUGGESTIONS: {
     code: "SAVEPOINT_NOT_FOUND",
   },
   {
+    pattern:
+      /cannot (?:commit transaction|rollback transaction|release savepoint) - SQL statements in progress/i,
+    suggestion:
+      "Cannot complete the transaction or savepoint operation while other SQL statements are actively executing. Wait for active queries to finish first.",
+    category: ErrorCategory.QUERY,
+    code: "TRANSACTION_CONFLICT",
+  },
+  {
     pattern: /database is locked/i,
     suggestion:
       "Database is being used by another process. Wait and retry, or check for long-running transactions.",

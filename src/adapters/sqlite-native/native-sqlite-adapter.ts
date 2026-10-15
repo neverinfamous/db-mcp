@@ -484,6 +484,8 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
    */
   releaseSavepoint(name: string): void {
     txnRelease(this.ensureDb(), name);
+    this.clearSchemaCache();
+    this.emit("schemaChanged");
   }
 
   /**

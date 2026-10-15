@@ -214,6 +214,53 @@ describe("Transaction Tools", () => {
       expect(result.success).toBe(true);
       adapter.rollbackTransaction();
     });
+
+    it("should accept savepoint, savepointName, and savepoint_name aliases", async () => {
+      adapter.beginTransaction();
+
+      const res1 = (await getSavepointTool().handler(
+        { savepoint: "sp_alias_1" },
+        mockContext,
+      )) as { success: boolean; savepoint: string };
+      expect(res1.success).toBe(true);
+      expect(res1.savepoint).toBe("sp_alias_1");
+
+      const res2 = (await getSavepointTool().handler(
+        { savepointName: "sp_alias_2" },
+        mockContext,
+      )) as { success: boolean; savepoint: string };
+      expect(res2.success).toBe(true);
+      expect(res2.savepoint).toBe("sp_alias_2");
+
+      const res3 = (await getSavepointTool().handler(
+        { savepoint_name: "sp_alias_3" },
+        mockContext,
+      )) as { success: boolean; savepoint: string };
+      expect(res3.success).toBe(true);
+      expect(res3.savepoint).toBe("sp_alias_3");
+
+      adapter.rollbackTransaction();
+    });
+
+    it("should reject whitespace-only and empty-quoted savepoint names", async () => {
+      adapter.beginTransaction();
+
+      const wsResult = (await getSavepointTool().handler(
+        { name: "   " },
+        mockContext,
+      )) as { success: boolean; code?: string };
+      expect(wsResult.success).toBe(false);
+      expect(wsResult.code).toBe("VALIDATION_ERROR");
+
+      const emptyQuotedResult = (await getSavepointTool().handler(
+        { name: '""' },
+        mockContext,
+      )) as { success: boolean; code?: string };
+      expect(emptyQuotedResult.success).toBe(false);
+      expect(emptyQuotedResult.code).toBe("VALIDATION_ERROR");
+
+      adapter.rollbackTransaction();
+    });
   });
 
   describe("sqlite_transaction_release", () => {
@@ -234,6 +281,25 @@ describe("Transaction Tools", () => {
         success: true,
         savepoint: "sp_release",
       });
+
+      adapter.commitTransaction();
+    });
+
+    it("should unquote outer quotes and support savepointName alias on release", async () => {
+      const clearSpy = vi.spyOn(adapter, "clearSchemaCache");
+      adapter.beginTransaction();
+      await getSavepointTool().handler(
+        { name: '"sp_outer_quoted"' },
+        mockContext,
+      );
+
+      const result = (await getReleaseTool().handler(
+        { savepointName: "sp_outer_quoted" },
+        mockContext,
+      )) as { success: boolean; savepoint: string };
+      expect(result.success).toBe(true);
+      expect(result.savepoint).toBe("sp_outer_quoted");
+      expect(clearSpy).toHaveBeenCalled();
 
       adapter.commitTransaction();
     });
