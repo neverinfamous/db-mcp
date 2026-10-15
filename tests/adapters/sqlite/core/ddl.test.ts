@@ -456,23 +456,19 @@ describe("Core Tools - DDL", () => {
 
   describe("sqlite_drop_index", () => {
     it("should drop an index", async () => {
-      await adapter.executeWriteQuery(
-        "CREATE TABLE idx_test (id INTEGER, name TEXT)",
-      );
-      await adapter.executeWriteQuery(
-        "CREATE INDEX idx_to_drop ON idx_test(name)",
-      );
+      await adapter.executeWriteQuery("CREATE TABLE idx_test (id INTEGER, name TEXT)");
+      await adapter.executeWriteQuery("CREATE INDEX idx_to_drop ON idx_test(name)");
 
-      const result = (await tools.get("sqlite_drop_index")?.({
-        indexName: "idx_to_drop",
-      })) as { success: boolean; message: string };
-
+      const result = (await tools.get("sqlite_drop_index")?.({ indexName: "idx_to_drop" })) as {
+        success: boolean;
+        message: string;
+      };
       expect(result.success).toBe(true);
       expect(result.message).toContain("dropped successfully");
 
-      const indexes = (await tools.get("sqlite_get_indexes")?.({
-        table: "idx_test",
-      })) as { indexes: { name: string }[] };
+      const indexes = (await tools.get("sqlite_get_indexes")?.({ table: "idx_test" })) as {
+        indexes: { name: string }[];
+      };
       expect(indexes.indexes.map((i) => i.name)).not.toContain("idx_to_drop");
     });
 
@@ -481,7 +477,6 @@ describe("Core Tools - DDL", () => {
         indexName: "nonexistent_index_xyz",
         ifExists: true,
       })) as { success: boolean; message: string };
-
       expect(result.success).toBe(true);
       expect(result.message).toContain("does not exist");
     });
@@ -491,9 +486,25 @@ describe("Core Tools - DDL", () => {
         indexName: "nonexistent_index_xyz",
         ifExists: false,
       })) as { success: boolean; error: string };
-
       expect(result.success).toBe(false);
       expect(result.error).toContain("does not exist");
+    });
+
+    it("should handle single-quoted schema prefixes and literal main.idx names in drop_index", async () => {
+      await adapter.executeWriteQuery("CREATE TABLE idx_edge (id INTEGER)");
+      await adapter.executeWriteQuery('CREATE INDEX "main.lit_idx" ON idx_edge(id)');
+
+      const dropLit = (await tools.get("sqlite_drop_index")?.({ indexName: '"main.lit_idx"' })) as {
+        success: boolean;
+      };
+      expect(dropLit.success).toBe(true);
+
+      const badSchema = (await tools.get("sqlite_drop_index")?.({ indexName: '"bad\'schema".some_idx' })) as {
+        success: boolean;
+        code: string;
+      };
+      expect(badSchema.success).toBe(false);
+      expect(badSchema.code).toBe("SCHEMA_NOT_FOUND");
     });
   });
 });

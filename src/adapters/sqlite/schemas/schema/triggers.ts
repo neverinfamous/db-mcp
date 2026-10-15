@@ -4,8 +4,9 @@ import { resolveAliases } from "../../types.js";
 
 const coerceBoolean = (val: unknown): unknown => {
   if (typeof val === "string") {
-    if (val.toLowerCase() === "true") return true;
-    if (val.toLowerCase() === "false") return false;
+    const trimmed = val.trim().toLowerCase();
+    if (trimmed === "true") return true;
+    if (trimmed === "false") return false;
   }
   return val;
 };
@@ -15,7 +16,12 @@ const coerceBoolean = (val: unknown): unknown => {
 // =============================================================================
 
 export const ListTriggersSchema = z.preprocess(
-  (val) => resolveAliases(val, { tableName: "table" }),
+  (val) =>
+    resolveAliases(val, {
+      tableName: "table",
+      name: "table",
+      excludeSystem: "excludeSystemTriggers",
+    }),
   z.object({
     table: z
       .string()

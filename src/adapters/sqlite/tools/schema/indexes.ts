@@ -97,7 +97,7 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
         sql =
           schemaPrefix.toLowerCase() === "temp"
             ? `SELECT 'temp' AS schema_name, name, tbl_name, sql FROM sqlite_temp_master WHERE type = 'index'`
-            : `SELECT '${schemaPrefix}' AS schema_name, name, tbl_name, sql FROM ${quoteIdentifier(schemaPrefix)}.sqlite_master WHERE type = 'index'`;
+            : `SELECT '${schemaPrefix.replace(/'/g, "''")}' AS schema_name, name, tbl_name, sql FROM ${quoteSingleIdentifier(schemaPrefix)}.sqlite_master WHERE type = 'index'`;
         if (actualTableName !== undefined) {
           sql += ` AND tbl_name = ? COLLATE NOCASE`;
           queryParams.push(actualTableName);
@@ -107,7 +107,7 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
         const queries = schemas.map((schema) =>
           schema.toLowerCase() === "temp"
             ? `SELECT 'temp' AS schema_name, name, tbl_name, sql FROM sqlite_temp_master WHERE type = 'index'`
-            : `SELECT '${schema}' AS schema_name, name, tbl_name, sql FROM ${quoteIdentifier(schema)}.sqlite_master WHERE type = 'index'`,
+            : `SELECT '${schema.replace(/'/g, "''")}' AS schema_name, name, tbl_name, sql FROM ${quoteSingleIdentifier(schema)}.sqlite_master WHERE type = 'index'`,
         );
         sql = `SELECT schema_name, name, tbl_name, sql FROM (${queries.join(" UNION ALL ")}) WHERE 1=1`;
       }
@@ -386,28 +386,19 @@ export function createDropIndexTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         validateTargetIdentifier(input.indexName, "Index");
       } catch (err: unknown) {
-        const errorMsg =
-          err instanceof Error
-            ? err.message
-            : `Invalid index name '${input.indexName.length > 50 ? input.indexName.substring(0, 50) + "..." : input.indexName}': must be a valid identifier`;
-        return formatHandlerError(new ValidationError(errorMsg));
+        const truncated = input.indexName.length > 50 ? input.indexName.substring(0, 50) + "..." : input.indexName;
+        const reason = err instanceof Error ? err.message : "must be a valid identifier";
+        return formatHandlerError(new ValidationError(`Invalid index name '${truncated}': ${reason}`));
       }
 
       const rawUnquotedIndex = unquoteIdentifier(input.indexName);
       const parsed = parseTableReference(input.indexName);
-      let actualIndexName =
-        parsed.schema === "" ? rawUnquotedIndex : parsed.table;
-      let schemaPrefix =
-        parsed.schema !== undefined && parsed.schema !== ""
-          ? parsed.schema
-          : null;
+      let actualIndexName = parsed.schema === "" ? rawUnquotedIndex : parsed.table;
+      let schemaPrefix = parsed.schema !== undefined && parsed.schema !== "" ? parsed.schema : null;
 
       if (isSpatialiteSystemIndex(actualIndexName) || isSpatialiteSystemIndex(rawUnquotedIndex)) {
         return formatHandlerError(
-          new ValidationError(
-            `Cannot drop system index '${input.indexName}'`,
-            "SYSTEM_INDEX_PROTECTED",
-          ),
+          new ValidationError(`Cannot drop system index '${input.indexName}'`, "SYSTEM_INDEX_PROTECTED"),
         );
       }
 
@@ -417,14 +408,11 @@ export function createDropIndexTool(adapter: SqliteAdapter): ToolDefinition {
           .map((s) =>
             s.toLowerCase() === "temp"
               ? `SELECT 'temp' as schema_name FROM sqlite_temp_master WHERE type='index' AND name=? COLLATE NOCASE`
-              : `SELECT '${s}' as schema_name FROM ${quoteIdentifier(s)}.sqlite_master WHERE type='index' AND name=? COLLATE NOCASE`,
+              : `SELECT '${s.replace(/'/g, "''")}' as schema_name FROM ${quoteSingleIdentifier(s)}.sqlite_master WHERE type='index' AND name=? COLLATE NOCASE`,
           )
           .join(" UNION ALL ");
 
-      if (
-        schemaPrefix !== null &&
-        !schemas.some((s) => s.toLowerCase() === schemaPrefix?.toLowerCase())
-      ) {
+      if (schemaPrefix !== null && !schemas.some((s) => s.toLowerCase() === schemaPrefix?.toLowerCase())) {
         const literalRes = await adapter.executeReadQuery(
           buildAllSchemasQuery(),
           Array.from({ length: schemas.length }, () => rawUnquotedIndex),
@@ -438,31 +426,40 @@ export function createDropIndexTool(adapter: SqliteAdapter): ToolDefinition {
       const checkQuery = schemaPrefix
         ? schemaPrefix.toLowerCase() === "temp"
           ? `SELECT 'temp' as schema_name FROM sqlite_temp_master WHERE type='index' AND name=? COLLATE NOCASE`
-          : `SELECT '${schemaPrefix}' as schema_name FROM ${quoteIdentifier(schemaPrefix)}.sqlite_master WHERE type='index' AND name=? COLLATE NOCASE`
+          : `SELECT '${schemaPrefix.replace(/'/g, "''")}' as schema_name FROM ${quoteSingleIdentifier(schemaPrefix)}.sqlite_master WHERE type='index' AND name=? COLLATE NOCASE`
         : buildAllSchemasQuery();
-      const queryParams = schemaPrefix
-        ? [actualIndexName]
-        : Array.from({ length: schemas.length }, () => actualIndexName);
+      const queryParams = schemaPrefix ? [actualIndexName] : Array.from({ length: schemas.length }, () => actualIndexName);
 
       let checkResult;
       try {
         checkResult = await adapter.executeReadQuery(checkQuery, queryParams);
       } catch (error: unknown) {
-        if (error instanceof Error && error.message.includes(".sqlite_master' not found")) {
+        if (error instanceof Error && (error.message.includes(".sqlite_master' not found") || error.message.includes(".sqlite_master"))) {
           return formatHandlerError(
-            new ResourceNotFoundError(
-              `Schema '${schemaPrefix}' does not exist or is not attached`,
-              "SCHEMA_NOT_FOUND",
-              { resourceType: "schema", resourceName: String(schemaPrefix) },
-            ),
+            new ResourceNotFoundError(`Schema '${schemaPrefix}' does not exist or is not attached`, "SCHEMA_NOT_FOUND", {
+              resourceType: "schema",
+              resourceName: String(schemaPrefix),
+            }),
           );
         }
         return formatHandlerError(error);
       }
-      const indexExists = (checkResult.rows?.length ?? 0) > 0;
-      const firstRow = checkResult.rows?.[0];
-      const resolvedSchema =
-        schemaPrefix ?? (indexExists && firstRow ? rowString(firstRow, "schema_name") : null);
+      if ((checkResult.rows?.length ?? 0) === 0 && schemaPrefix !== null) {
+        const literalRes = await adapter.executeReadQuery(
+          buildAllSchemasQuery(),
+          Array.from({ length: schemas.length }, () => rawUnquotedIndex),
+        );
+        if ((literalRes.rows?.length ?? 0) > 0) {
+          checkResult = literalRes;
+          actualIndexName = rawUnquotedIndex;
+          schemaPrefix = null;
+        }
+      }
+
+      const rows = checkResult.rows ?? [];
+      const indexExists = rows.length > 0;
+      const selectedRow = rows.find((r) => rowString(r, "schema_name").toLowerCase() === "temp") ?? rows[0];
+      const resolvedSchema = schemaPrefix ?? (indexExists && selectedRow ? rowString(selectedRow, "schema_name") : null);
 
       if (!indexExists) {
         if (input.ifExists) {
@@ -480,7 +477,7 @@ export function createDropIndexTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         const ifExistsClause = input.ifExists ? "IF EXISTS " : "";
         const fullIndexName = resolvedSchema
-          ? `${quoteIdentifier(resolvedSchema)}.${quoteSingleIdentifier(actualIndexName)}`
+          ? `${quoteSingleIdentifier(resolvedSchema)}.${quoteSingleIdentifier(actualIndexName)}`
           : quoteSingleIdentifier(actualIndexName);
         await adapter.executeQuery(`DROP INDEX ${ifExistsClause}${fullIndexName}`);
         return { success: true, message: `Index '${input.indexName}' dropped successfully` };

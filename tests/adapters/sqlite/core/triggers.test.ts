@@ -88,6 +88,46 @@ describe("Core Tools - Triggers", () => {
       expect(res.success).toBe(false);
       expect(res.error).toContain("does not exist");
     });
+
+    it("should support dotted and leading-dot table names, escaped-quote trigger names, and aliases", async () => {
+      await adapter.executeWriteQuery('CREATE TABLE "my.dotted_tbl" (id INTEGER)');
+      await adapter.executeWriteQuery('CREATE TABLE ".lead_tbl" (id INTEGER)');
+      await adapter.executeWriteQuery(
+        'CREATE TRIGGER "tr"" DELETE" AFTER UPDATE ON "my.dotted_tbl" BEGIN SELECT 1; END;',
+      );
+      await adapter.executeWriteQuery(
+        'CREATE TRIGGER ".lead_tr" BEFORE INSERT ON ".lead_tbl" BEGIN SELECT 1; END;',
+      );
+
+      const dottedRes = (await tools.get("sqlite_list_triggers")?.({
+        name: "my.dotted_tbl",
+        excludeSystem: " true ",
+      })) as { success: boolean; triggers: Array<{ name: string; timing: string; event: string }> };
+      expect(dottedRes.success).toBe(true);
+      expect(dottedRes.triggers).toHaveLength(1);
+      expect(dottedRes.triggers[0]?.name).toBe('tr" DELETE');
+      expect(dottedRes.triggers[0]?.timing).toBe("AFTER");
+      expect(dottedRes.triggers[0]?.event).toBe("UPDATE");
+
+      const leadRes = (await tools.get("sqlite_list_triggers")?.({
+        table: ".lead_tbl",
+      })) as { success: boolean; triggers: Array<{ name: string; timing: string; event: string }> };
+      expect(leadRes.success).toBe(true);
+      expect(leadRes.triggers).toHaveLength(1);
+      expect(leadRes.triggers[0]?.name).toBe(".lead_tr");
+      expect(leadRes.triggers[0]?.timing).toBe("BEFORE");
+      expect(leadRes.triggers[0]?.event).toBe("INSERT");
+    });
+
+    it("should return VALIDATION_ERROR for empty-quoted or dot-only table identifiers", async () => {
+      for (const badTable of ['""', ".", "main.", '"".foo', "   "]) {
+        const res = (await tools.get("sqlite_list_triggers")?.({
+          table: badTable,
+        })) as { success: boolean; code: string };
+        expect(res.success).toBe(false);
+        expect(res.code).toBe("VALIDATION_ERROR");
+      }
+    });
   });
 
   describe("sqlite_create_trigger", () => {
@@ -245,6 +285,31 @@ describe("Core Tools - Triggers", () => {
         "SELECT * FROM sqlite_master WHERE type='trigger' AND name='to_drop'",
       );
       expect(triggerCheck.rows).toHaveLength(0);
+    });
+
+    it("should drop dotted and leading-dot triggers and handle quoted schema prefixes safely", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TRIGGER "my.dotted.trig" AFTER DELETE ON test_drop BEGIN SELECT 1; END;',
+      );
+      await adapter.executeWriteQuery(
+        'CREATE TRIGGER ".lead_trig" AFTER DELETE ON test_drop BEGIN SELECT 1; END;',
+      );
+
+      const dropDotted = (await tools.get("sqlite_drop_trigger")?.({
+        name: '"my.dotted.trig"',
+      })) as { success: boolean };
+      expect(dropDotted.success).toBe(true);
+
+      const dropLead = (await tools.get("sqlite_drop_trigger")?.({
+        name: ".lead_trig",
+      })) as { success: boolean };
+      expect(dropLead.success).toBe(true);
+
+      const badSchema = (await tools.get("sqlite_drop_trigger")?.({
+        name: '"bad\'schema".some_trig',
+      })) as { success: boolean; code: string };
+      expect(badSchema.success).toBe(false);
+      expect(badSchema.code).toBe("SCHEMA_NOT_FOUND");
     });
   });
 });
