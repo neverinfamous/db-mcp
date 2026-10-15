@@ -1155,6 +1155,115 @@ function normalizeParams(
   }
 
   if (
+    methodName === "statsTopN" ||
+    scopedKey === "stats.statsTopN" ||
+    methodName === "topN" ||
+    scopedKey === "stats.topN" ||
+    methodName === "top" ||
+    scopedKey === "stats.top"
+  ) {
+    const isDirectionString = (v: unknown): boolean =>
+      typeof v === "string" && ["asc", "desc"].includes(v.trim().toLowerCase());
+    const isNumericArg = (v: unknown): boolean =>
+      typeof v === "number" ||
+      (typeof v === "string" &&
+        v.trim() !== "" &&
+        !/^0[xbo]/i.test(v.trim()) &&
+        Number.isFinite(Number(v.trim())));
+    const isStringArray = (v: unknown): boolean =>
+      Array.isArray(v) && v.length > 0 && v.every((item) => typeof item === "string");
+    const isWhereString = (v: unknown): boolean =>
+      typeof v === "string" &&
+      !/[;]|--|\/\*/.test(v) &&
+      (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
+    const isCondArg = (v: unknown): boolean =>
+      (Array.isArray(v) && !isStringArray(v)) || isRecord(v) || isWhereString(v);
+
+    if (args.length >= 3) {
+      if (isNumericArg(args[2])) {
+        if (args.length >= 4) {
+          if (isDirectionString(args[3])) {
+            if (args.length >= 5 && isCondArg(args[4])) {
+              effectiveParamMapping = [
+                "table",
+                "column",
+                "n",
+                "orderDirection",
+                "conditions",
+              ];
+            }
+          } else if (isStringArray(args[3])) {
+            effectiveParamMapping = [
+              "table",
+              "column",
+              "n",
+              "selectColumns",
+              "conditions",
+            ];
+          } else if (isCondArg(args[3])) {
+            effectiveParamMapping = ["table", "column", "n", "conditions"];
+          }
+        }
+      } else if (isDirectionString(args[2])) {
+        if (args.length >= 4 && isNumericArg(args[3])) {
+          effectiveParamMapping = [
+            "table",
+            "column",
+            "orderDirection",
+            "n",
+            "selectColumns",
+            "conditions",
+          ];
+        } else if (args.length >= 4 && isStringArray(args[3])) {
+          effectiveParamMapping = [
+            "table",
+            "column",
+            "orderDirection",
+            "selectColumns",
+            "conditions",
+          ];
+        } else {
+          effectiveParamMapping = [
+            "table",
+            "column",
+            "orderDirection",
+            "conditions",
+          ];
+        }
+      } else if (isStringArray(args[2])) {
+        effectiveParamMapping = [
+          "table",
+          "column",
+          "selectColumns",
+          "conditions",
+        ];
+      } else if (isCondArg(args[2])) {
+        effectiveParamMapping = ["table", "column", "conditions"];
+      }
+    }
+  }
+
+  if (
+    methodName === "statsDistinct" ||
+    scopedKey === "stats.statsDistinct" ||
+    methodName === "distinct" ||
+    scopedKey === "stats.distinct" ||
+    methodName === "distinctValues" ||
+    scopedKey === "stats.distinctValues"
+  ) {
+    const isWhereString = (v: unknown): boolean =>
+      typeof v === "string" &&
+      !/[;]|--|\/\*/.test(v) &&
+      (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
+    if (
+      args.length >= 3 &&
+      (Array.isArray(args[2]) || isRecord(args[2]) || isWhereString(args[2]))
+    ) {
+      effectiveParamMapping = ["table", "column", "conditions"];
+    }
+  }
+
+  if (
     methodName === "dateAdd" ||
     scopedKey === "core.dateAdd" ||
     methodName === "addDate" ||
@@ -2407,6 +2516,12 @@ function normalizeParams(
                     "orderBy",
                     "orderDirection",
                     "direction",
+                    "order",
+                    "sort",
+                    "n",
+                    "top",
+                    "max",
+                    "select",
                     "buckets",
                     "numBuckets",
                     "bins",

@@ -437,19 +437,98 @@ describe("Statistics Tools", () => {
       expect(result.rows.length).toBe(3);
     });
 
-    it("should support ascending order", async () => {
+    it("should support ascending order and place NULLs last", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE top_nulls (id INTEGER PRIMARY KEY, score REAL)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO top_nulls VALUES (1, NULL), (2, 10.5), (3, 2.0), (4, 50.0)",
+      );
+
       const result = (await tools.get("sqlite_stats_top_n")?.({
-        table: "sales",
-        column: "price",
-        n: 3,
-        orderDirection: "asc",
+        table: "top_nulls",
+        column: "score",
+        n: 2,
+        orderDirection: " ASC ",
       })) as {
         success: boolean;
-        rows: { price: number }[];
+        rows: { id: number; score: number | null }[];
       };
 
       expect(result.success).toBe(true);
-      expect(result.rows[0]?.price).toBe(0.5); // Carrot is cheapest
+      expect(result.rows.map((r) => r.score)).toEqual([2.0, 10.5]);
+    });
+
+    it("should handle dotted identifiers, parameter aliases, and long-content rank columns", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "dot.top" ("my.col" REAL, "other.col" TEXT, body TEXT, description TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO "dot.top" VALUES (10, 'a', 'short', 'desc1'), (30, 'a', 'longer', 'desc2'), (20, 'b', 'mid', 'desc3')`,
+      );
+
+      const dotRes = (await tools.get("sqlite_stats_top_n")?.({
+        name: "dot.top",
+        col: "my.col",
+        limit: 2,
+        sort: "desc",
+        select: "my.col",
+        filter: [{ column: "other.col", operator: "=", value: "a" }],
+      })) as {
+        success: boolean;
+        count: number;
+        rows: Record<string, unknown>[];
+      };
+      expect(dotRes.success).toBe(true);
+      expect(dotRes.count).toBe(2);
+      expect(dotRes.rows[0]?.["my.col"]).toBe(30);
+
+      await adapter.executeWriteQuery(
+        "CREATE TABLE only_long (body TEXT, description TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO only_long VALUES ('b_body', 'desc1'), ('a_body', 'desc2')",
+      );
+
+      const quotedLongRes = (await tools.get("sqlite_stats_top_n")?.({
+        table: "only_long",
+        column: '"body"',
+        n: 1,
+        direction: "asc",
+      })) as {
+        success: boolean;
+        rows: { body: string }[];
+        hint?: string;
+      };
+      expect(quotedLongRes.success).toBe(true);
+      expect(quotedLongRes.rows).toEqual([{ body: "a_body" }]);
+      expect(quotedLongRes.hint).toContain("description");
+    });
+
+    it("should reject hex n, empty selectColumns, and nonexistent condition columns", async () => {
+      const hexRes = (await tools.get("sqlite_stats_top_n")?.({
+        table: "sales",
+        column: "price",
+        n: "0x05",
+      })) as { success: boolean; code: string };
+      expect(hexRes.success).toBe(false);
+      expect(hexRes.code).toBe("VALIDATION_ERROR");
+
+      const emptyCols = (await tools.get("sqlite_stats_top_n")?.({
+        table: "sales",
+        column: "price",
+        selectColumns: [],
+      })) as { success: boolean; code: string };
+      expect(emptyCols.success).toBe(false);
+      expect(emptyCols.code).toBe("VALIDATION_ERROR");
+
+      const badCond = (await tools.get("sqlite_stats_top_n")?.({
+        table: "sales",
+        column: "price",
+        conditions: [{ column: "nonexistent_col", operator: "=", value: 1 }],
+      })) as { success: boolean; code: string };
+      expect(badCond.success).toBe(false);
+      expect(badCond.code).toBe("COLUMN_NOT_FOUND");
     });
   });
 
@@ -468,6 +547,37 @@ describe("Statistics Tools", () => {
       expect(result.distinctCount).toBe(4);
       expect(result.values).toContain("Fruit");
       expect(result.values).toContain("Dairy");
+    });
+
+    it("should handle dotted identifiers, parameter aliases, and condition column validation", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "dot.dist" ("my.col" TEXT, "other.col" TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO "dot.dist" VALUES ('x', 'a'), ('y', 'a'), ('x', 'a'), ('z', 'b')`,
+      );
+
+      const dotRes = (await tools.get("sqlite_stats_distinct")?.({
+        name: "dot.dist",
+        col: "my.col",
+        n: 10,
+        filter: [{ column: "other.col", operator: "=", value: "a" }],
+      })) as {
+        success: boolean;
+        distinctCount: number;
+        values: string[];
+      };
+      expect(dotRes.success).toBe(true);
+      expect(dotRes.distinctCount).toBe(2);
+      expect(dotRes.values).toEqual(["x", "y"]);
+
+      const badCond = (await tools.get("sqlite_stats_distinct")?.({
+        table: "sales",
+        column: "category",
+        conditions: [{ column: "nonexistent_col", operator: "=", value: "a" }],
+      })) as { success: boolean; code: string };
+      expect(badCond.success).toBe(false);
+      expect(badCond.code).toBe("COLUMN_NOT_FOUND");
     });
   });
 

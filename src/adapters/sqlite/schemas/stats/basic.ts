@@ -4,9 +4,11 @@ import { ErrorFieldsMixin } from "../error-mixin.js";
 
 const coerceNumber = (val: unknown): unknown => {
   if (typeof val === "string") {
-    if (val.trim() === "") return undefined;
-    const num = Number(val);
-    return isNaN(num) ? val : num;
+    const trimmed = val.trim();
+    if (trimmed === "") return undefined;
+    if (/^0[xbo]/i.test(trimmed)) return val;
+    const num = Number(trimmed);
+    return Number.isFinite(num) ? num : val;
   }
   return val;
 };
@@ -22,10 +24,21 @@ const coerceBoolean = (val: unknown): unknown => {
 
 const coerceEnumValues =
   (allowed: readonly string[]) =>
-  (val: unknown): unknown =>
-    typeof val === "string"
-      ? allowed.includes(val.toLowerCase()) ? val.toLowerCase() : val
-      : val;
+  (val: unknown): unknown => {
+    if (typeof val === "string") {
+      const lower = val.trim().toLowerCase();
+      return allowed.includes(lower) ? lower : val;
+    }
+    return val;
+  };
+
+const coerceSelectColumns = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    const trimmed = val.trim();
+    return trimmed === "" ? [] : [trimmed];
+  }
+  return val;
+};
 
 const StatsRowRecordSchema = z.record(z.string(), z.unknown());
 
@@ -198,9 +211,10 @@ export const TopNSchema = z.object({
     .optional()
     .describe("Deprecated: Use conditions instead"),
   selectColumns: z
-    .array(z.string())
-    .max(100)
-    .optional()
+    .preprocess(
+      coerceSelectColumns,
+      z.array(z.string().trim().min(1)).min(1).max(100).optional(),
+    )
     .describe("Columns to include in result (default: all columns)"),
 });
 

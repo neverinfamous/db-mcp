@@ -4,6 +4,8 @@ import {
   validateTableExists,
   isNumericType,
   formatCellValue,
+  formatStatTable,
+  buildStatWhereClause,
 } from "./helpers.js";
 /**
  * Advanced Statistics Tools
@@ -61,10 +63,18 @@ export function createDistinctValuesTool(
       try {
         const aliasedParams = resolveAliases(params, {
           tableName: "table",
+          name: "table",
           columnName: "column",
+          col: "column",
+          n: "limit",
+          top: "limit",
+          count: "limit",
+          max: "limit",
+          condition: "conditions",
+          filter: "conditions",
+          where: "whereClause",
         });
         const input = DistinctValuesSchema.parse(aliasedParams);
-        const queryParams: unknown[] = [];
 
         const tableName = input.table ?? input.tableName;
         const columnName = input.column ?? input.columnName;
@@ -73,26 +83,32 @@ export function createDistinctValuesTool(
         if (columnName === undefined || columnName === null) throw new ValidationError("column is required");
 
         const tableCheck = await validateTableExists(adapter, tableName);
-        await validateColumnExists(adapter, tableName, columnName);
-
-        const table = tableCheck.schema && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
-          ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}`
-          : quoteSingleIdentifier(tableCheck.table);
 
         const colParsed = parseTableReference(columnName);
-        const column = (colParsed.schema?.toLowerCase() === tableCheck.table.toLowerCase())
-          ? quoteSingleIdentifier(colParsed.table)
-          : quoteSingleIdentifier(unquoteIdentifier(columnName));
+        const rawColName =
+          colParsed.schema?.toLowerCase() === tableCheck.table.toLowerCase()
+            ? colParsed.table
+            : unquoteIdentifier(columnName);
+
+        if (!["rowid", "oid", "_rowid_"].includes(rawColName.toLowerCase())) {
+          await validateColumnExists(adapter, tableName, columnName);
+        }
+
+        const table = formatStatTable(tableName, tableCheck);
+        const column = quoteSingleIdentifier(rawColName);
 
         let sql = `SELECT DISTINCT ${column} as value FROM ${table}`;
+        const { whereSql, whereParams: queryParams } =
+          await buildStatWhereClause(
+            adapter,
+            tableName,
+            tableCheck.table,
+            input,
+          );
         let whereSqlStr = "";
-        if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
-          if (whereSql !== "") {
-            whereSqlStr = ` WHERE ${whereSql}`;
-            sql += whereSqlStr;
-            queryParams.push(...whereParams);
-          }
+        if (whereSql !== "") {
+          whereSqlStr = ` WHERE ${whereSql}`;
+          sql += whereSqlStr;
         }
         sql += ` ORDER BY ${column} ASC LIMIT ${input.limit}`;
 

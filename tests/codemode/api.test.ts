@@ -1509,6 +1509,62 @@ describe("codemode api", () => {
         expect.any(Object),
       );
     });
+
+    it("should normalize positional arguments and aliases for statsTopN and statsDistinct", async () => {
+      const topNTool: ToolDefinition = {
+        name: "sqlite_stats_top_n",
+        description: "Top N",
+        group: "stats",
+        handler: vi.fn().mockResolvedValue({}),
+      };
+      const distinctTool: ToolDefinition = {
+        name: "sqlite_stats_distinct",
+        description: "Distinct",
+        group: "stats",
+        handler: vi.fn().mockResolvedValue({}),
+      };
+      const api = createSqliteApi([topNTool, distinctTool]);
+      const statsApi = api.stats as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      await statsApi["topN"]?.("sales", "price", 3, ["id", "price"]);
+      expect(topNTool.handler).toHaveBeenCalledWith(
+        {
+          table: "sales",
+          column: "price",
+          n: 3,
+          selectColumns: ["id", "price"],
+        },
+        expect.any(Object),
+      );
+
+      await statsApi["top"]?.("sales", "price", "asc", [
+        { column: "category", operator: "=", value: "Fruit" },
+      ]);
+      expect(topNTool.handler).toHaveBeenCalledWith(
+        {
+          table: "sales",
+          column: "price",
+          orderDirection: "asc",
+          conditions: [{ column: "category", operator: "=", value: "Fruit" }],
+        },
+        expect.any(Object),
+      );
+
+      await statsApi["distinct"]?.("sales", "category", [
+        { column: "price", operator: ">", value: 1 },
+      ]);
+      expect(distinctTool.handler).toHaveBeenCalledWith(
+        {
+          table: "sales",
+          column: "category",
+          conditions: [{ column: "price", operator: ">", value: 1 }],
+        },
+        expect.any(Object),
+      );
+    });
   });
 
   describe("getGroupMethods", () => {

@@ -1,9 +1,10 @@
-import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
 import {
   validateColumnExists,
   validateColumnsExist,
   validateTableExists,
   formatCellValue,
+  formatStatTable,
+  buildStatWhereClause,
 } from "./helpers.js";
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
@@ -41,12 +42,25 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Top N Values"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const aliasedParams = resolveAliases(params, {
+        let aliasedParams = resolveAliases(params, {
           tableName: "table",
+          name: "table",
           columnName: "column",
+          col: "column",
+          limit: "n",
+          top: "n",
+          count: "n",
+          order: "orderDirection",
+          sort: "orderDirection",
+          columns: "selectColumns",
+          select: "selectColumns",
+        });
+        aliasedParams = resolveAliases(aliasedParams, {
+          condition: "conditions",
+          filter: "conditions",
+          where: "whereClause",
         });
         const input = TopNSchema.parse(aliasedParams);
-        const queryParams: unknown[] = [];
 
         const tableName = input.table ?? input.tableName;
         const columnName = input.column ?? input.columnName;
@@ -55,22 +69,33 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
         if (columnName === undefined || columnName === null) throw new ValidationError("column is required");
 
         const tableCheck = await validateTableExists(adapter, tableName);
-        await validateColumnExists(adapter, tableName, columnName);
+        const colParsed = parseTableReference(columnName);
+        const rawRankColName =
+          colParsed.schema !== undefined &&
+          colParsed.schema !== "" &&
+          colParsed.schema.toLowerCase() === tableCheck.table.toLowerCase()
+            ? colParsed.table
+            : unquoteIdentifier(columnName);
+        if (
+          !["rowid", "oid", "_rowid_"].includes(rawRankColName.toLowerCase())
+        ) {
+          await validateColumnExists(adapter, tableName, columnName);
+        }
         if (input.selectColumns && input.selectColumns.length > 0) {
-          const colsToValidate = input.selectColumns.filter(c => c !== "*");
+          const colsToValidate = input.selectColumns.filter(
+            (c) =>
+              c !== "*" &&
+              !["rowid", "oid", "_rowid_"].includes(
+                unquoteIdentifier(c).toLowerCase(),
+              ),
+          );
           if (colsToValidate.length > 0) {
             await validateColumnsExist(adapter, tableName, colsToValidate);
           }
         }
 
-        const table = tableCheck.schema && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
-          ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}`
-          : quoteSingleIdentifier(tableCheck.table);
-
-        const colParsed = parseTableReference(columnName);
-        const column = (colParsed.schema?.toLowerCase() === tableCheck.table.toLowerCase())
-          ? quoteSingleIdentifier(colParsed.table)
-          : quoteSingleIdentifier(unquoteIdentifier(columnName));
+        const table = formatStatTable(tableName, tableCheck);
+        const column = quoteSingleIdentifier(rawRankColName);
         const order = (input.direction ?? input.orderDirection).toUpperCase();
 
         let columnList: string;
@@ -82,7 +107,11 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
             .map((col) => {
               if (col === "*") return "*";
               const parsed = parseTableReference(col);
-              if (parsed.schema?.toLowerCase() === tableCheck.table.toLowerCase()) {
+              if (
+                parsed.schema !== undefined &&
+                parsed.schema !== "" &&
+                parsed.schema.toLowerCase() === tableCheck.table.toLowerCase()
+              ) {
                 return quoteSingleIdentifier(parsed.table);
               }
               return quoteSingleIdentifier(unquoteIdentifier(col));
@@ -90,7 +119,32 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
             .join(", ");
         } else {
           // Auto-limit: exclude TEXT/BLOB columns likely to hold long content
-          const tableInfo = await adapter.describeTable(tableName);
+          const pragmaQuery = tableCheck.schema
+            ? "SELECT name, type, hidden FROM pragma_table_xinfo(?, ?)"
+            : "SELECT name, type, hidden FROM pragma_table_xinfo(?)";
+          const pragmaParams: unknown[] = tableCheck.schema
+            ? [tableCheck.table, tableCheck.schema]
+            : [tableCheck.table];
+          let cols: { name: string; type?: string }[] = [];
+          try {
+            const pragmaRes = await adapter.executeReadQuery(
+              pragmaQuery,
+              pragmaParams,
+            );
+            cols = (pragmaRes.rows ?? [])
+              .filter((r) => Number(r["hidden"] ?? 0) !== 1)
+              .map((r) => ({
+                name: typeof r["name"] === "string" ? r["name"] : "",
+                type: typeof r["type"] === "string" ? r["type"] : "",
+              }))
+              .filter((c) => c.name !== "");
+          } catch {
+            cols = [];
+          }
+          if (cols.length === 0) {
+            const tableInfo = await adapter.describeTable(tableName);
+            cols = tableInfo.columns ?? [];
+          }
           const TEXT_TYPES = new Set([
             "text",
             "blob",
@@ -126,7 +180,6 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
             "vector",
             "metadata"
           ];
-          const cols = tableInfo.columns ?? [];
           const excluded: string[] = [];
           const included: string[] = [];
 
@@ -136,7 +189,7 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
             const isText = [...TEXT_TYPES].some(
               (t) => typeLower === t || typeLower.startsWith(t),
             );
-            const isRankCol = nameLower === columnName.toLowerCase();
+            const isRankCol = nameLower === rawRankColName.toLowerCase();
             const isLongContent = LONG_CONTENT_PATTERNS.some(
               (p) =>
                 nameLower === p ||
@@ -166,13 +219,7 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
               );
             }
             columnList = included
-              .map((col) => {
-                const parsed = parseTableReference(col);
-                if (parsed.schema?.toLowerCase() === tableCheck.table.toLowerCase()) {
-                  return quoteSingleIdentifier(parsed.table);
-                }
-                return quoteSingleIdentifier(unquoteIdentifier(col));
-              })
+              .map((col) => quoteSingleIdentifier(col))
               .join(", ");
             hint = `Excluded ${excluded.length} long-content column(s) (${excluded.join(", ")}) to reduce payload. Use selectColumns to override.`;
           } else {
@@ -181,14 +228,17 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         let sql = `SELECT ${columnList} FROM ${table}`;
-        if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
-          if (whereSql !== "") {
-            sql += ` WHERE ${whereSql}`;
-            queryParams.push(...whereParams);
-          }
+        const { whereSql, whereParams: queryParams } =
+          await buildStatWhereClause(
+            adapter,
+            tableName,
+            tableCheck.table,
+            input,
+          );
+        if (whereSql !== "") {
+          sql += ` WHERE ${whereSql}`;
         }
-        sql += ` ORDER BY ${column} ${order} LIMIT ${input.n}`;
+        sql += ` ORDER BY ${column} ${order} NULLS LAST LIMIT ${input.n}`;
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 
