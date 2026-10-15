@@ -19,7 +19,7 @@ import {
   readOnly,
   idempotent,
 } from "../../../../utils/annotations.js";
-import { validateColumnType, quoteIdentifier, parseTableReference, quoteSingleIdentifier, needsQuoting } from "../../../../utils/index.js";
+import { validateColumnType, quoteIdentifier, parseTableReference, quoteSingleIdentifier, needsQuoting, unquoteIdentifier } from "../../../../utils/index.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -33,6 +33,7 @@ import {
   DescribeTableOutputSchema,
 } from "../../schemas/schema.js";
 import { validateQuery } from "../../../query-validation.js";
+import { collectVirtualAndShadowTables } from "../introspection/diagnostics/helpers.js";
 
 import {
   isSpatialiteSystemTable,
@@ -73,16 +74,82 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
       let input;
       try {
         input = CreateTableSchema.parse(
-          resolveAliases(params, { tableName: "table" }),
+          resolveAliases(params, { tableName: "table", name: "table" }),
         );
       } catch (error: unknown) {
         return { ...formatHandlerError(error), sql: "" };
       }
 
-      // Validate table name
+      // Validate and resolve table name (including dotted, leading-dot, and schema-qualified names)
       let safeTable: string;
+      let parsed: { schema?: string; table: string };
       try {
-        safeTable = quoteIdentifier(input.table);
+        const rawUnquotedTable = unquoteIdentifier(input.table);
+        if (rawUnquotedTable.trim() === "") {
+          throw new Error("Identifier cannot be empty or whitespace");
+        }
+        quoteSingleIdentifier(rawUnquotedTable);
+        quoteIdentifier(input.table);
+
+        parsed = parseTableReference(input.table);
+        if (parsed.schema === "") {
+          if (input.table.trim().startsWith(".")) {
+            parsed = { table: rawUnquotedTable };
+          } else {
+            throw new Error("Schema name cannot be empty");
+          }
+        }
+        if (parsed.table.trim() === "") {
+          throw new Error("Table name cannot be empty or whitespace");
+        }
+
+        if (parsed.schema && parsed.schema.toLowerCase() !== "main") {
+          let resolvedToMainLiteral = false;
+          try {
+            const mainCheck = await adapter.executeQuery(
+              "SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name=? COLLATE NOCASE",
+              [rawUnquotedTable],
+            );
+            if ((mainCheck.rows?.length ?? 0) > 0) {
+              parsed = { table: rawUnquotedTable };
+              resolvedToMainLiteral = true;
+            }
+          } catch {
+            // ignore
+          }
+          if (!resolvedToMainLiteral && parsed.schema) {
+            try {
+              const dbsResult = await adapter.executeReadQuery("PRAGMA database_list");
+              const dbNames = (dbsResult.rows ?? [])
+                .map((r) => (typeof r["name"] === "string" ? r["name"] : ""))
+                .filter(Boolean);
+              const knownSchemas = dbNames.length > 0 ? dbNames : ["main", "temp"];
+              if (!knownSchemas.some((n) => n.toLowerCase() === "temp")) {
+                knownSchemas.push("temp");
+              }
+              const matchedDb = knownSchemas.find(
+                (n) => n.toLowerCase() === parsed.schema?.toLowerCase(),
+              );
+              if (matchedDb) {
+                parsed = { schema: matchedDb, table: parsed.table };
+              } else {
+                parsed = { table: rawUnquotedTable };
+              }
+            } catch {
+              parsed = { table: rawUnquotedTable };
+            }
+          }
+        }
+
+        if (parsed.table.toLowerCase().startsWith("sqlite_")) {
+          throw new Error(
+            `Table names starting with 'sqlite_' are reserved for internal use`,
+          );
+        }
+
+        safeTable = parsed.schema
+          ? `${quoteSingleIdentifier(parsed.schema)}.${quoteSingleIdentifier(parsed.table)}`
+          : quoteSingleIdentifier(parsed.table);
       } catch (err: unknown) {
         const truncatedTable = input.table.length > 50 ? input.table.substring(0, 50) + "..." : input.table;
         return {
@@ -95,32 +162,14 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
         };
       }
 
-
-
       // Check if table already exists (when using IF NOT EXISTS)
       let tableExisted = false;
       if (input.ifNotExists) {
-        let parsed = parseTableReference(input.table);
-        if (parsed.schema && parsed.schema !== "main") {
-          try {
-            const mainCheck = await adapter.executeQuery(
-              "SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name=? COLLATE NOCASE",
-              [input.table],
-            );
-            if ((mainCheck.rows?.length ?? 0) > 0) {
-              parsed = { table: input.table };
-            }
-          } catch {
-            // ignore
-          }
-        }
         let checkQuery = `SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name=? COLLATE NOCASE`;
         const tableNameToCheck = parsed.table;
-        
         if (parsed.schema) {
           checkQuery = `SELECT 1 FROM ${quoteSingleIdentifier(parsed.schema)}.sqlite_master WHERE type IN ('table', 'view') AND name=? COLLATE NOCASE`;
         }
-        
         try {
           const existsResult = await adapter.executeQuery(checkQuery, [tableNameToCheck]);
           tableExisted = (existsResult.rows?.length ?? 0) > 0;
@@ -133,6 +182,21 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
       let columnDefs: string[];
       try {
         columnDefs = await Promise.all(input.columns.map(async (col) => {
+          const rawColName = unquoteIdentifier(col.name);
+          if (rawColName.trim() === "") {
+            throw new ValidationError(
+              `Invalid column name '${col.name}': column name cannot be empty or whitespace`,
+            );
+          }
+          let safeColName: string;
+          try {
+            safeColName = quoteSingleIdentifier(rawColName);
+          } catch (error: unknown) {
+            throw new ValidationError(
+              `Invalid column name '${col.name}': ${error instanceof Error ? error.message : String(error)}`,
+            );
+          }
+
           let safeType: string;
           try {
             safeType = validateColumnType(col.type);
@@ -142,6 +206,11 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
             );
           }
           if (col.autoIncrement) {
+            if (input.withoutRowid) {
+              throw new ValidationError(
+                `AUTOINCREMENT is not allowed on WITHOUT ROWID tables (column '${col.name}')`,
+              );
+            }
             if (!col.primaryKey) {
               throw new ValidationError(`AUTOINCREMENT requires PRIMARY KEY for column '${col.name}'`);
             }
@@ -149,7 +218,7 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
               throw new ValidationError(`AUTOINCREMENT requires INTEGER type for column '${col.name}'`);
             }
           }
-          const parts = [`${quoteIdentifier(col.name)} ${safeType}`];
+          const parts = [`${safeColName} ${safeType}`];
           if (col.primaryKey) parts.push("PRIMARY KEY");
           if (col.autoIncrement) parts.push("AUTOINCREMENT");
           if (col.unique && !col.primaryKey) parts.push("UNIQUE");
@@ -191,10 +260,14 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
                 // Literal string value - quote it
                 defaultVal = `'${col.defaultValue.replace(/'/g, "''")}'`;
               }
-            } else if (
-              typeof col.defaultValue === "number" ||
-              typeof col.defaultValue === "boolean"
-            ) {
+            } else if (typeof col.defaultValue === "number") {
+              if (!Number.isFinite(col.defaultValue)) {
+                throw new ValidationError(
+                  `Invalid numeric defaultValue '${String(col.defaultValue)}' for column '${col.name}': value must be a finite number`,
+                );
+              }
+              defaultVal = String(col.defaultValue);
+            } else if (typeof col.defaultValue === "boolean") {
               defaultVal = String(col.defaultValue);
             } else if (col.defaultValue === null) {
               defaultVal = "NULL";
@@ -227,31 +300,70 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
 
       // Build table-level constraints
       const tableConstraints: string[] = [];
+      try {
+        if (input.foreignKeys && input.foreignKeys.length > 0) {
+          for (const fk of input.foreignKeys) {
+            const rawFkCol = unquoteIdentifier(fk.column);
+            if (rawFkCol.trim() === "") {
+              throw new ValidationError("Foreign key column name cannot be empty or whitespace");
+            }
+            const safeColumn = quoteSingleIdentifier(rawFkCol);
 
-      if (input.foreignKeys && input.foreignKeys.length > 0) {
-        for (const fk of input.foreignKeys) {
-          const safeColumn = quoteIdentifier(fk.column);
-          const safeTargetTable = quoteIdentifier(fk.targetTable);
-          let fkStr = `FOREIGN KEY (${safeColumn}) REFERENCES ${safeTargetTable}`;
-          if (fk.targetColumn) {
-            const safeTargetColumn = quoteIdentifier(fk.targetColumn);
-            fkStr += `(${safeTargetColumn})`;
+            const parsedTarget = parseTableReference(fk.targetTable);
+            const rawTargetTable =
+              parsedTarget.schema &&
+              (parsedTarget.schema.toLowerCase() === "main" ||
+                parsedTarget.schema.toLowerCase() === "temp" ||
+                parsedTarget.schema.toLowerCase() === parsed.schema?.toLowerCase())
+                ? parsedTarget.table
+                : unquoteIdentifier(fk.targetTable);
+            if (rawTargetTable.trim() === "") {
+              throw new ValidationError("Foreign key targetTable cannot be empty or whitespace");
+            }
+            const safeTargetTable = quoteSingleIdentifier(rawTargetTable);
+
+            let fkStr = `FOREIGN KEY (${safeColumn}) REFERENCES ${safeTargetTable}`;
+            if (fk.targetColumn) {
+              const rawTargetCol = unquoteIdentifier(fk.targetColumn);
+              if (rawTargetCol.trim() === "") {
+                throw new ValidationError("Foreign key targetColumn cannot be empty or whitespace");
+              }
+              const safeTargetColumn = quoteSingleIdentifier(rawTargetCol);
+              fkStr += `(${safeTargetColumn})`;
+            }
+            if (fk.onDelete) fkStr += ` ON DELETE ${fk.onDelete}`;
+            if (fk.onUpdate) fkStr += ` ON UPDATE ${fk.onUpdate}`;
+            tableConstraints.push(fkStr);
           }
-          if (fk.onDelete) fkStr += ` ON DELETE ${fk.onDelete}`;
-          if (fk.onUpdate) fkStr += ` ON UPDATE ${fk.onUpdate}`;
-          tableConstraints.push(fkStr);
         }
-      }
 
-      if (input.primaryKey && input.primaryKey.length > 0) {
-        const pkCols = input.primaryKey.map(col => quoteIdentifier(col)).join(", ");
-        tableConstraints.push(`PRIMARY KEY (${pkCols})`);
-      }
-
-      if (input.checkConstraints && input.checkConstraints.length > 0) {
-        for (const chk of input.checkConstraints) {
-          tableConstraints.push(`CHECK (${chk})`);
+        if (input.primaryKey && input.primaryKey.length > 0) {
+          const pkCols = input.primaryKey
+            .map((col) => {
+              const rawPkCol = unquoteIdentifier(col);
+              if (rawPkCol.trim() === "") {
+                throw new ValidationError("Primary key column name cannot be empty or whitespace");
+              }
+              return quoteSingleIdentifier(rawPkCol);
+            })
+            .join(", ");
+          tableConstraints.push(`PRIMARY KEY (${pkCols})`);
         }
+
+        if (input.checkConstraints && input.checkConstraints.length > 0) {
+          for (const chk of input.checkConstraints) {
+            tableConstraints.push(`CHECK (${chk})`);
+          }
+        }
+      } catch (error: unknown) {
+        return {
+          ...formatHandlerError(
+            error instanceof ValidationError
+              ? error
+              : new ValidationError(error instanceof Error ? error.message : String(error)),
+          ),
+          sql: "",
+        };
       }
 
       const allDefs = [...columnDefs, ...tableConstraints];
@@ -297,7 +409,16 @@ export function createListTablesTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       let input;
       try {
-        input = ListTablesSchema.parse(params);
+        input = ListTablesSchema.parse(
+          resolveAliases(params, {
+            pattern: "search",
+            filter: "search",
+            like: "search",
+            query: "search",
+            name: "search",
+            excludeSystem: "excludeSystemTables",
+          }),
+        );
       } catch (error: unknown) {
         return {
           ...formatHandlerError(error),
@@ -308,38 +429,50 @@ export function createListTablesTool(adapter: SqliteAdapter): ToolDefinition {
 
       let tables = await adapter.listTables();
 
-      // Filter out SpatiaLite system tables, internal db-mcp tables, and SQLite shadow tables
+      // Filter out SpatiaLite system tables/views, internal db-mcp tables, and actual virtual table shadow tables
       if (input.excludeSystemTables) {
-        tables = tables.filter(
-          (t) => {
-            if (isSpatialiteSystemTable(t.name) || t.name.startsWith("_mcp_")) {
-              return false;
-            }
-            // Exclude SQLite shadow tables for FTS and R-Tree
-            const shadowSuffixes = ["_node", "_parent", "_rowid", "_data", "_idx", "_content", "_docsize", "_config"];
-            for (const suffix of shadowSuffixes) {
-              if (t.name.endsWith(suffix)) {
-                const base = t.name.slice(0, -suffix.length);
-                if (tables.some(baseTable => baseTable.name === base || baseTable.name === t.name.substring(0, t.name.lastIndexOf("_")))) {
-                  return false;
-                }
-              }
-            }
-            return true;
+        const { shadowTables } = await collectVirtualAndShadowTables(adapter);
+        tables = tables.filter((t) => {
+          if (
+            isSpatialiteSystemTable(t.name) ||
+            isSpatialiteSystemView(t.name) ||
+            t.name.startsWith("_mcp_") ||
+            shadowTables.has(t.name)
+          ) {
+            return false;
           }
-        );
+          return true;
+        });
       }
       
       if (input.search) {
+        const term = input.search.toLowerCase();
+        const unquotedTerm = unquoteIdentifier(input.search).toLowerCase();
         if (input.search.includes("%") || input.search.includes("*")) {
           const regexStr = "^" + input.search
             .replace(/[.+?^${}()|[\]\\]/g, '\\$&')
             .replace(/[%*]/g, '[\\s\\S]*') + "$";
           const regex = new RegExp(regexStr, "i");
-          tables = tables.filter((t) => regex.test(t.name));
+          tables = tables.filter((t) => {
+            const quotedName = needsQuoting(t.name) ? quoteSingleIdentifier(t.name) : t.name;
+            return (
+              regex.test(t.name) ||
+              regex.test(quotedName) ||
+              t.name.toLowerCase().includes(term) ||
+              quotedName.toLowerCase().includes(term)
+            );
+          });
         } else {
-          const term = input.search.toLowerCase();
-          tables = tables.filter((t) => t.name.toLowerCase().includes(term));
+          tables = tables.filter((t) => {
+            const quotedName = needsQuoting(t.name) ? quoteSingleIdentifier(t.name) : t.name;
+            const lowerName = t.name.toLowerCase();
+            const lowerQuoted = quotedName.toLowerCase();
+            return (
+              lowerName.includes(term) ||
+              lowerQuoted.includes(term) ||
+              (unquotedTerm !== "" && lowerName.includes(unquotedTerm))
+            );
+          });
         }
       }
       

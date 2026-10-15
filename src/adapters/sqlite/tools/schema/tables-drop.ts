@@ -3,7 +3,7 @@ import { logger } from "../../../../utils/logger/index.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type { ToolDefinition, RequestContext } from "../../../../types/index.js";
 import { destructive } from "../../../../utils/annotations.js";
-import { quoteIdentifier, parseTableReference, quoteSingleIdentifier } from "../../../../utils/index.js";
+import { quoteIdentifier, parseTableReference, quoteSingleIdentifier, unquoteIdentifier } from "../../../../utils/index.js";
 import { formatHandlerError, ValidationError, ResourceNotFoundError } from "../../../../utils/errors/index.js";
 import { resolveAliases } from "../../types.js";
 import { isSpatialiteSystemTable } from "./system-filters.js";
@@ -26,16 +26,52 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
       let input;
       try {
         input = DropTableSchema.parse(
-          resolveAliases(params, { tableName: "table" }),
+          resolveAliases(params, { tableName: "table", name: "table" }),
         );
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
 
-      // Validate table name
+      // Validate and resolve table name
       let safeTable: string;
+      let parsed: { schema?: string; table: string };
       try {
-        safeTable = quoteIdentifier(input.table);
+        const rawUnquotedTable = unquoteIdentifier(input.table);
+        if (rawUnquotedTable.trim() === "") {
+          throw new Error("Identifier cannot be empty or whitespace");
+        }
+        quoteSingleIdentifier(rawUnquotedTable);
+        quoteIdentifier(input.table);
+
+        parsed = parseTableReference(input.table);
+        if (parsed.schema === "") {
+          if (input.table.trim().startsWith(".")) {
+            parsed = { table: rawUnquotedTable };
+          } else {
+            throw new Error("Schema name cannot be empty");
+          }
+        }
+        if (parsed.table.trim() === "") {
+          throw new Error("Table name cannot be empty or whitespace");
+        }
+
+        if (parsed.schema && parsed.schema.toLowerCase() !== "main") {
+          try {
+            const mainCheck = await adapter.executeQuery(
+              "SELECT 1 FROM sqlite_master WHERE type='table' AND name=? COLLATE NOCASE",
+              [rawUnquotedTable],
+            );
+            if ((mainCheck.rows?.length ?? 0) > 0) {
+              parsed = { table: rawUnquotedTable };
+            }
+          } catch {
+            // ignore
+          }
+        }
+
+        safeTable = parsed.schema
+          ? `${quoteSingleIdentifier(parsed.schema)}.${quoteSingleIdentifier(parsed.table)}`
+          : quoteSingleIdentifier(parsed.table);
       } catch (err: unknown) {
         const truncatedName = input.table.substring(0, 50) + (input.table.length > 50 ? "..." : "");
         return formatHandlerError(
@@ -45,20 +81,6 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
         );
       }
 
-      let parsed = parseTableReference(input.table);
-      if (parsed.schema && parsed.schema !== "main") {
-        try {
-          const mainCheck = await adapter.executeQuery(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=? COLLATE NOCASE",
-            [input.table],
-          );
-          if ((mainCheck.rows?.length ?? 0) > 0) {
-            parsed = { table: input.table };
-          }
-        } catch {
-          // ignore
-        }
-      }
       const baseTableName = parsed.table;
 
       // Protect SQLite internal and SpatiaLite system tables

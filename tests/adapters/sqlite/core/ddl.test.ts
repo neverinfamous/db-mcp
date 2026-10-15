@@ -242,6 +242,107 @@ describe("Core Tools - DDL", () => {
       // SQLite throws a syntax error when it encounters an invalid expression inside CHECK()
       expect(result.error).toMatch(/syntax error|Write query failed/i);
     });
+
+    it("should handle dotted and leading-dot table and column names", async () => {
+      const res1 = (await tools.get("sqlite_create_table")?.({
+        table: "my.dotted_table",
+        columns: [
+          { name: "user.id", type: "INTEGER" },
+          { name: "user.name", type: "TEXT" },
+        ],
+        primaryKey: ["user.id"],
+      })) as { success: boolean; sql: string };
+      expect(res1.success).toBe(true);
+      expect(res1.sql).toContain('"my.dotted_table"');
+      expect(res1.sql).toContain('"user.id"');
+
+      // Idempotent re-creation with ifNotExists: true
+      const res1Repeat = (await tools.get("sqlite_create_table")?.({
+        table: "my.dotted_table",
+        columns: [{ name: "user.id", type: "INTEGER" }],
+        ifNotExists: true,
+      })) as { success: boolean; message: string };
+      expect(res1Repeat.success).toBe(true);
+      expect(res1Repeat.message).toContain("already exists");
+
+      const res2 = (await tools.get("sqlite_create_table")?.({
+        table: ".leading_dot",
+        columns: [{ name: "id", type: "INTEGER", primaryKey: true }],
+      })) as { success: boolean; sql: string };
+      expect(res2.success).toBe(true);
+      expect(res2.sql).toContain('".leading_dot"');
+
+      const drop1 = (await tools.get("sqlite_drop_table")?.({
+        table: "my.dotted_table",
+      })) as { success: boolean };
+      expect(drop1.success).toBe(true);
+
+      const drop2 = (await tools.get("sqlite_drop_table")?.({
+        table: ".leading_dot",
+      })) as { success: boolean };
+      expect(drop2.success).toBe(true);
+    });
+
+    it("should reject empty-quoted, whitespace, trailing-dot, and reserved sqlite_ table or column names", async () => {
+      for (const badTable of ['""', "   ", "main.", '"".foo', "sqlite_reserved"]) {
+        const res = (await tools.get("sqlite_create_table")?.({
+          table: badTable,
+          columns: [{ name: "id", type: "INTEGER" }],
+        })) as { success: boolean; code: string };
+        expect(res.success).toBe(false);
+        expect(res.code).toBe("VALIDATION_ERROR");
+      }
+
+      for (const badCol of ['""', "   ", "col\x00name"]) {
+        const res = (await tools.get("sqlite_create_table")?.({
+          table: "valid_tbl",
+          columns: [{ name: badCol, type: "INTEGER" }],
+        })) as { success: boolean; code: string };
+        expect(res.success).toBe(false);
+        expect(res.code).toBe("VALIDATION_ERROR");
+      }
+    });
+
+    it("should reject AUTOINCREMENT on WITHOUT ROWID tables and non-finite numeric defaultValue", async () => {
+      const resAuto = (await tools.get("sqlite_create_table")?.({
+        table: "bad_wor_auto",
+        columns: [
+          { name: "id", type: "INTEGER", primaryKey: true, autoIncrement: true },
+        ],
+        withoutRowid: true,
+      })) as { success: boolean; code: string };
+      expect(resAuto.success).toBe(false);
+      expect(resAuto.code).toBe("VALIDATION_ERROR");
+
+      for (const badNum of [Infinity, -Infinity, NaN]) {
+        const resInf = (await tools.get("sqlite_create_table")?.({
+          table: "bad_num_def",
+          columns: [{ name: "val", type: "REAL", defaultValue: badNum }],
+        })) as { success: boolean; code: string };
+        expect(resInf.success).toBe(false);
+        expect(resInf.code).toBe("VALIDATION_ERROR");
+      }
+    });
+
+    it("should accept referencesTable and referencesColumn aliases in foreignKeys", async () => {
+      await adapter.executeWriteQuery("CREATE TABLE ref_parent (id INTEGER PRIMARY KEY)");
+      const res = (await tools.get("sqlite_create_table")?.({
+        name: "ref_child",
+        columns: [
+          { name: "id", type: "INTEGER", primaryKey: true },
+          { name: "p_id", type: "INTEGER" },
+        ],
+        foreignKeys: [
+          {
+            column: "p_id",
+            referencesTable: "ref_parent",
+            referencesColumn: "id",
+          },
+        ],
+      })) as { success: boolean; sql: string };
+      expect(res.success).toBe(true);
+      expect(res.sql).toContain('REFERENCES "ref_parent"("id")');
+    });
   });
 
   describe("sqlite_create_index", () => {

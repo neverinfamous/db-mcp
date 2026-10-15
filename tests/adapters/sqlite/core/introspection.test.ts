@@ -87,6 +87,38 @@ describe("Core Tools - Introspection", () => {
         "spatial_ref_sys",
       );
     });
+
+    it("should not hide normal user tables ending with _config, _data, _idx, or _node when base user table exists", async () => {
+      await adapter.executeWriteQuery("CREATE TABLE users (id INTEGER)");
+      await adapter.executeWriteQuery("CREATE TABLE users_config (id INTEGER)");
+      await adapter.executeWriteQuery("CREATE TABLE users_data (id INTEGER)");
+
+      const result = (await tools.get("sqlite_list_tables")?.({
+        excludeSystemTables: true,
+      })) as {
+        tables: { name: string }[];
+      };
+      const names = result.tables.map((t) => t.name);
+      expect(names).toContain("users");
+      expect(names).toContain("users_config");
+      expect(names).toContain("users_data");
+    });
+
+    it("should support pattern, filter, like, query, and name aliases for search", async () => {
+      await adapter.executeWriteQuery("CREATE TABLE alpha_tbl (id INTEGER)");
+      await adapter.executeWriteQuery("CREATE TABLE beta_tbl (id INTEGER)");
+
+      for (const aliasKey of ["pattern", "filter", "like", "query", "name"]) {
+        const res = (await tools.get("sqlite_list_tables")?.({
+          [aliasKey]: "alpha",
+        })) as {
+          count: number;
+          tables: { name: string }[];
+        };
+        expect(res.count).toBe(1);
+        expect(res.tables[0]?.name).toBe("alpha_tbl");
+      }
+    });
   });
 
   describe("sqlite_describe_table", () => {

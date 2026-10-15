@@ -187,6 +187,8 @@ export const METHOD_ALIASES: Record<string, Record<string, string>> = {
   },
   schema: {
     tables: "listTables",
+    create: "createTable",
+    drop: "dropTable",
     describe: "describeTable",
     indexes: "getIndexes",
     triggers: "listTriggers",
@@ -338,14 +340,19 @@ export const GROUP_EXAMPLES: Record<string, string[]> = {
  * - `sqlite.core.describeTable("users")` → `{ table: "users" }`
  */
 export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
-  // Core
+  // Core & Schema
   readQuery: ["query", "params", "limit"],
   writeQuery: ["query", "params", "expectedVersion"],
+  listTables: ["search", "limit", "offset"],
+  "schema.listTables": ["search", "limit", "offset"],
+  "schema.tables": ["search", "limit", "offset"],
   describeTable: "table",
   dropTable: "table",
+  "schema.drop": "table",
   getIndexes: "table",
   dropIndex: "indexName",
-  createTable: ["table", "columns"],
+  createTable: ["table", "columns", "ifNotExists"],
+  "schema.create": ["table", "columns", "ifNotExists"],
   createIndex: ["table", "columns", "indexName"],
   listTriggers: "table",
   createTrigger: ["name", "table", "event", "body"],

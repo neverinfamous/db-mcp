@@ -86,7 +86,7 @@ const coerceBoolean = (val: unknown): unknown => {
 };
 
 export const CreateTableSchema = z.preprocess(
-  (val) => resolveAliases(val, { tableName: "table" }),
+  (val) => resolveAliases(val, { tableName: "table", name: "table" }),
   z.object({
     table: z.string().min(1, "Table name cannot be empty").describe("Name of the table to create"),
     tableName: z.string().min(1, "Table name cannot be empty").optional().describe("Alias for table"),
@@ -110,21 +110,30 @@ export const CreateTableSchema = z.preprocess(
     .describe("Column definitions"),
   foreignKeys: z
     .array(
-      z.object({
-        column: z.string().min(1).describe("Local column name"),
-        targetTable: z.string().min(1).describe("Target table name"),
-        targetColumn: z
-          .string()
-          .min(1)
-          .optional()
-          .describe("Target column name (defaults to primary key)"),
-        onDelete: z
-          .enum(["NO ACTION", "RESTRICT", "SET NULL", "SET DEFAULT", "CASCADE"])
-          .optional(),
-        onUpdate: z
-          .enum(["NO ACTION", "RESTRICT", "SET NULL", "SET DEFAULT", "CASCADE"])
-          .optional(),
-      }),
+      z.preprocess(
+        (val) =>
+          resolveAliases(val, {
+            referencesTable: "targetTable",
+            table: "targetTable",
+            referencesColumn: "targetColumn",
+            references: "targetColumn",
+          }),
+        z.object({
+          column: z.string().min(1).describe("Local column name"),
+          targetTable: z.string().min(1).describe("Target table name"),
+          targetColumn: z
+            .string()
+            .min(1)
+            .optional()
+            .describe("Target column name (defaults to primary key)"),
+          onDelete: z
+            .enum(["NO ACTION", "RESTRICT", "SET NULL", "SET DEFAULT", "CASCADE"])
+            .optional(),
+          onUpdate: z
+            .enum(["NO ACTION", "RESTRICT", "SET NULL", "SET DEFAULT", "CASCADE"])
+            .optional(),
+        }),
+      ),
     )
     .optional()
     .describe("Foreign key constraints"),
@@ -167,30 +176,41 @@ export const DropTableSchema = z.preprocess(
   })
 );
 
-export const ListTablesSchema = z.object({
-  excludeSystemTables: z.preprocess(coerceBoolean, z.boolean().optional().default(true).describe("Exclude SpatiaLite system tables (geometry_columns, spatial_ref_sys, etc.)")),
-  limit: z.preprocess(
-    (val) => {
-      if (typeof val === "string" && val.trim() !== "") {
-        const num = Number(val);
-        if (!isNaN(num)) return num;
-      }
-      return val;
-    },
-    z.number().int().min(1).max(1000).optional().default(100).describe("Maximum number of tables to return")
-  ),
-  offset: z.preprocess(
-    (val) => {
-      if (typeof val === "string" && val.trim() !== "") {
-        const num = Number(val);
-        if (!isNaN(num)) return num;
-      }
-      return val;
-    },
-    z.number().int().min(0).optional().default(0).describe("Offset for pagination")
-  ),
-  search: z.string().optional().describe("Optional search term to filter table names"),
-});
+export const ListTablesSchema = z.preprocess(
+  (val) =>
+    resolveAliases(val, {
+      pattern: "search",
+      filter: "search",
+      like: "search",
+      query: "search",
+      name: "search",
+      excludeSystem: "excludeSystemTables",
+    }),
+  z.object({
+    excludeSystemTables: z.preprocess(coerceBoolean, z.boolean().optional().default(true).describe("Exclude SpatiaLite system tables (geometry_columns, spatial_ref_sys, etc.)")),
+    limit: z.preprocess(
+      (val) => {
+        if (typeof val === "string" && val.trim() !== "") {
+          const num = Number(val);
+          if (!isNaN(num)) return num;
+        }
+        return val;
+      },
+      z.number().int().min(1).max(1000).optional().default(100).describe("Maximum number of tables to return")
+    ),
+    offset: z.preprocess(
+      (val) => {
+        if (typeof val === "string" && val.trim() !== "") {
+          const num = Number(val);
+          if (!isNaN(num)) return num;
+        }
+        return val;
+      },
+      z.number().int().min(0).optional().default(0).describe("Offset for pagination")
+    ),
+    search: z.string().optional().describe("Optional search term to filter table names"),
+  }),
+);
 
 export type CreateTableInput = z.infer<typeof CreateTableSchema>;
 export type DescribeTableInput = z.infer<typeof DescribeTableSchema>;

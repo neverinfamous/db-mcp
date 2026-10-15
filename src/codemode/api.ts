@@ -349,6 +349,18 @@ function normalizeParams(
             return { status: arg };
           }
         }
+        if (
+          methodName === "listTables" ||
+          scopedKey === "schema.listTables" ||
+          scopedKey === "schema.tables"
+        ) {
+          if (typeof arg === "boolean") {
+            return { excludeSystemTables: arg };
+          }
+          if (typeof arg === "number") {
+            return { limit: arg };
+          }
+        }
         return { [paramMapping[0]]: arg };
       }
 
@@ -444,6 +456,19 @@ function normalizeParams(
   const objectParams = new Set(["data", "value", "sets", "otherColumns", "mergeData", "metadata", "json", "filterPaths", "parameters", "params", "additionalData", "conditions", "baseline", "target"]);
 
   let effectiveParamMapping = paramMapping;
+  if (
+    methodName === "listTables" ||
+    scopedKey === "schema.listTables" ||
+    scopedKey === "schema.tables"
+  ) {
+    if (typeof args[0] === "number") {
+      effectiveParamMapping = ["limit", "offset"];
+    } else if (typeof args[0] === "boolean") {
+      effectiveParamMapping = ["excludeSystemTables", "search", "limit", "offset"];
+    } else if (typeof args[0] === "string" && typeof args[1] === "boolean") {
+      effectiveParamMapping = ["search", "excludeSystemTables", "limit", "offset"];
+    }
+  }
   if (
     (methodName === "groupObject" || scopedKey === "json.groupObject") &&
     args.length >= 3 &&
