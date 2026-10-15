@@ -91,6 +91,21 @@ const PHONETIC_PARAM_ALIASES: Record<string, string> = {
   includeRow: "includeRowData", returnRowData: "includeRowData", fullRow: "includeRowData",
   condition: "conditions", filter: "conditions", where: "whereClause",
 };
+const NORMALIZE_PARAM_ALIASES: Record<string, string> = {
+  tableName: "table", name: "table",
+  columnName: "column", col: "column", field: "column",
+  form: "mode", normalization: "mode", type: "mode", operation: "mode", action: "mode", format: "mode",
+  condition: "conditions", filter: "conditions", where: "whereClause",
+};
+const VALIDATE_PARAM_ALIASES: Record<string, string> = {
+  tableName: "table", name: "table",
+  columnName: "column", col: "column", field: "column",
+  type: "pattern", validationType: "pattern", format: "pattern", mode: "pattern", rule: "pattern", validator: "pattern",
+  regex: "customPattern", regexp: "customPattern", customRegex: "customPattern", expr: "customPattern", expression: "customPattern",
+  flags: "customFlags", regexFlags: "customFlags",
+  maxInvalidRows: "maxInvalid",
+  condition: "conditions", filter: "conditions", where: "whereClause",
+};
 
 function preprocessTextToolParams(
   params: unknown,
@@ -112,7 +127,8 @@ function preprocessTextToolParams(
             canonical === "search" ||
             canonical === "pattern" ||
             canonical === "mode" ||
-            canonical === "algorithm"))) &&
+            canonical === "algorithm" ||
+            canonical === "customPattern"))) &&
       normalized[alias] !== undefined
     ) {
       normalized[canonical] = normalized[alias];
@@ -240,6 +256,20 @@ export function preprocessFuzzyParams(params: unknown): unknown {
  */
 export function preprocessPhoneticParams(params: unknown): unknown {
   return preprocessTextToolParams(params, PHONETIC_PARAM_ALIASES);
+}
+
+/**
+ * Preprocess parameters for sqlite_text_normalize.
+ */
+export function preprocessNormalizeParams(params: unknown): unknown {
+  return preprocessTextToolParams(params, NORMALIZE_PARAM_ALIASES);
+}
+
+/**
+ * Preprocess parameters for sqlite_text_validate.
+ */
+export function preprocessValidateParams(params: unknown): unknown {
+  return preprocessTextToolParams(params, VALIDATE_PARAM_ALIASES);
 }
 
 /**

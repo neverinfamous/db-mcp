@@ -246,35 +246,44 @@ describe("Text Search Tools", () => {
         column: "description",
         mode: "nfc",
         conditions: [{ column: "id", operator: "=", value: 1 }],
-      })) as {
-        success: boolean;
-        rowCount: number;
-        results: Record<string, unknown>[];
-      };
+      })) as { success: boolean; rowCount: number };
 
       expect(result.success).toBe(true);
       expect(result.rowCount).toBe(1);
     });
 
-    it("should strip accents", async () => {
-      // Insert accented text
-      await adapter.executeWriteQuery(`
-        INSERT INTO texts (id, name, email, description) VALUES
-        (6, 'Café', 'cafe@test.com', 'Résumé')
-      `);
+    it("should strip accents, preserve JSON text whitespace, and handle WITHOUT ROWID BLOB PKs", async () => {
+      await adapter.executeWriteQuery(
+        `CREATE TABLE norm_edge (id BLOB PRIMARY KEY, rowid TEXT, val TEXT) WITHOUT ROWID`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO norm_edge VALUES (X'CAFE', 'shadow_id', '   {"Café":   123}   ')`,
+      );
 
       const result = (await tools.get("sqlite_text_normalize")?.({
-        table: "texts",
-        column: "name",
-        mode: "strip_accents",
-        conditions: [{ column: "id", operator: "=", value: 6 }],
+        tableName: "norm_edge",
+        columnName: "val",
+        form: "  strip-accents  ",
+        conditions: { rowid: "shadow_id" },
+        limit: 5,
+        offset: 0,
       })) as {
         success: boolean;
-        rows: { normalized: string }[];
+        rows: { rowid: string; original: string; normalized: string }[];
       };
 
       expect(result.success).toBe(true);
-      expect(result.rows[0]?.normalized).toBe("Cafe");
+      expect(result.rows[0]?.rowid).toBe("X'CAFE'");
+      expect(result.rows[0]?.original).toBe('   {"Café":   123}   ');
+      expect(result.rows[0]?.normalized).toBe('   {"Cafe":   123}   ');
+
+      const badLimit = (await tools.get("sqlite_text_normalize")?.({
+        table: "texts",
+        column: "name",
+        mode: "nfc",
+        limit: "0x10",
+      })) as { success: boolean; code?: string };
+      expect(badLimit.success).toBe(false);
     });
   });
 
@@ -284,30 +293,58 @@ describe("Text Search Tools", () => {
         table: "texts",
         column: "email",
         pattern: "email",
-      })) as {
-        success: boolean;
-        totalRows: number;
-        validCount: number;
-        invalidCount: number;
-      };
+      })) as { success: boolean; totalRows: number; validCount: number };
 
       expect(result.success).toBe(true);
-      expect(result.validCount).toBe(result.totalRows); // All emails should be valid
+      expect(result.validCount).toBe(result.totalRows);
     });
 
-    it("should validate with custom pattern", async () => {
-      const result = (await tools.get("sqlite_text_validate")?.({
-        table: "texts",
-        column: "email",
+    it("should validate custom pattern with flags, reject whitespace URLs and padded numeric JSON literals", async () => {
+      await adapter.executeWriteQuery(
+        `CREATE TABLE val_edge (k1 TEXT, k2 BLOB, rowid TEXT, val TEXT, url_col TEXT, PRIMARY KEY (k1, k2)) WITHOUT ROWID`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO val_edge VALUES ('p1', X'ABCD', 'shadow', '   123   ', 'http://a ')`,
+      );
+
+      const numRes = (await tools.get("sqlite_text_validate")?.({
+        table: "val_edge",
+        column: "val",
         pattern: "custom",
-        customPattern: "^[a-z]+@",
+        customPattern: "^\\d+$",
       })) as {
         success: boolean;
         validCount: number;
+        invalidCount: number;
+        invalidRows: { rowid: string; value: string }[];
       };
+      expect(numRes.success).toBe(true);
+      expect(numRes.validCount).toBe(0);
+      expect(numRes.invalidCount).toBe(1);
+      expect(numRes.invalidRows[0]?.rowid).toBe(`["p1","X'ABCD'"]`);
+      expect(numRes.invalidRows[0]?.value).toBe("   123   ");
 
-      expect(result.success).toBe(true);
-      expect(result.validCount).toBeGreaterThan(0);
+      const urlRes = (await tools.get("sqlite_text_validate")?.({
+        table: "val_edge",
+        column: "url_col",
+        pattern: "url",
+      })) as { success: boolean; validCount: number; invalidCount: number };
+      expect(urlRes.success).toBe(true);
+      expect(urlRes.validCount).toBe(0);
+      expect(urlRes.invalidCount).toBe(1);
+
+      const customRes = (await tools.get("sqlite_text_validate")?.({
+        table: "texts",
+        column: "email",
+        type: "custom",
+        regex: "^[A-Z]+@",
+        flags: "i",
+        conditions: [{ column: "id", operator: "<=", value: 2 }],
+        offset: 1,
+      })) as { success: boolean; totalRows: number; validCount: number };
+      expect(customRes.success).toBe(true);
+      expect(customRes.totalRows).toBe(1);
+      expect(customRes.validCount).toBe(1);
     });
   });
 
@@ -318,11 +355,7 @@ describe("Text Search Tools", () => {
         column: "name",
         searchTerm: "Alice",
         techniques: ["exact", "fuzzy"],
-      })) as {
-        success: boolean;
-        matchCount: number;
-        matches: Record<string, unknown>[];
-      };
+      })) as { success: boolean; matchCount: number };
 
       expect(result.success).toBe(true);
       expect(result.matchCount).toBeGreaterThan(0);
@@ -335,11 +368,11 @@ describe("Text Search Tools", () => {
         searchTerm: "Alice",
         techniques: ["exact", "fuzzy", "phonetic"],
         includeFacets: true,
-      })) as any;
+      })) as { success: boolean; facets?: { exact: number } };
 
       expect(result.success).toBe(true);
       expect(result.facets).toBeDefined();
-      expect(typeof result.facets.exact).toBe("number");
+      expect(typeof result.facets?.exact).toBe("number");
     });
   });
 

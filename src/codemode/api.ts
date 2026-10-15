@@ -1481,6 +1481,124 @@ function normalizeParams(
     }
   }
   if (
+    (methodName === "normalize" ||
+      methodName === "textNormalize" ||
+      scopedKey === "text.normalize" ||
+      scopedKey === "text.textNormalize") &&
+    scopedKey !== "vector.normalize" &&
+    scopedKey !== "json.normalize"
+  ) {
+    const isWhereString = (v: unknown): boolean =>
+      typeof v === "string" &&
+      !/[;]|--|\/\*/.test(v) &&
+      (/[a-zA-Z0-9_"'\s]\s*(?:[=<>!]+|\b(?:is|in|like|glob|between|and|or)\b)\s*[a-zA-Z0-9_"'\s(]/i.test(
+        v,
+      ));
+    const isNumericArg = (v: unknown): boolean =>
+      typeof v === "number" ||
+      (typeof v === "string" &&
+        v.trim() !== "" &&
+        !/^0[xbo]/i.test(v.trim()) &&
+        Number.isFinite(Number(v.trim())));
+
+    if (args.length >= 4) {
+      const dynamicMapping: string[] = ["table", "column", "mode"];
+      const restKeys = ["conditions", "limit", "offset"];
+      for (let i = 3; i < args.length; i++) {
+        const arg = args[i];
+        if (isNumericArg(arg)) {
+          if (!dynamicMapping.includes("limit")) {
+            dynamicMapping.push("limit");
+          } else if (!dynamicMapping.includes("offset")) {
+            dynamicMapping.push("offset");
+          } else {
+            const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+            if (fallback !== undefined) dynamicMapping.push(fallback);
+          }
+        } else if (
+          (Array.isArray(arg) || isRecord(arg) || isWhereString(arg)) &&
+          !dynamicMapping.includes("conditions")
+        ) {
+          dynamicMapping.push("conditions");
+        } else if (!dynamicMapping.includes("conditions")) {
+          dynamicMapping.push("conditions");
+        } else {
+          const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
+        }
+      }
+      effectiveParamMapping = dynamicMapping;
+    }
+  }
+  if (
+    (methodName === "validate" ||
+      methodName === "textValidate" ||
+      scopedKey === "text.validate" ||
+      scopedKey === "text.textValidate") &&
+    scopedKey !== "json.validate"
+  ) {
+    const isWhereString = (v: unknown): boolean =>
+      typeof v === "string" &&
+      !/[;]|--|\/\*/.test(v) &&
+      (/[a-zA-Z0-9_"'\s]\s*(?:[=<>!]+|\b(?:is|in|like|glob|between|and|or)\b)\s*[a-zA-Z0-9_"'\s(]/i.test(
+        v,
+      ));
+    const isNumericArg = (v: unknown): boolean =>
+      typeof v === "number" ||
+      (typeof v === "string" &&
+        v.trim() !== "" &&
+        !/^0[xbo]/i.test(v.trim()) &&
+        Number.isFinite(Number(v.trim())));
+    const isCustomPattern =
+      typeof args[2] === "string" && args[2].trim().toLowerCase() === "custom";
+
+    if (args.length >= 4) {
+      const dynamicMapping: string[] = ["table", "column", "pattern"];
+      const restKeys = isCustomPattern
+        ? ["customPattern", "customFlags", "conditions", "limit", "offset", "maxInvalid"]
+        : ["conditions", "limit", "offset", "maxInvalid"];
+      for (let i = 3; i < args.length; i++) {
+        const arg = args[i];
+        if (isNumericArg(arg)) {
+          if (!dynamicMapping.includes("limit")) {
+            dynamicMapping.push("limit");
+          } else if (!dynamicMapping.includes("offset")) {
+            dynamicMapping.push("offset");
+          } else if (!dynamicMapping.includes("maxInvalid")) {
+            dynamicMapping.push("maxInvalid");
+          } else {
+            const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+            if (fallback !== undefined) dynamicMapping.push(fallback);
+          }
+        } else if (
+          isCustomPattern &&
+          typeof arg === "string" &&
+          !dynamicMapping.includes("customPattern")
+        ) {
+          dynamicMapping.push("customPattern");
+        } else if (
+          (Array.isArray(arg) || isRecord(arg) || isWhereString(arg)) &&
+          !dynamicMapping.includes("conditions")
+        ) {
+          dynamicMapping.push("conditions");
+        } else if (
+          isCustomPattern &&
+          typeof arg === "string" &&
+          dynamicMapping.includes("customPattern") &&
+          !dynamicMapping.includes("customFlags")
+        ) {
+          dynamicMapping.push("customFlags");
+        } else if (!dynamicMapping.includes("conditions")) {
+          dynamicMapping.push("conditions");
+        } else {
+          const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
+        }
+      }
+      effectiveParamMapping = dynamicMapping;
+    }
+  }
+  if (
     methodName === "migrationRollback" ||
     methodName === "undo" ||
     scopedKey === "migration.migrationRollback" ||

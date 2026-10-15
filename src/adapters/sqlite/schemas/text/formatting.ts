@@ -358,8 +358,22 @@ export const TextSubstringSchema = z.object({
 });
 
 export const TextNormalizeSchema = z.object({
-  table: z.string().describe("Table name"),
-  column: z.string().describe("Column to normalize"),
+  table: z
+    .string()
+    .min(1, "Table name is required")
+    .refine((t) => t.trim().length > 0, {
+      message: "Table name cannot be empty",
+    })
+    .describe("Table name"),
+  column: z
+    .string()
+    .min(1, "Column name is required")
+    .refine((c) => c.trim().length > 0, {
+      message: "Column name cannot be empty",
+    })
+    .describe("Column to normalize"),
+  tableName: z.string().optional().describe("Legacy alias for table"),
+  columnName: z.string().optional().describe("Legacy alias for column"),
   mode: z
     .string()
     .describe(
@@ -368,11 +382,17 @@ export const TextNormalizeSchema = z.object({
   conditions: z
     .preprocess(
       normalizeConditions,
-      z.array(WhereConditionSchema).optional(),
+      z
+        .array(WhereConditionSchema)
+        .min(1, "conditions cannot be empty when provided")
+        .optional(),
     )
     .describe("Optional WHERE conditions"),
   whereClause: z
     .string()
+    .refine((w) => w.trim().length > 0, {
+      message: "WHERE clause cannot be empty",
+    })
     .optional()
     .describe("Deprecated: Use conditions instead"),
   limit: z.preprocess(coerceNumber, z.number().int().min(1).max(10000).optional().default(100)).describe("Maximum number of rows to return"),

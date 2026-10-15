@@ -614,7 +614,7 @@ export function soundex(word: string): string {
 export const VALIDATION_PATTERNS: Record<string, RegExp> = {
   email: /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/,
   phone: /^[+]?[(]?[0-9]{1,4}[)]?[-\s./0-9]{7,}$/,
-  url: /^https?:\/\/[^\s/$.?#].[^\s]*$/i,
+  url: /^https?:\/\/[^\s/$.?#][^\s]+$/i,
   uuid: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
   ipv4: /^(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$/,
 };
