@@ -198,7 +198,10 @@ export const METHOD_ALIASES: Record<string, Record<string, string>> = {
     locks: "activeLocks",
     wal: "walSize",
     stats: "databaseStats",
+    dbStats: "databaseStats",
     memory: "memoryUsage",
+    memUsage: "memoryUsage",
+    compileOptions: "pragmaCompileOptions",
   },
 };
 
@@ -1207,8 +1210,20 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
 
   // Monitoring
   walSize: "database",
+  "monitoring.walSize": "database",
+  "monitoring.wal": "database",
   memoryUsage: "database",
+  memUsage: "database",
+  "monitoring.memoryUsage": "database",
+  "monitoring.memory": "database",
+  "monitoring.memUsage": "database",
   databaseStats: "database",
+  dbStats: "database",
+  "monitoring.databaseStats": "database",
+  "monitoring.stats": "database",
+  "monitoring.dbStats": "database",
+  "monitoring.pragmaCompileOptions": "filter",
+  "monitoring.compileOptions": "filter",
 };
 
 // =============================================================================

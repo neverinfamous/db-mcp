@@ -1,7 +1,15 @@
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type { ToolDefinition, RequestContext } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { formatHandlerError } from "../../../../utils/errors/index.js";
+import {
+  formatHandlerError,
+  ResourceNotFoundError,
+  ValidationError,
+} from "../../../../utils/errors/index.js";
+import {
+  quoteSingleIdentifier,
+  unquoteIdentifier,
+} from "../../../../utils/index.js";
 import {
   WalSizeSchema,
   WalSizeOutputSchema,
@@ -12,7 +20,6 @@ import {
 } from "../../schemas/monitoring.js";
 import * as fs from "node:fs";
 import { fileURLToPath } from "node:url";
-import { ValidationError } from "../../../../utils/errors/index.js";
 
 function resolveDbPath(path: string): string {
   if (path.startsWith("file:")) {
@@ -26,15 +33,91 @@ function resolveDbPath(path: string): string {
   return path;
 }
 
-async function validateDbExists(adapter: SqliteAdapter, targetDbName: string): Promise<void> {
+interface ResolvedMonitoringDb {
+  name: string;
+  file: string | null;
+  found: boolean;
+}
+
+async function resolveMonitoringDatabase(
+  adapter: SqliteAdapter,
+  rawDatabase: string | undefined,
+): Promise<ResolvedMonitoringDb> {
+  const inputDb = rawDatabase ?? "main";
+  const trimmed = inputDb.trim();
+  quoteSingleIdentifier(trimmed);
+
+  const isQuoted =
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'")) ||
+    (trimmed.startsWith("`") && trimmed.endsWith("`")) ||
+    (trimmed.startsWith("[") && trimmed.endsWith("]"));
+
+  if (!isQuoted && (trimmed.startsWith(".") || trimmed.endsWith("."))) {
+    throw new ValidationError(
+      `Invalid database identifier "${inputDb}": Database name cannot start or end with an unquoted dot.`,
+      "INVALID_IDENTIFIER",
+      {
+        suggestion:
+          "Provide a valid database name (e.g., 'main', 'temp', or an attached database alias).",
+      },
+    );
+  }
+
+  const unquoted = unquoteIdentifier(trimmed).trim();
+  if (unquoted === "") {
+    throw new ValidationError(
+      `Invalid database identifier "${inputDb}": Database name cannot be empty.`,
+      "INVALID_IDENTIFIER",
+      {
+        suggestion:
+          "Provide a valid database name (e.g., 'main', 'temp', or an attached database alias).",
+      },
+    );
+  }
+  quoteSingleIdentifier(unquoted);
+
   const dbListResult = await adapter.executeReadQuery("PRAGMA database_list");
+  const unquotedLower = unquoted.toLowerCase();
+  const trimmedLower = trimmed.toLowerCase();
+
   if (dbListResult.rows !== undefined) {
-    const targetDbNameLower = targetDbName.toLowerCase();
-    const targetDb = dbListResult.rows.find((r) => typeof r["name"] === "string" && r["name"].toLowerCase() === targetDbNameLower);
-    if (!targetDb && targetDbNameLower !== "main" && targetDbNameLower !== "temp") {
-      throw new ValidationError(`Database '${targetDbName}' is not attached.`);
+    const targetDb = dbListResult.rows.find(
+      (r) =>
+        typeof r["name"] === "string" &&
+        (r["name"].toLowerCase() === unquotedLower ||
+          r["name"].toLowerCase() === trimmedLower),
+    );
+    if (targetDb) {
+      const matchedName =
+        typeof targetDb["name"] === "string" ? targetDb["name"] : unquoted;
+      const fileVal =
+        typeof targetDb["file"] === "string" ? targetDb["file"] : null;
+      return {
+        name: matchedName,
+        file: fileVal,
+        found: true,
+      };
+    }
+    if (unquotedLower !== "main" && unquotedLower !== "temp") {
+      throw new ResourceNotFoundError(
+        `Database '${unquoted}' is not attached.`,
+        "DATABASE_NOT_FOUND",
+        {
+          suggestion:
+            "Database alias not found. Check if the database was attached or if the alias is correct.",
+          resourceType: "database",
+          resourceName: unquoted,
+        },
+      );
     }
   }
+
+  return {
+    name: unquotedLower,
+    file: null,
+    found: false,
+  };
 }
 
 /**
@@ -52,38 +135,20 @@ export function createWalSizeTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (_params: unknown, _context: RequestContext) => {
       try {
         const parsed = WalSizeSchema.parse(_params);
-        const targetDbName = parsed.database ?? "main";
-        await validateDbExists(adapter, targetDbName);
+        const resolvedDb = await resolveMonitoringDatabase(
+          adapter,
+          parsed.database,
+        );
         let walSizeBytes = 0;
 
-        try {
-          // Note: We used to run PRAGMA wal_checkpoint(PASSIVE) here to get checkpointed pages,
-          // but that actively triggers a checkpoint, which is an unintended side effect for a read-only monitoring tool.
-          // We now just report the WAL file size.
-        } catch {
-          // ignore
-        }
+        let dbPath: string | null = resolvedDb.file;
+        const dbFound = resolvedDb.found;
 
-        let dbPath: string | null = null;
-        let dbFound = false;
-        try {
-          const dbListResult = await adapter.executeReadQuery("PRAGMA database_list");
-          if (dbListResult.rows !== undefined && dbListResult.rows.length > 0) {
-            const targetDbNameLower = targetDbName.toLowerCase();
-            const targetDb = dbListResult.rows.find((r) => typeof r["name"] === "string" && r["name"].toLowerCase() === targetDbNameLower);
-            if (targetDb) {
-              dbFound = true;
-              const fileVal = targetDb["file"];
-              if (typeof fileVal === "string") {
-                dbPath = fileVal;
-              }
-            }
-          }
-        } catch {
-          // ignore
-        }
-
-        if (dbPath === null && (!dbFound && targetDbName.toLowerCase() === "main")) {
+        if (
+          dbPath === null &&
+          !dbFound &&
+          resolvedDb.name.toLowerCase() === "main"
+        ) {
           const configuredPath = adapter.getConfiguredPath();
           if (configuredPath !== ":memory:") {
             if (configuredPath.startsWith("file:")) {
@@ -131,16 +196,21 @@ export function createMemoryUsageTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (_params: unknown, _context: RequestContext) => {
       try {
         const parsed = MemoryUsageSchema.parse(_params);
-        const targetDbName = parsed.database ?? "main";
-        await validateDbExists(adapter, targetDbName);
+        const resolvedDb = await resolveMonitoringDatabase(
+          adapter,
+          parsed.database,
+        );
+        const quotedDbName = quoteSingleIdentifier(resolvedDb.name);
 
-        // Query pragmas specifically for the target database
-        // Need to escape targetDbName safely, though schema restricts to 100 chars
-        const safeDbName = targetDbName.replace(/"/g, '""');
-
-        const pageCountResult = await adapter.executeReadQuery(`PRAGMA "${safeDbName}".page_count`);
-        const pageSizeResult = await adapter.executeReadQuery(`PRAGMA "${safeDbName}".page_size`);
-        const cacheSizeResult = await adapter.executeReadQuery(`PRAGMA "${safeDbName}".cache_size`);
+        const pageCountResult = await adapter.executeReadQuery(
+          `PRAGMA ${quotedDbName}.page_count`,
+        );
+        const pageSizeResult = await adapter.executeReadQuery(
+          `PRAGMA ${quotedDbName}.page_size`,
+        );
+        const cacheSizeResult = await adapter.executeReadQuery(
+          `PRAGMA ${quotedDbName}.cache_size`,
+        );
 
         const pageCountRow = pageCountResult.rows?.[0];
         const pageCountRaw = pageCountRow?.["page_count"] ?? (pageCountRow ? Object.values(pageCountRow)[0] : 0);
@@ -164,23 +234,15 @@ export function createMemoryUsageTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         let isMemoryDb = false;
-        try {
-          const dbListResult = await adapter.executeReadQuery("PRAGMA database_list");
-          if (dbListResult.rows !== undefined && dbListResult.rows.length > 0) {
-            const targetDbNameLower = targetDbName.toLowerCase();
-            const mainDb = dbListResult.rows.find((r) => typeof r["name"] === "string" && r["name"].toLowerCase() === targetDbNameLower);
-            if (mainDb) {
-              const fileVal = mainDb["file"];
-              if (fileVal === "" || fileVal === undefined) {
-                isMemoryDb = true;
-              }
-            }
+        if (resolvedDb.found) {
+          if (resolvedDb.file === "" || resolvedDb.file === null) {
+            isMemoryDb = true;
           }
-        } catch {
-          // ignore
+        } else if (resolvedDb.name.toLowerCase() === "temp") {
+          isMemoryDb = true;
         }
 
-        if (!isMemoryDb && targetDbName.toLowerCase() === "main") {
+        if (!isMemoryDb && resolvedDb.name.toLowerCase() === "main") {
           const configuredPath = adapter.getConfiguredPath();
           if (
             configuredPath === ":memory:" ||
@@ -224,14 +286,20 @@ export function createDatabaseStatsTool(adapter: SqliteAdapter): ToolDefinition 
     handler: async (_params: unknown, _context: RequestContext) => {
       try {
         const parsed = DatabaseStatsSchema.parse(_params);
-        const targetDbName = parsed.database ?? "main";
-        await validateDbExists(adapter, targetDbName);
-        const safeDbName = targetDbName.replace(/"/g, '""');
+        const resolvedDb = await resolveMonitoringDatabase(
+          adapter,
+          parsed.database,
+        );
+        const quotedDbName = quoteSingleIdentifier(resolvedDb.name);
 
         let dbSizeBytes = 0;
         try {
-          const pageCountResult = await adapter.executeReadQuery(`PRAGMA "${safeDbName}".page_count`);
-          const pageSizeResult = await adapter.executeReadQuery(`PRAGMA "${safeDbName}".page_size`);
+          const pageCountResult = await adapter.executeReadQuery(
+            `PRAGMA ${quotedDbName}.page_count`,
+          );
+          const pageSizeResult = await adapter.executeReadQuery(
+            `PRAGMA ${quotedDbName}.page_size`,
+          );
           const pageCountRow = pageCountResult.rows?.[0];
           const pageCountRaw = pageCountRow?.["page_count"] ?? (pageCountRow ? Object.values(pageCountRow)[0] : 0);
           const pageCount = Number(pageCountRaw) || 0;
@@ -248,7 +316,9 @@ export function createDatabaseStatsTool(adapter: SqliteAdapter): ToolDefinition 
         const versionRaw = versionRow?.["version"] ?? (versionRow ? Object.values(versionRow)[0] : undefined);
         const version = typeof versionRaw === "string" ? versionRaw : "unknown";
 
-        const pragmaResult = await adapter.executeReadQuery(`PRAGMA "${safeDbName}".journal_mode`);
+        const pragmaResult = await adapter.executeReadQuery(
+          `PRAGMA ${quotedDbName}.journal_mode`,
+        );
         const journalModeRow = pragmaResult.rows?.[0];
         const journalModeRaw = journalModeRow?.["journal_mode"] ?? (journalModeRow ? Object.values(journalModeRow)[0] : undefined);
         const journalMode = typeof journalModeRaw === "string" ? journalModeRaw : "unknown";

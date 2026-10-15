@@ -1,0 +1,195 @@
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import {
+  createTestAdapter,
+  type TestAdapter,
+} from "../../../utils/test-adapter.js";
+import { createSqliteApi } from "../../../../src/codemode/api.js";
+
+describe("Monitoring Tools", () => {
+  let adapter: TestAdapter;
+  let tools: Map<string, (params: unknown) => Promise<unknown>>;
+
+  beforeEach(async () => {
+    adapter = createTestAdapter();
+    await adapter.connect({
+      type: "sqlite",
+      connectionString: ":memory:",
+    });
+
+    tools = new Map();
+    const toolDefs = adapter.getToolDefinitions();
+    const context = {
+      timestamp: new Date(),
+      requestId: "test-req",
+    };
+
+    for (const tool of toolDefs) {
+      tools.set(tool.name, (params) => tool.handler(params, context));
+    }
+  });
+
+  afterEach(async () => {
+    await adapter.disconnect();
+  });
+
+  describe("sqlite_memory_usage", () => {
+    it("should return memory usage for main and temp with trimmed/quoted names and parameter aliases", async () => {
+      const mainRes = (await tools.get("sqlite_memory_usage")?.({})) as {
+        success: boolean;
+        estimatedMemoryBytes?: number;
+        cacheSizeBytes?: number;
+        pageCount?: number;
+        pageSize?: number;
+      };
+      expect(mainRes.success).toBe(true);
+      expect(typeof mainRes.estimatedMemoryBytes).toBe("number");
+      expect(typeof mainRes.cacheSizeBytes).toBe("number");
+      expect(typeof mainRes.pageCount).toBe("number");
+      expect(typeof mainRes.pageSize).toBe("number");
+
+      for (const variant of [
+        { database: "  main  " },
+        { database: '"main"' },
+        { database: "'main'" },
+        { database: "[main]" },
+        { database: "`main`" },
+        { database: "MAIN" },
+        { schema: "main" },
+        { alias: "main" },
+        { db: "main" },
+        { name: "main" },
+        { database: '"temp"' },
+        { schema: "TEMP" },
+      ]) {
+        const res = (await tools.get("sqlite_memory_usage")?.(variant)) as {
+          success: boolean;
+          pageSize?: number;
+        };
+        expect(res.success).toBe(true);
+        expect(res.pageSize).toBeGreaterThan(0);
+      }
+    });
+
+    it("should reject empty, quoted-empty, null-byte, and dot-bounded identifiers with validation errors", async () => {
+      for (const invalid of ["", "   "]) {
+        const res = (await tools.get("sqlite_memory_usage")?.({
+          database: invalid,
+        })) as {
+          success: boolean;
+          code?: string;
+          category?: string;
+        };
+        expect(res.success).toBe(false);
+        expect(res.code).toBe("VALIDATION_ERROR");
+        expect(res.category).toBe("validation");
+      }
+
+      for (const invalid of ['""', "''", "[]", "``", "main\x00", "main.", ".main"]) {
+        const res = (await tools.get("sqlite_memory_usage")?.({
+          database: invalid,
+        })) as {
+          success: boolean;
+          code?: string;
+          category?: string;
+        };
+        expect(res.success).toBe(false);
+        expect(res.code).toBe("INVALID_IDENTIFIER");
+        expect(res.category).toBe("validation");
+      }
+    });
+
+    it("should return DATABASE_NOT_FOUND with resourceName for unattached databases", async () => {
+      const res = (await tools.get("sqlite_memory_usage")?.({
+        database: '"nonexistent_db"',
+      })) as {
+        success: boolean;
+        code?: string;
+        category?: string;
+        details?: { resourceType?: string; resourceName?: string };
+      };
+      expect(res.success).toBe(false);
+      expect(res.code).toBe("DATABASE_NOT_FOUND");
+      expect(res.category).toBe("resource");
+      expect(res.details?.resourceType).toBe("database");
+      expect(res.details?.resourceName).toBe("nonexistent_db");
+    });
+  });
+
+  describe("sqlite_database_stats", () => {
+    it("should return database stats for main and temp with trimmed/quoted names and parameter aliases", async () => {
+      for (const variant of [
+        {},
+        { database: "  main  " },
+        { database: '"main"' },
+        { database: "'main'" },
+        { database: "[main]" },
+        { database: "`main`" },
+        { schema: "main" },
+        { alias: "main" },
+        { db: "main" },
+        { name: "main" },
+        { database: '"temp"' },
+      ]) {
+        const res = (await tools.get("sqlite_database_stats")?.(variant)) as {
+          success: boolean;
+          stats?: {
+            version: string;
+            dbSizeBytes: number;
+            journalMode: string;
+            compileOptions: string[];
+          };
+        };
+        expect(res.success).toBe(true);
+        expect(typeof res.stats?.version).toBe("string");
+        expect(typeof res.stats?.dbSizeBytes).toBe("number");
+        expect(typeof res.stats?.journalMode).toBe("string");
+        expect(Array.isArray(res.stats?.compileOptions)).toBe(true);
+      }
+    });
+
+    it("should reject invalid identifiers and return DATABASE_NOT_FOUND for unattached databases", async () => {
+      const emptyQuoted = (await tools.get("sqlite_database_stats")?.({
+        database: '""',
+      })) as {
+        success: boolean;
+        code?: string;
+      };
+      expect(emptyQuoted.success).toBe(false);
+      expect(emptyQuoted.code).toBe("INVALID_IDENTIFIER");
+
+      const notFound = (await tools.get("sqlite_database_stats")?.({
+        schema: "missing_db",
+      })) as {
+        success: boolean;
+        code?: string;
+        details?: { resourceName?: string };
+      };
+      expect(notFound.success).toBe(false);
+      expect(notFound.code).toBe("DATABASE_NOT_FOUND");
+      expect(notFound.details?.resourceName).toBe("missing_db");
+    });
+
+    it("should support Code Mode positional arguments and method aliases", async () => {
+      const api = createSqliteApi(adapter.getToolDefinitions());
+      const bindings = api.createSandboxBindings();
+      const mon = bindings["monitoring"] as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      const memRes = (await mon["memUsage"]?.("temp")) as {
+        success: boolean;
+        pageSize?: number;
+      };
+      expect(memRes.success).toBe(true);
+      expect(memRes.pageSize).toBeGreaterThan(0);
+
+      const statsRes = (await mon["dbStats"]?.('"main"')) as {
+        success: boolean;
+        stats?: { version: string };
+      };
+      expect(statsRes.success).toBe(true);
+      expect(statsRes.stats?.version).toBeDefined();
+    });
+  });
+});

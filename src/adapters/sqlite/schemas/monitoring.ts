@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ErrorResponseFields } from "../../../utils/errors/error-response-fields.js";
+import { resolveAliases } from "../types.js";
 
 // =============================================================================
 // Input Schemas
@@ -7,35 +8,47 @@ import { ErrorResponseFields } from "../../../utils/errors/error-response-fields
 
 export const ActiveLocksSchema = z.object({}).strict();
 
-export const WalSizeSchema = z.object({
-  database: z
-    .string()
-    .max(100)
-    .optional()
-    .describe(
-      "Optional database name to check (e.g., 'main', 'temp', or an attached database). Defaults to 'main'."
-    ),
-}).strict();
+const monitoringDatabaseField = z
+  .string()
+  .trim()
+  .min(1, "Database name cannot be empty")
+  .max(100, "Database name exceeds maximum allowed length of 100 characters");
 
-export const MemoryUsageSchema = z.object({
-  database: z
-    .string()
-    .max(100)
-    .optional()
-    .describe(
-      "Optional database name to check (e.g., 'main', 'temp', or an attached database). Defaults to 'main'."
-    ),
-}).strict();
+const monitoringDatabaseAliases = {
+  schema: "database",
+  alias: "database",
+  db: "database",
+  name: "database",
+};
 
-export const DatabaseStatsSchema = z.object({
-  database: z
-    .string()
-    .max(100)
-    .optional()
-    .describe(
-      "Optional database name to check (e.g., 'main', 'temp', or an attached database). Defaults to 'main'."
-    ),
-}).strict();
+const monitoringDatabaseObjectSchema = z
+  .object({
+    database: monitoringDatabaseField
+      .optional()
+      .describe(
+        "Optional database name to check (e.g., 'main', 'temp', or an attached database). Defaults to 'main'.",
+      ),
+    schema: monitoringDatabaseField.optional().describe("Alias for database"),
+    alias: monitoringDatabaseField.optional().describe("Alias for database"),
+    db: monitoringDatabaseField.optional().describe("Alias for database"),
+    name: monitoringDatabaseField.optional().describe("Alias for database"),
+  })
+  .strict();
+
+export const WalSizeSchema = z.preprocess(
+  (val) => resolveAliases(val, monitoringDatabaseAliases),
+  monitoringDatabaseObjectSchema,
+);
+
+export const MemoryUsageSchema = z.preprocess(
+  (val) => resolveAliases(val, monitoringDatabaseAliases),
+  monitoringDatabaseObjectSchema,
+);
+
+export const DatabaseStatsSchema = z.preprocess(
+  (val) => resolveAliases(val, monitoringDatabaseAliases),
+  monitoringDatabaseObjectSchema,
+);
 
 export const PragmaCompileOptionsSchema = z.object({
   filter: z
