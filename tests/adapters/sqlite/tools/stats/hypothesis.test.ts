@@ -424,4 +424,78 @@ describe("hypothesis handler - chi_square", () => {
     expect(result.success).toBe(false);
     expect(String(result.error)).toContain("Insufficient categories");
   });
+
+  it("should accumulate counts when mixed-type categories coerce to the same key", async () => {
+    const adapter = createMockAdapter([
+      { name: "category", type: "TEXT" },
+      { name: "group", type: "TEXT" },
+    ]);
+    const originalImpl = adapter.executeReadQuery.getMockImplementation()!;
+    adapter.executeReadQuery.mockImplementation(
+      (sql: string, params?: unknown[]) => {
+        if (sql.includes("GROUP BY")) {
+          return Promise.resolve({
+            rows: [
+              { col1: 1, col2: "X", observed: 10 },
+              { col1: "1", col2: "X", observed: 5 },
+              { col1: "1", col2: "Y", observed: 15 },
+              { col1: "2", col2: "X", observed: 20 },
+              { col1: "2", col2: "Y", observed: 10 },
+            ],
+          });
+        }
+        return originalImpl(sql, params);
+      },
+    );
+
+    const tool = createHypothesisTool(adapter);
+    const result = (await tool.handler(
+      {
+        table: "test",
+        test: "chi-square",
+        columns: ["category", "group"],
+      },
+      ctx,
+    )) as Record<string, unknown>;
+
+    expect(result.success).toBe(true);
+    expect(result.testType).toBe("chi_square");
+    expect((result.details as Record<string, unknown>).grandTotal).toBe(60);
+  });
+
+  it("should use power-of-2 scaling fallback for subnormal/extreme magnitudes in ttest_one", async () => {
+    const adapter = createMockAdapter([{ name: "value", type: "REAL" }]);
+    const originalImpl = adapter.executeReadQuery.getMockImplementation()!;
+    adapter.executeReadQuery.mockImplementation(
+      (sql: string, params?: unknown[]) => {
+        if (sql.includes("AVG") && sql.includes("COUNT")) {
+          return Promise.resolve({
+            rows: [{ n: 3, mean: 2e-200, max_abs: 2e-200, sum_sq_diff: 0 }],
+          });
+        }
+        if (sql.includes("scaled_ss")) {
+          return Promise.resolve({
+            rows: [{ scaled_ss: 2.0 }],
+          });
+        }
+        return originalImpl(sql, params);
+      },
+    );
+
+    const tool = createHypothesisTool(adapter);
+    const result = (await tool.handler(
+      {
+        table: "test",
+        column: "value",
+        testType: "ttest",
+        mu: 1e-200,
+      },
+      ctx,
+    )) as Record<string, unknown>;
+
+    expect(result.success).toBe(true);
+    expect(result.testType).toBe("ttest_one");
+    expect(Number.isFinite(result.statistic)).toBe(true);
+  });
 });
+

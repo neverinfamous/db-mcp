@@ -265,11 +265,8 @@ export async function validateNumericColumn(
 
   const columnMap = new Map<string, string>();
   for (const row of pragmaRows) {
-    if (typeof row["name"] === "string") {
-      columnMap.set(
-        row["name"].toLowerCase(),
-        typeof row["type"] === "string" ? row["type"].toLowerCase() : "",
-      );
+    if (typeof row["name"] === "string" && typeof row["type"] === "string") {
+      columnMap.set(row["name"].toLowerCase(), row["type"].toLowerCase());
     }
   }
 

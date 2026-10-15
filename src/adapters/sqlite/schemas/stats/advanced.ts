@@ -201,6 +201,7 @@ const TEST_TYPE_MAP: Record<string, string> = {
   "ttest-one": "ttest_one",
   "ttest1": "ttest_one",
   "t_one": "ttest_one",
+  "ttest": "ttest_one",
   "ttest_two": "ttest_two",
   "two_sample_t": "ttest_two",
   "two_sample": "ttest_two",
@@ -211,6 +212,10 @@ const TEST_TYPE_MAP: Record<string, string> = {
   "chi_squared": "chi_square",
   "chisquare": "chi_square",
   "chisquared": "chi_square",
+  "chi-square": "chi_square",
+  "chi-squared": "chi_square",
+  "chisq": "chi_square",
+  "chi2": "chi_square",
 };
 
 const coerceTestType = (val: unknown): unknown => {
@@ -221,35 +226,99 @@ const coerceTestType = (val: unknown): unknown => {
   return val;
 };
 
-export const HypothesisSchema = z.object({
-  table: z.string().trim().min(1).describe("Table name"),
-  testType: z.preprocess(
-    coerceTestType,
-    z
-      .enum(["ttest_one", "ttest_two", "chi_square"])
-      .describe("Test type: 'ttest_one', 'ttest_two', or 'chi_square'"),
-  ),
-  column: z.string().trim().min(1).describe("Primary column for analysis"),
-  column2: z
-    .string()
-    .optional()
-    .describe("Second column for two-sample t-test"),
-  groupColumn: z.string().optional().describe("Group column for chi-square"),
-  expectedMean: z.preprocess(
-    coerceNumber,
-    z.number().optional().describe("Expected mean for one-sample t-test"),
-  ),
-  conditions: z
-    .preprocess(
-      normalizeConditions,
-      z.array(WhereConditionSchema).optional(),
-    )
-    .describe("Optional WHERE conditions"),
-  whereClause: z
-    .string()
-    .optional()
-    .describe("Deprecated: Use conditions instead"),
-});
+const resolveHypothesisAliases = (raw: unknown): unknown => {
+  if (typeof raw !== "object" || raw === null) return raw;
+  const obj = { ...(raw as Record<string, unknown>) };
+  if (obj["tableName"] !== undefined && obj["table"] === undefined) obj["table"] = obj["tableName"];
+  if (obj["name"] !== undefined && obj["table"] === undefined) obj["table"] = obj["name"];
+  if (obj["test"] !== undefined && obj["testType"] === undefined) obj["testType"] = obj["test"];
+  if (obj["type"] !== undefined && obj["testType"] === undefined) obj["testType"] = obj["type"];
+  if (obj["columnName"] !== undefined && obj["column"] === undefined) obj["column"] = obj["columnName"];
+  if (obj["col"] !== undefined && obj["column"] === undefined) obj["column"] = obj["col"];
+  if (obj["column1"] !== undefined && obj["column"] === undefined) obj["column"] = obj["column1"];
+  if (obj["col1"] !== undefined && obj["column"] === undefined) obj["column"] = obj["col1"];
+  if (obj["columnName1"] !== undefined && obj["column"] === undefined) obj["column"] = obj["columnName1"];
+  if (obj["col2"] !== undefined && obj["column2"] === undefined) obj["column2"] = obj["col2"];
+  if (obj["columnName2"] !== undefined && obj["column2"] === undefined) obj["column2"] = obj["columnName2"];
+  if (obj["group"] !== undefined && obj["groupColumn"] === undefined) obj["groupColumn"] = obj["group"];
+  if (obj["groupBy"] !== undefined && obj["groupColumn"] === undefined) obj["groupColumn"] = obj["groupBy"];
+  if (obj["groupByColumn"] !== undefined && obj["groupColumn"] === undefined) obj["groupColumn"] = obj["groupByColumn"];
+  if (obj["mean"] !== undefined && obj["expectedMean"] === undefined) obj["expectedMean"] = obj["mean"];
+  if (obj["mu"] !== undefined && obj["expectedMean"] === undefined) obj["expectedMean"] = obj["mu"];
+  if (obj["populationMean"] !== undefined && obj["expectedMean"] === undefined) obj["expectedMean"] = obj["populationMean"];
+  if (obj["targetMean"] !== undefined && obj["expectedMean"] === undefined) obj["expectedMean"] = obj["targetMean"];
+  if (obj["condition"] !== undefined && obj["conditions"] === undefined) obj["conditions"] = obj["condition"];
+  if (obj["filter"] !== undefined && obj["conditions"] === undefined) obj["conditions"] = obj["filter"];
+  if (obj["where"] !== undefined) {
+    if (typeof obj["where"] === "string" && obj["whereClause"] === undefined) {
+      obj["whereClause"] = obj["where"];
+    } else if (obj["conditions"] === undefined) {
+      obj["conditions"] = obj["where"];
+    }
+  }
+  if (typeof obj["whereClause"] === "object" && obj["whereClause"] !== null) {
+    if (obj["conditions"] === undefined) obj["conditions"] = obj["whereClause"];
+    delete obj["whereClause"];
+  }
+  if (typeof obj["conditions"] === "string" && obj["whereClause"] === undefined) {
+    try {
+      const parsed = JSON.parse(obj["conditions"]) as unknown;
+      if (typeof parsed !== "object" || parsed === null) {
+        obj["whereClause"] = obj["conditions"];
+        delete obj["conditions"];
+      }
+    } catch {
+      obj["whereClause"] = obj["conditions"];
+      delete obj["conditions"];
+    }
+  }
+  if (Array.isArray(obj["columns"]) && obj["columns"].length >= 1) {
+    if (obj["column"] === undefined) obj["column"] = obj["columns"][0];
+    if (obj["columns"].length >= 2) {
+      const coercedType = coerceTestType(obj["testType"]);
+      if (coercedType === "chi_square") {
+        if (obj["groupColumn"] === undefined) obj["groupColumn"] = obj["columns"][1];
+      } else {
+        if (obj["column2"] === undefined) obj["column2"] = obj["columns"][1];
+      }
+    }
+  }
+  return obj;
+};
+
+export const HypothesisSchema = z.preprocess(
+  resolveHypothesisAliases,
+  z.object({
+    table: z.string().trim().min(1).describe("Table name"),
+    testType: z.preprocess(
+      coerceTestType,
+      z
+        .enum(["ttest_one", "ttest_two", "chi_square"])
+        .describe("Test type: 'ttest_one', 'ttest_two', or 'chi_square'"),
+    ),
+    column: z.string().trim().min(1).describe("Primary column for analysis"),
+    column2: z
+      .string()
+      .trim()
+      .optional()
+      .describe("Second column for two-sample t-test"),
+    groupColumn: z.string().trim().optional().describe("Group column for chi-square"),
+    expectedMean: z.preprocess(
+      coerceNumber,
+      z.number().optional().describe("Expected mean for one-sample t-test"),
+    ),
+    conditions: z
+      .preprocess(
+        normalizeConditions,
+        z.array(WhereConditionSchema).optional(),
+      )
+      .describe("Optional WHERE conditions"),
+    whereClause: z
+      .string()
+      .optional()
+      .describe("Deprecated: Use conditions instead"),
+  }),
+);
 
 const SAMPLING_METHOD_MAP: Record<string, string> = {
   random: "random",
@@ -445,21 +514,85 @@ export type WindowRankInput = z.infer<typeof WindowRankSchema>;
 export type WindowLagLeadInput = z.infer<typeof WindowLagLeadSchema>;
 export type WindowNtileInput = z.infer<typeof WindowNtileSchema>;
 
-export const WindowRowNumberSchema = z.object({
-  table: z.string().trim().min(1).describe("Table name"),
-  orderBy: z.string().trim().min(1).describe("Column(s) to order by (determines row number)"),
-  partitionBy: z.string().trim().min(1).optional().describe("Column(s) to partition by"),
-  selectColumns: z.array(z.string()).optional().describe("Columns to include in result"),
-  conditions: z
-    .preprocess(
-      normalizeConditions,
-      z.array(WhereConditionSchema).optional(),
-    )
-    .describe("Optional WHERE clause conditions"),
-  whereClause: z.string().optional().describe("Deprecated: Use conditions instead"),
-  limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(20).describe("Maximum rows to return")),
-  offset: z.preprocess(coerceNumber, z.number().int().min(0).optional().describe("Number of rows to skip")),
-});
+const resolveWindowRowNumberAliases = (raw: unknown): unknown => {
+  if (typeof raw !== "object" || raw === null) return raw;
+  const obj = { ...(raw as Record<string, unknown>) };
+  if (obj["tableName"] !== undefined && obj["table"] === undefined) obj["table"] = obj["tableName"];
+  if (obj["name"] !== undefined && obj["table"] === undefined) obj["table"] = obj["name"];
+  if (obj["order"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["order"];
+  if (obj["sort"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["sort"];
+  if (obj["sortBy"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["sortBy"];
+  if (obj["column"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["column"];
+  if (obj["partition"] !== undefined && obj["partitionBy"] === undefined) obj["partitionBy"] = obj["partition"];
+  if (obj["groupBy"] !== undefined && obj["partitionBy"] === undefined) obj["partitionBy"] = obj["groupBy"];
+  if (obj["groupByColumn"] !== undefined && obj["partitionBy"] === undefined) obj["partitionBy"] = obj["groupByColumn"];
+  if (obj["groupColumn"] !== undefined && obj["partitionBy"] === undefined) obj["partitionBy"] = obj["groupColumn"];
+  if (obj["columns"] !== undefined && obj["selectColumns"] === undefined) obj["selectColumns"] = obj["columns"];
+  if (obj["select"] !== undefined && obj["selectColumns"] === undefined) obj["selectColumns"] = obj["select"];
+  if (obj["returnColumns"] !== undefined && obj["selectColumns"] === undefined) obj["selectColumns"] = obj["returnColumns"];
+  if (obj["n"] !== undefined && obj["limit"] === undefined) obj["limit"] = obj["n"];
+  if (obj["top"] !== undefined && obj["limit"] === undefined) obj["limit"] = obj["top"];
+  if (obj["max"] !== undefined && obj["limit"] === undefined) obj["limit"] = obj["max"];
+  if (obj["pageOffset"] !== undefined && obj["offset"] === undefined) obj["offset"] = obj["pageOffset"];
+  if (obj["skip"] !== undefined && obj["offset"] === undefined) obj["offset"] = obj["skip"];
+  if (obj["condition"] !== undefined && obj["conditions"] === undefined) obj["conditions"] = obj["condition"];
+  if (obj["filter"] !== undefined && obj["conditions"] === undefined) obj["conditions"] = obj["filter"];
+  if (obj["where"] !== undefined) {
+    if (typeof obj["where"] === "string" && obj["whereClause"] === undefined) {
+      obj["whereClause"] = obj["where"];
+    } else if (obj["conditions"] === undefined) {
+      obj["conditions"] = obj["where"];
+    }
+  }
+  if (typeof obj["whereClause"] === "object" && obj["whereClause"] !== null) {
+    if (obj["conditions"] === undefined) obj["conditions"] = obj["whereClause"];
+    delete obj["whereClause"];
+  }
+  if (typeof obj["conditions"] === "string" && obj["whereClause"] === undefined) {
+    try {
+      const parsed = JSON.parse(obj["conditions"]) as unknown;
+      if (typeof parsed !== "object" || parsed === null) {
+        obj["whereClause"] = obj["conditions"];
+        delete obj["conditions"];
+      }
+    } catch {
+      obj["whereClause"] = obj["conditions"];
+      delete obj["conditions"];
+    }
+  }
+  if (Array.isArray(obj["orderBy"]) && obj["orderBy"].every((v) => typeof v === "string")) {
+    obj["orderBy"] = obj["orderBy"].join(", ");
+  }
+  if (Array.isArray(obj["partitionBy"]) && obj["partitionBy"].every((v) => typeof v === "string")) {
+    obj["partitionBy"] = obj["partitionBy"].join(", ");
+  }
+  if (typeof obj["selectColumns"] === "string") {
+    obj["selectColumns"] = obj["selectColumns"]
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+  return obj;
+};
+
+export const WindowRowNumberSchema = z.preprocess(
+  resolveWindowRowNumberAliases,
+  z.object({
+    table: z.string().trim().min(1).describe("Table name"),
+    orderBy: z.string().trim().min(1).describe("Column(s) to order by (determines row number)"),
+    partitionBy: z.string().trim().min(1).optional().describe("Column(s) to partition by"),
+    selectColumns: z.array(z.string()).optional().describe("Columns to include in result"),
+    conditions: z
+      .preprocess(
+        normalizeConditions,
+        z.array(WhereConditionSchema).optional(),
+      )
+      .describe("Optional WHERE clause conditions"),
+    whereClause: z.string().optional().describe("Deprecated: Use conditions instead"),
+    limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(20).describe("Maximum rows to return")),
+    offset: z.preprocess(coerceNumber, z.number().int().min(0).optional().describe("Number of rows to skip")),
+  }),
+);
 
 export const WindowRunningTotalSchema = z.object({
   table: z.string().trim().min(1).describe("Table name"),

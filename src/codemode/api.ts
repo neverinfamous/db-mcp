@@ -1405,6 +1405,207 @@ function normalizeParams(
   }
 
   if (
+    methodName === "statsHypothesis" ||
+    scopedKey === "stats.statsHypothesis" ||
+    methodName === "hypothesis" ||
+    scopedKey === "stats.hypothesis"
+  ) {
+    const isWhereString = (v: unknown): boolean =>
+      typeof v === "string" &&
+      !/[;]|--|\/\*/.test(v) &&
+      (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
+    const isNumericArg = (v: unknown): boolean =>
+      typeof v === "number" ||
+      (typeof v === "string" &&
+        v.trim() !== "" &&
+        !/^0[xbo]/i.test(v.trim()) &&
+        Number.isFinite(Number(v.trim())));
+    const classifyHypothesisTest = (
+      v: unknown,
+    ): "ttest_one" | "ttest_two" | "chi_square" | undefined => {
+      if (typeof v !== "string") return undefined;
+      const s = v
+        .trim()
+        .toLowerCase()
+        .replace(/[\s-]+/g, "_");
+      if (
+        [
+          "ttest_one",
+          "one_sample_ttest",
+          "ttest_1",
+          "1_sample_ttest",
+          "t_test_one",
+          "one_sample_t_test",
+          "ttest",
+          "t_test",
+        ].includes(s)
+      ) {
+        return "ttest_one";
+      }
+      if (
+        [
+          "ttest_two",
+          "two_sample_ttest",
+          "ttest_2",
+          "2_sample_ttest",
+          "t_test_two",
+          "two_sample_t_test",
+          "independent_ttest",
+          "unpaired_ttest",
+        ].includes(s)
+      ) {
+        return "ttest_two";
+      }
+      if (["chi_square", "chi_squared", "chisq", "chi2"].includes(s)) {
+        return "chi_square";
+      }
+      return undefined;
+    };
+
+    const detectedTest = args
+      .slice(1)
+      .map(classifyHypothesisTest)
+      .find((t) => t !== undefined);
+    const dynamicMapping: string[] = ["table"];
+    const secondColKey =
+      detectedTest === "chi_square" ? "groupColumn" : "column2";
+    const restKeys = [
+      "testType",
+      "column",
+      "expectedMean",
+      secondColKey,
+      "conditions",
+    ];
+
+    for (let i = 1; i < args.length; i++) {
+      const arg = args[i];
+      if (
+        !dynamicMapping.includes("testType") &&
+        classifyHypothesisTest(arg) !== undefined
+      ) {
+        dynamicMapping.push("testType");
+      } else if (
+        Array.isArray(arg) &&
+        arg.length === 2 &&
+        typeof arg[0] === "string" &&
+        typeof arg[1] === "string" &&
+        !dynamicMapping.includes("columns") &&
+        !dynamicMapping.includes("column")
+      ) {
+        dynamicMapping.push("columns");
+      } else if (isNumericArg(arg) && !dynamicMapping.includes("expectedMean")) {
+        dynamicMapping.push("expectedMean");
+      } else if (
+        (Array.isArray(arg) || isRecord(arg) || isWhereString(arg)) &&
+        !dynamicMapping.includes("conditions")
+      ) {
+        dynamicMapping.push("conditions");
+      } else if (typeof arg === "string") {
+        if (!dynamicMapping.includes("testType") && detectedTest === undefined) {
+          dynamicMapping.push("testType");
+        } else if (
+          !dynamicMapping.includes("column") &&
+          !dynamicMapping.includes("columns")
+        ) {
+          dynamicMapping.push("column");
+        } else if (!dynamicMapping.includes(secondColKey)) {
+          dynamicMapping.push(secondColKey);
+        } else if (!dynamicMapping.includes("conditions")) {
+          dynamicMapping.push("conditions");
+        }
+      } else {
+        const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+        if (fallback !== undefined) dynamicMapping.push(fallback);
+      }
+    }
+    effectiveParamMapping = dynamicMapping;
+  }
+
+  if (
+    methodName === "windowRowNumber" ||
+    scopedKey === "stats.windowRowNumber" ||
+    methodName === "rowNumber" ||
+    scopedKey === "stats.rowNumber"
+  ) {
+    const isWhereString = (v: unknown): boolean =>
+      typeof v === "string" &&
+      !/[;]|--|\/\*/.test(v) &&
+      (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
+    const isNumericArg = (v: unknown): boolean =>
+      typeof v === "number" ||
+      (typeof v === "string" &&
+        v.trim() !== "" &&
+        !/^0[xbo]/i.test(v.trim()) &&
+        Number.isFinite(Number(v.trim())));
+    const isStringArray = (v: unknown): v is string[] =>
+      Array.isArray(v) &&
+      v.length > 0 &&
+      v.every((item) => typeof item === "string");
+
+    const isSwappedPartitionOrder =
+      args.length >= 3 &&
+      typeof args[1] === "string" &&
+      typeof args[2] === "string" &&
+      /\b(asc|desc|nulls)\b/i.test(args[2]) &&
+      !/\b(asc|desc|nulls)\b/i.test(args[1]);
+
+    const dynamicMapping: string[] = isSwappedPartitionOrder
+      ? ["table", "partitionBy", "orderBy"]
+      : ["table", "orderBy"];
+    const startIdx = isSwappedPartitionOrder ? 3 : 2;
+    const restKeys = [
+      "partitionBy",
+      "selectColumns",
+      "limit",
+      "offset",
+      "conditions",
+    ];
+
+    for (let i = startIdx; i < args.length; i++) {
+      const arg = args[i];
+      if (isNumericArg(arg)) {
+        if (!dynamicMapping.includes("limit")) {
+          dynamicMapping.push("limit");
+        } else if (!dynamicMapping.includes("offset")) {
+          dynamicMapping.push("offset");
+        }
+      } else if (
+        isStringArray(arg) &&
+        args.slice(i + 1).some((later) => isStringArray(later)) &&
+        !dynamicMapping.includes("partitionBy")
+      ) {
+        dynamicMapping.push("partitionBy");
+      } else if (
+        isStringArray(arg) &&
+        !dynamicMapping.includes("selectColumns")
+      ) {
+        dynamicMapping.push("selectColumns");
+      } else if (
+        (Array.isArray(arg) || isRecord(arg) || isWhereString(arg)) &&
+        !dynamicMapping.includes("conditions")
+      ) {
+        dynamicMapping.push("conditions");
+      } else if (
+        typeof arg === "string" &&
+        !dynamicMapping.includes("partitionBy")
+      ) {
+        dynamicMapping.push("partitionBy");
+      } else if (
+        typeof arg === "string" &&
+        !dynamicMapping.includes("selectColumns")
+      ) {
+        dynamicMapping.push("selectColumns");
+      } else if (!dynamicMapping.includes("conditions")) {
+        dynamicMapping.push("conditions");
+      } else {
+        const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+        if (fallback !== undefined) dynamicMapping.push(fallback);
+      }
+    }
+    effectiveParamMapping = dynamicMapping;
+  }
+
+  if (
     methodName === "dateAdd" ||
     scopedKey === "core.dateAdd" ||
     methodName === "addDate" ||
@@ -2710,6 +2911,15 @@ function normalizeParams(
                     "targetPath",
                     "fromPath",
                     "toPath",
+                    "testType",
+                    "test",
+                    "expectedMean",
+                    "mean",
+                    "mu",
+                    "populationMean",
+                    "targetMean",
+                    "partitionBy",
+                    "partition",
                   ]);
           if (
             argKeys.length > 0 &&

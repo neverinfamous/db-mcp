@@ -2,34 +2,98 @@ import { z } from "zod";
 import { WhereConditionSchema, normalizeConditions } from "../../../sqlite/schemas/where.js";
 import { coerceNumber, coerceEnumValues } from "./helpers.js";
 
+const resolveRowNumberAliases = (raw: unknown): unknown => {
+  if (typeof raw !== "object" || raw === null) return raw;
+  const obj = { ...(raw as Record<string, unknown>) };
+  if (obj["tableName"] !== undefined && obj["table"] === undefined) obj["table"] = obj["tableName"];
+  if (obj["name"] !== undefined && obj["table"] === undefined) obj["table"] = obj["name"];
+  if (obj["order"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["order"];
+  if (obj["sort"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["sort"];
+  if (obj["sortBy"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["sortBy"];
+  if (obj["column"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["column"];
+  if (obj["partition"] !== undefined && obj["partitionBy"] === undefined) obj["partitionBy"] = obj["partition"];
+  if (obj["groupBy"] !== undefined && obj["partitionBy"] === undefined) obj["partitionBy"] = obj["groupBy"];
+  if (obj["groupByColumn"] !== undefined && obj["partitionBy"] === undefined) obj["partitionBy"] = obj["groupByColumn"];
+  if (obj["groupColumn"] !== undefined && obj["partitionBy"] === undefined) obj["partitionBy"] = obj["groupColumn"];
+  if (obj["columns"] !== undefined && obj["selectColumns"] === undefined) obj["selectColumns"] = obj["columns"];
+  if (obj["select"] !== undefined && obj["selectColumns"] === undefined) obj["selectColumns"] = obj["select"];
+  if (obj["returnColumns"] !== undefined && obj["selectColumns"] === undefined) obj["selectColumns"] = obj["returnColumns"];
+  if (obj["n"] !== undefined && obj["limit"] === undefined) obj["limit"] = obj["n"];
+  if (obj["top"] !== undefined && obj["limit"] === undefined) obj["limit"] = obj["top"];
+  if (obj["max"] !== undefined && obj["limit"] === undefined) obj["limit"] = obj["max"];
+  if (obj["pageOffset"] !== undefined && obj["offset"] === undefined) obj["offset"] = obj["pageOffset"];
+  if (obj["skip"] !== undefined && obj["offset"] === undefined) obj["offset"] = obj["skip"];
+  if (obj["condition"] !== undefined && obj["conditions"] === undefined) obj["conditions"] = obj["condition"];
+  if (obj["filter"] !== undefined && obj["conditions"] === undefined) obj["conditions"] = obj["filter"];
+  if (obj["where"] !== undefined) {
+    if (typeof obj["where"] === "string" && obj["whereClause"] === undefined) {
+      obj["whereClause"] = obj["where"];
+    } else if (obj["conditions"] === undefined) {
+      obj["conditions"] = obj["where"];
+    }
+  }
+  if (typeof obj["whereClause"] === "object" && obj["whereClause"] !== null) {
+    if (obj["conditions"] === undefined) obj["conditions"] = obj["whereClause"];
+    delete obj["whereClause"];
+  }
+  if (typeof obj["conditions"] === "string" && obj["whereClause"] === undefined) {
+    try {
+      const parsed = JSON.parse(obj["conditions"]) as unknown;
+      if (typeof parsed !== "object" || parsed === null) {
+        obj["whereClause"] = obj["conditions"];
+        delete obj["conditions"];
+      }
+    } catch {
+      obj["whereClause"] = obj["conditions"];
+      delete obj["conditions"];
+    }
+  }
+  if (Array.isArray(obj["orderBy"]) && obj["orderBy"].every((v) => typeof v === "string")) {
+    obj["orderBy"] = obj["orderBy"].join(", ");
+  }
+  if (Array.isArray(obj["partitionBy"]) && obj["partitionBy"].every((v) => typeof v === "string")) {
+    obj["partitionBy"] = obj["partitionBy"].join(", ");
+  }
+  if (typeof obj["selectColumns"] === "string") {
+    obj["selectColumns"] = obj["selectColumns"]
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+  return obj;
+};
+
 // Schemas
-export const RowNumberSchema = z.object({
-  table: z.string().trim().min(1).describe("Table name"),
-  orderBy: z.string().trim().min(1).describe("Column(s) to order by"),
-  partitionBy: z.string().trim().min(1).optional().describe("Column(s) to partition by"),
-  selectColumns: z
-    .array(z.string())
-    .optional()
-    .describe("Columns to include in result"),
-  conditions: z
-    .preprocess(
-      normalizeConditions,
-      z.array(WhereConditionSchema).optional(),
-    )
-    .describe("Optional WHERE clause conditions"),
-  whereClause: z
-    .string()
-    .optional()
-    .describe("Deprecated: Use conditions instead"),
-  limit: z.preprocess(
-    coerceNumber,
-    z.number().int().min(1).max(1000).optional().default(20).describe("Maximum rows to return"),
-  ),
-  offset: z.preprocess(
-    coerceNumber,
-    z.number().int().min(0).optional().describe("Number of rows to skip"),
-  ),
-});
+export const RowNumberSchema = z.preprocess(
+  resolveRowNumberAliases,
+  z.object({
+    table: z.string().trim().min(1).describe("Table name"),
+    orderBy: z.string().trim().min(1).describe("Column(s) to order by"),
+    partitionBy: z.string().trim().min(1).optional().describe("Column(s) to partition by"),
+    selectColumns: z
+      .array(z.string())
+      .optional()
+      .describe("Columns to include in result"),
+    conditions: z
+      .preprocess(
+        normalizeConditions,
+        z.array(WhereConditionSchema).optional(),
+      )
+      .describe("Optional WHERE clause conditions"),
+    whereClause: z
+      .string()
+      .optional()
+      .describe("Deprecated: Use conditions instead"),
+    limit: z.preprocess(
+      coerceNumber,
+      z.number().int().min(1).max(1000).optional().default(20).describe("Maximum rows to return"),
+    ),
+    offset: z.preprocess(
+      coerceNumber,
+      z.number().int().min(0).optional().describe("Number of rows to skip"),
+    ),
+  }),
+);
 
 export const RankSchema = z.object({
   table: z.string().trim().min(1).describe("Table name"),

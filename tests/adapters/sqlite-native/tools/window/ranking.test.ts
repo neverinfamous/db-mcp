@@ -212,6 +212,50 @@ describe("Window Function Tools - Ranking", () => {
       expect(result.success).toBe(false);
       expect(String(result.error)).toMatch(/Table .* does not exist|Column .* not found in table|Invalid identifier/i);
     });
+
+    it("should reject malformed ORDER BY modifier sequences and trailing commas", async () => {
+      const resNulls = (await getTool().handler(
+        { table: "sales", orderBy: "amount NULLS" },
+        mockContext,
+      )) as { success: boolean };
+      expect(resNulls.success).toBe(false);
+
+      const resAscDesc = (await getTool().handler(
+        { table: "sales", orderBy: "amount ASC DESC" },
+        mockContext,
+      )) as { success: boolean };
+      expect(resAscDesc.success).toBe(false);
+
+      const resTrailing = (await getTool().handler(
+        { table: "sales", orderBy: "amount DESC," },
+        mockContext,
+      )) as { success: boolean };
+      expect(resTrailing.success).toBe(false);
+    });
+
+    it("should support dotted column names, table-qualified columns, rowid, and aliases", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TABLE dotted_t ("val.1" INTEGER, "cat.name" TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        'INSERT INTO dotted_t ("val.1", "cat.name") VALUES (10, \'A\'), (20, \'A\'), (15, \'B\')',
+      );
+
+      const res = (await getTool().handler(
+        {
+          tableName: "dotted_t",
+          sort: ["val.1 DESC"],
+          partition: ["cat.name"],
+          columns: ["rowid", "val.1", "dotted_t.cat.name"],
+          where: { "val.1": 20 },
+        },
+        mockContext,
+      )) as { success: boolean; rowCount: number; rows: Record<string, unknown>[] };
+
+      expect(res.success).toBe(true);
+      expect(res.rowCount).toBe(1);
+      expect(res.rows[0]?.["val.1"]).toBe(20);
+    });
   });
 
   describe("sqlite_window_rank", () => {

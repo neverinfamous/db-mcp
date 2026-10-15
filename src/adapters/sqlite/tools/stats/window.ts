@@ -1,5 +1,12 @@
 import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
-import { validateTableExists, formatCellValue } from "./helpers.js";
+import {
+  validateTableExists,
+  validateColumnExists,
+  formatCellValue,
+  formatStatTable,
+  buildStatWhereClause,
+} from "./helpers.js";
+import { quoteTableColumn } from "../core/convenience.js";
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import { resolveAliases } from "../../types.js";
@@ -14,13 +21,20 @@ import {
   ValidationError,
 } from "../../../../utils/errors/index.js";
 
-function sanitizePartitionBy(partitionBy: string): string {
+function sanitizePartitionBy(
+  partitionBy: string,
+  resolvedTableName?: string,
+): string {
   const columns = (partitionBy.match(/(?:[^,`"[]|"[^"]*"|`[^`]*`|\[[^\]]*\])+/g) ?? [])
     .map((c) => c.trim())
     .filter(Boolean);
-  
+
   const sanitized: string[] = [];
   for (const col of columns) {
+    if (resolvedTableName !== undefined) {
+      sanitized.push(quoteTableColumn(col, resolvedTableName));
+      continue;
+    }
     const isQuoted = /^["`[].*["`\]]$/.test(col);
     if (isQuoted) {
       sanitized.push(quoteSingleIdentifier(unquoteIdentifier(col)));
@@ -37,17 +51,21 @@ function sanitizePartitionBy(partitionBy: string): string {
   return sanitized.join(", ");
 }
 
-function sanitizeOrderByExpr(orderBy: string): string {
+function sanitizeOrderByExpr(
+  orderBy: string,
+  resolvedTableName?: string,
+): string {
   const parts = orderBy.match(/(?:[^,`"[]|"[^"]*"|`[^`]*`|\[[^\]]*\])+/g) ?? [];
   const sanitized: string[] = [];
   for (const part of parts) {
     const tokens = part.trim().match(/(?:"[^"]*"|`[^`]*`|\[[^\]]*\]|\S)+/g) ?? [];
     const colToken = tokens[0];
     if (!colToken) continue;
-    const isQuoted = /^["`[].*["`\]]$/.test(colToken);
-    
+
     let sanitizedColName: string;
-    if (isQuoted) {
+    if (resolvedTableName !== undefined) {
+      sanitizedColName = quoteTableColumn(colToken, resolvedTableName);
+    } else if (/^["`[].*["`\]]$/.test(colToken)) {
       sanitizedColName = quoteSingleIdentifier(unquoteIdentifier(colToken));
     } else {
       const colName = colToken.replace(/^["`[]|["`\]]$/g, "");
@@ -59,14 +77,14 @@ function sanitizeOrderByExpr(orderBy: string): string {
       }
     }
 
-    const keywords = [];
+    const keywords: string[] = [];
     for (let i = 1; i < tokens.length; i++) {
       const token = tokens[i]?.toUpperCase();
       if (token && ["ASC", "DESC", "NULLS", "FIRST", "LAST"].includes(token)) {
         keywords.push(token);
       }
     }
-    
+
     if (keywords.length > 0) {
       sanitized.push(`${sanitizedColName} ${keywords.join(" ")}`);
     } else {
@@ -94,20 +112,33 @@ import {
   WindowNtileOutputSchema
 } from "../../schemas/native.js";
 
-async function getWindowColumnList(adapter: SqliteAdapter, table: string, selectColumns?: string[]): Promise<{ columnList: string, hint?: string }> {
+async function getWindowColumnList(
+  adapter: SqliteAdapter,
+  table: string,
+  selectColumns?: string[],
+  resolvedTableName?: string,
+): Promise<{ columnList: string; hint?: string }> {
   let columnList: string;
   let hint: string | undefined;
 
   if (selectColumns && selectColumns.length > 0) {
-    columnList = selectColumns
-      .map((col) => {
-        if (col === "*") return "*";
-        if (/^["`[].*["`\]]$/.test(col)) {
-          return quoteSingleIdentifier(unquoteIdentifier(col));
-        }
-        return quoteIdentifier(col);
-      })
-      .join(", ");
+    const sanitizedCols: string[] = [];
+    for (const col of selectColumns) {
+      const trimmed = col.trim();
+      if (trimmed === "*") {
+        sanitizedCols.push("*");
+        continue;
+      }
+      if (resolvedTableName !== undefined) {
+        await validateColumnExists(adapter, table, trimmed);
+        sanitizedCols.push(quoteTableColumn(trimmed, resolvedTableName));
+      } else if (/^["`[].*["`\]]$/.test(trimmed)) {
+        sanitizedCols.push(quoteSingleIdentifier(unquoteIdentifier(trimmed)));
+      } else {
+        sanitizedCols.push(quoteIdentifier(trimmed));
+      }
+    }
+    columnList = sanitizedCols.join(", ");
   } else {
     // Auto-limit: exclude TEXT/BLOB columns likely to hold long content
     const tableInfo = await adapter.describeTable(table);
@@ -138,7 +169,7 @@ async function getWindowColumnList(adapter: SqliteAdapter, table: string, select
       if (included.length === 0) {
         throw new ValidationError(`All columns in table '${table}' were filtered out as long-content text/blob. You must explicitly provide 'selectColumns' to retrieve data.`, "VALIDATION_ERROR");
       }
-      columnList = included.map((col) => quoteIdentifier(col)).join(", ");
+      columnList = included.map((col) => quoteSingleIdentifier(col)).join(", ");
       hint = `Excluded ${excluded.length} long-content column(s) (${excluded.join(", ")}) to reduce payload. Use selectColumns to override.`;
     } else {
       columnList = "*";
@@ -298,22 +329,29 @@ export function createWindowRowNumberTool(adapter: SqliteAdapter): ToolDefinitio
         const queryParams: unknown[] = [];
         const tableCheck = await validateTableExists(adapter, input.table);
 
-        const table = quoteSingleIdentifier(tableCheck.table);
-        const partitionSql = input.partitionBy ? `PARTITION BY ${sanitizePartitionBy(input.partitionBy)}` : "";
-        const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${sanitizeOrderByExpr(input.orderBy)})`;
+        const table = formatStatTable(input.table, tableCheck);
+        const partitionSql = input.partitionBy
+          ? `PARTITION BY ${sanitizePartitionBy(input.partitionBy, tableCheck.table)}`
+          : "";
+        const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${sanitizeOrderByExpr(input.orderBy, tableCheck.table)})`;
 
-        const { columnList, hint } = await getWindowColumnList(adapter, input.table, input.selectColumns);
+        const { columnList, hint } = await getWindowColumnList(
+          adapter,
+          input.table,
+          input.selectColumns,
+          tableCheck.table,
+        );
 
         let sql = `SELECT ${columnList}, ROW_NUMBER() ${overClause} as row_number FROM ${table}`;
-        if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(
-            input.conditions,
-            getWhereClause(input),
-          );
-          if (whereSql) {
-            sql += ` WHERE ${whereSql}`;
-            queryParams.push(...whereParams);
-          }
+        const { whereSql, whereParams } = await buildStatWhereClause(
+          adapter,
+          input.table,
+          tableCheck.table,
+          input,
+        );
+        if (whereSql !== "") {
+          sql += ` WHERE ${whereSql}`;
+          queryParams.push(...whereParams);
         }
         if (input.limit) sql += ` LIMIT ${input.limit}`;
         if (input.offset !== undefined && input.offset > 0) sql += ` OFFSET ${input.offset}`;
