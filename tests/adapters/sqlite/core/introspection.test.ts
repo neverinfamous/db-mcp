@@ -342,6 +342,97 @@ describe("Core Tools - Introspection", () => {
       expect(result.error).toContain("does not exist");
       expect(result.code).toBe("TABLE_NOT_FOUND");
     });
+
+    it("should detect partial indexes with single quotes inside double-quoted identifiers and include temp indexes", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TABLE apo_tbl (id INTEGER, "o\'brien" TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        'CREATE INDEX idx_apo_partial ON apo_tbl("o\'brien") WHERE "o\'brien" IS NOT NULL',
+      );
+      await adapter.executeWriteQuery(
+        "CREATE TEMP TABLE tmp_idx_tbl (id INTEGER, val TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        "CREATE INDEX temp.idx_tmp_val ON tmp_idx_tbl(val)",
+      );
+
+      const allRes = (await tools.get("sqlite_get_indexes")?.({
+        excludeSystem: "  false  ",
+      })) as {
+        indexes: {
+          name: string;
+          table: string;
+          partial?: boolean;
+          sql: string;
+        }[];
+      };
+      const apoIdx = allRes.indexes.find((i) => i.name === "idx_apo_partial");
+      expect(apoIdx?.partial).toBe(true);
+      expect(apoIdx?.sql).toContain('"o\'brien"');
+      expect(allRes.indexes.some((i) => i.name === "idx_tmp_val")).toBe(true);
+
+      const invalidTbl = (await tools.get("sqlite_get_indexes")?.({
+        name: "main.",
+      })) as { success: boolean; code?: string };
+      expect(invalidTbl.success).toBe(false);
+      expect(invalidTbl.code).toBe("VALIDATION_ERROR");
+    });
+  });
+
+  describe("sqlite_create_index validation and formatting", () => {
+    it("should reject reserved/system index names and validate columns even when ifNotExists hits an existing index", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE idx_val_tbl (id INTEGER, name TEXT)",
+      );
+
+      const reservedRes = (await tools.get("sqlite_create_index")?.({
+        indexName: "sqlite_custom_idx",
+        table: "idx_val_tbl",
+        columns: ["name"],
+      })) as { success: boolean; code?: string };
+      expect(reservedRes.success).toBe(false);
+      expect(reservedRes.code).toBe("RESERVED_NAME");
+
+      const sysRes = (await tools.get("sqlite_create_index")?.({
+        indexName: "idx_spatial_ref_sys_custom",
+        table: "idx_val_tbl",
+        columns: ["name"],
+      })) as { success: boolean; code?: string };
+      expect(sysRes.success).toBe(false);
+      expect(sysRes.code).toBe("SYSTEM_INDEX_PROTECTED");
+
+      await tools.get("sqlite_create_index")?.({
+        indexName: "idx_existing",
+        table: "idx_val_tbl",
+        columns: ["name"],
+      });
+
+      const badColRes = (await tools.get("sqlite_create_index")?.({
+        indexName: "idx_existing",
+        table: "idx_val_tbl",
+        columns: ["nonexistent_col"],
+        ifNotExists: true,
+      })) as { success: boolean; code?: string };
+      expect(badColRes.success).toBe(false);
+      expect(badColRes.code).toBe("COLUMN_NOT_FOUND");
+    });
+
+    it("should support COLLATE/ASC/DESC modifiers, expressions, dotted index names, and parameter aliases", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE idx_fmt_tbl (id INTEGER, name TEXT)",
+      );
+
+      const createRes = (await tools.get("sqlite_create_index")?.({
+        name: "my.dotted_idx",
+        tableName: "idx_fmt_tbl",
+        cols: ["name COLLATE NOCASE DESC", "LOWER(name)", "id + 1"],
+        whereClause: "id > 0",
+        ifNotExists: "  true  ",
+      })) as { success: boolean; sql?: string };
+      expect(createRes.success).toBe(true);
+      expect(createRes.sql).toContain('"name" COLLATE NOCASE DESC');
+    });
   });
 });
 

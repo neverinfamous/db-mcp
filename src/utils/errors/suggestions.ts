@@ -106,11 +106,39 @@ const ERROR_SUGGESTIONS: {
     category: ErrorCategory.VALIDATION,
   },
   {
-    pattern: /non-deterministic functions prohibited in index expressions/i,
+    pattern: /non-deterministic functions prohibited in (?:index expressions|partial index)/i,
     suggestion:
-      "Cannot use non-deterministic functions (like random() or datetime('now')) in index expressions.",
+      "Cannot use non-deterministic functions (like random() or datetime('now')) in index expressions or partial index WHERE clauses.",
     category: ErrorCategory.VALIDATION,
     code: "NON_DETERMINISTIC_FUNCTION",
+  },
+  {
+    pattern: /views may not be indexed/i,
+    suggestion:
+      "Cannot create an index on a view. Create the index on the underlying base table(s) instead.",
+    category: ErrorCategory.VALIDATION,
+    code: "VALIDATION_ERROR",
+  },
+  {
+    pattern: /virtual tables may not be indexed/i,
+    suggestion:
+      "Cannot create a standard SQLite index on a virtual table (such as FTS5 or R-Tree).",
+    category: ErrorCategory.VALIDATION,
+    code: "VALIDATION_ERROR",
+  },
+  {
+    pattern: /parameters prohibited in index/i,
+    suggestion:
+      "Bind parameters (?, :name, @name, $name) are not allowed in index expressions or partial index WHERE clauses.",
+    category: ErrorCategory.VALIDATION,
+    code: "VALIDATION_ERROR",
+  },
+  {
+    pattern: /subqueries prohibited in (?:index expressions|partial index)/i,
+    suggestion:
+      "Subqueries are not allowed in index expressions or partial index WHERE clauses.",
+    category: ErrorCategory.VALIDATION,
+    code: "VALIDATION_ERROR",
   },
   {
     pattern: /insufficient data/i,

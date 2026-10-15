@@ -8,8 +8,9 @@ import { resolveAliases } from "../../types.js";
 
 const coerceBoolean = (val: unknown): unknown => {
   if (typeof val === "string") {
-    if (val.toLowerCase() === "true") return true;
-    if (val.toLowerCase() === "false") return false;
+    const trimmed = val.trim().toLowerCase();
+    if (trimmed === "true") return true;
+    if (trimmed === "false") return false;
   }
   return val;
 };
@@ -55,7 +56,17 @@ export const DropIndexOutputSchema = z
   .extend(ErrorFieldsMixin.shape);
 
 export const CreateIndexSchema = z.preprocess(
-  (val) => resolveAliases(val, { tableName: "table", name: "indexName", index: "indexName", where: "condition" }),
+  (val) =>
+    resolveAliases(val, {
+      tableName: "table",
+      name: "indexName",
+      index: "indexName",
+      cols: "columns",
+      where: "condition",
+      whereClause: "condition",
+      filter: "condition",
+      conditions: "condition",
+    }),
   z.object({
     indexName: z.string().describe("Name of the index"),
     name: z.string().optional().describe("Alias for indexName"),
@@ -70,7 +81,12 @@ export const CreateIndexSchema = z.preprocess(
 );
 
 export const GetIndexesSchema = z.preprocess(
-  (val) => resolveAliases(val, { tableName: "table" }),
+  (val) =>
+    resolveAliases(val, {
+      tableName: "table",
+      name: "table",
+      excludeSystem: "excludeSystemIndexes",
+    }),
   z.object({
     table: z.string().optional().describe("Filter indexes by table name"),
     tableName: z.string().optional().describe("Alias for table"),

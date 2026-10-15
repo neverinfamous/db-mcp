@@ -160,7 +160,12 @@ function normalizeParams(
     (scopedKey ? POSITIONAL_PARAM_MAP[scopedKey] : undefined) ??
     POSITIONAL_PARAM_MAP[methodName];
 
+  const isCreateIndex =
+    methodName === "createIndex" ||
+    scopedKey === "schema.createIndex" ||
+    scopedKey === "core.createIndex";
   const preserveFilter =
+    isCreateIndex ||
     paramMapping === "filter" ||
     (Array.isArray(paramMapping) && paramMapping.includes("filter"));
 
@@ -228,7 +233,18 @@ function normalizeParams(
         if (methodName === "vacuum" && typeof arg === "boolean") {
           return { analyze: arg };
         }
-        if (methodName === "indexStats" && typeof arg === "boolean") {
+        if (
+          (methodName === "indexStats" ||
+            methodName === "getIndexes" ||
+            methodName === "listIndexes" ||
+            scopedKey === "schema.getIndexes" ||
+            scopedKey === "schema.indexes" ||
+            scopedKey === "schema.listIndexes" ||
+            scopedKey === "core.getIndexes" ||
+            scopedKey === "core.indexes" ||
+            scopedKey === "core.listIndexes") &&
+          typeof arg === "boolean"
+        ) {
           return { excludeSystemIndexes: arg };
         }
         if (
@@ -467,6 +483,50 @@ function normalizeParams(
       effectiveParamMapping = ["excludeSystemTables", "search", "limit", "offset"];
     } else if (typeof args[0] === "string" && typeof args[1] === "boolean") {
       effectiveParamMapping = ["search", "excludeSystemTables", "limit", "offset"];
+    }
+  }
+  if (
+    (methodName === "getIndexes" ||
+      methodName === "listIndexes" ||
+      scopedKey === "schema.getIndexes" ||
+      scopedKey === "schema.indexes" ||
+      scopedKey === "schema.listIndexes" ||
+      scopedKey === "core.getIndexes" ||
+      scopedKey === "core.indexes" ||
+      scopedKey === "core.listIndexes") &&
+    typeof args[0] === "boolean"
+  ) {
+    effectiveParamMapping = ["excludeSystemIndexes", "table"];
+  }
+  if (isCreateIndex) {
+    const baseMapping =
+      args.length >= 3 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      Array.isArray(args[2])
+        ? ["indexName", "table", "columns"]
+        : ["table", "columns", "indexName"];
+    if (args.length > 3) {
+      const dynamicMapping = [...baseMapping];
+      const boolKeys = ["unique", "ifNotExists"];
+      for (let i = 3; i < args.length; i++) {
+        const arg = args[i];
+        if (typeof arg === "boolean") {
+          const nextBool = boolKeys.find((k) => !dynamicMapping.includes(k));
+          if (nextBool !== undefined) {
+            dynamicMapping.push(nextBool);
+          }
+        } else if (typeof arg === "string" && !dynamicMapping.includes("condition")) {
+          dynamicMapping.push("condition");
+        } else {
+          const restKeys = ["unique", "ifNotExists", "condition"];
+          const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
+        }
+      }
+      effectiveParamMapping = dynamicMapping;
+    } else {
+      effectiveParamMapping = baseMapping;
     }
   }
   if (
