@@ -11,9 +11,12 @@ import {
   PerformanceDetectBloatOutputSchema,
   DetectBloatSchema,
 } from "../../schemas/performance.js";
-import { isSpatialiteSystemTable } from "../schema/tables.js";
+import {
+  collectVirtualAndShadowTables,
+  isExcludedSystemOrShadowTable,
+} from "../introspection/diagnostics/helpers.js";
 import { toNum, riskFromScore, type RiskLevel } from "./anomaly-detection.js";
-import { rowString, rowStringOrNull } from "../../../../utils/row-accessors.js";
+import { rowString } from "../../../../utils/row-accessors.js";
 
 // =============================================================================
 // Helper: get PRAGMA value
@@ -65,9 +68,24 @@ export function createDetectBloatRiskTool(adapter: SqliteAdapter): ToolDefinitio
     handler: async (params: unknown, _context: RequestContext) => {
       try {
         const input = DetectBloatSchema.parse(params);
-        //       const queryParams: unknown[] = [];
-        const limit = input.limit;
-        const excludeSystem = input.excludeSystemTables !== false;
+        const hasExplicitLimit =
+          typeof params === "object" &&
+          params !== null &&
+          "limit" in params &&
+          params.limit !== undefined;
+        const limit = hasExplicitLimit
+          ? input.limit
+          : (input.maxTables ?? input.limit);
+        const excludeSystem =
+          (input.excludeSystemTables ?? input.excludeSystem) !== false;
+        const hasExplicitIncludeZeroRisk =
+          typeof params === "object" &&
+          params !== null &&
+          "includeZeroRisk" in params &&
+          params.includeZeroRisk !== undefined;
+        const includeZeroRisk = hasExplicitIncludeZeroRisk
+          ? input.includeZeroRisk
+          : (input.includeZero ?? input.includeZeroRisk);
 
         // Database-level metrics
         const pageSize = await getPragmaNumber(adapter, "page_size");
@@ -98,7 +116,7 @@ export function createDetectBloatRiskTool(adapter: SqliteAdapter): ToolDefinitio
 
         const highRiskCount = tables.filter((t) => t.riskScore >= 60).length;
 
-        if (!input.includeZeroRisk) {
+        if (!includeZeroRisk) {
           tables = tables.filter((t) => t.riskScore > 0);
         }
 
@@ -160,62 +178,57 @@ async function gatherTableBloat(
   excludeSystem: boolean,
 ): Promise<TableBloatEntry[]> {
   const tables: TableBloatEntry[] = [];
+  const { virtualTables, shadowTables } =
+    await collectVirtualAndShadowTables(adapter);
+
+  const buildDbstatQuery = (dbstatSource: string): string =>
+    `WITH tree_sizes AS (
+       SELECT name, SUM(pgsize) as bytes, COUNT(pgsize) as pages FROM ${dbstatSource} GROUP BY name
+     )
+     SELECT m.name, 
+            COALESCE(t.bytes, 0) + COALESCE(SUM(i_s.bytes), 0) as size_bytes,
+            COALESCE(t.pages, 0) + COALESCE(SUM(i_s.pages), 0) as page_count
+     FROM sqlite_master m
+     LEFT JOIN tree_sizes t ON t.name = m.name COLLATE NOCASE
+     LEFT JOIN sqlite_master i ON i.type = 'index' AND i.tbl_name = m.name COLLATE NOCASE
+     LEFT JOIN tree_sizes i_s ON i_s.name = i.name COLLATE NOCASE
+     WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite_%' AND m.name NOT LIKE '_mcp_%'
+     GROUP BY m.name ORDER BY size_bytes DESC`;
 
   try {
     const dbstatResult = await adapter.executeReadQuery(
-      `WITH tree_sizes AS (
-         SELECT name, SUM(pgsize) as bytes, COUNT(pgsize) as pages FROM dbstat GROUP BY name
-       )
-       SELECT m.name, 
-              COALESCE(t.bytes, 0) + COALESCE(SUM(i_s.bytes), 0) as size_bytes,
-              COALESCE(t.pages, 0) + COALESCE(SUM(i_s.pages), 0) as page_count
-       FROM sqlite_master m
-       LEFT JOIN tree_sizes t ON t.name = m.name
-       LEFT JOIN sqlite_master i ON i.type = 'index' AND i.tbl_name = m.name
-       LEFT JOIN tree_sizes i_s ON i_s.name = i.name
-       WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite_%'
-       GROUP BY m.name ORDER BY size_bytes DESC`,
+      buildDbstatQuery("main.dbstat"),
     );
-
-    const virtualTableNames = new Set<string>();
-    try {
-      const sqlResult = await adapter.executeReadQuery(`SELECT name, sql FROM sqlite_master WHERE type='table'`);
-      for (const row of sqlResult.rows ?? []) {
-        if (/^\s*CREATE\s+VIRTUAL\s+TABLE/i.test(rowStringOrNull(row, "sql") || "")) {
-          const baseName = rowString(row, "name");
-          virtualTableNames.add(baseName);
-          virtualTableNames.add(`${baseName}_data`);
-          virtualTableNames.add(`${baseName}_idx`);
-          virtualTableNames.add(`${baseName}_docsize`);
-          virtualTableNames.add(`${baseName}_config`);
-          virtualTableNames.add(`${baseName}_content`);
-          virtualTableNames.add(`${baseName}_stat`);
-          virtualTableNames.add(`${baseName}_segments`);
-          virtualTableNames.add(`${baseName}_segdir`);
-          virtualTableNames.add(`${baseName}_node`);
-          virtualTableNames.add(`${baseName}_parent`);
-          virtualTableNames.add(`${baseName}_rowid`);
-        }
-      }
-    } catch {
-      // Ignore
-    }
 
     const targetTables: string[] = [];
     for (const r of dbstatResult.rows ?? []) {
       const name = rowString(r, "name");
-      if (virtualTableNames.has(name)) continue;
-      if (!(excludeSystem && isSpatialiteSystemTable(name))) {
+      if (
+        !isExcludedSystemOrShadowTable(
+          name,
+          excludeSystem,
+          virtualTables,
+          shadowTables,
+        )
+      ) {
         targetTables.push(name);
       }
     }
-    
+
     const rowCounts = await batchSafeRowCounts(adapter, targetTables);
 
     for (const row of dbstatResult.rows ?? []) {
       const name = rowString(row, "name");
-      if (virtualTableNames.has(name)) continue;
-      if (excludeSystem && isSpatialiteSystemTable(name)) continue;
+      if (
+        isExcludedSystemOrShadowTable(
+          name,
+          excludeSystem,
+          virtualTables,
+          shadowTables,
+        )
+      ) {
+        continue;
+      }
       const sizeBytes = toNum(row["size_bytes"]);
       const pc = toNum(row["page_count"]);
       const rc = rowCounts.get(name) ?? 0;
@@ -235,34 +248,20 @@ async function gatherTableBloat(
   } catch {
     // Fallback when dbstat is unavailable
     const result = await adapter.executeReadQuery(
-      `SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name`,
+      `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_mcp_%' ORDER BY name`,
     );
-    
-    const virtualTableNames = new Set<string>();
-    for (const r of result.rows ?? []) {
-      const sql = rowStringOrNull(r, "sql") || "";
-      if (/^\s*CREATE\s+VIRTUAL\s+TABLE/i.test(sql)) {
-        const baseName = rowString(r, "name");
-        virtualTableNames.add(baseName);
-        virtualTableNames.add(`${baseName}_data`);
-        virtualTableNames.add(`${baseName}_idx`);
-        virtualTableNames.add(`${baseName}_docsize`);
-        virtualTableNames.add(`${baseName}_config`);
-        virtualTableNames.add(`${baseName}_content`);
-        virtualTableNames.add(`${baseName}_stat`);
-        virtualTableNames.add(`${baseName}_segments`);
-        virtualTableNames.add(`${baseName}_segdir`);
-        virtualTableNames.add(`${baseName}_node`);
-        virtualTableNames.add(`${baseName}_parent`);
-        virtualTableNames.add(`${baseName}_rowid`);
-      }
-    }
-    
+
     const fallbackTables: string[] = [];
     for (const r of result.rows ?? []) {
       const name = rowString(r, "name");
-      if (virtualTableNames.has(name)) continue;
-      if (!(excludeSystem && isSpatialiteSystemTable(name))) {
+      if (
+        !isExcludedSystemOrShadowTable(
+          name,
+          excludeSystem,
+          virtualTables,
+          shadowTables,
+        )
+      ) {
         fallbackTables.push(name);
       }
     }
@@ -297,32 +296,10 @@ async function batchSafeRowCounts(
   tables: string[],
 ): Promise<Map<string, number>> {
   const rowCounts = new Map<string, number>();
-  
-  const virtualTableNames = new Set<string>();
-  try {
-    const sqlResult = await adapter.executeReadQuery(`SELECT name, sql FROM sqlite_master WHERE type='table'`);
-    for (const row of sqlResult.rows ?? []) {
-      if (/^\s*CREATE\s+VIRTUAL\s+TABLE/i.test(rowStringOrNull(row, "sql") || "")) {
-        virtualTableNames.add(rowString(row, "name"));
-      }
-    }
-  } catch {
-    // Ignore
-  }
-
-  const safeTables: string[] = [];
-  const virtualTables: string[] = [];
-  for (const t of tables) {
-    if (virtualTableNames.has(t)) {
-      virtualTables.push(t);
-    } else {
-      safeTables.push(t);
-    }
-  }
-  
   const BATCH_SIZE = 50;
-  for (let i = 0; i < safeTables.length; i += BATCH_SIZE) {
-    const batch = safeTables.slice(i, i + BATCH_SIZE);
+
+  for (let i = 0; i < tables.length; i += BATCH_SIZE) {
+    const batch = tables.slice(i, i + BATCH_SIZE);
     const queryParts = batch.map(
       (t) =>
         `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as cnt FROM ${quoteSingleIdentifier(t)}`,
@@ -339,11 +316,7 @@ async function batchSafeRowCounts(
       }
     }
   }
-  
-  for (const t of virtualTables) {
-    rowCounts.set(t, await safeRowCount(adapter, t));
-  }
-  
+
   return rowCounts;
 }
 
@@ -373,7 +346,7 @@ function scoreBloat(
 ): TableBloatEntry {
   const pctOfTotal =
     totalSizeBytes > 0
-      ? Math.round((sizeBytes / totalSizeBytes) * 10000) / 100
+      ? Math.min(100, Math.round((sizeBytes / totalSizeBytes) * 10000) / 100)
       : 0;
   const sizeMB = sizeBytes / (1024 * 1024);
 

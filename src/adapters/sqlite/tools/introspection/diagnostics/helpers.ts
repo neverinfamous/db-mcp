@@ -352,7 +352,7 @@ export async function collectVirtualAndShadowTables(
     );
     for (const row of sqlResult.rows ?? []) {
       const sql = rowStringOrNull(row, "sql");
-      if (sql !== null && /^\s*CREATE\s+VIRTUAL\s+TABLE\b/i.test(sql)) {
+      if (sql !== null && /^CREATE\s+VIRTUAL\s+TABLE\b/i.test(stripLeadingComments(sql))) {
         const v = rowString(row, "name");
         virtualTables.add(v);
         const moduleName = extractVirtualTableModule(sql).toLowerCase();
@@ -397,7 +397,7 @@ function finalizeTargetRow(
       "Views do not have indexes. Provide a table name instead.",
     );
   }
-  if (sql !== null && /^\s*CREATE\s+VIRTUAL\s+TABLE\b/i.test(sql)) {
+  if (sql !== null && /^CREATE\s+VIRTUAL\s+TABLE\b/i.test(stripLeadingComments(sql))) {
     return makeValidationError(
       `Cannot audit indexes on '${rawInput}': '${canonicalName}' is a virtual table. Standard B-tree index auditing does not apply to virtual tables.`,
       "Virtual tables manage their own internal storage. Provide a standard B-tree table name instead.",

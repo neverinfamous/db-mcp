@@ -88,12 +88,29 @@ export const DetectSchemaRisksSchema = z
         .default(50)
         .describe("Maximum tables to analyze (default: 50)"),
     ),
+    maxTables: z.preprocess(
+      coerceNumber,
+      z
+        .number()
+        .int()
+        .min(1)
+        .max(500)
+        .optional()
+        .describe("Alias for limit"),
+    ),
     excludeSystemTables: z.preprocess(
       coerceBoolean,
       z
         .boolean()
         .optional()
         .describe("Exclude SpatiaLite system tables (default: true)"),
+    ),
+    excludeSystem: z.preprocess(
+      coerceBoolean,
+      z
+        .boolean()
+        .optional()
+        .describe("Alias for excludeSystemTables"),
     ),
     includeZeroRisk: z.preprocess(
       coerceBoolean,
@@ -102,6 +119,13 @@ export const DetectSchemaRisksSchema = z
         .optional()
         .default(false)
         .describe("Include tables with 0 risk score (default: false)"),
+    ),
+    includeZero: z.preprocess(
+      coerceBoolean,
+      z
+        .boolean()
+        .optional()
+        .describe("Alias for includeZeroRisk"),
     ),
   })
   .default(() => ({ limit: 50, includeZeroRisk: false }));
@@ -171,12 +195,29 @@ export const DetectBloatSchema = z
         .default(25)
         .describe("Maximum tables to analyze (default: 25)"),
     ),
+    maxTables: z.preprocess(
+      coerceNumber,
+      z
+        .number()
+        .int()
+        .min(1)
+        .max(500)
+        .optional()
+        .describe("Alias for limit"),
+    ),
     excludeSystemTables: z.preprocess(
       coerceBoolean,
       z
         .boolean()
         .optional()
         .describe("Exclude SpatiaLite system tables (default: true)"),
+    ),
+    excludeSystem: z.preprocess(
+      coerceBoolean,
+      z
+        .boolean()
+        .optional()
+        .describe("Alias for excludeSystemTables"),
     ),
     includeZeroRisk: z.preprocess(
       coerceBoolean,
@@ -185,6 +226,13 @@ export const DetectBloatSchema = z
         .optional()
         .default(false)
         .describe("Include tables with 0 risk score (default: false)"),
+    ),
+    includeZero: z.preprocess(
+      coerceBoolean,
+      z
+        .boolean()
+        .optional()
+        .describe("Alias for includeZeroRisk"),
     ),
   })
   .default(() => ({ limit: 25, includeZeroRisk: false }));

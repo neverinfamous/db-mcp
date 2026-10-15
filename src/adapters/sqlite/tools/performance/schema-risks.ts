@@ -26,7 +26,10 @@ import {
 import { rowString, rowStringOrNull, rowNumber } from "../../../../utils/row-accessors.js";
 import { toNum, riskFromScore } from "./anomaly-detection.js";
 import type { RiskLevel } from "./anomaly-detection.js";
-import { isSpatialiteSystemTable } from "../schema/tables.js";
+import {
+  collectVirtualAndShadowTables,
+  isExcludedSystemOrShadowTable,
+} from "../introspection/diagnostics/helpers.js";
 
 // =============================================================================
 // Schema
@@ -54,13 +57,29 @@ export function createDetectSchemaRisksTool(
     handler: async (params: unknown, _context: RequestContext) => {
       try {
         const input = DetectSchemaRisksSchema.parse(params);
-        const limit = input.limit;
-        const excludeSystem = input.excludeSystemTables !== false;
+        const hasExplicitLimit =
+          typeof params === "object" &&
+          params !== null &&
+          "limit" in params &&
+          params.limit !== undefined;
+        const limit = hasExplicitLimit
+          ? input.limit
+          : (input.maxTables ?? input.limit);
+        const excludeSystem =
+          (input.excludeSystemTables ?? input.excludeSystem) !== false;
+        const hasExplicitIncludeZeroRisk =
+          typeof params === "object" &&
+          params !== null &&
+          "includeZeroRisk" in params &&
+          params.includeZeroRisk !== undefined;
+        const includeZeroRisk = hasExplicitIncludeZeroRisk
+          ? input.includeZeroRisk
+          : (input.includeZero ?? input.includeZeroRisk);
 
-        // Get all user tables
+        // Get all user tables (excluding sqlite_* and internal _mcp_* metadata tables)
         const tablesResult = await adapter.executeReadQuery(
           `SELECT name FROM sqlite_master
-           WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
+           WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_mcp_%'
            ORDER BY name`,
         );
 
@@ -83,75 +102,64 @@ export function createDetectSchemaRisksTool(
           recommendations: string[];
         }
 
-        const fkMap = new Map<string, Record<string, unknown>[]>();
+        const fkMap = new Map<string, { fkId: number; fkSeq: number; from: string }[]>();
         try {
           const allFksResult = await adapter.executeReadQuery(
             `WITH user_tables AS (
-               SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
+               SELECT name FROM sqlite_master
+               WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_mcp_%'
              )
-             SELECT t.name as tableName, f."id" as fkId, f."seq" as fkSeq, f."table" as referencedTable, f."from" as fromCol 
-             FROM user_tables t 
-             JOIN pragma_foreign_key_list(t.name) f`
+             SELECT t.name as tableName, f."id" as fkId, f."seq" as fkSeq, f."from" as fromCol
+             FROM user_tables t
+             JOIN pragma_foreign_key_list(t.name) f
+             ORDER BY t.name, f."id", f."seq"`,
           );
           for (const row of allFksResult.rows ?? []) {
             const tName = rowString(row, "tableName");
-            if (!fkMap.has(tName)) fkMap.set(tName, []);
-            const arr = fkMap.get(tName);
-            if (arr) {
-              arr.push({ fkId: row["fkId"], fkSeq: row["fkSeq"], table: row["referencedTable"], from: row["fromCol"] });
+            const fromCol = rowStringOrNull(row, "fromCol");
+            if (fromCol === null || fromCol === "") continue;
+            let arr = fkMap.get(tName);
+            if (!arr) {
+              arr = [];
+              fkMap.set(tName, arr);
             }
+            arr.push({
+              fkId: rowNumber(row, "fkId"),
+              fkSeq: rowNumber(row, "fkSeq"),
+              from: fromCol,
+            });
           }
         } catch {
           // Ignore
         }
 
         const schema = await adapter.getSchema();
+        const { virtualTables, shadowTables } =
+          await collectVirtualAndShadowTables(adapter);
 
-        // Determine virtual tables to prevent UNION ALL count failures
-        const virtualTableNames = new Set<string>();
-        try {
-          const sqlResult = await adapter.executeReadQuery(`SELECT name, sql FROM sqlite_master WHERE type='table'`);
-          for (const row of sqlResult.rows ?? []) {
-            if (/^\s*CREATE\s+VIRTUAL\s+TABLE/i.test(rowString(row, "sql"))) {
-              const baseName = rowString(row, "name");
-              virtualTableNames.add(baseName);
-              // Exclude SQLite FTS shadow tables
-              virtualTableNames.add(`${baseName}_data`);
-              virtualTableNames.add(`${baseName}_idx`);
-              virtualTableNames.add(`${baseName}_docsize`);
-              virtualTableNames.add(`${baseName}_config`);
-              virtualTableNames.add(`${baseName}_content`);
-              virtualTableNames.add(`${baseName}_stat`);
-              virtualTableNames.add(`${baseName}_segments`);
-              virtualTableNames.add(`${baseName}_segdir`);
-              virtualTableNames.add(`${baseName}_node`);
-              virtualTableNames.add(`${baseName}_parent`);
-              virtualTableNames.add(`${baseName}_rowid`);
-            }
-          }
-        } catch {
-          // Ignore
-        }
-        
         const tablesToAnalyze: string[] = [];
         const safeTables: string[] = [];
-        const virtualTables: string[] = [];
-        
+
         for (const row of tablesResult.rows ?? []) {
           const name = rowString(row, "name");
-          if (excludeSystem && isSpatialiteSystemTable(name)) continue;
-          if (virtualTableNames.has(name)) {
-            virtualTables.push(name);
-            continue; // Virtual tables manage their own schema, do not analyze them for schema risks
+          if (
+            isExcludedSystemOrShadowTable(
+              name,
+              excludeSystem,
+              virtualTables,
+              shadowTables,
+            )
+          ) {
+            continue;
           }
           tablesToAnalyze.push(name);
           safeTables.push(name);
         }
-        
+
         // Batch row counts to avoid N+1 queries
         const rowCounts = new Map<string, number>();
         const BATCH_SIZE = 50;
-        
+
         for (let i = 0; i < safeTables.length; i += BATCH_SIZE) {
           const batch = safeTables.slice(i, i + BATCH_SIZE);
           const queryParts = batch.map(
@@ -177,8 +185,7 @@ export function createDetectSchemaRisksTool(
             }
           }
         }
-        
-        // Removed virtualTables row counting as they are excluded from analysis
+
         const tableInfoByName = new Map<string, NonNullable<typeof schema.tables>[0]>();
         for (const t of schema.tables ?? []) {
           tableInfoByName.set(t.name, t);
@@ -194,51 +201,95 @@ export function createDetectSchemaRisksTool(
           arr.push(idx);
         }
 
-        const pkFirstCols = new Map<string, string>(); // tableName -> first pk column
+        const pkColsByTable = new Map<string, string[]>(); // tableName -> ordered lowercase PK columns
         try {
           const pkQuery = await adapter.executeReadQuery(
             `WITH user_tables AS (
-               SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
+               SELECT name FROM sqlite_master
+               WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_mcp_%'
              )
-             SELECT t.name as tableName, p.name as columnName
+             SELECT t.name as tableName, p.name as columnName, p.pk as pkSeq
              FROM user_tables t
              JOIN pragma_table_info(t.name) p
-             WHERE p.pk = 1`
+             WHERE p.pk > 0
+             ORDER BY t.name, p.pk`,
           );
           for (const row of pkQuery.rows ?? []) {
-             pkFirstCols.set(rowString(row, "tableName"), rowString(row, "columnName").toLowerCase());
+            const tName = rowString(row, "tableName");
+            const cName = rowStringOrNull(row, "columnName");
+            if (cName !== null && cName !== "") {
+              let cols = pkColsByTable.get(tName);
+              if (!cols) {
+                cols = [];
+                pkColsByTable.set(tName, cols);
+              }
+              cols.push(cName.toLowerCase());
+            }
           }
         } catch {
           // Ignore
         }
 
-        const indexedFirstCols = new Map<string, Set<string>>(); // tableName -> Set of lowercase column names
+        const nonPartialIndexColsByTable = new Map<string, string[][]>();
+        const explicitIndexCountByTable = new Map<string, number>();
         try {
           const idxQuery = await adapter.executeReadQuery(
             `WITH user_tables AS (
-               SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
+               SELECT name FROM sqlite_master
+               WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_mcp_%'
              ),
              all_indexes AS (
-               SELECT t.name as tableName, i.name as indexName
+               SELECT t.name as tableName, i.name as indexName, i.origin as origin, i.partial as isPartial
                FROM user_tables t
                JOIN pragma_index_list(t.name) i
              )
-             SELECT a.tableName, p.name as columnName
+             SELECT a.tableName, a.indexName, a.origin, a.isPartial, p.name as columnName, p.seqno as seqno
              FROM all_indexes a
-             JOIN pragma_index_info(a.indexName) p
-             WHERE p.seqno = 0`
+             LEFT JOIN pragma_index_info(a.indexName) p
+             ORDER BY a.tableName, a.indexName, p.seqno`,
           );
+          const explicitSeenByTable = new Map<string, Set<string>>();
+          const indexColsMap = new Map<string, Map<string, string[]>>();
           for (const row of idxQuery.rows ?? []) {
-             const tName = rowString(row, "tableName");
-             const cName = rowStringOrNull(row, "columnName");
-             if (cName) {
-               let set = indexedFirstCols.get(tName);
-               if (!set) {
-                 set = new Set();
-                 indexedFirstCols.set(tName, set);
-               }
-               set.add(cName.toLowerCase());
-             }
+            const tName = rowString(row, "tableName");
+            const idxName = rowString(row, "indexName");
+            const origin = rowStringOrNull(row, "origin");
+            const isPartial = toNum(row["isPartial"]) !== 0;
+
+            if (
+              origin === "c" ||
+              (origin === null && !idxName.startsWith("sqlite_autoindex_"))
+            ) {
+              let seen = explicitSeenByTable.get(tName);
+              if (!seen) {
+                seen = new Set();
+                explicitSeenByTable.set(tName, seen);
+              }
+              seen.add(idxName);
+            }
+
+            if (!isPartial) {
+              const cName = rowStringOrNull(row, "columnName");
+              if (cName !== null && cName !== "") {
+                let byIdx = indexColsMap.get(tName);
+                if (!byIdx) {
+                  byIdx = new Map();
+                  indexColsMap.set(tName, byIdx);
+                }
+                let cols = byIdx.get(idxName);
+                if (!cols) {
+                  cols = [];
+                  byIdx.set(idxName, cols);
+                }
+                cols.push(cName.toLowerCase());
+              }
+            }
+          }
+          for (const [tName, seen] of explicitSeenByTable.entries()) {
+            explicitIndexCountByTable.set(tName, seen.size);
+          }
+          for (const [tName, byIdx] of indexColsMap.entries()) {
+            nonPartialIndexColsByTable.set(tName, Array.from(byIdx.values()));
           }
         } catch {
           // Ignore
@@ -248,18 +299,33 @@ export function createDetectSchemaRisksTool(
 
         for (const tableName of tablesToAnalyze) {
           let tableInfo = tableInfoByName.get(tableName);
-          
+
           if (!tableInfo?.columns || tableInfo.columns.length === 0) {
-            // Attempt to dynamically fetch if missing from cached schema (e.g., newly created table in same transaction)
+            // Attempt to dynamically fetch if missing from cached schema
             try {
-              const pragmaRes = await adapter.executeReadQuery(`PRAGMA table_info(${quoteSingleIdentifier(tableName)})`);
+              let pragmaRes = await adapter.executeReadQuery(
+                `PRAGMA table_xinfo(${quoteSingleIdentifier(tableName)})`,
+              );
+              if (!pragmaRes.rows || pragmaRes.rows.length === 0) {
+                pragmaRes = await adapter.executeReadQuery(
+                  `PRAGMA table_info(${quoteSingleIdentifier(tableName)})`,
+                );
+              }
               if (pragmaRes.rows && pragmaRes.rows.length > 0) {
-                const cols = pragmaRes.rows.map((r: Record<string, unknown>) => ({
+                const visibleRows = pragmaRes.rows.filter(
+                  (r: Record<string, unknown>) => Number(r["hidden"] ?? 0) !== 1,
+                );
+                const cols = visibleRows.map((r: Record<string, unknown>) => ({
                   name: typeof r["name"] === "string" ? r["name"] : "",
                   type: typeof r["type"] === "string" ? r["type"] : "",
                   notNull: r["notnull"] === 1,
                   primaryKey: Number(r["pk"] ?? 0) > 0,
-                  defaultValue: r["dflt_value"] === null ? null : (typeof r["dflt_value"] === "string" ? r["dflt_value"] : String(Number(r["dflt_value"])))
+                  defaultValue:
+                    r["dflt_value"] === null
+                      ? null
+                      : typeof r["dflt_value"] === "string"
+                        ? r["dflt_value"]
+                        : String(Number(r["dflt_value"])),
                 }));
                 tableInfo = { name: tableName, type: "table", columns: cols };
               }
@@ -267,7 +333,7 @@ export function createDetectSchemaRisksTool(
               // Ignore fallback failure
             }
           }
-          
+
           // Skip if we couldn't get column info (e.g., some virtual tables)
           if (!tableInfo?.columns || tableInfo.columns.length === 0) {
             continue;
@@ -283,32 +349,41 @@ export function createDetectSchemaRisksTool(
           const rowCount = rowCounts.get(tableName) ?? 0;
 
           const tableIndexes = indexesByTable.get(tableName) ?? [];
-          const indexCount = tableIndexes.length;
-          
-          // Get foreign keys and check if their columns are indexed
-          const foreignKeys = fkMap.get(tableName) ?? [];
-          let foreignKeyCount = 0;
-          const seenFkIds = new Set<number>();
-          for (const fk of foreignKeys) {
-            const fkId = rowNumber(fk, "fkId");
-            if (!seenFkIds.has(fkId)) {
-              seenFkIds.add(fkId);
-              foreignKeyCount++;
-            }
-          }
-          const unindexedFkSet = new Set<string>();
+          const indexCount = Math.max(
+            tableIndexes.length,
+            explicitIndexCountByTable.get(tableName) ?? 0,
+          );
 
+          // Group foreign keys by fkId (ordered by fkSeq) and check composite prefix coverage
+          const foreignKeys = fkMap.get(tableName) ?? [];
+          const fkGroups = new Map<number, { fkSeq: number; from: string }[]>();
           for (const fk of foreignKeys) {
-            const fkCol = fk["from"];
-            const fkSeq = rowNumber(fk, "fkSeq");
-            if (fkSeq !== 0) continue; // Only check the leading column of the foreign key constraint
-            if (typeof fkCol === "string") {
-              const colLower = fkCol.toLowerCase();
-              if (
-                !indexedFirstCols.get(tableName)?.has(colLower) &&
-                pkFirstCols.get(tableName) !== colLower
-              ) {
-                unindexedFkSet.add(fkCol);
+            let group = fkGroups.get(fk.fkId);
+            if (!group) {
+              group = [];
+              fkGroups.set(fk.fkId, group);
+            }
+            group.push({ fkSeq: fk.fkSeq, from: fk.from });
+          }
+          const foreignKeyCount = fkGroups.size;
+          const unindexedFkSet = new Set<string>();
+          const tableIdxSeqs = nonPartialIndexColsByTable.get(tableName) ?? [];
+          const pkCols = pkColsByTable.get(tableName) ?? [];
+
+          for (const group of fkGroups.values()) {
+            group.sort((a, b) => a.fkSeq - b.fkSeq);
+            const fkColsLower = group.map((g) => g.from.toLowerCase());
+            const isCoveredBySeq = (idxCols: string[]): boolean => {
+              if (idxCols.length < fkColsLower.length) return false;
+              const prefix = idxCols.slice(0, fkColsLower.length);
+              return fkColsLower.every((c) => prefix.includes(c));
+            };
+            const isIndexed =
+              isCoveredBySeq(pkCols) ||
+              tableIdxSeqs.some((seq) => isCoveredBySeq(seq));
+            if (!isIndexed) {
+              for (const g of group) {
+                unindexedFkSet.add(g.from);
               }
             }
           }
@@ -364,9 +439,11 @@ export function createDetectSchemaRisksTool(
               `Table has ${String(columnCount)} columns. Consider normalizing into related tables to reduce row width.`,
             );
           }
-          if (indexCount === 0 && rowCount >= 1000) {
+          if (largeUnindexedScore > 0) {
             recommendations.push(
-              `Table has ${String(rowCount)} rows but no indexes. Add indexes on frequently queried columns.`,
+              indexCount === 0
+                ? `Table has ${String(rowCount)} rows but no indexes. Add indexes on frequently queried columns.`
+                : `Table has ${String(rowCount)} rows and only ${String(indexCount)} index. Consider adding indexes on frequently queried columns.`,
             );
           }
 
@@ -395,7 +472,7 @@ export function createDetectSchemaRisksTool(
         const highRiskCount = tables.filter((t) => t.riskScore >= 60).length;
 
         // Sort by risk score descending, then limit
-        if (!input.includeZeroRisk) {
+        if (!includeZeroRisk) {
           tables = tables.filter((t) => t.riskScore > 0);
         }
 

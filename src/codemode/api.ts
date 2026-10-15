@@ -281,6 +281,26 @@ function normalizeParams(
           return { includeTableDetails: arg };
         }
         if (
+          (methodName === "detectSchemaRisks" ||
+            methodName === "schemaRisks" ||
+            methodName === "detectBloatRisk" ||
+            methodName === "bloatRisk" ||
+            methodName === "bloat" ||
+            methodName === "detectBloat" ||
+            methodName === "statsDetectBloat" ||
+            methodName === "statsDetectSchemaRisks" ||
+            scopedKey === "performance.detectSchemaRisks" ||
+            scopedKey === "performance.schemaRisks" ||
+            scopedKey === "performance.risks" ||
+            scopedKey === "performance.detectBloatRisk" ||
+            scopedKey === "performance.bloatRisk" ||
+            scopedKey === "performance.bloat" ||
+            scopedKey === "performance.detectBloat") &&
+          typeof arg === "boolean"
+        ) {
+          return { includeZeroRisk: arg };
+        }
+        if (
           methodName === "indexAudit" ||
           methodName === "audit" ||
           scopedKey === "introspection.indexAudit" ||
@@ -491,6 +511,39 @@ function normalizeParams(
   ) {
     const dynamicMapping: string[] = [];
     const boolKeys = ["includeTableDetails", "excludeSystemTables"];
+    for (const arg of args) {
+      if (typeof arg === "number" && !dynamicMapping.includes("limit")) {
+        dynamicMapping.push("limit");
+      } else if (typeof arg === "boolean") {
+        const nextBool = boolKeys.find((k) => !dynamicMapping.includes(k));
+        if (nextBool !== undefined) {
+          dynamicMapping.push(nextBool);
+        }
+      }
+    }
+    if (dynamicMapping.length > 0) {
+      effectiveParamMapping = dynamicMapping;
+    }
+  }
+  if (
+    methodName === "detectSchemaRisks" ||
+    methodName === "schemaRisks" ||
+    methodName === "detectBloatRisk" ||
+    methodName === "bloatRisk" ||
+    methodName === "bloat" ||
+    methodName === "detectBloat" ||
+    methodName === "statsDetectBloat" ||
+    methodName === "statsDetectSchemaRisks" ||
+    scopedKey === "performance.detectSchemaRisks" ||
+    scopedKey === "performance.schemaRisks" ||
+    scopedKey === "performance.risks" ||
+    scopedKey === "performance.detectBloatRisk" ||
+    scopedKey === "performance.bloatRisk" ||
+    scopedKey === "performance.bloat" ||
+    scopedKey === "performance.detectBloat"
+  ) {
+    const dynamicMapping: string[] = [];
+    const boolKeys = ["includeZeroRisk", "excludeSystemTables"];
     for (const arg of args) {
       if (typeof arg === "number" && !dynamicMapping.includes("limit")) {
         dynamicMapping.push("limit");
