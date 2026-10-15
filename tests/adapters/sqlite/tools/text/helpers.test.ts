@@ -50,5 +50,48 @@ describe("Text Helpers", () => {
         sanitizeFtsQuery('  AND "balanced   hello AND OR world"  NOT '),
       ).toBe('"balanced hello AND world"');
     });
+
+    it("should preserve multi-word double-quoted phrases containing special characters", () => {
+      expect(sanitizeFtsQuery('"hello c++ world"')).toBe('"hello c++ world"');
+      expect(
+        sanitizeFtsQuery('title:"hello c++ world"', ["title", "body"]),
+      ).toBe('title:"hello c++ world"');
+    });
+
+    it("should properly quote special-character terms inside parentheses without capturing parens", () => {
+      expect(sanitizeFtsQuery("(database OR foo-bar)")).toBe(
+        '(database OR "foo-bar")',
+      );
+      expect(sanitizeFtsQuery("(foo-bar OR database)")).toBe(
+        '("foo-bar" OR database)',
+      );
+      expect(sanitizeFtsQuery("NEAR(a b, -1)")).toBe('NEAR(a b "-1")');
+    });
+
+    it("should strip stray operators inside parentheses and collapse empty groups", () => {
+      expect(sanitizeFtsQuery("(AND)")).toBe("");
+      expect(sanitizeFtsQuery("(OR)")).toBe("");
+      expect(sanitizeFtsQuery("(NOT)")).toBe("");
+      expect(sanitizeFtsQuery("((AND))")).toBe("");
+      expect(sanitizeFtsQuery("(database AND)")).toBe("(database)");
+      expect(sanitizeFtsQuery("(AND database)")).toBe("(database)");
+      expect(sanitizeFtsQuery("(database AND (OR))")).toBe("(database)");
+      expect(sanitizeFtsQuery("database AND (NOT)")).toBe("database");
+      expect(sanitizeFtsQuery("title:(AND)", ["title"])).toBe("title");
+    });
+
+    it("should strip invalid asterisks after parentheses while keeping valid prefix wildcards before closing parens", () => {
+      expect(sanitizeFtsQuery("(database OR sqlite)*")).toBe(
+        "(database OR sqlite)",
+      );
+      expect(sanitizeFtsQuery("(database)*")).toBe("(database)");
+      expect(sanitizeFtsQuery("(data* OR sql*)")).toBe("(data* OR sql*)");
+    });
+
+    it("should strip null bytes and empty double quotes", () => {
+      expect(sanitizeFtsQuery("database\0")).toBe("database");
+      expect(sanitizeFtsQuery("\0")).toBe("");
+      expect(sanitizeFtsQuery('""')).toBe("");
+    });
   });
 });

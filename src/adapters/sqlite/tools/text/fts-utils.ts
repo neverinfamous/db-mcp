@@ -1,7 +1,12 @@
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
-import { ResourceNotFoundError, ValidationError } from "../../../../utils/errors/index.js";
-
-import { ExtensionNotAvailableError } from "../../../../utils/errors/index.js";
+import {
+  ResourceNotFoundError,
+  ValidationError,
+  ExtensionNotAvailableError,
+} from "../../../../utils/errors/index.js";
+import { unquoteIdentifier } from "../../../../utils/identifiers.js";
+import { validateIdentifierReference } from "../column-validation.js";
+import { resolveBareColumnName } from "./helpers.js";
 
 /**
  * Check if FTS5 is available (native backend only)
@@ -106,4 +111,117 @@ export async function verifyFts5Table(
     });
   }
   return rawCreateSql;
+}
+
+/**
+ * Resolve and validate a column reference against an FTS5 table's column list.
+ * Supports quoted identifiers, case-insensitive matching, literal dotted column names,
+ * and `table.column` qualified references.
+ */
+export function resolveFtsColumn(
+  col: string,
+  tableCols: string[],
+  tableName: string,
+): { bareCol: string; colIdx: number } {
+  if (col.includes("\x00")) {
+    validateIdentifierReference(col);
+  }
+  const unquoted = unquoteIdentifier(col.trim());
+  if (unquoted.length > 0) {
+    let idx = tableCols.indexOf(unquoted);
+    if (idx === -1) {
+      idx = tableCols.findIndex(
+        (c) => c.toLowerCase() === unquoted.toLowerCase(),
+      );
+    }
+    if (idx !== -1) {
+      return { bareCol: tableCols[idx] ?? unquoted, colIdx: idx };
+    }
+  }
+  validateIdentifierReference(col);
+  const existingSet = new Set(tableCols.map((c) => c.toLowerCase()));
+  const bare = resolveBareColumnName(
+    col,
+    unquoteIdentifier(tableName.trim()),
+    existingSet,
+  );
+  let idx = tableCols.indexOf(bare);
+  if (idx === -1) {
+    idx = tableCols.findIndex((c) => c.toLowerCase() === bare.toLowerCase());
+  }
+  if (idx === -1) {
+    throw new ResourceNotFoundError(
+      `Column '${col}' not found in FTS table '${tableName}'`,
+      "COLUMN_NOT_FOUND",
+      {
+        suggestion: "Ensure the column exists in the FTS table schema.",
+        resourceType: "column",
+        resourceName: col,
+      },
+    );
+  }
+  return { bareCol: tableCols[idx] ?? bare, colIdx: idx };
+}
+
+/**
+ * Translates SQLite FTS5 query errors (syntax, detail=none/column restrictions,
+ * invalid column filters, or missing external content tables) into structured DbMcpErrors.
+ */
+export async function handleFtsQueryError(
+  err: unknown,
+  adapter: SqliteAdapter,
+  tableName: string,
+  createSql?: string,
+): Promise<unknown> {
+  if (err instanceof Error) {
+    if (err.message.includes("fts5: syntax error")) {
+      return new ValidationError(
+        `Invalid FTS5 search query syntax: ${err.message}`,
+        "FTS_SYNTAX_ERROR",
+      );
+    }
+    if (
+      err.message.includes("fts5: column queries are not supported") ||
+      err.message.includes("fts5: phrase queries are not supported")
+    ) {
+      return new ValidationError(
+        `Unsupported FTS5 query for table '${tableName}' configuration: ${err.message}`,
+        "FTS_UNSUPPORTED_QUERY",
+      );
+    }
+    if (
+      err.message.includes("no such column") ||
+      err.message.includes("unknown special query")
+    ) {
+      return new ValidationError(
+        `Invalid column filter or query syntax in FTS5 search: ${err.message}`,
+        "FTS_INVALID_FILTER",
+      );
+    }
+    if (err.message.includes("SQL logic error")) {
+      let sqlText = createSql ?? "";
+      if (!sqlText) {
+        const createSqlRes = await adapter.executeReadQuery(
+          `SELECT sql FROM sqlite_master WHERE type='table' AND LOWER(name)=LOWER(?)`,
+          [unquoteIdentifier(tableName.trim())],
+        );
+        const rawSql = createSqlRes.rows?.[0]?.["sql"];
+        sqlText = typeof rawSql === "string" ? rawSql : "";
+      }
+      const contentMatch = /content\s*=\s*['"]([^'"]+)['"]/i.exec(sqlText);
+      if (contentMatch?.[1]) {
+        const sourceTable = contentMatch[1];
+        return new ResourceNotFoundError(
+          `Source content table '${sourceTable}' not found for external content FTS table '${tableName}'`,
+          "TABLE_NOT_FOUND",
+          {
+            resourceType: "table",
+            resourceName: sourceTable,
+            suggestion: `Recreate the missing content table '${sourceTable}' or drop the FTS index '${tableName}'.`,
+          },
+        );
+      }
+    }
+  }
+  return err;
 }

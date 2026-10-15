@@ -633,69 +633,104 @@ export function extractCellStringValues(
 export function sanitizeFtsQuery(query: string, validColumns?: string[]): string {
   if (!query) return "";
 
-  // 1. Normalize whitespace
-  let clean = query.replace(/\s+/g, " ").trim();
+  // 1. Remove null bytes and normalize whitespace
+  let clean = query.replaceAll("\x00", " ").replace(/\s+/g, " ").trim();
 
   // 2. Balance double quotes for exact phrase matching
+  clean = clean.replace(/""+/g, " ").replace(/\s+/g, " ").trim();
   const quoteCount = (clean.match(/"/g) ?? []).length;
   if (quoteCount % 2 !== 0) {
     // Unbalanced: either strip all or add one at the end. Stripping is safer for search.
     clean = clean.replace(/"/g, "");
   }
 
+  // Collapse consecutive operators before extracting quoted literals
+  clean = clean
+    .replace(/\bAND\s+NOT\b/gi, "NOT")
+    .replace(/(?:\s+(?:AND|OR|NOT)\b){2,}\s+/gi, " AND ");
+
+  // Temporarily extract balanced double-quoted phrases into safe alphanumeric placeholders
+  // so inner special characters, parentheses, colons, commas, and operators are preserved.
+  const quotedLiterals: string[] = [];
+  clean = clean.replace(
+    /(^|[\s(:])?"([^"]+)"(?=[\s)*,]|$)?/g,
+    (_m: string, pre: string | undefined, inner: string) => {
+      const idx = quotedLiterals.length;
+      quotedLiterals.push(`"${inner}"`);
+      const leading = pre ?? " ";
+      return `${leading}__FTS_QUOTE_${String(idx)}__ `;
+    },
+  );
+  clean = clean.replace(/\s+/g, " ").trim();
+
+  const restoreQuotes = (str: string, stripOuterQuotes = false): string =>
+    str.replace(/__FTS_QUOTE_(\d+)__/g, (_m: string, idxStr: string) => {
+      const lit = quotedLiterals[Number(idxStr)] ?? "";
+      return stripOuterQuotes ? lit.replace(/"/g, "") : lit;
+    });
+
   // 2.5 Balance parentheses
   let depth = 0;
   let balanced = true;
   for (const char of clean) {
-    if (char === '(') depth++;
-    else if (char === ')') depth--;
-    if (depth < 0) { balanced = false; break; }
+    if (char === "(") depth++;
+    else if (char === ")") depth--;
+    if (depth < 0) {
+      balanced = false;
+      break;
+    }
   }
   if (depth !== 0) balanced = false;
   if (!balanced) {
     clean = clean.replace(/[()]/g, "").trim();
   }
-  // also strip empty parentheses
-  while (/\(\s*\)/.test(clean)) {
-    clean = clean.replace(/\(\s*\)/g, "").trim();
-  }
 
-  // 3. Strip dangling colons and leading colons to prevent FTS syntax errors
-  clean = clean.replace(/(^|\s):+(?=\s|$)/g, " ").trim();
-  clean = clean.replace(/(^|[^a-zA-Z0-9_]):+/g, "$1").trim();
-  clean = clean.replace(/:+(?=\s|$)/g, "").trim();
-
-  // 4. Remove invalid asterisks (FTS5 only supports * at the end of a token for prefix search)
-  // Remove * at the beginning of a string or after a space
-  clean = clean.replace(/(^|\s)\*+/g, "$1");
-  // Remove * that is not at the end of a word token
-  clean = clean.replace(/\*(?=[^\s])/g, "");
-
-  // 5. Remove stray or invalid operators (AND, OR, NOT)
-  // Normalize "AND NOT" to "NOT" (in FTS5, NOT is a binary operator: "A NOT B" means A and not B)
+  // 3-5. Iteratively clean empty parens, dangling/leading colons, invalid asterisks, and stray operators
   clean = clean.replace(/\bAND\s+NOT\b/gi, "NOT");
-  // Remove if they appear at the start or end
-  clean = clean.replace(/^(?:\s*(?:AND|OR|NOT))+(?=\s|$)/i, "");
-  clean = clean.replace(/(?:^|\s)(?:AND|OR|NOT)(?:\s+(?:AND|OR|NOT))*\s*$/i, "");
-  // Replace 2 or more consecutive operators with a single AND
-  clean = clean.replace(/(?:\s+(?:AND|OR|NOT)){2,}\s+/gi, " AND ");
-  
-  // Re-run the end trim in case the previous replacement left a trailing AND/OR/NOT
-  clean = clean.replace(/(?:^|\s)(?:AND|OR|NOT)(?:\s+(?:AND|OR|NOT))*\s*$/i, "");
+  let prev = "";
+  while (clean !== prev) {
+    prev = clean;
+    // Strip empty parentheses
+    clean = clean.replace(/\(\s*\)/g, " ").trim();
+
+    // Strip dangling colons and leading colons to prevent FTS syntax errors
+    clean = clean.replace(/(^|\s):+(?=\s|\)|$)/g, " ").trim();
+    clean = clean.replace(/(^|[^a-zA-Z0-9_]):+/g, "$1").trim();
+    clean = clean.replace(/:+(?=\s|\)|$)/g, "").trim();
+
+    // Remove invalid asterisks (FTS5 only supports * at the end of a token for prefix search)
+    clean = clean.replace(/(^|[\s(])\*+/g, "$1");
+    clean = clean.replace(/([():])\*+/g, "$1");
+    clean = clean.replace(/\*+/g, "*");
+    clean = clean.replace(/\*(?=[^\s)])/g, "");
+
+    // Remove stray or invalid operators at start/end of string or parentheses
+    clean = clean.replace(/((?:^|\()\s*)(?:AND|OR|NOT)\b(?=\s|\)|$)/gi, "$1");
+    clean = clean.replace(/(?:^|\s|\()(?:AND|OR|NOT)\b(\s*(?:\)|$))/gi, "$1");
+    // Replace 2 or more consecutive operators with a single AND
+    clean = clean.replace(/(?:\s+(?:AND|OR|NOT)\b){2,}\s+/gi, " AND ");
+    clean = clean.replace(/\s+/g, " ").trim();
+  }
 
   // 6. Prevent invalid column filters (e.g. http://...)
   if (validColumns && validColumns.length > 0) {
-    const colFilterRegex = /(^|\s|AND |OR |NOT |\()([a-zA-Z0-9_]+):([^"\s][^\s]*|"[^"]+")/gi;
+    const colFilterRegex = /(^|\s|AND |OR |NOT |\()([a-zA-Z0-9_]+):([^\s()][^\s()]*)/gi;
     clean = clean.replace(colFilterRegex, (_match: string, prefix: string, col: string, val: string) => {
+      if (/^__FTS_QUOTE_\d+__$/.test(col)) {
+        return `${prefix}"${restoreQuotes(col, true)}:${restoreQuotes(val, true)}"`;
+      }
       const matchedCol = validColumns.find(
         (vc) => vc.toLowerCase() === col.toLowerCase(),
       );
       if (!matchedCol) {
         // Not a valid column, so it's not a column filter. Escape the colon by wrapping the whole thing in quotes
-        // e.g. http: //... -> "http://..."
-        return `${prefix}"${col}:${val.replace(/"/g, "")}"`;
+        return `${prefix}"${col}:${restoreQuotes(val, true)}"`;
       }
       return `${prefix}${matchedCol}:${val}`;
+    });
+  } else {
+    clean = clean.replace(/(__FTS_QUOTE_\d+__):([^\s()]+)/g, (_m: string, qCol: string, val: string) => {
+      return `"${restoreQuotes(qCol, true)}:${restoreQuotes(val, true)}"`;
     });
   }
 
@@ -706,21 +741,32 @@ export function sanitizeFtsQuery(query: string, validColumns?: string[]): string
   // 8. Wrap words containing special chars in double quotes if not already quoted.
   // This prevents FTS5 syntax errors (e.g. from dangling single quotes).
   // Also wrap reserved operators (AND/OR/NOT) if used as search terms (e.g. title:AND or AND*)
-  clean = clean.replace(/(^|\s|:)(?!")([^\s":]+?)(?!")(\*?)(?=\s|$)/g, (match: string, prefix: string, word: string, ast: string) => {
-    const isOperator = /^(AND|OR|NOT)$/i.test(word);
-    
-    // If it's a bare operator (not a column filter, no asterisk), leave it as an operator
-    if (isOperator && prefix !== ":" && ast === "") {
-      return match;
-    }
-    
-    // Wrap if it contains non-alphanumerics (excluding FTS syntax chars like (),) OR if it's an operator used as a search term
-    if (/[^a-zA-Z0-9_(),]/.test(word) || isOperator) {
-      return `${prefix}"${word}"${ast}`;
-    }
-    
-    return match;
-  });
+  clean = clean.replace(
+    /(^|[\s(:])(?!")([^\s":(),]+?)(?!")(\*?)(?=[\s),]|$)/g,
+    (match: string, prefix: string, word: string, ast: string) => {
+      if (/^__FTS_QUOTE_\d+__$/.test(word)) {
+        return match;
+      }
+      const isOperator = /^(AND|OR|NOT)$/i.test(word);
 
-  return clean.trim();
+      // If it's a bare operator (not a column filter, no asterisk), leave it as an operator
+      if (isOperator && prefix !== ":" && ast === "") {
+        return match;
+      }
+
+      // Wrap if it contains non-alphanumerics (excluding FTS syntax chars like (),) OR if it's an operator used as a search term
+      if (/[^a-zA-Z0-9_(),]/.test(word) || isOperator) {
+        return `${prefix}"${word}"${ast}`;
+      }
+
+      return match;
+    },
+  );
+
+  // 9. Restore double-quoted literals and normalize spacing around parens/asterisks
+  clean = restoreQuotes(clean, false);
+  clean = clean.replace(/"\s+\*/g, '"*');
+  clean = clean.replace(/\(\s+/g, "(").replace(/\s+\)/g, ")");
+
+  return clean.replace(/\s+/g, " ").trim();
 }

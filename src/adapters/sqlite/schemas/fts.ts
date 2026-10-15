@@ -8,10 +8,13 @@ import { isRecord } from "../../../utils/type-guards.js";
 
 const coerceEnumValues =
   (allowed: readonly string[]) =>
-  (val: unknown): unknown =>
-    typeof val === "string"
-      ? allowed.includes(val.toLowerCase()) ? val.toLowerCase() : val
-      : val;
+  (val: unknown): unknown => {
+    if (typeof val === "string") {
+      const lower = val.trim().toLowerCase();
+      return allowed.includes(lower) ? lower : val;
+    }
+    return val;
+  };
 
 const coerceNumber = (val: unknown): unknown => {
   if (typeof val === "number") {
@@ -308,6 +311,15 @@ const resolveTableAlias = (val: unknown): unknown => {
     const limit =
       normalized["limit"] ?? normalized["maxResults"] ?? normalized["topK"];
     const offset = normalized["offset"] ?? normalized["skip"];
+    const format =
+      normalized["format"] ??
+      normalized["scoring"] ??
+      normalized["mode"] ??
+      normalized["rankFormat"];
+    const bm25Weights =
+      normalized["bm25Weights"] ??
+      normalized["weights"] ??
+      normalized["columnWeights"];
 
     const res: Record<string, unknown> = { ...normalized };
     if (table !== undefined) res["table"] = table;
@@ -318,6 +330,8 @@ const resolveTableAlias = (val: unknown): unknown => {
     if (includeFacets !== undefined) res["includeFacets"] = includeFacets;
     if (limit !== undefined) res["limit"] = limit;
     if (offset !== undefined) res["offset"] = offset;
+    if (format !== undefined) res["format"] = format;
+    if (bm25Weights !== undefined) res["bm25Weights"] = bm25Weights;
     return res;
   }
   return val;
@@ -337,7 +351,10 @@ export const FtsSearchSchema = z.preprocess(
       .string()
       .min(1, "Query cannot be empty")
       .max(1000, "Query is too long")
-      .refine((q) => q.trim().length > 0, "Query cannot be empty")
+      .refine(
+        (q) => q.replaceAll("\x00", "").trim().length > 0,
+        "Query cannot be empty",
+      )
       .describe("Full-text search query"),
     columns: z
       .array(
@@ -416,13 +433,19 @@ export const FtsMatchInfoSchema = z.preprocess(
       .string()
       .min(1, "Query cannot be empty")
       .max(1000, "Query is too long")
-      .refine((q) => q.trim().length > 0, "Query cannot be empty")
+      .refine(
+        (q) => q.replaceAll("\x00", "").trim().length > 0,
+        "Query cannot be empty",
+      )
       .describe("Full-text search query"),
     format: z.preprocess(
       coerceEnumValues(["bm25", "rank"]),
       z.enum(["bm25", "rank"]).optional().default("bm25")
     ),
-    bm25Weights: z.array(z.number()).optional().describe("Optional weights for bm25 ranking algorithm, one per column in the FTS table"),
+    bm25Weights: z
+      .array(z.number())
+      .optional()
+      .describe("Optional weights for bm25 ranking algorithm, one per column in the FTS table"),
     includeRowData: z.preprocess(
       coerceBoolean,
       z
@@ -432,6 +455,15 @@ export const FtsMatchInfoSchema = z.preprocess(
         .describe("Include full row data in results")
     ),
     limit: z.preprocess(coerceNumber, z.number().int().nonnegative().max(1000).optional().default(100)),
+    offset: z.preprocess(
+      coerceNumber,
+      z
+        .number()
+        .int()
+        .min(0)
+        .optional()
+        .describe("Offset for pagination"),
+    ),
   }),
 );
 export type FtsMatchInfoInput = z.infer<typeof FtsMatchInfoSchema>;

@@ -404,6 +404,105 @@ describe("FTS Tools", () => {
       })) as Record<string, unknown>;
       expect(droppedExtRebuild["success"]).toBe(false);
       expect(droppedExtRebuild["code"]).toBe("TABLE_NOT_FOUND");
+
+      // Dropped external content table in ftsHeadline should also return TABLE_NOT_FOUND
+      const droppedExtHeadline = (await tools.get("sqlite_fts_headline")?.({
+        table: "ext_docs_fts",
+        query: "SQLite",
+      })) as Record<string, unknown>;
+      expect(droppedExtHeadline["success"]).toBe(false);
+      expect(droppedExtHeadline["code"]).toBe("TABLE_NOT_FOUND");
+    });
+
+    it("should validate fts_match_info and fts_headline edge cases, aliases, detail modes, and dotted columns", async () => {
+      await adapter.executeWriteQuery(
+        `CREATE VIRTUAL TABLE "dot.fts" USING fts5("col.one", ".lead")`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO "dot.fts" VALUES ('database sqlite', 'full text search')`,
+      );
+
+      // Quoted and bare dotted column names in fts_headline
+      const headQuotedCol = (await tools.get("sqlite_fts_headline")?.({
+        fts_table: '"dot.fts"',
+        search_term: "database",
+        col: '"col.one"',
+        start_sel: "[",
+        stop_sel: "]",
+        snippet_words: 5,
+        include_row_data: "true",
+      })) as Record<string, unknown>;
+      expect(headQuotedCol["success"]).toBe(true);
+      const headRows = headQuotedCol["results"] as Record<string, unknown>[];
+      expect(headRows[0]?.["headline"]).toBe("[database] sqlite");
+      expect(headRows[0]?.["col.one"]).toBe("database sqlite");
+
+      const headLeadCol = (await tools.get("sqlite_fts_headline")?.({
+        table: "dot.fts",
+        query: "search",
+        column: '".lead"',
+      })) as Record<string, unknown>;
+      expect(headLeadCol["success"]).toBe(true);
+
+      // Empty/whitespace validation and null-byte markers in fts_headline
+      for (const badInput of [
+        { table: "", query: "database" },
+        { table: "   ", query: "database" },
+        { table: "dot.fts", query: "   " },
+        { table: "dot.fts", query: "\0" },
+        { table: "dot.fts", query: "database", column: "" },
+        { table: "dot.fts", query: "database", column: "   " },
+        { table: "dot.fts", query: "database", column: '""' },
+        { table: "dot.fts", query: "database", column: "title\0" },
+        { table: "dot.fts", query: "database", startSel: "<b>\0" },
+        { table: "dot.fts", query: "database", stopSel: "</b>\0" },
+      ]) {
+        const res = (await tools.get("sqlite_fts_headline")?.(
+          badInput,
+        )) as Record<string, unknown>;
+        expect(res["success"]).toBe(false);
+        expect(res["category"]).toBe("validation");
+      }
+
+      // fts_match_info aliases, whitespace format, and empty bm25Weights validation
+      const matchAlias = (await tools.get("sqlite_fts_match_info")?.({
+        fts_table: "dot.fts",
+        search: "database",
+        scoring: " rank ",
+        weights: undefined,
+      })) as Record<string, unknown>;
+      expect(matchAlias["success"]).toBe(true);
+
+      const emptyWeights = (await tools.get("sqlite_fts_match_info")?.({
+        table: "dot.fts",
+        query: "database",
+        bm25Weights: [],
+      })) as Record<string, unknown>;
+      expect(emptyWeights["success"]).toBe(false);
+      expect(emptyWeights["code"]).toBe("VALIDATION_ERROR");
+
+      // detail=none and detail=column query restrictions in fts_match_info and fts_headline
+      await tools.get("sqlite_fts_create")?.({
+        tableName: "detail_none_fts",
+        columns: ["title", "body"],
+        detail: "none",
+      });
+      await adapter.executeWriteQuery(
+        `INSERT INTO detail_none_fts VALUES ('Database Guide', 'SQLite FTS5 indexing')`,
+      );
+      const noneColMatch = (await tools.get("sqlite_fts_match_info")?.({
+        table: "detail_none_fts",
+        query: "title:Database",
+      })) as Record<string, unknown>;
+      expect(noneColMatch["success"]).toBe(false);
+      expect(noneColMatch["category"]).toBe("validation");
+
+      const nonePhraseHead = (await tools.get("sqlite_fts_headline")?.({
+        table: "detail_none_fts",
+        query: '"SQLite FTS5"',
+      })) as Record<string, unknown>;
+      expect(nonePhraseHead["success"]).toBe(false);
+      expect(nonePhraseHead["category"]).toBe("validation");
     });
   });
 });

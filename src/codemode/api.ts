@@ -1114,6 +1114,113 @@ function normalizeParams(
     }
   }
   if (
+    methodName === "ftsMatchInfo" ||
+    scopedKey === "text.ftsMatchInfo" ||
+    methodName === "matchInfo" ||
+    scopedKey === "text.matchInfo" ||
+    methodName === "ftsMatch" ||
+    scopedKey === "text.ftsMatch"
+  ) {
+    if (args.length >= 3) {
+      const dynamicMapping: string[] = ["table", "query"];
+      const restKeys = [
+        "format",
+        "bm25Weights",
+        "limit",
+        "offset",
+        "includeRowData",
+      ];
+      for (let i = 2; i < args.length; i++) {
+        const arg = args[i];
+        if (Array.isArray(arg) && !dynamicMapping.includes("bm25Weights")) {
+          dynamicMapping.push("bm25Weights");
+        } else if (typeof arg === "string" && !dynamicMapping.includes("format")) {
+          dynamicMapping.push("format");
+        } else if (typeof arg === "number") {
+          if (!dynamicMapping.includes("limit")) {
+            dynamicMapping.push("limit");
+          } else if (!dynamicMapping.includes("offset")) {
+            dynamicMapping.push("offset");
+          } else {
+            const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+            if (fallback !== undefined) dynamicMapping.push(fallback);
+          }
+        } else if (typeof arg === "boolean" && !dynamicMapping.includes("includeRowData")) {
+          dynamicMapping.push("includeRowData");
+        } else {
+          const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
+        }
+      }
+      effectiveParamMapping = dynamicMapping;
+    }
+  }
+  if (
+    methodName === "ftsHeadline" ||
+    scopedKey === "text.ftsHeadline" ||
+    methodName === "headline" ||
+    scopedKey === "text.headline" ||
+    methodName === "ftsHighlight" ||
+    scopedKey === "text.ftsHighlight" ||
+    (groupName === "text" && methodName === "highlight") ||
+    scopedKey === "text.highlight"
+  ) {
+    if (args.length >= 3) {
+      const dynamicMapping: string[] = ["table", "query"];
+      const restKeys = [
+        "column",
+        "startSel",
+        "stopSel",
+        "snippetWords",
+        "limit",
+        "offset",
+        "includeRowData",
+      ];
+      for (let i = 2; i < args.length; i++) {
+        const arg = args[i];
+        if (typeof arg === "boolean" && !dynamicMapping.includes("includeRowData")) {
+          dynamicMapping.push("includeRowData");
+        } else if (typeof arg === "number") {
+          if (
+            dynamicMapping.includes("stopSel") &&
+            !dynamicMapping.includes("snippetWords")
+          ) {
+            dynamicMapping.push("snippetWords");
+          } else if (!dynamicMapping.includes("limit")) {
+            dynamicMapping.push("limit");
+          } else if (!dynamicMapping.includes("offset")) {
+            dynamicMapping.push("offset");
+          } else if (!dynamicMapping.includes("snippetWords")) {
+            dynamicMapping.push("snippetWords");
+          } else {
+            const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+            if (fallback !== undefined) dynamicMapping.push(fallback);
+          }
+        } else if (typeof arg === "string") {
+          const isMarkerLike = /^<[^>]+>$|^\[.*\]$|^[*_~`>|]+$/.test(arg.trim());
+          if (
+            !dynamicMapping.includes("column") &&
+            !dynamicMapping.includes("startSel") &&
+            !isMarkerLike
+          ) {
+            dynamicMapping.push("column");
+          } else if (!dynamicMapping.includes("startSel")) {
+            dynamicMapping.push("startSel");
+          } else if (!dynamicMapping.includes("stopSel")) {
+            dynamicMapping.push("stopSel");
+          } else {
+            const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+            if (fallback !== undefined) dynamicMapping.push(fallback);
+          }
+        } else {
+          const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
+        }
+      }
+      effectiveParamMapping = dynamicMapping;
+    }
+  }
+  if (
     methodName === "regexExtract" ||
     scopedKey === "text.regexExtract" ||
     (groupName === "text" && methodName === "extract") ||

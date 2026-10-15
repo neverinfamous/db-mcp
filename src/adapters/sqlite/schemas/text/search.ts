@@ -697,10 +697,84 @@ export const TextSentimentSchema = z.preprocess(
 
 const resolveTableAlias = (val: unknown): unknown => {
   if (isRecord(val)) {
-    const table = val["table"] ?? val["tableName"] ?? val["ftsTable"];
-    if (table !== undefined && val["table"] === undefined) {
-      return { ...val, table };
+    const normalized: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(val)) {
+      const camelKey = key.replace(/_([a-z])/g, (_, letter: string) =>
+        letter.toUpperCase(),
+      );
+      if (normalized[camelKey] === undefined) {
+        normalized[camelKey] = value;
+      }
     }
+    const curTable = normalized["table"];
+    const table =
+      (typeof curTable === "string" && curTable.trim() === ""
+        ? undefined
+        : curTable) ??
+      normalized["tableName"] ??
+      normalized["ftsTable"] ??
+      normalized["name"] ??
+      normalized["tbl"];
+    const curQuery = normalized["query"];
+    const query =
+      (typeof curQuery === "string" && curQuery.trim() === ""
+        ? undefined
+        : curQuery) ??
+      normalized["search"] ??
+      normalized["searchTerm"] ??
+      normalized["term"] ??
+      normalized["q"] ??
+      normalized["text"] ??
+      normalized["match"];
+    const rawCols = normalized["columns"] ?? normalized["cols"];
+    const singleFromCols =
+      Array.isArray(rawCols) && rawCols.length === 1 && typeof rawCols[0] === "string"
+        ? rawCols[0]
+        : undefined;
+    const column =
+      normalized["column"] ??
+      normalized["columnName"] ??
+      normalized["col"] ??
+      normalized["field"] ??
+      singleFromCols;
+    const startSel =
+      normalized["startSel"] ??
+      normalized["startMarker"] ??
+      normalized["openTag"] ??
+      normalized["startTag"];
+    const stopSel =
+      normalized["stopSel"] ??
+      normalized["stopMarker"] ??
+      normalized["endSel"] ??
+      normalized["closeTag"] ??
+      normalized["stopTag"];
+    const snippetWords =
+      normalized["snippetWords"] ??
+      normalized["maxWords"] ??
+      normalized["words"] ??
+      normalized["tokens"] ??
+      normalized["snippetTokens"] ??
+      normalized["contextWords"];
+    const includeRowData =
+      normalized["includeRowData"] ??
+      normalized["includeRow"] ??
+      normalized["returnRowData"] ??
+      normalized["fullRow"];
+    const limit =
+      normalized["limit"] ?? normalized["maxResults"] ?? normalized["topK"];
+    const offset = normalized["offset"] ?? normalized["skip"];
+
+    const res: Record<string, unknown> = { ...normalized };
+    if (table !== undefined) res["table"] = table;
+    if (query !== undefined) res["query"] = query;
+    if (column !== undefined) res["column"] = column;
+    if (startSel !== undefined) res["startSel"] = startSel;
+    if (stopSel !== undefined) res["stopSel"] = stopSel;
+    if (snippetWords !== undefined) res["snippetWords"] = snippetWords;
+    if (includeRowData !== undefined) res["includeRowData"] = includeRowData;
+    if (limit !== undefined) res["limit"] = limit;
+    if (offset !== undefined) res["offset"] = offset;
+    return res;
   }
   return val;
 };
@@ -708,23 +782,39 @@ const resolveTableAlias = (val: unknown): unknown => {
 export const FtsHeadlineSchema = z.preprocess(
   resolveTableAlias,
   z.object({
-    table: z.string().describe("FTS5 table name"),
+    table: z
+      .string()
+      .min(1, "Table name is required")
+      .refine((t) => t.trim().length > 0, "Table name cannot be empty")
+      .describe("FTS5 table name"),
     tableName: z.string().optional().describe("Alias for table"),
     ftsTable: z.string().optional().describe("Alias for table"),
-    query: z.string().min(1, "Query cannot be empty").max(1000, "Query is too long").describe("Full-text search query"),
+    query: z
+      .string()
+      .min(1, "Query cannot be empty")
+      .max(1000, "Query is too long")
+      .refine(
+        (q) => q.replaceAll("\x00", "").trim().length > 0,
+        "Query cannot be empty",
+      )
+      .describe("Full-text search query"),
     column: z
       .string()
+      .min(1, "Column name cannot be empty")
+      .refine((c) => c.trim().length > 0, "Column name cannot be empty")
       .optional()
       .describe("Specific FTS column to highlight (default: column 0)"),
     startSel: z
       .string()
       .max(100, "Marker too long")
+      .refine((s) => !s.includes("\x00"), "Marker cannot contain null bytes")
       .optional()
       .default("<b>")
       .describe("Start highlight marker"),
     stopSel: z
       .string()
       .max(100, "Marker too long")
+      .refine((s) => !s.includes("\x00"), "Marker cannot contain null bytes")
       .optional()
       .default("</b>")
       .describe("Stop highlight marker"),
@@ -740,6 +830,15 @@ export const FtsHeadlineSchema = z.preprocess(
         .describe("Number of context words around match for snippet() (1-64)"),
     ),
     limit: z.preprocess(coerceNumber, z.number().int().nonnegative().max(1000).optional().default(100)),
+    offset: z.preprocess(
+      coerceNumber,
+      z
+        .number()
+        .int()
+        .min(0)
+        .optional()
+        .describe("Offset for pagination"),
+    ),
     includeRowData: z.preprocess(
       coerceBoolean,
       z
