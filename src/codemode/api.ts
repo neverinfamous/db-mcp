@@ -1134,6 +1134,27 @@ function normalizeParams(
   }
 
   if (
+    methodName === "statsCorrelation" ||
+    scopedKey === "stats.statsCorrelation" ||
+    methodName === "correlation" ||
+    scopedKey === "stats.correlation" ||
+    methodName === "correlate" ||
+    scopedKey === "stats.correlate" ||
+    methodName === "corr" ||
+    scopedKey === "stats.corr"
+  ) {
+    if (
+      args.length >= 2 &&
+      Array.isArray(args[1]) &&
+      args[1].length === 2 &&
+      typeof args[1][0] === "string" &&
+      typeof args[1][1] === "string"
+    ) {
+      effectiveParamMapping = ["table", "columns", "conditions"];
+    }
+  }
+
+  if (
     methodName === "dateAdd" ||
     scopedKey === "core.dateAdd" ||
     methodName === "addDate" ||
@@ -2390,6 +2411,15 @@ function normalizeParams(
                     "numBuckets",
                     "bins",
                     "bucketCount",
+                    "percentiles",
+                    "percentile",
+                    "p",
+                    "col1",
+                    "col2",
+                    "columnName1",
+                    "columnName2",
+                    "xColumn",
+                    "yColumn",
                     "allowExpressions",
                     "expressions",
                     "rawExpression",

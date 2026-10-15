@@ -281,6 +281,59 @@ describe("Statistics Tools", () => {
       expect(result.success).toBe(true);
       expect(result.percentiles[0].value).toBeNull();
     });
+
+    it("should resolve dotted table and column names, aliases, and single percentile numbers", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "dot.perc" ("my.val" REAL, "tag.col" TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO "dot.perc" VALUES (10, 'a'), (20, 'a'), (30, 'b')`,
+      );
+
+      const result = (await tools.get("sqlite_stats_percentile")?.({
+        name: "dot.perc",
+        col: "my.val",
+        percentile: 50,
+        filter: [{ column: "tag.col", operator: "=", value: "a" }],
+      })) as {
+        success: boolean;
+        count: number;
+        percentiles: { percentile: number; value: number }[];
+      };
+
+      expect(result.success).toBe(true);
+      expect(result.count).toBe(2);
+      expect(result.percentiles).toEqual([{ percentile: 50, value: 10 }]);
+    });
+
+    it("should reject empty percentiles array and hex strings", async () => {
+      const emptyRes = (await tools.get("sqlite_stats_percentile")?.({
+        table: "sales",
+        column: "price",
+        percentiles: [],
+      })) as { success: boolean; code: string };
+      expect(emptyRes.success).toBe(false);
+      expect(emptyRes.code).toBe("VALIDATION_ERROR");
+
+      const hexRes = (await tools.get("sqlite_stats_percentile")?.({
+        table: "sales",
+        column: "price",
+        percentiles: ["0x10"],
+      })) as { success: boolean; code: string };
+      expect(hexRes.success).toBe(false);
+      expect(hexRes.code).toBe("VALIDATION_ERROR");
+    });
+
+    it("should validate condition columns in sqlite_stats_percentile", async () => {
+      const badCond = (await tools.get("sqlite_stats_percentile")?.({
+        table: "sales",
+        column: "price",
+        percentiles: [50],
+        conditions: [{ column: "nonexistent_col", operator: "=", value: 1 }],
+      })) as { success: boolean; code: string };
+      expect(badCond.success).toBe(false);
+      expect(badCond.code).toBe("COLUMN_NOT_FOUND");
+    });
   });
 
   describe("sqlite_stats_correlation", () => {
@@ -296,6 +349,76 @@ describe("Statistics Tools", () => {
 
       expect(result.success).toBe(true);
       expect(typeof result.correlation).toBe("number");
+    });
+
+    it("should resolve dotted identifiers, parameter aliases, and columns tuple", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "dot.corr" ("my.x" REAL, "my.y" REAL, "tag.col" TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO "dot.corr" VALUES (10, 20, 'a'), (20, 40, 'a'), (30, 60, 'b')`,
+      );
+
+      const res1 = (await tools.get("sqlite_stats_correlation")?.({
+        name: "dot.corr",
+        xColumn: "my.x",
+        yColumn: "my.y",
+        filter: [{ column: "tag.col", operator: "=", value: "a" }],
+      })) as { success: boolean; n: number; correlation: number };
+      expect(res1.success).toBe(true);
+      expect(res1.n).toBe(2);
+      expect(res1.correlation).toBe(1);
+
+      const res2 = (await tools.get("sqlite_stats_correlation")?.({
+        table: "dot.corr",
+        columns: ["my.x", "my.y"],
+      })) as { success: boolean; n: number; correlation: number };
+      expect(res2.success).toBe(true);
+      expect(res2.n).toBe(3);
+      expect(res2.correlation).toBe(1);
+    });
+
+    it("should reject quoted and table-qualified non-numeric columns", async () => {
+      const quotedRes = (await tools.get("sqlite_stats_correlation")?.({
+        table: "sales",
+        column1: '"product"',
+        column2: "price",
+      })) as { success: boolean; code: string };
+      expect(quotedRes.success).toBe(false);
+      expect(quotedRes.code).toBe("VALIDATION_ERROR");
+
+      const qualRes = (await tools.get("sqlite_stats_correlation")?.({
+        table: "sales",
+        column1: "sales.product",
+        column2: "price",
+      })) as { success: boolean; code: string };
+      expect(qualRes.success).toBe(false);
+      expect(qualRes.code).toBe("VALIDATION_ERROR");
+    });
+
+    it("should handle extreme float magnitudes without overflow or underflow", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE extreme_corr (big_x REAL, big_y REAL, tiny_x REAL, tiny_y REAL)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO extreme_corr VALUES (1e200, 2e200, 1e-200, -2e-200), (2e200, 4e200, 2e-200, -4e-200), (3e200, 6e200, 3e-200, -6e-200)",
+      );
+
+      const bigRes = (await tools.get("sqlite_stats_correlation")?.({
+        table: "extreme_corr",
+        column1: "big_x",
+        column2: "big_y",
+      })) as { success: boolean; correlation: number };
+      expect(bigRes.success).toBe(true);
+      expect(bigRes.correlation).toBe(1);
+
+      const tinyRes = (await tools.get("sqlite_stats_correlation")?.({
+        table: "extreme_corr",
+        column1: "tiny_x",
+        column2: "tiny_y",
+      })) as { success: boolean; correlation: number };
+      expect(tinyRes.success).toBe(true);
+      expect(tinyRes.correlation).toBe(-1);
     });
   });
 

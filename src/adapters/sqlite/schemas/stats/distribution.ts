@@ -4,9 +4,27 @@ import { ErrorFieldsMixin } from "../error-mixin.js";
 
 const coerceNumber = (val: unknown): unknown => {
   if (typeof val === "string") {
-    if (val.trim() === "") return undefined;
-    const num = Number(val);
-    return isNaN(num) ? val : num;
+    const trimmed = val.trim();
+    if (trimmed === "") return undefined;
+    if (/^0[xbo]/i.test(trimmed)) return val;
+    const num = Number(trimmed);
+    return Number.isFinite(num) ? num : val;
+  }
+  return val;
+};
+
+const coercePercentiles = (val: unknown): unknown => {
+  if (typeof val === "number" && Number.isFinite(val)) {
+    return [val];
+  }
+  if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (trimmed !== "" && !/^0[xbo]/i.test(trimmed)) {
+      const num = Number(trimmed);
+      if (Number.isFinite(num)) {
+        return [num];
+      }
+    }
   }
   return val;
 };
@@ -92,7 +110,15 @@ export const PercentileSchema = z.object({
   tableName: z.string().trim().min(1).optional().describe("Alias for table name"),
   column: z.string().trim().min(1).describe("Numeric column"),
   columnName: z.string().trim().min(1).optional().describe("Alias for column name"),
-  percentiles: z.array(z.preprocess(coerceNumber, z.number().min(0).max(100))).max(100).describe("Percentiles to compute"),
+  percentiles: z
+    .preprocess(
+      coercePercentiles,
+      z
+        .array(z.preprocess(coerceNumber, z.number().min(0).max(100)))
+        .min(1)
+        .max(100),
+    )
+    .describe("Percentiles to compute"),
   conditions: z
     .preprocess(
       normalizeConditions,
