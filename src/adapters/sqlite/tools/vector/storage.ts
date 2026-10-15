@@ -347,12 +347,31 @@ export async function validateDimensions(
   );
   
   if (pragmaResult.rows) {
-    const dimsCol = pragmaResult.rows.find((r: Record<string, unknown>) => typeof r['name'] === 'string' && r['name'].toLowerCase() === 'dimensions');
+    const hasStandardVectorCol = pragmaResult.rows.some(
+      (r: Record<string, unknown>) =>
+        typeof r["name"] === "string" && r["name"].toLowerCase() === "vector",
+    );
+    const dimsAppliesToCol =
+      !rawVectorCol ||
+      rawVectorCol.toLowerCase() === "vector" ||
+      !hasStandardVectorCol;
+    const dimsCol = dimsAppliesToCol
+      ? pragmaResult.rows.find(
+          (r: Record<string, unknown>) =>
+            typeof r["name"] === "string" &&
+            r["name"].toLowerCase() === "dimensions",
+        )
+      : undefined;
     if (dimsCol) {
       hasDimsColumn = true;
-      if (dimsCol['dflt_value'] !== undefined && dimsCol['dflt_value'] !== null) {
+      if (dimsCol["dflt_value"] !== undefined && dimsCol["dflt_value"] !== null) {
         // dflt_value might be a string like "'3'" or "3"
-        const dfltValueStr = typeof dimsCol['dflt_value'] === 'string' ? dimsCol['dflt_value'] : typeof dimsCol['dflt_value'] === 'number' ? dimsCol['dflt_value'].toString() : '';
+        const dfltValueStr =
+          typeof dimsCol["dflt_value"] === "string"
+            ? dimsCol["dflt_value"]
+            : typeof dimsCol["dflt_value"] === "number"
+              ? dimsCol["dflt_value"].toString()
+              : "";
         const defaultMatch = /^\s*'?(\d+)'?\s*$/.exec(dfltValueStr);
         if (defaultMatch?.[1]) {
           expectedDims = parseInt(defaultMatch[1], 10);
@@ -363,13 +382,13 @@ export async function validateDimensions(
 
   // Try DDL-based check first (works even on empty tables)
   let ddlSql: string | undefined;
-  if (schema && schema.toLowerCase() !== 'main' && schema.toLowerCase() !== 'temp') {
+  if (schema && schema.toLowerCase() !== "main" && schema.toLowerCase() !== "temp") {
     const ddlResult = await adapter.executeReadQuery(
       `SELECT sql FROM ${quoteSingleIdentifier(schema)}.sqlite_master WHERE type='table' AND name COLLATE NOCASE = ?`,
       [table],
     );
     ddlSql = rowStringOrNull(ddlResult.rows?.[0], "sql") ?? undefined;
-  } else if (schema?.toLowerCase() === 'temp') {
+  } else if (schema?.toLowerCase() === "temp") {
     const ddlResult = await adapter.executeReadQuery(
       `SELECT sql FROM sqlite_temp_master WHERE type='table' AND name COLLATE NOCASE = ?`,
       [table],
@@ -385,25 +404,36 @@ export async function validateDimensions(
 
   if (ddlSql) {
     if (expectedDims === undefined && rawVectorCol) {
-      const escapedCol = rawVectorCol.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const typeMatch = new RegExp(`(?:"|'|\\[|\`)?${escapedCol}(?:"|'|\\]|\`)?\\s+(?:FLOAT32|FLOAT|NUMERIC|VECTOR)\\s*\\(\\s*(\\d+)\\s*\\)`, 'i').exec(ddlSql);
+      const escapedCol = rawVectorCol.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const typeMatch = new RegExp(
+        `(?:"|'|\\[|\`)?${escapedCol}(?:"|'|\\]|\`)?\\s+(?:FLOAT32|FLOAT|NUMERIC|VECTOR)\\s*\\(\\s*(\\d+)\\s*\\)`,
+        "i",
+      ).exec(ddlSql);
       if (typeMatch?.[1]) {
         expectedDims = parseInt(typeMatch[1], 10);
       }
     }
   }
 
-  // Fallback: check existing row data (only if column exists)
-  if (expectedDims === undefined && hasDimsColumn) {
+  // Fallback: check existing row data (only if column exists and no custom vectorColumn was specified)
+  if (expectedDims === undefined && hasDimsColumn && !rawVectorCol) {
     try {
       const dimCheck = await adapter.executeReadQuery(
-        `SELECT dimensions FROM ${quotedTable} WHERE dimensions IS NOT NULL LIMIT 1`,
+        `SELECT DISTINCT dimensions FROM ${quotedTable} WHERE dimensions IS NOT NULL LIMIT 2`,
       );
+      if (dimCheck.rows && dimCheck.rows.length > 1) {
+        return {
+          hasDimsColumn,
+          inferred: false,
+          uniform: false,
+        };
+      }
       const rowDimsVal = dimCheck.rows?.[0]?.["dimensions"];
       if (rowDimsVal !== undefined && rowDimsVal !== null) {
         const parsedDim = Number(rowDimsVal);
         if (Number.isFinite(parsedDim) && parsedDim > 0) {
           expectedDims = Math.floor(parsedDim);
+          inferred = true;
         }
       }
     } catch {

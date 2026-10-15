@@ -1,6 +1,13 @@
-import { euclideanDistance, dotProduct, cosineSimilarity , getJsonArrayValidCondition } from "./helpers.js";
-import { normalizeVector, parseVector, vectorMagnitude } from "./helpers.js";
-import { validateDimensions } from "./storage.js";
+import {
+  euclideanDistance,
+  dotProduct,
+  cosineSimilarity,
+  getJsonArrayValidCondition,
+  normalizeVector,
+  parseVector,
+  vectorMagnitude,
+} from "./helpers.js";
+import { validateDimensions, resolveVectorTableTarget } from "./storage.js";
 /**
  * Vector Metadata Tool Implementations
  *
@@ -13,8 +20,25 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { quoteIdentifier, quoteSingleIdentifier, parseTableReference } from "../../../../utils/index.js";
-import { formatHandlerError, ValidationError, ResourceNotFoundError } from "../../../../utils/errors/index.js";
+import {
+  quoteIdentifier,
+  quoteSingleIdentifier,
+  parseTableReference,
+  unquoteIdentifier,
+} from "../../../../utils/index.js";
+import {
+  buildWhereClause,
+  getWhereClause,
+} from "../../../../utils/where-clause.js";
+import {
+  formatHandlerError,
+  ValidationError,
+  ResourceNotFoundError,
+} from "../../../../utils/errors/index.js";
+import {
+  quoteTableColumn,
+  normalizeConvenienceConditions,
+} from "../core/convenience.js";
 import {
   VectorCountOutputSchema,
   VectorStatsOutputSchema,
@@ -47,29 +71,72 @@ export function createVectorCountTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         const input = VectorCountSchema.parse(params);
 
-        // Validate and quote table name
-        const table = quoteIdentifier(input.table);
+        // Validate and quote table and optional vectorColumn (supports literal dotted tables and quoted/qualified columns)
+        const resolvedTable = await resolveVectorTableTarget(
+          adapter,
+          input.table,
+        );
+        const table = resolvedTable.safeTable;
+        const vc =
+          input.vectorColumn !== undefined
+            ? quoteTableColumn(input.vectorColumn, resolvedTable.table)
+            : undefined;
+        const rawVectorCol =
+          vc !== undefined ? unquoteIdentifier(vc) : undefined;
 
         let sql = `SELECT COUNT(*) as count FROM ${table}`;
+        const whereParts: string[] = [];
+
         if (input.dimensions !== undefined) {
-          // Verify table has a dimensions column before querying
-          const dims = await validateDimensions(adapter, input.table, table, input.vectorColumn);
-          if (dims.hasDimsColumn) {
-            sql += ` WHERE dimensions = ${input.dimensions}`;
-            if (input.vectorColumn) {
-              const vc = quoteSingleIdentifier(input.vectorColumn);
-              sql += ` AND CASE WHEN ${getJsonArrayValidCondition(vc)} THEN json_array_length(${vc}) = ${input.dimensions} AND NOT EXISTS (SELECT 1 FROM json_each(${vc}) WHERE type NOT IN ('integer', 'real')) WHEN typeof(${vc}) = 'blob' THEN length(${vc}) = ${input.dimensions * 4} ELSE 0 END`;
-            }
-          } else if (input.vectorColumn) {
-            const vc = quoteSingleIdentifier(input.vectorColumn);
-            sql += ` WHERE CASE WHEN ${getJsonArrayValidCondition(vc)} THEN json_array_length(${vc}) = ${input.dimensions} AND NOT EXISTS (SELECT 1 FROM json_each(${vc}) WHERE type NOT IN ('integer', 'real')) WHEN typeof(${vc}) = 'blob' THEN length(${vc}) = ${input.dimensions * 4} ELSE 0 END`;
+          if (vc !== undefined) {
+            whereParts.push(
+              `CASE WHEN ${getJsonArrayValidCondition(vc)} THEN json_array_length(${vc}) = ${input.dimensions} AND NOT EXISTS (SELECT 1 FROM json_each(${vc}) WHERE type NOT IN ('integer', 'real')) WHEN typeof(${vc}) = 'blob' THEN length(${vc}) = ${input.dimensions * 4} ELSE 0 END`,
+            );
           } else {
-            throw new ValidationError(`Cannot filter by dimensions: table '${input.table}' does not have a 'dimensions' column and 'vectorColumn' was not provided`);
+            // Verify table has a dimensions column before querying
+            const dims = await validateDimensions(
+              adapter,
+              input.table,
+              table,
+              rawVectorCol,
+            );
+            if (dims.hasDimsColumn) {
+              whereParts.push(`dimensions = ${input.dimensions}`);
+            } else {
+              // Ensure table actually exists so missing tables report TABLE_NOT_FOUND
+              await adapter.executeReadQuery(`SELECT 1 FROM ${table} LIMIT 0`);
+              throw new ValidationError(
+                `Cannot filter by dimensions: table '${input.table}' does not have a 'dimensions' column and 'vectorColumn' was not provided`,
+              );
+            }
           }
-        } else if (input.vectorColumn) {
-          const vc = quoteSingleIdentifier(input.vectorColumn);
-          sql += ` WHERE CASE WHEN ${getJsonArrayValidCondition(vc)} THEN json_array_length(${vc}) > 0 AND NOT EXISTS (SELECT 1 FROM json_each(${vc}) WHERE type NOT IN ('integer', 'real')) WHEN typeof(${vc}) = 'blob' THEN length(${vc}) % 4 = 0 AND length(${vc}) > 0 ELSE 0 END`;
+        } else if (vc !== undefined) {
+          whereParts.push(
+            `CASE WHEN ${getJsonArrayValidCondition(vc)} THEN json_array_length(${vc}) > 0 AND NOT EXISTS (SELECT 1 FROM json_each(${vc}) WHERE type NOT IN ('integer', 'real')) WHEN typeof(${vc}) = 'blob' THEN length(${vc}) % 4 = 0 AND length(${vc}) > 0 ELSE 0 END`,
+          );
         }
+
+        if (input.conditions || input.whereClause) {
+          const normalizedConditions = input.conditions
+            ? normalizeConvenienceConditions(
+                input.conditions,
+                resolvedTable.table,
+              )
+            : undefined;
+          const { sql: whereSql, params: whereParams } = buildWhereClause(
+            normalizedConditions,
+            getWhereClause(input),
+          );
+          if (whereSql !== "") {
+            whereParts.push(`(${whereSql})`);
+            queryParams.push(...whereParams);
+          }
+        }
+
+        if (whereParts.length > 0) {
+          sql += ` WHERE ${whereParts.join(" AND ")}`;
+        }
+
         const result = await adapter.executeReadQuery(sql, queryParams);
 
         return {
@@ -100,15 +167,27 @@ export function createVectorStatsTool(adapter: SqliteAdapter): ToolDefinition {
         const input = VectorStatsSchema.parse(params);
         const queryParams: unknown[] = [];
 
-        // Validate and quote identifiers
-        const table = quoteIdentifier(input.table);
-        const vectorColumn = quoteSingleIdentifier(input.vectorColumn);
-        const condition = `CASE WHEN ${getJsonArrayValidCondition(vectorColumn)} THEN json_array_length(${vectorColumn}) > 0 AND NOT EXISTS (SELECT 1 FROM json_each(${vectorColumn}) WHERE type NOT IN ('integer', 'real')) WHEN typeof(${vectorColumn}) = 'blob' THEN length(${vectorColumn}) % 4 = 0 AND length(${vectorColumn}) > 0 ELSE 0 END`;
+        // Validate and quote identifiers (supports literal dotted tables and quoted/qualified columns)
+        const resolvedTable = await resolveVectorTableTarget(
+          adapter,
+          input.table,
+        );
+        const table = resolvedTable.safeTable;
+        const vectorColumn = quoteTableColumn(
+          input.vectorColumn,
+          resolvedTable.table,
+        );
+        const rawVectorCol = unquoteIdentifier(vectorColumn);
 
         // Get expected dimensions first
         let expectedDims: number | undefined;
         try {
-          const dims = await validateDimensions(adapter, input.table, table, input.vectorColumn);
+          const dims = await validateDimensions(
+            adapter,
+            input.table,
+            table,
+            rawVectorCol,
+          );
           if (dims.expectedDims !== undefined && !dims.inferred) {
             expectedDims = dims.expectedDims;
           }
@@ -116,8 +195,32 @@ export function createVectorStatsTool(adapter: SqliteAdapter): ToolDefinition {
           // Ignore validation errors, fall back to inferring dimensions
         }
 
-        // Get sample of vectors
-        const sql = `SELECT CASE WHEN ${getJsonArrayValidCondition(vectorColumn)} THEN json(${vectorColumn}) ELSE ${vectorColumn} END as _vec FROM ${table} WHERE ${condition} LIMIT ${input.sampleSize}`;
+        const condition =
+          expectedDims !== undefined
+            ? `CASE WHEN ${getJsonArrayValidCondition(vectorColumn)} THEN json_array_length(${vectorColumn}) = ${expectedDims} AND NOT EXISTS (SELECT 1 FROM json_each(${vectorColumn}) WHERE type NOT IN ('integer', 'real')) WHEN typeof(${vectorColumn}) = 'blob' THEN length(${vectorColumn}) = ${expectedDims * 4} ELSE 0 END`
+            : `CASE WHEN ${getJsonArrayValidCondition(vectorColumn)} THEN json_array_length(${vectorColumn}) > 0 AND NOT EXISTS (SELECT 1 FROM json_each(${vectorColumn}) WHERE type NOT IN ('integer', 'real')) WHEN typeof(${vectorColumn}) = 'blob' THEN length(${vectorColumn}) % 4 = 0 AND length(${vectorColumn}) > 0 ELSE 0 END`;
+
+        const whereParts: string[] = [condition];
+        if (input.conditions || input.whereClause) {
+          const normalizedConditions = input.conditions
+            ? normalizeConvenienceConditions(
+                input.conditions,
+                resolvedTable.table,
+              )
+            : undefined;
+          const { sql: whereSql, params: whereParams } = buildWhereClause(
+            normalizedConditions,
+            getWhereClause(input),
+          );
+          if (whereSql !== "") {
+            whereParts.push(`(${whereSql})`);
+            queryParams.push(...whereParams);
+          }
+        }
+
+        // Fetch sample of vectors (allowing headroom in case binary BLOBs contain non-finite floats)
+        const fetchLimit = Math.min(input.sampleSize * 2, 100000);
+        const sql = `SELECT CASE WHEN ${getJsonArrayValidCondition(vectorColumn)} THEN json(${vectorColumn}) ELSE ${vectorColumn} END as _vec FROM ${table} WHERE ${whereParts.join(" AND ")} LIMIT ${fetchLimit}`;
         const result = await adapter.executeReadQuery(sql, queryParams);
 
         let validCount = 0;
@@ -129,7 +232,7 @@ export function createVectorStatsTool(adapter: SqliteAdapter): ToolDefinition {
 
         const rows = result.rows ?? [];
 
-        for (let i = 0; i < rows.length; i++) {
+        for (let i = 0; i < rows.length && validCount < input.sampleSize; i++) {
           if (i > 0 && i % 500 === 0) {
             await new Promise((resolve) => setTimeout(resolve, 0));
           }
@@ -138,17 +241,17 @@ export function createVectorStatsTool(adapter: SqliteAdapter): ToolDefinition {
           try {
             const rawVector = row["_vec"];
             const v = parseVector(rawVector);
-            
+
             if (expectedDims !== undefined && v.length !== expectedDims) {
               continue; // Skip vectors that don't match the expected schema dimension
             }
-            
+
             if (inferredDims === null) {
               inferredDims = v.length;
             } else if (inferredDims !== v.length) {
               uniformDims = false;
             }
-            
+
             const mag = vectorMagnitude(v);
             if (Number.isFinite(mag)) {
               validCount++;

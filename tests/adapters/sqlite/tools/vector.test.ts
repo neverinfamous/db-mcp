@@ -720,6 +720,118 @@ describe("Vector Tools", () => {
       expect(delRes.deleted).toBe(1);
     });
   });
+
+  describe("sqlite_vector_count and sqlite_vector_stats hardening", () => {
+    it("should support unquoted dotted tables, dotted/quoted/qualified vectorColumn, default vectorColumn in stats, and WHERE conditions", async () => {
+      await tools.get("sqlite_vector_create_table")?.({
+        tableName: "count_stats.vec_tbl",
+        dimensions: 3,
+        additionalColumns: [
+          { name: "my.vec", type: "ANY" },
+          { name: "category", type: "TEXT" },
+        ],
+      });
+
+      await tools.get("sqlite_vector_batch_store")?.({
+        table: "count_stats.vec_tbl",
+        items: [
+          {
+            id: 1,
+            vector: [3, 4, 0],
+            metadata: { "my.vec": "[1, 0, 0]", category: "A" },
+          },
+          {
+            id: 2,
+            vector: [0, 6, 8],
+            metadata: { "my.vec": "[0, 1, 0, 0]", category: "B" },
+          },
+          {
+            id: 3,
+            vector: [0, 0, 5],
+            metadata: { "my.vec": '{"not": "an_array"}', category: "A" },
+          },
+        ],
+      });
+
+      // Count with unquoted dotted table and WHERE conditions
+      const countCond = (await tools.get("sqlite_vector_count")?.({
+        table: "count_stats.vec_tbl",
+        conditions: [{ column: "category", operator: "=", value: "A" }],
+      })) as { success: boolean; count: number };
+      expect(countCond.success).toBe(true);
+      expect(countCond.count).toBe(2);
+
+      // Count on custom dotted vectorColumn (ignores JSON object row 3)
+      const countCustomVec = (await tools.get("sqlite_vector_count")?.({
+        table: "count_stats.vec_tbl",
+        vectorColumn: '"count_stats.vec_tbl"."my.vec"',
+      })) as { success: boolean; count: number };
+      expect(countCustomVec.success).toBe(true);
+      expect(countCustomVec.count).toBe(2);
+
+      // Count on custom dotted vectorColumn filtered by 4 dimensions
+      const countCustomDims = (await tools.get("sqlite_vector_count")?.({
+        table: "count_stats.vec_tbl",
+        vectorColumn: "my.vec",
+        dimensions: 4,
+      })) as { success: boolean; count: number };
+      expect(countCustomDims.success).toBe(true);
+      expect(countCustomDims.count).toBe(1);
+
+      // Stats with omitted vectorColumn (defaults to 'vector') and unquoted dotted table
+      const statsDefault = (await tools.get("sqlite_vector_stats")?.({
+        table: "count_stats.vec_tbl",
+      })) as {
+        success: boolean;
+        sampleSize: number;
+        dimensions: number;
+        magnitudeStats: { min: number; max: number; avg: number };
+      };
+      expect(statsDefault.success).toBe(true);
+      expect(statsDefault.sampleSize).toBe(3);
+      expect(statsDefault.dimensions).toBe(3);
+      expect(statsDefault.magnitudeStats.min).toBeCloseTo(5);
+      expect(statsDefault.magnitudeStats.max).toBeCloseTo(10);
+
+      // Stats on secondary column with mixed dimensions (3D and 4D) -> dimensions is undefined
+      const statsMixed = (await tools.get("sqlite_vector_stats")?.({
+        table: "count_stats.vec_tbl",
+        vectorColumn: '"my.vec"',
+      })) as {
+        success: boolean;
+        sampleSize: number;
+        dimensions?: number;
+        magnitudeStats: { min: number; max: number; avg: number };
+      };
+      expect(statsMixed.success).toBe(true);
+      expect(statsMixed.sampleSize).toBe(2);
+      expect(statsMixed.dimensions).toBeUndefined();
+      expect(statsMixed.magnitudeStats.min).toBeCloseTo(1);
+      expect(statsMixed.magnitudeStats.max).toBeCloseTo(1);
+    });
+
+    it("should return TABLE_NOT_FOUND for nonexistent table with dimensions filter, and INVALID_IDENTIFIER for empty/whitespace identifiers", async () => {
+      const missingTblDims = (await tools.get("sqlite_vector_count")?.({
+        table: "nonexistent_vec_table_xyz",
+        dimensions: 3,
+      })) as { success: boolean; code?: string };
+      expect(missingTblDims.success).toBe(false);
+      expect(missingTblDims.code).toBe("TABLE_NOT_FOUND");
+
+      const emptyVecCol = (await tools.get("sqlite_vector_count")?.({
+        table: "nonexistent_vec_table_xyz",
+        vectorColumn: "",
+      })) as { success: boolean; code?: string };
+      expect(emptyVecCol.success).toBe(false);
+      expect(emptyVecCol.code).toBe("INVALID_IDENTIFIER");
+
+      const wsTblStats = (await tools.get("sqlite_vector_stats")?.({
+        table: "   ",
+      })) as { success: boolean; code?: string };
+      expect(wsTblStats.success).toBe(false);
+      expect(wsTblStats.code).toBe("INVALID_IDENTIFIER");
+    });
+  });
 });
 
 

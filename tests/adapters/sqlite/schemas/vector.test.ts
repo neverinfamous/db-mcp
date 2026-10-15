@@ -3,6 +3,7 @@ import {
   VectorStoreSchema,
   VectorBatchStoreSchema,
   VectorCountSchema,
+  VectorStatsSchema,
   VectorDeleteSchema,
   VectorCreateTableSchema,
   VectorGetSchema,
@@ -172,5 +173,33 @@ describe("Vector Schemas Coercion", () => {
     expect(distResult2.vector1).toEqual([1, 2]);
     expect(distResult2.vector2).toEqual([3, 4]);
     expect(distResult2.metric).toBe("cosine");
+
+    // VectorCountSchema: name -> table, embeddingColumn -> vectorColumn, dims -> dimensions
+    const countResult = VectorCountSchema.parse({
+      name: "alias_count",
+      embeddingColumn: "emb",
+      dims: "8",
+      conditions: [{ column: "category", operator: "=", value: "tech" }],
+    });
+    expect(countResult.table).toBe("alias_count");
+    expect(countResult.vectorColumn).toBe("emb");
+    expect(countResult.dimensions).toBe(8);
+    expect(countResult.conditions).toHaveLength(1);
+
+    // VectorStatsSchema: default vectorColumn ("vector") and aliases
+    const statsDefault = VectorStatsSchema.parse({
+      table: "default_stats_tbl",
+    });
+    expect(statsDefault.vectorColumn).toBe("vector");
+    expect(statsDefault.sampleSize).toBe(100);
+
+    const statsAliases = VectorStatsSchema.parse({
+      name: "alias_stats",
+      col: "embedding",
+      limit: "25",
+    });
+    expect(statsAliases.table).toBe("alias_stats");
+    expect(statsAliases.vectorColumn).toBe("embedding");
+    expect(statsAliases.sampleSize).toBe(25);
   });
 });

@@ -218,12 +218,12 @@ import { isJsonbSupported } from "../../json-utils.js";
 
 /**
  * Get the SQL condition to check if a value is a valid JSON array, handling SQLite < 3.45.0
- * In 3.45.0+, json_valid(col, 9) is supported (1 | 8 = valid JSON + Array).
+ * In 3.45.0+, json_valid(col, 9) checks RFC-8259 JSON or JSONB, combined with json_type(col) = 'array'.
  * In < 3.45.0, we must use json_valid(col) AND json_type(col) = 'array'.
  */
 export function getJsonArrayValidCondition(col: string): string {
   if (isJsonbSupported()) {
-    return `json_valid(${col}, 9)`;
+    return `(CASE WHEN json_valid(${col}, 9) THEN json_type(${col}) = 'array' ELSE 0 END)`;
   }
-  return `(json_valid(${col}) AND json_type(${col}) = 'array')`;
+  return `(CASE WHEN json_valid(${col}) THEN json_type(${col}) = 'array' ELSE 0 END)`;
 }

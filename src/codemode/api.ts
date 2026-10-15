@@ -4472,6 +4472,83 @@ function normalizeParams(
     }
   }
 
+  if (
+    (groupName === "vector" && methodName === "count") ||
+    scopedKey === "vector.count" ||
+    methodName === "vectorCount" ||
+    scopedKey === "vector.vectorCount"
+  ) {
+    const isNumericArg = (v: unknown): boolean =>
+      typeof v === "number" ||
+      (typeof v === "string" &&
+        v.trim() !== "" &&
+        !/^0[xbo]/i.test(v.trim()) &&
+        Number.isFinite(Number(v.trim())));
+    const isWhereCond = (v: unknown): boolean =>
+      Array.isArray(v) ||
+      (isRecord(v) && ("column" in v || "field" in v) && "operator" in v);
+    if (args.length >= 2) {
+      const dynamicMapping: string[] = ["table"];
+      for (let i = 1; i < args.length; i++) {
+        const arg = args[i];
+        if (isNumericArg(arg) && !dynamicMapping.includes("dimensions")) {
+          dynamicMapping.push("dimensions");
+        } else if (isWhereCond(arg) && !dynamicMapping.includes("conditions")) {
+          dynamicMapping.push("conditions");
+        } else if (
+          typeof arg === "string" &&
+          !dynamicMapping.includes("vectorColumn")
+        ) {
+          dynamicMapping.push("vectorColumn");
+        } else if (!dynamicMapping.includes("dimensions")) {
+          dynamicMapping.push("dimensions");
+        } else if (!dynamicMapping.includes("vectorColumn")) {
+          dynamicMapping.push("vectorColumn");
+        }
+      }
+      effectiveParamMapping = dynamicMapping;
+    }
+  }
+
+  if (
+    (groupName === "vector" && methodName === "stats") ||
+    scopedKey === "vector.stats" ||
+    methodName === "vectorStats" ||
+    scopedKey === "vector.vectorStats" ||
+    (groupName !== "monitoring" && methodName === "stats")
+  ) {
+    const isNumericArg = (v: unknown): boolean =>
+      typeof v === "number" ||
+      (typeof v === "string" &&
+        v.trim() !== "" &&
+        !/^0[xbo]/i.test(v.trim()) &&
+        Number.isFinite(Number(v.trim())));
+    const isWhereCond = (v: unknown): boolean =>
+      Array.isArray(v) ||
+      (isRecord(v) && ("column" in v || "field" in v) && "operator" in v);
+    if (args.length >= 2) {
+      const dynamicMapping: string[] = ["table"];
+      for (let i = 1; i < args.length; i++) {
+        const arg = args[i];
+        if (isNumericArg(arg) && !dynamicMapping.includes("sampleSize")) {
+          dynamicMapping.push("sampleSize");
+        } else if (isWhereCond(arg) && !dynamicMapping.includes("conditions")) {
+          dynamicMapping.push("conditions");
+        } else if (
+          typeof arg === "string" &&
+          !dynamicMapping.includes("vectorColumn")
+        ) {
+          dynamicMapping.push("vectorColumn");
+        } else if (!dynamicMapping.includes("sampleSize")) {
+          dynamicMapping.push("sampleSize");
+        } else if (!dynamicMapping.includes("vectorColumn")) {
+          dynamicMapping.push("vectorColumn");
+        }
+      }
+      effectiveParamMapping = dynamicMapping;
+    }
+  }
+
   let posCount = 0;
   for (let i = 0; i < effectiveParamMapping.length && i < args.length; i++) {
     const key = effectiveParamMapping[i];

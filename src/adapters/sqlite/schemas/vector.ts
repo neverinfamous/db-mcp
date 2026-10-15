@@ -555,23 +555,74 @@ export const VectorGetSchema = z.preprocess(
 );
 
 export const VectorCountSchema = z.preprocess(
-  (val) => resolveAliases(val, { tableName: "table" }),
+  (val) =>
+    resolveAliases(val, {
+      tableName: "table",
+      name: "table",
+      vectorCol: "vectorColumn",
+      embeddingColumn: "vectorColumn",
+      vecColumn: "vectorColumn",
+      column: "vectorColumn",
+      col: "vectorColumn",
+      dims: "dimensions",
+      dimension: "dimensions",
+    }),
   z.object({
     table: z.string().describe("Table name"),
-    vectorColumn: z.string().optional().describe("Vector column name (required if filtering by dimensions and table lacks a dimensions column)"),
+    vectorColumn: z
+      .string()
+      .optional()
+      .describe(
+        "Vector column name (required if filtering by dimensions and table lacks a dimensions column)",
+      ),
     dimensions: z.preprocess(
       coerceNumber,
       z.number().int().min(1).optional().describe("Filter by dimension count"),
     ),
+    conditions: OptionalWhereConditionsSchema.describe(
+      "Optional WHERE conditions",
+    ),
+    whereClause: z
+      .string()
+      .optional()
+      .describe("Deprecated: Use conditions instead"),
   }),
 );
 
 export const VectorStatsSchema = z.preprocess(
-  (val) => resolveAliases(val, { tableName: "table" }),
+  (val) =>
+    resolveAliases(val, {
+      tableName: "table",
+      name: "table",
+      vectorCol: "vectorColumn",
+      embeddingColumn: "vectorColumn",
+      vecColumn: "vectorColumn",
+      column: "vectorColumn",
+      col: "vectorColumn",
+      sample: "sampleSize",
+      limit: "sampleSize",
+      maxRows: "sampleSize",
+    }),
   z.object({
     table: z.string().describe("Table name"),
-    vectorColumn: z.string().describe("Vector column name"),
-    sampleSize: z.preprocess(coerceNumber, z.number().int().min(1).max(100000).optional().default(100)).describe("Sample size for stats calculation"),
+    vectorColumn: z
+      .string()
+      .optional()
+      .default("vector")
+      .describe("Vector column name (default: 'vector')"),
+    sampleSize: z
+      .preprocess(
+        coerceNumber,
+        z.number().int().min(1).max(100000).optional().default(100),
+      )
+      .describe("Sample size for stats calculation"),
+    conditions: OptionalWhereConditionsSchema.describe(
+      "Optional WHERE conditions",
+    ),
+    whereClause: z
+      .string()
+      .optional()
+      .describe("Deprecated: Use conditions instead"),
   }),
 );
 

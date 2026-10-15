@@ -1981,6 +1981,69 @@ describe("codemode api", () => {
         expect.any(Object),
       );
     });
+
+    it("should disambiguate positional arguments for vector.count and vector.stats", async () => {
+      const vecCountTool: ToolDefinition = {
+        name: "sqlite_vector_count",
+        description: "Vector count",
+        group: "vector",
+        handler: vi.fn().mockResolvedValue({ success: true, count: 1 }),
+      };
+      const vecStatsTool: ToolDefinition = {
+        name: "sqlite_vector_stats",
+        description: "Vector stats",
+        group: "vector",
+        handler: vi.fn().mockResolvedValue({ success: true, sampleSize: 1 }),
+      };
+
+      const api = createSqliteApi([vecCountTool, vecStatsTool]);
+      const vecApi = api.vector as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      // count("docs", 3) -> { table: "docs", dimensions: 3 }
+      await vecApi["count"]?.("docs", 3);
+      expect(vecCountTool.handler).toHaveBeenCalledWith(
+        { table: "docs", dimensions: 3 },
+        expect.any(Object),
+      );
+
+      // count("docs", "embedding") -> { table: "docs", vectorColumn: "embedding" }
+      await vecApi["count"]?.("docs", "embedding");
+      expect(vecCountTool.handler).toHaveBeenCalledWith(
+        { table: "docs", vectorColumn: "embedding" },
+        expect.any(Object),
+      );
+
+      // count("docs", "embedding", 8) -> { table: "docs", vectorColumn: "embedding", dimensions: 8 }
+      await vecApi["count"]?.("docs", "embedding", 8);
+      expect(vecCountTool.handler).toHaveBeenCalledWith(
+        { table: "docs", vectorColumn: "embedding", dimensions: 8 },
+        expect.any(Object),
+      );
+
+      // stats("docs", 25) -> { table: "docs", sampleSize: 25 }
+      await vecApi["stats"]?.("docs", 25);
+      expect(vecStatsTool.handler).toHaveBeenCalledWith(
+        { table: "docs", sampleSize: 25 },
+        expect.any(Object),
+      );
+
+      // stats("docs", "embedding", 25) -> { table: "docs", vectorColumn: "embedding", sampleSize: 25 }
+      await vecApi["stats"]?.("docs", "embedding", 25);
+      expect(vecStatsTool.handler).toHaveBeenCalledWith(
+        { table: "docs", vectorColumn: "embedding", sampleSize: 25 },
+        expect.any(Object),
+      );
+
+      // vectorStats("docs", 25, "embedding") -> { table: "docs", sampleSize: 25, vectorColumn: "embedding" }
+      await vecApi["vectorStats"]?.("docs", 25, "embedding");
+      expect(vecStatsTool.handler).toHaveBeenCalledWith(
+        { table: "docs", sampleSize: 25, vectorColumn: "embedding" },
+        expect.any(Object),
+      );
+    });
   });
 
   describe("getGroupMethods", () => {
