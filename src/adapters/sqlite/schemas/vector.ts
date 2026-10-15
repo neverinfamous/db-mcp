@@ -292,10 +292,26 @@ export const VectorStoreSchema = z.preprocess(
 );
 
 export const VectorSearchSchema = z.preprocess(
-  (val) => resolveAliases(val, { tableName: "table" }),
+  (val) =>
+    resolveAliases(val, {
+      tableName: "table",
+      name: "table",
+      vectorCol: "vectorColumn",
+      embeddingColumn: "vectorColumn",
+      vecColumn: "vectorColumn",
+      vector: "queryVector",
+      vec: "queryVector",
+      embedding: "queryVector",
+      selectColumns: "returnColumns",
+      columns: "returnColumns",
+    }),
   z.object({
     table: z.string().describe("Table name"),
-    vectorColumn: z.string().describe("Vector column name"),
+    vectorColumn: z
+      .string()
+      .optional()
+      .default("vector")
+      .describe("Vector column name (default: 'vector')"),
     queryVector: z.preprocess(
       coerceNumberArray,
       z.array(z.number()).min(1).describe("Query vector"),
@@ -329,10 +345,13 @@ export const VectorSearchSchema = z.preprocess(
       coerceNumber,
       z.number().optional().describe("Maximum distance threshold"),
     ),
-    returnColumns: z
-      .array(z.string())
-      .optional()
-      .describe("Columns to return (default: all)"),
+    returnColumns: z.preprocess(
+      coerceArray,
+      z
+        .array(z.string())
+        .optional()
+        .describe("Columns to return (default: all)"),
+    ),
     includeVector: z.preprocess(
       coerceBoolean,
       z.boolean().optional().default(false).describe("Include vector in returned rows"),
@@ -428,19 +447,57 @@ export const VectorDistanceSchema = z.preprocess(
 );
 
 export const VectorBatchStoreSchema = z.preprocess(
-  (val) => resolveAliases(val, { tableName: "table" }),
+  (val) =>
+    resolveAliases(val, {
+      tableName: "table",
+      name: "table",
+      idCol: "idColumn",
+      vectorCol: "vectorColumn",
+      embeddingColumn: "vectorColumn",
+      vecColumn: "vectorColumn",
+      rows: "items",
+      vectors: "items",
+      data: "items",
+    }),
   z.object({
     table: z.string().describe("Table name"),
-    idColumn: z.string().describe("ID column name"),
-    vectorColumn: z.string().describe("Vector column name"),
+    idColumn: z
+      .string()
+      .optional()
+      .default("id")
+      .describe("ID column name (default: 'id')"),
+    vectorColumn: z
+      .string()
+      .optional()
+      .default("vector")
+      .describe("Vector column name (default: 'vector')"),
     items: z.preprocess(
       coerceArray,
       z.array(
-        z.object({
-          id: z.union([z.string(), z.number()]).describe("Row identifier"),
-          vector: z.preprocess(coerceNumberArray, z.array(z.number()).min(1).describe("Vector data as array of numbers")).describe("Vector data"),
-          metadata: z.record(z.string(), z.unknown()).optional().describe("Additional columns to store"),
-        }),
+        z.preprocess(
+          (item) =>
+            resolveAliases(item, {
+              vec: "vector",
+              embedding: "vector",
+              meta: "metadata",
+            }),
+          z.object({
+            id: z.union([z.string(), z.number()]).describe("Row identifier"),
+            vector: z
+              .preprocess(
+                coerceNumberArray,
+                z
+                  .array(z.number())
+                  .min(1)
+                  .describe("Vector data as array of numbers"),
+              )
+              .describe("Vector data"),
+            metadata: z
+              .record(z.string(), z.unknown())
+              .optional()
+              .describe("Additional columns to store"),
+          }),
+        ),
       ),
     ).describe("Array of items to store"),
   }),

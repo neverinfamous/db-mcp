@@ -5,7 +5,7 @@ import {
   dotProduct,
   parseVector,
   getJsonArrayValidCondition } from "./helpers.js";
-import { validateDimensions } from "./storage.js";
+import { validateDimensions, resolveVectorTableTarget } from "./storage.js";
 /**
  * Vector Search Tool Implementations
  *
@@ -21,6 +21,10 @@ import type {
 import { readOnly } from "../../../../utils/annotations.js";
 import { quoteIdentifier, quoteSingleIdentifier } from "../../../../utils/index.js";
 import { formatHandlerError, ValidationError, ResourceNotFoundError } from "../../../../utils/errors/index.js";
+import {
+  quoteTableColumn,
+  normalizeConvenienceConditions,
+} from "../core/convenience.js";
 import {
   VectorSearchOutputSchema,
   VectorGetOutputSchema,
@@ -69,9 +73,11 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
-        // Validate and quote identifiers
-        const table = quoteIdentifier(input.table);
-        const vectorColumn = quoteSingleIdentifier(input.vectorColumn);
+        // Validate and quote identifiers (supports literal dotted tables and quoted/qualified columns)
+        const resolvedTable = await resolveVectorTableTarget(adapter, input.table);
+        const table = resolvedTable.safeTable;
+        const vectorColumn = quoteTableColumn(input.vectorColumn, resolvedTable.table);
+        const rawVectorCol = unquoteIdentifier(vectorColumn);
 
         // Validate dimensions against table schema
         let expectedDims: number | undefined;
@@ -80,7 +86,7 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
             adapter,
             input.table,
             table,
-            input.vectorColumn,
+            rawVectorCol,
           );
           expectedDims = dims.expectedDims;
         } catch {
@@ -120,7 +126,7 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
         let selectCols = "*";
         if (input.returnColumns && input.returnColumns.length > 0) {
           const quotedCols = input.returnColumns.map((c) =>
-            quoteSingleIdentifier(c),
+            quoteTableColumn(c, resolvedTable.table),
           );
           selectCols = quotedCols.join(", ");
         }
@@ -129,7 +135,16 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
         // Always fetch vector column for similarity calculation, but may remove from results
         let sql = `SELECT ${selectCols}, CASE WHEN ${getJsonArrayValidCondition(vectorColumn)} THEN json(${vectorColumn}) ELSE ${vectorColumn} END as ${vectorAlias} FROM ${table}`;
         if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
+          const normalizedConditions = input.conditions
+            ? normalizeConvenienceConditions(
+                input.conditions,
+                resolvedTable.table,
+              )
+            : undefined;
+          const { sql: whereSql, params: whereParams } = buildWhereClause(
+            normalizedConditions,
+            getWhereClause(input),
+          );
           if (whereSql !== "") {
             sql += ` WHERE ${whereSql}`;
             queryParams.push(...whereParams);
@@ -174,6 +189,14 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
             );
         }
 
+        const round4 = (n: number): number => {
+          const r = Math.round(n * 10000) / 10000;
+          if (!Number.isFinite(r)) {
+            return n;
+          }
+          return Object.is(r, -0) ? 0 : r;
+        };
+
         for (let i = 0; i < rows.length; i++) {
           // Yield event loop every 500 rows to prevent blocking
           if (i > 0 && i % 500 === 0) {
@@ -190,13 +213,13 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
               throw new Error("Score is not finite");
             }
 
-            const roundedSimilarity = Math.round(similarity * 10000) / 10000;
-            const roundedDistance = Math.round(distance * 10000) / 10000;
+            const roundedSimilarity = round4(similarity);
+            const roundedDistance = round4(distance);
 
             if (input.minSimilarity !== undefined && roundedSimilarity < input.minSimilarity) {
               continue;
             }
-            if (input.maxDistance !== undefined && distance > input.maxDistance) {
+            if (input.maxDistance !== undefined && roundedDistance > input.maxDistance) {
               continue;
             }
 
@@ -216,19 +239,26 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
         const limited = scored.slice(0, input.limit);
 
         // Apply returnColumns and includeVector filtering
+        const expectedVectorCol = rawVectorCol.toLowerCase();
         const results = limited.map((row) => {
           const rowData = row;
-          const expectedVectorCol = unquoteIdentifier(input.vectorColumn).toLowerCase();
 
           if (input.returnColumns && input.returnColumns.length > 0) {
             // Build filtered result with only requested columns
             const filtered: Record<string, unknown> = {};
             for (const col of input.returnColumns) {
-              const expectedCol = parseTableReference(col).table;
-              const colKey = Object.keys(rowData).find(k => k.toLowerCase() === expectedCol.toLowerCase());
+              const expectedCol = unquoteIdentifier(
+                quoteTableColumn(col, resolvedTable.table),
+              );
+              const colKey = Object.keys(rowData).find(
+                (k) => k.toLowerCase() === expectedCol.toLowerCase(),
+              );
               if (colKey) {
                 // If this is the vector column, return the parsed array instead of the raw string
-                if (expectedCol.toLowerCase() === expectedVectorCol && rowData[vectorAlias] !== undefined) {
+                if (
+                  expectedCol.toLowerCase() === expectedVectorCol &&
+                  rowData[vectorAlias] !== undefined
+                ) {
                   filtered[colKey] = parseVector(rowData[vectorAlias]);
                 } else {
                   filtered[colKey] = rowData[colKey];
@@ -236,9 +266,14 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
               }
             }
             if (input.includeVector) {
-              const vecKey = Object.keys(rowData).find(k => k.toLowerCase() === expectedVectorCol);
-              const targetKey = vecKey ?? input.vectorColumn;
-              if (filtered[targetKey] === undefined && rowData[vectorAlias] !== undefined) {
+              const vecKey = Object.keys(rowData).find(
+                (k) => k.toLowerCase() === expectedVectorCol,
+              );
+              const targetKey = vecKey ?? rawVectorCol;
+              if (
+                filtered[targetKey] === undefined &&
+                rowData[vectorAlias] !== undefined
+              ) {
                 filtered[targetKey] = parseVector(rowData[vectorAlias]);
               }
             }
@@ -253,7 +288,9 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
             const res = Object.fromEntries(
               Object.entries(rowData).filter(([k]) => k !== vectorAlias),
             );
-            const vecKey = Object.keys(res).find(k => k.toLowerCase() === expectedVectorCol);
+            const vecKey = Object.keys(res).find(
+              (k) => k.toLowerCase() === expectedVectorCol,
+            );
             if (vecKey && rowData[vectorAlias] !== undefined) {
               res[vecKey] = parseVector(rowData[vectorAlias]);
             }
@@ -261,7 +298,7 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
           }
 
           // No returnColumns specified and includeVector is false: include all except vector column
-          return omitVectorColumns(rowData, vectorAlias, input.vectorColumn);
+          return omitVectorColumns(rowData, vectorAlias, rawVectorCol);
         });
 
         const response: Record<string, unknown> = {

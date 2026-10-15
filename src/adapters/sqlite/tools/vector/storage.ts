@@ -47,7 +47,7 @@ import {
  * Resolve a table reference for vector tools, supporting literal dotted table names
  * and schema-qualified tables while avoiding extra queries for simple table names.
  */
-async function resolveVectorTableTarget(
+export async function resolveVectorTableTarget(
   adapter: SqliteAdapter,
   tableName: string,
 ): Promise<{ safeTable: string; schema?: string; table: string }> {
@@ -70,7 +70,7 @@ async function resolveVectorTableTarget(
       const resolved = await resolveConvenienceTableTarget(adapter, tableName);
       return {
         safeTable: resolved.safeTable,
-        schema: resolved.schema,
+        ...(resolved.schema !== undefined ? { schema: resolved.schema } : {}),
         table: resolved.table,
       };
     } catch {
@@ -633,17 +633,31 @@ export function createVectorBatchStoreTool(
       try {
         const input = VectorBatchStoreSchema.parse(params);
 
+        // Validate and quote identifiers (supports literal dotted tables and quoted/qualified columns)
+        const resolvedTable = await resolveVectorTableTarget(adapter, input.table);
+        const table = resolvedTable.safeTable;
+        const idColumn = quoteTableColumn(input.idColumn, resolvedTable.table);
+        const vectorColumn = quoteTableColumn(input.vectorColumn, resolvedTable.table);
+        const rawIdCol = unquoteIdentifier(idColumn);
+        const rawVectorCol = unquoteIdentifier(vectorColumn);
+
+        if (rawIdCol.toLowerCase() === rawVectorCol.toLowerCase()) {
+          throw new ValidationError(
+            "idColumn and vectorColumn cannot refer to the same column",
+            "INVALID_IDENTIFIER",
+          );
+        }
+
         // Validate table exists before early-returning for empty items
-        const table = quoteIdentifier(input.table);
         if (input.items.length === 0) {
           const checkSql = `SELECT 1 FROM ${table} LIMIT 0`;
           try {
             await adapter.executeReadQuery(checkSql, []);
           } catch {
-             throw new ResourceNotFoundError(
+            throw new ResourceNotFoundError(
               `Table '${input.table}' does not exist`,
               "TABLE_NOT_FOUND",
-              { resourceType: "table", resourceName: input.table }
+              { resourceType: "table", resourceName: input.table },
             );
           }
           return {
@@ -653,9 +667,6 @@ export function createVectorBatchStoreTool(
           };
         }
 
-        const idColumn = quoteSingleIdentifier(input.idColumn);
-        const vectorColumn = quoteSingleIdentifier(input.vectorColumn);
-
         // Validate dimensions against table schema
         let hasDimsColumn = false;
         let expectedDims: number | undefined;
@@ -664,7 +675,7 @@ export function createVectorBatchStoreTool(
             adapter,
             input.table,
             table,
-            input.vectorColumn,
+            rawVectorCol,
           );
           hasDimsColumn = dims.hasDimsColumn;
           expectedDims = dims.expectedDims;
@@ -685,7 +696,7 @@ export function createVectorBatchStoreTool(
             if (item && item.vector.length !== expectedDims) {
               throw new ValidationError(
                 `Dimension mismatch at item[${i}]: vector has ${item.vector.length} dimensions but table expects ${expectedDims}`,
-                "DIMENSION_MISMATCH"
+                "DIMENSION_MISMATCH",
               );
             }
           }
@@ -693,35 +704,107 @@ export function createVectorBatchStoreTool(
 
         let stored = 0;
 
-        const coreCols = new Set(["id", "vector", "dimensions", input.idColumn.toLowerCase(), input.vectorColumn.toLowerCase()]);
+        const coreCols = new Set([
+          "id",
+          "vector",
+          "dimensions",
+          rawIdCol.toLowerCase(),
+          rawVectorCol.toLowerCase(),
+        ]);
 
-        // Group items by their exact metadata keys to perform exact updates
-        const groups = new Map<string, typeof input.items>();
-        for (const item of input.items) {
-          if (item.metadata) {
-            for (const key of Object.keys(item.metadata)) {
-              if (coreCols.has(key.toLowerCase())) {
-                throw new ValidationError(`Metadata key '${key}' conflicts with core column`, "INVALID_METADATA");
-              }
-              const val = item.metadata[key];
-              if (val instanceof Date) {
-                if (isNaN(val.getTime())) {
-                  throw new ValidationError(`Invalid date value for metadata key '${key}'`, "VALIDATION_ERROR");
-                }
-              }
-            }
-          }
-          const keys = item.metadata ? Object.keys(item.metadata).sort() : [];
-          const groupKey = JSON.stringify(keys);
-          if (!groups.has(groupKey)) {
-            groups.set(groupKey, []);
-          }
-          const groupItems = groups.get(groupKey);
-          if (groupItems) {
-            groupItems.push(item);
-          }
+        interface NormalizedBatchGroup {
+          quotedCols: string[];
+          rows: {
+            id: string | number;
+            vectorJson: string;
+            dims: number;
+            metaVals: unknown[];
+          }[];
         }
-        
+
+        // Group items by their normalized metadata columns to perform exact updates
+        const groups = new Map<string, NormalizedBatchGroup>();
+        for (const item of input.items) {
+          if (typeof item.id === "number" && !Number.isFinite(item.id)) {
+            throw new ValidationError(
+              "id must be a finite number",
+              "VALIDATION_ERROR",
+            );
+          }
+
+          const metadataEntries = item.metadata
+            ? Object.entries(item.metadata).filter(([, v]) => v !== undefined)
+            : [];
+          const seenMetaCols = new Set<string>();
+          const parsedMeta: {
+            lowerKey: string;
+            quotedKey: string;
+            bindVal: unknown;
+          }[] = [];
+
+          for (const [key, rawVal] of metadataEntries) {
+            const quotedKey = quoteTableColumn(key, resolvedTable.table);
+            const rawKey = unquoteIdentifier(quotedKey);
+            const lowerKey = rawKey.toLowerCase();
+
+            if (lowerKey === "_version") {
+              throw new ValidationError(
+                "Cannot manually update _version column in metadata. It is managed automatically by OCC triggers.",
+                "INVALID_METADATA",
+              );
+            }
+            if (coreCols.has(lowerKey)) {
+              throw new ValidationError(
+                `Metadata key '${key}' conflicts with core column`,
+                "INVALID_METADATA",
+              );
+            }
+            if (seenMetaCols.has(lowerKey)) {
+              throw new ValidationError(
+                `Duplicate metadata key '${key}' (case-insensitive conflict)`,
+                "INVALID_METADATA",
+              );
+            }
+            seenMetaCols.add(lowerKey);
+
+            if (typeof rawVal === "number" && !Number.isFinite(rawVal)) {
+              throw new ValidationError(
+                `Invalid numeric value for metadata key '${key}': must be a finite number`,
+                "VALIDATION_ERROR",
+              );
+            }
+            if (rawVal instanceof Date && isNaN(rawVal.getTime())) {
+              throw new ValidationError(
+                `Invalid date value for metadata key '${key}'`,
+                "VALIDATION_ERROR",
+              );
+            }
+
+            parsedMeta.push({
+              lowerKey,
+              quotedKey,
+              bindVal: normalizeBindValue(rawVal),
+            });
+          }
+
+          parsedMeta.sort((a, b) => a.lowerKey.localeCompare(b.lowerKey));
+          const groupKey = JSON.stringify(parsedMeta.map((m) => m.lowerKey));
+          let group = groups.get(groupKey);
+          if (!group) {
+            group = {
+              quotedCols: parsedMeta.map((m) => m.quotedKey),
+              rows: [],
+            };
+            groups.set(groupKey, group);
+          }
+          group.rows.push({
+            id: item.id,
+            vectorJson: JSON.stringify(item.vector),
+            dims: item.vector.length,
+            metaVals: parsedMeta.map((m) => m.bindVal),
+          });
+        }
+
         const isTxnSupported = adapter.getCapabilities().transactions;
         let inTxn = false;
         if (isTxnSupported) {
@@ -732,43 +815,44 @@ export function createVectorBatchStoreTool(
             // Already in a transaction, or BEGIN not supported
           }
         }
-        
+
         try {
-          for (const [groupKey, items] of groups.entries()) {
-            const rawKeys: unknown = JSON.parse(groupKey);
-            const metadataKeysArr = Array.isArray(rawKeys) ? rawKeys.filter((k): k is string => typeof k === "string") : [];
-            for (const key of metadataKeysArr) {
-              if (coreCols.has(key.toLowerCase())) {
-                throw new ValidationError(`Metadata key '${key}' conflicts with core column`, "INVALID_METADATA");
-              }
-            }
-            
+          for (const group of groups.values()) {
+            const { quotedCols, rows } = group;
             let metadataCols = "";
             let metadataUpdates = "";
-            
-            const escapePath = (k: string): string => JSON.stringify(k).replace(/'/g, "''");
-            
-            if (metadataKeysArr.length > 0) {
-              metadataCols = ", " + metadataKeysArr.map(k => quoteSingleIdentifier(k)).join(", ");
-              metadataUpdates = ", " + metadataKeysArr.map(k => `${quoteSingleIdentifier(k)} = excluded.${quoteSingleIdentifier(k)}`).join(", ");
+
+            if (quotedCols.length > 0) {
+              metadataCols = ", " + quotedCols.join(", ");
+              metadataUpdates =
+                ", " +
+                quotedCols.map((qCol) => `${qCol} = excluded.${qCol}`).join(", ");
             }
 
-            // Use json_each to execute the batch in a single atomic statement per group
-            let selectCols = `json_extract(value, '$.id'), json_extract(value, '$.vector')`;
-            if (hasDimsColumn) {
-               selectCols += `, json_array_length(json_extract(value, '$.vector'))`;
+            const colsPerRow = (hasDimsColumn ? 3 : 2) + quotedCols.length;
+            const maxRowsPerChunk = Math.max(1, Math.floor(900 / colsPerRow));
+            const rowPlaceholder = `(${Array.from({ length: colsPerRow }, () => "?").join(", ")})`;
+
+            for (let offset = 0; offset < rows.length; offset += maxRowsPerChunk) {
+              const chunk = rows.slice(offset, offset + maxRowsPerChunk);
+              const placeholders = chunk.map(() => rowPlaceholder).join(", ");
+              const chunkParams: unknown[] = [];
+
+              for (const row of chunk) {
+                chunkParams.push(row.id, row.vectorJson);
+                if (hasDimsColumn) {
+                  chunkParams.push(row.dims);
+                }
+                chunkParams.push(...row.metaVals);
+              }
+
+              const sql = hasDimsColumn
+                ? `INSERT INTO ${table} (${idColumn}, ${vectorColumn}, dimensions${metadataCols}) VALUES ${placeholders} ON CONFLICT(${idColumn}) DO UPDATE SET ${vectorColumn} = excluded.${vectorColumn}, dimensions = excluded.dimensions${metadataUpdates}`
+                : `INSERT INTO ${table} (${idColumn}, ${vectorColumn}${metadataCols}) VALUES ${placeholders} ON CONFLICT(${idColumn}) DO UPDATE SET ${vectorColumn} = excluded.${vectorColumn}${metadataUpdates}`;
+
+              await adapter.executeWriteQuery(sql, chunkParams);
+              stored += chunk.length;
             }
-            
-            for (const key of metadataKeysArr) {
-               selectCols += `, json_extract(value, '$.metadata.${escapePath(key)}')`;
-            }
-            
-            const sql = hasDimsColumn
-              ? `INSERT INTO ${table} (${idColumn}, ${vectorColumn}, dimensions${metadataCols}) SELECT ${selectCols} FROM json_each(?) WHERE true ON CONFLICT(${idColumn}) DO UPDATE SET ${vectorColumn} = excluded.${vectorColumn}, dimensions = excluded.dimensions${metadataUpdates}`
-              : `INSERT INTO ${table} (${idColumn}, ${vectorColumn}${metadataCols}) SELECT ${selectCols} FROM json_each(?) WHERE true ON CONFLICT(${idColumn}) DO UPDATE SET ${vectorColumn} = excluded.${vectorColumn}${metadataUpdates}`;
-              
-            await adapter.executeWriteQuery(sql, [JSON.stringify(items)]);
-            stored += items.length;
           }
 
           if (inTxn) {

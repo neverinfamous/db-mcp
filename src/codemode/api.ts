@@ -4387,6 +4387,46 @@ function normalizeParams(
     }
   }
 
+  if (
+    (groupName === "vector" &&
+      (methodName === "batchStore" || methodName === "batchInsert")) ||
+    scopedKey === "vector.batchStore" ||
+    scopedKey === "vector.batchInsert" ||
+    methodName === "vectorBatchStore" ||
+    scopedKey === "vector.vectorBatchStore"
+  ) {
+    if (args.length >= 2 && args.length <= 3 && Array.isArray(args[1])) {
+      effectiveParamMapping = ["table", "items"];
+    }
+  }
+
+  if (
+    (groupName === "vector" &&
+      (methodName === "search" || methodName === "query")) ||
+    scopedKey === "vector.search" ||
+    scopedKey === "vector.query" ||
+    methodName === "vectorSearch" ||
+    scopedKey === "vector.vectorSearch"
+  ) {
+    if (
+      args.length >= 2 &&
+      (Array.isArray(args[1]) || ArrayBuffer.isView(args[1]))
+    ) {
+      effectiveParamMapping = [
+        "table",
+        "queryVector",
+        "metric",
+        "limit",
+        "conditions",
+        "whereClause",
+        "minSimilarity",
+        "maxDistance",
+        "returnColumns",
+        "includeVector",
+      ];
+    }
+  }
+
   let posCount = 0;
   for (let i = 0; i < effectiveParamMapping.length && i < args.length; i++) {
     const key = effectiveParamMapping[i];

@@ -522,5 +522,140 @@ describe("Vector Tools", () => {
       expect(hexVec.success).toBe(false);
     });
   });
+
+  describe("sqlite_vector_batch_store and sqlite_vector_search hardening", () => {
+    it("should support dotted tables, default columns, binary BLOB metadata, dotted returnColumns/conditions, maxDistance=0, and extreme floats", async () => {
+      const createRes = (await tools.get("sqlite_vector_create_table")?.({
+        tableName: "batch.vec_tbl",
+        dimensions: 3,
+        additionalColumns: [
+          { name: "my.col", type: "TEXT" },
+          { name: "raw_blob", type: "BLOB" },
+          { name: "score", type: "REAL" },
+        ],
+      })) as { success: boolean };
+      expect(createRes.success).toBe(true);
+
+      const batchRes = (await tools.get("sqlite_vector_batch_store")?.({
+        table: "batch.vec_tbl",
+        items: [
+          {
+            id: 1,
+            vector: [1, 0, 0],
+            metadata: {
+              "my.col": "dot_val_1",
+              raw_blob: new Uint8Array([10, 20, 30]),
+              score: 1.5,
+              ignored: undefined,
+            },
+          },
+          {
+            id: 2,
+            vec: [1e308, 0, 0],
+            meta: {
+              "my.col": "dot_val_2",
+              score: 2.5,
+            },
+          },
+        ],
+      })) as { success: boolean; stored: number; dimensions: number };
+      expect(batchRes.success).toBe(true);
+      expect(batchRes.stored).toBe(2);
+      expect(batchRes.dimensions).toBe(3);
+
+      // Search with dotted table, omitted vectorColumn, dotted returnColumns, dotted condition, and maxDistance: 0
+      const searchRes = (await tools.get("sqlite_vector_search")?.({
+        table: "batch.vec_tbl",
+        queryVector: [1, 0, 0],
+        metric: "cosine",
+        maxDistance: 0,
+        returnColumns: ["id", "my.col", "raw_blob"],
+        conditions: [{ column: "my.col", operator: "=", value: "dot_val_1" }],
+      })) as {
+        success: boolean;
+        count: number;
+        rows: Record<string, unknown>[];
+      };
+      expect(searchRes.success).toBe(true);
+      expect(searchRes.count).toBe(1);
+      expect(searchRes.rows[0]?.["id"]).toBe(1);
+      expect(searchRes.rows[0]?.["my.col"]).toBe("dot_val_1");
+      expect(searchRes.rows[0]?.["_distance"]).toBe(0);
+
+      // Search with extreme floats (1e308) using dot product without overflowing to Infinity during rounding
+      const extremeRes = (await tools.get("sqlite_vector_search")?.({
+        table: "batch.vec_tbl",
+        queryVector: [1.5, 0, 0],
+        metric: "dot",
+        limit: 2,
+      })) as {
+        success: boolean;
+        count: number;
+        rows: Record<string, unknown>[];
+      };
+      expect(extremeRes.success).toBe(true);
+      expect(extremeRes.count).toBe(2);
+      expect(Number.isFinite(extremeRes.rows[0]?.["_similarity"])).toBe(true);
+      expect(Number.isFinite(extremeRes.rows[0]?.["_distance"])).toBe(true);
+    });
+
+    it("should reject invalid metadata and column conflicts in sqlite_vector_batch_store", async () => {
+      await tools.get("sqlite_vector_create_table")?.({
+        tableName: "batch_guard_vecs",
+        dimensions: 3,
+        additionalColumns: [{ name: "label", type: "TEXT" }],
+      });
+
+      const sameCols = (await tools.get("sqlite_vector_batch_store")?.({
+        table: "batch_guard_vecs",
+        idColumn: "id",
+        vectorColumn: '"id"',
+        items: [{ id: 1, vector: [1, 0, 0] }],
+      })) as { success: boolean; code?: string };
+      expect(sameCols.success).toBe(false);
+      expect(sameCols.code).toBe("INVALID_IDENTIFIER");
+
+      const versionMeta = (await tools.get("sqlite_vector_batch_store")?.({
+        table: "batch_guard_vecs",
+        items: [{ id: 1, vector: [1, 0, 0], metadata: { _version: 1 } }],
+      })) as { success: boolean; code?: string };
+      expect(versionMeta.success).toBe(false);
+      expect(versionMeta.code).toBe("INVALID_METADATA");
+
+      const quotedCoreMeta = (await tools.get("sqlite_vector_batch_store")?.({
+        table: "batch_guard_vecs",
+        items: [{ id: 1, vector: [1, 0, 0], metadata: { '"id"': 2 } }],
+      })) as { success: boolean; code?: string };
+      expect(quotedCoreMeta.success).toBe(false);
+      expect(quotedCoreMeta.code).toBe("INVALID_METADATA");
+
+      const dupMeta = (await tools.get("sqlite_vector_batch_store")?.({
+        table: "batch_guard_vecs",
+        items: [
+          {
+            id: 1,
+            vector: [1, 0, 0],
+            metadata: { label: "a", LABEL: "b" },
+          },
+        ],
+      })) as { success: boolean; code?: string };
+      expect(dupMeta.success).toBe(false);
+      expect(dupMeta.code).toBe("INVALID_METADATA");
+
+      const nanMeta = (await tools.get("sqlite_vector_batch_store")?.({
+        table: "batch_guard_vecs",
+        items: [
+          {
+            id: 1,
+            vector: [1, 0, 0],
+            metadata: { label: Number.NaN },
+          },
+        ],
+      })) as { success: boolean; code?: string };
+      expect(nanMeta.success).toBe(false);
+      expect(nanMeta.code).toBe("VALIDATION_ERROR");
+    });
+  });
 });
+
 
