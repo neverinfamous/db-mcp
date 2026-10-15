@@ -241,6 +241,135 @@ describe("Core Tools - Triggers", () => {
       expect(res.success).toBe(false);
       expect(res.code).toBe("COLUMN_NOT_FOUND");
     });
+
+    it("should preserve dotted column names in UPDATE OF and normalize INSTEAD_OF / single-string columns", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TABLE dotted_col_tbl (id INTEGER, "my.col" TEXT)',
+      );
+      const res = (await tools.get("sqlite_create_trigger")?.({
+        trigger: "test_dotted_col_trig",
+        table: "dotted_col_tbl",
+        event: " update ",
+        timing: " instead_of ",
+        body: "SELECT 1;",
+      })) as { success: boolean; code: string };
+      expect(res.success).toBe(false);
+      expect(res.code).toBe("SQLITE_LIMITATION");
+
+      const updateRes = (await tools.get("sqlite_create_trigger")?.({
+        trigger: "test_dotted_col_trig",
+        table: "dotted_col_tbl",
+        event: " update ",
+        timing: " after ",
+        columns: "my.col",
+        whenClause: "WHEN NEW.\"my.col\" IS NOT NULL",
+        body: "SELECT 1;",
+      })) as { success: boolean; sql: string };
+      expect(updateRes.success).toBe(true);
+      expect(updateRes.sql).toContain('UPDATE OF "my.col"');
+      expect(updateRes.sql).toContain('WHEN NEW."my.col" IS NOT NULL');
+      expect(updateRes.sql).not.toContain("WHEN WHEN");
+    });
+
+    it("should reject comment-only or semicolon-only trigger bodies and empty WHEN clauses", async () => {
+      for (const badBody of ["-- just a comment", "/* block comment */", " ; ; "]) {
+        const res = (await tools.get("sqlite_create_trigger")?.({
+          name: "bad_body_trig",
+          table: "test_create",
+          event: "INSERT",
+          body: badBody,
+        })) as { success: boolean; code: string };
+        expect(res.success).toBe(false);
+        expect(res.code).toBe("VALIDATION_ERROR");
+      }
+
+      const badWhen = (await tools.get("sqlite_create_trigger")?.({
+        name: "bad_when_trig",
+        table: "test_create",
+        event: "INSERT",
+        whenClause: "WHEN   ",
+        body: "SELECT 1;",
+      })) as { success: boolean; code: string };
+      expect(badWhen.success).toBe(false);
+      expect(badWhen.code).toBe("VALIDATION_ERROR");
+    });
+
+    it("should detect cross-table collisions and temp/main separation with ifNotExists", async () => {
+      await adapter.executeWriteQuery("CREATE TABLE other_tbl (id INTEGER)");
+      await adapter.executeWriteQuery(
+        "CREATE TRIGGER shared_trig AFTER INSERT ON test_create BEGIN SELECT 1; END;",
+      );
+
+      const crossTable = (await tools.get("sqlite_create_trigger")?.({
+        name: "shared_trig",
+        table: "other_tbl",
+        event: "INSERT",
+        ifNotExists: true,
+        body: "SELECT 1;",
+      })) as { success: boolean; code: string };
+      expect(crossTable.success).toBe(false);
+      expect(crossTable.code).toBe("TRIGGER_EXISTS_ON_DIFFERENT_TABLE");
+
+      await adapter.executeWriteQuery(
+        "CREATE TEMP TRIGGER temp_only_trig AFTER INSERT ON test_create BEGIN SELECT 1; END;",
+      );
+      const mainCreate = (await tools.get("sqlite_create_trigger")?.({
+        name: "temp_only_trig",
+        table: "test_create",
+        event: "INSERT",
+        ifNotExists: true,
+        temporary: false,
+        body: "SELECT 1;",
+      })) as { success: boolean; message: string };
+      expect(mainCreate.success).toBe(true);
+      expect(mainCreate.message).toContain("created on table");
+
+      await adapter.executeWriteQuery(
+        'CREATE TRIGGER "my.dotted.trig" AFTER INSERT ON test_create BEGIN SELECT 1; END;',
+      );
+      const dottedIdempotent = (await tools.get("sqlite_create_trigger")?.({
+        name: "my.dotted.trig",
+        table: "test_create",
+        event: "INSERT",
+        ifNotExists: true,
+        body: "SELECT 1;",
+      })) as { success: boolean; message: string };
+      expect(dottedIdempotent.success).toBe(true);
+      expect(dottedIdempotent.message).toContain("already exists");
+    });
+
+    it("should block SpatiaLite system trigger prefixes, system tables, and shadow tables", async () => {
+      for (const sysTrig of ["ggi_custom", "gcau_custom", "vwgc_custom", "vtgc_custom", "geometry_columns_custom"]) {
+        const res = (await tools.get("sqlite_create_trigger")?.({
+          name: sysTrig,
+          table: "test_create",
+          event: "INSERT",
+          body: "SELECT 1;",
+        })) as { success: boolean; code: string };
+        expect(res.success).toBe(false);
+        expect(res.code).toBe("SYSTEM_TRIGGER_PROTECTED");
+      }
+
+      await adapter.executeWriteQuery("CREATE TABLE spatial_ref_sys (srid INTEGER)");
+      const sysTblRes = (await tools.get("sqlite_create_trigger")?.({
+        name: "usr_trig",
+        table: "spatial_ref_sys",
+        event: "INSERT",
+        body: "SELECT 1;",
+      })) as { success: boolean; code: string };
+      expect(sysTblRes.success).toBe(false);
+      expect(sysTblRes.code).toBe("SYSTEM_TABLE_PROTECTED");
+
+      await adapter.executeWriteQuery("CREATE VIRTUAL TABLE fts_test USING fts5(content)");
+      const shadowRes = (await tools.get("sqlite_create_trigger")?.({
+        name: "shadow_trig",
+        table: "fts_test_content",
+        event: "INSERT",
+        body: "SELECT 1;",
+      })) as { success: boolean; code: string };
+      expect(shadowRes.success).toBe(false);
+      expect(shadowRes.code).toBe("SQLITE_LIMITATION");
+    });
   });
 
   describe("sqlite_drop_trigger", () => {
@@ -310,6 +439,21 @@ describe("Core Tools - Triggers", () => {
       })) as { success: boolean; code: string };
       expect(badSchema.success).toBe(false);
       expect(badSchema.code).toBe("SCHEMA_NOT_FOUND");
+
+      const wsSchema = (await tools.get("sqlite_drop_trigger")?.({
+        name: '"   ".some_trig',
+      })) as { success: boolean; code: string };
+      expect(wsSchema.success).toBe(false);
+      expect(wsSchema.code).toBe("VALIDATION_ERROR");
+
+      for (const sysTrig of ["gcau_geometry_columns", "vwgc_views_geometry_columns", "vtgc_virts_geometry_columns"]) {
+        const sysDrop = (await tools.get("sqlite_drop_trigger")?.({
+          name: sysTrig,
+          ifExists: true,
+        })) as { success: boolean; code: string };
+        expect(sysDrop.success).toBe(false);
+        expect(sysDrop.code).toBe("SYSTEM_TRIGGER_PROTECTED");
+      }
     });
   });
 });

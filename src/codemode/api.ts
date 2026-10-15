@@ -530,6 +530,44 @@ function normalizeParams(
     }
   }
   if (
+    methodName === "createTrigger" ||
+    scopedKey === "schema.createTrigger"
+  ) {
+    const isTimingThird =
+      args.length >= 5 &&
+      typeof args[2] === "string" &&
+      /^(BEFORE|AFTER|INSTEAD[\s_]+OF)$/i.test(args[2].trim());
+    const baseTriggerMapping = isTimingThird
+      ? ["name", "table", "timing", "event", "body"]
+      : ["name", "table", "event", "body"];
+    if (args.length > baseTriggerMapping.length) {
+      const dynamicMapping = [...baseTriggerMapping];
+      const boolKeys = ["ifNotExists", "temporary", "forEachRow"];
+      for (let i = baseTriggerMapping.length; i < args.length; i++) {
+        const arg = args[i];
+        if (typeof arg === "boolean") {
+          const nextBool = boolKeys.find((k) => !dynamicMapping.includes(k));
+          if (nextBool !== undefined) {
+            dynamicMapping.push(nextBool);
+          }
+        } else if (
+          typeof arg === "string" &&
+          !dynamicMapping.includes("timing") &&
+          /^(BEFORE|AFTER|INSTEAD[\s_]+OF)$/i.test(arg.trim())
+        ) {
+          dynamicMapping.push("timing");
+        } else if (typeof arg === "string" && !dynamicMapping.includes("whenClause")) {
+          dynamicMapping.push("whenClause");
+        } else if (Array.isArray(arg) && !dynamicMapping.includes("columns")) {
+          dynamicMapping.push("columns");
+        }
+      }
+      effectiveParamMapping = dynamicMapping;
+    } else {
+      effectiveParamMapping = baseTriggerMapping;
+    }
+  }
+  if (
     (methodName === "groupObject" || scopedKey === "json.groupObject") &&
     args.length >= 3 &&
     typeof args[2] === "string" &&

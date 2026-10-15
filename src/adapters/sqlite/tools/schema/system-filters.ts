@@ -108,6 +108,19 @@ const SPATIALITE_SYSTEM_TRIGGER_PREFIXES = [
   "tmd_",
   "tmi_",
   "tmu_",
+  "gcau_",
+  "gcfi_",
+  "gcs_",
+  "gctm_",
+  "geometry_columns_",
+  "vtgc_",
+  "vtgcau_",
+  "vtgcfi_",
+  "vtgcs_",
+  "vwgc_",
+  "vwgcau_",
+  "vwgcfi_",
+  "vwgcs_",
 ];
 
 /**
@@ -153,11 +166,12 @@ export function validateTargetIdentifier(raw: string, label: string): void {
   quoteIdentifier(raw);
 
   const parsed = parseTableReference(raw);
-  if (parsed.schema === "") {
-    if (!raw.trim().startsWith(".") || rawUnquoted.slice(1).trim() === "") {
+  if (parsed.schema?.trim() === "") {
+    if (parsed.schema !== "" || !raw.trim().startsWith(".") || rawUnquoted.slice(1).trim() === "") {
       throw new Error(`Schema or ${label.toLowerCase()} name cannot be empty`);
     }
-  } else if (parsed.table.trim() === "") {
+  }
+  if (parsed.table.trim() === "") {
     throw new Error(`${label} name cannot be empty or whitespace`);
   }
 }

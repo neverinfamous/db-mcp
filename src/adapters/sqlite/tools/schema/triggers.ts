@@ -265,6 +265,7 @@ export function createCreateTriggerTool(
         input = CreateTriggerSchema.parse(
           resolveAliases(params, {
             triggerName: "name",
+            trigger: "name",
             tableName: "table",
             updateColumns: "columns",
             when: "whenClause",
@@ -288,8 +289,31 @@ export function createCreateTriggerTool(
 
       const rawUnquotedTrigger = unquoteIdentifier(input.name);
       const parsedName = parseTableReference(input.name);
-      const actualTriggerName = parsedName.schema === "" ? rawUnquotedTrigger : parsedName.table;
-      const triggerSchema = parsedName.schema !== undefined && parsedName.schema !== "" ? parsedName.schema : undefined;
+      let actualTriggerName = parsedName.schema === "" ? rawUnquotedTrigger : parsedName.table;
+      let triggerSchema = parsedName.schema !== undefined && parsedName.schema !== "" ? parsedName.schema : undefined;
+
+      if (triggerSchema !== undefined && input.ifNotExists) {
+        const knownSchemas = await getDatabaseSchemas(adapter);
+        if (!knownSchemas.some((s) => s.toLowerCase() === triggerSchema?.toLowerCase())) {
+          const checkSchemas = knownSchemas.map((s) =>
+            s.toLowerCase() === "temp"
+              ? `SELECT 1 FROM sqlite_temp_master WHERE type='trigger' AND name=? COLLATE NOCASE`
+              : `SELECT 1 FROM ${quoteSingleIdentifier(s)}.sqlite_master WHERE type='trigger' AND name=? COLLATE NOCASE`,
+          );
+          try {
+            const literalRes = await adapter.executeReadQuery(
+              checkSchemas.join(" UNION ALL "),
+              Array.from({ length: knownSchemas.length }, () => rawUnquotedTrigger),
+            );
+            if ((literalRes.rows?.length ?? 0) > 0) {
+              actualTriggerName = rawUnquotedTrigger;
+              triggerSchema = undefined;
+            }
+          } catch {
+            // Ignore fallback query error
+          }
+        }
+      }
 
       if (input.temporary && triggerSchema) {
         return {
@@ -336,6 +360,21 @@ export function createCreateTriggerTool(
 
       const parsedTable = parseTableReference(input.table);
       const actualTableName = resolvedTable.table;
+      if (
+        actualTableName.toLowerCase().startsWith("sqlite_") ||
+        isSpatialiteSystemTable(actualTableName)
+      ) {
+        return {
+          ...formatHandlerError(
+            new ValidationError(
+              `Cannot create trigger on system table '${input.table}'`,
+              "SYSTEM_TABLE_PROTECTED",
+            ),
+          ),
+          sql: "",
+        };
+      }
+
       const schemaPrefix: string | null =
         parsedTable.schema !== undefined &&
         parsedTable.schema !== "" &&
@@ -391,6 +430,16 @@ export function createCreateTriggerTool(
         };
       }
 
+      // Cannot create triggers on shadow tables
+      if (targetType === "shadow") {
+        return {
+          ...formatHandlerError(
+            new ValidationError("Cannot create triggers on virtual table shadow tables", "SQLITE_LIMITATION"),
+          ),
+          sql: "",
+        };
+      }
+
       // Column-specific triggers only valid for UPDATE and columns must exist
       if (input.columns && input.columns.length > 0) {
         if (input.event !== "UPDATE") {
@@ -409,8 +458,61 @@ export function createCreateTriggerTool(
         }
       }
 
-      // Validate body is not empty
-      if (!input.body.trim()) {
+      // Normalize and validate optional WHEN clause
+      let normalizedWhenClause: string | undefined;
+      if (input.whenClause !== undefined && input.whenClause.trim() !== "") {
+        normalizedWhenClause = input.whenClause.trim().replace(/^WHEN(?:\s+|$)/i, "").trim();
+        if (normalizedWhenClause === "") {
+          return {
+            ...formatHandlerError(new ValidationError("WHEN clause cannot be empty")),
+            sql: "",
+          };
+        }
+      }
+
+      // Validate body is not empty or comment/semicolon-only
+      const body = input.body.trim();
+      if (!body) {
+        return {
+          ...formatHandlerError(new ValidationError("Trigger body cannot be empty")),
+          sql: "",
+        };
+      }
+
+      let inString = false, inDoubleQuote = false, inBacktick = false, inBracket = false;
+      let inLineComment = false, inBlockComment = false;
+      let lastSignificantChar = "";
+      let hasStatementContent = false;
+
+      for (let i = 0; i < body.length; i++) {
+        const c = body[i];
+        const next = body[i + 1] || "";
+
+        if (inLineComment) { if (c === "\n") inLineComment = false; continue; }
+        if (inBlockComment) { if (c === "*" && next === "/") { inBlockComment = false; i++; } continue; }
+
+        if (inString) { if (c === "'") { if (next === "'") i++; else inString = false; } continue; }
+        if (inDoubleQuote) { if (c === '"') { if (next === '"') i++; else inDoubleQuote = false; } continue; }
+        if (inBacktick) { if (c === "`") { if (next === "`") i++; else inBacktick = false; } continue; }
+        if (inBracket) { if (c === "]") inBracket = false; continue; }
+
+        if (c === "-" && next === "-") { inLineComment = true; i++; continue; }
+        if (c === "/" && next === "*") { inBlockComment = true; i++; continue; }
+
+        if (c === "'") { inString = true; lastSignificantChar = c; hasStatementContent = true; continue; }
+        if (c === '"') { inDoubleQuote = true; lastSignificantChar = c; hasStatementContent = true; continue; }
+        if (c === "`") { inBacktick = true; lastSignificantChar = c; hasStatementContent = true; continue; }
+        if (c === "[") { inBracket = true; lastSignificantChar = c; hasStatementContent = true; continue; }
+
+        if (c && c.trim() !== "") {
+          lastSignificantChar = c;
+          if (c !== ";") {
+            hasStatementContent = true;
+          }
+        }
+      }
+
+      if (!hasStatementContent) {
         return {
           ...formatHandlerError(new ValidationError("Trigger body cannot be empty")),
           sql: "",
@@ -420,35 +522,38 @@ export function createCreateTriggerTool(
       // Check if trigger already exists (when using IF NOT EXISTS)
       let triggerExisted = false;
       if (input.ifNotExists) {
+        const triggerTargetSchema = input.temporary
+          ? "temp"
+          : (triggerSchema ?? schemaPrefix ?? (resolvedTable.schema || "main"));
+        let existingTable: string | undefined;
         try {
-          const triggerTargetSchema = input.temporary ? "temp" : (triggerSchema ?? schemaPrefix ?? null);
-          let checkQuery: string;
-          let checkParams: string[];
-
-          if (triggerTargetSchema) {
-            checkQuery =
-              triggerTargetSchema.toLowerCase() === "temp"
-                ? `SELECT tbl_name FROM sqlite_temp_master WHERE type='trigger' AND name=? COLLATE NOCASE`
-                : `SELECT tbl_name FROM ${quoteSingleIdentifier(triggerTargetSchema)}.sqlite_master WHERE type='trigger' AND name=? COLLATE NOCASE`;
-            checkParams = [actualTriggerName];
-          } else {
-            const dbsResult = await adapter.executeReadQuery("pragma database_list");
-            const schemas = (dbsResult.rows ?? []).map((row) => rowString(row, "name"));
-            const queries = schemas.map((schema) =>
-              schema.toLowerCase() === "temp"
-                ? `SELECT tbl_name FROM sqlite_temp_master WHERE type='trigger' AND name=? COLLATE NOCASE`
-                : `SELECT tbl_name FROM ${quoteSingleIdentifier(schema)}.sqlite_master WHERE type='trigger' AND name=? COLLATE NOCASE`,
-            );
-            checkQuery = queries.join(" UNION ALL ");
-            checkParams = Array.from({ length: schemas.length }, () => actualTriggerName);
-          }
-
-          const existsResult = await adapter.executeReadQuery(checkQuery, checkParams);
-          if (existsResult.rows !== undefined && existsResult.rows.length > 0) {
+          const checkQuery =
+            triggerTargetSchema.toLowerCase() === "temp"
+              ? `SELECT tbl_name FROM sqlite_temp_master WHERE type='trigger' AND name=? COLLATE NOCASE`
+              : `SELECT tbl_name FROM ${quoteSingleIdentifier(triggerTargetSchema)}.sqlite_master WHERE type='trigger' AND name=? COLLATE NOCASE`;
+          const existsResult = await adapter.executeReadQuery(checkQuery, [actualTriggerName]);
+          if (existsResult.rows !== undefined && existsResult.rows.length > 0 && existsResult.rows[0]) {
             triggerExisted = true;
+            existingTable = rowString(existsResult.rows[0], "tbl_name");
           }
         } catch {
           // If existence check query fails, continue to executeQuery
+        }
+
+        if (
+          triggerExisted &&
+          existingTable !== undefined &&
+          existingTable.toLowerCase() !== actualTableName.toLowerCase()
+        ) {
+          return {
+            ...formatHandlerError(
+              new ValidationError(
+                `Trigger '${actualTriggerName}' already exists on table '${existingTable}' (cannot create on '${actualTableName}')`,
+                "TRIGGER_EXISTS_ON_DIFFERENT_TABLE",
+              ),
+            ),
+            sql: "",
+          };
         }
       }
 
@@ -460,7 +565,9 @@ export function createCreateTriggerTool(
         if (input.ifNotExists) parts.push("IF NOT EXISTS");
 
         const quotedName =
-          parsedName.schema === "" ? quoteSingleIdentifier(rawUnquotedTrigger) : quoteIdentifier(input.name);
+          triggerSchema === undefined
+            ? quoteSingleIdentifier(actualTriggerName)
+            : quoteIdentifier(input.name);
         parts.push(quotedName);
         parts.push(input.timing);
 
@@ -468,7 +575,11 @@ export function createCreateTriggerTool(
         if (input.columns && input.columns.length > 0) {
           const quotedCols = input.columns.map((c) => {
             const parsedCol = parseTableReference(c);
-            return quoteSingleIdentifier(parsedCol.schema === "" ? unquoteIdentifier(c) : parsedCol.table);
+            const isTablePrefixed =
+              parsedCol.schema !== undefined &&
+              parsedCol.schema !== "" &&
+              parsedCol.schema.toLowerCase() === actualTableName.toLowerCase();
+            return quoteSingleIdentifier(isTablePrefixed ? parsedCol.table : unquoteIdentifier(c));
           });
           parts.push(`${input.event} OF ${quotedCols.join(", ")}`);
         } else {
@@ -481,40 +592,11 @@ export function createCreateTriggerTool(
           parts.push("FOR EACH ROW");
         }
 
-        if (input.whenClause && input.whenClause.trim() !== "") {
-          parts.push(`WHEN ${input.whenClause.trim()}`);
+        if (normalizedWhenClause !== undefined) {
+          parts.push(`WHEN ${normalizedWhenClause}`);
         }
 
         parts.push("BEGIN");
-
-        // Ensure body ends with semicolon safely (avoiding comment-outs and string literals)
-        const body = input.body.trim();
-        let inString = false, inDoubleQuote = false, inBacktick = false, inBracket = false;
-        let inLineComment = false, inBlockComment = false;
-        let lastSignificantChar = "";
-
-        for (let i = 0; i < body.length; i++) {
-          const c = body[i];
-          const next = body[i + 1] || "";
-
-          if (inLineComment) { if (c === "\n") inLineComment = false; continue; }
-          if (inBlockComment) { if (c === "*" && next === "/") { inBlockComment = false; i++; } continue; }
-
-          if (inString) { if (c === "'") { if (next === "'") i++; else inString = false; } continue; }
-          if (inDoubleQuote) { if (c === '"') { if (next === '"') i++; else inDoubleQuote = false; } continue; }
-          if (inBacktick) { if (c === "`") { if (next === "`") i++; else inBacktick = false; } continue; }
-          if (inBracket) { if (c === "]") inBracket = false; continue; }
-
-          if (c === "-" && next === "-") { inLineComment = true; i++; continue; }
-          if (c === "/" && next === "*") { inBlockComment = true; i++; continue; }
-
-          if (c === "'") { inString = true; lastSignificantChar = c; continue; }
-          if (c === '"') { inDoubleQuote = true; lastSignificantChar = c; continue; }
-          if (c === "`") { inBacktick = true; lastSignificantChar = c; continue; }
-          if (c === "[") { inBracket = true; lastSignificantChar = c; continue; }
-
-          if (c && c.trim() !== "") lastSignificantChar = c;
-        }
 
         const needsSemicolon = body.length > 0 && lastSignificantChar !== ";";
         parts.push(needsSemicolon ? `${body}\n;` : body);
@@ -584,14 +666,13 @@ export function createDropTriggerTool(adapter: SqliteAdapter): ToolDefinition {
         );
       }
 
-      const dbsResult = await adapter.executeReadQuery("pragma database_list");
-      const schemas = (dbsResult.rows ?? []).map((row) => rowString(row, "name"));
+      const schemas = await getDatabaseSchemas(adapter);
       const buildAllSchemasQuery = (): string =>
         schemas
           .map((s) =>
             s.toLowerCase() === "temp"
-              ? `SELECT 'temp' as schema_name FROM sqlite_temp_master WHERE type='trigger' AND name=? COLLATE NOCASE`
-              : `SELECT '${s.replace(/'/g, "''")}' as schema_name FROM ${quoteSingleIdentifier(s)}.sqlite_master WHERE type='trigger' AND name=? COLLATE NOCASE`,
+              ? `SELECT 'temp' as schema_name, tbl_name FROM sqlite_temp_master WHERE type='trigger' AND name=? COLLATE NOCASE`
+              : `SELECT '${s.replace(/'/g, "''")}' as schema_name, tbl_name FROM ${quoteSingleIdentifier(s)}.sqlite_master WHERE type='trigger' AND name=? COLLATE NOCASE`,
           )
           .join(" UNION ALL ");
 
@@ -608,8 +689,8 @@ export function createDropTriggerTool(adapter: SqliteAdapter): ToolDefinition {
 
       const checkQuery = schemaPrefix
         ? schemaPrefix.toLowerCase() === "temp"
-          ? `SELECT 'temp' as schema_name FROM sqlite_temp_master WHERE type='trigger' AND name=? COLLATE NOCASE`
-          : `SELECT '${schemaPrefix.replace(/'/g, "''")}' as schema_name FROM ${quoteSingleIdentifier(schemaPrefix)}.sqlite_master WHERE type='trigger' AND name=? COLLATE NOCASE`
+          ? `SELECT 'temp' as schema_name, tbl_name FROM sqlite_temp_master WHERE type='trigger' AND name=? COLLATE NOCASE`
+          : `SELECT '${schemaPrefix.replace(/'/g, "''")}' as schema_name, tbl_name FROM ${quoteSingleIdentifier(schemaPrefix)}.sqlite_master WHERE type='trigger' AND name=? COLLATE NOCASE`
         : buildAllSchemasQuery();
       const queryParams = schemaPrefix ? [actualTriggerName] : Array.from({ length: schemas.length }, () => actualTriggerName);
 
@@ -643,6 +724,15 @@ export function createDropTriggerTool(adapter: SqliteAdapter): ToolDefinition {
       const triggerExists = rows.length > 0;
       const selectedRow = rows.find((r) => rowString(r, "schema_name").toLowerCase() === "temp") ?? rows[0];
       const resolvedSchema = schemaPrefix ?? (triggerExists && selectedRow ? rowString(selectedRow, "schema_name") : null);
+
+      if (triggerExists && selectedRow) {
+        const targetTblName = rowString(selectedRow, "tbl_name");
+        if (isSpatialiteSystemTable(targetTblName)) {
+          return formatHandlerError(
+            new ValidationError(`Cannot drop system trigger '${input.name}'`, "SYSTEM_TRIGGER_PROTECTED"),
+          );
+        }
+      }
 
       if (!triggerExists) {
         if (input.ifExists) {

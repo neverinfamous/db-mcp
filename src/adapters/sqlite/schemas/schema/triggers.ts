@@ -73,7 +73,10 @@ export const CreateTriggerSchema = z.preprocess(
     tableName: z.string().optional().describe("Alias for table"),
     timing: z
       .preprocess(
-        (val) => (typeof val === "string" ? val.toUpperCase() : val),
+        (val) =>
+          typeof val === "string"
+            ? val.trim().toUpperCase().replace(/[\s_]+/g, " ")
+            : val,
         z.enum(["BEFORE", "AFTER", "INSTEAD OF"])
       )
       .optional()
@@ -81,7 +84,7 @@ export const CreateTriggerSchema = z.preprocess(
       .describe("When the trigger fires relative to the event (default: BEFORE)"),
     event: z
       .preprocess(
-        (val) => (typeof val === "string" ? val.toUpperCase() : val),
+        (val) => (typeof val === "string" ? val.trim().toUpperCase() : val),
         z.enum(["INSERT", "UPDATE", "DELETE"])
       )
       .describe("DML event that activates the trigger"),
@@ -91,14 +94,28 @@ export const CreateTriggerSchema = z.preprocess(
         "SQL statements to execute (e.g. \"INSERT INTO log(msg) VALUES ('row changed')\")",
       ),
     columns: z
-      .array(z.string())
-      .optional()
+      .preprocess(
+        (val) =>
+          typeof val === "string"
+            ? val.trim() === ""
+              ? []
+              : [val]
+            : val,
+        z.array(z.string()).optional(),
+      )
       .describe(
         "Specific columns for UPDATE triggers (e.g. ['name', 'email'] → UPDATE OF name, email)",
       ),
     updateColumns: z
-      .array(z.string())
-      .optional()
+      .preprocess(
+        (val) =>
+          typeof val === "string"
+            ? val.trim() === ""
+              ? []
+              : [val]
+            : val,
+        z.array(z.string()).optional(),
+      )
       .describe("Alias for columns"),
     whenClause: z
       .string()
