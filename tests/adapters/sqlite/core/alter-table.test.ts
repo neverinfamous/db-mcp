@@ -303,6 +303,195 @@ describe("Core Tools - Alter Table", () => {
         expect(names).toContain("renamed_tbl");
         expect(names).not.toContain("test_rename_tbl");
       });
+
+      it("should prevent renaming table to its own name or case-variant", async () => {
+        const res1 = (await tools.get("sqlite_alter_table")?.({
+          table: "test_rename_tbl",
+          operation: "rename_table",
+          newName: "test_rename_tbl",
+        })) as { success: boolean; code: string };
+        expect(res1.success).toBe(false);
+        expect(res1.code).toBe("TABLE_EXISTS");
+
+        const res2 = (await tools.get("sqlite_alter_table")?.({
+          table: "test_rename_tbl",
+          operation: "rename_table",
+          newName: "TEST_RENAME_TBL",
+        })) as { success: boolean; code: string };
+        expect(res2.success).toBe(false);
+        expect(res2.code).toBe("TABLE_EXISTS");
+      });
+    });
+
+    describe("edge cases and hardening", () => {
+      it("should reject whitespace/empty-quoted identifiers and nonexistent schemas with sql: ''", async () => {
+        await adapter.executeWriteQuery(
+          "CREATE TABLE edge_tbl (id INTEGER PRIMARY KEY, name TEXT)",
+        );
+
+        for (const badTable of ["   ", '""', ".", "main."]) {
+          const res = (await tools.get("sqlite_alter_table")?.({
+            table: badTable,
+            operation: "add_column",
+            column: "col",
+            type: "TEXT",
+          })) as { success: boolean; code: string; sql: string };
+          expect(res.success).toBe(false);
+          expect(res.code).toBe("VALIDATION_ERROR");
+          expect(res.sql).toBe("");
+        }
+
+        const missingSchema = (await tools.get("sqlite_alter_table")?.({
+          table: "nonexistent_schema.edge_tbl",
+          operation: "add_column",
+          column: "col",
+          type: "TEXT",
+        })) as {
+          success: boolean;
+          code: string;
+          sql: string;
+          details?: { resourceName?: string };
+        };
+        expect(missingSchema.success).toBe(false);
+        expect(missingSchema.code).toBe("TABLE_NOT_FOUND");
+        expect(missingSchema.sql).toBe("");
+        expect(missingSchema.details?.resourceName).toBe(
+          "nonexistent_schema.edge_tbl",
+        );
+
+        for (const badCol of ["   ", '""']) {
+          const res = (await tools.get("sqlite_alter_table")?.({
+            table: "edge_tbl",
+            operation: "add_column",
+            column: badCol,
+            type: "TEXT",
+          })) as { success: boolean; code: string; sql: string };
+          expect(res.success).toBe(false);
+          expect(res.code).toBe("VALIDATION_ERROR");
+          expect(res.sql).toBe("");
+        }
+      });
+
+      it("should resolve unquoted dotted and leading-dot tables and unquote outer-quoted columns", async () => {
+        await adapter.executeWriteQuery(
+          'CREATE TABLE "dot.alter" (id INTEGER PRIMARY KEY)',
+        );
+        await adapter.executeWriteQuery(
+          'CREATE TABLE ".lead_alter" (id INTEGER PRIMARY KEY)',
+        );
+
+        const dotRes = (await tools.get("sqlite_alter_table")?.({
+          table: "dot.alter",
+          operation: "add_column",
+          column: '"quoted_col"',
+          type: "TEXT",
+        })) as { success: boolean };
+        expect(dotRes.success).toBe(true);
+
+        const info = await adapter.executeReadQuery(
+          'PRAGMA table_info("dot.alter")',
+        );
+        const cols = (info.rows ?? []).map((r: any) => r.name);
+        expect(cols).toContain("quoted_col");
+
+        const leadRes = (await tools.get("sqlite_alter_table")?.({
+          table: ".lead_alter",
+          operation: "add_column",
+          column: "extra",
+          type: "INTEGER",
+        })) as { success: boolean };
+        expect(leadRes.success).toBe(true);
+      });
+
+      it("should block altering views, virtual tables, and shadow tables with SQLITE_LIMITATION", async () => {
+        await adapter.executeWriteQuery(
+          "CREATE VIRTUAL TABLE v_fts USING fts5(title, body)",
+        );
+        await adapter.executeWriteQuery(
+          "CREATE VIEW v_edge AS SELECT 1 AS id",
+        );
+
+        const viewRes = (await tools.get("sqlite_alter_table")?.({
+          table: "v_edge",
+          operation: "add_column",
+          column: "col",
+          type: "TEXT",
+        })) as { success: boolean; code: string };
+        expect(viewRes.success).toBe(false);
+        expect(viewRes.code).toBe("SQLITE_LIMITATION");
+
+        const ftsAdd = (await tools.get("sqlite_alter_table")?.({
+          table: "v_fts",
+          operation: "add_column",
+          column: "col",
+          type: "TEXT",
+        })) as { success: boolean; code: string };
+        expect(ftsAdd.success).toBe(false);
+        expect(ftsAdd.code).toBe("SQLITE_LIMITATION");
+
+        const shadowAlter = (await tools.get("sqlite_alter_table")?.({
+          table: "v_fts_data",
+          operation: "add_column",
+          column: "col",
+          type: "TEXT",
+        })) as { success: boolean; code: string };
+        expect(shadowAlter.success).toBe(false);
+        expect(shadowAlter.code).toBe("SQLITE_LIMITATION");
+      });
+
+      it("should reject NOT NULL with 'NULL' string default, non-finite numeric defaults, and same-name rename_column while allowing case-only column rename and aliases", async () => {
+        await adapter.executeWriteQuery(
+          "CREATE TABLE edge_defaults (id INTEGER PRIMARY KEY, label TEXT)",
+        );
+
+        const nullStrDefault = (await tools.get("sqlite_alter_table")?.({
+          table: "edge_defaults",
+          operation: "add_column",
+          column: "nn_col",
+          type: "TEXT",
+          nullable: false,
+          defaultValue: "NULL",
+        })) as { success: boolean; code: string };
+        expect(nullStrDefault.success).toBe(false);
+        expect(nullStrDefault.code).toBe("SQLITE_LIMITATION");
+
+        const infDefault = (await tools.get("sqlite_alter_table")?.({
+          table: "edge_defaults",
+          operation: "add_column",
+          column: "inf_col",
+          type: "REAL",
+          defaultValue: Infinity,
+        })) as { success: boolean; code: string };
+        expect(infDefault.success).toBe(false);
+        expect(infDefault.code).toBe("VALIDATION_ERROR");
+
+        const sameCol = (await tools.get("sqlite_alter_table")?.({
+          table: "edge_defaults",
+          operation: "rename_column",
+          column: "label",
+          newName: "label",
+        })) as { success: boolean; code: string };
+        expect(sameCol.success).toBe(false);
+        expect(sameCol.code).toBe("COLUMN_EXISTS");
+
+        const caseCol = (await tools.get("sqlite_alter_table")?.({
+          table: "edge_defaults",
+          operation: "rename_column",
+          column: "label",
+          newName: "LABEL",
+        })) as { success: boolean };
+        expect(caseCol.success).toBe(true);
+
+        const aliasAdd = (await tools.get("sqlite_alter_table")?.({
+          tableName: "edge_defaults",
+          op: "ADD_COLUMN",
+          col: "score",
+          dataType: "INTEGER",
+          nullable: "false",
+          default: 10,
+        })) as { success: boolean };
+        expect(aliasAdd.success).toBe(true);
+      });
     });
   });
 });

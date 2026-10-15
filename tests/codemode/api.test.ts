@@ -1431,6 +1431,84 @@ describe("codemode api", () => {
         expect.any(Object),
       );
     });
+
+    it("should disambiguate schema.alterTable positional arguments by operation", async () => {
+      const alterTool: ToolDefinition = {
+        name: "sqlite_alter_table",
+        description: "Alter table",
+        group: "schema",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const constraintsTool: ToolDefinition = {
+        name: "sqlite_list_constraints",
+        description: "List constraints",
+        group: "schema",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const api = createSqliteApi([alterTool, constraintsTool]);
+      const schemaApi = api.schema as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      await schemaApi["alterTable"]?.(
+        "users",
+        "add_column",
+        "age",
+        "INTEGER",
+        false,
+        0,
+      );
+      expect(alterTool.handler).toHaveBeenCalledWith(
+        {
+          table: "users",
+          operation: "add_column",
+          column: "age",
+          type: "INTEGER",
+          nullable: false,
+          defaultValue: 0,
+        },
+        expect.any(Object),
+      );
+
+      await schemaApi["alter"]?.("users", "rename_column", "age", "user_age");
+      expect(alterTool.handler).toHaveBeenCalledWith(
+        {
+          table: "users",
+          operation: "rename_column",
+          column: "age",
+          newName: "user_age",
+        },
+        expect.any(Object),
+      );
+
+      await schemaApi["alterTable"]?.("users", "drop_column", "user_age");
+      expect(alterTool.handler).toHaveBeenCalledWith(
+        {
+          table: "users",
+          operation: "drop_column",
+          column: "user_age",
+        },
+        expect.any(Object),
+      );
+
+      await schemaApi["alterTable"]?.("users", "rename_table", "accounts");
+      expect(alterTool.handler).toHaveBeenCalledWith(
+        {
+          table: "users",
+          operation: "rename_table",
+          newName: "accounts",
+        },
+        expect.any(Object),
+      );
+
+      await schemaApi["constraints"]?.("accounts");
+      expect(constraintsTool.handler).toHaveBeenCalledWith(
+        { table: "accounts" },
+        expect.any(Object),
+      );
+    });
   });
 
   describe("getGroupMethods", () => {

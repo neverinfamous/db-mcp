@@ -135,5 +135,79 @@ describe("Core Tools - Constraints", () => {
       expect(res.success).toBe(true);
       expect(res.checkConstraints).toContain("(val > 0) AND (val < 10)");
     });
+
+    it("should ignore CHECK keywords inside comments and string literals", async () => {
+      await adapter.executeWriteQuery(`
+        CREATE TABLE test_check_comments (
+          id INTEGER PRIMARY KEY,
+          -- CHECK (id > 100)
+          /* CHECK (id < 0) */
+          note TEXT DEFAULT 'CHECK (fake > 0)' CHECK (length(note) > 0)
+        )
+      `);
+      const res = (await tools.get("sqlite_list_constraints")?.({
+        name: "test_check_comments",
+      })) as { success: boolean; checkConstraints: string[] };
+      expect(res.success).toBe(true);
+      expect(res.checkConstraints).toEqual(["length(note) > 0"]);
+    });
+
+    it("should validate invalid table identifiers and nonexistent schemas cleanly", async () => {
+      for (const invalid of ["", "   ", '""', ".", "main.", "bad\x00tbl"]) {
+        const res = (await tools.get("sqlite_list_constraints")?.({
+          table: invalid,
+        })) as { success: boolean; code: string };
+        expect(res.success).toBe(false);
+        expect(res.code).toBe("VALIDATION_ERROR");
+      }
+
+      const missingSchema = (await tools.get("sqlite_list_constraints")?.({
+        table: "nonexistent_schema.some_table",
+      })) as {
+        success: boolean;
+        code: string;
+        details?: { resourceName?: string };
+      };
+      expect(missingSchema.success).toBe(false);
+      expect(missingSchema.code).toBe("TABLE_NOT_FOUND");
+      expect(missingSchema.details?.resourceName).toBe(
+        "nonexistent_schema.some_table",
+      );
+    });
+
+    it("should resolve unquoted dotted and leading-dot table names and views", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "dot.constraints" (id INTEGER PRIMARY KEY, val INTEGER CHECK (val > 0))',
+      );
+      await adapter.executeWriteQuery(
+        'CREATE TABLE ".lead_constraints" (id INTEGER PRIMARY KEY)',
+      );
+      await adapter.executeWriteQuery(
+        'CREATE VIEW v_constraints AS SELECT id FROM ".lead_constraints"',
+      );
+
+      const dotRes = (await tools.get("sqlite_list_constraints")?.({
+        table: "dot.constraints",
+      })) as {
+        success: boolean;
+        primaryKey: string[];
+        checkConstraints: string[];
+      };
+      expect(dotRes.success).toBe(true);
+      expect(dotRes.primaryKey).toEqual(["id"]);
+      expect(dotRes.checkConstraints).toEqual(["val > 0"]);
+
+      const leadRes = (await tools.get("sqlite_list_constraints")?.({
+        table: ".lead_constraints",
+      })) as { success: boolean; primaryKey: string[] };
+      expect(leadRes.success).toBe(true);
+      expect(leadRes.primaryKey).toEqual(["id"]);
+
+      const viewRes = (await tools.get("sqlite_list_constraints")?.({
+        table: "v_constraints",
+      })) as { success: boolean; primaryKey: string[] };
+      expect(viewRes.success).toBe(true);
+      expect(viewRes.primaryKey).toEqual([]);
+    });
   });
 });

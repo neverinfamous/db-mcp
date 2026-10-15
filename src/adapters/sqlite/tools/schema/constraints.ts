@@ -14,8 +14,14 @@ import { readOnly } from "../../../../utils/annotations.js";
 import {
   formatHandlerError,
   ResourceNotFoundError,
+  ValidationError,
 } from "../../../../utils/errors/index.js";
-import { parseTableReference, quoteSingleIdentifier } from "../../../../utils/index.js";
+import {
+  parseTableReference,
+  quoteSingleIdentifier,
+  unquoteIdentifier,
+} from "../../../../utils/index.js";
+import { validateTargetIdentifier } from "./system-filters.js";
 import { resolveAliases } from "../../types.js";
 import {
   ListConstraintsSchema,
@@ -203,34 +209,72 @@ export function createListConstraintsTool(
       let input;
       try {
         input = ListConstraintsSchema.parse(
-          resolveAliases(params, { tableName: "table" })
+          resolveAliases(params, {
+            tableName: "table",
+            name: "table",
+          }),
         );
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
-      
+
       try {
+        try {
+          validateTargetIdentifier(input.table, "Table");
+        } catch (err: unknown) {
+          const truncatedTable =
+            input.table.length > 50
+              ? input.table.substring(0, 50) + "..."
+              : input.table;
+          const reason =
+            err instanceof Error ? err.message : "must be a valid identifier";
+          return formatHandlerError(
+            new ValidationError(
+              `Invalid table name '${truncatedTable}': ${reason}`,
+            ),
+          );
+        }
+
         const parsed = parseTableReference(input.table);
-        let schemaPrefix = parsed.schema !== undefined ? `${quoteSingleIdentifier(parsed.schema)}.` : "";
-        let tableStr = quoteSingleIdentifier(parsed.table);
-        let quotedTableStr = `'${parsed.table.replace(/'/g, "''")}'`;
-        let resolvedSchema = parsed.schema;
-        let actualTableName = parsed.table;
+        const explicitSchema =
+          parsed.schema !== undefined && parsed.schema !== ""
+            ? parsed.schema
+            : undefined;
+        const baseTable =
+          parsed.schema === "" ? unquoteIdentifier(input.table) : parsed.table;
+
+        let schemaPrefix = "";
+        let tableStr = quoteSingleIdentifier(baseTable);
+        let quotedTableStr = `'${baseTable.replace(/'/g, "''")}'`;
+        let resolvedSchema: string | undefined;
+        let actualTableName = baseTable;
         let resourceType = "table";
 
         // Determine actual schema
         const dbListRes = await adapter.executeReadQuery("PRAGMA database_list");
         const dbs = (dbListRes.rows ?? []).map((r) => rowString(r, "name"));
+        const searchOrder = dbs.includes("temp")
+          ? ["temp", ...dbs.filter((d) => d !== "temp")]
+          : ["temp", ...dbs];
         let found = false;
 
-        if (parsed.schema !== undefined) {
+        const matchedDb =
+          explicitSchema !== undefined
+            ? searchOrder.find(
+                (d) => d.toLowerCase() === explicitSchema.toLowerCase(),
+              )
+            : undefined;
+
+        if (explicitSchema !== undefined && matchedDb !== undefined) {
           const res = await adapter.executeReadQuery(
-            `SELECT name, type FROM ${schemaPrefix}sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
-            [parsed.table],
+            `SELECT name, type FROM ${quoteSingleIdentifier(matchedDb)}.sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
+            [baseTable],
           );
           if (res.rows && res.rows.length > 0) {
             const row = res.rows[0];
             if (row) {
+              resolvedSchema = matchedDb;
+              schemaPrefix = `${quoteSingleIdentifier(matchedDb)}.`;
               actualTableName = rowString(row, "name");
               resourceType = rowString(row, "type");
               tableStr = quoteSingleIdentifier(actualTableName);
@@ -238,26 +282,38 @@ export function createListConstraintsTool(
               found = true;
             }
           }
-        } else {
-          const searchOrder = dbs.includes("temp") ? ["temp", ...dbs.filter((d) => d !== "temp")] : dbs;
-          for (const db of searchOrder) {
-            const res = await adapter.executeReadQuery(
-              `SELECT name, type FROM ${quoteSingleIdentifier(db)}.sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
-              [parsed.table],
-            );
-            if (res.rows && res.rows.length > 0) {
-              const row = res.rows[0];
-              if (row) {
-                resolvedSchema = db;
-                schemaPrefix = `${quoteSingleIdentifier(db)}.`;
-                actualTableName = rowString(row, "name");
-                resourceType = rowString(row, "type");
-                tableStr = quoteSingleIdentifier(actualTableName);
-                quotedTableStr = `'${actualTableName.replace(/'/g, "''")}'`;
-                found = true;
-                break;
+        }
+
+        if (!found) {
+          const candidateNames =
+            explicitSchema !== undefined
+              ? [unquoteIdentifier(input.table)]
+              : [baseTable];
+          for (const candidate of candidateNames) {
+            for (const db of searchOrder) {
+              try {
+                const res = await adapter.executeReadQuery(
+                  `SELECT name, type FROM ${quoteSingleIdentifier(db)}.sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
+                  [candidate],
+                );
+                if (res.rows && res.rows.length > 0) {
+                  const row = res.rows[0];
+                  if (row) {
+                    resolvedSchema = db;
+                    schemaPrefix = `${quoteSingleIdentifier(db)}.`;
+                    actualTableName = rowString(row, "name");
+                    resourceType = rowString(row, "type");
+                    tableStr = quoteSingleIdentifier(actualTableName);
+                    quotedTableStr = `'${actualTableName.replace(/'/g, "''")}'`;
+                    found = true;
+                    break;
+                  }
+                }
+              } catch {
+                // Ignore if temp or attached db sqlite_master cannot be queried
               }
             }
+            if (found) break;
           }
         }
 

@@ -127,6 +127,20 @@ const ERROR_SUGGESTIONS: {
     code: "VALIDATION_ERROR",
   },
   {
+    pattern: /virtual tables may not be altered|table .+ may not be altered/i,
+    suggestion:
+      "Virtual tables, views, and system tables cannot be altered using standard ALTER TABLE operations in SQLite.",
+    category: ErrorCategory.VALIDATION,
+    code: "SQLITE_LIMITATION",
+  },
+  {
+    pattern: /Cannot add a NOT NULL column with default value NULL/i,
+    suggestion:
+      "Provide a non-null defaultValue when adding a NOT NULL column, or set nullable to true.",
+    category: ErrorCategory.VALIDATION,
+    code: "SQLITE_LIMITATION",
+  },
+  {
     pattern: /parameters prohibited in index/i,
     suggestion:
       "Bind parameters (?, :name, @name, $name) are not allowed in index expressions or partial index WHERE clauses.",

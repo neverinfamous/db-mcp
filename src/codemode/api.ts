@@ -568,6 +568,41 @@ function normalizeParams(
     }
   }
   if (
+    methodName === "alterTable" ||
+    methodName === "alter" ||
+    scopedKey === "schema.alterTable" ||
+    scopedKey === "schema.alter"
+  ) {
+    const rawOp =
+      typeof args[1] === "string"
+        ? args[1].trim().toLowerCase().replace(/[\s-]+/g, "_")
+        : "";
+    if (rawOp === "add_column" || rawOp === "add" || rawOp === "add_col") {
+      effectiveParamMapping = [
+        "table",
+        "operation",
+        "column",
+        "type",
+        "nullable",
+        "defaultValue",
+      ];
+    } else if (
+      rawOp === "rename_table" ||
+      rawOp === "rename" ||
+      rawOp === "rename_tbl"
+    ) {
+      effectiveParamMapping = ["table", "operation", "newName"];
+    } else if (rawOp === "rename_column" || rawOp === "rename_col") {
+      effectiveParamMapping = ["table", "operation", "column", "newName"];
+    } else if (
+      rawOp === "drop_column" ||
+      rawOp === "drop" ||
+      rawOp === "drop_col"
+    ) {
+      effectiveParamMapping = ["table", "operation", "column"];
+    }
+  }
+  if (
     (methodName === "groupObject" || scopedKey === "json.groupObject") &&
     args.length >= 3 &&
     typeof args[2] === "string" &&

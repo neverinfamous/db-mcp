@@ -13,11 +13,26 @@ const coerceBoolean = (val: unknown): unknown => {
   return val;
 };
 
+const normalizeOperation = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    const lower = val.trim().toLowerCase().replace(/[\s-]+/g, "_");
+    if (lower === "add" || lower === "add_col") return "add_column";
+    if (lower === "rename_col") return "rename_column";
+    if (lower === "drop" || lower === "drop_col") return "drop_column";
+    if (lower === "rename" || lower === "rename_tbl") return "rename_table";
+    return lower;
+  }
+  return val;
+};
+
 export const AlterTableSchema = z.object({
   table: z.string().describe("Table name to alter"),
-  operation: z
-    .enum(["add_column", "rename_column", "drop_column", "rename_table"])
-    .describe("ALTER TABLE operation to perform"),
+  operation: z.preprocess(
+    normalizeOperation,
+    z
+      .enum(["add_column", "rename_column", "drop_column", "rename_table"])
+      .describe("ALTER TABLE operation to perform"),
+  ),
   column: z
     .string()
     .optional()
