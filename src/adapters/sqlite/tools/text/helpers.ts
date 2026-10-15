@@ -47,6 +47,21 @@ const CONCAT_PARAM_ALIASES: Record<string, string> = {
   sep: "separator", delim: "separator", delimiter: "separator",
   condition: "conditions", filter: "conditions", where: "whereClause",
 };
+const REPLACE_PARAM_ALIASES: Record<string, string> = {
+  tableName: "table", name: "table",
+  columnName: "column", col: "column", field: "column",
+  searchPattern: "search", find: "search", from: "search", oldText: "search",
+  replaceWith: "replacement", replace: "replacement", with: "replacement", newText: "replacement", to: "replacement", value: "replacement",
+  version: "expectedVersion",
+  condition: "conditions", filter: "conditions", where: "whereClause",
+};
+const TRIM_PARAM_ALIASES: Record<string, string> = {
+  tableName: "table", name: "table",
+  columnName: "column", col: "column", field: "column",
+  side: "mode",
+  chars: "characters", char: "characters", trimChars: "characters",
+  condition: "conditions", filter: "conditions", where: "whereClause",
+};
 
 function preprocessTextToolParams(
   params: unknown,
@@ -58,7 +73,18 @@ function preprocessTextToolParams(
     normalized[key.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase())] = value;
   }
   for (const [alias, canonical] of Object.entries(aliasMap)) {
-    if (normalized[canonical] === undefined && normalized[alias] !== undefined) {
+    const cur = normalized[canonical];
+    if (
+      (cur === undefined ||
+        (typeof cur === "string" &&
+          cur.trim() === "" &&
+          (canonical === "table" ||
+            canonical === "column" ||
+            canonical === "search" ||
+            canonical === "pattern" ||
+            canonical === "mode"))) &&
+      normalized[alias] !== undefined
+    ) {
       normalized[canonical] = normalized[alias];
     }
   }
@@ -142,6 +168,20 @@ export function preprocessSplitParams(params: unknown): unknown {
  */
 export function preprocessConcatParams(params: unknown): unknown {
   return preprocessTextToolParams(params, CONCAT_PARAM_ALIASES);
+}
+
+/**
+ * Preprocess parameters for sqlite_text_replace.
+ */
+export function preprocessReplaceParams(params: unknown): unknown {
+  return preprocessTextToolParams(params, REPLACE_PARAM_ALIASES);
+}
+
+/**
+ * Preprocess parameters for sqlite_text_trim.
+ */
+export function preprocessTrimParams(params: unknown): unknown {
+  return preprocessTextToolParams(params, TRIM_PARAM_ALIASES);
 }
 
 /**

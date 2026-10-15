@@ -6,6 +6,7 @@ import {
   validateColumnExists,
   validateColumnsExist,
   preprocessConcatParams,
+  preprocessTrimParams,
   getTableColumnSet,
   formatRegexTable,
   resolveBareColumnName,
@@ -185,7 +186,7 @@ export function createTextTrimTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Text Trim"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = TextTrimSchema.parse(params);
+        const input = TextTrimSchema.parse(preprocessTrimParams(params));
         const queryParams: unknown[] = [];
 
         const normalizedMode = input.mode ? input.mode.trim().toLowerCase() : "both";
@@ -201,25 +202,17 @@ export function createTextTrimTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
-        const tableStr = input.table || input.tableName || "";
-        const columnStr = input.column || input.columnName || "";
-
-        if (!tableStr || !columnStr) {
-          throw new ValidationError("Table and column are required");
-        }
-
         // Validate and quote identifiers, then verify column exists
-        const tableCheck = await validateTableExists(adapter, tableStr);
-        await validateColumnExists(adapter, tableStr, columnStr);
+        const tableCheck = await validateTableExists(adapter, input.table);
+        await validateColumnExists(adapter, input.table, input.column);
 
-        const table = tableCheck.schema && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
-          ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}`
-          : quoteSingleIdentifier(tableCheck.table);
-
-        const colParsed = parseTableReference(columnStr);
-        const colName = colParsed.schema?.toLowerCase() === tableCheck.table.toLowerCase()
-          ? colParsed.table
-          : unquoteIdentifier(columnStr);
+        const table = formatRegexTable(input.table, tableCheck);
+        const existingColumns = await getTableColumnSet(adapter, tableCheck);
+        const colName = resolveBareColumnName(
+          input.column,
+          tableCheck.table,
+          existingColumns,
+        );
         const column = quoteSingleIdentifier(colName);
 
         let trimFunc: string;
@@ -234,75 +227,53 @@ export function createTextTrimTool(adapter: SqliteAdapter): ToolDefinition {
             trimFunc = "trim";
         }
 
-        const valExpr = `CASE WHEN json_valid(${column}, 9) THEN json(${column}) ELSE ${column} END`;
-        let sql = "";
+        const valExpr = `CASE WHEN typeof(${column}) = 'blob' AND COALESCE(json_valid(${column}, 8), 0) = 1 THEN json(${column}) ELSE ${column} END`;
+        const trimExpr =
+          input.characters !== undefined
+            ? `${trimFunc}(${valExpr}, ?) AS trimmed`
+            : `${trimFunc}(${valExpr}) AS trimmed`;
         if (input.characters !== undefined) {
-          sql = `SELECT rowid as __rowid, ${trimFunc}(${valExpr}, ?) as trimmed FROM ${table}`;
           queryParams.push(input.characters);
-        } else {
-          sql = `SELECT rowid as __rowid, ${trimFunc}(${valExpr}) as trimmed FROM ${table}`;
         }
-        
+
+        let sql = await buildRegexSelectSql(
+          adapter,
+          table,
+          tableCheck,
+          trimExpr,
+        );
+
         if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
+          const { whereSql, whereParams } = await buildRegexWhereClause(
+            adapter,
+            input.table,
+            table,
+            tableCheck.table,
+            input,
+            existingColumns,
+          );
           if (whereSql !== "") {
             sql += ` WHERE ${whereSql}`;
             queryParams.push(...whereParams);
           }
         }
-        sql += ` LIMIT ${input.limit}`;
-        if (input.offset !== undefined) {
-          sql += ` OFFSET ${input.offset}`;
+        sql += ` LIMIT ${String(input.limit)}`;
+        if (input.offset !== undefined && input.offset > 0) {
+          sql += ` OFFSET ${String(input.offset)}`;
         }
 
-        let result;
-        try {
-          result = await adapter.executeReadQuery(sql, queryParams);
-        } catch (error: unknown) {
-          let isRowidError = false;
-          if (error instanceof Error && (error.message.includes("no such column: rowid") || error.message.includes("Column 'rowid' not found"))) {
-            isRowidError = true;
-          } else if (isDbMcpError(error) && error.code === "COLUMN_NOT_FOUND" && error.details !== undefined && error.details !== null && "resourceName" in error.details && error.details["resourceName"] === "rowid") {
-            isRowidError = true;
-          }
-          if (isRowidError) {
-            const pragmaQuery = tableCheck.schema && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
-              ? `PRAGMA ${quoteSingleIdentifier(tableCheck.schema)}.table_info(${quoteSingleIdentifier(tableCheck.table)})`
-              : `PRAGMA table_info(${quoteSingleIdentifier(tableCheck.table)})`;
-            const tableInfo = await adapter.executeReadQuery(pragmaQuery);
-            const pkCols = tableInfo.rows?.filter((r) => "pk" in r && Number(r['pk']) > 0).sort((a, b) => Number(a['pk']) - Number(b['pk'])) ?? [];
-            let fallbackSql;
-            if (pkCols.length > 0) {
-              const pkExpr = pkCols.length === 1
-                ? quoteSingleIdentifier(typeof pkCols[0]?.["name"] === "string" ? pkCols[0]["name"] : "")
-                : `json_array(${pkCols.map(c => `quote(${quoteSingleIdentifier(typeof c["name"] === "string" ? c["name"] : "")})`).join(", ")})`;
-              fallbackSql = sql.replace("rowid as id, ", `${pkExpr} as id, `).replace("rowid as __rowid, ", `${pkExpr} as __rowid, `);
-            } else {
-              fallbackSql = sql.replace("rowid as id, ", "").replace("rowid as __rowid, ", "");
-            }
-            result = await adapter.executeReadQuery(fallbackSql, queryParams);
-          } else {
-            throw error;
-          }
-        }
-
+        const result = await adapter.executeReadQuery(sql, queryParams);
         const rows = result.rows ?? [];
         const n = rows.length;
         const results: { rowid: number | string; trimmed: unknown }[] = [];
         for (let i = 0; i < n; i++) {
           const row = rows[i];
           if (row) {
-            const rawRowid = row["__rowid"];
-            const rowid =
-              typeof rawRowid === "number"
-                ? rawRowid
-                : typeof rawRowid === "bigint" ? (rawRowid > BigInt(Number.MAX_SAFE_INTEGER) || rawRowid < BigInt(Number.MIN_SAFE_INTEGER) ? rawRowid.toString() : Number(rawRowid))
-                  : typeof rawRowid === "string"
-                    ? rawRowid
-                    : i;
+            const rowid = extractRowId(row, i);
             let trimmed = row["trimmed"];
             if (trimmed instanceof Uint8Array) {
-              const slice = trimmed.length > 300000 ? trimmed.subarray(0, 300000) : trimmed;
+              const slice =
+                trimmed.length > 300000 ? trimmed.subarray(0, 300000) : trimmed;
               trimmed = new TextDecoder().decode(slice);
             }
             if (typeof trimmed === "string" && trimmed.length > 10000) {

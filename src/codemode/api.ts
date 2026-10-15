@@ -1109,6 +1109,79 @@ function normalizeParams(
     }
   }
   if (
+    methodName === "replace" ||
+    scopedKey === "text.replace" ||
+    methodName === "textReplace" ||
+    scopedKey === "text.textReplace"
+  ) {
+    if (args.length > 4) {
+      const dynamicMapping: string[] = ["table", "column", "search", "replacement"];
+      const restKeys = ["conditions", "expectedVersion"];
+      for (let i = 4; i < args.length; i++) {
+        const arg = args[i];
+        if (typeof arg === "number" && !dynamicMapping.includes("expectedVersion")) {
+          dynamicMapping.push("expectedVersion");
+        } else if (!dynamicMapping.includes("conditions")) {
+          dynamicMapping.push("conditions");
+        } else {
+          const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
+        }
+      }
+      effectiveParamMapping = dynamicMapping;
+    }
+  }
+  if (
+    methodName === "trim" ||
+    scopedKey === "text.trim" ||
+    methodName === "textTrim" ||
+    scopedKey === "text.textTrim"
+  ) {
+    const isWhereString = (v: unknown): boolean =>
+      typeof v === "string" &&
+      !/[;]|--|\/\*/.test(v) &&
+      (/[a-zA-Z0-9_"'\s]\s*(?:[=<>!]+|\b(?:is|in|like|glob|between|and|or)\b)\s*[a-zA-Z0-9_"'\s(]/i.test(
+        v,
+      ));
+    if (args.length >= 3) {
+      const dynamicMapping: string[] = ["table", "column"];
+      const restKeys = ["mode", "characters", "conditions", "limit", "offset"];
+      for (let i = 2; i < args.length; i++) {
+        const arg = args[i];
+        if (typeof arg === "number") {
+          if (!dynamicMapping.includes("limit")) {
+            dynamicMapping.push("limit");
+          } else if (!dynamicMapping.includes("offset")) {
+            dynamicMapping.push("offset");
+          } else {
+            const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+            if (fallback !== undefined) dynamicMapping.push(fallback);
+          }
+        } else if (
+          (Array.isArray(arg) || isRecord(arg) || isWhereString(arg)) &&
+          !dynamicMapping.includes("conditions")
+        ) {
+          dynamicMapping.push("conditions");
+        } else if (typeof arg === "string") {
+          if (!dynamicMapping.includes("mode")) {
+            dynamicMapping.push("mode");
+          } else if (!dynamicMapping.includes("characters")) {
+            dynamicMapping.push("characters");
+          } else if (!dynamicMapping.includes("conditions")) {
+            dynamicMapping.push("conditions");
+          } else {
+            const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+            if (fallback !== undefined) dynamicMapping.push(fallback);
+          }
+        } else {
+          const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
+        }
+      }
+      effectiveParamMapping = dynamicMapping;
+    }
+  }
+  if (
     methodName === "migrationRollback" ||
     methodName === "undo" ||
     scopedKey === "migration.migrationRollback" ||
@@ -3777,6 +3850,15 @@ function normalizeParams(
                     "cols",
                     "fields",
                     "columnNames",
+                    "characters",
+                    "chars",
+                    "trimChars",
+                    "searchPattern",
+                    "oldText",
+                    "replacement",
+                    "replaceWith",
+                    "newText",
+                    "side",
                   ]);
           if (
             argKeys.length > 0 &&

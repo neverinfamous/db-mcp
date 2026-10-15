@@ -1,5 +1,12 @@
-import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
-import { validateTableExists, validateColumnExists } from "./helpers.js";
+import {
+  validateTableExists,
+  validateColumnExists,
+  preprocessReplaceParams,
+  getTableColumnSet,
+  formatRegexTable,
+  resolveBareColumnName,
+  buildRegexWhereClause,
+} from "./helpers.js";
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
@@ -7,10 +14,11 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { write } from "../../../../utils/annotations.js";
-import { quoteSingleIdentifier, unquoteIdentifier, parseTableReference } from "../../../../utils/identifiers.js";
+import { quoteSingleIdentifier } from "../../../../utils/identifiers.js";
 import {
   formatHandlerError,
   ValidationError,
+  ConflictError,
 } from "../../../../utils/errors/index.js";
 import {
   RegexReplaceOutputSchema,
@@ -31,50 +39,120 @@ export function createTextReplaceTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: write("Text Replace"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = TextReplaceSchema.parse(params);
+        const input = TextReplaceSchema.parse(preprocessReplaceParams(params));
         const queryParams: unknown[] = [];
 
-        const tableStr = input.table || input.tableName || "";
-        const columnStr = input.column || input.columnName || "";
-        const searchStr = input.search || input.searchPattern || "";
-        const replaceStr = input.replacement ?? input.replaceWith ?? "";
-
-        if (!tableStr || !columnStr) {
-          throw new ValidationError("Table and column are required");
-        }
-        if (!searchStr) {
-          throw new ValidationError("Search string is required");
-        }
+        const tableStr = input.table;
+        const columnStr = input.column;
+        const searchStr = input.search;
+        const replaceStr = input.replacement;
 
         // Validate and quote identifiers, then verify column exists
         const tableCheck = await validateTableExists(adapter, tableStr);
         await validateColumnExists(adapter, tableStr, columnStr);
 
-        const table = tableCheck.schema && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
-          ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}`
-          : quoteSingleIdentifier(tableCheck.table);
-
-        const colParsed = parseTableReference(columnStr);
-        const colName = colParsed.schema?.toLowerCase() === tableCheck.table.toLowerCase()
-          ? colParsed.table
-          : unquoteIdentifier(columnStr);
-        const column = quoteSingleIdentifier(colName);
-
-        const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
-        let sql = `UPDATE ${table} SET ${column} = replace(${column}, ?, ?)`;
-        
-        queryParams.push(searchStr, replaceStr);
-
-        const matchCondition = `instr(${column}, ?) > 0`;
-        if (whereSql) {
-          sql += ` WHERE (${whereSql}) AND ${matchCondition}`;
-          queryParams.push(...whereParams, searchStr);
-        } else {
-          sql += ` WHERE ${matchCondition}`;
-          queryParams.push(searchStr);
+        if (tableCheck.table.toLowerCase().startsWith("sqlite_")) {
+          throw new ValidationError("Cannot modify system tables");
         }
 
+        const table = formatRegexTable(tableStr, tableCheck);
+        const existingColumns = await getTableColumnSet(adapter, tableCheck);
+        const colName = resolveBareColumnName(
+          columnStr,
+          tableCheck.table,
+          existingColumns,
+        );
+
+        if (colName.toLowerCase() === "_version") {
+          throw new ValidationError(
+            "Cannot directly modify the '_version' column. It is managed automatically by optimistic concurrency control.",
+          );
+        }
+
+        const hasVersionCol = existingColumns.has("_version");
+        if (hasVersionCol && input.expectedVersion === undefined) {
+          throw new ConflictError(
+            `expectedVersion is required when updating versioned table '${tableStr}'`,
+            "CONFLICT_ERROR",
+            {
+              conflictType: "missing_expected_version",
+              suggestion:
+                "Use sqlite_check_version to get the current version, then include expectedVersion in your request.",
+            },
+          );
+        }
+        if (!hasVersionCol && input.expectedVersion !== undefined) {
+          throw new ValidationError(
+            `expectedVersion was provided, but table '${tableStr}' is not versioned (missing _version column)`,
+          );
+        }
+
+        const column = quoteSingleIdentifier(colName);
+        const { whereSql, whereParams } = await buildRegexWhereClause(
+          adapter,
+          tableStr,
+          table,
+          tableCheck.table,
+          input,
+          existingColumns,
+        );
+
+        const isJsonbBlobExpr = `typeof(${column}) = 'blob' AND COALESCE(json_valid(${column}, 8), 0) = 1`;
+        const valExpr = `CASE WHEN ${isJsonbBlobExpr} THEN json(${column}) ELSE ${column} END`;
+        const setExpr = `CASE WHEN ${isJsonbBlobExpr} THEN CASE WHEN COALESCE(json_valid(replace(json(${column}), ?, ?), 1), 0) = 1 THEN jsonb(replace(json(${column}), ?, ?)) ELSE replace(json(${column}), ?, ?) END ELSE replace(${column}, ?, ?) END`;
+        const versionUpdate =
+          input.expectedVersion !== undefined ? ", _version = _version + 1" : "";
+
+        let sql = `UPDATE ${table} SET ${column} = ${setExpr}${versionUpdate}`;
+        queryParams.push(
+          searchStr,
+          replaceStr,
+          searchStr,
+          replaceStr,
+          searchStr,
+          replaceStr,
+          searchStr,
+          replaceStr,
+        );
+
+        const whereParts: string[] = [];
+        if (whereSql !== "") {
+          whereParts.push(`(${whereSql})`);
+          queryParams.push(...whereParams);
+        }
+        if (input.expectedVersion !== undefined) {
+          whereParts.push(`_version = ?`);
+          queryParams.push(input.expectedVersion);
+        }
+        whereParts.push(`instr(${valExpr}, ?) > 0`);
+        queryParams.push(searchStr);
+
+        sql += ` WHERE ${whereParts.join(" AND ")}`;
+
         const result = await adapter.executeWriteQuery(sql, queryParams);
+
+        if (result.rowsAffected === 0 && input.expectedVersion !== undefined) {
+          const checkParts: string[] = [];
+          const checkParams: unknown[] = [];
+          if (whereSql !== "") {
+            checkParts.push(`(${whereSql})`);
+            checkParams.push(...whereParams);
+          }
+          checkParts.push(`_version = ?`);
+          checkParams.push(input.expectedVersion);
+          const checkSql = `SELECT 1 FROM ${table} WHERE ${checkParts.join(" AND ")} LIMIT 1`;
+          const checkRes = await adapter.executeReadQuery(checkSql, checkParams);
+          if ((checkRes.rows ?? []).length === 0) {
+            throw new ConflictError(
+              `Version conflict or row not found. expectedVersion ${String(input.expectedVersion)} was provided but no matching row with that version exists.`,
+              "CONFLICT_ERROR",
+              {
+                conflictType: "version_mismatch_or_not_found",
+                suggestion: "Verify the row exists and the version matches.",
+              },
+            );
+          }
+        }
 
         return {
           success: true,

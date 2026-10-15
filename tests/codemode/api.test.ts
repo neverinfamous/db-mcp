@@ -902,6 +902,56 @@ describe("codemode api", () => {
         }),
         expect.any(Object),
       );
+
+      const replaceTool: ToolDefinition = {
+        name: "sqlite_text_replace",
+        description: "Replace",
+        group: "text",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const trimTool: ToolDefinition = {
+        name: "sqlite_text_trim",
+        description: "Trim",
+        group: "text",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const api2 = createSqliteApi([replaceTool, trimTool]);
+
+      await (api2.text as any).replace("test_users", "bio", "old", "new", { id: 1 }, 2);
+      expect(replaceTool.handler).toHaveBeenCalledWith(
+        expect.objectContaining({
+          table: "test_users",
+          column: "bio",
+          search: "old",
+          replacement: "new",
+          conditions: [{ column: "id", operator: "=", value: 1 }],
+          expectedVersion: 2,
+        }),
+        expect.any(Object),
+      );
+
+      await (api2.text as any).trim("test_users", "name", { id: 1 });
+      expect(trimTool.handler).toHaveBeenCalledWith(
+        expect.objectContaining({
+          table: "test_users",
+          column: "name",
+          conditions: [{ column: "id", operator: "=", value: 1 }],
+        }),
+        expect.any(Object),
+      );
+
+      await (api2.text as any).trim("test_users", "name", 5, 1);
+      expect(trimTool.handler).toHaveBeenCalledWith(
+        expect.objectContaining({
+          table: "test_users",
+          column: "name",
+          limit: 5,
+          offset: 1,
+        }),
+        expect.any(Object),
+      );
     });
 
     it("should handle transactions.execute and exec positional arguments", async () => {

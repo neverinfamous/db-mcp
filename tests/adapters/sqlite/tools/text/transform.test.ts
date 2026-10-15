@@ -239,6 +239,97 @@ describe("Text Transform Tools", () => {
       );
       expect(after.rows?.[0]?.description).toBe("Hello Universe");
     });
+
+    it("should handle aliases, dotted columns, JSONB blobs without corruption, OCC expectedVersion, and require replacement", async () => {
+      // JSONB blob replacement
+      await adapter.executeWriteQuery(
+        "CREATE TABLE jb_rep (id INTEGER PRIMARY KEY, doc BLOB)",
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO jb_rep VALUES (1, jsonb('{"msg":"hello world"}'))`,
+      );
+      const jbRes = (await tools.get("sqlite_text_replace")?.({
+        tableName: "jb_rep",
+        col: "doc",
+        searchPattern: "hello",
+        replaceWith: "hi",
+        conditions: { id: 1 },
+      })) as { success: boolean; rowsAffected: number };
+      expect(jbRes.success).toBe(true);
+      expect(jbRes.rowsAffected).toBe(1);
+
+      const jbAfter = await adapter.executeReadQuery(
+        "SELECT typeof(doc) AS t, json_valid(doc, 8) AS v8, json(doc) AS j FROM jb_rep WHERE id = 1",
+      );
+      expect(jbAfter.rows?.[0]?.t).toBe("blob");
+      expect(jbAfter.rows?.[0]?.v8).toBe(1);
+      expect(jbAfter.rows?.[0]?.j).toBe('{"msg":"hi world"}');
+
+      // Missing replacement should fail validation, while empty string replacement succeeds
+      const missingRep = (await tools.get("sqlite_text_replace")?.({
+        table: "texts",
+        column: "description",
+        search: "Testing",
+      })) as { success: boolean; code?: string };
+      expect(missingRep.success).toBe(false);
+      expect(missingRep.code).toBe("VALIDATION_ERROR");
+
+      // OCC _version protection & expectedVersion enforcement
+      await adapter.executeWriteQuery(
+        "CREATE TABLE occ_rep (id INTEGER PRIMARY KEY, val TEXT, _version INTEGER NOT NULL DEFAULT 1)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO occ_rep (id, val, _version) VALUES (1, 'draft v1', 1)",
+      );
+
+      const modVersion = (await tools.get("sqlite_text_replace")?.({
+        table: "occ_rep",
+        column: "_version",
+        search: "1",
+        replacement: "9",
+        expectedVersion: 1,
+      })) as { success: boolean; code?: string };
+      expect(modVersion.success).toBe(false);
+      expect(modVersion.code).toBe("VALIDATION_ERROR");
+
+      const noExpectedVer = (await tools.get("sqlite_text_replace")?.({
+        table: "occ_rep",
+        column: "val",
+        search: "draft",
+        replacement: "final",
+        conditions: { id: 1 },
+      })) as { success: boolean; code?: string };
+      expect(noExpectedVer.success).toBe(false);
+      expect(noExpectedVer.code).toBe("CONFLICT_ERROR");
+
+      const wrongExpectedVer = (await tools.get("sqlite_text_replace")?.({
+        table: "occ_rep",
+        column: "val",
+        search: "draft",
+        replacement: "final",
+        conditions: { id: 1 },
+        expectedVersion: 99,
+      })) as { success: boolean; code?: string };
+      expect(wrongExpectedVer.success).toBe(false);
+      expect(wrongExpectedVer.code).toBe("CONFLICT_ERROR");
+
+      const validExpectedVer = (await tools.get("sqlite_text_replace")?.({
+        table: "occ_rep",
+        column: "val",
+        search: "draft",
+        replacement: "final",
+        conditions: { id: 1 },
+        expectedVersion: 1,
+      })) as { success: boolean; rowsAffected: number };
+      expect(validExpectedVer.success).toBe(true);
+      expect(validExpectedVer.rowsAffected).toBe(1);
+
+      const occRow = await adapter.executeReadQuery(
+        "SELECT val, _version FROM occ_rep WHERE id = 1",
+      );
+      expect(occRow.rows?.[0]?.val).toBe("final v1");
+      expect(occRow.rows?.[0]?._version).toBe(2);
+    });
   });
 
   describe("sqlite_text_trim", () => {
@@ -271,6 +362,70 @@ describe("Text Transform Tools", () => {
 
       expect(result.success).toBe(true);
       expect(result.results[0]?.trimmed).toBe("Needs Trimming  ");
+    });
+
+    it("should preserve whitespace in TEXT columns containing JSON literals while decoding binary JSONB, and handle shadowed rowid and WITHOUT ROWID BLOB PKs", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "trim.tbl" (id INTEGER PRIMARY KEY, rowid TEXT, "trim.tbl.val" TEXT, jb BLOB)',
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO "trim.tbl" VALUES (7, 'custom_rowid', '   123   ', jsonb('"  padded  "')), (8, 'r2', '  {"a":   1}  ', NULL)`,
+      );
+
+      const leftJsonLiteral = (await tools.get("sqlite_text_trim")?.({
+        tableName: "trim.tbl",
+        col: "trim.tbl.val",
+        side: "left",
+        conditions: { id: 7 },
+      })) as {
+        success: boolean;
+        results: { rowid: number | string; trimmed: string }[];
+      };
+      expect(leftJsonLiteral.success).toBe(true);
+      expect(leftJsonLiteral.results[0]?.rowid).toBe(7);
+      expect(leftJsonLiteral.results[0]?.trimmed).toBe("123   ");
+
+      const bothJsonObjLiteral = (await tools.get("sqlite_text_trim")?.({
+        table: "trim.tbl",
+        column: "trim.tbl.val",
+        mode: "both",
+        conditions: { id: 8 },
+      })) as {
+        success: boolean;
+        results: { rowid: number | string; trimmed: string }[];
+      };
+      expect(bothJsonObjLiteral.success).toBe(true);
+      expect(bothJsonObjLiteral.results[0]?.trimmed).toBe('{"a":   1}');
+
+      const jbTrim = (await tools.get("sqlite_text_trim")?.({
+        table: "trim.tbl",
+        column: "jb",
+        chars: '" ',
+        conditions: { id: 7 },
+      })) as {
+        success: boolean;
+        results: { rowid: number | string; trimmed: string }[];
+      };
+      expect(jbTrim.success).toBe(true);
+      expect(jbTrim.results[0]?.trimmed).toBe("padded");
+
+      await adapter.executeWriteQuery(
+        "CREATE TABLE wr_trim (k BLOB PRIMARY KEY, v TEXT) WITHOUT ROWID",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO wr_trim VALUES (X'DEAD', '***hello***')",
+      );
+      const wrTrim = (await tools.get("sqlite_text_trim")?.({
+        table: "wr_trim",
+        column: "v",
+        characters: "*",
+      })) as {
+        success: boolean;
+        results: { rowid: number | string; trimmed: string }[];
+      };
+      expect(wrTrim.success).toBe(true);
+      expect(wrTrim.results[0]?.rowid).toBe("X'DEAD'");
+      expect(wrTrim.results[0]?.trimmed).toBe("hello");
     });
   });
 

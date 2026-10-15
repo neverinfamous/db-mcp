@@ -182,29 +182,66 @@ export const TextConcatSchema = z.object({
 });
 
 export const TextReplaceSchema = z.object({
-  table: z.string().default("").describe("Table name"),
-  column: z.string().default("").describe("Column to update"),
+  table: z
+    .string()
+    .min(1, "Table name is required")
+    .refine((t) => t.trim().length > 0, {
+      message: "Table name cannot be empty",
+    })
+    .describe("Table name"),
+  column: z
+    .string()
+    .min(1, "Column name is required")
+    .refine((c) => c.trim().length > 0, {
+      message: "Column name cannot be empty",
+    })
+    .describe("Column to update"),
   tableName: z.string().optional().describe("Legacy alias for table"),
   columnName: z.string().optional().describe("Legacy alias for column"),
-  search: z.string().max(1000).default("").describe("Text to search for"),
-  replacement: z.string().optional().describe("Replacement text"),
+  search: z
+    .string()
+    .min(1, "Search string is required")
+    .max(1000)
+    .describe("Text to search for"),
+  replacement: z.string().max(10000).describe("Replacement text"),
   searchPattern: z.string().max(1000).optional().describe("Legacy alias for search"),
-  replaceWith: z.string().optional().describe("Legacy alias for replacement"),
+  replaceWith: z.string().max(10000).optional().describe("Legacy alias for replacement"),
   conditions: z
     .preprocess(
       normalizeConditions,
-      z.array(WhereConditionSchema).optional(),
+      z
+        .array(WhereConditionSchema)
+        .min(1, "conditions cannot be empty when provided")
+        .optional(),
     )
     .describe("Optional WHERE conditions"),
   whereClause: z
     .string()
+    .refine((w) => w.trim().length > 0, {
+      message: "WHERE clause cannot be empty",
+    })
     .optional()
     .describe("Deprecated: Use conditions instead"),
+  expectedVersion: z
+    .preprocess(coerceNumber, z.number().int().optional())
+    .describe("Expected row version for optimistic concurrency control"),
 });
 
 export const TextTrimSchema = z.object({
-  table: z.string().default("").describe("Table name"),
-  column: z.string().default("").describe("Column to trim"),
+  table: z
+    .string()
+    .min(1, "Table name is required")
+    .refine((t) => t.trim().length > 0, {
+      message: "Table name cannot be empty",
+    })
+    .describe("Table name"),
+  column: z
+    .string()
+    .min(1, "Column name is required")
+    .refine((c) => c.trim().length > 0, {
+      message: "Column name cannot be empty",
+    })
+    .describe("Column to trim"),
   tableName: z.string().optional().describe("Legacy alias for table"),
   columnName: z.string().optional().describe("Legacy alias for column"),
   mode: z
@@ -214,16 +251,23 @@ export const TextTrimSchema = z.object({
     .describe("Trim mode: 'both', 'left', or 'right'"),
   characters: z
     .string()
+    .max(1000)
     .optional()
     .describe("Characters to remove (default: whitespace)"),
   conditions: z
     .preprocess(
       normalizeConditions,
-      z.array(WhereConditionSchema).optional(),
+      z
+        .array(WhereConditionSchema)
+        .min(1, "conditions cannot be empty when provided")
+        .optional(),
     )
     .describe("Optional WHERE conditions"),
   whereClause: z
     .string()
+    .refine((w) => w.trim().length > 0, {
+      message: "WHERE clause cannot be empty",
+    })
     .optional()
     .describe("Deprecated: Use conditions instead"),
   limit: z.preprocess(coerceNumber, z.number().int().min(1).max(10000).optional().default(100)).describe("Maximum number of rows to return"),
