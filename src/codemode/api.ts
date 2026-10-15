@@ -164,8 +164,14 @@ function normalizeParams(
     methodName === "createIndex" ||
     scopedKey === "schema.createIndex" ||
     scopedKey === "core.createIndex";
+  const isListViews =
+    methodName === "listViews" ||
+    methodName === "views" ||
+    scopedKey === "schema.listViews" ||
+    scopedKey === "schema.views";
   const preserveFilter =
     isCreateIndex ||
+    isListViews ||
     paramMapping === "filter" ||
     (Array.isArray(paramMapping) && paramMapping.includes("filter"));
 
@@ -372,6 +378,14 @@ function normalizeParams(
         ) {
           if (typeof arg === "boolean") {
             return { excludeSystemTables: arg };
+          }
+          if (typeof arg === "number") {
+            return { limit: arg };
+          }
+        }
+        if (isListViews) {
+          if (typeof arg === "boolean") {
+            return { excludeSystemViews: arg };
           }
           if (typeof arg === "number") {
             return { limit: arg };
@@ -1961,6 +1975,38 @@ function normalizeParams(
       }
     }
     effectiveParamMapping = dynamicMapping;
+  }
+
+  if (isListViews) {
+    const dynamicMapping: string[] = [];
+    for (const arg of args) {
+      if (typeof arg === "string" && !dynamicMapping.includes("pattern")) {
+        dynamicMapping.push("pattern");
+      } else if (typeof arg === "string" && !dynamicMapping.includes("schema")) {
+        dynamicMapping.push("schema");
+      } else if (
+        typeof arg === "boolean" &&
+        !dynamicMapping.includes("excludeSystemViews")
+      ) {
+        dynamicMapping.push("excludeSystemViews");
+      } else if (typeof arg === "number" && !dynamicMapping.includes("limit")) {
+        dynamicMapping.push("limit");
+      } else if (typeof arg === "number" && !dynamicMapping.includes("offset")) {
+        dynamicMapping.push("offset");
+      }
+    }
+    if (dynamicMapping.length > 0) {
+      effectiveParamMapping = dynamicMapping;
+    }
+  }
+
+  if (methodName === "dropView" || scopedKey === "schema.dropView") {
+    if (
+      typeof args[1] === "string" &&
+      !["true", "false", "1", "0"].includes(args[1].trim().toLowerCase())
+    ) {
+      effectiveParamMapping = ["viewName", "schema", "ifExists"];
+    }
   }
 
   let posCount = 0;

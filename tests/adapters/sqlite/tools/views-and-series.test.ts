@@ -7,6 +7,7 @@ import {
   createTestAdapter,
   type TestAdapter,
 } from "../../../utils/test-adapter.js";
+import { createSqliteApi } from "../../../../src/codemode/api.js";
 
 describe("Generate Series and View Tools Edge Cases", () => {
   let adapter: TestAdapter;
@@ -295,6 +296,154 @@ describe("Generate Series and View Tools Edge Cases", () => {
         success: boolean;
       };
       expect(dropRes.success).toBe(true);
+    });
+  });
+
+  describe("sqlite_list_views and sqlite_drop_view edge cases", () => {
+    it("should match main. prefix in listViews pattern and support schema filter", async () => {
+      await tools.get("sqlite_create_view")?.({
+        viewName: "v_main_1",
+        selectQuery: "SELECT 1 AS a",
+      });
+      await tools.get("sqlite_create_view")?.({
+        viewName: "v_temp_1",
+        selectQuery: "SELECT 2 AS b",
+        temporary: true,
+      });
+
+      const mainExact = (await tools.get("sqlite_list_views")?.({
+        pattern: "main.v_main_1",
+      })) as {
+        success: boolean;
+        count: number;
+        views: { name: string }[];
+      };
+      expect(mainExact.success).toBe(true);
+      expect(mainExact.count).toBe(1);
+      expect(mainExact.views[0]?.name).toBe("v_main_1");
+
+      const mainWildcard = (await tools.get("sqlite_list_views")?.({
+        pattern: "main.v_%",
+      })) as {
+        success: boolean;
+        count: number;
+        views: { name: string }[];
+      };
+      expect(mainWildcard.success).toBe(true);
+      expect(mainWildcard.count).toBe(1);
+      expect(mainWildcard.views[0]?.name).toBe("v_main_1");
+
+      const tempOnly = (await tools.get("sqlite_list_views")?.({
+        schema: "temp",
+      })) as {
+        success: boolean;
+        count: number;
+        views: { name: string }[];
+      };
+      expect(tempOnly.success).toBe(true);
+      expect(tempOnly.count).toBe(1);
+      expect(tempOnly.views[0]?.name).toBe("temp.v_temp_1");
+
+      const badSchema = (await tools.get("sqlite_list_views")?.({
+        schema: "nonexistent_db",
+      })) as {
+        success: boolean;
+        code: string;
+      };
+      expect(badSchema.success).toBe(false);
+      expect(badSchema.code).toBe("DATABASE_NOT_FOUND");
+    });
+
+    it("should reject hex/octal string limits and null-byte patterns in listViews", async () => {
+      const hexLimit = (await tools.get("sqlite_list_views")?.({
+        limit: "0x10",
+      })) as {
+        success: boolean;
+        code: string;
+      };
+      expect(hexLimit.success).toBe(false);
+      expect(hexLimit.code).toBe("VALIDATION_ERROR");
+
+      const nullPattern = (await tools.get("sqlite_list_views")?.({
+        pattern: "bad\x00pat",
+      })) as {
+        success: boolean;
+        code: string;
+      };
+      expect(nullPattern.success).toBe(false);
+      expect(nullPattern.code).toBe("VALIDATION_ERROR");
+    });
+
+    it("should drop literal dotted view when prefix matches existing schema and handle idempotent ifExists", async () => {
+      await tools.get("sqlite_create_view")?.({
+        viewName: '"temp.literal_in_main"',
+        selectQuery: "SELECT 42 AS answer",
+      });
+
+      const dropLiteral = (await tools.get("sqlite_drop_view")?.({
+        viewName: "temp.literal_in_main",
+      })) as {
+        success: boolean;
+        message: string;
+      };
+      expect(dropLiteral.success).toBe(true);
+      expect(dropLiteral.message).toContain("dropped");
+
+      const dropUnknownDottedIfExists = (await tools.get("sqlite_drop_view")?.({
+        viewName: "nonexistent_prefix.missing_view",
+        ifExists: true,
+      })) as {
+        success: boolean;
+        message: string;
+      };
+      expect(dropUnknownDottedIfExists.success).toBe(true);
+      expect(dropUnknownDottedIfExists.message).toContain("did not exist");
+    });
+
+    it("should preserve filter alias and disambiguate positional arguments in Code Mode", async () => {
+      const api = createSqliteApi(adapter.getToolDefinitions()).createSandboxBindings();
+      const schemaApi = api["schema"] as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      await schemaApi["createView"]?.("cm_view_1", "SELECT 1 AS x");
+      await schemaApi["createView"]?.("cm_view_2", "SELECT 2 AS y", false, false, true);
+
+      const filterRes = (await schemaApi["listViews"]?.({
+        filter: "cm_view_1",
+      })) as {
+        success: boolean;
+        count: number;
+        views: { name: string }[];
+      };
+      expect(filterRes.success).toBe(true);
+      expect(filterRes.count).toBe(1);
+      expect(filterRes.views[0]?.name).toBe("cm_view_1");
+
+      const boolPosRes = (await schemaApi["listViews"]?.(false)) as {
+        success: boolean;
+        count: number;
+      };
+      expect(boolPosRes.success).toBe(true);
+      expect(boolPosRes.count).toBe(2);
+
+      const numPosRes = (await schemaApi["listViews"]?.(1, 1)) as {
+        success: boolean;
+        count: number;
+        views: { name: string }[];
+      };
+      expect(numPosRes.success).toBe(true);
+      expect(numPosRes.count).toBe(2);
+      expect(numPosRes.views.length).toBe(1);
+
+      const dropSchemaPos = (await schemaApi["dropView"]?.(
+        "cm_view_2",
+        "temp",
+      )) as {
+        success: boolean;
+      };
+      expect(dropSchemaPos.success).toBe(true);
     });
   });
 });

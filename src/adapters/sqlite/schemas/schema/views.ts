@@ -81,41 +81,86 @@ export const CreateViewSchema = z.preprocess(
   }),
 );
 
-export const ListViewsSchema = z.object({
-  pattern: z
-    .string()
-    .optional()
-    .describe("Optional LIKE pattern to filter views"),
-  excludeSystemViews: z.preprocess(
-    coerceBoolean,
-    z.boolean()
+const coerceDecimalNumber = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (/^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/.test(trimmed)) {
+      return Number(trimmed);
+    }
+  }
+  return val;
+};
+
+export const ListViewsSchema = z.preprocess(
+  (val) =>
+    resolveAliases(val, {
+      filter: "pattern",
+      like: "pattern",
+      query: "pattern",
+      search: "pattern",
+      name: "pattern",
+      where: "pattern",
+      whereClause: "pattern",
+      excludeSystem: "excludeSystemViews",
+      database: "schema",
+      db: "schema",
+      alias: "schema",
+    }),
+  z.object({
+    pattern: z
+      .string()
       .optional()
-      .default(true)
+      .describe("Optional LIKE pattern to filter views"),
+    filter: z.string().optional().describe("Alias for pattern"),
+    like: z.string().optional().describe("Alias for pattern"),
+    query: z.string().optional().describe("Alias for pattern"),
+    search: z.string().optional().describe("Alias for pattern"),
+    name: z.string().optional().describe("Alias for pattern"),
+    schema: z
+      .string()
+      .optional()
       .describe(
-        "Exclude SpatiaLite and SQLite system views (default: true). Set to false to include all views.",
+        "Optional database schema name to filter views (e.g., 'main', 'temp', or attached database alias)",
       ),
-  ),
-  limit: z.preprocess(
-    (val) => {
-      if (typeof val === "string" && val.trim() !== "") {
-        const num = Number(val);
-        if (!isNaN(num)) return num;
-      }
-      return val;
-    },
-    z.number().int().min(1).max(1000).optional().default(100).describe("Maximum number of views to return")
-  ),
-  offset: z.preprocess(
-    (val) => {
-      if (typeof val === "string" && val.trim() !== "") {
-        const num = Number(val);
-        if (!isNaN(num)) return num;
-      }
-      return val;
-    },
-    z.number().int().min(0).optional().default(0).describe("Offset for pagination")
-  ),
-});
+    database: z.string().optional().describe("Alias for schema"),
+    db: z.string().optional().describe("Alias for schema"),
+    alias: z.string().optional().describe("Alias for schema"),
+    excludeSystemViews: z.preprocess(
+      coerceBoolean,
+      z
+        .boolean()
+        .optional()
+        .default(true)
+        .describe(
+          "Exclude SpatiaLite and SQLite system views (default: true). Set to false to include all views.",
+        ),
+    ),
+    excludeSystem: z
+      .preprocess(coerceBoolean, z.boolean().optional())
+      .describe("Alias for excludeSystemViews"),
+    limit: z.preprocess(
+      coerceDecimalNumber,
+      z
+        .number()
+        .int()
+        .min(1)
+        .max(1000)
+        .optional()
+        .default(100)
+        .describe("Maximum number of views to return"),
+    ),
+    offset: z.preprocess(
+      coerceDecimalNumber,
+      z
+        .number()
+        .int()
+        .min(0)
+        .optional()
+        .default(0)
+        .describe("Offset for pagination"),
+    ),
+  }),
+);
 
 export const DropViewSchema = z.preprocess(
   (val) =>
@@ -124,6 +169,9 @@ export const DropViewSchema = z.preprocess(
       name: "viewName",
       tableName: "viewName",
       table: "viewName",
+      database: "schema",
+      db: "schema",
+      alias: "schema",
     }),
   z.object({
     viewName: z.string().describe("Name of the view to drop"),
@@ -137,6 +185,9 @@ export const DropViewSchema = z.preprocess(
       .describe(
         "Optional database schema name (e.g., 'main', 'temp', or attached database alias)",
       ),
+    database: z.string().optional().describe("Alias for schema"),
+    db: z.string().optional().describe("Alias for schema"),
+    alias: z.string().optional().describe("Alias for schema"),
     ifExists: z
       .preprocess(coerceBoolean, z.boolean().optional().default(false))
       .describe("Whether to use IF EXISTS to silently ignore missing views"),
