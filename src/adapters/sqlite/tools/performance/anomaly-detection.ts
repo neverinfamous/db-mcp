@@ -1,4 +1,3 @@
-import { validateColumnExists, validateColumnsExist, isNumericType, validateNumericColumn } from "../stats/helpers.js";
 /**
  * SQLite Anomaly Detection Tools
  *
@@ -18,20 +17,31 @@ import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
   ToolDefinition,
   RequestContext,
+  TableInfo,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import {
-  formatHandlerError,
-} from "../../../../utils/errors/index.js";
+import { formatHandlerError } from "../../../../utils/errors/index.js";
 import { rowString } from "../../../../utils/row-accessors.js";
-import { quoteIdentifier, quoteSingleIdentifier } from "../../../../utils/index.js";
+import {
+  quoteSingleIdentifier,
+  unquoteIdentifier,
+} from "../../../../utils/index.js";
 import {
   PerformanceDetectAnomaliesOutputSchema,
   DetectAnomaliesSchema,
 } from "../../schemas/performance.js";
 import type { WhereCondition } from "../../schemas/where.js";
-
+import {
+  resolveConvenienceTableTarget,
+  validateConvenienceTableExists,
+} from "../core/convenience-schemas.js";
 import { buildWhereClause } from "../../../../utils/where-clause.js";
+import {
+  preprocessDetectAnomaliesInput,
+  resolveAnomalyTargets,
+  resolveRowidExpr,
+  round4,
+} from "./anomaly-helpers.js";
 
 // =============================================================================
 // Shared Helpers (exported for schema-risks.ts)
@@ -48,12 +58,6 @@ export function riskFromScore(score: number): RiskLevel {
   if (score >= 40) return "moderate";
   return "low";
 }
-
-// =============================================================================
-// Input Schema Helpers
-// =============================================================================
-
-
 
 // =============================================================================
 // 1. sqlite_stats_detect_anomalies
@@ -76,32 +80,38 @@ export function createDetectQueryAnomaliesTool(
     annotations: readOnly("Detect Data Anomalies"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = DetectAnomaliesSchema.parse(params);
+        const input = DetectAnomaliesSchema.parse(
+          preprocessDetectAnomaliesInput(params),
+        );
+
+        const rawTableUnquoted = unquoteIdentifier(input.table);
+        if (rawTableUnquoted.trim() === "") {
+          quoteSingleIdentifier("");
+        }
+        const tableValidationErr = await validateConvenienceTableExists(
+          adapter,
+          input.table,
+        );
+        if (tableValidationErr) return tableValidationErr;
+        const resolvedTarget = await resolveConvenienceTableTarget(
+          adapter,
+          input.table,
+        );
 
         const threshold = Math.max(0.5, Math.min(100, input.threshold));
         const limit = Math.floor(Math.max(1, Math.min(500, input.limit)));
 
-        // Determine columns to analyze
         const tableInfo = await adapter.describeTable(input.table);
-        let columnsToAnalyze: string[];
-        if (input.column) {
-          await validateColumnExists(adapter, input.table, input.column);
-          await validateNumericColumn(adapter, input.table, input.column);
-          columnsToAnalyze = [input.column];
-        } else if (input.columns && input.columns.length > 0) {
-          await validateColumnsExist(adapter, input.table, input.columns);
-          for (const col of input.columns) {
-            await validateNumericColumn(adapter, input.table, col);
-          }
-          columnsToAnalyze = [...new Set(input.columns)];
-        } else {
-          columnsToAnalyze = [];
-          for (const c of tableInfo.columns ?? []) {
-            if (isNumericType((c.type ?? "").toLowerCase())) {
-              columnsToAnalyze.push(c.name);
-            }
-          }
-        }
+        const { columnsToAnalyze, normalizedConditions } =
+          await resolveAnomalyTargets(
+            adapter,
+            input.table,
+            resolvedTarget.table,
+            tableInfo,
+            input.column,
+            input.columns,
+            input.conditions,
+          );
 
         if (columnsToAnalyze.length === 0) {
           return {
@@ -116,11 +126,12 @@ export function createDetectQueryAnomaliesTool(
 
         return await analyzeColumns(
           adapter,
-          input.table,
+          resolvedTarget.safeTable,
+          tableInfo,
           columnsToAnalyze,
           threshold,
           limit,
-          input.conditions,
+          normalizedConditions,
           input.whereClause,
         );
       } catch (error: unknown) {
@@ -133,7 +144,8 @@ export function createDetectQueryAnomaliesTool(
 /** Core anomaly analysis loop — extracted for readability */
 async function analyzeColumns(
   adapter: SqliteAdapter,
-  table: string,
+  qt: string,
+  tableInfo: TableInfo,
   columns: string[],
   threshold: number,
   limit: number,
@@ -152,14 +164,13 @@ async function analyzeColumns(
   const anomalies: ColumnAnomaly[] = [];
   let totalAnomalies = 0;
   let maxAnomalyPct = 0;
-  const qt = quoteIdentifier(table);
 
   let extraWhere = "";
   let whereParams: unknown[] = [];
   if (conditions && conditions.length > 0) {
     const { sql, params } = buildWhereClause(conditions, whereClause);
     if (sql !== "") {
-      extraWhere = ` AND ${sql}`;
+      extraWhere = ` AND (${sql})`;
       whereParams = params;
     }
   } else if (whereClause) {
@@ -169,12 +180,15 @@ async function analyzeColumns(
     }
   }
 
-  // 1. Batch Compute Mean and Count
+  const validExpr = (qc: string): string =>
+    `${qc} IS NOT NULL AND typeof(${qc}) IN ('integer', 'real') AND ${qc} > -1e999 AND ${qc} < 1e999`;
+
+  // 1. Batch Compute Mean, Count, and Max Absolute Value
   const countSelects = columns
     .map((col, i) => {
       const qc = quoteSingleIdentifier(col);
-      const valid = `${qc} IS NOT NULL AND typeof(${qc}) IN ('integer', 'real')`;
-      return `SUM(CASE WHEN ${valid} THEN 1 ELSE 0 END) as cnt_${i}, AVG(CASE WHEN ${valid} THEN CAST(${qc} AS REAL) ELSE NULL END) as mean_${i}`;
+      const valid = validExpr(qc);
+      return `SUM(CASE WHEN ${valid} THEN 1 ELSE 0 END) as cnt_${i}, AVG(CASE WHEN ${valid} THEN CAST(${qc} AS REAL) ELSE NULL END) as mean_${i}, MAX(CASE WHEN ${valid} THEN ABS(CAST(${qc} AS REAL)) ELSE NULL END) as maxabs_${i}`;
     })
     .join(", ");
 
@@ -184,14 +198,60 @@ async function analyzeColumns(
   );
   const statsRow = statsResult.rows?.[0] ?? {};
 
+  // Compute per-column scale factor (prevents SQLite sum/variance overflow near ±1e308)
+  const colScales: number[] = [];
+  const colScaledMeans: number[] = [];
+  const colMeans: number[] = [];
+  const overflowMeanSelects: string[] = [];
+
+  for (const [i, col] of columns.entries()) {
+    const maxabs = toNum(statsRow[`maxabs_${i}`]);
+    const scale = Number.isFinite(maxabs) && maxabs > 1e150 ? maxabs : 1;
+    colScales[i] = scale;
+    const rawMean = toNum(statsRow[`mean_${i}`]);
+    if (scale > 1 && !Number.isFinite(rawMean)) {
+      const qc = quoteSingleIdentifier(col);
+      const valid = validExpr(qc);
+      overflowMeanSelects.push(
+        `AVG(CASE WHEN ${valid} THEN (CAST(${qc} AS REAL) / ${String(scale)}) ELSE NULL END) as smean_${i}`,
+      );
+      colScaledMeans[i] = NaN;
+      colMeans[i] = NaN;
+    } else {
+      colScaledMeans[i] = scale > 1 ? rawMean / scale : rawMean;
+      colMeans[i] = rawMean;
+    }
+  }
+
+  if (overflowMeanSelects.length > 0) {
+    const smeanRes = await adapter.executeReadQuery(
+      `SELECT ${overflowMeanSelects.join(", ")} FROM ${qt} WHERE 1=1${extraWhere}`,
+      whereParams,
+    );
+    const smeanRow = smeanRes.rows?.[0] ?? {};
+    for (let i = 0; i < columns.length; i++) {
+      if (Number.isNaN(colScaledMeans[i])) {
+        const sm = toNum(smeanRow[`smean_${i}`]);
+        const scale = colScales[i] ?? 1;
+        colScaledMeans[i] = sm;
+        colMeans[i] = sm * scale;
+      }
+    }
+  }
+
   // 2. Batch Compute Variance
   const varSelects = columns
     .map((col, i) => {
       const qc = quoteSingleIdentifier(col);
-      const valid = `${qc} IS NOT NULL AND typeof(${qc}) IN ('integer', 'real')`;
-      const mean = toNum(statsRow[`mean_${i}`]);
-      if (!Number.isFinite(mean)) return `0 as var_${i}`;
-      return `AVG(CASE WHEN ${valid} THEN (CAST(${qc} AS REAL) - ${String(mean)}) * (CAST(${qc} AS REAL) - ${String(mean)}) ELSE NULL END) as var_${i}`;
+      const valid = validExpr(qc);
+      const scale = colScales[i] ?? 1;
+      const smean = colScaledMeans[i] ?? 0;
+      if (!Number.isFinite(smean)) return `0 as var_${i}`;
+      const valExpr =
+        scale > 1
+          ? `(CAST(${qc} AS REAL) / ${String(scale)})`
+          : `CAST(${qc} AS REAL)`;
+      return `AVG(CASE WHEN ${valid} THEN (${valExpr} - ${String(smean)}) * (${valExpr} - ${String(smean)}) ELSE NULL END) as var_${i}`;
     })
     .join(", ");
 
@@ -206,18 +266,23 @@ async function analyzeColumns(
     .map((col, i) => {
       const count = toNum(statsRow[`cnt_${i}`]);
       if (count < 2) return `0 as ac_${i}`;
-      const mean = toNum(statsRow[`mean_${i}`]);
-      const variance = toNum(varRow[`var_${i}`]);
-      if (!Number.isFinite(mean) || !Number.isFinite(variance) || variance < 0) return `0 as ac_${i}`;
-      const stddev = Math.sqrt(variance);
-      if (stddev === 0 || !Number.isFinite(stddev)) return `0 as ac_${i}`;
+      const scale = colScales[i] ?? 1;
+      const smean = colScaledMeans[i] ?? 0;
+      const svariance = toNum(varRow[`var_${i}`]);
+      if (!Number.isFinite(smean) || !Number.isFinite(svariance) || svariance < 0) return `0 as ac_${i}`;
+      const sstddev = Math.sqrt(svariance);
+      if (sstddev === 0 || !Number.isFinite(sstddev)) return `0 as ac_${i}`;
 
       const qc = quoteSingleIdentifier(col);
-      const valid = `${qc} IS NOT NULL AND typeof(${qc}) IN ('integer', 'real')`;
-      const lo = mean - threshold * stddev;
-      const hi = mean + threshold * stddev;
-      if (!Number.isFinite(lo) || !Number.isFinite(hi)) return `0 as ac_${i}`;
-      const boundFilter = `(CAST(${qc} AS REAL) < ${String(lo)} OR CAST(${qc} AS REAL) > ${String(hi)})`;
+      const valid = validExpr(qc);
+      const slo = smean - threshold * sstddev;
+      const shi = smean + threshold * sstddev;
+      if (!Number.isFinite(slo) || !Number.isFinite(shi)) return `0 as ac_${i}`;
+      const valExpr =
+        scale > 1
+          ? `(CAST(${qc} AS REAL) / ${String(scale)})`
+          : `CAST(${qc} AS REAL)`;
+      const boundFilter = `(${valExpr} < ${String(slo)} OR ${valExpr} > ${String(shi)})`;
       return `SUM(CASE WHEN ${valid} AND ${boundFilter} THEN 1 ELSE 0 END) as ac_${i}`;
     })
     .join(", ");
@@ -237,8 +302,8 @@ async function analyzeColumns(
     stddev: number;
     anomalyCount: number;
     qc: string;
-    lo: number;
-    hi: number;
+    boundFilter: string;
+    zScoreExpr: string;
   }
   const colsToFetch: AnomalousColumn[] = [];
 
@@ -246,43 +311,50 @@ async function analyzeColumns(
     const count = toNum(statsRow[`cnt_${i}`]);
     if (count < 2) continue;
 
-    const mean = toNum(statsRow[`mean_${i}`]);
-    const variance = toNum(varRow[`var_${i}`]);
-    if (!Number.isFinite(mean) || !Number.isFinite(variance) || variance < 0) continue;
-    const stddev = Math.sqrt(variance);
-    if (stddev === 0 || !Number.isFinite(stddev)) continue;
+    const scale = colScales[i] ?? 1;
+    const smean = colScaledMeans[i] ?? 0;
+    const mean = colMeans[i] ?? 0;
+    const svariance = toNum(varRow[`var_${i}`]);
+    if (!Number.isFinite(smean) || !Number.isFinite(svariance) || svariance < 0) continue;
+    const sstddev = Math.sqrt(svariance);
+    if (sstddev === 0 || !Number.isFinite(sstddev)) continue;
+    const rawStddev = sstddev * scale;
+    const stddev = Number.isFinite(rawStddev) ? rawStddev : Number.MAX_VALUE;
 
     const anomalyCount = toNum(acRow[`ac_${i}`]);
     if (anomalyCount === 0 || !Number.isFinite(anomalyCount)) continue;
 
     const qc = quoteSingleIdentifier(col);
-    const lo = mean - threshold * stddev;
-    const hi = mean + threshold * stddev;
-    if (!Number.isFinite(lo) || !Number.isFinite(hi)) continue;
-    
-    colsToFetch.push({ i, col, count, mean, stddev, anomalyCount, qc, lo, hi });
+    const slo = smean - threshold * sstddev;
+    const shi = smean + threshold * sstddev;
+    if (!Number.isFinite(slo) || !Number.isFinite(shi)) continue;
+
+    const valExpr =
+      scale > 1
+        ? `(CAST(${qc} AS REAL) / ${String(scale)})`
+        : `CAST(${qc} AS REAL)`;
+    const boundFilter = `(${valExpr} < ${String(slo)} OR ${valExpr} > ${String(shi)})`;
+    const zScoreExpr = `ABS((${valExpr} - ${String(smean)}) / ${String(sstddev)})`;
+
+    colsToFetch.push({
+      i,
+      col,
+      count,
+      mean: Number.isFinite(mean) ? mean : 0,
+      stddev,
+      anomalyCount,
+      qc,
+      boundFilter,
+      zScoreExpr,
+    });
   }
   
   if (colsToFetch.length > 0) {
-    let rowidExpr = "rowid";
-    try {
-      await adapter.executeReadQuery(`SELECT rowid FROM ${qt} LIMIT 0`);
-    } catch {
-      const tInfo = await adapter.describeTable(table);
-      const pkCols = (tInfo.columns ?? []).filter((c) => c.primaryKey).map((c) => c.name);
-      if (pkCols.length === 1 && pkCols[0] !== undefined) {
-        rowidExpr = quoteSingleIdentifier(pkCols[0]);
-      } else if (pkCols.length > 1) {
-        rowidExpr = pkCols.map(c => c ? `CAST(${quoteSingleIdentifier(c)} AS TEXT)` : "NULL").join(" || '-' || ");
-      } else {
-        rowidExpr = "NULL";
-      }
-    }
+    const rowidExpr = await resolveRowidExpr(adapter, qt, tableInfo);
 
     const queryParts = colsToFetch.map((c) => {
-      const whereBase = `${c.qc} IS NOT NULL AND typeof(${c.qc}) IN ('integer', 'real')`;
-      const boundFilter = `(CAST(${c.qc} AS REAL) < ${String(c.lo)} OR CAST(${c.qc} AS REAL) > ${String(c.hi)})`;
-      return `SELECT * FROM (SELECT '${c.col.replace(/'/g, "''")}' as _col_name, ${rowidExpr} as rowid, ${c.qc} as value, ABS((CAST(${c.qc} AS REAL) - ${String(c.mean)}) / ${String(c.stddev)}) as z_score FROM ${qt} WHERE ${whereBase} AND ${boundFilter}${extraWhere} ORDER BY z_score DESC LIMIT ${String(limit)})`;
+      const whereBase = validExpr(c.qc);
+      return `SELECT * FROM (SELECT '${c.col.replace(/'/g, "''")}' as _col_name, ${rowidExpr} as rowid, ${c.qc} as value, ${c.zScoreExpr} as z_score FROM ${qt} WHERE ${whereBase} AND ${c.boundFilter}${extraWhere} ORDER BY z_score DESC LIMIT ${String(limit)})`;
     });
     
     let batchedRows: Record<string, unknown>[] | undefined;
@@ -327,10 +399,9 @@ async function analyzeColumns(
       if (batchedRowsGrouped) {
         deviations = batchedRowsGrouped.get(c.col) ?? [];
       } else {
-        const whereBase = `${c.qc} IS NOT NULL AND typeof(${c.qc}) IN ('integer', 'real')`;
-        const boundFilter = `(CAST(${c.qc} AS REAL) < ${String(c.lo)} OR CAST(${c.qc} AS REAL) > ${String(c.hi)})`;
+        const whereBase = validExpr(c.qc);
         const devResult = await adapter.executeReadQuery(
-          `SELECT ${rowidExpr} as rowid, ${c.qc} as value, ABS((CAST(${c.qc} AS REAL) - ${String(c.mean)}) / ${String(c.stddev)}) as z_score FROM ${qt} WHERE ${whereBase} AND ${boundFilter}${extraWhere} ORDER BY z_score DESC LIMIT ${String(limit)}`,
+          `SELECT ${rowidExpr} as rowid, ${c.qc} as value, ${c.zScoreExpr} as z_score FROM ${qt} WHERE ${whereBase} AND ${c.boundFilter}${extraWhere} ORDER BY z_score DESC LIMIT ${String(limit)}`,
           whereParams
         );
         deviations = devResult.rows ?? [];
@@ -361,8 +432,8 @@ async function analyzeColumns(
         });
       }
       
-      const cMean = Math.round(c.mean * 10000) / 10000;
-      const cStddev = Math.round(c.stddev * 10000) / 10000;
+      const cMean = round4(c.mean);
+      const cStddev = round4(c.stddev);
 
       totalAnomalies += c.anomalyCount;
       const pct = (c.anomalyCount / c.count) * 100;

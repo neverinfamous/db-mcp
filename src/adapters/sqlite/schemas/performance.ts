@@ -4,19 +4,18 @@ import { WhereConditionSchema, normalizeConditions } from "./where.js";
 
 const coerceNumber = (val: unknown): unknown => {
   if (typeof val === "string") {
-    if (val.trim() === "") return undefined;
-    const num = Number(val);
-    return isNaN(num) ? val : num;
-  }
-  if (typeof val === "boolean") {
-    return val ? 1 : 0;
+    const trimmed = val.trim();
+    if (trimmed === "") return undefined;
+    if (!/^[-+]?(\d+(\.\d*)?|\.\d+)([eE][-+]?\d+)?$/.test(trimmed)) return val;
+    const num = Number(trimmed);
+    return Number.isFinite(num) ? num : val;
   }
   return val;
 };
 
 const coerceBoolean = (val: unknown): unknown => {
   if (typeof val === "string") {
-    const lower = val.toLowerCase();
+    const lower = val.trim().toLowerCase();
     if (lower === "true" || lower === "1") return true;
     if (lower === "false" || lower === "0") return false;
   }
@@ -65,10 +64,15 @@ export const QueryCostSchema = z
   .strict();
 export type QueryCostInput = z.infer<typeof QueryCostSchema>;
 
-export const IndexHitRateSchema = z.object({
-  table: z.string().optional().describe("Optional table to filter by"),
-  tableName: z.string().optional().describe("Alias for table"),
-});
+export const IndexHitRateSchema = z
+  .object({
+    table: z.string().optional().describe("Optional table to filter by"),
+    tableName: z.string().optional().describe("Alias for table"),
+    name: z.string().optional().describe("Alias for table"),
+    schema: z.string().optional().describe("Optional database schema (default: main)"),
+    database: z.string().optional().describe("Alias for schema"),
+  })
+  .default(() => ({}));
 export type IndexHitRateInput = z.infer<typeof IndexHitRateSchema>;
 
 export const DetectSchemaRisksSchema = z
@@ -105,10 +109,14 @@ export type DetectSchemaRisksInput = z.infer<typeof DetectSchemaRisksSchema>;
 
 export const DetectAnomaliesSchema = z.object({
   table: z.string().describe("Table name to analyze"),
+  tableName: z.string().optional().describe("Alias for table"),
+  name: z.string().optional().describe("Alias for table"),
   column: z
     .string()
     .optional()
     .describe("Single numeric column to analyze (alternative to columns)"),
+  columnName: z.string().optional().describe("Alias for column"),
+  col: z.string().optional().describe("Alias for column"),
   columns: z
     .array(z.string())
     .optional()
@@ -140,10 +148,13 @@ export const DetectAnomaliesSchema = z.object({
       z.array(WhereConditionSchema).optional(),
     )
     .describe("Optional WHERE conditions"),
+  condition: z.unknown().optional().describe("Alias for conditions"),
+  filter: z.unknown().optional().describe("Alias for conditions"),
   whereClause: z
     .string()
     .optional()
     .describe("Deprecated: Use conditions instead"),
+  where: z.unknown().optional().describe("Alias for whereClause"),
 });
 export type DetectAnomaliesInput = z.infer<typeof DetectAnomaliesSchema>;
 

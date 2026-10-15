@@ -1,13 +1,41 @@
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type { ToolDefinition, RequestContext } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { formatHandlerError } from "../../../../utils/errors/index.js";
+import {
+  formatHandlerError,
+  ResourceNotFoundError,
+} from "../../../../utils/errors/index.js";
 import { validateTableExists } from "../column-validation.js";
-import { parseTableReference } from "../../../../utils/identifiers.js";
+import {
+  parseTableReference,
+  quoteSingleIdentifier,
+  unquoteIdentifier,
+} from "../../../../utils/identifiers.js";
 import {
   PerformanceIndexHitRateOutputSchema,
   IndexHitRateSchema,
 } from "../../schemas/performance.js";
+
+function validateTableIdentifierSyntax(tableName: string): void {
+  const rawUnquoted = unquoteIdentifier(tableName);
+  if (rawUnquoted.trim() === "") {
+    quoteSingleIdentifier("");
+  }
+  quoteSingleIdentifier(rawUnquoted);
+  const parsed = parseTableReference(tableName);
+  if (parsed.schema !== undefined) {
+    if (parsed.table.trim() === "") {
+      quoteSingleIdentifier("");
+    }
+    quoteSingleIdentifier(parsed.table);
+    if (parsed.schema !== "" || /^(""|''|``|\[\])\./.test(tableName.trim())) {
+      if (parsed.schema.trim() === "") {
+        quoteSingleIdentifier("");
+      }
+      quoteSingleIdentifier(parsed.schema);
+    }
+  }
+}
 
 export function createIndexHitRateTool(adapter: SqliteAdapter): ToolDefinition {
   return {
@@ -20,23 +48,57 @@ export function createIndexHitRateTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Index Hit Rate"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = IndexHitRateSchema.parse(params);
-        
-        const targetTable = input.table ?? input.tableName;
+        const input = IndexHitRateSchema.parse(params ?? {});
+
+        const targetTable = input.table ?? input.tableName ?? input.name;
+        const targetSchema = input.schema ?? input.database;
+
+        let validatedSchema: string | undefined;
+        if (targetSchema !== undefined) {
+          const rawSchema = unquoteIdentifier(targetSchema);
+          if (rawSchema.trim() === "") {
+            quoteSingleIdentifier("");
+          }
+          quoteSingleIdentifier(rawSchema);
+          const dbList = await adapter.executeReadQuery("PRAGMA database_list");
+          const matchedDb = (dbList.rows ?? []).find(
+            (r) =>
+              (typeof r["name"] === "string" ? r["name"] : "").toLowerCase() ===
+              rawSchema.toLowerCase(),
+          );
+          if (!matchedDb) {
+            throw new ResourceNotFoundError(
+              `Database schema '${rawSchema}' does not exist`,
+              "SCHEMA_NOT_FOUND",
+              {
+                suggestion:
+                  "Run sqlite_pragma_database_list to see attached databases.",
+                resourceType: "schema",
+                resourceName: rawSchema,
+              },
+            );
+          }
+          validatedSchema =
+            typeof matchedDb["name"] === "string" ? matchedDb["name"] : rawSchema;
+        }
+
         let extraWhere = "";
         const queryParams: unknown[] = [];
-        let statTable = "sqlite_stat1";
+        let statTable = `${quoteSingleIdentifier(validatedSchema ?? "main")}.sqlite_stat1`;
         if (targetTable !== undefined) {
-          await validateTableExists(adapter, targetTable);
-          
-          // sqlite_stat1 stores table names without schema prefix
-          const { table: actualTable, schema } = parseTableReference(targetTable);
-          if (schema) {
-            statTable = `"${schema.replace(/"/g, '""')}".sqlite_stat1`;
-          }
-          
+          validateTableIdentifierSyntax(targetTable);
+          const parsedInput = parseTableReference(targetTable);
+          const tableToValidate =
+            validatedSchema !== undefined && parsedInput.schema === undefined
+              ? `${quoteSingleIdentifier(validatedSchema)}.${quoteSingleIdentifier(unquoteIdentifier(targetTable))}`
+              : targetTable;
+
+          const resolved = await validateTableExists(adapter, tableToValidate);
+          const resolvedSchema =
+            resolved.schema !== "" ? resolved.schema : (validatedSchema ?? "main");
+          statTable = `${quoteSingleIdentifier(resolvedSchema)}.sqlite_stat1`;
           extraWhere = ` WHERE tbl COLLATE NOCASE = ?`;
-          queryParams.push(actualTable);
+          queryParams.push(resolved.table);
         }
         
         let hitRates: Record<string, unknown>[] = [];

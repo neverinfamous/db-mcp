@@ -1701,6 +1701,57 @@ function normalizeParams(
     effectiveParamMapping = dynamicMapping;
   }
 
+  if (
+    methodName === "detectQueryAnomalies" ||
+    methodName === "anomalies" ||
+    methodName === "detectAnomalies" ||
+    methodName === "queryAnomalies" ||
+    methodName === "statsDetectAnomalies" ||
+    scopedKey === "performance.detectQueryAnomalies" ||
+    scopedKey === "performance.anomalies" ||
+    scopedKey === "performance.detectAnomalies" ||
+    scopedKey === "performance.queryAnomalies" ||
+    scopedKey === "stats.statsDetectAnomalies" ||
+    scopedKey === "stats.detectAnomalies"
+  ) {
+    const dynamicMapping: string[] = ["table"];
+    const restKeys = ["column", "threshold", "limit", "conditions"];
+    for (let i = 1; i < args.length; i++) {
+      const arg = args[i];
+      if (typeof arg === "number") {
+        if (!dynamicMapping.includes("threshold")) {
+          dynamicMapping.push("threshold");
+        } else if (!dynamicMapping.includes("limit")) {
+          dynamicMapping.push("limit");
+        } else {
+          const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
+        }
+      } else if (
+        Array.isArray(arg) &&
+        arg.every((item) => typeof item === "string") &&
+        !dynamicMapping.includes("columns") &&
+        !dynamicMapping.includes("column")
+      ) {
+        dynamicMapping.push("columns");
+      } else if (
+        typeof arg === "string" &&
+        !dynamicMapping.includes("column") &&
+        !dynamicMapping.includes("columns") &&
+        !dynamicMapping.includes("threshold") &&
+        !/[=<>!]|\b(?:is|in|like|glob|between|and|or|not)\b/i.test(arg)
+      ) {
+        dynamicMapping.push("column");
+      } else if (!dynamicMapping.includes("conditions")) {
+        dynamicMapping.push("conditions");
+      } else {
+        const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+        if (fallback !== undefined) dynamicMapping.push(fallback);
+      }
+    }
+    effectiveParamMapping = dynamicMapping;
+  }
+
   let posCount = 0;
   for (let i = 0; i < effectiveParamMapping.length && i < args.length; i++) {
     const key = effectiveParamMapping[i];
