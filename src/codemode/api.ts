@@ -1068,6 +1068,52 @@ function normalizeParams(
     effectiveParamMapping = dynamicMapping;
   }
   if (
+    methodName === "ftsSearch" ||
+    scopedKey === "text.ftsSearch" ||
+    methodName === "searchFts" ||
+    scopedKey === "text.searchFts"
+  ) {
+    if (args.length >= 3) {
+      const dynamicMapping: string[] = ["table", "query"];
+      const boolKeys = ["highlight", "includeFacets", "includeRowData"];
+      const restKeys = [
+        "columns",
+        "limit",
+        "offset",
+        "highlight",
+        "includeFacets",
+        "includeRowData",
+        "cursor",
+      ];
+      for (let i = 2; i < args.length; i++) {
+        const arg = args[i];
+        if (Array.isArray(arg) && !dynamicMapping.includes("columns")) {
+          dynamicMapping.push("columns");
+        } else if (typeof arg === "number") {
+          if (!dynamicMapping.includes("limit")) {
+            dynamicMapping.push("limit");
+          } else if (!dynamicMapping.includes("offset")) {
+            dynamicMapping.push("offset");
+          } else {
+            const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+            if (fallback !== undefined) dynamicMapping.push(fallback);
+          }
+        } else if (typeof arg === "boolean") {
+          const nextBool = boolKeys.find((k) => !dynamicMapping.includes(k));
+          if (nextBool !== undefined) {
+            dynamicMapping.push(nextBool);
+          }
+        } else if (typeof arg === "string" && !dynamicMapping.includes("cursor")) {
+          dynamicMapping.push("cursor");
+        } else {
+          const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
+        }
+      }
+      effectiveParamMapping = dynamicMapping;
+    }
+  }
+  if (
     methodName === "regexExtract" ||
     scopedKey === "text.regexExtract" ||
     (groupName === "text" && methodName === "extract") ||

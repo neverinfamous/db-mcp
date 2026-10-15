@@ -45,7 +45,7 @@ export async function verifyFts5Table(
   adapter: SqliteAdapter,
   tableName: string,
   resolved?: { schema: string; table: string },
-): Promise<void> {
+): Promise<string> {
   let schema: string | null = null;
   let tableBaseName: string;
 
@@ -67,15 +67,27 @@ export async function verifyFts5Table(
         tableBaseName = unquoteIdentifier(tableName);
       }
     } else {
-      tableBaseName = parsed.table;
+      tableBaseName = parsed.schema === "" ? unquoteIdentifier(tableName) : parsed.table;
     }
   }
 
   const masterTable = schema ? `"${schema.replace(/"/g, '""')}".sqlite_schema` : "sqlite_schema";
-  const sql = `SELECT sql FROM ${masterTable} WHERE type='table' AND LOWER(name)=LOWER(?)`;
+  const sql = `SELECT type, sql FROM ${masterTable} WHERE LOWER(name)=LOWER(?)`;
   const result = await adapter.executeReadQuery(sql, [tableBaseName]);
-  const row = result.rows ? result.rows[0] : undefined;
+  const rows = result.rows ?? [];
+  const row = rows.find((r) => String(r["type"]).toLowerCase() === "table") ?? rows[0];
   if (!row) {
+    const isSystemSchemaTable = [
+      "sqlite_master",
+      "sqlite_schema",
+      "sqlite_temp_master",
+      "sqlite_temp_schema",
+    ].includes(tableBaseName.toLowerCase());
+    if (resolved !== undefined || isSystemSchemaTable) {
+      throw new ValidationError(`Table '${tableName}' is not an FTS5 virtual table`, "VALIDATION_ERROR", {
+        suggestion: "This tool can only be used with FTS5 virtual tables."
+      });
+    }
     throw new ResourceNotFoundError(`Table '${tableName}' does not exist`, "TABLE_NOT_FOUND", {
       suggestion: "Run sqlite_list_tables to see available tables.",
       resourceType: "table",
@@ -83,10 +95,15 @@ export async function verifyFts5Table(
     });
   }
   const rawSql = row["sql"];
-  const tableSql = (typeof rawSql === "string" ? rawSql : "").toLowerCase();
-  if (!/create\s+virtual\s+table\s+(?:[\s\S]+?\s+)?using\s+fts5\b/.test(tableSql)) {
+  const rawCreateSql = typeof rawSql === "string" ? rawSql : "";
+  const tableSql = rawCreateSql.toLowerCase();
+  if (
+    String(row["type"]).toLowerCase() !== "table" ||
+    !/create\s+virtual\s+table\s+(?:[\s\S]+?\s+)?using\s+fts5\b/.test(tableSql)
+  ) {
     throw new ValidationError(`Table '${tableName}' is not an FTS5 virtual table`, "VALIDATION_ERROR", {
       suggestion: "This tool can only be used with FTS5 virtual tables."
     });
   }
+  return rawCreateSql;
 }

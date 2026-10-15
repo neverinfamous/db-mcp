@@ -686,13 +686,16 @@ export function sanitizeFtsQuery(query: string, validColumns?: string[]): string
   // 6. Prevent invalid column filters (e.g. http://...)
   if (validColumns && validColumns.length > 0) {
     const colFilterRegex = /(^|\s|AND |OR |NOT |\()([a-zA-Z0-9_]+):([^"\s][^\s]*|"[^"]+")/gi;
-    clean = clean.replace(colFilterRegex, (match: string, prefix: string, col: string, val: string) => {
-      if (!validColumns.includes(col)) {
+    clean = clean.replace(colFilterRegex, (_match: string, prefix: string, col: string, val: string) => {
+      const matchedCol = validColumns.find(
+        (vc) => vc.toLowerCase() === col.toLowerCase(),
+      );
+      if (!matchedCol) {
         // Not a valid column, so it's not a column filter. Escape the colon by wrapping the whole thing in quotes
         // e.g. http: //... -> "http://..."
         return `${prefix}"${col}:${val.replace(/"/g, "")}"`;
       }
-      return match;
+      return `${prefix}${matchedCol}:${val}`;
     });
   }
 

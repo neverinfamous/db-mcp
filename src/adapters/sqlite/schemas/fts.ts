@@ -14,10 +14,15 @@ const coerceEnumValues =
       : val;
 
 const coerceNumber = (val: unknown): unknown => {
+  if (typeof val === "number") {
+    return Number.isFinite(val) ? val : String(val);
+  }
   if (typeof val === "string") {
-    if (val.trim() === "") return undefined;
-    const num = Number(val);
-    return isNaN(num) ? val : num;
+    const trimmed = val.trim();
+    if (trimmed === "") return undefined;
+    if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(trimmed)) return val;
+    const num = Number(trimmed);
+    return Number.isFinite(num) ? num : val;
   }
   return val;
 };
@@ -25,8 +30,8 @@ const coerceNumber = (val: unknown): unknown => {
 const coerceBoolean = (val: unknown): unknown => {
   if (typeof val === "string") {
     const lower = val.trim().toLowerCase();
-    if (lower === "true") return true;
-    if (lower === "false") return false;
+    if (lower === "true" || lower === "1") return true;
+    if (lower === "false" || lower === "0") return false;
   }
   return val;
 };
@@ -245,10 +250,75 @@ export type FtsCreateInput = z.infer<typeof FtsCreateSchema>;
 
 const resolveTableAlias = (val: unknown): unknown => {
   if (isRecord(val)) {
-    const table = val["table"] ?? val["tableName"] ?? val["ftsTable"];
-    if (table !== undefined && val["table"] === undefined) {
-      return { ...val, table };
+    const normalized: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(val)) {
+      const camelKey = key.replace(/_([a-z])/g, (_, letter: string) =>
+        letter.toUpperCase(),
+      );
+      if (normalized[camelKey] === undefined) {
+        normalized[camelKey] = value;
+      }
     }
+    const curTable = normalized["table"];
+    const table =
+      (typeof curTable === "string" && curTable.trim() === ""
+        ? undefined
+        : curTable) ??
+      normalized["tableName"] ??
+      normalized["ftsTable"] ??
+      normalized["name"] ??
+      normalized["tbl"];
+    const curQuery = normalized["query"];
+    const query =
+      (typeof curQuery === "string" && curQuery.trim() === ""
+        ? undefined
+        : curQuery) ??
+      normalized["search"] ??
+      normalized["searchTerm"] ??
+      normalized["term"] ??
+      normalized["q"] ??
+      normalized["text"] ??
+      normalized["match"];
+    const rawColumns =
+      normalized["columns"] ??
+      normalized["cols"] ??
+      normalized["columnNames"] ??
+      normalized["column"] ??
+      normalized["col"] ??
+      normalized["field"];
+    const columns =
+      typeof rawColumns === "string"
+        ? rawColumns.trim() === ""
+          ? []
+          : [rawColumns]
+        : rawColumns;
+    const highlight =
+      normalized["highlight"] ??
+      normalized["snippets"] ??
+      normalized["includeHighlight"];
+    const includeRowData =
+      normalized["includeRowData"] ??
+      normalized["includeRow"] ??
+      normalized["returnRowData"] ??
+      normalized["fullRow"];
+    const includeFacets =
+      normalized["includeFacets"] ??
+      normalized["facets"] ??
+      normalized["returnFacets"];
+    const limit =
+      normalized["limit"] ?? normalized["maxResults"] ?? normalized["topK"];
+    const offset = normalized["offset"] ?? normalized["skip"];
+
+    const res: Record<string, unknown> = { ...normalized };
+    if (table !== undefined) res["table"] = table;
+    if (query !== undefined) res["query"] = query;
+    if (columns !== undefined) res["columns"] = columns;
+    if (highlight !== undefined) res["highlight"] = highlight;
+    if (includeRowData !== undefined) res["includeRowData"] = includeRowData;
+    if (includeFacets !== undefined) res["includeFacets"] = includeFacets;
+    if (limit !== undefined) res["limit"] = limit;
+    if (offset !== undefined) res["offset"] = offset;
+    return res;
   }
   return val;
 };
@@ -256,15 +326,37 @@ const resolveTableAlias = (val: unknown): unknown => {
 export const FtsSearchSchema = z.preprocess(
   resolveTableAlias,
   z.object({
-    table: z.string().describe("FTS table name"),
+    table: z
+      .string()
+      .min(1, "Table name is required")
+      .refine((t) => t.trim().length > 0, "Table name cannot be empty")
+      .describe("FTS table name"),
     tableName: z.string().optional().describe("Alias for table"),
     ftsTable: z.string().optional().describe("Alias for table"),
-    query: z.string().min(1, "Query cannot be empty").max(1000, "Query is too long").describe("Full-text search query"),
+    query: z
+      .string()
+      .min(1, "Query cannot be empty")
+      .max(1000, "Query is too long")
+      .refine((q) => q.trim().length > 0, "Query cannot be empty")
+      .describe("Full-text search query"),
     columns: z
-      .array(z.string())
+      .array(
+        z
+          .string()
+          .refine((s) => s.trim().length > 0, "Column name cannot be empty"),
+      )
       .optional()
       .describe("Specific columns to search"),
     limit: z.preprocess(coerceNumber, z.number().int().nonnegative().max(1000).optional().default(100)),
+    offset: z.preprocess(
+      coerceNumber,
+      z
+        .number()
+        .int()
+        .min(0)
+        .optional()
+        .describe("Offset for pagination (alternative to cursor)"),
+    ),
     highlight: z.preprocess(
       coerceBoolean,
       z
@@ -299,7 +391,11 @@ export type FtsSearchInput = z.infer<typeof FtsSearchSchema>;
 export const FtsRebuildSchema = z.preprocess(
   resolveTableAlias,
   z.object({
-    table: z.string().describe("FTS table name to rebuild"),
+    table: z
+      .string()
+      .min(1, "Table name is required")
+      .refine((t) => t.trim().length > 0, "Table name cannot be empty")
+      .describe("FTS table name to rebuild"),
     tableName: z.string().optional().describe("Alias for table"),
     ftsTable: z.string().optional().describe("Alias for table"),
   }),
@@ -309,10 +405,19 @@ export type FtsRebuildInput = z.infer<typeof FtsRebuildSchema>;
 export const FtsMatchInfoSchema = z.preprocess(
   resolveTableAlias,
   z.object({
-    table: z.string().describe("FTS table name"),
+    table: z
+      .string()
+      .min(1, "Table name is required")
+      .refine((t) => t.trim().length > 0, "Table name cannot be empty")
+      .describe("FTS table name"),
     tableName: z.string().optional().describe("Alias for table"),
     ftsTable: z.string().optional().describe("Alias for table"),
-    query: z.string().min(1, "Query cannot be empty").max(1000, "Query is too long").describe("Full-text search query"),
+    query: z
+      .string()
+      .min(1, "Query cannot be empty")
+      .max(1000, "Query is too long")
+      .refine((q) => q.trim().length > 0, "Query cannot be empty")
+      .describe("Full-text search query"),
     format: z.preprocess(
       coerceEnumValues(["bm25", "rank"]),
       z.enum(["bm25", "rank"]).optional().default("bm25")

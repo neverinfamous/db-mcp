@@ -1,8 +1,8 @@
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type { ToolDefinition, RequestContext } from "../../../../types/index.js";
 import { admin } from "../../../../utils/annotations.js";
-import { quoteSingleIdentifier } from "../../../../utils/index.js";
-import { formatHandlerError } from "../../../../utils/errors/index.js";
+import { quoteSingleIdentifier, unquoteIdentifier } from "../../../../utils/index.js";
+import { formatHandlerError, ValidationError } from "../../../../utils/errors/index.js";
 import { validateTableExists } from "../column-validation.js";
 import {
   FtsRebuildSchema,
@@ -39,10 +39,36 @@ export function createFtsRebuildTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Validate FTS table name and existence
         const resolved = await validateTableExists(adapter, input.table);
-        await verifyFts5Table(adapter, input.table, resolved);
+        const createSql = await verifyFts5Table(adapter, input.table, resolved);
         const safeTableBaseName = quoteSingleIdentifier(resolved.table);
         const safeTable = resolved.schema ? `${quoteSingleIdentifier(resolved.schema)}.${safeTableBaseName}` : safeTableBaseName;
 
+
+        // Contentless FTS5 tables (content='') cannot be rebuilt
+        if (/\bcontent\s*=\s*(?:''|"")(?:\s*,|\s*\))/i.test(createSql)) {
+          throw new ValidationError(
+            `Cannot rebuild contentless FTS5 table '${input.table}' (content='')`,
+            "VALIDATION_ERROR",
+            {
+              suggestion:
+                "Contentless FTS5 tables do not store source text and cannot be rebuilt with the 'rebuild' command.",
+            },
+          );
+        }
+
+        // If external content table is configured, verify it still exists before rebuild
+        const extContentMatch = /\bcontent\s*=\s*('(?:[^']|'')*'|"(?:[^"]|"")*"|\[[^\]]*\]|`[^`]*`|[a-zA-Z0-9_$.]+)(?=\s*(?:,|\)))/i.exec(
+          createSql,
+        );
+        if (extContentMatch?.[1]) {
+          const extTableName = unquoteIdentifier(extContentMatch[1]);
+          if (extTableName !== "") {
+            const extTableRef = resolved.schema
+              ? `${quoteSingleIdentifier(resolved.schema)}.${quoteSingleIdentifier(extTableName)}`
+              : quoteSingleIdentifier(extTableName);
+            await validateTableExists(adapter, extTableRef);
+          }
+        }
 
         // Rebuild = drop shadow tables and recreate
         const sql = `INSERT INTO ${safeTable}(${safeTableBaseName}) VALUES('rebuild')`;
@@ -56,6 +82,21 @@ export function createFtsRebuildTool(adapter: SqliteAdapter): ToolDefinition {
       } catch (error: unknown) {
         if (isFts5UnavailableError(error)) {
           return formatHandlerError(createFts5UnavailableError());
+        }
+        if (
+          error instanceof Error &&
+          error.message.toLowerCase().includes("contentless fts5 table")
+        ) {
+          return formatHandlerError(
+            new ValidationError(
+              "Cannot rebuild a contentless FTS5 table (content='')",
+              "VALIDATION_ERROR",
+              {
+                suggestion:
+                  "Contentless FTS5 tables do not store source text and cannot be rebuilt with the 'rebuild' command.",
+              },
+            ),
+          );
         }
         return formatHandlerError(error);
       }

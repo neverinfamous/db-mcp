@@ -1,7 +1,7 @@
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type { ToolDefinition, RequestContext } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { quoteSingleIdentifier, unquoteIdentifier } from "../../../../utils/index.js";
+import { quoteSingleIdentifier } from "../../../../utils/index.js";
 import { formatHandlerError, ResourceNotFoundError, ValidationError } from "../../../../utils/errors/index.js";
 import { validateTableExists, validateColumnsExist } from "../column-validation.js";
 import {
@@ -11,7 +11,7 @@ import {
   FtsHeadlineOutputSchema,
 } from "../../schemas/fts.js";
 import { FtsHeadlineSchema } from "../../schemas/text.js";
-import { sanitizeFtsQuery } from "./helpers.js";
+import { resolveBareColumnName, sanitizeFtsQuery } from "./helpers.js";
 import {
   isFts5Available,
   isFts5UnavailableError,
@@ -44,11 +44,25 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Validate FTS table name and existence
         const resolved = await validateTableExists(adapter, input.table);
-        await verifyFts5Table(adapter, input.table, resolved);
+        const createSql = await verifyFts5Table(adapter, input.table, resolved);
         const safeTableBaseName = quoteSingleIdentifier(resolved.table);
         const safeTable = resolved.schema ? `${quoteSingleIdentifier(resolved.schema)}.${safeTableBaseName}` : safeTableBaseName;
 
-        // Validate columns if specified
+        // Fetch valid columns from FTS table schema once
+        const pragmaSchemaValid = resolved.schema ? `${quoteSingleIdentifier(resolved.schema)}.` : "";
+        const pragmaQueryValidCols = `PRAGMA ${pragmaSchemaValid}table_info(${safeTableBaseName})`;
+        const colResultValidCols = await adapter.executeReadQuery(pragmaQueryValidCols, []);
+        const allCols = (colResultValidCols.rows ?? []).map((r, i) => ({
+          name: String(r["name"]),
+          index: i,
+        }));
+        const validColumnsSearch = allCols.map((c) => c.name);
+        const existingColumnSet = new Set(
+          validColumnsSearch.map((c) => c.toLowerCase()),
+        );
+
+        // Validate and resolve columns if specified
+        let canonicalColumns: string[] | undefined;
         if (input.columns) {
           if (input.columns.length === 0) {
             return {
@@ -58,17 +72,46 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
               ...(input.includeFacets ? { facets: {} } : {}),
             };
           }
-          for (const col of input.columns) {
-            quoteSingleIdentifier(unquoteIdentifier(col));
-          }
           await validateColumnsExist(adapter, input.table, input.columns);
+          canonicalColumns = input.columns.map((col) => {
+            const bare = resolveBareColumnName(
+              col,
+              resolved.table,
+              existingColumnSet,
+            );
+            return (
+              validColumnsSearch.find(
+                (vc) => vc.toLowerCase() === bare.toLowerCase(),
+              ) ?? bare
+            );
+          });
+          if (
+            input.query.trim() !== "*" &&
+            /\bdetail\s*=\s*['"]?none['"]?(?:\s*,|\s*\))/i.test(createSql)
+          ) {
+            throw new ValidationError(
+              `FTS5 column queries are not supported on table '${input.table}' because it was created with detail=none`,
+              "VALIDATION_ERROR",
+              {
+                suggestion:
+                  "Omit the 'columns' filter or recreate the FTS5 table with detail='full' or detail='column'.",
+              },
+            );
+          }
         }
 
-        let offset = 0;
-        if (input.cursor) {
+        let offset = input.offset ?? 0;
+        if (input.cursor !== undefined) {
           try {
+            const trimmedCursor = input.cursor.trim();
+            if (
+              trimmedCursor === "" ||
+              !/^[A-Za-z0-9+/=_-]+$/.test(trimmedCursor)
+            ) {
+              throw new Error("Invalid cursor encoding");
+            }
             const parsed: unknown = JSON.parse(
-              Buffer.from(input.cursor, "base64").toString("utf8"),
+              Buffer.from(trimmedCursor, "base64").toString("utf8"),
             );
             const cursorData = typeof parsed === "object" && parsed !== null ? parsed : {};
             const cursorOffset = Reflect.get(cursorData, "offset") as unknown;
@@ -89,36 +132,29 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
           selectClause += `, snippet(${safeTableBaseName}, -1, '<b>', '</b>', '...', 15) as snippet`;
         }
 
+        const buildEmptyFacets = (): Record<string, number> | undefined => {
+          if (!input.includeFacets) return undefined;
+          const empty: Record<string, number> = {};
+          const lowerCols = canonicalColumns?.map((c) => c.toLowerCase()) ?? [];
+          for (const col of validColumnsSearch) {
+            if (col !== resolved.table && col !== "rank") {
+              if (lowerCols.length === 0 || lowerCols.includes(col.toLowerCase())) {
+                empty[col] = 0;
+              }
+            }
+          }
+          return empty;
+        };
+
         // Handle wildcard/list-all query - skip MATCH and return all rows
         if (input.query.trim() === "*") {
           const sql = `SELECT ${selectClause}, NULL as rank FROM ${safeTable} ORDER BY rowid LIMIT ${input.limit} OFFSET ${offset}`;
           const result = await adapter.executeReadQuery(sql, queryParams);
-
-          let nextCursor: string | undefined;
-          if (input.limit > 0 && result.rows?.length === input.limit) {
-            nextCursor = Buffer.from(
-              JSON.stringify({ offset: offset + input.limit }),
-            ).toString("base64");
-          }
-
-          let emptyFacets: Record<string, number> | undefined;
-          if (input.includeFacets) {
-            emptyFacets = {};
-            const pragmaSchema = resolved.schema ? `${quoteSingleIdentifier(resolved.schema)}.` : "";
-            const pragmaQuery = `PRAGMA ${pragmaSchema}table_info(${safeTableBaseName})`;
-
-            const colResult = await adapter.executeReadQuery(pragmaQuery, []);
-            const lowerInputCols = input.columns ? input.columns.map(c => unquoteIdentifier(c).toLowerCase()) : [];
-            for (const r of colResult.rows ?? []) {
-              const name = String(r["name"]);
-              if (name !== resolved.table && name !== "rank") {
-                if (!input.columns || input.columns.length === 0 || lowerInputCols.includes(name.toLowerCase())) {
-                  emptyFacets[name] = 0;
-                }
-              }
-            }
-          }
-
+          const nextCursor =
+            input.limit > 0 && result.rows?.length === input.limit
+              ? Buffer.from(JSON.stringify({ offset: offset + input.limit })).toString("base64")
+              : undefined;
+          const emptyFacets = buildEmptyFacets();
           return {
             success: true,
             rowCount: result.rows?.length ?? 0,
@@ -128,28 +164,10 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
           };
         }
 
-        // Fetch valid columns for sanitizeFtsQuery
-        const pragmaSchemaValid = resolved.schema ? `${quoteSingleIdentifier(resolved.schema)}.` : "";
-        const pragmaQueryValidCols = `PRAGMA ${pragmaSchemaValid}table_info(${safeTableBaseName})`;
-
-        const colResultValidCols = await adapter.executeReadQuery(pragmaQueryValidCols, []);
-        const validColumnsSearch = (colResultValidCols.rows ?? []).map((r) => String(r["name"]));
-
         // Build query - use single quotes for FTS5 MATCH strings
         const sanitizedQuery = sanitizeFtsQuery(input.query, validColumnsSearch);
         if (!sanitizedQuery) {
-          let emptyFacets: Record<string, number> | undefined;
-          if (input.includeFacets) {
-            emptyFacets = {};
-            const lowerInputCols = input.columns ? input.columns.map(c => unquoteIdentifier(c).toLowerCase()) : [];
-            for (const col of validColumnsSearch) {
-              if (col !== resolved.table && col !== "rank") {
-                if (!input.columns || input.columns.length === 0 || lowerInputCols.includes(col.toLowerCase())) {
-                  emptyFacets[col] = 0;
-                }
-              }
-            }
-          }
+          const emptyFacets = buildEmptyFacets();
           return {
             success: true,
             rowCount: 0,
@@ -161,11 +179,10 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
         let matchExpr = `${safeTableBaseName} MATCH '${queryEscaped}'`;
 
         // If specific columns, use column filters
-        if (input.columns && input.columns.length > 0) {
-          const sanitizedColumns = input.columns.map((c) =>
-            quoteSingleIdentifier(unquoteIdentifier(c)),
+        if (canonicalColumns && canonicalColumns.length > 0) {
+          const sanitizedColumns = canonicalColumns.map((c) =>
+            quoteSingleIdentifier(c).replace(/'/g, "''"),
           );
-          await validateColumnsExist(adapter, input.table, input.columns);
 
           const colFilter = sanitizedColumns
             .map((c) => `${c}:(${queryEscaped})`)
@@ -176,17 +193,8 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
         // Faceting logic
         let columnsToFacet: { name: string; index: number }[] = [];
         if (input.includeFacets) {
-          const pragmaSchema = resolved.schema ? `${quoteSingleIdentifier(resolved.schema)}.` : "";
-          const pragmaQuery = `PRAGMA ${pragmaSchema}table_info(${safeTableBaseName})`;
-
-          const colResult = await adapter.executeReadQuery(pragmaQuery, []);
-          const allCols = (colResult.rows ?? []).map((r, i) => ({
-            name: String(r["name"]),
-            index: i,
-          }));
-
-          if (input.columns && input.columns.length > 0) {
-            const lowerInputCols = input.columns.map(c => unquoteIdentifier(c).toLowerCase());
+          if (canonicalColumns && canonicalColumns.length > 0) {
+            const lowerInputCols = canonicalColumns.map((c) => c.toLowerCase());
             columnsToFacet = allCols.filter((c) =>
               lowerInputCols.includes(c.name.toLowerCase()),
             );
@@ -239,6 +247,23 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
       } catch (error: unknown) {
         if (isFts5UnavailableError(error)) {
           return formatHandlerError(createFts5UnavailableError());
+        }
+        if (
+          error instanceof Error &&
+          error.message
+            .toLowerCase()
+            .includes("column queries are not supported (detail=none)")
+        ) {
+          return formatHandlerError(
+            new ValidationError(
+              "FTS5 column queries are not supported on tables created with detail=none",
+              "VALIDATION_ERROR",
+              {
+                suggestion:
+                  "Remove column filters from the query or recreate the FTS5 table with detail='full' or detail='column'.",
+              },
+            ),
+          );
         }
         return formatHandlerError(error);
       }
@@ -382,21 +407,13 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
         // Fetch valid columns for sanitizeFtsQuery
         const pragmaSchemaValid = resolved.schema ? `${quoteSingleIdentifier(resolved.schema)}.` : "";
         const pragmaQueryValidCols = `PRAGMA ${pragmaSchemaValid}table_info(${safeTableBaseName})`;
-
         const colResultValidCols = await adapter.executeReadQuery(pragmaQueryValidCols, []);
         const validColumnsSearch = (colResultValidCols.rows ?? []).map((r) => String(r["name"]));
 
         // Escape single quotes in query
         const sanitizedQuery = sanitizeFtsQuery(input.query, validColumnsSearch);
-        if (
-          !sanitizedQuery &&
-          input.query.trim() !== "*"
-        ) {
-          return {
-            success: true,
-            rowCount: 0,
-            results: [],
-          };
+        if (!sanitizedQuery && input.query.trim() !== "*") {
+          return { success: true, rowCount: 0, results: [] };
         }
         const queryEscaped = sanitizedQuery.replace(/'/g, "''");
 
@@ -404,14 +421,10 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
         let columnIndex = 0;
         let snippetColumnIndex = -1;
         if (input.column) {
-          // Look up column index from FTS table structure
-          const pragmaQuery = `PRAGMA ${pragmaSchemaValid}table_info(${safeTableBaseName})`;
-
-
-          const colResult = await adapter.executeReadQuery(pragmaQuery, queryParams);
-          const colRows = colResult.rows ?? [];
-          const found = colRows.findIndex(
-            (r) => String(r["name"]).toLowerCase() === input.column?.toLowerCase(),
+          const existingCols = new Set(validColumnsSearch.map((c) => c.toLowerCase()));
+          const bareCol = resolveBareColumnName(input.column, resolved.table, existingCols);
+          const found = validColumnsSearch.findIndex(
+            (name) => name.toLowerCase() === bareCol.toLowerCase(),
           );
           if (found >= 0) {
             columnIndex = found;

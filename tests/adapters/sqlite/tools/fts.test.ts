@@ -330,5 +330,80 @@ describe("FTS Tools", () => {
       );
       expect(checkLead.rows?.length).toBe(1);
     });
+
+    it("should handle views, system tables, table-qualified columns, detail=none, contentless, and dropped external content tables in search and rebuild", async () => {
+      await adapter.executeWriteQuery(
+        `CREATE TABLE ext_docs (id INTEGER PRIMARY KEY, title TEXT, body TEXT)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO ext_docs (title, body) VALUES ('Alpha Guide', 'SQLite FTS5 indexing')`,
+      );
+      await adapter.executeWriteQuery(
+        `CREATE VIEW docs_view AS SELECT * FROM ext_docs`,
+      );
+      await tools.get("sqlite_fts_create")?.({
+        tableName: "ext_docs_fts",
+        sourceTable: "ext_docs",
+        columns: ["title", "body"],
+      });
+
+      // Views and system tables should return VALIDATION_ERROR (not TABLE_NOT_FOUND)
+      const viewSearch = (await tools.get("sqlite_fts_search")?.({
+        table: "docs_view",
+        query: "Alpha",
+      })) as Record<string, unknown>;
+      expect(viewSearch["success"]).toBe(false);
+      expect(viewSearch["code"]).toBe("VALIDATION_ERROR");
+
+      const sysRebuild = (await tools.get("sqlite_fts_rebuild")?.({
+        table: "sqlite_master",
+      })) as Record<string, unknown>;
+      expect(sysRebuild["success"]).toBe(false);
+      expect(sysRebuild["code"]).toBe("VALIDATION_ERROR");
+
+      // Table-qualified columns and '1'/'0' boolean coercion
+      const qualSearch = (await tools.get("sqlite_fts_search")?.({
+        table: "ext_docs_fts",
+        query: "Alpha",
+        columns: ["ext_docs_fts.title"],
+        includeFacets: "1",
+        highlight: "1",
+      })) as Record<string, unknown>;
+      expect(qualSearch["success"]).toBe(true);
+      expect(qualSearch["rowCount"]).toBe(1);
+      expect((qualSearch["facets"] as Record<string, number>)["title"]).toBe(1);
+
+      // detail=none column filter should return VALIDATION_ERROR
+      await tools.get("sqlite_fts_create")?.({
+        tableName: "none_fts",
+        columns: ["title", "body"],
+        detail: "none",
+      });
+      const noneColSearch = (await tools.get("sqlite_fts_search")?.({
+        table: "none_fts",
+        query: "Alpha",
+        columns: ["title"],
+      })) as Record<string, unknown>;
+      expect(noneColSearch["success"]).toBe(false);
+      expect(noneColSearch["code"]).toBe("VALIDATION_ERROR");
+
+      // Contentless FTS5 table rebuild should return VALIDATION_ERROR
+      await adapter.executeWriteQuery(
+        `CREATE VIRTUAL TABLE contentless_fts USING fts5(title, content='')`,
+      );
+      const contentlessRebuild = (await tools.get("sqlite_fts_rebuild")?.({
+        table: "contentless_fts",
+      })) as Record<string, unknown>;
+      expect(contentlessRebuild["success"]).toBe(false);
+      expect(contentlessRebuild["code"]).toBe("VALIDATION_ERROR");
+
+      // Dropped external content table rebuild should return TABLE_NOT_FOUND
+      await adapter.executeWriteQuery(`DROP TABLE ext_docs`);
+      const droppedExtRebuild = (await tools.get("sqlite_fts_rebuild")?.({
+        table: "ext_docs_fts",
+      })) as Record<string, unknown>;
+      expect(droppedExtRebuild["success"]).toBe(false);
+      expect(droppedExtRebuild["code"]).toBe("TABLE_NOT_FOUND");
+    });
   });
 });
