@@ -1,0 +1,138 @@
+/**
+ * Generate Series Tool
+ *
+ * Generates a series of numbers in JavaScript (matching SQLite generate_series virtual table).
+ */
+
+import type { SqliteAdapter } from "../../sqlite-adapter.js";
+import type {
+  ToolDefinition,
+  RequestContext,
+} from "../../../../types/index.js";
+import { readOnly } from "../../../../utils/annotations.js";
+import {
+  formatHandlerError,
+  ValidationError,
+} from "../../../../utils/errors/index.js";
+import {
+  GenerateSeriesSchema,
+  GenerateSeriesOutputSchema,
+} from "../../schemas/schema.js";
+
+function getDecimalPlaces(num: number): number {
+  if (!Number.isFinite(num) || Number.isInteger(num)) return 0;
+  const str = num.toString().toLowerCase();
+  if (str.includes("e-")) {
+    const parts = str.split("e-");
+    const exp = parseInt(parts[1] ?? "0", 10);
+    const mantissaParts = (parts[0] ?? "").split(".");
+    return exp + (mantissaParts[1]?.length ?? 0);
+  }
+  const dotIdx = str.indexOf(".");
+  return dotIdx === -1 ? 0 : str.length - dotIdx - 1;
+}
+
+export function createGenerateSeriesTool(
+  _adapter: SqliteAdapter,
+): ToolDefinition {
+  return {
+    name: "sqlite_generate_series",
+    description:
+      "Generate a series of numbers using generate_series() virtual table.",
+    group: "schema",
+    inputSchema: GenerateSeriesSchema,
+    outputSchema: GenerateSeriesOutputSchema,
+    requiredScopes: ["read"],
+    annotations: readOnly("Generate Series"),
+    handler: (params: unknown, _context: RequestContext) => {
+      let input;
+
+      try {
+        input = GenerateSeriesSchema.parse(params);
+      } catch (error: unknown) {
+        return Promise.resolve({
+          ...formatHandlerError(error),
+          count: 0,
+          values: [],
+        });
+      }
+
+      // Generate in JS - better-sqlite3 doesn't include SQLITE_ENABLE_SERIES
+      const limit = Math.min(input.limit ?? 100, 1000);
+
+      // Handle empty range and single-point range before precision checks
+      if (
+        (input.step > 0 && input.start > input.stop) ||
+        (input.step < 0 && input.start < input.stop)
+      ) {
+        return Promise.resolve({
+          success: true,
+          count: 0,
+          values: [],
+        });
+      }
+
+      if (input.start === input.stop) {
+        return Promise.resolve({
+          success: true,
+          count: limit >= 1 ? 1 : 0,
+          values: limit >= 1 ? [input.start] : [],
+        });
+      }
+
+      // Precision check to prevent infinite loops on non-empty ranges
+      if (input.start + input.step === input.start) {
+        return Promise.resolve({
+          ...formatHandlerError(
+            new ValidationError(
+              "Step is too small for precision at start value",
+              "VALIDATION_ERROR",
+            ),
+          ),
+          count: 0,
+          values: [],
+        });
+      }
+
+      const values: number[] = [];
+      const isFloat =
+        !Number.isInteger(input.start) ||
+        !Number.isInteger(input.stop) ||
+        !Number.isInteger(input.step);
+      const decimals = isFloat
+        ? Math.max(getDecimalPlaces(input.start), getDecimalPlaces(input.step))
+        : 0;
+      const epsilon = isFloat ? Math.abs(input.step) * 1e-9 : 0;
+
+      for (let stepIndex = 0; stepIndex < limit; stepIndex++) {
+        const rawValue = input.start + stepIndex * input.step;
+        if (
+          input.step > 0
+            ? rawValue > input.stop + epsilon
+            : rawValue < input.stop - epsilon
+        ) {
+          break;
+        }
+
+        const value =
+          decimals > 0 && decimals <= 15 && Math.abs(rawValue) < 1e15
+            ? Number(rawValue.toFixed(decimals))
+            : isFloat && decimals > 15
+              ? parseFloat(rawValue.toPrecision(15))
+              : rawValue;
+        values.push(value);
+
+        // Dynamic precision check
+        if (rawValue + input.step === rawValue) {
+          break;
+        }
+      }
+
+      return Promise.resolve({
+        success: true,
+        count: values.length,
+        values,
+      });
+    },
+  };
+}

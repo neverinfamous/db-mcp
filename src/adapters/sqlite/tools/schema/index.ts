@@ -23,8 +23,8 @@ import {
 } from "./triggers.js";
 import { createListConstraintsTool } from "./constraints.js";
 import { createAlterTableTool } from "./alter-table.js";
+import { createGenerateSeriesTool } from "./generate-series.js";
 import {
-  createGenerateSeriesTool,
   createCreateViewTool,
   createListViewsTool,
   createDropViewTool,

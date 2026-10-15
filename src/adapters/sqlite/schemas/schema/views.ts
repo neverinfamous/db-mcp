@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
+import { resolveAliases } from "../../types.js";
 
 /**
  * View entry for list_views
@@ -33,13 +34,52 @@ const coerceBoolean = (val: unknown): unknown => {
   return val;
 };
 
-export const CreateViewSchema = z.object({
-  viewName: z.string().describe("Name of the view"),
-  selectQuery: z.string().describe("SELECT query for view definition"),
-  replace: z.preprocess(coerceBoolean, z.boolean().optional().default(false)).describe("Whether to replace the view if it already exists"),
-  ifNotExists: z.preprocess(coerceBoolean, z.boolean().optional().default(false)).describe("Whether to use IF NOT EXISTS when creating the view"),
-  temporary: z.preprocess(coerceBoolean, z.boolean().optional().default(false)).describe("Whether to create a temporary view"),
-});
+export const CreateViewSchema = z.preprocess(
+  (val) =>
+    resolveAliases(val, {
+      view: "viewName",
+      name: "viewName",
+      tableName: "viewName",
+      table: "viewName",
+      query: "selectQuery",
+      sql: "selectQuery",
+      select: "selectQuery",
+      temp: "temporary",
+      orReplace: "replace",
+    }),
+  z.object({
+    viewName: z.string().describe("Name of the view"),
+    view: z.string().optional().describe("Alias for viewName"),
+    name: z.string().optional().describe("Alias for viewName"),
+    tableName: z.string().optional().describe("Alias for viewName"),
+    table: z.string().optional().describe("Alias for viewName"),
+    schema: z
+      .string()
+      .optional()
+      .describe(
+        "Optional database schema name (e.g., 'main', 'temp', or attached database alias)",
+      ),
+    selectQuery: z.string().describe("SELECT query for view definition"),
+    query: z.string().optional().describe("Alias for selectQuery"),
+    sql: z.string().optional().describe("Alias for selectQuery"),
+    select: z.string().optional().describe("Alias for selectQuery"),
+    replace: z
+      .preprocess(coerceBoolean, z.boolean().optional().default(false))
+      .describe("Whether to replace the view if it already exists"),
+    orReplace: z
+      .preprocess(coerceBoolean, z.boolean().optional())
+      .describe("Alias for replace"),
+    ifNotExists: z
+      .preprocess(coerceBoolean, z.boolean().optional().default(false))
+      .describe("Whether to use IF NOT EXISTS when creating the view"),
+    temporary: z
+      .preprocess(coerceBoolean, z.boolean().optional().default(false))
+      .describe("Whether to create a temporary view"),
+    temp: z
+      .preprocess(coerceBoolean, z.boolean().optional())
+      .describe("Alias for temporary"),
+  }),
+);
 
 export const ListViewsSchema = z.object({
   pattern: z
@@ -77,10 +117,31 @@ export const ListViewsSchema = z.object({
   ),
 });
 
-export const DropViewSchema = z.object({
-  viewName: z.string().describe("Name of the view to drop"),
-  ifExists: z.preprocess(coerceBoolean, z.boolean().optional().default(false)).describe("Whether to use IF EXISTS to silently ignore missing views"),
-});
+export const DropViewSchema = z.preprocess(
+  (val) =>
+    resolveAliases(val, {
+      view: "viewName",
+      name: "viewName",
+      tableName: "viewName",
+      table: "viewName",
+    }),
+  z.object({
+    viewName: z.string().describe("Name of the view to drop"),
+    view: z.string().optional().describe("Alias for viewName"),
+    name: z.string().optional().describe("Alias for viewName"),
+    tableName: z.string().optional().describe("Alias for viewName"),
+    table: z.string().optional().describe("Alias for viewName"),
+    schema: z
+      .string()
+      .optional()
+      .describe(
+        "Optional database schema name (e.g., 'main', 'temp', or attached database alias)",
+      ),
+    ifExists: z
+      .preprocess(coerceBoolean, z.boolean().optional().default(false))
+      .describe("Whether to use IF EXISTS to silently ignore missing views"),
+  }),
+);
 
 export type CreateViewInput = z.infer<typeof CreateViewSchema>;
 export type ListViewsInput = z.infer<typeof ListViewsSchema>;

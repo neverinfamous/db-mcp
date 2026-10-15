@@ -19,18 +19,25 @@ const ERROR_SUGGESTIONS: {
 }[] = [
   // Validation errors
   {
-    pattern: /use DROP TABLE to delete table/i,
+    pattern: /use DROP TABLE to delete table\s+(['"]?)(.+?)\1(?:$|\n)/i,
     suggestion:
       "Cannot drop or replace a view because a table with that name exists. Use DROP TABLE instead.",
     category: ErrorCategory.RESOURCE,
     code: "TABLE_ALREADY_EXISTS",
   },
   {
-    pattern: /use DROP VIEW to delete view/i,
+    pattern: /use DROP VIEW to delete view\s+(['"]?)(.+?)\1(?:$|\n)/i,
     suggestion:
       "Cannot drop or replace a table because a view with that name exists. Use DROP VIEW instead.",
     category: ErrorCategory.RESOURCE,
     code: "VIEW_ALREADY_EXISTS",
+  },
+  {
+    pattern: /parameters are not allowed in views/i,
+    suggestion:
+      "Bind parameters (?, :name, @name, $name) are not allowed in CREATE VIEW definitions.",
+    category: ErrorCategory.VALIDATION,
+    code: "VALIDATION_ERROR",
   },
   {
     pattern: /missing datatype for/i,

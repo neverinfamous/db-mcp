@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
+import { resolveAliases } from "../../types.js";
 
 const coerceNumber = (val: unknown): unknown => {
   if (typeof val === "string") {
@@ -21,40 +22,105 @@ export const GenerateSeriesOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-export const GenerateSeriesSchema = z.object({
-  start: z.preprocess(coerceNumber, z.number().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER).describe("Start value")),
-  stop: z.preprocess(
-    coerceNumber,
-    z
-      .number()
-      .min(Number.MIN_SAFE_INTEGER)
-      .max(Number.MAX_SAFE_INTEGER)
-      .optional()
-      .default(4294967295)
-      .describe("Stop value (default: 4294967295)")
-  ),
-  step: z.preprocess(
-    coerceNumber,
-    z
-      .number()
-      .min(Number.MIN_SAFE_INTEGER)
-      .max(Number.MAX_SAFE_INTEGER)
-      .refine((val) => val !== 0, { message: "Step cannot be zero" })
-      .optional()
-      .default(1)
-      .describe("Step value"),
-  ),
-  limit: z.preprocess(
-    coerceNumber,
-    z
-      .number()
-      .min(1)
-      .max(1000)
-      .optional()
-      .default(100)
-      .describe("Maximum number of values to return (default: 100, max: 1000)"),
-  ),
-});
+export const GenerateSeriesSchema = z.preprocess(
+  (val) =>
+    resolveAliases(val, {
+      from: "start",
+      end: "stop",
+      to: "stop",
+      maxResults: "limit",
+      count: "limit",
+    }),
+  z.object({
+    start: z.preprocess(
+      coerceNumber,
+      z
+        .number()
+        .min(Number.MIN_SAFE_INTEGER)
+        .max(Number.MAX_SAFE_INTEGER)
+        .describe("Start value"),
+    ),
+    from: z.preprocess(
+      coerceNumber,
+      z
+        .number()
+        .min(Number.MIN_SAFE_INTEGER)
+        .max(Number.MAX_SAFE_INTEGER)
+        .optional()
+        .describe("Alias for start"),
+    ),
+    stop: z.preprocess(
+      coerceNumber,
+      z
+        .number()
+        .min(Number.MIN_SAFE_INTEGER)
+        .max(Number.MAX_SAFE_INTEGER)
+        .optional()
+        .default(4294967295)
+        .describe("Stop value (default: 4294967295)"),
+    ),
+    end: z.preprocess(
+      coerceNumber,
+      z
+        .number()
+        .min(Number.MIN_SAFE_INTEGER)
+        .max(Number.MAX_SAFE_INTEGER)
+        .optional()
+        .describe("Alias for stop"),
+    ),
+    to: z.preprocess(
+      coerceNumber,
+      z
+        .number()
+        .min(Number.MIN_SAFE_INTEGER)
+        .max(Number.MAX_SAFE_INTEGER)
+        .optional()
+        .describe("Alias for stop"),
+    ),
+    step: z.preprocess(
+      coerceNumber,
+      z
+        .number()
+        .min(Number.MIN_SAFE_INTEGER)
+        .max(Number.MAX_SAFE_INTEGER)
+        .refine((val) => val !== 0, { message: "Step cannot be zero" })
+        .optional()
+        .default(1)
+        .describe("Step value"),
+    ),
+    limit: z.preprocess(
+      coerceNumber,
+      z
+        .number()
+        .int()
+        .min(1)
+        .max(1000)
+        .optional()
+        .default(100)
+        .describe("Maximum number of values to return (default: 100, max: 1000)"),
+    ),
+    maxResults: z.preprocess(
+      coerceNumber,
+      z
+        .number()
+        .int()
+        .min(1)
+        .max(1000)
+        .optional()
+        .describe("Alias for limit"),
+    ),
+    count: z.preprocess(
+      coerceNumber,
+      z
+        .number()
+        .int()
+        .min(1)
+        .max(1000)
+        .optional()
+        .describe("Alias for limit"),
+    ),
+  }),
+);
 
 export type GenerateSeriesInput = z.infer<typeof GenerateSeriesSchema>;
 
