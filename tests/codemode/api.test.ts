@@ -1713,6 +1713,85 @@ describe("codemode api", () => {
         expect.any(Object),
       );
     });
+
+    it("should disambiguate positional arguments for text.split and text.concat", async () => {
+      const splitTool: ToolDefinition = {
+        name: "sqlite_text_split",
+        description: "Split",
+        group: "text",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const concatTool: ToolDefinition = {
+        name: "sqlite_text_concat",
+        description: "Concat",
+        group: "text",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const api = createSqliteApi([splitTool, concatTool]);
+      const textApi = api.text as Record<string, (...args: unknown[]) => Promise<unknown>>;
+
+      await textApi["split"]?.("users", "tags", ",", 10, 5, 3, true);
+      expect(splitTool.handler).toHaveBeenCalledWith(
+        {
+          table: "users",
+          column: "tags",
+          delimiter: ",",
+          limit: 10,
+          offset: 5,
+          maxSplits: 3,
+          trim: true,
+        },
+        expect.any(Object),
+      );
+
+      await textApi["split"]?.("users", "tags", ",", { id: 1 }, 5);
+      expect(splitTool.handler).toHaveBeenCalledWith(
+        {
+          table: "users",
+          column: "tags",
+          delimiter: ",",
+          conditions: [{ column: "id", operator: "=", value: 1 }],
+          limit: 5,
+        },
+        expect.any(Object),
+      );
+
+      await textApi["split"]?.("users", "tags", ",", { trim: true, maxSplits: 2 });
+      expect(splitTool.handler).toHaveBeenCalledWith(
+        {
+          table: "users",
+          column: "tags",
+          delimiter: ",",
+          trim: true,
+          maxSplits: 2,
+        },
+        expect.any(Object),
+      );
+
+      await textApi["concat"]?.("users", ["first", "last"], " ", { id: 1 }, 10, 2);
+      expect(concatTool.handler).toHaveBeenCalledWith(
+        {
+          table: "users",
+          columns: ["first", "last"],
+          separator: " ",
+          conditions: [{ column: "id", operator: "=", value: 1 }],
+          limit: 10,
+          offset: 2,
+        },
+        expect.any(Object),
+      );
+
+      await textApi["concat"]?.("users", ["first", "last"], 10);
+      expect(concatTool.handler).toHaveBeenCalledWith(
+        {
+          table: "users",
+          columns: ["first", "last"],
+          limit: 10,
+        },
+        expect.any(Object),
+      );
+    });
   });
 
   describe("getGroupMethods", () => {

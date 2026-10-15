@@ -4,17 +4,24 @@ import { RowRecordSchema } from "../common.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 
 const coerceNumber = (val: unknown): unknown => {
+  if (typeof val === "number") {
+    return Number.isFinite(val) ? val : String(val);
+  }
   if (typeof val === "string") {
-    if (val.trim() === "") return undefined;
-    const num = Number(val);
-    return isNaN(num) ? val : num;
+    const trimmed = val.trim();
+    if (trimmed === "") return undefined;
+    if (!/^-?\d+$/.test(trimmed)) return val;
+    const num = Number(trimmed);
+    return Number.isFinite(num) ? num : val;
   }
   return val;
 };
 const coerceBoolean = (val: unknown): unknown => {
   if (typeof val === "string") {
-    if (val.toLowerCase() === "true") return true;
-    if (val.toLowerCase() === "false") return false;
+    const lower = val.trim().toLowerCase();
+    if (lower === "true" || lower === "1") return true;
+    if (lower === "false" || lower === "0") return false;
+    if (lower === "") return undefined;
   }
   return val;
 };
@@ -90,17 +97,35 @@ export const TextSubstringOutputSchema = z
   .extend(ErrorFieldsMixin.shape);
 
 export const TextSplitSchema = z.object({
-  table: z.string().describe("Table name"),
-  column: z.string().describe("Column to split"),
+  table: z
+    .string()
+    .min(1, "Table name is required")
+    .refine((t) => t.trim().length > 0, {
+      message: "Table name cannot be empty",
+    })
+    .describe("Table name"),
+  column: z
+    .string()
+    .min(1, "Column name is required")
+    .refine((c) => c.trim().length > 0, {
+      message: "Column name cannot be empty",
+    })
+    .describe("Column to split"),
   delimiter: z.string().max(1000).describe("Delimiter string"),
   conditions: z
     .preprocess(
       normalizeConditions,
-      z.array(WhereConditionSchema).optional(),
+      z
+        .array(WhereConditionSchema)
+        .min(1, "conditions cannot be empty when provided")
+        .optional(),
     )
     .describe("Optional WHERE conditions"),
   whereClause: z
     .string()
+    .refine((w) => w.trim().length > 0, {
+      message: "WHERE clause cannot be empty",
+    })
     .optional()
     .describe("Deprecated: Use conditions instead"),
   limit: z.preprocess(coerceNumber, z.number().int().min(1).max(10000).optional().default(100)).describe("Maximum number of rows to return"),
@@ -111,8 +136,25 @@ export const TextSplitSchema = z.object({
 });
 
 export const TextConcatSchema = z.object({
-  table: z.string().describe("Table name"),
-  columns: z.array(z.string()).min(1).max(100).describe("Columns to concatenate"),
+  table: z
+    .string()
+    .min(1, "Table name is required")
+    .refine((t) => t.trim().length > 0, {
+      message: "Table name cannot be empty",
+    })
+    .describe("Table name"),
+  columns: z
+    .array(
+      z
+        .string()
+        .min(1, "Column name cannot be empty")
+        .refine((c) => c.trim().length > 0, {
+          message: "Column name cannot be empty",
+        }),
+    )
+    .min(1)
+    .max(100)
+    .describe("Columns to concatenate"),
   separator: z
     .string()
     .max(1000)
@@ -122,11 +164,17 @@ export const TextConcatSchema = z.object({
   conditions: z
     .preprocess(
       normalizeConditions,
-      z.array(WhereConditionSchema).optional(),
+      z
+        .array(WhereConditionSchema)
+        .min(1, "conditions cannot be empty when provided")
+        .optional(),
     )
     .describe("Optional WHERE conditions"),
   whereClause: z
     .string()
+    .refine((w) => w.trim().length > 0, {
+      message: "WHERE clause cannot be empty",
+    })
     .optional()
     .describe("Deprecated: Use conditions instead"),
   limit: z.preprocess(coerceNumber, z.number().int().min(1).max(10000).optional().default(100)).describe("Maximum number of rows to return"),

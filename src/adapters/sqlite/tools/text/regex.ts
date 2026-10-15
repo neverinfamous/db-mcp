@@ -1,14 +1,13 @@
-import {
-  buildWhereClause,
-  getWhereClause,
-  type WhereCondition,
-} from "../../../../utils/where-clause.js";
+import type { WhereCondition } from "../../../../utils/where-clause.js";
 import {
   validateColumnExists,
   validateTableExists,
   preprocessRegexParams,
+  preprocessSplitParams,
+  getTableColumnSet,
   formatRegexTable,
   resolveBareColumnName,
+  extractRowId,
   buildRegexSelectSql,
   buildRegexWhereClause,
   sanitizeCleanRow,
@@ -26,14 +25,9 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import {
-  quoteSingleIdentifier,
-  unquoteIdentifier,
-  parseTableReference,
-} from "../../../../utils/identifiers.js";
+import { quoteSingleIdentifier } from "../../../../utils/identifiers.js";
 import {
   formatHandlerError,
-  isDbMcpError,
   TimeoutError,
   ValidationError,
 } from "../../../../utils/errors/index.js";
@@ -200,7 +194,12 @@ async function runChunkedRegexOperation(
   );
 
   const table = formatRegexTable(input.table, tableCheck);
-  const colName = resolveBareColumnName(input.column, tableCheck.table);
+  const existingColumns = await getTableColumnSet(adapter, tableCheck);
+  const colName = resolveBareColumnName(
+    input.column,
+    tableCheck.table,
+    existingColumns,
+  );
   const quotedCol = quoteSingleIdentifier(colName);
   const selectCols = input.includeRowData ? "*" : quotedCol;
   let sql = await buildRegexSelectSql(adapter, table, tableCheck, selectCols);
@@ -212,6 +211,7 @@ async function runChunkedRegexOperation(
       table,
       tableCheck.table,
       input,
+      existingColumns,
     );
     if (whereSql !== "") {
       sql += ` WHERE ${whereSql}`;
@@ -347,64 +347,47 @@ export function createTextSplitTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Text Split"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = TextSplitSchema.parse(params);
+        const input = TextSplitSchema.parse(preprocessSplitParams(params));
         const queryParams: unknown[] = [];
         // Validate and quote identifiers, then verify column exists
         const tableCheck = await validateTableExists(adapter, input.table);
         await validateColumnExists(adapter, input.table, input.column);
 
-        const table = tableCheck.schema && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
-          ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}`
-          : quoteSingleIdentifier(tableCheck.table);
-
-        const colParsed = parseTableReference(input.column);
-        const colName = colParsed.schema?.toLowerCase() === tableCheck.table.toLowerCase()
-          ? colParsed.table
-          : unquoteIdentifier(input.column);
+        const table = formatRegexTable(input.table, tableCheck);
+        const existingColumns = await getTableColumnSet(adapter, tableCheck);
+        const colName = resolveBareColumnName(
+          input.column,
+          tableCheck.table,
+          existingColumns,
+        );
         const quotedCol = quoteSingleIdentifier(colName);
-        let sql = `SELECT rowid as __rowid, ${quotedCol} as __col__ FROM ${table}`;
+        const colExpr = `CASE WHEN typeof(${quotedCol}) = 'blob' AND COALESCE(json_valid(${quotedCol}, 8), 0) = 1 THEN json(${quotedCol}) ELSE ${quotedCol} END as __col__`;
+        let sql = await buildRegexSelectSql(
+          adapter,
+          table,
+          tableCheck,
+          colExpr,
+        );
         if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
+          const { whereSql, whereParams } = await buildRegexWhereClause(
+            adapter,
+            input.table,
+            table,
+            tableCheck.table,
+            input,
+            existingColumns,
+          );
           if (whereSql !== "") {
             sql += ` WHERE ${whereSql}`;
             queryParams.push(...whereParams);
           }
         }
-        sql += ` LIMIT ${input.limit}`;
+        sql += ` LIMIT ${String(input.limit)}`;
         if (input.offset !== undefined && input.offset > 0) {
-          sql += ` OFFSET ${input.offset}`;
+          sql += ` OFFSET ${String(input.offset)}`;
         }
 
-        let result;
-        try {
-          result = await adapter.executeReadQuery(sql, queryParams);
-        } catch (error: unknown) {
-          let isRowidError = false;
-          if (error instanceof Error && (error.message.includes("no such column: rowid") || error.message.includes("Column 'rowid' not found"))) {
-            isRowidError = true;
-          } else if (isDbMcpError(error) && error.code === "COLUMN_NOT_FOUND" && error.details !== undefined && error.details !== null && "resourceName" in error.details && error.details["resourceName"] === "rowid") {
-            isRowidError = true;
-          }
-          if (isRowidError) {
-            const pragmaQuery = tableCheck.schema && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
-              ? `PRAGMA ${quoteSingleIdentifier(tableCheck.schema)}.table_info(${quoteSingleIdentifier(tableCheck.table)})`
-              : `PRAGMA table_info(${quoteSingleIdentifier(tableCheck.table)})`;
-            const tableInfo = await adapter.executeReadQuery(pragmaQuery);
-            const pkCols = tableInfo.rows?.filter((r) => "pk" in r && Number(r['pk']) > 0).sort((a, b) => Number(a['pk']) - Number(b['pk'])) ?? [];
-            let fallbackSql;
-            if (pkCols.length > 0) {
-              const pkExpr = pkCols.length === 1
-                ? quoteSingleIdentifier(typeof pkCols[0]?.["name"] === "string" ? pkCols[0]["name"] : "")
-                : `json_array(${pkCols.map(c => `quote(${quoteSingleIdentifier(typeof c["name"] === "string" ? c["name"] : "")})`).join(", ")})`;
-              fallbackSql = sql.replace("rowid as id, ", `${pkExpr} as id, `).replace("rowid as __rowid, ", `${pkExpr} as __rowid, `);
-            } else {
-              fallbackSql = sql.replace("rowid as id, ", "").replace("rowid as __rowid, ", "");
-            }
-            result = await adapter.executeReadQuery(fallbackSql, queryParams);
-          } else {
-            throw error;
-          }
-        }
+        const result = await adapter.executeReadQuery(sql, queryParams);
 
         // Split in JavaScript - return per-row results for traceability
         const rawRows = result.rows ?? [];
@@ -414,17 +397,14 @@ export function createTextSplitTool(adapter: SqliteAdapter): ToolDefinition {
           if (rows.length >= (input.limit ?? 100)) break;
           const row = rawRows[i];
           if (row) {
-            const rawRowid = row["__rowid"];
-            const rowid =
-              typeof rawRowid === "number"
-                ? rawRowid
-                : typeof rawRowid === "bigint" ? (rawRowid > BigInt(Number.MAX_SAFE_INTEGER) || rawRowid < BigInt(Number.MIN_SAFE_INTEGER) ? rawRowid.toString() : Number(rawRowid))
-                  : typeof rawRowid === "string"
-                    ? rawRowid
-                    : i;
+            const rowid = extractRowId(row, i);
             const expectedCol = colName;
-            const colKey = Object.keys(row).find(k => k.toLowerCase() === expectedCol.toLowerCase()) || expectedCol;
-            const rawValue = row["__col__"] !== undefined ? row["__col__"] : row[colKey];
+            const colKey =
+              Object.keys(row).find(
+                (k) => k.toLowerCase() === expectedCol.toLowerCase(),
+              ) ?? expectedCol;
+            const rawValue =
+              row["__col__"] !== undefined ? row["__col__"] : row[colKey];
             let original: string;
             let parts: string[];
             if (rawValue === null || rawValue === undefined) {
@@ -432,31 +412,52 @@ export function createTextSplitTool(adapter: SqliteAdapter): ToolDefinition {
             } else {
               if (typeof rawValue === "string") {
                 original = rawValue;
-              } else if (rawValue instanceof Uint8Array || (typeof Buffer !== "undefined" && Buffer.isBuffer(rawValue))) {
-                const slice = rawValue.length > 30000 ? rawValue.subarray(0, 30000) : rawValue;
+              } else if (
+                rawValue instanceof Uint8Array ||
+                (typeof Buffer !== "undefined" && Buffer.isBuffer(rawValue))
+              ) {
+                const slice =
+                  rawValue.length > 30000
+                    ? rawValue.subarray(0, 30000)
+                    : rawValue;
                 original = new TextDecoder().decode(slice);
               } else if (typeof rawValue === "object") {
                 try {
-                  original = JSON.stringify(rawValue, (_: string, v: unknown) => typeof v === 'bigint' ? v.toString() : v, 2);
+                  original = JSON.stringify(
+                    rawValue,
+                    (_: string, v: unknown) =>
+                      typeof v === "bigint" ? v.toString() : v,
+                    2,
+                  );
                 } catch {
                   original = "[unserializable]";
                 }
               } else {
-                original = typeof rawValue === "string" ? rawValue : (typeof rawValue === "number" || typeof rawValue === "boolean") ? String(rawValue) : (typeof rawValue === "bigint" ? rawValue.toString() : "");
+                original =
+                  typeof rawValue === "number" || typeof rawValue === "boolean"
+                    ? String(rawValue)
+                    : typeof rawValue === "bigint"
+                      ? rawValue.toString()
+                      : "";
               }
               if (original.length > 500000) {
                 original = original.substring(0, 500000);
               }
               const maxSplits = input.maxSplits ?? 100;
               if (input.delimiter === "") {
-                parts = Array.from(original.substring(0, 200)).slice(0, maxSplits);
+                parts = Array.from(original.substring(0, 200)).slice(
+                  0,
+                  maxSplits,
+                );
               } else {
                 parts = original.split(input.delimiter, maxSplits);
               }
-              if (input.trim || input.trimParts) {
-                parts = parts.map(p => p.trim());
+              if (input.trim || (input.trimParts ?? false)) {
+                parts = parts.map((p) => p.trim());
               }
-              parts = parts.map(p => p.length > 1000 ? p.substring(0, 1000) : p);
+              parts = parts.map((p) =>
+                p.length > 1000 ? p.substring(0, 1000) : p,
+              );
             }
             rows.push({
               rowid,

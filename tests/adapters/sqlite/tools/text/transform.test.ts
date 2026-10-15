@@ -91,6 +91,51 @@ describe("Text Transform Tools", () => {
       expect(result.rowCount).toBe(1);
       expect(result.rows[0]?.parts).toContain("alice");
     });
+
+    it("should handle aliases, trim, maxSplits, empty delimiter Unicode splitting, dotted columns, and shadowed rowid / WITHOUT ROWID PKs", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "dot.tbl" (id INTEGER PRIMARY KEY, rowid TEXT, "dot.tbl.col" TEXT, "other.col" TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO "dot.tbl" VALUES (10, NULL, '  a , b , c  ', 'filter_val')`,
+      );
+
+      const aliasRes = (await tools.get("sqlite_text_split")?.({
+        tableName: "dot.tbl",
+        col: "dot.tbl.col",
+        delim: ",",
+        maxParts: 2,
+        trim_parts: "1",
+        conditions: [{ column: "other.col", operator: "=", value: "filter_val" }],
+      })) as {
+        success: boolean;
+        rowCount: number;
+        rows: { rowid: number | string; parts: string[] }[];
+      };
+
+      expect(aliasRes.success).toBe(true);
+      expect(aliasRes.rowCount).toBe(1);
+      expect(aliasRes.rows[0]?.rowid).toBe(10);
+      expect(aliasRes.rows[0]?.parts).toEqual(["a", "b"]);
+
+      await adapter.executeWriteQuery(
+        "CREATE TABLE wr_blob (k BLOB PRIMARY KEY, v TEXT) WITHOUT ROWID",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO wr_blob VALUES (X'CAFE', '😀🎉')",
+      );
+      const wrRes = (await tools.get("sqlite_text_split")?.({
+        table: "wr_blob",
+        column: "v",
+        delimiter: "",
+      })) as {
+        success: boolean;
+        rows: { rowid: number | string; parts: string[] }[];
+      };
+      expect(wrRes.success).toBe(true);
+      expect(wrRes.rows[0]?.rowid).toBe("X'CAFE'");
+      expect(wrRes.rows[0]?.parts).toEqual(["😀", "🎉"]);
+    });
   });
 
   describe("sqlite_text_concat", () => {
@@ -127,6 +172,48 @@ describe("Text Transform Tools", () => {
       expect(result.success).toBe(true);
       expect(result.rowCount).toBe(1);
       expect(result.rows[0]?.value).toContain("Alice Smith");
+    });
+
+    it("should preserve exact whitespace in TEXT columns that look like JSON literals and support aliases, TEMP table shadowing, and WITHOUT ROWID", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "json_like" (k1 TEXT, k2 INT, "json_like.a" TEXT, b TEXT, PRIMARY KEY (k1, k2)) WITHOUT ROWID',
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO "json_like" VALUES ('p1', 1, '   123   ', '{"a":   1}')`,
+      );
+
+      const concatRes = (await tools.get("sqlite_text_concat")?.({
+        tableName: "json_like",
+        cols: ["json_like.a", "b"],
+        sep: "|",
+        where: { k1: "p1" },
+      })) as {
+        success: boolean;
+        rows: { rowid: number | string; value: string }[];
+      };
+
+      expect(concatRes.success).toBe(true);
+      expect(concatRes.rows[0]?.rowid).toBe('["p1",1]');
+      expect(concatRes.rows[0]?.value).toBe('   123   |{"a":   1}');
+
+      await adapter.executeWriteQuery(
+        "CREATE TEMP TABLE texts (id INTEGER PRIMARY KEY, name TEXT, email TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO temp.texts VALUES (1, 'Temp User', 'temp@x.io')",
+      );
+
+      const mainRes = (await tools.get("sqlite_text_concat")?.({
+        table: "main.texts",
+        columns: ["name", "email"],
+        separator: ":",
+        limit: 1,
+      })) as {
+        success: boolean;
+        rows: { rowid: number | string; value: string }[];
+      };
+      expect(mainRes.success).toBe(true);
+      expect(mainRes.rows[0]?.value).toBe("Alice Smith:alice@example.com");
     });
   });
 
@@ -386,6 +473,49 @@ describe("Text Transform Tools", () => {
 
       expect(result.success).toBe(false);
       expect(result.code).toBe("COLUMN_NOT_FOUND");
+    });
+
+    it("should reject nonexistent condition columns, empty conditions arrays, whitespace identifiers, and hex numeric strings in text_split and text_concat", async () => {
+      const badCondSplit = (await tools.get("sqlite_text_split")?.({
+        table: "texts",
+        column: "email",
+        delimiter: "@",
+        conditions: [{ column: "no_such_col", operator: "=", value: "x" }],
+      })) as { success: boolean; code?: string };
+      expect(badCondSplit.success).toBe(false);
+      expect(badCondSplit.code).toBe("COLUMN_NOT_FOUND");
+
+      const badCondConcat = (await tools.get("sqlite_text_concat")?.({
+        table: "texts",
+        columns: ["name", "email"],
+        conditions: [{ column: "no_such_col", operator: "=", value: "x" }],
+      })) as { success: boolean; code?: string };
+      expect(badCondConcat.success).toBe(false);
+      expect(badCondConcat.code).toBe("COLUMN_NOT_FOUND");
+
+      const hexLimitSplit = (await tools.get("sqlite_text_split")?.({
+        table: "texts",
+        column: "email",
+        delimiter: "@",
+        limit: "0x10",
+      })) as { success: boolean; code?: string };
+      expect(hexLimitSplit.success).toBe(false);
+      expect(hexLimitSplit.code).toBe("VALIDATION_ERROR");
+
+      const emptyCondConcat = (await tools.get("sqlite_text_concat")?.({
+        table: "texts",
+        columns: ["name", "email"],
+        conditions: [],
+      })) as { success: boolean; code?: string };
+      expect(emptyCondConcat.success).toBe(false);
+      expect(emptyCondConcat.code).toBe("VALIDATION_ERROR");
+
+      const wsColConcat = (await tools.get("sqlite_text_concat")?.({
+        table: "texts",
+        columns: ["name", "   "],
+      })) as { success: boolean; code?: string };
+      expect(wsColConcat.success).toBe(false);
+      expect(wsColConcat.code).toBe("VALIDATION_ERROR");
     });
   });
 });

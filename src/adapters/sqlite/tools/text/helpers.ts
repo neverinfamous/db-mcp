@@ -35,17 +35,29 @@ const REGEX_PARAM_ALIASES: Record<string, string> = {
   includeRow: "includeRowData", returnRowData: "includeRowData", fullRow: "includeRowData",
   condition: "conditions", filter: "conditions", where: "whereClause",
 };
+const SPLIT_PARAM_ALIASES: Record<string, string> = {
+  tableName: "table", name: "table", columnName: "column", col: "column", field: "column",
+  delim: "delimiter", sep: "delimiter", separator: "delimiter",
+  maxParts: "maxSplits",
+  condition: "conditions", filter: "conditions", where: "whereClause",
+};
+const CONCAT_PARAM_ALIASES: Record<string, string> = {
+  tableName: "table", name: "table",
+  columnNames: "columns", cols: "columns", fields: "columns",
+  sep: "separator", delim: "separator", delimiter: "separator",
+  condition: "conditions", filter: "conditions", where: "whereClause",
+};
 
-/**
- * Preprocess parameters for regex tools (snake_case, aliases, conditions/whereClause polymorphism).
- */
-export function preprocessRegexParams(params: unknown): unknown {
+function preprocessTextToolParams(
+  params: unknown,
+  aliasMap: Record<string, string>,
+): unknown {
   if (!isRecord(params)) return params;
   const normalized: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(params)) {
     normalized[key.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase())] = value;
   }
-  for (const [alias, canonical] of Object.entries(REGEX_PARAM_ALIASES)) {
+  for (const [alias, canonical] of Object.entries(aliasMap)) {
     if (normalized[canonical] === undefined && normalized[alias] !== undefined) {
       normalized[canonical] = normalized[alias];
     }
@@ -112,6 +124,58 @@ export function preprocessRegexParams(params: unknown): unknown {
 }
 
 /**
+ * Preprocess parameters for regex tools (snake_case, aliases, conditions/whereClause polymorphism).
+ */
+export function preprocessRegexParams(params: unknown): unknown {
+  return preprocessTextToolParams(params, REGEX_PARAM_ALIASES);
+}
+
+/**
+ * Preprocess parameters for sqlite_text_split.
+ */
+export function preprocessSplitParams(params: unknown): unknown {
+  return preprocessTextToolParams(params, SPLIT_PARAM_ALIASES);
+}
+
+/**
+ * Preprocess parameters for sqlite_text_concat.
+ */
+export function preprocessConcatParams(params: unknown): unknown {
+  return preprocessTextToolParams(params, CONCAT_PARAM_ALIASES);
+}
+
+/**
+ * Fetch lowercase column names for a resolved table using pragma_table_xinfo.
+ */
+export async function getTableColumnSet(
+  adapter: SqliteAdapter,
+  tableCheck: { schema: string; table: string },
+): Promise<Set<string>> {
+  const lowerTable = tableCheck.table.toLowerCase();
+  const isTempSystemTable =
+    lowerTable === "sqlite_temp_master" || lowerTable === "sqlite_temp_schema";
+  const hasSchema = tableCheck.schema !== "" && !isTempSystemTable;
+  const pragmaQuery = hasSchema
+    ? "SELECT name FROM pragma_table_xinfo(?, ?)"
+    : "SELECT name FROM pragma_table_xinfo(?)";
+  const params: unknown[] = hasSchema
+    ? [tableCheck.table, tableCheck.schema]
+    : [tableCheck.table];
+  const cols = new Set<string>();
+  try {
+    const res = await adapter.executeReadQuery(pragmaQuery, params);
+    for (const r of res.rows ?? []) {
+      if (typeof r["name"] === "string") {
+        cols.add(r["name"].toLowerCase());
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return cols;
+}
+
+/**
  * Format a resolved table reference, preserving explicit schema qualification
  * (e.g. main.table when shadowed by temp.table).
  */
@@ -141,13 +205,18 @@ export function formatRegexTable(
 
 /**
  * Resolve a possibly table-qualified column reference against a resolved table name,
- * preserving literal dots in column names (including on dotted table names).
+ * preserving literal dots in column names (including on dotted table names or columns
+ * whose literal name starts with tableName + ".").
  */
 export function resolveBareColumnName(
   colRef: string,
   resolvedTableName: string,
+  existingColumns?: ReadonlySet<string>,
 ): string {
   const rawUnquoted = unquoteIdentifier(colRef);
+  if (existingColumns?.has(rawUnquoted.toLowerCase()) === true) {
+    return rawUnquoted;
+  }
   const prefix = `${resolvedTableName.toLowerCase()}.`;
   if (
     rawUnquoted.toLowerCase().startsWith(prefix) &&
@@ -161,6 +230,29 @@ export function resolveBareColumnName(
     colParsed.schema.toLowerCase() === resolvedTableName.toLowerCase()
     ? colParsed.table
     : rawUnquoted;
+}
+
+/**
+ * Extract normalized rowid from a result row.
+ */
+export function extractRowId(
+  row: Record<string, unknown>,
+  fallbackIndex: number,
+): number | string {
+  const rawRowid = row["__mcp_rowid__"] ?? row["__rowid"];
+  if (typeof rawRowid === "number") {
+    return rawRowid;
+  }
+  if (typeof rawRowid === "bigint") {
+    return rawRowid > BigInt(Number.MAX_SAFE_INTEGER) ||
+      rawRowid < BigInt(Number.MIN_SAFE_INTEGER)
+      ? rawRowid.toString()
+      : Number(rawRowid);
+  }
+  if (typeof rawRowid === "string") {
+    return rawRowid;
+  }
+  return fallbackIndex;
 }
 
 /**
@@ -231,19 +323,16 @@ export async function buildRegexSelectSql(
       .filter((r) => "pk" in r && Number(r["pk"]) > 0)
       .sort((a, b) => Number(a["pk"]) - Number(b["pk"]));
     if (pkCols.length > 0) {
+      const formatPkCol = (c: Record<string, unknown> | undefined): string => {
+        const pkCol = quoteSingleIdentifier(
+          typeof c?.["name"] === "string" ? c["name"] : "",
+        );
+        return `CASE WHEN typeof(${pkCol}) = 'blob' THEN quote(${pkCol}) ELSE ${pkCol} END`;
+      };
       const pkExpr =
         pkCols.length === 1
-          ? quoteSingleIdentifier(
-              typeof pkCols[0]?.["name"] === "string" ? pkCols[0]["name"] : "",
-            )
-          : `json_array(${pkCols
-              .map((c) => {
-                const pkCol = quoteSingleIdentifier(
-                  typeof c["name"] === "string" ? c["name"] : "",
-                );
-                return `CASE WHEN typeof(${pkCol}) = 'blob' THEN quote(${pkCol}) ELSE ${pkCol} END`;
-              })
-              .join(", ")})`;
+          ? formatPkCol(pkCols[0])
+          : `json_array(${pkCols.map((c) => formatPkCol(c)).join(", ")})`;
       return `SELECT ${pkExpr} as __mcp_rowid__, ${selectCols} FROM ${tableSql}`;
     }
     return `SELECT ${selectCols} FROM ${tableSql}`;
@@ -251,7 +340,7 @@ export async function buildRegexSelectSql(
 }
 
 /**
- * Validate condition columns and build a combined WHERE clause for regex tools.
+ * Validate condition columns and build a combined WHERE clause for regex/text tools.
  */
 export async function buildRegexWhereClause(
   adapter: SqliteAdapter,
@@ -262,6 +351,7 @@ export async function buildRegexWhereClause(
     conditions?: WhereCondition[] | undefined;
     whereClause?: string | undefined;
   },
+  existingColumns?: ReadonlySet<string>,
 ): Promise<{ whereSql: string; whereParams: unknown[] }> {
   const clauses: string[] = [];
   const whereParams: unknown[] = [];
@@ -273,7 +363,11 @@ export async function buildRegexWhereClause(
     if (nonExprCols.length > 0) {
       const regularCols: string[] = [];
       for (const col of nonExprCols) {
-        const bareCol = resolveBareColumnName(col, resolvedTableName).toLowerCase();
+        const bareCol = resolveBareColumnName(
+          col,
+          resolvedTableName,
+          existingColumns,
+        ).toLowerCase();
         if ((ROWID_ALIASES as readonly string[]).includes(bareCol)) {
           try {
             await adapter.executeReadQuery(
@@ -291,8 +385,20 @@ export async function buildRegexWhereClause(
       }
     }
 
+    const preResolvedConditions = input.conditions.map((cond) => {
+      if (cond.isExpression !== undefined && cond.isExpression) return cond;
+      const rawUnquoted = unquoteIdentifier(cond.column);
+      if (existingColumns?.has(rawUnquoted.toLowerCase()) === true) {
+        return {
+          ...cond,
+          column: quoteSingleIdentifier(rawUnquoted),
+        };
+      }
+      return cond;
+    });
+
     const normalizedConditions = normalizeConvenienceConditions(
-      input.conditions,
+      preResolvedConditions,
       resolvedTableName,
     );
     const { sql: condSql, params: condParams } =

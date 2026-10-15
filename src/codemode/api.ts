@@ -1003,6 +1003,112 @@ function normalizeParams(
     }
   }
   if (
+    methodName === "split" ||
+    scopedKey === "text.split" ||
+    methodName === "textSplit" ||
+    scopedKey === "text.textSplit"
+  ) {
+    const isWhereString = (v: unknown): boolean =>
+      typeof v === "string" &&
+      !/[;]|--|\/\*/.test(v) &&
+      (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
+    const isNumericArg = (v: unknown): boolean =>
+      typeof v === "number" ||
+      (typeof v === "string" &&
+        v.trim() !== "" &&
+        !/^0[xbo]/i.test(v.trim()) &&
+        Number.isFinite(Number(v.trim())));
+
+    if (args.length > 3) {
+      const dynamicMapping: string[] = ["table", "column", "delimiter"];
+      const restKeys = ["conditions", "limit", "offset", "maxSplits", "trim"];
+      for (let i = 3; i < args.length; i++) {
+        const arg = args[i];
+        if (typeof arg === "boolean" && !dynamicMapping.includes("trim")) {
+          dynamicMapping.push("trim");
+        } else if (isNumericArg(arg)) {
+          if (!dynamicMapping.includes("limit")) {
+            dynamicMapping.push("limit");
+          } else if (!dynamicMapping.includes("offset")) {
+            dynamicMapping.push("offset");
+          } else if (!dynamicMapping.includes("maxSplits")) {
+            dynamicMapping.push("maxSplits");
+          } else {
+            const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+            if (fallback !== undefined) dynamicMapping.push(fallback);
+          }
+        } else if (
+          (Array.isArray(arg) || isRecord(arg) || isWhereString(arg)) &&
+          !dynamicMapping.includes("conditions")
+        ) {
+          dynamicMapping.push("conditions");
+        } else {
+          const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
+        }
+      }
+      effectiveParamMapping = dynamicMapping;
+    }
+  }
+  if (
+    methodName === "concat" ||
+    scopedKey === "text.concat" ||
+    methodName === "textConcat" ||
+    scopedKey === "text.textConcat"
+  ) {
+    const isWhereString = (v: unknown): boolean =>
+      typeof v === "string" &&
+      !/[;]|--|\/\*/.test(v) &&
+      (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
+    const isNumericArg = (v: unknown): boolean =>
+      typeof v === "number" ||
+      (typeof v === "string" &&
+        v.trim() !== "" &&
+        !/^0[xbo]/i.test(v.trim()) &&
+        Number.isFinite(Number(v.trim())));
+
+    if (args.length >= 3) {
+      const dynamicMapping: string[] = ["table", "columns"];
+      const restKeys = ["separator", "conditions", "limit", "offset"];
+      for (let i = 2; i < args.length; i++) {
+        const arg = args[i];
+        if (typeof arg === "number") {
+          if (!dynamicMapping.includes("limit")) {
+            dynamicMapping.push("limit");
+          } else if (!dynamicMapping.includes("offset")) {
+            dynamicMapping.push("offset");
+          } else {
+            const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+            if (fallback !== undefined) dynamicMapping.push(fallback);
+          }
+        } else if (
+          typeof arg === "string" &&
+          !dynamicMapping.includes("separator")
+        ) {
+          dynamicMapping.push("separator");
+        } else if (isNumericArg(arg)) {
+          if (!dynamicMapping.includes("limit")) {
+            dynamicMapping.push("limit");
+          } else if (!dynamicMapping.includes("offset")) {
+            dynamicMapping.push("offset");
+          } else {
+            const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+            if (fallback !== undefined) dynamicMapping.push(fallback);
+          }
+        } else if (
+          (Array.isArray(arg) || isRecord(arg) || isWhereString(arg)) &&
+          !dynamicMapping.includes("conditions")
+        ) {
+          dynamicMapping.push("conditions");
+        } else {
+          const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
+        }
+      }
+      effectiveParamMapping = dynamicMapping;
+    }
+  }
+  if (
     methodName === "migrationRollback" ||
     methodName === "undo" ||
     scopedKey === "migration.migrationRollback" ||
@@ -3660,6 +3766,17 @@ function normalizeParams(
                     "pattern",
                     "regex",
                     "regexp",
+                    "delimiter",
+                    "delim",
+                    "sep",
+                    "separator",
+                    "maxSplits",
+                    "maxParts",
+                    "trim",
+                    "trimParts",
+                    "cols",
+                    "fields",
+                    "columnNames",
                   ]);
           if (
             argKeys.length > 0 &&
