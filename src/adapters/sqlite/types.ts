@@ -151,7 +151,8 @@ export function resolveAliases(
   // 2. Explicit aliasMap (legacy support)
   for (const [alias, canonical] of Object.entries(aliasMap)) {
     if (
-      (obj[canonical] === undefined || obj[canonical] === "") &&
+      (obj[canonical] === undefined ||
+        (typeof obj[canonical] === "string" && obj[canonical].trim() === "")) &&
       obj[alias] !== undefined
     ) {
       obj[canonical] = obj[alias];

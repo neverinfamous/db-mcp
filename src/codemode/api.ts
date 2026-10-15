@@ -167,11 +167,13 @@ function normalizeParams(
   if (args.length === 1) {
     const arg = args[0];
 
-    if (
-      (arg === null || isBinaryOrDateValue(arg)) &&
-      typeof paramMapping === "string"
-    ) {
-      return { [paramMapping]: arg };
+    if (arg === null || isBinaryOrDateValue(arg)) {
+      if (typeof paramMapping === "string") {
+        return { [paramMapping]: arg };
+      }
+      if (Array.isArray(paramMapping) && paramMapping[0] !== undefined) {
+        return { [paramMapping[0]]: arg };
+      }
     }
 
     // Object arg — pass through and normalize keys
@@ -2047,12 +2049,19 @@ function normalizeParams(
           "statement",
         ]);
         const sqlStr = typeof args[0] === "string" ? args[0] : "";
+        const hasWrappedParams =
+          ("params" in arg &&
+            (Array.isArray(arg.params) || isRecord(arg.params))) ||
+          ("parameters" in arg &&
+            (Array.isArray(arg.parameters) || isRecord(arg.parameters)));
         if (
           argKeys.length > 0 &&
           argKeys.every((k) => queryOptionKeys.has(k)) &&
-          ("params" in arg ||
-            "parameters" in arg ||
-            argKeys.every((k) => !new RegExp(`[:$@]${k}\\b`).test(sqlStr)))
+          (hasWrappedParams ||
+            argKeys.every(
+              (k) =>
+                !new RegExp(`[:$@]${k.replace(/^[:$@]/, "")}\\b`).test(sqlStr),
+            ))
         ) {
           break; // It contains tool options rather than named SQL bind parameters
         }

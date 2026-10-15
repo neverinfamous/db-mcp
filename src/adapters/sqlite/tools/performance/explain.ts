@@ -9,28 +9,19 @@ import {
   ExplainQuerySchema,
   QueryCostSchema,
 } from "../../schemas/performance.js";
+import {
+  stripLeadingExplainAndComments,
+  isExplainableQuery,
+  collectLocalSyntheticTables,
+  extractExplainTargetAndIndex,
+} from "../introspection/diagnostics/helpers.js";
 
 function cleanAndNormalizeExplainSql(rawSql: string): string {
-  let sql = rawSql.trim();
-
-  while (true) {
-    const prev = sql;
-    // Strip leading single-line comments
-    sql = sql.replace(/^\s*--[^\r\n]*/, "").trim();
-    // Strip leading multi-line comments
-    sql = sql.replace(/^\s*\/\*[\s\S]*?\*\//, "").trim();
-    // Strip EXPLAIN
-    if (/^EXPLAIN\b/i.test(sql)) {
-      sql = sql.replace(/^EXPLAIN\b/i, "").trim();
-    }
-    // Strip QUERY PLAN
-    if (/^QUERY\s+PLAN\b/i.test(sql)) {
-      sql = sql.replace(/^QUERY\s+PLAN\b/i, "").trim();
-    }
-    if (sql === prev) break;
+  const stripped = stripLeadingExplainAndComments(rawSql);
+  if (stripped.replace(/^[;\s]+$/, "").length === 0) {
+    return "";
   }
-
-  return sql;
+  return stripped;
 }
 
 export function createExplainQueryTool(adapter: SqliteAdapter): ToolDefinition {
@@ -45,9 +36,13 @@ export function createExplainQueryTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       try {
         const input = ExplainQuerySchema.parse(
-          resolveAliases(params, { sql: "query", params: "parameters" }),
+          resolveAliases(params, {
+            sql: "query",
+            statement: "query",
+            params: "parameters",
+          }),
         );
-        
+
         const cleanSql = cleanAndNormalizeExplainSql(input.query);
         if (cleanSql.length === 0) {
           return formatHandlerError(
@@ -56,13 +51,27 @@ export function createExplainQueryTool(adapter: SqliteAdapter): ToolDefinition {
             ),
           );
         }
-        
+
+        if (!isExplainableQuery(cleanSql)) {
+          return formatHandlerError(
+            new ValidationError(
+              `Only SELECT, WITH, UPDATE, DELETE, INSERT, REPLACE, and VALUES queries can be explained. Received: ${cleanSql.substring(0, 20)}`,
+            ),
+          );
+        }
+
         // Use EXPLAIN QUERY PLAN
-        const result = await adapter.executeReadQuery(`EXPLAIN QUERY PLAN ${cleanSql}`, input.parameters);
-        
+        const result = await adapter.executeReadQuery(
+          `EXPLAIN QUERY PLAN ${cleanSql}`,
+          input.parameters,
+        );
+
         return {
           success: true,
-          query: input.query.length > 1000 ? input.query.slice(0, 1000) + "..." : input.query,
+          query:
+            input.query.length > 1000
+              ? input.query.slice(0, 1000) + "..."
+              : input.query,
           plan: result.rows ?? [],
         };
       } catch (error: unknown) {
@@ -75,7 +84,8 @@ export function createExplainQueryTool(adapter: SqliteAdapter): ToolDefinition {
 export function createQueryCostTool(adapter: SqliteAdapter): ToolDefinition {
   return {
     name: "sqlite_query_cost",
-    description: "Estimates the cost of a SQLite query. Note: SQLite does not provide exact numeric cost like PostgreSQL, so this approximates based on EXPLAIN QUERY PLAN.",
+    description:
+      "Estimates the cost of a SQLite query. Note: SQLite does not provide exact numeric cost like PostgreSQL, so this approximates based on EXPLAIN QUERY PLAN.",
     group: "performance",
     inputSchema: QueryCostSchema,
     outputSchema: PerformanceQueryCostOutputSchema,
@@ -84,9 +94,13 @@ export function createQueryCostTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       try {
         const input = QueryCostSchema.parse(
-          resolveAliases(params, { sql: "query", params: "parameters" }),
+          resolveAliases(params, {
+            sql: "query",
+            statement: "query",
+            params: "parameters",
+          }),
         );
-        
+
         const cleanSql = cleanAndNormalizeExplainSql(input.query);
         if (cleanSql.length === 0) {
           return formatHandlerError(
@@ -95,21 +109,46 @@ export function createQueryCostTool(adapter: SqliteAdapter): ToolDefinition {
             ),
           );
         }
-        
+
+        if (!isExplainableQuery(cleanSql)) {
+          return formatHandlerError(
+            new ValidationError(
+              `Only SELECT, WITH, UPDATE, DELETE, INSERT, REPLACE, and VALUES queries can be analyzed for cost. Received: ${cleanSql.substring(0, 20)}`,
+            ),
+          );
+        }
+
         // Use EXPLAIN QUERY PLAN
-        const result = await adapter.executeReadQuery(`EXPLAIN QUERY PLAN ${cleanSql}`, input.parameters);
-        
-        // Very basic heuristic for cost based on operations:
+        const result = await adapter.executeReadQuery(
+          `EXPLAIN QUERY PLAN ${cleanSql}`,
+          input.parameters,
+        );
+        const planRows = result.rows ?? [];
+        const localSyntheticTables = collectLocalSyntheticTables(planRows);
+
+        // Heuristic for cost based on operations:
         // Table scans are expensive, index lookups are cheaper.
         let cost = 0;
-        for (const row of result.rows ?? []) {
+        for (const row of planRows) {
           const detailValue = row["detail"];
-          const detail = (typeof detailValue === "string" ? detailValue : "").toLowerCase();
-          if (detail.includes("scan ")) {
+          const rawDetail = typeof detailValue === "string" ? detailValue.trim() : "";
+          const detail = rawDetail.toLowerCase();
+
+          if (/^scan\b/.test(detail)) {
+            const valuesMatch = /\b(\d+)-row\s+values\s+clause\b/.exec(detail);
+            const { rawTable } = extractExplainTargetAndIndex(rawDetail);
+            const isSyntheticTarget =
+              rawTable !== undefined &&
+              localSyntheticTables.has(rawTable.toUpperCase());
+
             if (detail.includes("constant row")) {
               cost += 1;
+            } else if (valuesMatch?.[1] !== undefined) {
+              cost += Math.min(50, Math.max(1, Number(valuesMatch[1])));
             } else if (detail.includes("virtual table index")) {
               cost += 20; // Virtual table index scans (e.g. FTS) are relatively fast
+            } else if (isSyntheticTarget) {
+              cost += 25; // Scanning materialized CTE, co-routine, or subquery
             } else if (detail.includes("using covering index")) {
               cost += 100;
             } else if (detail.includes("using index")) {
@@ -117,13 +156,22 @@ export function createQueryCostTool(adapter: SqliteAdapter): ToolDefinition {
             } else {
               cost += 1000;
             }
-          } else if (detail.includes("search ")) {
-            if (detail.includes("using covering index")) {
+          } else if (/^search\b/.test(detail)) {
+            if (
+              detail.includes("using integer primary key") ||
+              detail.includes("rowid search")
+            ) {
+              cost += 1;
+            } else if (
+              detail.includes("using automatic covering index") ||
+              detail.includes("using automatic partial covering index") ||
+              detail.includes("using automatic index")
+            ) {
+              cost += 300; // Transient index built on the fly
+            } else if (detail.includes("using covering index")) {
               cost += 5;
             } else if (detail.includes("using index")) {
               cost += 10;
-            } else if (detail.includes("using integer primary key") || detail.includes("rowid search")) {
-              cost += 1;
             } else {
               cost += 50;
             }
@@ -133,16 +181,19 @@ export function createQueryCostTool(adapter: SqliteAdapter): ToolDefinition {
             cost += 10;
           }
         }
-        
+
         // Ensure minimum cost of 1 for any valid query
         if (cost === 0) cost = 1;
-        
+
         return {
           success: true,
-          query: input.query.length > 1000 ? input.query.slice(0, 1000) + "..." : input.query,
+          query:
+            input.query.length > 1000
+              ? input.query.slice(0, 1000) + "..."
+              : input.query,
           estimatedRows: 0, // SQLite explain doesn't return estimated rows by default
           cost,
-          plan: result.rows ?? [],
+          plan: planRows,
         };
       } catch (error: unknown) {
         return formatHandlerError(error);

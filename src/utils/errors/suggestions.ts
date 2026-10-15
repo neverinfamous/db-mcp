@@ -454,6 +454,14 @@ const ERROR_SUGGESTIONS: {
     code: "PARAMETER_MISMATCH",
   },
   {
+    pattern:
+      /missing named parameter|anonymous parameters cannot be used|cannot bind parameters/i,
+    suggestion:
+      "Named parameter binding mismatch. Ensure all named placeholders (:name, $name, @name) in the query have corresponding keys in the parameters object.",
+    category: ErrorCategory.QUERY,
+    code: "PARAMETER_MISMATCH",
+  },
+  {
     pattern: /too many SQL variables/i,
     suggestion:
       "Too many parameters were provided. SQLite has a limit on the number of variables in a single statement (typically 999 or 32766). Consider chunking your data or using a temporary table.",

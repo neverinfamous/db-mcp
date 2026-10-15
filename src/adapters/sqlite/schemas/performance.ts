@@ -31,20 +31,38 @@ const coerceBoolean = (val: unknown): unknown => {
 // Performance Inputs
 // =============================================================================
 
-export const ExplainQuerySchema = z.object({
-  query: z.string().describe("The SQL query to explain"),
-  sql: z.string().optional().describe("Alias for query"),
-  parameters: z.union([z.array(z.unknown()), z.record(z.string(), z.unknown())]).optional().describe("Optional parameters for the query"),
-  params: z.union([z.array(z.unknown()), z.record(z.string(), z.unknown())]).optional().describe("Alias for parameters"),
-});
+export const ExplainQuerySchema = z
+  .object({
+    query: z.string().describe("The SQL query to explain"),
+    sql: z.string().optional().describe("Alias for query"),
+    statement: z.string().optional().describe("Alias for query"),
+    parameters: z
+      .union([z.array(z.unknown()), z.record(z.string(), z.unknown())])
+      .optional()
+      .describe("Optional parameters for the query"),
+    params: z
+      .union([z.array(z.unknown()), z.record(z.string(), z.unknown())])
+      .optional()
+      .describe("Alias for parameters"),
+  })
+  .strict();
 export type ExplainQueryInput = z.infer<typeof ExplainQuerySchema>;
 
-export const QueryCostSchema = z.object({
-  query: z.string().describe("The SQL query to estimate cost for"),
-  sql: z.string().optional().describe("Alias for query"),
-  parameters: z.union([z.array(z.unknown()), z.record(z.string(), z.unknown())]).optional().describe("Optional parameters for the query"),
-  params: z.union([z.array(z.unknown()), z.record(z.string(), z.unknown())]).optional().describe("Alias for parameters"),
-});
+export const QueryCostSchema = z
+  .object({
+    query: z.string().describe("The SQL query to estimate cost for"),
+    sql: z.string().optional().describe("Alias for query"),
+    statement: z.string().optional().describe("Alias for query"),
+    parameters: z
+      .union([z.array(z.unknown()), z.record(z.string(), z.unknown())])
+      .optional()
+      .describe("Optional parameters for the query"),
+    params: z
+      .union([z.array(z.unknown()), z.record(z.string(), z.unknown())])
+      .optional()
+      .describe("Alias for parameters"),
+  })
+  .strict();
 export type QueryCostInput = z.infer<typeof QueryCostSchema>;
 
 export const IndexHitRateSchema = z.object({

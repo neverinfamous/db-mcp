@@ -10,6 +10,42 @@ import {
   setJsonbSupported,
 } from "./sqlite/json-utils.js";
 import type { ModuleLogger } from "../utils/logger/index.js";
+import { ValidationError } from "../utils/errors/index.js";
+
+function normalizeSingleParamValue(p: unknown): unknown {
+  if (typeof p === "boolean") return p ? 1 : 0;
+  if (
+    p instanceof Date ||
+    Object.prototype.toString.call(p) === "[object Date]"
+  ) {
+    const time = (p as Date).getTime();
+    if (Number.isNaN(time)) {
+      throw new ValidationError(
+        "Invalid Date value in query parameters",
+        "VALIDATION_ERROR",
+      );
+    }
+    return (p as Date).toISOString();
+  }
+
+  if (p !== null && typeof p === "object" && !(p instanceof Uint8Array)) {
+    if (Buffer.isBuffer(p)) {
+      return new Uint8Array(p);
+    }
+    if (
+      p instanceof ArrayBuffer ||
+      Object.prototype.toString.call(p) === "[object ArrayBuffer]"
+    ) {
+      return new Uint8Array(p as ArrayBuffer);
+    }
+    if (ArrayBuffer.isView(p)) {
+      return new Uint8Array(p.buffer, p.byteOffset, p.byteLength);
+    }
+    return JSON.stringify(p);
+  }
+
+  return p;
+}
 
 /**
  * Safely strip single-line and multi-line comments from SQL without removing them from within string literals.
@@ -101,39 +137,16 @@ export function normalizeSqliteParams(
   params?: unknown[] | Record<string, unknown>,
 ): unknown[] | Record<string, unknown> | undefined {
   if (!params) return undefined;
-  
+
   if (Array.isArray(params)) {
-    return params.map((p) => {
-      if (typeof p === "boolean") return p ? 1 : 0;
-      if (p instanceof Date) return p.toISOString();
-      
-      // Check if it is a plain object or array
-      if (p !== null && typeof p === "object" && !(p instanceof Uint8Array)) {
-        // Buffer from node? (in case native buffer passes through)
-        if (Buffer.isBuffer(p)) {
-          return new Uint8Array(p);
-        }
-        return JSON.stringify(p);
-      }
-      
-      return p;
-    });
+    return params.map((p) => normalizeSingleParamValue(p));
   }
 
   // Handle Record<string, unknown>
   const result: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(params)) {
-    let p = value;
-    if (typeof p === "boolean") p = p ? 1 : 0;
-    else if (p instanceof Date) p = p.toISOString();
-    else if (p !== null && typeof p === "object" && !(p instanceof Uint8Array)) {
-      if (Buffer.isBuffer(p)) {
-        p = new Uint8Array(p);
-      } else {
-        p = JSON.stringify(p);
-      }
-    }
-    
+    const p = normalizeSingleParamValue(value);
+
     // Normalize parameter names for cross-adapter compatibility.
     // better-sqlite3 expects keys without prefixes (e.g. "name"),
     // while sql.js expects keys with exact prefixes (e.g. "$name").
