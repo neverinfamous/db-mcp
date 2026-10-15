@@ -30,13 +30,99 @@ export const VALID_TEST_TYPES = [
   "chi_square",
 ] as const;
 
-// Re-export validateColumnExists from shared utility so existing consumers keep working
+// Re-export validateTableExists and wrap column validation to support implicit rowid aliases on rowid tables
 import {
-  validateColumnExists,
-  validateColumnsExist,
+  validateColumnExists as baseValidateColumnExists,
+  validateColumnsExist as baseValidateColumnsExist,
   validateTableExists,
 } from "../column-validation.js";
-export { validateColumnExists, validateColumnsExist, validateTableExists };
+export { validateTableExists };
+
+const ROWID_ALIASES = new Set(["rowid", "_rowid_", "oid"]);
+
+function extractBareColumnName(
+  columnName: string,
+  resolvedTable: string,
+): string {
+  const colParsed = parseTableReference(columnName);
+  if (
+    colParsed.schema !== undefined &&
+    colParsed.schema !== "" &&
+    colParsed.schema.toLowerCase() === resolvedTable.toLowerCase()
+  ) {
+    return colParsed.table;
+  }
+  return unquoteIdentifier(columnName);
+}
+
+async function hasImplicitRowid(
+  adapter: SqliteAdapter,
+  rawTableInput: string,
+  resolved: { schema: string; table: string },
+  rowidCol: string,
+): Promise<boolean> {
+  const safeTable = formatStatTable(rawTableInput, resolved);
+  const safeCol = quoteSingleIdentifier(rowidCol);
+  try {
+    await adapter.executeReadQuery(
+      `SELECT ${safeCol} FROM ${safeTable} LIMIT 0`,
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function validateColumnExists(
+  adapter: SqliteAdapter,
+  tableName: string,
+  columnName: string,
+): Promise<void> {
+  try {
+    await baseValidateColumnExists(adapter, tableName, columnName);
+  } catch (err: unknown) {
+    const resolved = await validateTableExists(adapter, tableName);
+    const bareCol = extractBareColumnName(columnName, resolved.table);
+    if (
+      ROWID_ALIASES.has(bareCol.toLowerCase()) &&
+      (await hasImplicitRowid(adapter, tableName, resolved, bareCol))
+    ) {
+      return;
+    }
+    throw err;
+  }
+}
+
+export async function validateColumnsExist(
+  adapter: SqliteAdapter,
+  tableName: string,
+  columnNames: string[],
+): Promise<void> {
+  try {
+    await baseValidateColumnsExist(adapter, tableName, columnNames);
+  } catch (err: unknown) {
+    const resolved = await validateTableExists(adapter, tableName);
+    const nonRowidCols: string[] = [];
+    for (const col of columnNames) {
+      const bareCol = extractBareColumnName(col, resolved.table);
+      if (
+        ROWID_ALIASES.has(bareCol.toLowerCase()) &&
+        (await hasImplicitRowid(adapter, tableName, resolved, bareCol))
+      ) {
+        continue;
+      }
+      nonRowidCols.push(col);
+    }
+    if (nonRowidCols.length === 0) {
+      return;
+    }
+    if (nonRowidCols.length < columnNames.length) {
+      await baseValidateColumnsExist(adapter, tableName, nonRowidCols);
+      return;
+    }
+    throw err;
+  }
+}
 
 /**
  * Format a resolved table reference, preserving explicit schema qualification
@@ -83,13 +169,7 @@ export async function buildStatWhereClause(
   const whereParams: unknown[] = [];
   if (input.conditions && input.conditions.length > 0) {
     const nonExprCols = input.conditions
-      .filter(
-        (c) =>
-          !c.isExpression &&
-          !["rowid", "oid", "_rowid_"].includes(
-            unquoteIdentifier(c.column).toLowerCase(),
-          ),
-      )
+      .filter((c) => !c.isExpression)
       .map((c) => c.column);
     if (nonExprCols.length > 0) {
       await validateColumnsExist(adapter, rawTableInput, nonExprCols);

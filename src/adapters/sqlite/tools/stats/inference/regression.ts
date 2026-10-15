@@ -1,12 +1,21 @@
-import { buildWhereClause, getWhereClause } from "../../../../../utils/where-clause.js";
-import { validateColumnsExist, validateNumericColumn } from "../helpers.js";
+import {
+  validateColumnsExist,
+  validateNumericColumn,
+  validateTableExists,
+  formatStatTable,
+  buildStatWhereClause,
+} from "../helpers.js";
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
 import type {
   ToolDefinition,
   RequestContext,
 } from "../../../../../types/index.js";
 import { readOnly } from "../../../../../utils/annotations.js";
-import { quoteIdentifier } from "../../../../../utils/index.js";
+import {
+  quoteSingleIdentifier,
+  parseTableReference,
+  unquoteIdentifier,
+} from "../../../../../utils/index.js";
 import { resolveAliases } from "../../../types.js";
 import {
   formatHandlerError,
@@ -14,12 +23,31 @@ import {
   ErrorCategory,
   ValidationError,
 } from "../../../../../utils/errors/index.js";
-import { RegressionSchema } from "../../../schemas/stats.js";
-import { StatsRegressionOutputSchema } from "../../../schemas/stats.js";
 import {
-  matrixMultiply,
-  matrixInverse,
-} from "../math-helpers.js";
+  RegressionSchema,
+  StatsRegressionOutputSchema,
+} from "../../../schemas/stats.js";
+import { matrixMultiply, matrixInverse } from "../math-helpers.js";
+
+function computePowerOf2Scale(maxAbs: number): number {
+  if (
+    !Number.isFinite(maxAbs) ||
+    maxAbs === 0 ||
+    (maxAbs >= 1e-100 && maxAbs <= 1e100)
+  ) {
+    return 1;
+  }
+  const exp = Math.max(-1022, Math.min(1023, Math.floor(Math.log2(maxAbs))));
+  return Math.pow(2, exp);
+}
+
+function computeSpreadPowerOf2Scale(spread: number): number {
+  if (!Number.isFinite(spread) || spread <= 0) {
+    return 1;
+  }
+  const exp = Math.max(-1022, Math.min(1023, Math.floor(Math.log2(spread))));
+  return Math.pow(2, exp);
+}
 
 /**
  * Linear/polynomial regression analysis
@@ -36,72 +64,115 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Regression Analysis"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const aliasedParams = resolveAliases(params, {
+        let rawParams = params;
+        if (
+          typeof rawParams === "object" &&
+          rawParams !== null &&
+          !Array.isArray(rawParams)
+        ) {
+          const rec = rawParams as Record<string, unknown>;
+          if (
+            Array.isArray(rec["columns"]) &&
+            rec["columns"].length === 2 &&
+            typeof rec["columns"][0] === "string" &&
+            typeof rec["columns"][1] === "string"
+          ) {
+            rawParams = {
+              ...rec,
+              xColumn: rec["xColumn"] ?? rec["columns"][0],
+              yColumn: rec["yColumn"] ?? rec["columns"][1],
+            };
+          }
+        }
+        let aliasedParams = resolveAliases(rawParams, {
           tableName: "table",
+          name: "table",
           xColumnName: "xColumn",
+          x: "xColumn",
+          column1: "xColumn",
+          col1: "xColumn",
+          columnName1: "xColumn",
           yColumnName: "yColumn",
+          y: "yColumn",
+          column2: "yColumn",
+          col2: "yColumn",
+          columnName2: "yColumn",
+        });
+        aliasedParams = resolveAliases(aliasedParams, {
+          condition: "conditions",
+          filter: "conditions",
+          where: "whereClause",
         });
         const input = RegressionSchema.parse(aliasedParams);
 
         if (input.degree < 1 || input.degree > 3) {
           throw new ValidationError(
             `'degree' must be between 1 and 3 (got ${input.degree})`,
-            "VALIDATION_ERROR"
+            "VALIDATION_ERROR",
           );
         }
 
-        await validateColumnsExist(adapter, input.table, [input.xColumn, input.yColumn]);
+        const tableCheck = await validateTableExists(adapter, input.table);
+        await validateColumnsExist(adapter, input.table, [
+          input.xColumn,
+          input.yColumn,
+        ]);
 
         await validateNumericColumn(adapter, input.table, input.xColumn);
         await validateNumericColumn(adapter, input.table, input.yColumn);
 
-        const safeTable = quoteIdentifier(input.table);
-        const safeXColumn = quoteIdentifier(input.xColumn);
-        const safeYColumn = quoteIdentifier(input.yColumn);
+        const safeTable = formatStatTable(input.table, tableCheck);
+        const formatCol = (colStr: string): string => {
+          const parsed = parseTableReference(colStr);
+          if (parsed.schema?.toLowerCase() === tableCheck.table.toLowerCase()) {
+            return quoteSingleIdentifier(parsed.table);
+          }
+          return quoteSingleIdentifier(unquoteIdentifier(colStr));
+        };
+        const safeXColumn = formatCol(input.xColumn);
+        const safeYColumn = formatCol(input.yColumn);
 
-        if (input.conditions || input.whereClause) {
-          // validateWhereClause() removed
-        }
+        const { whereSql, whereParams } = await buildStatWhereClause(
+          adapter,
+          input.table,
+          tableCheck.table,
+          input,
+        );
 
-        const { sql: whereSql, params: whereParams } = (input.conditions || input.whereClause)
-          ? buildWhereClause(input.conditions, getWhereClause(input))
-          : { sql: "", params: [] };
-
-        const andClause = whereSql !== ""
-          ? ` AND (${whereSql})`
-          : "";
+        const andClause = whereSql !== "" ? ` AND (${whereSql})` : "";
         const degree = input.degree ?? 1;
+        const baseWhere = `WHERE ${safeXColumn} IS NOT NULL AND typeof(${safeXColumn}) IN ('integer', 'real') AND ${safeXColumn} > -9e999 AND ${safeXColumn} < 9e999
+            AND ${safeYColumn} IS NOT NULL AND typeof(${safeYColumn}) IN ('integer', 'real') AND ${safeYColumn} > -9e999 AND ${safeYColumn} < 9e999${andClause}`;
 
-        const sumCols = [];
-        sumCols.push("COUNT(*) as n");
-        sumCols.push(`SUM(${safeYColumn}) as sum_y`);
-        sumCols.push(`SUM(CAST(${safeYColumn} AS REAL) * CAST(${safeYColumn} AS REAL)) as sum_y2`);
-        
-        for (let p = 1; p <= degree * 2; p++) {
-          const xPower = Array(p).fill(`CAST(${safeXColumn} AS REAL)`).join(" * ");
-          sumCols.push(`SUM(${xPower}) as sum_x${p}`);
-        }
-        
-        for (let p = 1; p <= degree; p++) {
-          const xPower = Array(p).fill(`CAST(${safeXColumn} AS REAL)`).join(" * ");
-          sumCols.push(`SUM(${xPower} * CAST(${safeYColumn} AS REAL)) as sum_x${p}y`);
-        }
-
-        const sql = `
-          SELECT ${sumCols.join(", ")}
+        // Pass 1: Compute sample count, means, and ranges for centering and power-of-2 scaling
+        const pass1Sql = `
+          SELECT COUNT(*) as n,
+                 AVG(CAST(${safeXColumn} AS REAL)) as mean_x,
+                 MIN(CAST(${safeXColumn} AS REAL)) as min_x,
+                 MAX(CAST(${safeXColumn} AS REAL)) as max_x,
+                 MAX(ABS(CAST(${safeXColumn} AS REAL))) as max_abs_x,
+                 AVG(CAST(${safeYColumn} AS REAL)) as mean_y,
+                 MIN(CAST(${safeYColumn} AS REAL)) as min_y,
+                 MAX(CAST(${safeYColumn} AS REAL)) as max_y,
+                 MAX(ABS(CAST(${safeYColumn} AS REAL))) as max_abs_y
           FROM ${safeTable}
-          WHERE ${safeXColumn} IS NOT NULL AND typeof(${safeXColumn}) IN ('integer', 'real') AND CAST(${safeXColumn} AS TEXT) NOT IN ('Inf', '-Inf', 'NaN')
-            AND ${safeYColumn} IS NOT NULL AND typeof(${safeYColumn}) IN ('integer', 'real') AND CAST(${safeYColumn} AS TEXT) NOT IN ('Inf', '-Inf', 'NaN')${andClause}
+          ${baseWhere}
         `;
 
-        const result = await adapter.executeReadQuery(sql, whereParams);
-        const row = result.rows?.[0];
-        if (!row) {
-          throw new DbMcpError("Failed to compute regression aggregates", "INTERNAL_ERROR", ErrorCategory.INTERNAL);
+        const pass1Result = await adapter.executeReadQuery(
+          pass1Sql,
+          whereParams,
+        );
+        const pass1Row = pass1Result.rows?.[0];
+        if (!pass1Row) {
+          throw new DbMcpError(
+            "Failed to compute regression aggregates",
+            "INTERNAL_ERROR",
+            ErrorCategory.INTERNAL,
+          );
         }
 
-        const n = Number(row["n"] ?? 0);
-
+        const n = Number(pass1Row["n"] ?? 0);
         if (n < degree + 1) {
           throw new DbMcpError(
             `Insufficient data in table '${input.table}' for degree ${degree} regression (need at least ${degree + 1} points, got ${n})`,
@@ -110,41 +181,204 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
-        const sum_y = Number(row["sum_y"] ?? 0);
-        const sum_y2 = Number(row["sum_y2"] ?? 0);
-        
-        const sumX = (p: number): number => p === 0 ? n : Number(row[`sum_x${p}`] ?? 0);
-        const sumXY = (p: number): number => p === 0 ? sum_y : Number(row[`sum_x${p}y`] ?? 0);
+        const minX = Number(pass1Row["min_x"] ?? 0);
+        const maxX = Number(pass1Row["max_x"] ?? 0);
+        const maxAbsX = Number(pass1Row["max_abs_x"] ?? 0);
+        const minY = Number(pass1Row["min_y"] ?? 0);
+        const maxY = Number(pass1Row["max_y"] ?? 0);
+        const maxAbsY = Number(pass1Row["max_abs_y"] ?? 0);
 
-        const XtX: number[][] = [];
-        const XtY: number[][] = [];
-
-        for (let i = 0; i <= degree; i++) {
-          const rowX: number[] = [];
-          for (let j = 0; j <= degree; j++) {
-            rowX.push(sumX(i + j));
-          }
-          XtX.push(rowX);
-          XtY.push([sumXY(i)]);
+        if (
+          !Number.isFinite(minX) ||
+          !Number.isFinite(maxX) ||
+          !Number.isFinite(maxAbsX) ||
+          !Number.isFinite(minY) ||
+          !Number.isFinite(maxY) ||
+          !Number.isFinite(maxAbsY)
+        ) {
+          throw new DbMcpError(
+            "Regression calculation produced invalid numeric values (NaN or Infinity). The data may contain extreme values or lack variance.",
+            "MATH_INVALID_RESULT",
+            ErrorCategory.VALIDATION,
+          );
         }
 
-        const XtXInv = matrixInverse(XtX);
-        const beta = matrixMultiply(XtXInv, XtY).map(
+        if (minX === maxX) {
+          throw new DbMcpError(
+            "Matrix is singular, cannot compute inverse",
+            "MATH_SINGULAR",
+            ErrorCategory.VALIDATION,
+          );
+        }
+
+        const rawScaleX = computePowerOf2Scale(maxAbsX);
+        const rawScaleY = computePowerOf2Scale(maxAbsY);
+
+        let x0: number;
+        let y0: number;
+        const rawMeanX = pass1Row["mean_x"];
+        const rawMeanY = pass1Row["mean_y"];
+        if (
+          rawMeanX !== null &&
+          rawMeanX !== undefined &&
+          Number.isFinite(Number(rawMeanX)) &&
+          rawMeanY !== null &&
+          rawMeanY !== undefined &&
+          Number.isFinite(Number(rawMeanY))
+        ) {
+          x0 = Number(rawMeanX);
+          y0 = Number(rawMeanY);
+        } else {
+          const fbRes = await adapter.executeReadQuery(
+            `SELECT AVG(CAST(${safeXColumn} AS REAL) / ?) as smx,
+                    AVG(CAST(${safeYColumn} AS REAL) / ?) as smy
+             FROM ${safeTable}
+             ${baseWhere}`,
+            [rawScaleX, rawScaleY, ...whereParams],
+          );
+          const fbRow = fbRes.rows?.[0];
+          x0 = Number(fbRow?.["smx"] ?? 0) * rawScaleX;
+          y0 = Number(fbRow?.["smy"] ?? 0) * rawScaleY;
+          if (!Number.isFinite(x0) || !Number.isFinite(y0)) {
+            throw new DbMcpError(
+              "Regression calculation produced invalid numeric values (NaN or Infinity). The data may contain extreme values or lack variance.",
+              "MATH_INVALID_RESULT",
+              ErrorCategory.VALIDATION,
+            );
+          }
+        }
+
+        const deltaXScaled = Math.max(
+          Math.abs(maxX / rawScaleX - x0 / rawScaleX),
+          Math.abs(minX / rawScaleX - x0 / rawScaleX),
+        );
+        const deltaX = deltaXScaled * rawScaleX;
+        if (deltaXScaled === 0 || !Number.isFinite(deltaX) || deltaX === 0) {
+          throw new DbMcpError(
+            "Matrix is singular, cannot compute inverse",
+            "MATH_SINGULAR",
+            ErrorCategory.VALIDATION,
+          );
+        }
+
+        const deltaYScaled = Math.max(
+          Math.abs(maxY / rawScaleY - y0 / rawScaleY),
+          Math.abs(minY / rawScaleY - y0 / rawScaleY),
+        );
+        const deltaY = deltaYScaled * rawScaleY;
+
+        const scaleX = computeSpreadPowerOf2Scale(deltaX);
+        const scaleY =
+          deltaYScaled === 0 || !Number.isFinite(deltaY) || deltaY === 0
+            ? 1
+            : computeSpreadPowerOf2Scale(deltaY);
+
+        if (degree >= 2 && !Number.isFinite(Math.pow(scaleX, degree))) {
+          throw new DbMcpError(
+            "Regression calculation produced invalid numeric values (NaN or Infinity). The data may contain extreme values or lack variance.",
+            "MATH_INVALID_RESULT",
+            ErrorCategory.VALIDATION,
+          );
+        }
+
+        // Pass 2: Compute centered and scaled moments in [-2, 2]
+        const uExpr =
+          maxAbsX > 1e150
+            ? `((CAST(${safeXColumn} AS REAL) / ${scaleX}) - ${x0 / scaleX})`
+            : `((CAST(${safeXColumn} AS REAL) - ${x0}) / ${scaleX})`;
+        const vExpr =
+          maxAbsY > 1e150
+            ? `((CAST(${safeYColumn} AS REAL) / ${scaleY}) - ${y0 / scaleY})`
+            : `((CAST(${safeYColumn} AS REAL) - ${y0}) / ${scaleY})`;
+
+        const sumCols: string[] = [];
+        sumCols.push(`SUM(${vExpr}) as sum_v`);
+        sumCols.push(`SUM(${vExpr} * ${vExpr}) as sum_v2`);
+
+        for (let p = 1; p <= degree * 2; p++) {
+          const uPower = Array(p).fill(uExpr).join(" * ");
+          sumCols.push(`SUM(${uPower}) as sum_u${p}`);
+        }
+
+        for (let p = 1; p <= degree; p++) {
+          const uPower = Array(p).fill(uExpr).join(" * ");
+          sumCols.push(`SUM(${uPower} * ${vExpr}) as sum_u${p}v`);
+        }
+
+        const pass2Sql = `
+          SELECT ${sumCols.join(", ")}
+          FROM ${safeTable}
+          ${baseWhere}
+        `;
+
+        const result = await adapter.executeReadQuery(pass2Sql, whereParams);
+        const row = result.rows?.[0];
+        if (!row) {
+          throw new DbMcpError(
+            "Failed to compute regression aggregates",
+            "INTERNAL_ERROR",
+            ErrorCategory.INTERNAL,
+          );
+        }
+
+        const sum_v = Number(row["sum_v"] ?? 0);
+        const sum_v2 = Number(row["sum_v2"] ?? 0);
+
+        const sumU = (p: number): number =>
+          p === 0 ? n : Number(row[`sum_u${p}`] ?? 0);
+        const sumUV = (p: number): number =>
+          p === 0 ? sum_v : Number(row[`sum_u${p}v`] ?? 0);
+
+        const UtU: number[][] = [];
+        const UtV: number[][] = [];
+
+        for (let i = 0; i <= degree; i++) {
+          const rowU: number[] = [];
+          for (let j = 0; j <= degree; j++) {
+            rowU.push(sumU(i + j));
+          }
+          UtU.push(rowU);
+          UtV.push([sumUV(i)]);
+        }
+
+        const UtUInv = matrixInverse(UtU);
+        const tildeGamma = matrixMultiply(UtUInv, UtV).map(
           (r: number[]) => r[0] ?? 0,
         );
 
-        const meanY = sum_y / n;
-        const ssTot = sum_y2 - 2 * meanY * sum_y + n * meanY * meanY;
-        
-        let betaXtY = 0;
+        const meanV = sum_v / n;
+        const ssTot = Math.max(0, sum_v2 - n * meanV * meanV);
+
+        let gammaUtV = 0;
         for (let i = 0; i <= degree; i++) {
-          betaXtY += (beta[i] ?? 0) * sumXY(i);
+          gammaUtV += (tildeGamma[i] ?? 0) * sumUV(i);
         }
-        
-        // ssRes can occasionally be slightly negative due to floating point rounding errors
-        const ssRes = Math.max(0, sum_y2 - betaXtY);
-        
-        const rSquared = ssTot <= 1e-10 ? 1 : 1 - ssRes / ssTot;
+
+        const ssRes = Math.max(0, sum_v2 - gammaUtV);
+        const rSquared = ssTot <= 1e-12 ? 1 : Math.min(1, Math.max(0, 1 - ssRes / ssTot));
+
+        // Transform centered/scaled coefficients tildeGamma back to uncentered beta
+        // u = (x - x0) / scaleX = a * x + b, where a = 1 / scaleX, b = -x0 / scaleX
+        const g0 = tildeGamma[0] ?? 0;
+        const g1 = tildeGamma[1] ?? 0;
+        const g2 = tildeGamma[2] ?? 0;
+        const g3 = tildeGamma[3] ?? 0;
+        const b = -x0 / scaleX;
+
+        const beta0 =
+          y0 + scaleY * (g0 + b * (g1 + b * (g2 + b * g3)));
+        const beta1 =
+          (scaleY / scaleX) * (g1 + b * (2 * g2 + 3 * b * g3));
+        const beta2 =
+          degree >= 2
+            ? (scaleY / (scaleX * scaleX)) * (g2 + 3 * b * g3)
+            : 0;
+        const beta3 =
+          degree >= 3
+            ? (scaleY / (scaleX * scaleX * scaleX)) * g3
+            : 0;
+
+        const beta: number[] = [beta0, beta1, beta2, beta3];
 
         const coefficients: {
           intercept: number;
@@ -152,25 +386,28 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
           quadratic?: number;
           cubic?: number;
         } = {
-          intercept: beta[0] ?? 0,
+          intercept: beta0,
         };
 
-        if (degree >= 1) coefficients.linear = beta[1] ?? 0;
-        if (degree >= 2) coefficients.quadratic = beta[2] ?? 0;
-        if (degree >= 3) coefficients.cubic = beta[3] ?? 0;
+        if (degree >= 1) coefficients.linear = beta1;
+        if (degree >= 2) coefficients.quadratic = beta2;
+        if (degree >= 3) coefficients.cubic = beta3;
 
         // Prevent NaN/Infinity from being serialized as null and violating the schema
         if (
           !Number.isFinite(coefficients.intercept) ||
-          (coefficients.linear !== undefined && !Number.isFinite(coefficients.linear)) ||
-          (coefficients.quadratic !== undefined && !Number.isFinite(coefficients.quadratic)) ||
-          (coefficients.cubic !== undefined && !Number.isFinite(coefficients.cubic)) ||
+          (coefficients.linear !== undefined &&
+            !Number.isFinite(coefficients.linear)) ||
+          (coefficients.quadratic !== undefined &&
+            !Number.isFinite(coefficients.quadratic)) ||
+          (coefficients.cubic !== undefined &&
+            !Number.isFinite(coefficients.cubic)) ||
           !Number.isFinite(rSquared)
         ) {
           throw new DbMcpError(
             "Regression calculation produced invalid numeric values (NaN or Infinity). The data may contain extreme values or lack variance.",
             "MATH_INVALID_RESULT",
-            ErrorCategory.VALIDATION
+            ErrorCategory.VALIDATION,
           );
         }
 

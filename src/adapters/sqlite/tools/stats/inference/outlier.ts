@@ -1,16 +1,132 @@
-import { buildWhereClause, getWhereClause } from "../../../../../utils/where-clause.js";
-import { validateColumnExists, validateNumericColumn } from "../helpers.js";
+import {
+  validateColumnExists,
+  validateNumericColumn,
+  validateTableExists,
+  formatStatTable,
+  buildStatWhereClause,
+} from "../helpers.js";
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
 import type {
   ToolDefinition,
   RequestContext,
 } from "../../../../../types/index.js";
 import { readOnly } from "../../../../../utils/annotations.js";
-import { quoteIdentifier } from "../../../../../utils/index.js";
+import {
+  quoteSingleIdentifier,
+  parseTableReference,
+  unquoteIdentifier,
+} from "../../../../../utils/index.js";
 import { resolveAliases } from "../../../types.js";
-import { formatHandlerError, ValidationError, DbMcpError, ErrorCategory } from "../../../../../utils/errors/index.js";
-import { OutlierSchema } from "../../../schemas/stats.js";
-import { StatsOutliersOutputSchema } from "../../../schemas/stats.js";
+import {
+  formatHandlerError,
+  ValidationError,
+  DbMcpError,
+  ErrorCategory,
+} from "../../../../../utils/errors/index.js";
+import { OutlierSchema, StatsOutliersOutputSchema } from "../../../schemas/stats.js";
+
+function computePowerOf2Scale(maxAbs: number): number {
+  if (
+    !Number.isFinite(maxAbs) ||
+    maxAbs === 0 ||
+    (maxAbs >= 1e-100 && maxAbs <= 1e100)
+  ) {
+    return 1;
+  }
+  const exp = Math.max(-1022, Math.min(1023, Math.floor(Math.log2(maxAbs))));
+  return Math.pow(2, exp);
+}
+
+async function resolveUnshadowedRowidExpr(
+  adapter: SqliteAdapter,
+  tableCheck: { schema: string; table: string },
+): Promise<string | null> {
+  const pragmaQuery = tableCheck.schema
+    ? "SELECT name, type, pk FROM pragma_table_xinfo(?, ?)"
+    : "SELECT name, type, pk FROM pragma_table_xinfo(?)";
+  const pragmaParams: unknown[] = tableCheck.schema
+    ? [tableCheck.table, tableCheck.schema]
+    : [tableCheck.table];
+  const nonRowidCols = new Set<string>();
+  try {
+    const res = await adapter.executeReadQuery(pragmaQuery, pragmaParams);
+    const rows = res.rows ?? [];
+    const pkCount = rows.filter((r) => Number(r["pk"] ?? 0) > 0).length;
+    for (const r of rows) {
+      if (typeof r["name"] === "string") {
+        const isIntPk =
+          pkCount === 1 &&
+          Number(r["pk"] ?? 0) === 1 &&
+          typeof r["type"] === "string" &&
+          r["type"].trim().toLowerCase() === "integer";
+        if (!isIntPk) {
+          nonRowidCols.add(r["name"].toLowerCase());
+        }
+      }
+    }
+  } catch {
+    // Fallback to default candidates
+  }
+  for (const candidate of ["rowid", "_rowid_", "oid"]) {
+    if (!nonRowidCols.has(candidate)) {
+      return quoteSingleIdentifier(candidate);
+    }
+  }
+  return null;
+}
+
+async function fetchOutliersWithRowid(
+  adapter: SqliteAdapter,
+  safeTable: string,
+  safeColumn: string,
+  conditions: string,
+  whereParams: unknown[],
+  lowerBound: number,
+  upperBound: number,
+  queryLimit: number,
+  tableCheck: { schema: string; table: string },
+): Promise<{ value: number; rowid?: number }[]> {
+  let outlierRows: Record<string, unknown>[];
+  const rowidExpr = await resolveUnshadowedRowidExpr(adapter, tableCheck);
+  if (rowidExpr !== null) {
+    try {
+      const outlierResult = await adapter.executeReadQuery(
+        `SELECT ${rowidExpr} AS __mcp_rowid__, ${safeColumn} AS value FROM ${safeTable}
+         WHERE ${safeColumn} IS NOT NULL${conditions}
+           AND (${safeColumn} < ? OR ${safeColumn} > ?)
+         LIMIT ${queryLimit}`,
+        [...whereParams, lowerBound, upperBound],
+      );
+      outlierRows = outlierResult.rows ?? [];
+    } catch {
+      const outlierResult = await adapter.executeReadQuery(
+        `SELECT ${safeColumn} AS value FROM ${safeTable}
+         WHERE ${safeColumn} IS NOT NULL${conditions}
+           AND (${safeColumn} < ? OR ${safeColumn} > ?)
+         LIMIT ${queryLimit}`,
+        [...whereParams, lowerBound, upperBound],
+      );
+      outlierRows = outlierResult.rows ?? [];
+    }
+  } else {
+    const outlierResult = await adapter.executeReadQuery(
+      `SELECT ${safeColumn} AS value FROM ${safeTable}
+       WHERE ${safeColumn} IS NOT NULL${conditions}
+         AND (${safeColumn} < ? OR ${safeColumn} > ?)
+       LIMIT ${queryLimit}`,
+      [...whereParams, lowerBound, upperBound],
+    );
+    outlierRows = outlierResult.rows ?? [];
+  }
+
+  return outlierRows.map((row) => {
+    const rowid = row["__mcp_rowid__"];
+    return {
+      value: Number(row["value"]),
+      ...(typeof rowid === "number" && Number.isFinite(rowid) ? { rowid } : {}),
+    };
+  });
+}
 
 /**
  * Outlier detection using IQR or Z-score
@@ -27,10 +143,27 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Outlier Detection"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const aliasedParams = resolveAliases(params, {
+        let aliasedParams = resolveAliases(params, {
           tableName: "table",
+          name: "table",
           columnName: "column",
+          col: "column",
+          max: "maxOutliers",
+          maxResults: "maxOutliers",
         });
+        aliasedParams = resolveAliases(aliasedParams, {
+          condition: "conditions",
+          filter: "conditions",
+          where: "whereClause",
+        });
+
+        const rawObj =
+          typeof aliasedParams === "object" && aliasedParams !== null
+            ? (aliasedParams as Record<string, unknown>)
+            : {};
+        const hasExplicitLimit = rawObj["limit"] !== undefined;
+        const hasExplicitMaxOutliers = rawObj["maxOutliers"] !== undefined;
+
         const input = OutlierSchema.parse(aliasedParams);
 
         // Validate maxOutliers bounds (was previously .min(1).max(500) in schema, moved here to avoid refinement leak)
@@ -40,44 +173,54 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
         ) {
           throw new ValidationError(
             `'maxOutliers' must be between 1 and 500 (got ${input.maxOutliers})`,
-            "VALIDATION_ERROR"
+            "VALIDATION_ERROR",
           );
         }
 
+        const tableCheck = await validateTableExists(adapter, input.table);
         await validateColumnExists(adapter, input.table, input.column);
         await validateNumericColumn(adapter, input.table, input.column);
 
-        const safeTable = quoteIdentifier(input.table);
-        const safeColumn = quoteIdentifier(input.column);
-        const queryLimit = Math.max(input.limit, input.maxOutliers);
+        const safeTable = formatStatTable(input.table, tableCheck);
+        const colParsed = parseTableReference(input.column);
+        const safeColumn =
+          colParsed.schema?.toLowerCase() === tableCheck.table.toLowerCase()
+            ? quoteSingleIdentifier(colParsed.table)
+            : quoteSingleIdentifier(unquoteIdentifier(input.column));
 
-        if (input.conditions || input.whereClause) {
-          // validateWhereClause() removed
-        }
+        const effectiveMax =
+          hasExplicitLimit && hasExplicitMaxOutliers
+            ? Math.min(input.limit, input.maxOutliers)
+            : hasExplicitLimit
+              ? Math.min(input.limit, 500)
+              : input.maxOutliers;
+        const queryLimit = effectiveMax;
 
-        const { sql: whereSql, params: whereParams } = (input.conditions || input.whereClause)
-          ? buildWhereClause(input.conditions, getWhereClause(input))
-          : { sql: "", params: [] };
+        const { whereSql, whereParams } = await buildStatWhereClause(
+          adapter,
+          input.table,
+          tableCheck.table,
+          input,
+        );
 
-        const conditions = (whereSql !== "" ? ` AND (${whereSql})` : "") +
-          ` AND typeof(${safeColumn}) IN ('integer', 'real') AND CAST(${safeColumn} AS TEXT) NOT IN ('Inf', '-Inf', 'NaN')`;
+        const conditions =
+          (whereSql !== "" ? ` AND (${whereSql})` : "") +
+          ` AND typeof(${safeColumn}) IN ('integer', 'real') AND ${safeColumn} > -9e999 AND ${safeColumn} < 9e999`;
 
         if (input.method === "zscore") {
           const threshold = input.threshold ?? 3;
 
-          const statsResult = await adapter.executeReadQuery(
-            `SELECT AVG(${safeColumn}) as mean,
-                    (SUM((${safeColumn} - (SELECT AVG(${safeColumn}) FROM ${safeTable} WHERE ${safeColumn} IS NOT NULL${conditions})) *
-                         (${safeColumn} - (SELECT AVG(${safeColumn}) FROM ${safeTable} WHERE ${safeColumn} IS NOT NULL${conditions}))) /
-                     (COUNT(*) - 1)) as variance,
-                    COUNT(*) as total
+          const pass1Result = await adapter.executeReadQuery(
+            `SELECT COUNT(*) as total,
+                    AVG(CAST(${safeColumn} AS REAL)) as mean,
+                    MIN(CAST(${safeColumn} AS REAL)) as min_val,
+                    MAX(ABS(CAST(${safeColumn} AS REAL))) as max_abs
              FROM ${safeTable} WHERE ${safeColumn} IS NOT NULL${conditions}`,
-             [...whereParams, ...whereParams, ...whereParams]
+            whereParams,
           );
 
-          const rawMean = statsResult.rows?.[0]?.["mean"];
-          const rawVariance = statsResult.rows?.[0]?.["variance"];
-          const total = Number(statsResult.rows?.[0]?.["total"] ?? 0);
+          const pass1Row = pass1Result.rows?.[0];
+          const total = Number(pass1Row?.["total"] ?? 0);
 
           if (total === 0) {
             throw new DbMcpError(
@@ -87,29 +230,89 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
             );
           }
 
-          const mean = Number(rawMean ?? 0);
-
           if (total === 1) {
+            const singleMean = Number(
+              pass1Row?.["mean"] ?? pass1Row?.["min_val"] ?? 0,
+            );
+            if (!Number.isFinite(singleMean)) {
+              throw new DbMcpError(
+                "Outlier calculation produced invalid numeric values (NaN or Infinity). The data may contain extreme values.",
+                "MATH_INVALID_RESULT",
+                ErrorCategory.VALIDATION,
+              );
+            }
             return {
               success: true,
               method: "zscore",
-              stats: { mean, stdDev: 0, lowerBound: mean, upperBound: mean },
+              stats: {
+                mean: singleMean,
+                stdDev: 0,
+                lowerBound: singleMean,
+                upperBound: singleMean,
+              },
               outlierCount: 0,
               totalRows: 1,
               outliers: [],
             };
           }
 
-          if (rawMean === null || rawVariance === null) {
+          const maxAbs = Number(pass1Row?.["max_abs"] ?? 0);
+          if (!Number.isFinite(maxAbs)) {
             throw new DbMcpError(
               "Outlier calculation produced invalid numeric values (NaN or Infinity). The data may contain extreme values.",
               "MATH_INVALID_RESULT",
-              ErrorCategory.VALIDATION
+              ErrorCategory.VALIDATION,
             );
           }
 
-          const variance = Number(rawVariance);
-          const stdDev = Math.sqrt(variance);
+          const scale = computePowerOf2Scale(maxAbs);
+          let scaledMean: number;
+          const rawMean = pass1Row?.["mean"];
+          if (
+            rawMean !== null &&
+            rawMean !== undefined &&
+            Number.isFinite(Number(rawMean))
+          ) {
+            scaledMean = Number(rawMean) / scale;
+          } else {
+            const meanFallback = await adapter.executeReadQuery(
+              `SELECT AVG(CAST(${safeColumn} AS REAL) / ?) as scaled_mean
+               FROM ${safeTable} WHERE ${safeColumn} IS NOT NULL${conditions}`,
+              [scale, ...whereParams],
+            );
+            const fbVal = meanFallback.rows?.[0]?.["scaled_mean"];
+            if (
+              fbVal === null ||
+              fbVal === undefined ||
+              !Number.isFinite(Number(fbVal))
+            ) {
+              throw new DbMcpError(
+                "Outlier calculation produced invalid numeric values (NaN or Infinity). The data may contain extreme values.",
+                "MATH_INVALID_RESULT",
+                ErrorCategory.VALIDATION,
+              );
+            }
+            scaledMean = Number(fbVal);
+          }
+
+          const pass2Result = await adapter.executeReadQuery(
+            `SELECT SUM(((CAST(${safeColumn} AS REAL) / ?) - ?) * ((CAST(${safeColumn} AS REAL) / ?) - ?)) / (COUNT(*) - 1) as scaled_variance
+             FROM ${safeTable} WHERE ${safeColumn} IS NOT NULL${conditions}`,
+            [scale, scaledMean, scale, scaledMean, ...whereParams],
+          );
+
+          const rawScaledVar = pass2Result.rows?.[0]?.["scaled_variance"];
+          if (rawScaledVar === null || rawScaledVar === undefined) {
+            throw new DbMcpError(
+              "Outlier calculation produced invalid numeric values (NaN or Infinity). The data may contain extreme values.",
+              "MATH_INVALID_RESULT",
+              ErrorCategory.VALIDATION,
+            );
+          }
+
+          const scaledVariance = Math.max(0, Number(rawScaledVar));
+          const mean = scaledMean * scale;
+          const stdDev = Math.sqrt(scaledVariance) * scale;
 
           const lowerBound = mean - threshold * stdDev;
           const upperBound = mean + threshold * stdDev;
@@ -123,53 +326,33 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
             throw new DbMcpError(
               "Outlier calculation produced invalid numeric values (NaN or Infinity). The data may contain extreme values.",
               "MATH_INVALID_RESULT",
-              ErrorCategory.VALIDATION
+              ErrorCategory.VALIDATION,
             );
           }
 
-          let outlierRows: Record<string, unknown>[] = [];
-          let actualTotalOutliers = 0;
-          
           const countResult = await adapter.executeReadQuery(
             `SELECT COUNT(*) as c FROM ${safeTable}
              WHERE ${safeColumn} IS NOT NULL${conditions}
                AND (${safeColumn} < ? OR ${safeColumn} > ?)`,
-            [...whereParams, lowerBound, upperBound]
+            [...whereParams, lowerBound, upperBound],
           );
-          actualTotalOutliers = Number(countResult.rows?.[0]?.["c"] ?? 0);
+          const actualTotalOutliers = Number(countResult.rows?.[0]?.["c"] ?? 0);
 
-          try {
-            const outlierResult = await adapter.executeReadQuery(
-              `SELECT rowid, ${safeColumn} as value FROM ${safeTable}
-               WHERE ${safeColumn} IS NOT NULL${conditions}
-                 AND (${safeColumn} < ? OR ${safeColumn} > ?)
-               LIMIT ${queryLimit}`,
-              [...whereParams, lowerBound, upperBound]
-            );
-            outlierRows = outlierResult.rows ?? [];
-          } catch {
-            const outlierResult = await adapter.executeReadQuery(
-              `SELECT ${safeColumn} as value FROM ${safeTable}
-               WHERE ${safeColumn} IS NOT NULL${conditions}
-                 AND (${safeColumn} < ? OR ${safeColumn} > ?)
-               LIMIT ${queryLimit}`,
-              [...whereParams, lowerBound, upperBound]
-            );
-            outlierRows = outlierResult.rows ?? [];
-          }
+          const outliers = await fetchOutliersWithRowid(
+            adapter,
+            safeTable,
+            safeColumn,
+            conditions,
+            whereParams,
+            lowerBound,
+            upperBound,
+            queryLimit,
+            tableCheck,
+          );
 
-          const outliers = outlierRows.map((row) => {
-            const rowid = row["rowid"];
-            return {
-              value: Number(row["value"]),
-              ...(typeof rowid === "number" ? { rowid } : {}),
-            };
-          });
-
-          const maxOut = input.maxOutliers;
-          const returnedOutliers = outliers.slice(0, maxOut);
+          const returnedOutliers = outliers.slice(0, effectiveMax);
           const truncated = actualTotalOutliers > returnedOutliers.length;
-          
+
           return {
             success: true,
             method: "zscore",
@@ -188,9 +371,9 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
           const countResult = await adapter.executeReadQuery(
             `SELECT COUNT(*) as c FROM ${safeTable}
              WHERE ${safeColumn} IS NOT NULL${conditions}`,
-            [...whereParams]
+            [...whereParams],
           );
-          
+
           const n = Number(countResult.rows?.[0]?.["c"] ?? 0);
 
           if (n === 0) {
@@ -209,17 +392,17 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
              WHERE ${safeColumn} IS NOT NULL${conditions}
              ORDER BY ${safeColumn}
              LIMIT 1 OFFSET ?`,
-            [...whereParams, q1Idx]
+            [...whereParams, q1Idx],
           );
-          
+
           const q3Result = await adapter.executeReadQuery(
             `SELECT ${safeColumn} as value FROM ${safeTable}
              WHERE ${safeColumn} IS NOT NULL${conditions}
              ORDER BY ${safeColumn}
              LIMIT 1 OFFSET ?`,
-            [...whereParams, q3Idx]
+            [...whereParams, q3Idx],
           );
-          
+
           const q1 = Number(q1Result.rows?.[0]?.["value"] ?? 0);
           const q3 = Number(q3Result.rows?.[0]?.["value"] ?? 0);
           const iqr = q3 - q1;
@@ -237,53 +420,35 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
             throw new DbMcpError(
               "Outlier calculation produced invalid numeric values (NaN or Infinity). The data may contain extreme values.",
               "MATH_INVALID_RESULT",
-              ErrorCategory.VALIDATION
+              ErrorCategory.VALIDATION,
             );
           }
 
-          let outlierRows: Record<string, unknown>[] = [];
-          let actualTotalOutliers = 0;
-          
           const countResultOuter = await adapter.executeReadQuery(
             `SELECT COUNT(*) as c FROM ${safeTable}
              WHERE ${safeColumn} IS NOT NULL${conditions}
                AND (${safeColumn} < ? OR ${safeColumn} > ?)`,
-            [...whereParams, lowerBound, upperBound]
+            [...whereParams, lowerBound, upperBound],
           );
-          actualTotalOutliers = Number(countResultOuter.rows?.[0]?.["c"] ?? 0);
+          const actualTotalOutliers = Number(
+            countResultOuter.rows?.[0]?.["c"] ?? 0,
+          );
 
-          try {
-            const outlierResult = await adapter.executeReadQuery(
-              `SELECT rowid, ${safeColumn} as value FROM ${safeTable}
-               WHERE ${safeColumn} IS NOT NULL${conditions}
-                 AND (${safeColumn} < ? OR ${safeColumn} > ?)
-               LIMIT ${queryLimit}`,
-              [...whereParams, lowerBound, upperBound]
-            );
-            outlierRows = outlierResult.rows ?? [];
-          } catch {
-            const outlierResult = await adapter.executeReadQuery(
-              `SELECT ${safeColumn} as value FROM ${safeTable}
-               WHERE ${safeColumn} IS NOT NULL${conditions}
-                 AND (${safeColumn} < ? OR ${safeColumn} > ?)
-               LIMIT ${queryLimit}`,
-              [...whereParams, lowerBound, upperBound]
-            );
-            outlierRows = outlierResult.rows ?? [];
-          }
+          const outliers = await fetchOutliersWithRowid(
+            adapter,
+            safeTable,
+            safeColumn,
+            conditions,
+            whereParams,
+            lowerBound,
+            upperBound,
+            queryLimit,
+            tableCheck,
+          );
 
-          const outliers = outlierRows.map((row) => {
-            const rowid = row["rowid"];
-            return {
-              value: Number(row["value"]),
-              ...(typeof rowid === "number" ? { rowid } : {}),
-            };
-          });
-
-          const maxOut = input.maxOutliers;
-          const returnedOutliers = outliers.slice(0, maxOut);
+          const returnedOutliers = outliers.slice(0, effectiveMax);
           const truncated = actualTotalOutliers > returnedOutliers.length;
-          
+
           return {
             success: true,
             method: "iqr",

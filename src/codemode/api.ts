@@ -1293,6 +1293,118 @@ function normalizeParams(
   }
 
   if (
+    methodName === "statsOutliers" ||
+    scopedKey === "stats.statsOutliers" ||
+    methodName === "outliers" ||
+    scopedKey === "stats.outliers" ||
+    methodName === "outlier" ||
+    scopedKey === "stats.outlier"
+  ) {
+    const isWhereString = (v: unknown): boolean =>
+      typeof v === "string" &&
+      !/[;]|--|\/\*/.test(v) &&
+      (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
+    const isMethodString = (v: unknown): boolean =>
+      typeof v === "string" &&
+      ["iqr", "zscore", "z-score", "z_score", "interquartile"].includes(
+        v.trim().toLowerCase(),
+      );
+    const isNumericArg = (v: unknown): boolean =>
+      typeof v === "number" ||
+      (typeof v === "string" &&
+        v.trim() !== "" &&
+        !/^0[xbo]/i.test(v.trim()) &&
+        Number.isFinite(Number(v.trim())));
+    if (args.length >= 3) {
+      const dynamicMapping: string[] = ["table", "column"];
+      const restKeys = ["method", "threshold", "maxOutliers", "conditions"];
+      for (let i = 2; i < args.length; i++) {
+        const arg = args[i];
+        if (isMethodString(arg) && !dynamicMapping.includes("method")) {
+          dynamicMapping.push("method");
+        } else if (isNumericArg(arg)) {
+          if (!dynamicMapping.includes("threshold")) {
+            dynamicMapping.push("threshold");
+          } else if (!dynamicMapping.includes("maxOutliers")) {
+            dynamicMapping.push("maxOutliers");
+          } else if (!dynamicMapping.includes("limit")) {
+            dynamicMapping.push("limit");
+          } else {
+            const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+            if (fallback !== undefined) dynamicMapping.push(fallback);
+          }
+        } else if (
+          (Array.isArray(arg) || isRecord(arg) || isWhereString(arg)) &&
+          !dynamicMapping.includes("conditions")
+        ) {
+          dynamicMapping.push("conditions");
+        } else if (
+          typeof arg === "string" &&
+          !dynamicMapping.includes("method")
+        ) {
+          dynamicMapping.push("method");
+        } else if (!dynamicMapping.includes("conditions")) {
+          dynamicMapping.push("conditions");
+        } else {
+          const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
+        }
+      }
+      effectiveParamMapping = dynamicMapping;
+    }
+  }
+
+  if (
+    methodName === "statsRegression" ||
+    scopedKey === "stats.statsRegression" ||
+    methodName === "regression" ||
+    scopedKey === "stats.regression" ||
+    methodName === "regress" ||
+    scopedKey === "stats.regress"
+  ) {
+    const isWhereString = (v: unknown): boolean =>
+      typeof v === "string" &&
+      !/[;]|--|\/\*/.test(v) &&
+      (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
+    const isNumericArg = (v: unknown): boolean =>
+      typeof v === "number" ||
+      (typeof v === "string" &&
+        v.trim() !== "" &&
+        !/^0[xbo]/i.test(v.trim()) &&
+        Number.isFinite(Number(v.trim())));
+    const isColsTuple =
+      args.length >= 2 &&
+      Array.isArray(args[1]) &&
+      args[1].length === 2 &&
+      typeof args[1][0] === "string" &&
+      typeof args[1][1] === "string";
+    const dynamicMapping: string[] = isColsTuple
+      ? ["table", "columns"]
+      : ["table", "xColumn", "yColumn"];
+    const startIdx = isColsTuple ? 2 : 3;
+    const restKeys = ["degree", "conditions"];
+    for (let i = startIdx; i < args.length; i++) {
+      const arg = args[i];
+      if (isNumericArg(arg) && !dynamicMapping.includes("degree")) {
+        dynamicMapping.push("degree");
+      } else if (
+        (Array.isArray(arg) || isRecord(arg) || isWhereString(arg)) &&
+        !dynamicMapping.includes("conditions")
+      ) {
+        dynamicMapping.push("conditions");
+      } else if (!dynamicMapping.includes("degree")) {
+        dynamicMapping.push("degree");
+      } else if (!dynamicMapping.includes("conditions")) {
+        dynamicMapping.push("conditions");
+      } else {
+        const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+        if (fallback !== undefined) dynamicMapping.push(fallback);
+      }
+    }
+    effectiveParamMapping = dynamicMapping;
+  }
+
+  if (
     methodName === "dateAdd" ||
     scopedKey === "core.dateAdd" ||
     methodName === "addDate" ||
@@ -2564,6 +2676,14 @@ function normalizeParams(
                     "columnName2",
                     "xColumn",
                     "yColumn",
+                    "xColumnName",
+                    "yColumnName",
+                    "x",
+                    "y",
+                    "degree",
+                    "method",
+                    "maxOutliers",
+                    "maxResults",
                     "allowExpressions",
                     "expressions",
                     "rawExpression",

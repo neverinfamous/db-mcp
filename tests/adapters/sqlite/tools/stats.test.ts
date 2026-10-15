@@ -712,11 +712,12 @@ describe("Statistics Tools", () => {
         method: "iqr",
       })) as {
         success: boolean;
-        outliers: Record<string, unknown>[];
+        outliers: { value: number; rowid?: number }[];
       };
 
       expect(result.success).toBe(true);
-      // Cake at $8 might be an outlier
+      expect(result.outliers.length).toBeGreaterThan(0);
+      expect(typeof result.outliers[0]?.rowid).toBe("number");
     });
 
     it("should detect outliers using z-score", async () => {
@@ -727,10 +728,62 @@ describe("Statistics Tools", () => {
         threshold: 2,
       })) as {
         success: boolean;
-        outliers: Record<string, unknown>[];
+        outliers: { value: number; rowid?: number }[];
       };
 
       expect(result.success).toBe(true);
+      expect(result.outliers.length).toBeGreaterThan(0);
+      expect(typeof result.outliers[0]?.rowid).toBe("number");
+    });
+
+    it("should handle dotted identifiers, aliases, shadowed rowid, extreme floats, and validation", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "dot.out" (rowid TEXT, "val.col" REAL, "tag.col" TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO "dot.out" VALUES ('r1', 1e155, 'a'), ('r2', 1e155, 'a'), ('r3', 1e155, 'a'), ('r4', 1e155, 'a'), ('r5', 2e155, 'a'), ('r6', 9e155, 'b')`,
+      );
+
+      const zRes = (await tools.get("sqlite_stats_outliers")?.({
+        name: "dot.out",
+        col: "val.col",
+        method: " z-score ",
+        threshold: 1.5,
+        limit: 1,
+        filter: [{ column: "tag.col", operator: "=", value: "a" }],
+      })) as {
+        success: boolean;
+        outlierCount: number;
+        outliers: { value: number; rowid?: number }[];
+      };
+      expect(zRes.success).toBe(true);
+      expect(zRes.outlierCount).toBe(1);
+      expect(zRes.outliers[0]?.value).toBe(2e155);
+      expect(zRes.outliers[0]?.rowid).toBe(5);
+
+      const zeroThresh = (await tools.get("sqlite_stats_outliers")?.({
+        table: "sales",
+        column: "price",
+        threshold: 0,
+      })) as { success: boolean; code: string };
+      expect(zeroThresh.success).toBe(false);
+      expect(zeroThresh.code).toBe("VALIDATION_ERROR");
+
+      const hexThresh = (await tools.get("sqlite_stats_outliers")?.({
+        table: "sales",
+        column: "price",
+        threshold: "0x02",
+      })) as { success: boolean; code: string };
+      expect(hexThresh.success).toBe(false);
+      expect(hexThresh.code).toBe("VALIDATION_ERROR");
+
+      const badCond = (await tools.get("sqlite_stats_outliers")?.({
+        table: "sales",
+        column: "price",
+        conditions: [{ column: "nonexistent_col", operator: "=", value: 1 }],
+      })) as { success: boolean; code: string };
+      expect(badCond.success).toBe(false);
+      expect(badCond.code).toBe("COLUMN_NOT_FOUND");
     });
   });
 
@@ -749,6 +802,84 @@ describe("Statistics Tools", () => {
       expect(result.success).toBe(true);
       expect(typeof result.coefficients?.linear).toBe("number");
       expect(typeof result.coefficients?.intercept).toBe("number");
+    });
+
+    it("should handle shifted cubic/quadratic regression, dotted identifiers, extreme floats, and validation", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "dot.reg" ("year.col" INTEGER, "rev.col" REAL, "tag.col" TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO "dot.reg" VALUES
+          (2020, 10, 'a'),
+          (2021, 11, 'a'),
+          (2022, 18, 'a'),
+          (2023, 37, 'a'),
+          (2024, 74, 'a'),
+          (2025, 135, 'a'),
+          (2026, 999, 'b')`,
+      );
+
+      // Exact cubic y = (x - 2020)^3 + 10 for years 2020..2025
+      const cubicRes = (await tools.get("sqlite_stats_regression")?.({
+        name: "dot.reg",
+        x: "year.col",
+        y: "rev.col",
+        degree: 3,
+        filter: [{ column: "tag.col", operator: "=", value: "a" }],
+      })) as {
+        success: boolean;
+        type: string;
+        rSquared: number;
+        coefficients: {
+          intercept: number;
+          linear: number;
+          quadratic: number;
+          cubic: number;
+        };
+      };
+      expect(cubicRes.success).toBe(true);
+      expect(cubicRes.type).toBe("polynomial_3");
+      expect(cubicRes.rSquared).toBe(1);
+      expect(cubicRes.coefficients.cubic).toBeCloseTo(1, 5);
+      expect(cubicRes.coefficients.quadratic).toBeCloseTo(-6060, 2);
+
+      // Extreme float linear regression (1e155)
+      await adapter.executeWriteQuery(
+        "CREATE TABLE extreme_reg (x REAL, y REAL)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO extreme_reg VALUES (1e155, 2e155), (2e155, 4e155), (3e155, 6e155)",
+      );
+      const extremeRes = (await tools.get("sqlite_stats_regression")?.({
+        table: "extreme_reg",
+        columns: ["x", "y"],
+        degree: 1,
+      })) as {
+        success: boolean;
+        rSquared: number;
+        coefficients: { intercept: number; linear: number };
+      };
+      expect(extremeRes.success).toBe(true);
+      expect(extremeRes.rSquared).toBe(1);
+      expect(extremeRes.coefficients.linear).toBeCloseTo(2, 5);
+
+      const hexDeg = (await tools.get("sqlite_stats_regression")?.({
+        table: "sales",
+        xColumn: "quantity",
+        yColumn: "price",
+        degree: "0x2",
+      })) as { success: boolean; code: string };
+      expect(hexDeg.success).toBe(false);
+      expect(hexDeg.code).toBe("VALIDATION_ERROR");
+
+      const badCond = (await tools.get("sqlite_stats_regression")?.({
+        table: "sales",
+        xColumn: "quantity",
+        yColumn: "price",
+        conditions: [{ column: "nonexistent_col", operator: "=", value: 1 }],
+      })) as { success: boolean; code: string };
+      expect(badCond.success).toBe(false);
+      expect(badCond.code).toBe("COLUMN_NOT_FOUND");
     });
   });
 

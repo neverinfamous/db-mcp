@@ -4,19 +4,40 @@ import { ErrorFieldsMixin } from "../error-mixin.js";
 
 const coerceNumber = (val: unknown): unknown => {
   if (typeof val === "string") {
-    if (val.trim() === "") return undefined;
-    const num = Number(val);
-    return isNaN(num) ? val : num;
+    const trimmed = val.trim();
+    if (trimmed === "") return undefined;
+    if (/^0[xbo]/i.test(trimmed)) return val;
+    const num = Number(trimmed);
+    return Number.isFinite(num) ? num : val;
   }
   return val;
 };
 
 const coerceEnumValues =
   (allowed: readonly string[]) =>
-  (val: unknown): unknown =>
-    typeof val === "string" 
-      ? allowed.includes(val.toLowerCase()) ? val.toLowerCase() : val
-      : val;
+  (val: unknown): unknown => {
+    if (typeof val === "string") {
+      const normalized = val.trim().toLowerCase();
+      return allowed.includes(normalized) ? normalized : val;
+    }
+    return val;
+  };
+
+const OUTLIER_METHOD_MAP: Record<string, string> = {
+  iqr: "iqr",
+  interquartile: "iqr",
+  zscore: "zscore",
+  "z-score": "zscore",
+  z_score: "zscore",
+};
+
+const coerceOutlierMethod = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    const normalized = val.trim().toLowerCase();
+    return OUTLIER_METHOD_MAP[normalized] ?? val;
+  }
+  return val;
+};
 
 const StatsRowRecordSchema = z.record(z.string(), z.unknown());
 
@@ -115,14 +136,14 @@ export const OutlierSchema = z.object({
   table: z.string().trim().min(1).describe("Table name"),
   column: z.string().trim().min(1).describe("Numeric column to analyze"),
   method: z.preprocess(
-    coerceEnumValues(["iqr", "zscore"]),
+    coerceOutlierMethod,
     z.enum(["iqr", "zscore"]).optional().default("iqr").describe("Outlier detection method: 'iqr' or 'zscore'"),
   ),
   threshold: z.preprocess(
     coerceNumber,
     z
       .number()
-      .nonnegative()
+      .positive()
       .optional()
       .describe(
         "IQR multiplier (default 1.5) or Z-score threshold (default 3)",

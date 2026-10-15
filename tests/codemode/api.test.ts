@@ -1565,6 +1565,70 @@ describe("codemode api", () => {
         expect.any(Object),
       );
     });
+
+    it("should normalize positional arguments and aliases for statsOutliers and statsRegression", async () => {
+      const outliersTool: ToolDefinition = {
+        name: "sqlite_stats_outliers",
+        description: "Outliers",
+        group: "stats",
+        handler: vi.fn().mockResolvedValue({}),
+      };
+      const regressionTool: ToolDefinition = {
+        name: "sqlite_stats_regression",
+        description: "Regression",
+        group: "stats",
+        handler: vi.fn().mockResolvedValue({}),
+      };
+      const api = createSqliteApi([outliersTool, regressionTool]);
+      const statsApi = api.stats as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      await statsApi["outliers"]?.("sales", "price", "zscore", 2.0, 10);
+      expect(outliersTool.handler).toHaveBeenCalledWith(
+        {
+          table: "sales",
+          column: "price",
+          method: "zscore",
+          threshold: 2.0,
+          maxOutliers: 10,
+        },
+        expect.any(Object),
+      );
+
+      await statsApi["outlier"]?.("sales", "price", "price > 1");
+      expect(outliersTool.handler).toHaveBeenCalledWith(
+        {
+          table: "sales",
+          column: "price",
+          whereClause: "price > 1",
+        },
+        expect.any(Object),
+      );
+
+      await statsApi["regression"]?.("sales", "quantity", "price", 2);
+      expect(regressionTool.handler).toHaveBeenCalledWith(
+        {
+          table: "sales",
+          xColumn: "quantity",
+          yColumn: "price",
+          degree: 2,
+        },
+        expect.any(Object),
+      );
+
+      await statsApi["regress"]?.("sales", ["quantity", "price"], 3, "price > 0");
+      expect(regressionTool.handler).toHaveBeenCalledWith(
+        {
+          table: "sales",
+          columns: ["quantity", "price"],
+          degree: 3,
+          whereClause: "price > 0",
+        },
+        expect.any(Object),
+      );
+    });
   });
 
   describe("getGroupMethods", () => {
