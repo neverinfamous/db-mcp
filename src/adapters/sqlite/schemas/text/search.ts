@@ -4,10 +4,15 @@ import { ErrorFieldsMixin } from "../error-mixin.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 
 const coerceNumber = (val: unknown): unknown => {
+  if (typeof val === "number") {
+    return Number.isFinite(val) ? val : String(val);
+  }
   if (typeof val === "string") {
-    if (val.trim() === "") return undefined;
-    const num = Number(val);
-    return isNaN(num) ? val : num;
+    const trimmed = val.trim();
+    if (trimmed === "") return undefined;
+    if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(trimmed)) return val;
+    const num = Number(trimmed);
+    return Number.isFinite(num) ? num : val;
   }
   return val;
 };
@@ -15,8 +20,9 @@ const coerceNumber = (val: unknown): unknown => {
 const coerceBoolean = (val: unknown): unknown => {
   if (typeof val === "string") {
     const lower = val.trim().toLowerCase();
-    if (lower === "true") return true;
-    if (lower === "false") return false;
+    if (lower === "true" || lower === "1") return true;
+    if (lower === "false" || lower === "0") return false;
+    if (lower === "") return undefined;
   }
   return val;
 };
@@ -198,9 +204,21 @@ const resolveTableColumnAliases = (val: unknown): unknown => {
 export const FuzzyMatchSchema = z.preprocess(
   resolveTableColumnAliases,
   z.object({
-    table: z.string().describe("Table name"),
+    table: z
+      .string()
+      .min(1, "Table name is required")
+      .refine((t) => t.trim().length > 0, {
+        message: "Table name cannot be empty",
+      })
+      .describe("Table name"),
     tableName: z.string().optional().describe("Alias for table"),
-    column: z.string().describe("Column to search"),
+    column: z
+      .string()
+      .min(1, "Column name is required")
+      .refine((c) => c.trim().length > 0, {
+        message: "Column name cannot be empty",
+      })
+      .describe("Column to search"),
     columnName: z.string().optional().describe("Alias for column"),
     search: z.string().max(1000, "Search string is too long").describe("Search string"),
     maxDistance: z.preprocess(
@@ -217,16 +235,48 @@ export const FuzzyMatchSchema = z.preprocess(
           "Split column values into words and match against tokens (default: true). Set false to match entire column value.",
         ),
     ),
+    conditions: z
+      .preprocess(
+        normalizeConditions,
+        z
+          .array(WhereConditionSchema)
+          .min(1, "conditions cannot be empty when provided")
+          .optional(),
+      )
+      .describe("Optional WHERE conditions"),
+    whereClause: z
+      .string()
+      .refine((w) => w.trim().length > 0, {
+        message: "WHERE clause cannot be empty",
+      })
+      .optional()
+      .describe("Deprecated: Use conditions instead"),
     limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(10)),
+    offset: z.preprocess(
+      coerceNumber,
+      z.number().int().min(0).optional().describe("Offset for pagination"),
+    ),
   }),
 );
 
 export const PhoneticMatchSchema = z.preprocess(
   resolveTableColumnAliases,
   z.object({
-    table: z.string().describe("Table name"),
+    table: z
+      .string()
+      .min(1, "Table name is required")
+      .refine((t) => t.trim().length > 0, {
+        message: "Table name cannot be empty",
+      })
+      .describe("Table name"),
     tableName: z.string().optional().describe("Alias for table"),
-    column: z.string().describe("Column to search"),
+    column: z
+      .string()
+      .min(1, "Column name is required")
+      .refine((c) => c.trim().length > 0, {
+        message: "Column name cannot be empty",
+      })
+      .describe("Column to search"),
     columnName: z.string().optional().describe("Alias for column"),
     search: z.string().max(1000, "Search string is too long").describe("Search string"),
     algorithm: z
@@ -234,7 +284,27 @@ export const PhoneticMatchSchema = z.preprocess(
       .optional()
       .default("soundex")
       .describe("Phonetic algorithm: 'soundex' or 'metaphone'"),
+    conditions: z
+      .preprocess(
+        normalizeConditions,
+        z
+          .array(WhereConditionSchema)
+          .min(1, "conditions cannot be empty when provided")
+          .optional(),
+      )
+      .describe("Optional WHERE conditions"),
+    whereClause: z
+      .string()
+      .refine((w) => w.trim().length > 0, {
+        message: "WHERE clause cannot be empty",
+      })
+      .optional()
+      .describe("Deprecated: Use conditions instead"),
     limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(100)),
+    offset: z.preprocess(
+      coerceNumber,
+      z.number().int().min(0).optional().describe("Offset for pagination"),
+    ),
     includeRowData: z.preprocess(
       coerceBoolean,
       z

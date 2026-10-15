@@ -1359,6 +1359,128 @@ function normalizeParams(
     }
   }
   if (
+    methodName === "fuzzyMatch" ||
+    scopedKey === "text.fuzzyMatch" ||
+    methodName === "fuzzy" ||
+    scopedKey === "text.fuzzy"
+  ) {
+    const isWhereString = (v: unknown): boolean =>
+      typeof v === "string" &&
+      !/[;]|--|\/\*/.test(v) &&
+      (/[a-zA-Z0-9_"'\s]\s*(?:[=<>!]+|\b(?:is|in|like|glob|between|and|or)\b)\s*[a-zA-Z0-9_"'\s(]/i.test(
+        v,
+      ));
+    const isNumericArg = (v: unknown): boolean =>
+      typeof v === "number" ||
+      (typeof v === "string" &&
+        v.trim() !== "" &&
+        !/^0[xbo]/i.test(v.trim()) &&
+        Number.isFinite(Number(v.trim())));
+
+    if (args.length >= 4) {
+      const dynamicMapping: string[] = ["table", "column", "search"];
+      const restKeys = [
+        "maxDistance",
+        "tokenize",
+        "conditions",
+        "limit",
+        "offset",
+      ];
+      for (let i = 3; i < args.length; i++) {
+        const arg = args[i];
+        if (typeof arg === "boolean" && !dynamicMapping.includes("tokenize")) {
+          dynamicMapping.push("tokenize");
+        } else if (
+          (Array.isArray(arg) || isRecord(arg) || isWhereString(arg)) &&
+          !dynamicMapping.includes("conditions")
+        ) {
+          dynamicMapping.push("conditions");
+        } else if (isNumericArg(arg)) {
+          if (!dynamicMapping.includes("maxDistance")) {
+            dynamicMapping.push("maxDistance");
+          } else if (!dynamicMapping.includes("limit")) {
+            dynamicMapping.push("limit");
+          } else if (!dynamicMapping.includes("offset")) {
+            dynamicMapping.push("offset");
+          } else {
+            const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+            if (fallback !== undefined) dynamicMapping.push(fallback);
+          }
+        } else if (!dynamicMapping.includes("conditions")) {
+          dynamicMapping.push("conditions");
+        } else {
+          const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
+        }
+      }
+      effectiveParamMapping = dynamicMapping;
+    }
+  }
+  if (
+    methodName === "phoneticMatch" ||
+    scopedKey === "text.phoneticMatch" ||
+    methodName === "phonetic" ||
+    scopedKey === "text.phonetic"
+  ) {
+    const isWhereString = (v: unknown): boolean =>
+      typeof v === "string" &&
+      !/[;]|--|\/\*/.test(v) &&
+      (/[a-zA-Z0-9_"'\s]\s*(?:[=<>!]+|\b(?:is|in|like|glob|between|and|or)\b)\s*[a-zA-Z0-9_"'\s(]/i.test(
+        v,
+      ));
+    const isNumericArg = (v: unknown): boolean =>
+      typeof v === "number" ||
+      (typeof v === "string" &&
+        v.trim() !== "" &&
+        !/^0[xbo]/i.test(v.trim()) &&
+        Number.isFinite(Number(v.trim())));
+
+    if (args.length >= 4) {
+      const dynamicMapping: string[] = ["table", "column", "search"];
+      const restKeys = [
+        "algorithm",
+        "conditions",
+        "limit",
+        "offset",
+        "includeRowData",
+      ];
+      for (let i = 3; i < args.length; i++) {
+        const arg = args[i];
+        if (
+          typeof arg === "boolean" &&
+          !dynamicMapping.includes("includeRowData")
+        ) {
+          dynamicMapping.push("includeRowData");
+        } else if (isNumericArg(arg)) {
+          if (!dynamicMapping.includes("limit")) {
+            dynamicMapping.push("limit");
+          } else if (!dynamicMapping.includes("offset")) {
+            dynamicMapping.push("offset");
+          } else {
+            const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+            if (fallback !== undefined) dynamicMapping.push(fallback);
+          }
+        } else if (
+          (Array.isArray(arg) || isRecord(arg) || isWhereString(arg)) &&
+          !dynamicMapping.includes("conditions")
+        ) {
+          dynamicMapping.push("conditions");
+        } else if (
+          typeof arg === "string" &&
+          !dynamicMapping.includes("algorithm")
+        ) {
+          dynamicMapping.push("algorithm");
+        } else if (!dynamicMapping.includes("conditions")) {
+          dynamicMapping.push("conditions");
+        } else {
+          const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
+        }
+      }
+      effectiveParamMapping = dynamicMapping;
+    }
+  }
+  if (
     methodName === "migrationRollback" ||
     methodName === "undo" ||
     scopedKey === "migration.migrationRollback" ||
@@ -4048,6 +4170,21 @@ function normalizeParams(
                     "action",
                     "operation",
                     "to",
+                    "search",
+                    "query",
+                    "searchTerm",
+                    "term",
+                    "maxDistance",
+                    "distance",
+                    "maxDist",
+                    "editDistance",
+                    "tokenize",
+                    "tokenized",
+                    "splitWords",
+                    "algorithm",
+                    "algo",
+                    "phoneticAlgorithm",
+                    "type",
                   ]);
           if (
             argKeys.length > 0 &&

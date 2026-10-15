@@ -90,6 +90,83 @@ describe("Text Search Tools", () => {
 
       expect(result.success).toBe(true);
     });
+
+    it("should populate matchedToken for single-word values and return 0 matches for whitespace search", async () => {
+      await adapter.executeWriteQuery(
+        `INSERT INTO texts (id, name, email, description) VALUES (10, 'Laptop', 'l@test.com', '   {"a":   "Laptop"}   ')`,
+      );
+
+      const singleWord = (await tools.get("sqlite_fuzzy_match")?.({
+        table: "texts",
+        column: "name",
+        search: "laptop",
+        maxDistance: 1,
+        tokenize: true,
+      })) as {
+        success: boolean;
+        matchCount: number;
+        matches: { value: string; matchedToken?: string; distance: number }[];
+      };
+
+      expect(singleWord.success).toBe(true);
+      expect(singleWord.matchCount).toBe(1);
+      expect(singleWord.matches[0]?.matchedToken).toBe("Laptop");
+
+      // Preserve raw whitespace in TEXT columns containing JSON literals
+      const jsonText = (await tools.get("sqlite_fuzzy_match")?.({
+        table: "texts",
+        column: "description",
+        search: "Laptop",
+        maxDistance: 1,
+        tokenize: true,
+      })) as {
+        success: boolean;
+        matches: { value: string }[];
+      };
+      expect(jsonText.success).toBe(true);
+      expect(jsonText.matches[0]?.value).toBe('   {"a":   "Laptop"}   ');
+
+      // Whitespace-only search with tokenize:true should return 0 matches
+      const wsSearch = (await tools.get("sqlite_fuzzy_match")?.({
+        table: "texts",
+        column: "name",
+        search: "   ",
+        maxDistance: 3,
+        tokenize: true,
+      })) as {
+        success: boolean;
+        matchCount: number;
+        matches: unknown[];
+      };
+      expect(wsSearch.success).toBe(true);
+      expect(wsSearch.matchCount).toBe(0);
+      expect(wsSearch.matches).toHaveLength(0);
+    });
+
+    it("should validate table and column even when search is empty, and support conditions and offset", async () => {
+      const badTable = (await tools.get("sqlite_fuzzy_match")?.({
+        table: "nonexistent_table_xyz",
+        column: "name",
+        search: "",
+      })) as { success: boolean; code?: string };
+      expect(badTable.success).toBe(false);
+      expect(badTable.code).toBe("TABLE_NOT_FOUND");
+
+      const filtered = (await tools.get("sqlite_fuzzy_match")?.({
+        table: "texts",
+        column: "name",
+        query: "Alice",
+        max_distance: 2,
+        conditions: { id: 4 },
+      })) as {
+        success: boolean;
+        matchCount: number;
+        matches: { rowid: number; value: string }[];
+      };
+      expect(filtered.success).toBe(true);
+      expect(filtered.matchCount).toBe(1);
+      expect(filtered.matches[0]?.rowid).toBe(4);
+    });
   });
 
   describe("sqlite_phonetic_match", () => {
@@ -121,6 +198,44 @@ describe("Text Search Tools", () => {
       };
 
       expect(result.success).toBe(true);
+    });
+
+    it("should reject empty algorithm and sanitize BLOB columns when includeRowData is true", async () => {
+      const emptyAlgo = (await tools.get("sqlite_phonetic_match")?.({
+        table: "texts",
+        column: "name",
+        search: "Alice",
+        algorithm: "",
+      })) as { success: boolean; error?: string };
+      expect(emptyAlgo.success).toBe(false);
+      expect(emptyAlgo.error).toMatch(/Invalid algorithm/i);
+
+      await adapter.executeWriteQuery(
+        `CREATE TABLE phonetic_blobs (id BLOB PRIMARY KEY, rowid TEXT, name TEXT, raw_blob BLOB) WITHOUT ROWID`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO phonetic_blobs VALUES (X'CAFE', 'user_shadow', 'Stephen', X'DEADBEEF')`,
+      );
+
+      const blobRes = (await tools.get("sqlite_phonetic_match")?.({
+        table: "phonetic_blobs",
+        column: "name",
+        query: "Steven",
+        algo: "metaphone",
+        include_row_data: true,
+      })) as {
+        success: boolean;
+        matchCount: number;
+        matches: {
+          rowid: string;
+          value: string;
+          row?: Record<string, unknown>;
+        }[];
+      };
+      expect(blobRes.success).toBe(true);
+      expect(blobRes.matchCount).toBe(1);
+      expect(blobRes.matches[0]?.rowid).toBe("X'CAFE'");
+      expect(blobRes.matches[0]?.row?.["raw_blob"]).toBe("[Blob: 4 bytes]");
     });
   });
 

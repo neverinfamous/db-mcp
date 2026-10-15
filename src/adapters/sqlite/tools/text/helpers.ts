@@ -75,6 +75,22 @@ const SUBSTRING_PARAM_ALIASES: Record<string, string> = {
   len: "length", count: "length", size: "length", numChars: "length",
   condition: "conditions", filter: "conditions", where: "whereClause",
 };
+const FUZZY_PARAM_ALIASES: Record<string, string> = {
+  tableName: "table", name: "table",
+  columnName: "column", col: "column", field: "column",
+  query: "search", searchTerm: "search", term: "search", pattern: "search", text: "search", value: "search",
+  distance: "maxDistance", maxDist: "maxDistance", editDistance: "maxDistance", threshold: "maxDistance",
+  tokenized: "tokenize", splitWords: "tokenize",
+  condition: "conditions", filter: "conditions", where: "whereClause",
+};
+const PHONETIC_PARAM_ALIASES: Record<string, string> = {
+  tableName: "table", name: "table",
+  columnName: "column", col: "column", field: "column",
+  query: "search", searchTerm: "search", term: "search", pattern: "search", text: "search", value: "search",
+  algo: "algorithm", method: "algorithm", phoneticAlgorithm: "algorithm", type: "algorithm", mode: "algorithm",
+  includeRow: "includeRowData", returnRowData: "includeRowData", fullRow: "includeRowData",
+  condition: "conditions", filter: "conditions", where: "whereClause",
+};
 
 function preprocessTextToolParams(
   params: unknown,
@@ -95,7 +111,8 @@ function preprocessTextToolParams(
             canonical === "column" ||
             canonical === "search" ||
             canonical === "pattern" ||
-            canonical === "mode"))) &&
+            canonical === "mode" ||
+            canonical === "algorithm"))) &&
       normalized[alias] !== undefined
     ) {
       normalized[canonical] = normalized[alias];
@@ -209,6 +226,20 @@ export function preprocessCaseParams(params: unknown): unknown {
  */
 export function preprocessSubstringParams(params: unknown): unknown {
   return preprocessTextToolParams(params, SUBSTRING_PARAM_ALIASES);
+}
+
+/**
+ * Preprocess parameters for sqlite_fuzzy_match.
+ */
+export function preprocessFuzzyParams(params: unknown): unknown {
+  return preprocessTextToolParams(params, FUZZY_PARAM_ALIASES);
+}
+
+/**
+ * Preprocess parameters for sqlite_phonetic_match.
+ */
+export function preprocessPhoneticParams(params: unknown): unknown {
+  return preprocessTextToolParams(params, PHONETIC_PARAM_ALIASES);
 }
 
 /**

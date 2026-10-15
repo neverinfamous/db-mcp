@@ -494,7 +494,16 @@ export function metaphone(word: string): string {
   let result = "";
   // Guard against massive strings to prevent OOM / CPU exhaustion
   if (word.length > 255) word = word.slice(0, 255);
-  const w = word.toUpperCase().replace(/[^A-Z]/g, "");
+  let w = word.toUpperCase().replace(/[^A-Z]/g, "");
+  if (!w) return "";
+
+  if (/^(KN|GN|PN|AE|WR)/.test(w)) {
+    w = w.slice(1);
+  } else if (w.startsWith("WH")) {
+    w = "W" + w.slice(2);
+  } else if (w.startsWith("X")) {
+    w = "S" + w.slice(1);
+  }
 
   for (let i = 0; i < w.length && result.length < 4; i++) {
     const c = w.charAt(i);
@@ -507,7 +516,7 @@ export function metaphone(word: string): string {
     // Skip vowels except at start
     if (vowels.includes(c) && i > 0) continue;
 
-    // Consonant rules (simplified)
+    // Consonant rules
     if (c === "B" && i === w.length - 1 && prev === "M") continue;
     if (c === "C") {
       if (next === "H") {
@@ -536,10 +545,12 @@ export function metaphone(word: string): string {
     } else if (c === "T" && next === "H") {
       result += "0";
       i++;
-    } else if (c === "W" && vowels.includes(next)) result += "W";
+    } else if (c === "V") result += "F";
+    else if (c === "W" && vowels.includes(next)) result += "W";
+    else if (c === "Y" && vowels.includes(next)) result += "Y";
     else if (c === "X") result += "KS";
     else if (c === "Z") result += "S";
-    else if (!"HW".includes(c)) result += c;
+    else if (!"HWY".includes(c)) result += c;
   }
 
   return result;
