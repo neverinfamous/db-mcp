@@ -7,6 +7,7 @@ import {
   VALID_STAT_TYPES,
   formatCellValue,
 } from "./helpers.js";
+import { normalizeConvenienceConditions } from "../core/convenience.js";
 /**
  * Basic Statistics Tools
  *
@@ -36,6 +37,30 @@ import {
   GroupByStatsSchema,
 } from "../../schemas/stats.js";
 
+function formatStatTable(
+  rawTableInput: string,
+  tableCheck: { schema: string; table: string },
+): string {
+  const parsedInput = parseTableReference(rawTableInput);
+  const hasExplicitSchema =
+    parsedInput.schema !== undefined &&
+    parsedInput.schema !== "" &&
+    parsedInput.schema.toLowerCase() === tableCheck.schema.toLowerCase();
+  const lowerTable = tableCheck.table.toLowerCase();
+  const isTempSystemTable =
+    lowerTable === "sqlite_temp_master" || lowerTable === "sqlite_temp_schema";
+  if (
+    tableCheck.schema &&
+    !isTempSystemTable &&
+    ((tableCheck.schema.toLowerCase() !== "main" &&
+      tableCheck.schema.toLowerCase() !== "temp") ||
+      hasExplicitSchema)
+  ) {
+    return `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}`;
+  }
+  return quoteSingleIdentifier(tableCheck.table);
+}
+
 /**
  * Basic statistics (sum, avg, min, max, stdev)
  */
@@ -52,9 +77,16 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       const queryParams: unknown[] = [];
       try {
-        const aliasedParams = resolveAliases(params, {
+        let aliasedParams = resolveAliases(params, {
           tableName: "table",
+          name: "table",
           columnName: "column",
+          col: "column",
+        });
+        aliasedParams = resolveAliases(aliasedParams, {
+          condition: "conditions",
+          filter: "conditions",
+          where: "whereClause",
         });
         const input = BasicStatsSchema.parse(aliasedParams);
 
@@ -62,9 +94,7 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
         await validateColumnExists(adapter, input.table, input.column);
         await validateNumericColumn(adapter, input.table, input.column);
 
-        const table = tableCheck.schema && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
-          ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}`
-          : quoteSingleIdentifier(tableCheck.table);
+        const table = formatStatTable(input.table, tableCheck);
 
         const colParsed = parseTableReference(input.column);
         const column = (colParsed.schema?.toLowerCase() === tableCheck.table.toLowerCase())
@@ -79,12 +109,44 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
                   MAX(CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN ${column} END) as max
               FROM ${table}`;
 
-        if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
-          if (whereSql !== "") {
-            sql += ` WHERE ${whereSql}`;
-            queryParams.push(...whereParams);
+        const clauses: string[] = [];
+        if (input.conditions && input.conditions.length > 0) {
+          const nonExprCols = input.conditions
+            .filter(
+              (c) =>
+                !c.isExpression &&
+                !["rowid", "oid", "_rowid_"].includes(
+                  unquoteIdentifier(c.column).toLowerCase(),
+                ),
+            )
+            .map((c) => c.column);
+          if (nonExprCols.length > 0) {
+            await validateColumnsExist(adapter, input.table, nonExprCols);
           }
+          const normalizedConditions = normalizeConvenienceConditions(
+            input.conditions,
+            tableCheck.table,
+          );
+          const { sql: condSql, params: condParams } =
+            buildWhereClause(normalizedConditions);
+          if (condSql !== "") {
+            clauses.push(condSql);
+            queryParams.push(...condParams);
+          }
+        }
+        const rawWhere = getWhereClause(input);
+        if (rawWhere && rawWhere.trim() !== "") {
+          const { sql: rawSql } = buildWhereClause(undefined, rawWhere);
+          if (rawSql !== "") {
+            clauses.push(rawSql);
+          }
+        }
+        const whereClauseSql =
+          clauses.length > 1
+            ? clauses.map((c) => `(${c})`).join(" AND ")
+            : (clauses[0] ?? "");
+        if (whereClauseSql !== "") {
+          sql += ` WHERE ${whereClauseSql}`;
         }
 
         const result = await adapter.executeReadQuery(sql, queryParams);
@@ -97,8 +159,22 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
           return Number.isFinite(num) ? num : null;
         };
 
+        const countVal = Number(row?.["count"] ?? 0);
         const minVal = toNumberOrNull(row?.["min"]);
         const maxVal = toNumberOrNull(row?.["max"]);
+        let avgVal = toNumberOrNull(row?.["avg"]);
+        if (countVal > 0 && avgVal === null && minVal !== null) {
+          let avgFallbackSql = `SELECT SUM((CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN ${column} END) / ${String(countVal)}.0) as avg FROM ${table}`;
+          if (whereClauseSql !== "") {
+            avgFallbackSql += ` WHERE ${whereClauseSql}`;
+          }
+          const fallbackRes = await adapter.executeReadQuery(
+            avgFallbackSql,
+            queryParams,
+          );
+          avgVal = toNumberOrNull(fallbackRes.rows?.[0]?.["avg"]);
+        }
+
         const rangeValRaw = minVal !== null && maxVal !== null ? maxVal - minVal : null;
         const rangeVal = rangeValRaw !== null && Number.isFinite(rangeValRaw) ? rangeValRaw : null;
 
@@ -106,9 +182,9 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
           success: true,
           column: input.column,
           stats: {
-            count: Number(row?.["count"] ?? 0),
+            count: countVal,
             sum: toNumberOrNull(row?.["sum"]),
-            avg: toNumberOrNull(row?.["avg"]),
+            avg: avgVal,
             min: minVal,
             max: maxVal,
             range: rangeVal,
@@ -135,23 +211,34 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Count Rows"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const aliasedParams = resolveAliases(params, {
+        let aliasedParams = resolveAliases(params, {
           tableName: "table",
+          name: "table",
           columnName: "column",
+          col: "column",
+        });
+        aliasedParams = resolveAliases(aliasedParams, {
+          condition: "conditions",
+          filter: "conditions",
+          where: "whereClause",
         });
         const input = StatsCountSchema.parse(aliasedParams);
         const queryParams: unknown[] = [];
 
         const tableCheck = await validateTableExists(adapter, input.table);
-        if (input.column && input.column !== "*") {
+        if (input.column && input.column !== "*" && input.column !== "1") {
           await validateColumnExists(adapter, input.table, input.column);
         }
 
-        const table = tableCheck.schema && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
-          ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}`
-          : quoteSingleIdentifier(tableCheck.table);
+        const table = formatStatTable(input.table, tableCheck);
 
-        if (input.distinct && (input.column === undefined || input.column === null || input.column === "*")) {
+        if (
+          input.distinct &&
+          (input.column === undefined ||
+            input.column === null ||
+            input.column === "*" ||
+            input.column === "1")
+        ) {
           throw new ValidationError(
             "Distinct count requires a specific column name to be specified (cannot use *)",
             "VALIDATION_ERROR",
@@ -160,7 +247,12 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         let countExpr: string;
-        if (input.column !== undefined && input.column !== null && input.column !== "*") {
+        if (
+          input.column !== undefined &&
+          input.column !== null &&
+          input.column !== "*" &&
+          input.column !== "1"
+        ) {
           const colParsed = parseTableReference(input.column);
           const colIdentifier = (colParsed.schema?.toLowerCase() === tableCheck.table.toLowerCase())
             ? quoteSingleIdentifier(colParsed.table)
@@ -168,17 +260,49 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
           countExpr = input.distinct
             ? `COUNT(DISTINCT ${colIdentifier})`
             : `COUNT(${colIdentifier})`;
+        } else if (input.column === "1") {
+          countExpr = "COUNT(1)";
         } else {
           countExpr = "COUNT(*)";
         }
 
         let sql = `SELECT ${countExpr} as count FROM ${table}`;
-        if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(input.conditions, getWhereClause(input));
-          if (whereSql !== "") {
-            sql += ` WHERE ${whereSql}`;
-            queryParams.push(...whereParams);
+        const clauses: string[] = [];
+        if (input.conditions && input.conditions.length > 0) {
+          const nonExprCols = input.conditions
+            .filter(
+              (c) =>
+                !c.isExpression &&
+                !["rowid", "oid", "_rowid_"].includes(
+                  unquoteIdentifier(c.column).toLowerCase(),
+                ),
+            )
+            .map((c) => c.column);
+          if (nonExprCols.length > 0) {
+            await validateColumnsExist(adapter, input.table, nonExprCols);
           }
+          const normalizedConditions = normalizeConvenienceConditions(
+            input.conditions,
+            tableCheck.table,
+          );
+          const { sql: condSql, params: condParams } =
+            buildWhereClause(normalizedConditions);
+          if (condSql !== "") {
+            clauses.push(condSql);
+            queryParams.push(...condParams);
+          }
+        }
+        const rawWhere = getWhereClause(input);
+        if (rawWhere && rawWhere.trim() !== "") {
+          const { sql: rawSql } = buildWhereClause(undefined, rawWhere);
+          if (rawSql !== "") {
+            clauses.push(rawSql);
+          }
+        }
+        if (clauses.length > 1) {
+          sql += ` WHERE ${clauses.map((c) => `(${c})`).join(" AND ")}`;
+        } else if (clauses.length === 1 && clauses[0] !== undefined) {
+          sql += ` WHERE ${clauses[0]}`;
         }
 
         const result = await adapter.executeReadQuery(sql, queryParams);

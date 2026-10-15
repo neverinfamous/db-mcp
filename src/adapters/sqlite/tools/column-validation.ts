@@ -9,7 +9,41 @@
 
 import type { SqliteAdapter } from "../sqlite-adapter.js";
 import { ResourceNotFoundError } from "../../../utils/errors/index.js";
-import { parseTableReference, unquoteIdentifier } from "../../../utils/identifiers.js";
+import {
+  parseTableReference,
+  quoteSingleIdentifier,
+  unquoteIdentifier,
+} from "../../../utils/identifiers.js";
+
+/**
+ * Validate that a raw table or column reference does not contain null bytes,
+ * empty quoted identifiers, or incomplete schema.table dot syntax.
+ * Throws InvalidIdentifierError (mapped to VALIDATION_ERROR) if malformed.
+ */
+function validateIdentifierReference(ref: string): void {
+  const trimmed = ref.trim();
+  const rawUnquoted = unquoteIdentifier(trimmed);
+  if (rawUnquoted.trim() === "") {
+    quoteSingleIdentifier("");
+  }
+  quoteSingleIdentifier(rawUnquoted);
+  const parsed = parseTableReference(trimmed);
+  if (parsed.schema !== undefined) {
+    if (parsed.table.trim() === "") {
+      quoteSingleIdentifier("");
+    }
+    quoteSingleIdentifier(parsed.table);
+    if (parsed.schema === "" && !trimmed.startsWith(".")) {
+      quoteSingleIdentifier("");
+    }
+    if (parsed.schema !== "") {
+      if (parsed.schema.trim() === "") {
+        quoteSingleIdentifier("");
+      }
+      quoteSingleIdentifier(parsed.schema);
+    }
+  }
+}
 
 /**
  * Validate that a table (or view) exists.
@@ -19,6 +53,7 @@ export async function validateTableExists(
   adapter: SqliteAdapter,
   tableName: string,
 ): Promise<{ schema: string; table: string }> {
+  validateIdentifierReference(tableName);
   const parsed = parseTableReference(tableName);
   const schema: string | null =
     parsed.schema !== undefined && parsed.schema !== "" ? parsed.schema : null;
@@ -112,9 +147,14 @@ export async function validateColumnExists(
   const schema: string | null = resolved.schema;
   const table = resolved.table;
 
+  validateIdentifierReference(columnName);
   const colParsed = parseTableReference(columnName);
   const colNameToCheck =
-    colParsed.schema === "" ? unquoteIdentifier(columnName) : colParsed.table;
+    colParsed.schema === "" ||
+    (colParsed.schema !== undefined &&
+      colParsed.schema.toLowerCase() !== table.toLowerCase())
+      ? unquoteIdentifier(columnName)
+      : colParsed.table;
   if (!colNameToCheck) {
     throw new ResourceNotFoundError(
       `Invalid column identifier: '${columnName}'`,
@@ -237,9 +277,14 @@ export async function validateColumnsExist(
   }
 
   for (const col of columnNames) {
+    validateIdentifierReference(col);
     const colParsed = parseTableReference(col);
     const colNameToCheck =
-      colParsed.schema === "" ? unquoteIdentifier(col) : colParsed.table;
+      colParsed.schema === "" ||
+      (colParsed.schema !== undefined &&
+        colParsed.schema.toLowerCase() !== table.toLowerCase())
+        ? unquoteIdentifier(col)
+        : colParsed.table;
     if (!colNameToCheck) {
       throw new ResourceNotFoundError(
         `Invalid column identifier: '${col}'`,

@@ -1,0 +1,260 @@
+/**
+ * Edge-Case & Code Mode Positional Tests for sqlite_stats_basic and sqlite_stats_count
+ */
+
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import {
+  createTestAdapter,
+  type TestAdapter,
+} from "../../../utils/test-adapter.js";
+import { createSqliteApi } from "../../../../src/codemode/api.js";
+
+describe("Statistics Basic & Count Edge Cases", () => {
+  let adapter: TestAdapter;
+  let tools: Map<string, (params: unknown) => Promise<unknown>>;
+
+  beforeEach(async () => {
+    adapter = createTestAdapter();
+    await adapter.connect({
+      type: "sqlite",
+      connectionString: ":memory:",
+    });
+
+    await adapter.executeWriteQuery(`
+      CREATE TABLE sales (
+        id INTEGER PRIMARY KEY,
+        product TEXT,
+        category TEXT,
+        price REAL,
+        quantity INTEGER
+      )
+    `);
+
+    await adapter.executeWriteQuery(`
+      INSERT INTO sales (id, product, category, price, quantity) VALUES
+      (1, 'Apple', 'Fruit', 1.50, 10),
+      (2, 'Banana', 'Fruit', 0.75, 20),
+      (3, 'Orange', 'Fruit', 1.25, 15),
+      (4, 'Carrot', 'Vegetable', 0.50, 30),
+      (5, 'Milk', 'Dairy', 2.50, 8)
+    `);
+
+    tools = new Map();
+    const toolDefs = adapter.getToolDefinitions();
+    const context = { scopes: ["read", "write", "admin"] };
+
+    for (const tool of toolDefs) {
+      tools.set(tool.name, (params) => tool.handler(params, context as never));
+    }
+  });
+
+  afterEach(async () => {
+    await adapter.disconnect();
+  });
+
+  it("handles dotted and leading-dot tables and columns including conditions and temp tables", async () => {
+    await adapter.executeWriteQuery(
+      'CREATE TABLE "dot.stats" ("my.id" INTEGER PRIMARY KEY, "my.val" REAL, "my.cat" TEXT)',
+    );
+    await adapter.executeWriteQuery(
+      `INSERT INTO "dot.stats" VALUES (1, 10.5, 'a'), (2, 20.5, 'a'), (3, 30.0, 'b')`,
+    );
+
+    const dotBasic = (await tools.get("sqlite_stats_basic")?.({
+      table: "dot.stats",
+      column: "my.val",
+      conditions: [{ column: "my.cat", operator: "=", value: "a" }],
+    })) as { success: boolean; stats: { count: number; sum: number } };
+    expect(dotBasic.success).toBe(true);
+    expect(dotBasic.stats.count).toBe(2);
+    expect(dotBasic.stats.sum).toBe(31);
+
+    const dotCount = (await tools.get("sqlite_stats_count")?.({
+      table: "dot.stats",
+      column: "my.cat",
+      distinct: true,
+      conditions: [{ column: "my.val", operator: ">", value: 15 }],
+    })) as { success: boolean; count: number };
+    expect(dotCount.success).toBe(true);
+    expect(dotCount.count).toBe(2);
+
+    await adapter.executeWriteQuery(
+      'CREATE TEMP TABLE "temp_dot.stats" ("t.val" REAL)',
+    );
+    await adapter.executeWriteQuery(
+      'INSERT INTO temp."temp_dot.stats" VALUES (5), (15)',
+    );
+    const tempDotBasic = (await tools.get("sqlite_stats_basic")?.({
+      table: "temp_dot.stats",
+      column: "t.val",
+    })) as { success: boolean; stats: { count: number; avg: number } };
+    expect(tempDotBasic.success).toBe(true);
+    expect(tempDotBasic.stats.count).toBe(2);
+    expect(tempDotBasic.stats.avg).toBe(10);
+
+    await adapter.executeWriteQuery(
+      'CREATE TABLE ".lead_stats" (".lead_val" REAL)',
+    );
+    await adapter.executeWriteQuery(
+      'INSERT INTO ".lead_stats" VALUES (10), (20)',
+    );
+    const leadBasic = (await tools.get("sqlite_stats_basic")?.({
+      table: ".lead_stats",
+      column: ".lead_val",
+      conditions: [{ column: ".lead_val", operator: ">", value: 10 }],
+    })) as { success: boolean; stats: { count: number; sum: number } };
+    expect(leadBasic.success).toBe(true);
+    expect(leadBasic.stats.count).toBe(1);
+    expect(leadBasic.stats.sum).toBe(20);
+  });
+
+  it("respects explicit main.table qualification when shadowed by a temp table", async () => {
+    await adapter.executeWriteQuery("CREATE TEMP TABLE sales (price REAL)");
+    await adapter.executeWriteQuery("INSERT INTO temp.sales VALUES (999.0)");
+
+    const unqualifiedBasic = (await tools.get("sqlite_stats_basic")?.({
+      table: "sales",
+      column: "price",
+    })) as { success: boolean; stats: { count: number; sum: number } };
+    expect(unqualifiedBasic.success).toBe(true);
+    expect(unqualifiedBasic.stats.count).toBe(1);
+    expect(unqualifiedBasic.stats.sum).toBe(999);
+
+    const mainBasic = (await tools.get("sqlite_stats_basic")?.({
+      table: "main.sales",
+      column: "price",
+    })) as { success: boolean; stats: { count: number } };
+    expect(mainBasic.success).toBe(true);
+    expect(mainBasic.stats.count).toBe(5);
+
+    const mainCount = (await tools.get("sqlite_stats_count")?.({
+      table: "main.sales",
+    })) as { success: boolean; count: number };
+    expect(mainCount.success).toBe(true);
+    expect(mainCount.count).toBe(5);
+  });
+
+  it("rejects malformed identifiers and wrong-table column qualifiers with structured errors", async () => {
+    for (const badTable of ['""', "main.", '""."sales"', "sales\x00"]) {
+      const res = (await tools.get("sqlite_stats_basic")?.({
+        table: badTable,
+        column: "price",
+      })) as { success: boolean; code: string };
+      expect(res.success).toBe(false);
+      expect(res.code).toBe("INVALID_IDENTIFIER");
+    }
+
+    for (const badCol of ['""', "sales.", '""."price"', "price\x00"]) {
+      const res = (await tools.get("sqlite_stats_basic")?.({
+        table: "sales",
+        column: badCol,
+      })) as { success: boolean; code: string };
+      expect(res.success).toBe(false);
+      expect(res.code).toBe("INVALID_IDENTIFIER");
+    }
+
+    const wrongQualifier = (await tools.get("sqlite_stats_basic")?.({
+      table: "sales",
+      column: "other_table.price",
+    })) as { success: boolean; code: string };
+    expect(wrongQualifier.success).toBe(false);
+    expect(wrongQualifier.code).toBe("COLUMN_NOT_FOUND");
+  });
+
+  it("computes finite avg fallback when sum overflows IEEE-754 double", async () => {
+    await adapter.executeWriteQuery("CREATE TABLE huge_floats (val REAL)");
+    await adapter.executeWriteQuery(
+      "INSERT INTO huge_floats VALUES (1e308), (1e308)",
+    );
+
+    const res = (await tools.get("sqlite_stats_basic")?.({
+      table: "huge_floats",
+      column: "val",
+    })) as {
+      success: boolean;
+      stats: {
+        count: number;
+        sum: number | null;
+        avg: number | null;
+        min: number | null;
+        max: number | null;
+        range: number | null;
+      };
+    };
+    expect(res.success).toBe(true);
+    expect(res.stats.count).toBe(2);
+    expect(res.stats.sum).toBeNull();
+    expect(res.stats.avg).toBe(1e308);
+    expect(res.stats.min).toBe(1e308);
+    expect(res.stats.max).toBe(1e308);
+    expect(res.stats.range).toBe(0);
+  });
+
+  it("supports column '1' and parameter aliases in statsCount", async () => {
+    const countOne = (await tools.get("sqlite_stats_count")?.({
+      name: "sales",
+      col: "1",
+      filter: [{ column: "category", operator: "=", value: "Fruit" }],
+      where: "price >= 1.0",
+    })) as { success: boolean; count: number };
+    expect(countOne.success).toBe(true);
+    expect(countOne.count).toBe(2);
+
+    const countDistinctOne = (await tools.get("sqlite_stats_count")?.({
+      table: "sales",
+      column: "1",
+      distinct: true,
+    })) as { success: boolean; code: string };
+    expect(countDistinctOne.success).toBe(false);
+    expect(countDistinctOne.code).toBe("VALIDATION_ERROR");
+  });
+
+  it("supports Code Mode positional condition objects, arrays, and disambiguation for statsBasic and statsCount", async () => {
+    const api = createSqliteApi(adapter.getToolDefinitions(), {
+      timestamp: new Date(),
+      requestId: "test-req",
+    });
+    const bindings = api.createSandboxBindings();
+    const statsApi = bindings["stats"] as Record<
+      string,
+      (...args: unknown[]) => Promise<unknown>
+    >;
+
+    const basicMapFilter = (await statsApi["statsBasic"]?.(
+      "sales",
+      "price",
+      { category: "Fruit" },
+    )) as { success: boolean; stats: { count: number } };
+    expect(basicMapFilter.success).toBe(true);
+    expect(basicMapFilter.stats.count).toBe(3);
+
+    const avgCondObj = (await statsApi["average"]?.("sales", "price", {
+      column: "category",
+      operator: "=",
+      value: "Fruit",
+    })) as { success: boolean; stats: { count: number } };
+    expect(avgCondObj.success).toBe(true);
+    expect(avgCondObj.stats.count).toBe(3);
+
+    const count3Where = (await statsApi["statsCount"]?.(
+      "sales",
+      "category",
+      "price > 1.0",
+    )) as { success: boolean; count: number };
+    expect(count3Where.success).toBe(true);
+    expect(count3Where.count).toBe(3);
+
+    const count2Conds = (await statsApi["statsCount"]?.("sales", {
+      category: "Fruit",
+    })) as { success: boolean; count: number };
+    expect(count2Conds.success).toBe(true);
+    expect(count2Conds.count).toBe(3);
+
+    const count2Where = (await statsApi["statsCount"]?.(
+      "sales",
+      "price > 1.0",
+    )) as { success: boolean; count: number };
+    expect(count2Where.success).toBe(true);
+    expect(count2Where.count).toBe(3);
+  });
+});

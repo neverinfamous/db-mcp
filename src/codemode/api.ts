@@ -1052,6 +1052,26 @@ function normalizeParams(
     }
   }
 
+  if (methodName === "statsCount" || scopedKey === "stats.statsCount") {
+    const isWhereString = (v: unknown): boolean =>
+      typeof v === "string" &&
+      !/[;]|--|\/\*/.test(v) &&
+      (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
+    if (args.length >= 2) {
+      if (typeof args[1] === "boolean") {
+        effectiveParamMapping = ["table", "distinct", "conditions"];
+      } else if (
+        Array.isArray(args[1]) ||
+        isRecord(args[1]) ||
+        isWhereString(args[1])
+      ) {
+        effectiveParamMapping = ["table", "conditions", "distinct"];
+      } else if (args.length >= 3 && typeof args[2] !== "boolean") {
+        effectiveParamMapping = ["table", "column", "conditions", "distinct"];
+      }
+    }
+  }
+
   if (
     methodName === "dateAdd" ||
     scopedKey === "core.dateAdd" ||

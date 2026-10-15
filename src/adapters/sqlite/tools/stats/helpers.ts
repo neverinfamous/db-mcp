@@ -21,7 +21,12 @@ export const VALID_TEST_TYPES = [
 ] as const;
 
 // Re-export validateColumnExists from shared utility so existing consumers keep working
-export { validateColumnExists, validateColumnsExist, validateTableExists } from "../column-validation.js";
+import {
+  validateColumnExists,
+  validateColumnsExist,
+  validateTableExists,
+} from "../column-validation.js";
+export { validateColumnExists, validateColumnsExist, validateTableExists };
 
 /**
  * Numeric column types for validation.
@@ -29,6 +34,9 @@ export { validateColumnExists, validateColumnsExist, validateTableExists } from 
 export const NUMERIC_TYPES = new Set([
   "integer",
   "int",
+  "int2",
+  "int4",
+  "int8",
   "real",
   "float",
   "double",
@@ -49,7 +57,14 @@ export const NUMERIC_TYPES = new Set([
 export function isNumericType(typeStr: string): boolean {
   const lower = typeStr.trim().toLowerCase();
   if (lower === "" || lower === "any") return true;
-  return [...NUMERIC_TYPES].some((nt) => lower === nt || lower.startsWith(nt));
+  const normalized = lower.replace(/^unsigned\s+/, "");
+  if (normalized.startsWith("big int")) return true;
+  return [...NUMERIC_TYPES].some(
+    (nt) =>
+      normalized === nt ||
+      normalized.startsWith(`${nt}(`) ||
+      normalized.startsWith(`${nt} `),
+  );
 }
 
 /**
@@ -61,16 +76,50 @@ export async function validateNumericColumn(
   tableName: string,
   columnName: string,
 ): Promise<void> {
-  const tableInfo = await adapter.describeTable(tableName);
-  const columnMap = new Map(
-    (tableInfo.columns ?? []).map((c) => [
-      c.name.toLowerCase(),
-      (c.type ?? "").toLowerCase(),
-    ]),
-  );
+  const resolved = await validateTableExists(adapter, tableName);
+  const pragmaQuery = resolved.schema
+    ? "SELECT name, type FROM pragma_table_xinfo(?, ?)"
+    : "SELECT name, type FROM pragma_table_xinfo(?)";
+  const pragmaParams: unknown[] = resolved.schema
+    ? [resolved.table, resolved.schema]
+    : [resolved.table];
+
+  let pragmaRows: Record<string, unknown>[];
+  try {
+    const pragmaRes = await adapter.executeReadQuery(pragmaQuery, pragmaParams);
+    pragmaRows = pragmaRes.rows ?? [];
+  } catch {
+    pragmaRows = [];
+  }
+
+  const columnMap = new Map<string, string>();
+  for (const row of pragmaRows) {
+    if (typeof row["name"] === "string") {
+      columnMap.set(
+        row["name"].toLowerCase(),
+        typeof row["type"] === "string" ? row["type"].toLowerCase() : "",
+      );
+    }
+  }
+
+  if (columnMap.size === 0) {
+    const tableInfo = await adapter.describeTable(tableName);
+    for (const c of tableInfo.columns ?? []) {
+      columnMap.set(c.name.toLowerCase(), (c.type ?? "").toLowerCase());
+    }
+  }
+
+  const colParsed = parseTableReference(columnName);
   const unquotedCol = unquoteIdentifier(columnName).toLowerCase();
-  const parsedCol = parseTableReference(columnName).table.toLowerCase();
-  const colType = columnMap.get(columnName.toLowerCase()) ?? columnMap.get(unquotedCol) ?? columnMap.get(parsedCol) ?? "";
+  const parsedCol =
+    colParsed.schema?.toLowerCase() === resolved.table.toLowerCase()
+      ? colParsed.table.toLowerCase()
+      : unquotedCol;
+  const colType =
+    columnMap.get(columnName.toLowerCase()) ??
+    columnMap.get(unquotedCol) ??
+    columnMap.get(parsedCol) ??
+    "";
 
   if (!isNumericType(colType)) {
     throw new ValidationError(

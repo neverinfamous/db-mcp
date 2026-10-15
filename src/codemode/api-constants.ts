@@ -675,8 +675,12 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
   "text.highlight": ["table", "query", "column"],
 
   // Stats
-  statsBasic: ["table", "column", "whereClause"],
-  statsCount: ["table", "column", "distinct", "whereClause"],
+  statsBasic: ["table", "column", "conditions"],
+  "stats.statsBasic": ["table", "column", "conditions"],
+  average: ["table", "column", "conditions"],
+  "stats.average": ["table", "column", "conditions"],
+  statsCount: ["table", "column", "distinct", "conditions"],
+  "stats.statsCount": ["table", "column", "distinct", "conditions"],
   statsGroupBy: [
     "table",
     "valueColumn",
