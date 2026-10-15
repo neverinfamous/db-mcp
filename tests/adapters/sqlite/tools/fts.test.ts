@@ -226,9 +226,109 @@ describe("FTS Tools", () => {
       const result = (await tools.get("sqlite_fts_search")?.({
         table: "nonexistent",
         query: "test",
-      })) as any;
-      expect(result.success).toBe(false);
-      expect(result.code).toBe("TABLE_NOT_FOUND");
+      })) as Record<string, unknown>;
+      expect(result["success"]).toBe(false);
+      expect(result["code"]).toBe("TABLE_NOT_FOUND");
+    });
+
+    it("should not drop existing FTS5 table when recreation validation fails", async () => {
+      await adapter.executeWriteQuery(
+        `CREATE TABLE docs_safe (id INTEGER PRIMARY KEY, title TEXT)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO docs_safe (title) VALUES ('keep me safe')`,
+      );
+      const created = (await tools.get("sqlite_fts_create")?.({
+        tableName: "docs_safe_fts",
+        sourceTable: "docs_safe",
+        columns: ["title"],
+      })) as Record<string, unknown>;
+      expect(created["success"]).toBe(true);
+
+      const badRecreate = (await tools.get("sqlite_fts_create")?.({
+        tableName: "docs_safe_fts",
+        sourceTable: "docs_safe",
+        columns: ["nonexistent_col"],
+      })) as Record<string, unknown>;
+      expect(badRecreate["success"]).toBe(false);
+      expect(badRecreate["code"]).toBe("COLUMN_NOT_FOUND");
+
+      const searchAfter = (await tools.get("sqlite_fts_search")?.({
+        table: "docs_safe_fts",
+        query: "keep",
+      })) as Record<string, unknown>;
+      expect(searchAfter["success"]).toBe(true);
+      expect(searchAfter["rowCount"]).toBe(1);
+    });
+
+    it("should reject overwriting non-FTS5 virtual tables such as rtree", async () => {
+      await adapter.executeWriteQuery(
+        `CREATE VIRTUAL TABLE bbox_rtree USING rtree(id, minX, maxX, minY, maxY)`,
+      );
+      const res = (await tools.get("sqlite_fts_create")?.({
+        tableName: "bbox_rtree",
+        columns: ["title"],
+      })) as Record<string, unknown>;
+      expect(res["success"]).toBe(false);
+      expect(res["code"]).toBe("VALIDATION_ERROR");
+    });
+
+    it("should validate prefix, whitespace identifiers, duplicate normalized columns, and dotted tables", async () => {
+      await adapter.executeWriteQuery(
+        `CREATE TABLE "dot.src" (id INTEGER PRIMARY KEY, "dot.col" TEXT)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO "dot.src" ("dot.col") VALUES ('dotted content')`,
+      );
+
+      const badPrefix = (await tools.get("sqlite_fts_create")?.({
+        tableName: "bad_prefix_fts",
+        columns: ["title"],
+        prefix: "invalid",
+      })) as Record<string, unknown>;
+      expect(badPrefix["success"]).toBe(false);
+      expect(badPrefix["code"]).toBe("VALIDATION_ERROR");
+
+      const zeroPrefix = (await tools.get("sqlite_fts_create")?.({
+        tableName: "zero_prefix_fts",
+        columns: ["title"],
+        prefix: 0,
+      })) as Record<string, unknown>;
+      expect(zeroPrefix["success"]).toBe(false);
+      expect(zeroPrefix["code"]).toBe("VALIDATION_ERROR");
+
+      const wsTable = (await tools.get("sqlite_fts_create")?.({
+        tableName: "   ",
+        columns: ["title"],
+      })) as Record<string, unknown>;
+      expect(wsTable["success"]).toBe(false);
+      expect(wsTable["code"]).toBe("VALIDATION_ERROR");
+
+      const dupCols = (await tools.get("sqlite_fts_create")?.({
+        tableName: "dup_fts",
+        sourceTable: "dot.src",
+        columns: ["dot.col", '"dot.col"'],
+      })) as Record<string, unknown>;
+      expect(dupCols["success"]).toBe(false);
+      expect(dupCols["code"]).toBe("VALIDATION_ERROR");
+
+      const dotFts = (await tools.get("sqlite_fts_create")?.({
+        table: "dot.fts",
+        source: "dot.src",
+        cols: ["dot.src.dot.col"],
+        triggers: true,
+      })) as Record<string, unknown>;
+      expect(dotFts["success"]).toBe(true);
+
+      const leadDot = (await tools.get("sqlite_fts_create")?.({
+        tableName: ".lead_fts",
+        columns: ["title"],
+      })) as Record<string, unknown>;
+      expect(leadDot["success"]).toBe(true);
+      const checkLead = await adapter.executeReadQuery(
+        `SELECT name FROM sqlite_master WHERE name = '.lead_fts'`,
+      );
+      expect(checkLead.rows?.length).toBe(1);
     });
   });
 });

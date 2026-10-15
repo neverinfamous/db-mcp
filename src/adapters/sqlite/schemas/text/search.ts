@@ -623,7 +623,29 @@ export const HybridSearchSchema = z.preprocess(
   }),
 );
 
-const resolveSentimentAliases = resolveTableColumnAliases;
+const resolveSentimentAliases = (val: unknown): unknown => {
+  if (isRecord(val)) {
+    const res: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(val)) {
+      res[k.replace(/_([a-z])/g, (_, l: string) => l.toUpperCase())] = v;
+    }
+    const table = res["table"] ?? res["tableName"] ?? res["name"] ?? res["tbl"];
+    const column = res["column"] ?? res["columnName"] ?? res["col"] ?? res["field"];
+    const returnWords =
+      res["returnWords"] ?? res["words"] ?? res["includeWords"] ?? res["matchedWords"];
+    const limit = res["limit"] ?? res["maxResults"];
+    const offset = res["offset"] ?? res["skip"];
+
+    if (table !== undefined) res["table"] = table;
+    if (column !== undefined) res["column"] = column;
+    if (returnWords !== undefined) res["returnWords"] = returnWords;
+    if (limit !== undefined) res["limit"] = limit;
+    if (offset !== undefined) res["offset"] = offset;
+    normalizeWherePolymorphism(res);
+    return res;
+  }
+  return val;
+};
 
 export const TextSentimentSchema = z.preprocess(
   resolveSentimentAliases,
@@ -644,18 +666,29 @@ export const TextSentimentSchema = z.preprocess(
     conditions: z
       .preprocess(
         normalizeConditions,
-        z.array(WhereConditionSchema).optional(),
+        z
+          .array(WhereConditionSchema)
+          .min(1, "conditions cannot be empty when provided")
+          .optional(),
       )
       .describe("Optional WHERE conditions"),
     whereClause: z
       .string()
+      .refine((w) => w.trim().length > 0, {
+        message: "WHERE clause cannot be empty",
+      })
       .optional()
       .describe("Deprecated: Use conditions instead"),
     limit: z.preprocess(coerceNumber, z.number().int().nonnegative().max(1000).optional().default(100)),
+    offset: z.preprocess(
+      coerceNumber,
+      z.number().int().min(0).optional().describe("Offset for pagination"),
+    ),
   }).refine(data => {
     const hasText = data.text !== undefined;
+    const hasTableOrColumn = data.table !== undefined || data.column !== undefined;
     const hasTableAndColumn = Boolean(data.table && data.column);
-    return (hasText && !hasTableAndColumn) || (!hasText && hasTableAndColumn);
+    return (hasText && !hasTableOrColumn) || (!hasText && hasTableAndColumn);
   }, {
     message: "Must provide EITHER 'text' OR both 'table' and 'column', but not both",
     path: []

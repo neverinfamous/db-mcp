@@ -20,7 +20,7 @@ import {
  * empty quoted identifiers, or incomplete schema.table dot syntax.
  * Throws InvalidIdentifierError (mapped to VALIDATION_ERROR) if malformed.
  */
-function validateIdentifierReference(ref: string): void {
+export function validateIdentifierReference(ref: string): void {
   const trimmed = ref.trim();
   const rawUnquoted = unquoteIdentifier(trimmed);
   if (rawUnquoted.trim() === "") {

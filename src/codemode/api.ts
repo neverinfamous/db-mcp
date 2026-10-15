@@ -475,6 +475,7 @@ function normalizeParams(
 
   // Dynamic handling for sentiment:
   // - sentiment("text") -> { text: "text" }
+  // - sentiment("text", true) -> { text: "text", returnWords: true }
   // - sentiment("text", { returnWords: true }) -> { text: "text", returnWords: true }
   // - sentiment("table", "column") -> { table: "table", column: "column" }
   // - sentiment("table", "column", { limit: 5 }) -> { table: "table", column: "column", limit: 5 }
@@ -484,22 +485,109 @@ function normalizeParams(
     methodName === "textSentiment" ||
     scopedKey === "text.textSentiment"
   ) {
-    if (args.length >= 2 && typeof args[0] === "string" && typeof args[1] === "string") {
+    if (
+      args.length >= 2 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "boolean"
+    ) {
+      const result: Record<string, unknown> = {
+        text: args[0],
+        returnWords: args[1],
+      };
+      if (args.length >= 3 && isRecord(args[2])) {
+        for (const [k, v] of Object.entries(args[2])) {
+          const camelKey = k.replace(/_([a-z])/g, (_, letter: string) =>
+            letter.toUpperCase(),
+          );
+          if (camelKey !== "text" && camelKey !== "returnWords") {
+            result[camelKey] = v;
+          }
+        }
+      }
+      return result;
+    }
+    if (
+      args.length >= 2 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string"
+    ) {
       const result: Record<string, unknown> = {
         table: args[0],
         column: args[1],
       };
-      if (args.length >= 3 && typeof args[2] === "object" && args[2] !== null && !Array.isArray(args[2])) {
-        const options: Record<string, unknown> = {};
-        for (const [k, v] of Object.entries(args[2] as Record<string, unknown>)) {
-          const camelKey = k.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase());
-          options[camelKey] = v;
+      const isWhereString = (v: unknown): boolean =>
+        typeof v === "string" &&
+        !/[;]|--|\/\*/.test(v) &&
+        (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
+      const sentimentOptionKeys = new Set([
+        "returnWords",
+        "words",
+        "includeWords",
+        "matchedWords",
+        "limit",
+        "offset",
+        "conditions",
+        "condition",
+        "filter",
+        "where",
+        "whereClause",
+        "table",
+        "tableName",
+        "name",
+        "column",
+        "columnName",
+        "col",
+        "field",
+        "text",
+      ]);
+      for (let i = 2; i < args.length; i++) {
+        const arg = args[i];
+        if (typeof arg === "boolean" && result["returnWords"] === undefined) {
+          result["returnWords"] = arg;
+        } else if (typeof arg === "number") {
+          if (result["limit"] === undefined) {
+            result["limit"] = arg;
+          } else if (result["offset"] === undefined) {
+            result["offset"] = arg;
+          }
+        } else if (
+          (Array.isArray(arg) || isWhereString(arg)) &&
+          result["conditions"] === undefined
+        ) {
+          result["conditions"] = arg;
+        } else if (isRecord(arg)) {
+          const isWhereCond =
+            ("column" in arg || "field" in arg) && "operator" in arg;
+          const argKeys = Object.keys(arg);
+          const isOptionsObj =
+            !isWhereCond &&
+            i === args.length - 1 &&
+            (argKeys.length === 0 ||
+              argKeys.every((k) =>
+                sentimentOptionKeys.has(
+                  k.replace(/_([a-z])/g, (_, letter: string) =>
+                    letter.toUpperCase(),
+                  ),
+                ),
+              ));
+          if (isOptionsObj) {
+            const options: Record<string, unknown> = {};
+            for (const [k, v] of Object.entries(arg)) {
+              const camelKey = k.replace(/_([a-z])/g, (_, letter: string) =>
+                letter.toUpperCase(),
+              );
+              options[camelKey] = v;
+            }
+            applyConditionPolymorphism(options);
+            delete options["table"];
+            delete options["column"];
+            Object.assign(result, options);
+          } else if (result["conditions"] === undefined) {
+            result["conditions"] = arg;
+          }
         }
-        applyConditionPolymorphism(options);
-        delete options["table"];
-        delete options["column"];
-        Object.assign(result, options);
       }
+      applyConditionPolymorphism(result);
       return result;
     }
   }
@@ -940,18 +1028,44 @@ function normalizeParams(
     }
   }
   if (
-    (methodName === "ftsCreate" ||
-      scopedKey === "text.ftsCreate" ||
-      methodName === "createFts" ||
-      scopedKey === "text.createFts" ||
-      methodName === "createFtsTable" ||
-      scopedKey === "text.createFtsTable" ||
-      methodName === "fts" ||
-      scopedKey === "text.fts") &&
-    args.length >= 2 &&
-    Array.isArray(args[1])
+    methodName === "ftsCreate" ||
+    scopedKey === "text.ftsCreate" ||
+    methodName === "createFts" ||
+    scopedKey === "text.createFts" ||
+    methodName === "createFtsTable" ||
+    scopedKey === "text.createFtsTable" ||
+    methodName === "fts" ||
+    scopedKey === "text.fts"
   ) {
-    effectiveParamMapping = ["tableName", "columns"];
+    const isStandalonePositional = args.length >= 2 && Array.isArray(args[1]);
+    const dynamicMapping: string[] = isStandalonePositional
+      ? ["tableName", "columns"]
+      : ["tableName", "sourceTable", "columns"];
+    const startIdx = isStandalonePositional ? 2 : 3;
+    const restKeys = [
+      "tokenizer",
+      "createTriggers",
+      "prefix",
+      "detail",
+      "columnsize",
+    ];
+    for (let i = startIdx; i < args.length; i++) {
+      const arg = args[i];
+      if (typeof arg === "boolean" && !dynamicMapping.includes("createTriggers")) {
+        dynamicMapping.push("createTriggers");
+      } else if (typeof arg === "string" && !dynamicMapping.includes("tokenizer")) {
+        dynamicMapping.push("tokenizer");
+      } else if (
+        (typeof arg === "number" || Array.isArray(arg)) &&
+        !dynamicMapping.includes("prefix")
+      ) {
+        dynamicMapping.push("prefix");
+      } else {
+        const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+        if (fallback !== undefined) dynamicMapping.push(fallback);
+      }
+    }
+    effectiveParamMapping = dynamicMapping;
   }
   if (
     methodName === "regexExtract" ||

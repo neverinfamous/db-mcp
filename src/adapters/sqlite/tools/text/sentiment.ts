@@ -1,5 +1,14 @@
-import { buildWhereClause } from "../../../../utils/where-clause.js";
-import { validateTableExists, validateColumnExists } from "./helpers.js";
+import {
+  validateTableExists,
+  validateColumnExists,
+  preprocessSentimentParams,
+  getTableColumnSet,
+  formatRegexTable,
+  resolveBareColumnName,
+  extractRowId,
+  buildRegexSelectSql,
+  buildRegexWhereClause,
+} from "./helpers.js";
 /**
  * Text Sentiment Analysis Tool
  *
@@ -14,10 +23,9 @@ import type {
 import { readOnly } from "../../../../utils/annotations.js";
 import {
   formatHandlerError,
-  isRowidColumnNotFound,
   ValidationError,
 } from "../../../../utils/errors/index.js";
-import { quoteSingleIdentifier, parseTableReference, unquoteIdentifier } from "../../../../utils/index.js";
+import { quoteSingleIdentifier } from "../../../../utils/index.js";
 import { TextSentimentOutputSchema } from "../../schemas/text.js";
 import { TextSentimentSchema } from "../../schemas/text.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
@@ -91,7 +99,9 @@ export function createTextSentimentTool(
     annotations: readOnly("Text Sentiment"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const parsed = TextSentimentSchema.parse(params ?? {});
+        const parsed = TextSentimentSchema.parse(
+          preprocessSentimentParams(params ?? {}),
+        );
 
         interface AnalyzeTextReturn {
           sentiment: string;
@@ -119,15 +129,18 @@ export function createTextSentimentTool(
             };
           }
 
-          const textStr = original.length > 10000 ? original.substring(0, 10000).toLowerCase() : original.toLowerCase();
-          const words = textStr.split(/\s+/);
+          const textStr =
+            original.length > 10000
+              ? original.substring(0, 10000).toLowerCase()
+              : original.toLowerCase();
+          const words = textStr.split(/[\s,.;:!?()[\]{}"<>/\\|+=*&^%$#@~`]+/);
           const matchedPositive: string[] = [];
           const matchedNegative: string[] = [];
-          
+
           for (const word of words) {
             const w = word.replace(/[^a-z]/g, "");
             if (!w) continue;
-            
+
             if ((POSITIVE_WORDS as readonly string[]).includes(w)) {
               matchedPositive.push(w);
             }
@@ -163,8 +176,12 @@ export function createTextSentimentTool(
                   : "low",
             positiveCount: positiveScore,
             negativeCount: negativeScore,
-            matchedPositive: parsed.returnWords ? Array.from(new Set(matchedPositive)) : undefined,
-            matchedNegative: parsed.returnWords ? Array.from(new Set(matchedNegative)) : undefined,
+            matchedPositive: parsed.returnWords
+              ? Array.from(new Set(matchedPositive))
+              : undefined,
+            matchedNegative: parsed.returnWords
+              ? Array.from(new Set(matchedNegative))
+              : undefined,
           };
         };
 
@@ -187,97 +204,122 @@ export function createTextSentimentTool(
         const tableCheck = await validateTableExists(adapter, parsed.table);
         await validateColumnExists(adapter, parsed.table, parsed.column);
 
-        const table = tableCheck.schema && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
-          ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}`
-          : quoteSingleIdentifier(tableCheck.table);
+        const table = formatRegexTable(parsed.table, tableCheck);
+        const existingColumns = await getTableColumnSet(adapter, tableCheck);
+        const colName = resolveBareColumnName(
+          parsed.column,
+          tableCheck.table,
+          existingColumns,
+        );
+        const column = quoteSingleIdentifier(colName);
 
-        const colParsed = parseTableReference(parsed.column);
-        const column = colParsed.schema?.toLowerCase() === tableCheck.table.toLowerCase()
-          ? quoteSingleIdentifier(colParsed.table)
-          : quoteSingleIdentifier(unquoteIdentifier(parsed.column));
-
-        const valExpr = `CASE WHEN json_valid(${column}, 9) THEN json(${column}) ELSE CAST(${column} AS TEXT) END`;
-        const baseQuery = `SUBSTR(${valExpr}, 1, 10000) as value FROM ${table}`;
-        let conditionsSql = "";
+        const valExpr = `CASE WHEN typeof(${column}) = 'blob' AND COALESCE(json_valid(${column}, 8), 0) = 1 THEN json(${column}) ELSE ${column} END AS __mcp_sent_value__`;
+        let sql = await buildRegexSelectSql(
+          adapter,
+          table,
+          tableCheck,
+          valExpr,
+        );
         const queryParams: unknown[] = [];
-        
-        if (parsed.conditions !== undefined || parsed.whereClause !== undefined) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(
-            parsed.conditions,
-            parsed.whereClause,
+
+        if (
+          parsed.conditions !== undefined ||
+          parsed.whereClause !== undefined
+        ) {
+          const { whereSql, whereParams } = await buildRegexWhereClause(
+            adapter,
+            parsed.table,
+            table,
+            tableCheck.table,
+            parsed,
+            existingColumns,
           );
           if (whereSql !== "") {
-            conditionsSql = ` WHERE ${whereSql}`;
+            sql += ` WHERE ${whereSql}`;
             queryParams.push(...whereParams);
           }
         }
-        
-        let sql = `SELECT rowid as __mcp_rowid__, ${baseQuery}${conditionsSql} LIMIT ${parsed.limit}`;
-        let result;
-        
-        try {
-          result = await adapter.executeReadQuery(sql, queryParams);
-        } catch (err: unknown) {
-          const isColError = isRowidColumnNotFound(err);
-          if (isColError) {
-            const pragmaQuery = tableCheck.schema && tableCheck.schema.toLowerCase() !== "main" && tableCheck.schema.toLowerCase() !== "temp"
-              ? `PRAGMA ${quoteSingleIdentifier(tableCheck.schema)}.table_info(${quoteSingleIdentifier(tableCheck.table)})`
-              : `PRAGMA table_info(${quoteSingleIdentifier(tableCheck.table)})`;
-            const tableInfo = await adapter.executeReadQuery(pragmaQuery);
-            const pkCols = tableInfo.rows?.filter((r) => "pk" in r && Number(r['pk']) > 0).sort((a, b) => Number(a['pk']) - Number(b['pk'])) ?? [];
-            if (pkCols.length > 0) {
-              const pkExpr = pkCols.length === 1
-                ? quoteSingleIdentifier(typeof pkCols[0]?.["name"] === "string" ? pkCols[0]["name"] : "")
-                : `json_array(${pkCols.map(c => `quote(${quoteSingleIdentifier(typeof c["name"] === "string" ? c["name"] : "")})`).join(", ")})`;
-              sql = `SELECT ${pkExpr} as __mcp_rowid__, ${baseQuery}${conditionsSql} LIMIT ${parsed.limit}`;
-              result = await adapter.executeReadQuery(sql, queryParams);
-            } else {
-              sql = `SELECT row_number() OVER () as __mcp_rowid__, ${baseQuery}${conditionsSql} LIMIT ${parsed.limit}`;
-              result = await adapter.executeReadQuery(sql, queryParams);
-            }
-          } else {
-            throw err;
-          }
+
+        sql += ` LIMIT ${String(parsed.limit)}`;
+        if (parsed.offset !== undefined && parsed.offset > 0) {
+          sql += ` OFFSET ${String(parsed.offset)}`;
         }
+
+        const result = await adapter.executeReadQuery(sql, queryParams);
 
         const rawRows = result.rows ?? [];
         const n = rawRows.length;
-        const rows: { rowid?: number | string; sentiment: string; score: number; confidence: string; positiveCount: number; negativeCount: number; matchedPositive?: string[]; matchedNegative?: string[] }[] = [];
+        const rows: {
+          rowid?: number | string;
+          sentiment: string;
+          score: number;
+          confidence: string;
+          positiveCount: number;
+          negativeCount: number;
+          matchedPositive?: string[];
+          matchedNegative?: string[];
+        }[] = [];
         for (let i = 0; i < n; i++) {
           const row = rawRows[i];
           if (row) {
-            const rawOriginal = row["value"];
-            const original =
-              typeof rawOriginal === "string"
-                ? rawOriginal
-                : rawOriginal === null || rawOriginal === undefined
-                  ? ""
-                  : typeof rawOriginal === "object" && (rawOriginal instanceof Uint8Array || (typeof Buffer !== "undefined" && Buffer.isBuffer(rawOriginal)))
-                    ? ""
-                    : typeof rawOriginal === "bigint"
-                      ? rawOriginal.toString()
-                      : JSON.stringify(rawOriginal);
+            const rawOriginal =
+              row["__mcp_sent_value__"] !== undefined
+                ? row["__mcp_sent_value__"]
+                : row[colName];
+            let original: string;
+            if (rawOriginal === null || rawOriginal === undefined) {
+              original = "";
+            } else if (typeof rawOriginal === "string") {
+              original = rawOriginal;
+            } else if (
+              rawOriginal instanceof Uint8Array ||
+              (typeof Buffer !== "undefined" && Buffer.isBuffer(rawOriginal))
+            ) {
+              const slice =
+                rawOriginal.length > 30000
+                  ? rawOriginal.subarray(0, 30000)
+                  : rawOriginal;
+              original = new TextDecoder().decode(slice);
+            } else if (typeof rawOriginal === "bigint") {
+              original = rawOriginal.toString();
+            } else if (typeof rawOriginal === "object") {
+              try {
+                original = JSON.stringify(
+                  rawOriginal,
+                  (_: string, v: unknown) =>
+                    typeof v === "bigint" ? v.toString() : v,
+                );
+              } catch {
+                original = "";
+              }
+            } else {
+              original =
+                typeof rawOriginal === "number" ||
+                typeof rawOriginal === "boolean"
+                  ? String(rawOriginal)
+                  : "";
+            }
 
             const res = analyzeText(original);
-            const rawRowid = row["__mcp_rowid__"];
-            const rowid =
-              typeof rawRowid === "number"
-                ? rawRowid
-                : typeof rawRowid === "string"
-                  ? rawRowid
-                  : typeof rawRowid === "bigint" ? (rawRowid > BigInt(Number.MAX_SAFE_INTEGER) || rawRowid < BigInt(Number.MIN_SAFE_INTEGER) ? rawRowid.toString() : Number(rawRowid))
-                    : undefined;
-            
-            const obj: { rowid?: number | string; sentiment: string; score: number; confidence: string; positiveCount: number; negativeCount: number; matchedPositive?: string[]; matchedNegative?: string[] } = {
+            const rowid = extractRowId(row, i);
+
+            const obj: {
+              rowid?: number | string;
+              sentiment: string;
+              score: number;
+              confidence: string;
+              positiveCount: number;
+              negativeCount: number;
+              matchedPositive?: string[];
+              matchedNegative?: string[];
+            } = {
               sentiment: res.sentiment,
               score: res.score,
               confidence: res.confidence,
               positiveCount: res.positiveCount,
               negativeCount: res.negativeCount,
+              rowid,
             };
-            if (rowid !== undefined) {
-              obj.rowid = rowid;
-            }
             if (res.matchedPositive !== undefined) {
               obj.matchedPositive = res.matchedPositive;
             }

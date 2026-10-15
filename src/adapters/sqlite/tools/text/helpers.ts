@@ -106,6 +106,12 @@ const VALIDATE_PARAM_ALIASES: Record<string, string> = {
   maxInvalidRows: "maxInvalid",
   condition: "conditions", filter: "conditions", where: "whereClause",
 };
+const SENTIMENT_PARAM_ALIASES: Record<string, string> = {
+  tableName: "table", name: "table",
+  columnName: "column", col: "column", field: "column",
+  words: "returnWords", includeWords: "returnWords", matchedWords: "returnWords",
+  condition: "conditions", filter: "conditions", where: "whereClause",
+};
 
 function preprocessTextToolParams(
   params: unknown,
@@ -270,6 +276,13 @@ export function preprocessNormalizeParams(params: unknown): unknown {
  */
 export function preprocessValidateParams(params: unknown): unknown {
   return preprocessTextToolParams(params, VALIDATE_PARAM_ALIASES);
+}
+
+/**
+ * Preprocess parameters for sqlite_text_sentiment.
+ */
+export function preprocessSentimentParams(params: unknown): unknown {
+  return preprocessTextToolParams(params, SENTIMENT_PARAM_ALIASES);
 }
 
 /**

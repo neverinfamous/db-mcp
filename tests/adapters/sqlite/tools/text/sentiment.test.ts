@@ -301,12 +301,126 @@ describe("Text Sentiment Tool", () => {
         table: "feedback",
         column: "tags",
         limit: 10,
-      })) as any;
+      })) as Record<string, unknown>;
 
-      expect(result.success).toBe(true);
-      expect(result.rowCount).toBe(3);
-      // It should serialize JSON arrays to string and evaluate them. None of the keywords match.
-      expect(result.results[0].sentiment).toBe("neutral");
+      expect(result["success"]).toBe(true);
+      expect(result["rowCount"]).toBe(3);
+      const results = result["results"] as Array<Record<string, unknown>>;
+      expect(results[0]?.["sentiment"]).toBe("neutral");
+    });
+
+    it("should reject mixed text + table or text + column", async () => {
+      const res1 = (await sentimentTool({
+        text: "good",
+        table: "feedback",
+      })) as Record<string, unknown>;
+      expect(res1["success"]).toBe(false);
+      expect(res1["code"]).toBe("VALIDATION_ERROR");
+
+      const res2 = (await sentimentTool({
+        text: "good",
+        column: "msg",
+      })) as Record<string, unknown>;
+      expect(res2["success"]).toBe(false);
+      expect(res2["code"]).toBe("VALIDATION_ERROR");
+    });
+
+    it("should reject empty conditions array and whitespace whereClause", async () => {
+      const res1 = (await sentimentTool({
+        table: "feedback",
+        column: "msg",
+        conditions: [],
+      })) as Record<string, unknown>;
+      expect(res1["success"]).toBe(false);
+      expect(res1["code"]).toBe("VALIDATION_ERROR");
+
+      const res2 = (await sentimentTool({
+        table: "feedback",
+        column: "msg",
+        whereClause: "   ",
+      })) as Record<string, unknown>;
+      expect(res2["success"]).toBe(false);
+      expect(res2["code"]).toBe("VALIDATION_ERROR");
+    });
+
+    it("should support offset and parameter aliases (name, col, words)", async () => {
+      const res = (await sentimentTool({
+        name: "feedback",
+        col: "msg",
+        words: true,
+        limit: 1,
+        offset: 1,
+      })) as Record<string, unknown>;
+      expect(res["success"]).toBe(true);
+      expect(res["rowCount"]).toBe(1);
+      const results = res["results"] as Array<Record<string, unknown>>;
+      expect(results[0]?.["rowid"]).toBe(2);
+      expect(results[0]?.["matchedNegative"]).toContain("terrible");
+    });
+
+    it("should handle shadowed rowid, WITHOUT ROWID composite/blob PKs, dotted names, and JSONB", async () => {
+      await adapter.executeWriteQuery(
+        `CREATE TABLE shadow_sent (rowid TEXT, msg TEXT)`,
+        [],
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO shadow_sent (rowid, msg) VALUES ('user_shadow', 'great wonderful')`,
+        [],
+      );
+      const shadowRes = (await sentimentTool({
+        table: "shadow_sent",
+        column: "msg",
+      })) as Record<string, unknown>;
+      expect(shadowRes["success"]).toBe(true);
+      const shadowRows = shadowRes["results"] as Array<Record<string, unknown>>;
+      expect(typeof shadowRows[0]?.["rowid"]).toBe("number");
+      await adapter.executeWriteQuery(`DROP TABLE shadow_sent`, []);
+
+      await adapter.executeWriteQuery(
+        `CREATE TABLE wr_comp (k1 TEXT, k2 INT, msg TEXT, PRIMARY KEY (k1, k2)) WITHOUT ROWID`,
+        [],
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO wr_comp VALUES ('a', 1, 'amazing fantastic')`,
+        [],
+      );
+      const wrRes = (await sentimentTool({
+        table: "wr_comp",
+        column: "msg",
+      })) as Record<string, unknown>;
+      expect(wrRes["success"]).toBe(true);
+      const wrRows = wrRes["results"] as Array<Record<string, unknown>>;
+      expect(wrRows[0]?.["rowid"]).toBe('["a",1]');
+      await adapter.executeWriteQuery(`DROP TABLE wr_comp`, []);
+
+      await adapter.executeWriteQuery(
+        `CREATE TABLE "dot.sent" (id INTEGER PRIMARY KEY, "dot.col" TEXT, jb BLOB)`,
+        [],
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO "dot.sent" VALUES (1, 'excellent great', jsonb('{"review":"great excellent"}'))`,
+        [],
+      );
+      const dotRes = (await sentimentTool({
+        table: "dot.sent",
+        column: "dot.sent.dot.col",
+        conditions: [
+          { column: "dot.col", operator: "LIKE", value: "%excellent%" },
+        ],
+      })) as Record<string, unknown>;
+      expect(dotRes["success"]).toBe(true);
+      expect(dotRes["rowCount"]).toBe(1);
+
+      const jbRes = (await sentimentTool({
+        table: "dot.sent",
+        column: "jb",
+        returnWords: true,
+      })) as Record<string, unknown>;
+      expect(jbRes["success"]).toBe(true);
+      const jbRows = jbRes["results"] as Array<Record<string, unknown>>;
+      expect(jbRows[0]?.["sentiment"]).toBe("positive");
+      expect(jbRows[0]?.["matchedPositive"]).toContain("great");
+      await adapter.executeWriteQuery(`DROP TABLE "dot.sent"`, []);
     });
   });
 });
