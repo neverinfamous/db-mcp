@@ -46,11 +46,25 @@ export function createPragmaCompileOptionsTool(
         }
 
         // Apply filter if provided
-        if (input.filter !== undefined && input.filter !== "") {
-          const filterLower = input.filter.toLowerCase();
-          options = options.filter((opt) =>
-            typeof opt === "string" && opt.toLowerCase().includes(filterLower),
-          );
+        const rawFilter = input.filter?.trim();
+        if (rawFilter !== undefined && rawFilter !== "") {
+          const filterLower = rawFilter.toLowerCase();
+          const withoutWildcardBounds = filterLower
+            .replace(/^%+/, "")
+            .replace(/%+$/, "");
+          const strippedFilter =
+            withoutWildcardBounds.startsWith("sqlite_") &&
+            withoutWildcardBounds.length > 7
+              ? withoutWildcardBounds.slice(7)
+              : withoutWildcardBounds;
+          options = options.filter((opt) => {
+            if (typeof opt !== "string") return false;
+            const optLower = opt.toLowerCase();
+            return (
+              optLower.includes(filterLower) ||
+              (strippedFilter !== "" && optLower.includes(strippedFilter))
+            );
+          });
         }
 
         return {

@@ -1223,6 +1223,7 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
   "monitoring.stats": "database",
   "monitoring.dbStats": "database",
   "monitoring.pragmaCompileOptions": "filter",
+  compileOptions: "filter",
   "monitoring.compileOptions": "filter",
 };
 

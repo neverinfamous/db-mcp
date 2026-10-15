@@ -192,4 +192,82 @@ describe("Monitoring Tools", () => {
       expect(statsRes.stats?.version).toBeDefined();
     });
   });
+
+  describe("sqlite_pragma_compile_options", () => {
+    it("should support Code Mode object filter, positional filter, SQLITE_ prefix, whitespace trimming, and parameter aliases", async () => {
+      const api = createSqliteApi(adapter.getToolDefinitions());
+      const bindings = api.createSandboxBindings();
+      const mon = bindings["monitoring"] as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      const allRes = (await mon["pragmaCompileOptions"]?.()) as {
+        success: boolean;
+        options?: string[];
+      };
+      expect(allRes.success).toBe(true);
+      expect(Array.isArray(allRes.options)).toBe(true);
+      const sampleOption = allRes.options?.[0] ?? "ENABLE";
+      const sampleSubstring = sampleOption.split("=")[0] ?? sampleOption;
+
+      for (const call of [
+        () => mon["pragmaCompileOptions"]?.({ filter: sampleSubstring }),
+        () => mon["pragmaCompileOptions"]?.(sampleSubstring),
+        () => mon["compileOptions"]?.({ filter: sampleSubstring }),
+        () => mon["compileOptions"]?.(sampleSubstring),
+        () => mon["pragmaCompileOptions"]?.(`  ${sampleSubstring}  `),
+        () => mon["pragmaCompileOptions"]?.(`SQLITE_${sampleSubstring}`),
+        () => mon["pragmaCompileOptions"]?.(`%${sampleSubstring}%`),
+        () => mon["pragmaCompileOptions"]?.({ pattern: sampleSubstring }),
+        () => mon["pragmaCompileOptions"]?.({ search: sampleSubstring }),
+        () => mon["pragmaCompileOptions"]?.({ query: sampleSubstring }),
+        () => mon["pragmaCompileOptions"]?.({ option: sampleSubstring }),
+        () => mon["pragmaCompileOptions"]?.({ name: sampleSubstring }),
+      ]) {
+        const res = (await call()) as {
+          success: boolean;
+          options?: string[];
+        };
+        expect(res.success).toBe(true);
+        expect(res.options).toContain(sampleOption);
+      }
+
+      const emptyFilterRes = (await mon["pragmaCompileOptions"]?.({
+        filter: "   ",
+      })) as {
+        success: boolean;
+        options?: string[];
+      };
+      expect(emptyFilterRes.success).toBe(true);
+      expect(emptyFilterRes.options?.length).toBe(allRes.options?.length);
+    });
+
+    it("should return structured validation errors for invalid filter types, lengths, or unknown keys", async () => {
+      const api = createSqliteApi(adapter.getToolDefinitions());
+      const bindings = api.createSandboxBindings();
+      const mon = bindings["monitoring"] as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      for (const invalidCall of [
+        () => mon["pragmaCompileOptions"]?.("A".repeat(101)),
+        () => mon["pragmaCompileOptions"]?.(123),
+        () => mon["pragmaCompileOptions"]?.(true),
+        () => mon["pragmaCompileOptions"]?.(["FTS5"]),
+        () => mon["pragmaCompileOptions"]?.({ filter: 123 }),
+        () => mon["pragmaCompileOptions"]?.({ unknownKey: "FTS5" }),
+      ]) {
+        const res = (await invalidCall()) as {
+          success: boolean;
+          code?: string;
+          category?: string;
+        };
+        expect(res.success).toBe(false);
+        expect(res.code).toBe("VALIDATION_ERROR");
+        expect(res.category).toBe("validation");
+      }
+    });
+  });
 });

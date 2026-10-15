@@ -50,15 +50,47 @@ export const DatabaseStatsSchema = z.preprocess(
   monitoringDatabaseObjectSchema,
 );
 
-export const PragmaCompileOptionsSchema = z.object({
-  filter: z
-    .string()
-    .max(100)
-    .optional()
-    .describe(
-      "Optional filter pattern (case-insensitive substring match) to limit returned options",
-    ),
-}).strict();
+const pragmaCompileOptionsFilterField = z
+  .string()
+  .max(100, "Filter pattern exceeds maximum allowed length of 100 characters");
+
+const pragmaCompileOptionsAliases = {
+  pattern: "filter",
+  search: "filter",
+  query: "filter",
+  option: "filter",
+  name: "filter",
+};
+
+const pragmaCompileOptionsObjectSchema = z
+  .object({
+    filter: pragmaCompileOptionsFilterField
+      .optional()
+      .describe(
+        "Optional filter pattern (case-insensitive substring match) to limit returned options",
+      ),
+    pattern: pragmaCompileOptionsFilterField
+      .optional()
+      .describe("Alias for filter"),
+    search: pragmaCompileOptionsFilterField
+      .optional()
+      .describe("Alias for filter"),
+    query: pragmaCompileOptionsFilterField
+      .optional()
+      .describe("Alias for filter"),
+    option: pragmaCompileOptionsFilterField
+      .optional()
+      .describe("Alias for filter"),
+    name: pragmaCompileOptionsFilterField
+      .optional()
+      .describe("Alias for filter"),
+  })
+  .strict();
+
+export const PragmaCompileOptionsSchema = z.preprocess(
+  (val) => resolveAliases(val, pragmaCompileOptionsAliases),
+  pragmaCompileOptionsObjectSchema,
+);
 
 // =============================================================================
 // Output Schemas

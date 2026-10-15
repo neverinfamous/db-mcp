@@ -160,6 +160,10 @@ function normalizeParams(
     (scopedKey ? POSITIONAL_PARAM_MAP[scopedKey] : undefined) ??
     POSITIONAL_PARAM_MAP[methodName];
 
+  const preserveFilter =
+    paramMapping === "filter" ||
+    (Array.isArray(paramMapping) && paramMapping.includes("filter"));
+
   if (args.length === 1) {
     const arg = args[0];
 
@@ -202,7 +206,9 @@ function normalizeParams(
           return { json: arg };
         }
       }
-      applyConditionPolymorphism(normalized);
+      if (!preserveFilter) {
+        applyConditionPolymorphism(normalized);
+      }
       return normalized;
     }
 
@@ -2097,7 +2103,9 @@ function normalizeParams(
   }
 
   // Handle polymorphism for conditions vs whereClause
-  applyConditionPolymorphism(result);
+  if (!preserveFilter) {
+    applyConditionPolymorphism(result);
+  }
 
   return result;
 }
