@@ -286,6 +286,23 @@ function normalizeParams(
             return { recommendComposite: true, queriesToAnalyze: arg };
           }
         }
+        if (
+          methodName === "migrationRollback" ||
+          methodName === "undo" ||
+          scopedKey === "migration.migrationRollback" ||
+          scopedKey === "migration.rollback" ||
+          scopedKey === "migration.undo"
+        ) {
+          if (typeof arg === "string") {
+            return { version: arg };
+          }
+          if (typeof arg === "number") {
+            return { id: arg };
+          }
+          if (typeof arg === "boolean") {
+            return { dryRun: arg };
+          }
+        }
         return { [paramMapping[0]]: arg };
       }
 
@@ -620,6 +637,19 @@ function normalizeParams(
     Array.isArray(args[1])
   ) {
     effectiveParamMapping = ["tableName", "columns"];
+  }
+  if (
+    methodName === "migrationRollback" ||
+    methodName === "undo" ||
+    scopedKey === "migration.migrationRollback" ||
+    scopedKey === "migration.rollback" ||
+    scopedKey === "migration.undo"
+  ) {
+    if (typeof args[0] === "string") {
+      effectiveParamMapping = ["version", "dryRun"];
+    } else if (typeof args[0] === "number" && typeof args[1] === "boolean") {
+      effectiveParamMapping = ["id", "dryRun"];
+    }
   }
 
   if (

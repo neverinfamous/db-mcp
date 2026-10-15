@@ -5,22 +5,27 @@ const coerceEnumValues =
   (allowed: readonly string[]) =>
   (val: unknown): unknown =>
     typeof val === "string"
-      ? allowed.includes(val.toLowerCase()) ? val.toLowerCase() : val
+      ? allowed.includes(val.trim().toLowerCase())
+        ? val.trim().toLowerCase()
+        : val
       : val;
 
 const coerceNumber = (val: unknown): unknown => {
   if (typeof val === "string") {
-    if (val.trim() === "") return undefined;
-    const num = Number(val);
-    return isNaN(num) ? val : num;
+    const trimmed = val.trim();
+    if (trimmed === "") return undefined;
+    if (/^[-+]?(?:0[xXbBoO]|Infinity)/i.test(trimmed)) return val;
+    const num = Number(trimmed);
+    return Number.isFinite(num) ? num : val;
   }
   return val;
 };
 
 const coerceBoolean = (val: unknown): unknown => {
   if (typeof val === "string") {
-    if (val.toLowerCase() === "true") return true;
-    if (val.toLowerCase() === "false") return false;
+    const trimmed = val.trim().toLowerCase();
+    if (trimmed === "true") return true;
+    if (trimmed === "false") return false;
   }
   return val;
 };
@@ -200,7 +205,63 @@ function isValidTimestampString(val: string): boolean {
   return !isNaN(d.getTime());
 }
 
-export const MigrationRecordValidationSchema =
+function normalizeMigrationRecordInput(val: unknown): unknown {
+  if (val === null || typeof val !== "object" || Array.isArray(val)) return val;
+  const aliasMap: Record<string, string> = {
+    migration_sql: "migrationSql",
+    rollback_sql: "rollbackSql",
+    downSql: "rollbackSql",
+    down_sql: "rollbackSql",
+    undoSql: "rollbackSql",
+    undo_sql: "rollbackSql",
+    source_system: "sourceSystem",
+    source: "sourceSystem",
+    applied_by: "appliedBy",
+    author: "appliedBy",
+    applied_at: "appliedAt",
+    query: "sql",
+    ddl: "sql",
+    statement: "sql",
+  };
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(val)) {
+    if (!(k in aliasMap)) {
+      out[k] = v;
+    }
+  }
+  for (const [k, v] of Object.entries(val)) {
+    const canonical = aliasMap[k];
+    if (canonical !== undefined && out[canonical] === undefined) {
+      out[canonical] = v;
+    }
+  }
+  return out;
+}
+
+function normalizeMigrationRollbackInput(val: unknown): unknown {
+  if (val === null || typeof val !== "object" || Array.isArray(val)) return val;
+  const aliasMap: Record<string, string> = {
+    migrationId: "id",
+    migration_id: "id",
+    dry_run: "dryRun",
+  };
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(val)) {
+    if (!(k in aliasMap)) {
+      out[k] = v;
+    }
+  }
+  for (const [k, v] of Object.entries(val)) {
+    const canonical = aliasMap[k];
+    if (canonical !== undefined && out[canonical] === undefined) {
+      out[canonical] = v;
+    }
+  }
+  return out;
+}
+
+export const MigrationRecordValidationSchema = z.preprocess(
+  normalizeMigrationRecordInput,
   MigrationRecordSchema.superRefine((data, ctx) => {
     if (!/^[a-zA-Z0-9_.-]+$/.test(data.version)) {
       ctx.addIssue({
@@ -239,7 +300,8 @@ export const MigrationRecordValidationSchema =
         });
       }
     }
-  });
+  }),
+);
 
 export const MigrationApplySchema = MigrationRecordSchema;
 
@@ -270,13 +332,24 @@ export const MigrationRollbackSchema = z.object({
   ),
 }).strict();
 
-export const MigrationRollbackValidationSchema =
+export const MigrationRollbackValidationSchema = z.preprocess(
+  normalizeMigrationRollbackInput,
   MigrationRollbackSchema.superRefine((data, ctx) => {
     if (data.id === undefined && data.version === undefined) {
       ctx.addIssue({
         code: "custom",
         path: ["version"],
         message: "Either id or version must be provided",
+      });
+    }
+    if (
+      typeof data.id === "number" &&
+      (!Number.isSafeInteger(data.id) || data.id < 1)
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["id"],
+        message: "Migration ID must be a positive integer",
       });
     }
     if (data.version !== undefined && !/^[a-zA-Z0-9_.-]+$/.test(data.version)) {
@@ -287,7 +360,8 @@ export const MigrationRollbackValidationSchema =
           "Version must contain only alphanumeric characters, dots, dashes, or underscores",
       });
     }
-  });
+  }),
+);
 
 export const MigrationHistorySchema = z
   .object({

@@ -63,7 +63,7 @@ export async function isMigrationTableInitialized(
   adapter: SqliteAdapter,
 ): Promise<boolean> {
   const result = await adapter.executeReadQuery(
-    `SELECT type, sql FROM main.sqlite_master WHERE name='${MIGRATIONS_TABLE}'`
+    `SELECT type, sql FROM main.sqlite_master WHERE name='${MIGRATIONS_TABLE}' COLLATE NOCASE`
   );
   if (result.rows && result.rows.length > 0) {
     const type = result.rows[0]?.["type"];
@@ -166,7 +166,10 @@ export function validateMigrationSql(sql: string): void {
   let previous = "";
   while (sqlWithoutCase !== previous) {
     previous = sqlWithoutCase;
-    sqlWithoutCase = sqlWithoutCase.replace(/\bCASE\b(?:(?!\bCASE\b|\bEND\b)[\s\S])*?\bEND\b/g, "");
+    sqlWithoutCase = sqlWithoutCase.replace(
+      /\bCASE\b(?:(?!\bCASE\b|(?<!\.)\bEND\b(?!\s*(?:[=<>!]|IS\b|IN\b|LIKE\b|GLOB\b|BETWEEN\b)))[\s\S])*?(?<!\.)\bEND\b(?!\s*(?:[=<>!]|IS\b|IN\b|LIKE\b|GLOB\b|BETWEEN\b))/g,
+      "",
+    );
   }
   // Temporarily strip CREATE TRIGGER blocks for transaction keyword validation to avoid false positives on BEGIN/END.
   // In SQLite, every statement inside a trigger body ends with ';', so the closing END is always preceded by ';' or 'BEGIN'.

@@ -1138,6 +1138,7 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
     "rollbackSql",
     "sourceSystem",
     "appliedBy",
+    "appliedAt",
   ],
   apply: [
     "version",
@@ -1146,6 +1147,16 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
     "rollbackSql",
     "sourceSystem",
     "appliedBy",
+    "appliedAt",
+  ],
+  run: [
+    "version",
+    "sql",
+    "description",
+    "rollbackSql",
+    "sourceSystem",
+    "appliedBy",
+    "appliedAt",
   ],
   "migration.apply": [
     "version",
@@ -1154,6 +1165,16 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
     "rollbackSql",
     "sourceSystem",
     "appliedBy",
+    "appliedAt",
+  ],
+  "migration.run": [
+    "version",
+    "sql",
+    "description",
+    "rollbackSql",
+    "sourceSystem",
+    "appliedBy",
+    "appliedAt",
   ],
   "migration.migrationApply": [
     "version",
@@ -1162,8 +1183,13 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
     "rollbackSql",
     "sourceSystem",
     "appliedBy",
+    "appliedAt",
   ],
   migrationRollback: ["id", "version", "dryRun"],
+  undo: ["id", "version", "dryRun"],
+  "migration.rollback": ["id", "version", "dryRun"],
+  "migration.undo": ["id", "version", "dryRun"],
+  "migration.migrationRollback": ["id", "version", "dryRun"],
   migrationHistory: ["status", "limit", "offset"],
 
   // Performance

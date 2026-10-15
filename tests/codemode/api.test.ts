@@ -1295,7 +1295,7 @@ describe("codemode api", () => {
       );
     });
 
-    it("should handle migrationRecord and migrationApply full positional arguments", async () => {
+    it("should handle migrationRecord, migrationApply, and migrationRollback positional arguments", async () => {
       const recordTool: ToolDefinition = {
         name: "sqlite_migration_record",
         description: "Migration record",
@@ -1308,8 +1308,14 @@ describe("codemode api", () => {
         group: "migration",
         handler: vi.fn().mockResolvedValue({ success: true }),
       };
+      const rollbackTool: ToolDefinition = {
+        name: "sqlite_migration_rollback",
+        description: "Migration rollback",
+        group: "migration",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
 
-      const api = createSqliteApi([recordTool, applyTool]);
+      const api = createSqliteApi([recordTool, applyTool, rollbackTool]);
       const migrationApi = api.migration as Record<
         string,
         (...args: unknown[]) => Promise<unknown>
@@ -1344,6 +1350,7 @@ describe("codemode api", () => {
         "DROP TABLE t2",
         "drizzle",
         "deploy-agent",
+        "2024-02-01T00:00:00.000Z",
       );
       expect(applyTool.handler).toHaveBeenCalledWith(
         {
@@ -1353,7 +1360,38 @@ describe("codemode api", () => {
           rollbackSql: "DROP TABLE t2",
           sourceSystem: "drizzle",
           appliedBy: "deploy-agent",
+          appliedAt: "2024-02-01T00:00:00.000Z",
         },
+        expect.any(Object),
+      );
+
+      await migrationApi["migrationRollback"]?.("2.0.0");
+      expect(rollbackTool.handler).toHaveBeenCalledWith(
+        { version: "2.0.0" },
+        expect.any(Object),
+      );
+
+      await migrationApi["rollback"]?.(1);
+      expect(rollbackTool.handler).toHaveBeenCalledWith(
+        { id: 1 },
+        expect.any(Object),
+      );
+
+      await migrationApi["undo"]?.("2.0.0", true);
+      expect(rollbackTool.handler).toHaveBeenCalledWith(
+        { version: "2.0.0", dryRun: true },
+        expect.any(Object),
+      );
+
+      await migrationApi["migrationRollback"]?.(1, true);
+      expect(rollbackTool.handler).toHaveBeenCalledWith(
+        { id: 1, dryRun: true },
+        expect.any(Object),
+      );
+
+      await migrationApi["migrationRollback"]?.(1, "2.0.0", true);
+      expect(rollbackTool.handler).toHaveBeenCalledWith(
+        { id: 1, version: "2.0.0", dryRun: true },
         expect.any(Object),
       );
     });

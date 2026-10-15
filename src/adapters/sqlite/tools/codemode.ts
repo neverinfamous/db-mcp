@@ -539,6 +539,60 @@ function wrapReadonlyGuards(
         }
         return Promise.resolve(createReadonlyGuard(methodName)(...args));
       };
+    } else if (tool.name === "sqlite_migration_rollback" && groupApi !== undefined) {
+      const originalMethod = groupApi[methodName];
+      const isTruthyDryRun = (val: unknown): boolean =>
+        val === true ||
+        (typeof val === "string" && val.trim().toLowerCase() === "true");
+      const extractDryRunProp = (obj: object): unknown => {
+        if ("dryRun" in obj && obj.dryRun !== undefined) return obj.dryRun;
+        if ("dry_run" in obj && obj.dry_run !== undefined) return obj.dry_run;
+        return undefined;
+      };
+      guard = (...args: unknown[]) => {
+        let dryRun: unknown = undefined;
+        if (args.length > 0) {
+          const arg0 = args[0];
+          const lastArg = args[args.length - 1];
+          if (
+            typeof arg0 === "object" &&
+            arg0 !== null &&
+            !Array.isArray(arg0)
+          ) {
+            dryRun = extractDryRunProp(arg0);
+          } else if (args.length === 1 && typeof arg0 === "boolean") {
+            dryRun = arg0;
+          } else if (args.length === 2 && typeof args[1] === "boolean") {
+            dryRun = args[1];
+          } else if (args.length >= 3 && typeof args[2] === "boolean") {
+            dryRun = args[2];
+          } else if (
+            args.length >= 2 &&
+            typeof lastArg === "object" &&
+            lastArg !== null &&
+            !Array.isArray(lastArg)
+          ) {
+            dryRun = extractDryRunProp(lastArg);
+          }
+        }
+        if (!isTruthyDryRun(dryRun)) {
+          return Promise.resolve({
+            success: false,
+            error: `Method '${methodName}' is not available in readonly mode. Set readonly: false to use write operations.`,
+            code: "CODEMODE_READONLY_VIOLATION",
+            category: "permission",
+            suggestion:
+              "Remove readonly: true or set readonly: false to access write operations.",
+            recoverable: false,
+          });
+        }
+        if (typeof originalMethod === "function") {
+          return (originalMethod as (...fnArgs: unknown[]) => Promise<unknown>)(
+            ...args,
+          );
+        }
+        return Promise.resolve(createReadonlyGuard(methodName)(...args));
+      };
     } else {
       guard = createReadonlyGuard(methodName);
     }

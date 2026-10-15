@@ -30,7 +30,7 @@ export function createMigrationApplyTool(
   return {
     name: "sqlite_migration_apply",
     description:
-      "Execute migration SQL and record it atomically. If the SQL fails, no record is created. Uses SHA-256 hashing for dedup.",
+      "Execute migration SQL and record it atomically. If the SQL fails, partial changes are rolled back and a tracking record is created with status 'failed'. Uses SHA-256 hashing for dedup.",
     group: "migration",
     inputSchema: MigrationApplySchema,
     outputSchema: MigrationApplyOutputSchema,
@@ -163,8 +163,12 @@ export function createMigrationApplyTool(
             
             await adapter.executeScript(`RELEASE SAVEPOINT "mcp_migration_${hash}";`);
           } catch (err) {
-            await adapter.executeScript(`ROLLBACK TO SAVEPOINT "mcp_migration_${hash}";`);
-            await adapter.executeScript(`RELEASE SAVEPOINT "mcp_migration_${hash}";`);
+            try {
+              await adapter.executeScript(`ROLLBACK TO SAVEPOINT "mcp_migration_${hash}";`);
+              await adapter.executeScript(`RELEASE SAVEPOINT "mcp_migration_${hash}";`);
+            } catch {
+              // Savepoint may already be destroyed if statement triggered transaction-level rollback
+            }
             throw err;
           }
           

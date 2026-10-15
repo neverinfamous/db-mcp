@@ -165,6 +165,8 @@ export function createMigrationRollbackTool(
           };
         }
 
+        validateMigrationSql(rollbackSql);
+
         if (input.dryRun) {
           return {
             success: true,
@@ -173,7 +175,6 @@ export function createMigrationRollbackTool(
           };
         }
 
-        validateMigrationSql(rollbackSql);
         const hash = rowString(migration, "migration_hash") || Date.now().toString();
         let record;
         try {
@@ -189,8 +190,12 @@ export function createMigrationRollbackTool(
             
             await adapter.executeScript(`RELEASE SAVEPOINT "mcp_rollback_${hash}";`);
           } catch (err) {
-            await adapter.executeScript(`ROLLBACK TO SAVEPOINT "mcp_rollback_${hash}";`);
-            await adapter.executeScript(`RELEASE SAVEPOINT "mcp_rollback_${hash}";`);
+            try {
+              await adapter.executeScript(`ROLLBACK TO SAVEPOINT "mcp_rollback_${hash}";`);
+              await adapter.executeScript(`RELEASE SAVEPOINT "mcp_rollback_${hash}";`);
+            } catch {
+              // Savepoint may already be destroyed if statement triggered transaction-level rollback
+            }
             throw err;
           }
         } catch (execError) {

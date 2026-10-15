@@ -285,5 +285,126 @@ describe("Migration Tools Edge Cases", () => {
       );
       expect(row.rows?.[0]?.["rollback_sql"]).toBe("DROP TABLE rerecord_test");
     });
+
+    it("should accept snake_case and alias parameters in migrationApply and migrationRollback", async () => {
+      const applied = (await tools.get("sqlite_migration_apply")?.({
+        version: "1.0.0-snake",
+        migration_sql: "CREATE TABLE snake_t (id INT PRIMARY KEY)",
+        rollback_sql: "DROP TABLE snake_t",
+        source_system: "ci",
+        applied_by: "bot",
+        applied_at: "2026-01-15T10:00:00Z",
+      })) as {
+        success: boolean;
+        record: {
+          version: string;
+          sourceSystem: string;
+          appliedBy: string;
+          appliedAt: string;
+          status: string;
+        };
+      };
+      expect(applied.success).toBe(true);
+      expect(applied.record.sourceSystem).toBe("ci");
+      expect(applied.record.appliedBy).toBe("bot");
+      expect(applied.record.appliedAt).toBe("2026-01-15T10:00:00.000Z");
+
+      const dryRunResult = (await tools.get("sqlite_migration_rollback")?.({
+        migration_id: "1",
+        dry_run: "true",
+      })) as {
+        success: boolean;
+        dryRun: boolean;
+        rollbackSql: string;
+      };
+      expect(dryRunResult.success).toBe(true);
+      expect(dryRunResult.dryRun).toBe(true);
+      expect(dryRunResult.rollbackSql).toBe("DROP TABLE snake_t");
+    });
+
+    it("should reject non-positive, float, or hex id in migrationRollback", async () => {
+      for (const badId of [0, -1, 1.5, "0x10", "Infinity"]) {
+        const res = (await tools.get("sqlite_migration_rollback")?.({
+          id: badId,
+        })) as {
+          success: boolean;
+          code: string;
+        };
+        expect(res.success).toBe(false);
+        expect(res.code).toBe("VALIDATION_ERROR");
+      }
+    });
+
+    it("should allow CREATE TRIGGER with CASE referencing an 'end' column in migrationApply", async () => {
+      const res = (await tools.get("sqlite_migration_apply")?.({
+        version: "1.0.0-trig-end",
+        migrationSql: `
+          CREATE TABLE periods (id INT PRIMARY KEY, start INT, end INT, valid INT);
+          CREATE TRIGGER tr_periods_end AFTER INSERT ON periods
+          BEGIN
+            UPDATE periods SET valid = CASE WHEN NEW.end > NEW.start THEN 1 WHEN end = 0 THEN 0 ELSE -1 END WHERE id = NEW.id;
+          END;
+        `,
+        rollbackSql: "DROP TRIGGER tr_periods_end; DROP TABLE periods;",
+      })) as {
+        success: boolean;
+      };
+      expect(res.success).toBe(true);
+    });
+
+    it("should preserve original constraint error when ON CONFLICT ROLLBACK aborts savepoint in apply and rollback", async () => {
+      const failedApply = (await tools.get("sqlite_migration_apply")?.({
+        version: "1.0.0-abort",
+        migrationSql: `
+          CREATE TABLE abort_t (id INT PRIMARY KEY);
+          INSERT INTO abort_t VALUES (1);
+          INSERT OR ROLLBACK INTO abort_t VALUES (1);
+        `,
+      })) as {
+        success: boolean;
+        code: string;
+        error: string;
+      };
+      expect(failedApply.success).toBe(false);
+      expect(failedApply.code).toBe("MIGRATION_EXECUTION_FAILED");
+      expect(failedApply.error).toContain("UNIQUE constraint failed");
+      expect(failedApply.error).not.toContain("no such savepoint");
+
+      // Also test dryRun validation when rollback_sql in DB contains unauthorized SQL
+      await tools.get("sqlite_migration_apply")?.({
+        version: "1.0.0-corrupt-rb",
+        migrationSql: "CREATE TABLE corrupt_rb_t (id INT)",
+        rollbackSql: "DROP TABLE corrupt_rb_t",
+      });
+      await adapter.executeQuery(
+        'UPDATE "main"."_mcp_migrations" SET rollback_sql = ? WHERE version = ?',
+        ["PRAGMA foreign_keys = OFF; DROP TABLE corrupt_rb_t", "1.0.0-corrupt-rb"],
+      );
+      const dryRunCorrupt = (await tools.get("sqlite_migration_rollback")?.({
+        version: "1.0.0-corrupt-rb",
+        dryRun: true,
+      })) as {
+        success: boolean;
+        code: string;
+      };
+      expect(dryRunCorrupt.success).toBe(false);
+      expect(dryRunCorrupt.code).toBe("VALIDATION_ERROR");
+    });
+
+    it("should detect case-variant _MCP_MIGRATIONS object in isMigrationTableInitialized", async () => {
+      await adapter.executeWriteQuery("DROP TABLE _mcp_migrations");
+      await adapter.executeWriteQuery("CREATE VIEW _MCP_MIGRATIONS AS SELECT 1 AS id");
+
+      const res = (await tools.get("sqlite_migration_apply")?.({
+        version: "1.0.0",
+        migrationSql: "CREATE TABLE t_case (id INT)",
+      })) as {
+        success: boolean;
+        code: string;
+      };
+      expect(res.success).toBe(false);
+      expect(res.code).toBe("VALIDATION_ERROR");
+    });
   });
 });
+
