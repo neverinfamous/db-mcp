@@ -182,32 +182,41 @@ export function createJsonPrettyTool(adapter?: SqliteAdapter): ToolDefinition {
           const binaryVal = toBinaryOrStringInput(rawJson);
           if (binaryVal !== undefined && typeof binaryVal !== "string") {
             const utf8Str = Buffer.from(binaryVal).toString("utf8");
-            try {
-              const formatted = prettyPrintJsonString(utf8Str);
-              return {
-                success: true,
-                formatted,
-              };
-            } catch (utf8Err: unknown) {
-              if (adapter !== undefined) {
-                try {
-                  const res = await adapter.executeReadQuery(
-                    "SELECT json(?) as text_json",
-                    [binaryVal],
-                  );
-                  const textJson = res.rows?.[0]?.["text_json"];
-                  if (typeof textJson === "string") {
-                    return {
-                      success: true,
-                      formatted: prettyPrintJsonString(textJson),
-                    };
-                  }
-                } catch {
-                  // Fall through to utf8Err handling
-                }
+            const looksLikeNonNumericJson =
+              /^\s*(?:\{|\[|"|true\b|false\b|null\b)/.test(utf8Str);
+            if (looksLikeNonNumericJson) {
+              try {
+                const formatted = prettyPrintJsonString(utf8Str);
+                return {
+                  success: true,
+                  formatted,
+                };
+              } catch {
+                // Fall through to SQLite JSONB validation
               }
-              throw utf8Err;
             }
+            if (adapter !== undefined) {
+              try {
+                const res = await adapter.executeReadQuery(
+                  "SELECT CASE WHEN COALESCE(json_valid(?, 8), 0) = 1 THEN json(?) ELSE NULL END as text_json",
+                  [binaryVal, binaryVal],
+                );
+                const textJson = res.rows?.[0]?.["text_json"];
+                if (typeof textJson === "string") {
+                  return {
+                    success: true,
+                    formatted: prettyPrintJsonString(textJson),
+                  };
+                }
+              } catch {
+                // Fall through to utf8Str parsing
+              }
+            }
+            const formatted = prettyPrintJsonString(utf8Str);
+            return {
+              success: true,
+              formatted,
+            };
           } else if (
             Array.isArray(rawJson) ||
             (isRecord(rawJson) &&

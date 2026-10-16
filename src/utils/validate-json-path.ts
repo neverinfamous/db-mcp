@@ -178,6 +178,16 @@ export function validateAggregateFunction(fn: string): void {
     );
   }
 
+  if (match[2] === "*" && funcName !== "count") {
+    throw new ValidationError(
+      `Invalid aggregate function syntax: ${fn}`,
+      "INVALID_AGGREGATE_FUNCTION",
+      {
+        suggestion: "Only COUNT(*) supports the '*' wildcard argument.",
+      },
+    );
+  }
+
   if (match[7] !== undefined && funcName !== "group_concat") {
     throw new ValidationError(
       `Invalid aggregate function syntax: ${fn}`,
@@ -185,6 +195,17 @@ export function validateAggregateFunction(fn: string): void {
       {
         suggestion:
           "Only GROUP_CONCAT supports a second separator argument.",
+      },
+    );
+  }
+
+  if (match[7] !== undefined && match[3] !== undefined) {
+    throw new ValidationError(
+      `Invalid aggregate function syntax: ${fn}`,
+      "INVALID_AGGREGATE_FUNCTION",
+      {
+        suggestion:
+          "SQLite does not support a separator argument in GROUP_CONCAT when DISTINCT is used.",
       },
     );
   }

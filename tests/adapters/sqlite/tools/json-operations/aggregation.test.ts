@@ -271,7 +271,75 @@ describe("JSON Operations Tools - Aggregation", () => {
       )) as { success: boolean; rows: Record<string, unknown>[] };
       expect(posAggRes.success).toBe(true);
       expect(posAggRes.rows[0]?.object_result).toEqual({ A: 30, B: 30 });
+
+      // 5. Quoted table-qualified json_extract inside aggregateFunction
+      const quotedExtractAgg = (await tools.get("sqlite_json_group_object")?.({
+        table: "dot.obj",
+        keyColumn: "cat",
+        aggregateFunction: 'SUM(json_extract("dot.obj"."doc", \'$.views\'))',
+      })) as { success: boolean; rows: Record<string, unknown>[] };
+      expect(quotedExtractAgg.success).toBe(true);
+      expect(quotedExtractAgg.rows[0]?.object_result).toEqual({ A: 20, B: 25 });
+
+      // 6. Reject SUM(*) and GROUP_CONCAT(DISTINCT col, ', ') with INVALID_AGGREGATE_FUNCTION
+      const sumStarRes = (await tools.get("sqlite_json_group_object")?.({
+        table: "dot.obj",
+        keyColumn: "cat",
+        aggregateFunction: "SUM(*)",
+      })) as { success: boolean; code?: string };
+      expect(sumStarRes.success).toBe(false);
+      expect(sumStarRes.code).toBe("INVALID_AGGREGATE_FUNCTION");
+
+      const distinctSepRes = (await tools.get("sqlite_json_group_object")?.({
+        table: "dot.obj",
+        keyColumn: "cat",
+        aggregateFunction: "GROUP_CONCAT(DISTINCT cat, ', ')",
+      })) as { success: boolean; code?: string };
+      expect(distinctSepRes.success).toBe(false);
+      expect(distinctSepRes.code).toBe("INVALID_AGGREGATE_FUNCTION");
+
+      // 7. WITHOUT ROWID table with '$.oid' / '$.rowid' in string literal should not prepend oid/rowid
+      await adapter.executeWriteQuery(`
+        CREATE TABLE without_rowid_obj (
+          k TEXT PRIMARY KEY,
+          data TEXT
+        ) WITHOUT ROWID
+      `);
+      await adapter.executeWriteQuery(`
+        INSERT INTO without_rowid_obj VALUES ('k1', '{"oid": "v1", "rowid": 10}')
+      `);
+      const withoutRowidRes = (await tools.get("sqlite_json_group_object")?.({
+        table: "without_rowid_obj",
+        keyColumn: "k",
+        valueColumn: "json_extract(data, '$.oid')",
+        allowExpressions: true,
+      })) as { success: boolean; rows: Record<string, unknown>[] };
+      expect(withoutRowidRes.success).toBe(true);
+      expect(withoutRowidRes.rows[0]?.object_result).toEqual({ k1: "v1" });
+
+      // 8. Code Mode 2-arg positional (defaulting keyColumn to rowid) and omitted groupByColumn disambiguation
+      const twoArgVal = (await groupObjFn?.("dot.obj", "my.val")) as {
+        success: boolean;
+        rows: Record<string, unknown>[];
+      };
+      expect(twoArgVal.success).toBe(true);
+      expect(twoArgVal.rows[0]?.object_result).toEqual({
+        "1": 10,
+        "2": 20,
+        "3": 30,
+      });
+
+      const omittedGroupCondLimit = (await groupObjFn?.(
+        "dot.obj",
+        "my.key",
+        "my.val",
+        { cat: "A" },
+        1,
+      )) as { success: boolean; rows: Record<string, unknown>[] };
+      expect(omittedGroupCondLimit.success).toBe(true);
+      expect(omittedGroupCondLimit.rows[0]?.object_result).toEqual({ k1: 10 });
     });
   });
 });
+
 

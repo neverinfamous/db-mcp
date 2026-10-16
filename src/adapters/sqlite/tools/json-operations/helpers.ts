@@ -249,7 +249,7 @@ export async function resolveAndValidateAggregateExpression(
     return `${funcName}(*)`;
   }
   const jsonExtractMatch =
-    /^json_extract\(\s*("(?:[^"]|"")+"|[a-zA-Z_]\w*(?:\.[a-zA-Z_]\w*)?)\s*,\s*'((?:[^']|'')*)'\s*\)$/i.exec(
+    /^json_extract\(\s*((?:[a-zA-Z_]\w*|"(?:[^"]|"")+")(?:\.(?:[a-zA-Z_]\w*|"(?:[^"]|"")+"))*)\s*,\s*'((?:[^']|'')*)'\s*\)$/i.exec(
       innerArgs,
     );
   if (

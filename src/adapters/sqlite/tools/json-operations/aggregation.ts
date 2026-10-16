@@ -163,7 +163,11 @@ export function createJsonGroupArrayTool(
             )
           : undefined;
 
-        const combinedCols = `${input.valueColumn} ${input.groupByColumn ?? ""}`;
+        const combinedCols =
+          `${input.valueColumn} ${input.groupByColumn ?? ""}`.replace(
+            /'(?:[^']|'')*'/g,
+            "",
+          );
         const rowidCols: string[] = [];
         if (/\browid\b/i.test(combinedCols)) rowidCols.push("rowid");
         if (/\b_rowid_\b/i.test(combinedCols)) rowidCols.push("_rowid_");
@@ -193,7 +197,46 @@ export function createJsonGroupArrayTool(
           sql = `SELECT ${groupByCol} AS ${groupAlias}, json_group_array(${valCol}) as array_result FROM (${innerSql}) AS ${subqueryAlias} GROUP BY ${groupByCol}`;
         }
 
-        const result = await adapter.executeReadQuery(sql, queryParams);
+        let result;
+        try {
+          result = await adapter.executeReadQuery(sql, queryParams);
+        } catch (error: unknown) {
+          if (
+            rowidCols.length > 0 &&
+            error !== null &&
+            typeof error === "object" &&
+            "code" in error &&
+            error.code === "COLUMN_NOT_FOUND" &&
+            "message" in error &&
+            typeof error.message === "string" &&
+            /\b(rowid|_rowid_|oid)\b/i.test(error.message) &&
+            !isRowidAlias(input.valueColumn, resolvedTarget.table) &&
+            (input.groupByColumn === undefined ||
+              !isRowidAlias(input.groupByColumn, resolvedTarget.table))
+          ) {
+            let fallbackInnerSql = `SELECT * FROM ${safeTable}`;
+            if (normalizedConditions || input.whereClause) {
+              const { sql: whereSql } = buildWhereClause(
+                normalizedConditions,
+                getWhereClause(input),
+              );
+              if (whereSql !== "") {
+                fallbackInnerSql += ` WHERE ${whereSql}`;
+              }
+            }
+            fallbackInnerSql +=
+              input.offset > 0
+                ? ` LIMIT ${input.limit} OFFSET ${input.offset}`
+                : ` LIMIT ${input.limit}`;
+            let fallbackSql = `SELECT json_group_array(${valCol}) as array_result FROM (${fallbackInnerSql}) AS ${subqueryAlias}`;
+            if (groupByCol !== undefined && groupAlias !== undefined) {
+              fallbackSql = `SELECT ${groupByCol} AS ${groupAlias}, json_group_array(${valCol}) as array_result FROM (${fallbackInnerSql}) AS ${subqueryAlias} GROUP BY ${groupByCol}`;
+            }
+            result = await adapter.executeReadQuery(fallbackSql, queryParams);
+          } else {
+            throw error;
+          }
+        }
 
         const groupAliasKey =
           groupAlias !== undefined ? unquoteIdentifier(groupAlias) : undefined;
@@ -460,7 +503,7 @@ export function createJsonGroupObjectTool(
               error.code === "COLUMN_NOT_FOUND" &&
               "message" in error &&
               typeof error.message === "string" &&
-              error.message.includes("rowid")
+              /\b(rowid|_rowid_|oid)\b/i.test(error.message)
             ) {
               if (!input.keyColumn) {
                 throw new ValidationError(
@@ -539,7 +582,11 @@ export function createJsonGroupObjectTool(
           );
         }
 
-        const combinedCols = `${input.keyColumn ?? "rowid"} ${rawValueCol} ${input.groupByColumn ?? ""}`;
+        const combinedCols =
+          `${input.keyColumn ?? "rowid"} ${rawValueCol} ${input.groupByColumn ?? ""}`.replace(
+            /'(?:[^']|'')*'/g,
+            "",
+          );
         const rowidCols: string[] = [];
         if (/\browid\b/i.test(combinedCols)) rowidCols.push("rowid");
         if (/\b_rowid_\b/i.test(combinedCols)) rowidCols.push("_rowid_");
@@ -582,13 +629,21 @@ export function createJsonGroupObjectTool(
             error.code === "COLUMN_NOT_FOUND" &&
             "message" in error &&
             typeof error.message === "string" &&
-            error.message.includes("rowid")
+            /\b(rowid|_rowid_|oid)\b/i.test(error.message)
           ) {
             if (!input.keyColumn) {
               throw new ValidationError(
                 "keyColumn is required for views and WITHOUT ROWID tables",
                 "VALIDATION_ERROR",
               );
+            }
+            if (
+              isRowidAlias(input.keyColumn, resolvedTarget.table) ||
+              isRowidAlias(rawValueCol, resolvedTarget.table) ||
+              (input.groupByColumn !== undefined &&
+                isRowidAlias(input.groupByColumn, resolvedTarget.table))
+            ) {
+              throw error;
             }
             let fallbackInnerSql = `SELECT * FROM ${safeTable}`;
             const fbWhereConditions = [`${keyColumn} IS NOT NULL`];

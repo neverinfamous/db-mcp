@@ -850,22 +850,89 @@ function normalizeParams(
       effectiveParamMapping = ["table", "operation", "column"];
     }
   }
-  if (
-    (methodName === "groupObject" || scopedKey === "json.groupObject") &&
-    args.length >= 3 &&
-    typeof args[2] === "string" &&
-    /^(count|sum|avg|min|max|group_concat|total)\s*\(/i.test(args[2].trim())
-  ) {
-    effectiveParamMapping = [
-      "table",
-      "keyColumn",
-      "aggregateFunction",
+  if (methodName === "groupObject" || scopedKey === "json.groupObject") {
+    const isAggStr = (val: unknown): boolean =>
+      typeof val === "string" &&
+      /^(count|sum|avg|min|max|group_concat|total)\s*\(/i.test(val.trim());
+    const hasExplicitValOrAggInObj = (val: unknown): boolean =>
+      isRecord(val) &&
+      ("valueColumn" in val ||
+        "value" in val ||
+        "valColumn" in val ||
+        "valueCol" in val ||
+        "valueColumnName" in val ||
+        "aggregateFunction" in val ||
+        "aggregate" in val ||
+        "agg" in val ||
+        "aggFunction" in val ||
+        "column" in val ||
+        "columnName" in val ||
+        "col" in val);
+
+    const omittedKeyColumn =
+      typeof args[1] === "string" &&
+      (args.length === 2 ||
+        (typeof args[2] !== "string" &&
+          args[2] !== undefined &&
+          !hasExplicitValOrAggInObj(args[2])));
+
+    const dynamicMapping: string[] = ["table"];
+    let restStartIdx: number;
+    if (omittedKeyColumn) {
+      dynamicMapping.push(isAggStr(args[1]) ? "aggregateFunction" : "valueColumn");
+      restStartIdx = 2;
+    } else {
+      dynamicMapping.push(
+        "keyColumn",
+        isAggStr(args[2]) ? "aggregateFunction" : "valueColumn",
+      );
+      restStartIdx = 3;
+    }
+
+    const restKeys = [
       "groupByColumn",
       "conditions",
       "allowExpressions",
       "limit",
       "offset",
     ];
+    for (let i = restStartIdx; i < args.length; i++) {
+      const arg = args[i];
+      if (typeof arg === "boolean") {
+        if (!dynamicMapping.includes("allowExpressions")) {
+          dynamicMapping.push("allowExpressions");
+        } else {
+          const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
+        }
+      } else if (typeof arg === "number") {
+        if (!dynamicMapping.includes("limit")) {
+          dynamicMapping.push("limit");
+        } else if (!dynamicMapping.includes("offset")) {
+          dynamicMapping.push("offset");
+        } else {
+          const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
+        }
+      } else if (
+        (typeof arg === "string" ||
+          arg === undefined ||
+          (Array.isArray(arg) &&
+            arg.length === 1 &&
+            typeof arg[0] === "string")) &&
+        !dynamicMapping.includes("groupByColumn") &&
+        (typeof arg !== "string" ||
+          !/[=<>!]|\b(?:is|in|like|glob|between|and|or|not)\b/i.test(arg))
+      ) {
+        dynamicMapping.push("groupByColumn");
+      } else if (!dynamicMapping.includes("conditions")) {
+        dynamicMapping.push("conditions");
+      } else {
+        const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+        if (fallback !== undefined) dynamicMapping.push(fallback);
+      }
+    }
+    effectiveParamMapping = dynamicMapping;
   }
   if (methodName === "dbstat" || scopedKey === "admin.dbstat") {
     const dynamicMapping: string[] = [];
@@ -5764,9 +5831,21 @@ function normalizeParams(
                     "maxOutliers",
                     "maxResults",
                     "allowExpressions",
+                    "allowExpression",
                     "expressions",
                     "rawExpression",
+                    "keyColumn",
+                    "key",
+                    "keyCol",
+                    "keyColumnName",
                     "valueColumn",
+                    "valColumn",
+                    "valueCol",
+                    "valueColumnName",
+                    "aggregateFunction",
+                    "aggregate",
+                    "agg",
+                    "aggFunction",
                     "selectColumn",
                     "sampleSize",
                     "sample",

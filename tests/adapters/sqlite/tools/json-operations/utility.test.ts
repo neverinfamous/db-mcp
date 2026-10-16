@@ -326,6 +326,31 @@ describe("JSON Operations Tools - Utility", () => {
       };
       expect(codeModeRes.success).toBe(true);
       expect(JSON.parse(codeModeRes.formatted)).toEqual({ hello: "world" });
+
+      // Binary JSONB scalar blobs (jsonb('100') and jsonb('1.5')) should not corrupt header byte as ASCII digit
+      const jsonbRows = await adapter.executeReadQuery(
+        "SELECT jsonb('100') as b_int, jsonb('1.5') as b_float",
+      );
+      const bInt = jsonbRows.rows?.[0]?.["b_int"];
+      const bFloat = jsonbRows.rows?.[0]?.["b_float"];
+      const prettyInt = (await tools.get("sqlite_json_pretty")?.({
+        json: bInt,
+      })) as { success: boolean; formatted: string };
+      expect(prettyInt.success).toBe(true);
+      expect(prettyInt.formatted).toBe("100");
+
+      const prettyFloat = (await tools.get("sqlite_json_pretty")?.({
+        json: bFloat,
+      })) as { success: boolean; formatted: string };
+      expect(prettyFloat.success).toBe(true);
+      expect(prettyFloat.formatted).toBe("1.5");
+
+      // Invalid JSON5 inside Buffer should be rejected with MALFORMED_JSON
+      const json5Buf = (await tools.get("sqlite_json_pretty")?.({
+        json: Buffer.from("{a: 1}"),
+      })) as { success: boolean; code?: string };
+      expect(json5Buf.success).toBe(false);
+      expect(json5Buf.code).toBe("MALFORMED_JSON");
     });
   });
 
