@@ -222,5 +222,26 @@ describe("Introspection Tools - Schema Diff", () => {
         changes.some((c) => c.column === "name" && c.type === "column_nullable_changed"),
       ).toBe(true);
     });
+
+    it("should normalize case/whitespace on 'current', parse JSON snapshot strings, and infer sections from partial snapshots", async () => {
+      const partialSnap = (await tools.get("sqlite_schema_snapshot")?.({
+        sections: ["tables"],
+      })) as { snapshot: Record<string, unknown> };
+
+      const res = (await tools.get("sqlite_schema_diff")?.({
+        baseline: JSON.stringify(partialSnap),
+        target: "  CURRENT  ",
+        excludeSystem: true,
+      })) as {
+        success: boolean;
+        sections: Record<string, unknown>;
+        summary: { totalChanges: number; severity: string };
+      };
+
+      expect(res.success).toBe(true);
+      expect(Object.keys(res.sections)).toEqual(["tables"]);
+      expect(res.summary.totalChanges).toBe(0);
+      expect(res.summary.severity).toBe("none");
+    });
   });
 });

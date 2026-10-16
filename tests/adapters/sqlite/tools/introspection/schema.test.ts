@@ -758,6 +758,21 @@ describe("Introspection Schema Tools", () => {
       };
       expect(coveredRes.success).toBe(true);
       expect(coveredRes.findings).toHaveLength(0);
+
+      // User tables with _mcp_ in the middle should not be excluded as internal _mcp_* tables
+      await adapter.executeWriteQuery(
+        `CREATE TABLE app_mcp_clients (id INTEGER PRIMARY KEY, __id INTEGER)`,
+      );
+      const mcpMidRes = (await tools.get("sqlite_constraint_analysis")?.({
+        target: "app_mcp_clients",
+        excludeSystem: true,
+      })) as {
+        success: boolean;
+        findings: { type: string; suggestion?: string }[];
+      };
+      expect(mcpMidRes.success).toBe(true);
+      const missingFk = mcpMidRes.findings.find((f) => f.type === "missing_fk");
+      expect(missingFk?.suggestion).toContain(`REFERENCES "parent_table"(id)`);
     });
   });
 

@@ -17,6 +17,7 @@ import {
   ConstraintAnalysisSchema,
 } from "../../../schemas/introspection.js";
 import { isSpatialiteSystemTable } from "../../schema/tables.js";
+import { stripSqlComments } from "../../../../sqlite-helpers.js";
 import { extractVirtualTableModule } from "../../virtual/helpers.js";
 import {
   mapStrictAliases,
@@ -50,7 +51,10 @@ export function createConstraintAnalysisTool(
         const input = ConstraintAnalysisSchema.parse(
           mapStrictAliases(params, {
             tableName: "table",
+            name: "table",
+            target: "table",
             check: "checks",
+            excludeSystem: "excludeSystemTables",
           }),
         );
 
@@ -80,7 +84,7 @@ export function createConstraintAnalysisTool(
           const sqlResult = await adapter.executeReadQuery(sqlQuery);
           for (const r of sqlResult.rows ?? []) {
             const sql = rowStringOrNull(r, "sql");
-            if (sql && /^\s*CREATE\s+VIRTUAL\s+TABLE\b/i.test(sql)) {
+            if (sql && /^\s*CREATE\s+VIRTUAL\s+TABLE\b/i.test(stripSqlComments(sql))) {
               const v = rowString(r, "name");
               virtualTableNames.add(v);
               const moduleName = extractVirtualTableModule(sql).toLowerCase();
@@ -108,7 +112,8 @@ export function createConstraintAnalysisTool(
         for (const t of schema.tables) {
           if (t.type === 'view') continue;
           const name = t.name;
-          if (name.includes('_mcp_')) continue;
+          const lowerName = name.toLowerCase();
+          if (lowerName.startsWith("sqlite_") || lowerName.startsWith("_mcp_")) continue;
           if (input.excludeSystemTables !== false && isSpatialiteSystemTable(name)) continue;
           if (shadowTables.has(name) || virtualTableNames.has(name)) continue;
           tables.push(name);
@@ -175,7 +180,16 @@ export function createConstraintAnalysisTool(
               }
             }
           } catch {
-            // Ignore if PRAGMA fails
+            for (const tName of tables) {
+              try {
+                const fkResult = await adapter.executeReadQuery(
+                  `PRAGMA foreign_key_list(${quoteSingleIdentifier(tName)})`,
+                );
+                fkMap.set(tName, fkResult.rows ?? []);
+              } catch {
+                // Ignore individual table errors
+              }
+            }
           }
         }
 
@@ -353,7 +367,10 @@ export function createConstraintAnalysisTool(
                 !fkColumns.has(colName.toLowerCase()) &&
                 (col.pk) === 0
               ) {
-                let inferredTable = colName.replace(/_id$/i, "").trim();
+                let inferredTable = colName
+                  .replace(/_+id$/i, "")
+                  .replace(/^_+/, "")
+                  .trim();
                 if (inferredTable === "") {
                   inferredTable = "parent_table";
                 }

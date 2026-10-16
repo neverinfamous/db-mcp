@@ -209,17 +209,44 @@ export function createSchemaDiffTool(adapter: SqliteAdapter): ToolDefinition {
             from: "baseline",
             to: "target",
             source: "baseline",
+            excludeSystem: "excludeSystemTables",
           }),
         );
         if (input.baseline === undefined || input.target === undefined) {
           throw new ValidationError("'baseline' and 'target' are required");
         }
-        const sections: DiffSection[] = input.sections ?? [
+        const allSections: DiffSection[] = [
           "tables",
           "views",
           "indexes",
           "triggers",
         ];
+        let sections: DiffSection[] = input.sections ?? allSections;
+        if (input.sections === undefined) {
+          const baseInput = input.baseline;
+          const targetInput = input.target;
+          const baseDefined =
+            baseInput !== "current"
+              ? allSections.filter((s) => baseInput[s] !== undefined)
+              : [];
+          const targetDefined =
+            targetInput !== "current"
+              ? allSections.filter((s) => targetInput[s] !== undefined)
+              : [];
+          if (baseInput !== "current" && targetInput === "current" && baseDefined.length > 0) {
+            sections = baseDefined;
+          } else if (targetInput !== "current" && baseInput === "current" && targetDefined.length > 0) {
+            sections = targetDefined;
+          } else if (
+            baseInput !== "current" &&
+            targetInput !== "current" &&
+            (baseDefined.length > 0 || targetDefined.length > 0)
+          ) {
+            sections = allSections.filter(
+              (s) => baseDefined.includes(s) || targetDefined.includes(s),
+            );
+          }
+        }
         const captureOpts = {
           sections,
           compact: false as const,

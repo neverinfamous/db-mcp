@@ -267,27 +267,41 @@ export const SchemaDiffOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
+const normalizeDiffEndpoint = (val: unknown): unknown => {
+  let resolved = val;
+  if (typeof resolved === "string") {
+    const trimmed = resolved.trim();
+    if (trimmed.toLowerCase() === "current") return "current";
+    if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+      try {
+        resolved = JSON.parse(trimmed) as unknown;
+      } catch {
+        return val;
+      }
+    }
+  }
+  if (resolved !== null && resolved !== undefined && typeof resolved === "object") {
+    if ("snapshot" in resolved) return resolved["snapshot" as keyof typeof resolved];
+    if (Array.isArray(resolved)) return resolved.length === 0 ? {} : { tables: resolved };
+  }
+  return resolved;
+};
+
 export const SchemaDiffSchema = z
   .object({
     baseline: z
-      .preprocess((val: unknown) => {
-        if (val !== null && val !== undefined && typeof val === "object") {
-          if ("snapshot" in val) return val["snapshot" as keyof typeof val];
-          if (Array.isArray(val)) return val.length === 0 ? {} : { tables: val };
-        }
-        return val;
-      }, z.union([z.literal("current"), SchemaSnapshotShape]))
+      .preprocess(
+        normalizeDiffEndpoint,
+        z.union([z.literal("current"), SchemaSnapshotShape]),
+      )
       .describe(
         "Baseline schema — 'current' to snapshot live DB, or an inline snapshot object from a previous sqlite_schema_snapshot call",
       ),
     target: z
-      .preprocess((val: unknown) => {
-        if (val !== null && val !== undefined && typeof val === "object") {
-          if ("snapshot" in val) return val["snapshot" as keyof typeof val];
-          if (Array.isArray(val)) return val.length === 0 ? {} : { tables: val };
-        }
-        return val;
-      }, z.union([z.literal("current"), SchemaSnapshotShape]))
+      .preprocess(
+        normalizeDiffEndpoint,
+        z.union([z.literal("current"), SchemaSnapshotShape]),
+      )
       .describe(
         "Target schema to compare against baseline — 'current' to snapshot live DB, or an inline snapshot object",
       ),
