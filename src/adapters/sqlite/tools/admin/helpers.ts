@@ -329,6 +329,36 @@ export function buildAdminSchemaSearchOrder(dbNames: string[]): string[] {
 }
 
 /**
+ * Validate and normalize an admin schema/database identifier, rejecting empty,
+ * whitespace-only, null-byte, or unquoted dot-bounded names.
+ */
+export function validateAdminSchemaIdentifier(schemaInput: string): string {
+  const trimmed = schemaInput.trim();
+  quoteSingleIdentifier(trimmed);
+
+  const isQuoted =
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'")) ||
+    (trimmed.startsWith("`") && trimmed.endsWith("`")) ||
+    (trimmed.startsWith("[") && trimmed.endsWith("]"));
+
+  if (!isQuoted && (trimmed.startsWith(".") || trimmed.endsWith("."))) {
+    throw new ValidationError(
+      `Invalid schema identifier "${schemaInput}": Schema name cannot start or end with an unquoted dot.`,
+      "INVALID_IDENTIFIER",
+      {
+        suggestion:
+          "Specify a valid schema name (e.g., 'main', 'temp', or an attached database alias).",
+      },
+    );
+  }
+
+  const clean = unquoteIdentifier(trimmed).trim();
+  quoteSingleIdentifier(clean);
+  return clean;
+}
+
+/**
  * Resolve a target table/index/view name and optional schema across main, temp,
  * and attached databases, supporting unquoted dotted and leading-dot identifiers.
  */
@@ -343,15 +373,15 @@ export async function resolveAdminTarget(
   dbNames: string[];
 }> {
   const rawUnquotedTarget = unquoteIdentifier(targetInput);
-  quoteSingleIdentifier(rawUnquotedTarget);
+  quoteSingleIdentifier(rawUnquotedTarget.trim());
   const parsed = parseTableReference(targetInput);
   if (parsed.schema !== undefined) {
-    quoteSingleIdentifier(parsed.table);
+    quoteSingleIdentifier(parsed.table.trim());
     if (
       parsed.schema !== "" ||
-      /^(""|''|``|\[\])\./.test(targetInput.trim())
+      /^(""|''|``|\[\]|\s*["'`[][\s]*["'`\]])\./.test(targetInput.trim())
     ) {
-      quoteSingleIdentifier(parsed.schema);
+      quoteSingleIdentifier(parsed.schema.trim());
     }
   }
 
@@ -361,8 +391,7 @@ export async function resolveAdminTarget(
   let displayTarget = targetInput;
 
   if (schemaInput !== undefined) {
-    const requestedSchema = unquoteIdentifier(schemaInput).trim();
-    quoteSingleIdentifier(requestedSchema);
+    const requestedSchema = validateAdminSchemaIdentifier(schemaInput);
     const matchedDb = dbNames.find(
       (n) => n.toLowerCase() === requestedSchema.toLowerCase(),
     );
@@ -390,20 +419,42 @@ export async function resolveAdminTarget(
         matchedDb,
         parsed.table,
       );
-      if (
-        !splitExists &&
-        (await checkAdminObjectExistsInDb(
+      if (splitExists) {
+        targetSchema = matchedDb;
+        actualTarget = parsed.table;
+      } else if (
+        await checkAdminObjectExistsInDb(
           adapter,
           matchedDb,
           rawUnquotedTarget,
-        ))
+        )
       ) {
         targetSchema =
           matchedDb.toLowerCase() === "main" ? undefined : matchedDb;
         actualTarget = rawUnquotedTarget;
       } else {
-        targetSchema = matchedDb;
-        actualTarget = parsed.table;
+        const searchOrder = buildAdminSchemaSearchOrder(dbNames);
+        let foundSchema: string | undefined;
+        for (const schemaName of searchOrder) {
+          if (
+            await checkAdminObjectExistsInDb(
+              adapter,
+              schemaName,
+              rawUnquotedTarget,
+            )
+          ) {
+            foundSchema = schemaName;
+            break;
+          }
+        }
+        if (foundSchema !== undefined) {
+          targetSchema =
+            foundSchema.toLowerCase() === "main" ? undefined : foundSchema;
+          actualTarget = rawUnquotedTarget;
+        } else {
+          targetSchema = matchedDb;
+          actualTarget = parsed.table;
+        }
       }
     } else {
       const searchOrder = buildAdminSchemaSearchOrder(dbNames);
@@ -436,7 +487,7 @@ export async function resolveAdminTarget(
       parsed.schema === "" ? rawUnquotedTarget : parsed.table;
   }
 
-  quoteSingleIdentifier(actualTarget);
+  quoteSingleIdentifier(actualTarget.trim());
 
   return {
     targetSchema,
@@ -463,9 +514,16 @@ export function enrichAdminResourceError(
           ? params.table
           : "target" in params && typeof params.target === "string"
             ? params.target
-            : "name" in params && typeof params.name === "string"
-              ? params.name
-              : undefined
+            : "index" in params && typeof params.index === "string"
+              ? params.index
+              : "indexName" in params && typeof params.indexName === "string"
+                ? params.indexName
+                : "name" in params && typeof params.name === "string"
+                  ? params.name
+                  : "collation" in params &&
+                      typeof params.collation === "string"
+                    ? params.collation
+                    : undefined
       : undefined;
 
   const schemaParam =
@@ -474,7 +532,11 @@ export function enrichAdminResourceError(
         ? params.schema
         : "database" in params && typeof params.database === "string"
           ? params.database
-          : undefined
+          : "db" in params && typeof params.db === "string"
+            ? params.db
+            : "alias" in params && typeof params.alias === "string"
+              ? params.alias
+              : undefined
       : undefined;
 
   if (response.code === "DATABASE_NOT_FOUND") {

@@ -221,7 +221,10 @@ export const ReindexSchema = z.preprocess(
       index: "target",
       indexName: "target",
       name: "target",
+      collation: "target",
       database: "schema",
+      db: "schema",
+      alias: "schema",
     }),
   z
     .object({
@@ -235,12 +238,15 @@ export const ReindexSchema = z.preprocess(
       index: reindexTargetField.optional().describe("Alias for target"),
       indexName: reindexTargetField.optional().describe("Alias for target"),
       name: reindexTargetField.optional().describe("Alias for target"),
+      collation: reindexTargetField.optional().describe("Alias for target"),
       schema: reindexSchemaField
         .optional()
         .describe(
           "Specific schema to reindex within (e.g., 'main', 'temp', or an attached database name).",
         ),
       database: reindexSchemaField.optional().describe("Alias for schema"),
+      db: reindexSchemaField.optional().describe("Alias for schema"),
+      alias: reindexSchemaField.optional().describe("Alias for schema"),
     })
     .strict(),
 );
@@ -260,9 +266,17 @@ const walSchemaField = z
   .min(1, "Schema cannot be empty")
   .max(100, "Schema name exceeds maximum allowed length of 100 characters");
 
+const stripEnumQuotes = (val: string): string =>
+  val.trim().replace(/^["'`[]|["'`\]]$/g, "").trim();
+
 const walCheckpointModeField = z.preprocess(
-  (val) => (typeof val === "string" ? val.trim().toUpperCase() : val),
+  (val) => (typeof val === "string" ? stripEnumQuotes(val).toUpperCase() : val),
   z.enum(["PASSIVE", "FULL", "RESTART", "TRUNCATE"]),
+);
+
+const walActionField = z.preprocess(
+  (val) => (typeof val === "string" ? stripEnumQuotes(val).toLowerCase() : val),
+  z.enum(["status", "enable", "disable", "checkpoint"]),
 );
 
 export const WalSchema = z.preprocess(
@@ -270,7 +284,9 @@ export const WalSchema = z.preprocess(
     resolveAliases(val, {
       database: "schema",
       alias: "schema",
+      db: "schema",
       mode: "checkpointMode",
+      operation: "action",
     }),
   z
     .object({
@@ -281,14 +297,11 @@ export const WalSchema = z.preprocess(
         ),
       database: walSchemaField.optional().describe("Alias for schema"),
       alias: walSchemaField.optional().describe("Alias for schema"),
-      action: z
-        .preprocess(
-          (val) => (typeof val === "string" ? val.trim().toLowerCase() : val),
-          z.enum(["status", "enable", "disable", "checkpoint"]),
-        )
-        .describe(
-          "WAL action: 'status' = check journal_mode, 'enable' = switch to WAL, 'disable' = switch to DELETE (default journal mode), 'checkpoint' = force WAL checkpoint",
-        ),
+      db: walSchemaField.optional().describe("Alias for schema"),
+      action: walActionField.describe(
+        "WAL action: 'status' = check journal_mode, 'enable' = switch to WAL, 'disable' = switch to DELETE (default journal mode), 'checkpoint' = force WAL checkpoint",
+      ),
+      operation: walActionField.optional().describe("Alias for action"),
       checkpointMode: walCheckpointModeField
         .optional()
         .default("PASSIVE")

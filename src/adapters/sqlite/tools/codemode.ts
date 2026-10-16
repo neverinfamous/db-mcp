@@ -458,14 +458,24 @@ function wrapReadonlyGuards(
           } else if (
             typeof arg0 === "object" &&
             arg0 !== null &&
-            !Array.isArray(arg0) &&
-            "action" in arg0
+            !Array.isArray(arg0)
           ) {
-            action = arg0.action;
+            if ("action" in arg0 && arg0.action !== undefined) {
+              action = arg0.action;
+            } else if ("operation" in arg0 && arg0.operation !== undefined) {
+              action = arg0.operation;
+            }
           }
         }
-        const isWrite =
-          typeof action !== "string" || action.toLowerCase().trim() !== "status";
+        const normalizedAction =
+          typeof action === "string"
+            ? action
+                .trim()
+                .replace(/^["'`[]|["'`\]]$/g, "")
+                .trim()
+                .toLowerCase()
+            : "";
+        const isWrite = normalizedAction !== "status";
         if (isWrite) {
           return Promise.resolve({
             success: false,

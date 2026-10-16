@@ -18,6 +18,7 @@ import {
 } from "../../../../utils/index.js";
 import { WalSchema, WalOutputSchema } from "../../schemas/admin.js";
 import { rowNumber, rowString } from "../../../../utils/row-accessors.js";
+import { validateAdminSchemaIdentifier } from "./helpers.js";
 
 export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
   return {
@@ -36,7 +37,7 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
 
         const cleanSchema =
           input.schema !== undefined
-            ? unquoteIdentifier(input.schema).trim()
+            ? validateAdminSchemaIdentifier(input.schema)
             : undefined;
         const prefix =
           cleanSchema !== undefined
@@ -127,10 +128,18 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
               rowString(disableResult.rows?.[0], "journal_mode", "unknown");
 
             if (newMode !== "delete") {
+              const reason =
+                newMode === "memory"
+                  ? "In-memory databases always use 'memory' journal mode and do not support file-based DELETE or WAL modes."
+                  : "Ensure there are no active connections blocking the change.";
+              const suggestion =
+                newMode === "memory"
+                  ? "Verify that the target database is a file-backed database rather than ':memory:'."
+                  : "Close active transactions or connections before disabling WAL.";
               throw new ValidationError(
-                `Failed to disable WAL mode. The database returned journal mode: '${newMode}'. Ensure there are no active connections blocking the change.`,
+                `Failed to disable WAL mode. The database returned journal mode: '${newMode}'. ${reason}`,
                 "VALIDATION_ERROR",
-                { suggestion: "Close active transactions or connections before disabling WAL." }
+                { suggestion },
               );
             }
 
@@ -225,9 +234,11 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
               ? params.schema
               : "database" in params && typeof params.database === "string"
                 ? params.database
-                : "alias" in params && typeof params.alias === "string"
-                  ? params.alias
-                  : undefined
+                : "db" in params && typeof params.db === "string"
+                  ? params.db
+                  : "alias" in params && typeof params.alias === "string"
+                    ? params.alias
+                    : undefined
             : undefined;
         if (response.category === "resource" && rawSchema !== undefined) {
           const clean = unquoteIdentifier(rawSchema).trim();

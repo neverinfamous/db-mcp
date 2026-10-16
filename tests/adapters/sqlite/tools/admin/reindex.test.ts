@@ -159,7 +159,7 @@ describe("Admin Tools - Reindex", () => {
       expect(noTarget.code).toBe("VALIDATION_ERROR");
     });
 
-    it("should reject quoted empty and trailing-dot identifiers with VALIDATION_ERROR", async () => {
+    it("should reject quoted empty, quoted whitespace, and trailing-dot identifiers with VALIDATION_ERROR", async () => {
       const r1 = (await tools.get("sqlite_reindex")?.({
         target: '""',
       })) as { success: boolean; code: string };
@@ -171,6 +171,66 @@ describe("Admin Tools - Reindex", () => {
       })) as { success: boolean; code: string };
       expect(r2.success).toBe(false);
       expect(r2.code).toBe("VALIDATION_ERROR");
+
+      const r3 = (await tools.get("sqlite_reindex")?.({
+        target: '"   "',
+      })) as { success: boolean; code: string };
+      expect(r3.success).toBe(false);
+      expect(r3.code).toBe("VALIDATION_ERROR");
+
+      const r4 = (await tools.get("sqlite_reindex")?.({
+        target: '""."test_table"',
+      })) as { success: boolean; code: string };
+      expect(r4.success).toBe(false);
+      expect(r4.code).toBe("VALIDATION_ERROR");
+
+      const r5 = (await tools.get("sqlite_reindex")?.({
+        target: "test_table",
+        schema: "main.",
+      })) as { success: boolean; code: string };
+      expect(r5.success).toBe(false);
+      expect(r5.code).toBe("VALIDATION_ERROR");
+    });
+
+    it("should support collation, db, and alias parameters and literal schema-prefixed table names", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "main.dot_reindex" (id INTEGER PRIMARY KEY, val TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "temp.in_main_reindex" (id INTEGER PRIMARY KEY, val TEXT)',
+      );
+
+      const rMainDot = (await tools.get("sqlite_reindex")?.({
+        target: "main.dot_reindex",
+      })) as { success: boolean; sql: string };
+      expect(rMainDot.success).toBe(true);
+      expect(rMainDot.sql).toBe('REINDEX "main.dot_reindex"');
+
+      const rTempInMain = (await tools.get("sqlite_reindex")?.({
+        target: "temp.in_main_reindex",
+      })) as { success: boolean; sql: string };
+      expect(rTempInMain.success).toBe(true);
+      expect(rTempInMain.sql).toBe('REINDEX "temp.in_main_reindex"');
+
+      const rCollation = (await tools.get("sqlite_reindex")?.({
+        collation: "NOCASE",
+      })) as { success: boolean; sql: string };
+      expect(rCollation.success).toBe(true);
+      expect(rCollation.sql).toBe('REINDEX "NOCASE"');
+
+      const rDb = (await tools.get("sqlite_reindex")?.({
+        target: "test_table",
+        db: "main",
+      })) as { success: boolean; sql: string };
+      expect(rDb.success).toBe(true);
+      expect(rDb.sql).toBe('REINDEX "main"."test_table"');
+
+      const rAlias = (await tools.get("sqlite_reindex")?.({
+        target: "test_table",
+        alias: "main",
+      })) as { success: boolean; sql: string };
+      expect(rAlias.success).toBe(true);
+      expect(rAlias.sql).toBe('REINDEX "main"."test_table"');
     });
   });
 });

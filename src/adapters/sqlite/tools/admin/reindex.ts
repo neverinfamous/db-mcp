@@ -15,13 +15,13 @@ import {
   formatHandlerError,
   ValidationError,
 } from "../../../../utils/errors/index.js";
-import {
-  quoteSingleIdentifier,
-  unquoteIdentifier,
-  parseTableReference,
-} from "../../../../utils/index.js";
-import { rowString } from "../../../../utils/row-accessors.js";
+import { quoteSingleIdentifier } from "../../../../utils/index.js";
 import { ReindexSchema, ReindexOutputSchema } from "../../schemas/admin.js";
+import {
+  enrichAdminResourceError,
+  resolveAdminTarget,
+  validateAdminSchemaIdentifier,
+} from "./helpers.js";
 
 export function createReindexTool(adapter: SqliteAdapter): ToolDefinition {
   return {
@@ -40,10 +40,8 @@ export function createReindexTool(adapter: SqliteAdapter): ToolDefinition {
 
         if (input.schema !== undefined) {
           try {
-            const requestedSchema = unquoteIdentifier(input.schema).trim();
-            quoteSingleIdentifier(requestedSchema);
+            validateAdminSchemaIdentifier(input.schema);
           } catch (e: unknown) {
-            if (e instanceof ValidationError) throw e;
             throw new ValidationError(
               e instanceof Error ? e.message : String(e),
               "VALIDATION_ERROR",
@@ -65,121 +63,23 @@ export function createReindexTool(adapter: SqliteAdapter): ToolDefinition {
         let sql: string;
         let displayTarget = input.target;
         if (input.target) {
-          let rawUnquotedTarget: string;
-          let parsed: { schema?: string; table: string };
+          let targetSchema: string | undefined;
+          let actualTarget: string;
           try {
-            rawUnquotedTarget = unquoteIdentifier(input.target);
-            quoteSingleIdentifier(rawUnquotedTarget);
-            parsed = parseTableReference(input.target);
-            if (parsed.schema !== undefined) {
-              quoteSingleIdentifier(parsed.table);
-              if (parsed.schema !== "") {
-                quoteSingleIdentifier(parsed.schema);
-              }
-            }
+            const resolved = await resolveAdminTarget(
+              adapter,
+              input.target,
+              input.schema,
+            );
+            targetSchema = resolved.targetSchema;
+            actualTarget = resolved.actualTarget;
+            displayTarget = resolved.displayTarget;
           } catch (e: unknown) {
-            if (e instanceof ValidationError) throw e;
             throw new ValidationError(
               e instanceof Error ? e.message : String(e),
               "VALIDATION_ERROR",
               { suggestion: "Specify a valid table or index name" },
             );
-          }
-
-          let dbNames: string[] = ["main", "temp"];
-          try {
-            const dbsResult = await adapter.executeQuery("PRAGMA database_list");
-            const names = dbsResult.rows
-              ? dbsResult.rows
-                  .map((r: Record<string, unknown>) => rowString(r, "name"))
-                  .filter(Boolean)
-              : [];
-            if (names.length > 0) {
-              dbNames = names;
-            }
-          } catch {
-            // fallback to ["main", "temp"]
-          }
-
-          let targetSchema: string | undefined;
-          let actualTarget: string;
-
-          if (input.schema !== undefined) {
-            const requestedSchema = unquoteIdentifier(input.schema).trim();
-            const matchedDb = dbNames.find(
-              (n) => n.toLowerCase() === requestedSchema.toLowerCase(),
-            );
-            targetSchema = matchedDb ?? requestedSchema;
-            if (
-              parsed.schema?.toLowerCase() === requestedSchema.toLowerCase()
-            ) {
-              let literalExists = false;
-              if (matchedDb !== undefined) {
-                try {
-                  const prefix = `${quoteSingleIdentifier(matchedDb)}.`;
-                  const check = await adapter.executeReadQuery(
-                    `SELECT 1 FROM ${prefix}sqlite_master WHERE type IN ('table', 'index', 'view') AND name = ? COLLATE NOCASE`,
-                    [rawUnquotedTarget],
-                  );
-                  literalExists = (check.rows?.length ?? 0) > 0;
-                } catch {
-                  // ignore
-                }
-              }
-              actualTarget = literalExists ? rawUnquotedTarget : parsed.table;
-            } else {
-              actualTarget = rawUnquotedTarget;
-              displayTarget = `${requestedSchema}.${input.target}`;
-            }
-          } else if (parsed.schema !== undefined && parsed.schema !== "") {
-            const matchedDb = dbNames.find(
-              (n) => n.toLowerCase() === parsed.schema?.toLowerCase(),
-            );
-            if (matchedDb !== undefined) {
-              targetSchema = matchedDb;
-              actualTarget = parsed.table;
-            } else {
-              const searchOrder: string[] = [];
-              if (dbNames.includes("temp")) searchOrder.push("temp");
-              if (dbNames.includes("main")) searchOrder.push("main");
-              for (const name of dbNames) {
-                if (name !== "temp" && name !== "main") {
-                  searchOrder.push(name);
-                }
-              }
-
-              let foundSchema: string | undefined;
-              for (const schemaName of searchOrder) {
-                try {
-                  const prefix = `${quoteSingleIdentifier(schemaName)}.`;
-                  const check = await adapter.executeReadQuery(
-                    `SELECT 1 FROM ${prefix}sqlite_master WHERE type IN ('table', 'index', 'view') AND name = ? COLLATE NOCASE`,
-                    [rawUnquotedTarget],
-                  );
-                  if ((check.rows?.length ?? 0) > 0) {
-                    foundSchema = schemaName;
-                    break;
-                  }
-                } catch {
-                  // ignore
-                }
-              }
-
-              if (foundSchema !== undefined) {
-                targetSchema =
-                  foundSchema.toLowerCase() === "main"
-                    ? undefined
-                    : foundSchema;
-                actualTarget = rawUnquotedTarget;
-              } else {
-                targetSchema = parsed.schema;
-                actualTarget = parsed.table;
-              }
-            }
-          } else {
-            targetSchema = undefined;
-            actualTarget =
-              parsed.schema === "" ? rawUnquotedTarget : parsed.table;
           }
 
           const quotedTarget = targetSchema
@@ -203,55 +103,7 @@ export function createReindexTool(adapter: SqliteAdapter): ToolDefinition {
         };
       } catch (error: unknown) {
         const response = formatHandlerError(error);
-
-        const target =
-          typeof params === "object" && params !== null
-            ? "target" in params && typeof params.target === "string"
-              ? params.target
-              : "table" in params && typeof params.table === "string"
-                ? params.table
-                : "tableName" in params && typeof params.tableName === "string"
-                  ? params.tableName
-                  : "index" in params && typeof params.index === "string"
-                    ? params.index
-                    : "indexName" in params &&
-                        typeof params.indexName === "string"
-                      ? params.indexName
-                      : "name" in params && typeof params.name === "string"
-                        ? params.name
-                        : undefined
-            : undefined;
-
-        const schemaParam =
-          typeof params === "object" && params !== null
-            ? "schema" in params && typeof params.schema === "string"
-              ? params.schema
-              : "database" in params && typeof params.database === "string"
-                ? params.database
-                : undefined
-            : undefined;
-
-        if (response.category === "resource") {
-          if (response.code === "DATABASE_NOT_FOUND") {
-            const dbResource =
-              schemaParam !== undefined
-                ? unquoteIdentifier(schemaParam).trim()
-                : target !== undefined
-                  ? parseTableReference(target).schema
-                  : undefined;
-            if (dbResource !== undefined && dbResource !== "") {
-              response.details = {
-                ...response.details,
-                resourceName: dbResource,
-              };
-            }
-          } else if (target !== undefined) {
-            response.details = {
-              ...response.details,
-              resourceName: target,
-            };
-          }
-        }
+        enrichAdminResourceError(response, params);
         return { ...response, sql: "" };
       }
     },
