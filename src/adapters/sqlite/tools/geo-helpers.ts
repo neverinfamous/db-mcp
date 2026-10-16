@@ -13,18 +13,11 @@ import {
   quoteSingleIdentifier,
   unquoteIdentifier,
 } from "../../../utils/identifiers.js";
-import {
-  ResourceNotFoundError,
-  ValidationError,
-} from "../../../utils/errors/index.js";
+import { ResourceNotFoundError, ValidationError } from "../../../utils/errors/index.js";
 import { validateTableExists } from "./column-validation.js";
 
 /** Earth radius in supported distance units */
-export const EARTH_RADIUS = {
-  km: 6371,
-  miles: 3959,
-  meters: 6371000,
-} as const;
+export const EARTH_RADIUS = { km: 6371, miles: 3959, meters: 6371000 } as const;
 
 /** Approximate km per degree of latitude */
 export const KM_PER_DEGREE_LAT = 111;
@@ -58,17 +51,9 @@ export function haversineDistance(
 /**
  * Validate and narrow a numeric coordinate parameter.
  */
-export function requireCoordinate(
-  value: number | undefined,
-  name: string,
-  min: number,
-  max: number,
-): number {
+export function requireCoordinate(value: number | undefined, name: string, min: number, max: number): number {
   if (value === undefined || !Number.isFinite(value)) {
-    throw new ValidationError(
-      `Invalid ${name}: value is not a valid number.`,
-      "GEO_INVALID_COORDINATES",
-    );
+    throw new ValidationError(`Invalid ${name}: value is not a valid number.`, "GEO_INVALID_COORDINATES");
   }
   if (value < min || value > max) {
     throw new ValidationError(
@@ -82,15 +67,9 @@ export function requireCoordinate(
 /**
  * Validate and narrow a required numeric parameter (no range check).
  */
-export function requireNumber(
-  value: number | undefined,
-  name: string,
-): number {
+export function requireNumber(value: number | undefined, name: string): number {
   if (value === undefined || !Number.isFinite(value)) {
-    throw new ValidationError(
-      `Invalid ${name}: value is not a valid number.`,
-      "GEO_INVALID_COORDINATES",
-    );
+    throw new ValidationError(`Invalid ${name}: value is not a valid number.`, "GEO_INVALID_COORDINATES");
   }
   return value;
 }
@@ -100,27 +79,18 @@ export function requireNumber(
  * Rejects empty/whitespace strings, hex literals, booleans, null/undefined,
  * NaN/Infinity, and out-of-range coordinates.
  */
-export function parseCoordinateValue(
-  raw: unknown,
-  min: number,
-  max: number,
-): number | null {
+export function parseCoordinateValue(raw: unknown, min: number, max: number): number | null {
   let num: number;
   if (typeof raw === "number") {
     num = raw;
   } else if (typeof raw === "string") {
     const trimmed = raw.trim();
-    if (!DECIMAL_NUMBER_REGEX.test(trimmed)) {
-      return null;
-    }
+    if (!DECIMAL_NUMBER_REGEX.test(trimmed)) return null;
     num = Number(trimmed);
   } else {
     return null;
   }
-  if (!Number.isFinite(num) || num < min || num > max) {
-    return null;
-  }
-  return num;
+  return !Number.isFinite(num) || num < min || num > max ? null : num;
 }
 
 /**
@@ -138,37 +108,22 @@ export function numericCoordSqlFilter(safeCol: string): string {
  * Throws InvalidIdentifierError (mapped to INVALID_IDENTIFIER) on empty,
  * whitespace-only, trailing-dot, empty-schema, or null-byte identifiers.
  */
-export function validateGeoIdentifierSyntax(
-  identifier: string,
-  kind: "table" | "column",
-): void {
+export function validateGeoIdentifierSyntax(identifier: string, kind: "table" | "column"): void {
   const rawUnquoted = unquoteIdentifier(identifier);
   if (rawUnquoted.trim() === "") {
-    throw new InvalidIdentifierError(
-      identifier,
-      `${kind === "table" ? "Table" : "Column"} name cannot be empty`,
-    );
+    throw new InvalidIdentifierError(identifier, `${kind === "table" ? "Table" : "Column"} name cannot be empty`);
   }
   quoteSingleIdentifier(rawUnquoted);
 
   const parsed = parseTableReference(identifier);
   if (parsed.schema !== undefined) {
     if (parsed.table.trim() === "") {
-      throw new InvalidIdentifierError(
-        identifier,
-        `${kind === "table" ? "Table" : "Column"} name cannot be empty`,
-      );
+      throw new InvalidIdentifierError(identifier, `${kind === "table" ? "Table" : "Column"} name cannot be empty`);
     }
     quoteSingleIdentifier(parsed.table);
-    if (
-      parsed.schema !== "" ||
-      /^(""|''|``|\[\])\./.test(identifier.trim())
-    ) {
+    if (parsed.schema !== "" || /^(""|''|``|\[\])\./.test(identifier.trim())) {
       if (parsed.schema.trim() === "") {
-        throw new InvalidIdentifierError(
-          identifier,
-          "Qualifier name cannot be empty",
-        );
+        throw new InvalidIdentifierError(identifier, "Qualifier name cannot be empty");
       }
       quoteSingleIdentifier(parsed.schema);
     }
@@ -208,18 +163,13 @@ export async function resolveGeoTableAndColumns(
   if (returnColumns !== undefined) {
     for (const col of returnColumns) {
       const trimmedCol = col.trim();
-      if (
-        trimmedCol !== "*" &&
-        (!includeCoordColsInSelect || trimmedCol.toLowerCase() !== "distance")
-      ) {
+      if (trimmedCol !== "*" && (!includeCoordColsInSelect || trimmedCol.toLowerCase() !== "distance")) {
         validateGeoIdentifierSyntax(col, "column");
       }
     }
   }
   if (conditionColumns !== undefined) {
-    for (const col of conditionColumns) {
-      validateGeoIdentifierSyntax(col, "column");
-    }
+    for (const col of conditionColumns) validateGeoIdentifierSyntax(col, "column");
   }
 
   const tableCheck = await validateTableExists(adapter, tableName);
@@ -241,15 +191,10 @@ export async function resolveGeoTableAndColumns(
 
   const colMap = new Map<string, string>();
   try {
-    const pragmaResult = await adapter.executeReadQuery(
-      pragmaQuery,
-      pragmaParams,
-    );
+    const pragmaResult = await adapter.executeReadQuery(pragmaQuery, pragmaParams);
     for (const row of pragmaResult.rows ?? []) {
       const colName = row["name"];
-      if (typeof colName === "string") {
-        colMap.set(colName.toLowerCase(), colName);
-      }
+      if (typeof colName === "string") colMap.set(colName.toLowerCase(), colName);
     }
   } catch {
     // Fallback to describeTable below
@@ -258,11 +203,53 @@ export async function resolveGeoTableAndColumns(
   if (colMap.size === 0) {
     try {
       const desc = await adapter.describeTable(tableName);
-      for (const col of desc.columns ?? []) {
-        colMap.set(col.name.toLowerCase(), col.name);
-      }
+      for (const col of desc.columns ?? []) colMap.set(col.name.toLowerCase(), col.name);
     } catch {
       // Ignore describeTable fallback error
+    }
+  }
+
+  let hasImplicitRowid: boolean | null = null;
+  const checkImplicitRowid = async (): Promise<boolean> => {
+    if (hasImplicitRowid !== null) return hasImplicitRowid;
+    try {
+      await adapter.executeReadQuery(`SELECT rowid FROM ${safeTable} LIMIT 0`);
+      hasImplicitRowid = true;
+    } catch {
+      hasImplicitRowid = false;
+    }
+    return hasImplicitRowid;
+  };
+
+  const allColRefs = [
+    latColumn,
+    lonColumn,
+    ...(returnColumns ?? []).filter((c) => c.trim() !== "*" && (!includeCoordColsInSelect || c.trim().toLowerCase() !== "distance")),
+    ...(conditionColumns ?? []),
+  ];
+  const tablePrefix = `${resolvedTable.toLowerCase()}.`;
+  const extractCandidate = (colRef: string): { candidate: string; validQualifier: boolean } => {
+    const rawUnquoted = unquoteIdentifier(colRef);
+    if (rawUnquoted.toLowerCase().startsWith(tablePrefix) && rawUnquoted.length > tablePrefix.length) {
+      return { candidate: unquoteIdentifier(rawUnquoted.slice(tablePrefix.length)), validQualifier: true };
+    }
+    const colParsed = parseTableReference(colRef.trim());
+    if (colParsed.schema !== undefined && colParsed.schema !== "") {
+      return {
+        candidate: colParsed.schema.toLowerCase() === resolvedTable.toLowerCase() ? colParsed.table : rawUnquoted,
+        validQualifier: colParsed.schema.toLowerCase() === resolvedTable.toLowerCase(),
+      };
+    }
+    return { candidate: colParsed.schema === "" ? rawUnquoted : colParsed.table, validQualifier: true };
+  };
+
+  for (const ref of allColRefs) {
+    const rawUnquoted = unquoteIdentifier(ref);
+    if (colMap.has(rawUnquoted.toLowerCase())) continue;
+    const { candidate, validQualifier } = extractCandidate(ref);
+    if (validQualifier && !colMap.has(candidate.toLowerCase()) && /^(rowid|_rowid_|oid)$/i.test(candidate.trim())) {
+      await checkImplicitRowid();
+      break;
     }
   }
 
@@ -271,41 +258,24 @@ export async function resolveGeoTableAndColumns(
     const directMatch =
       colMap.get(rawUnquoted.toLowerCase()) ??
       colMap.get(unquoteIdentifier(colRef.trim()).trim().toLowerCase());
-    if (directMatch !== undefined) {
-      return directMatch;
-    }
+    if (directMatch !== undefined) return directMatch;
 
-    const colParsed = parseTableReference(colRef.trim());
-    if (
-      colParsed.schema !== undefined &&
-      colParsed.schema !== "" &&
-      colParsed.schema.toLowerCase() === resolvedTable.toLowerCase()
-    ) {
-      const tableQualMatch =
-        colMap.get(colParsed.table.toLowerCase()) ??
-        colMap.get(colParsed.table.trim().toLowerCase());
-      if (tableQualMatch !== undefined) {
-        return tableQualMatch;
+    const { candidate, validQualifier } = extractCandidate(colRef);
+    if (validQualifier) {
+      const qualMatch = colMap.get(candidate.toLowerCase()) ?? colMap.get(candidate.trim().toLowerCase());
+      if (qualMatch !== undefined) return qualMatch;
+      if (hasImplicitRowid === true && /^(rowid|_rowid_|oid)$/i.test(candidate.trim())) {
+        return candidate.trim().toLowerCase();
       }
     }
 
-    const reportedCol =
-      colParsed.schema !== undefined &&
-      colParsed.schema !== "" &&
-      colParsed.schema.toLowerCase() !== resolvedTable.toLowerCase()
-        ? rawUnquoted
-        : colParsed.schema === ""
-          ? rawUnquoted
-          : colParsed.table;
-
     throw new ResourceNotFoundError(
-      `Column '${reportedCol}' not found in table '${tableName}'`,
+      `Column '${candidate}' not found in table '${tableName}'`,
       "COLUMN_NOT_FOUND",
       {
-        suggestion:
-          "Column not found. Use sqlite_describe_table to see available columns.",
+        suggestion: "Column not found. Use sqlite_describe_table to see available columns.",
         resourceType: "column",
-        resourceName: reportedCol,
+        resourceName: candidate,
       },
     );
   };
@@ -316,9 +286,7 @@ export async function resolveGeoTableAndColumns(
   const safeLonCol = quoteSingleIdentifier(actualLonKey);
 
   if (conditionColumns !== undefined) {
-    for (const col of conditionColumns) {
-      resolveActualColumn(col);
-    }
+    for (const col of conditionColumns) resolveActualColumn(col);
   }
 
   let selectCols = "*";
@@ -330,15 +298,10 @@ export async function resolveGeoTableAndColumns(
     const colsToResolve = includeCoordColsInSelect
       ? nonWildcardCols.filter((c) => c.trim().toLowerCase() !== "distance")
       : nonWildcardCols;
-    const resolvedReturnActual = colsToResolve.map((c) =>
-      resolveActualColumn(c),
-    );
+    const resolvedReturnActual = colsToResolve.map((c) => resolveActualColumn(c));
     const hasWildcard = returnColumns.some((c) => c.trim() === "*");
     if (!hasWildcard) {
-      const requestedLower = new Set(
-        resolvedReturnActual.map((c) => c.toLowerCase()),
-      );
-
+      const requestedLower = new Set(resolvedReturnActual.map((c) => c.toLowerCase()));
       const colsToSelect = includeCoordColsInSelect
         ? [...resolvedReturnActual, actualLatKey, actualLonKey]
         : resolvedReturnActual;
@@ -353,10 +316,22 @@ export async function resolveGeoTableAndColumns(
           const lower = col.toLowerCase();
           if (!seenLower.has(lower)) {
             seenLower.add(lower);
-            selectActual.push(quoteSingleIdentifier(col));
+            const q = quoteSingleIdentifier(col);
+            selectActual.push(colMap.has(lower) ? q : `${q} AS ${q}`);
           }
         }
         selectCols = selectActual.join(", ");
+      }
+    } else {
+      const implicitRowidCols = resolvedReturnActual.filter((c) => !colMap.has(c.toLowerCase()));
+      if (implicitRowidCols.length > 0) {
+        selectCols = [
+          "*",
+          ...implicitRowidCols.map((c) => {
+            const q = quoteSingleIdentifier(c);
+            return `${q} AS ${q}`;
+          }),
+        ].join(", ");
       }
     }
   }
@@ -382,14 +357,40 @@ export async function resolveGeoTableAndColumns(
  * Normalize parameter aliases for sqlite_geo_distance.
  */
 export function resolveGeoDistanceAliases(params: unknown): unknown {
-  return resolveAliases(params, {
+  const aliased = resolveAliases(params, {
     latitude1: "lat1",
     longitude1: "lon1",
     lng1: "lon1",
     latitude2: "lat2",
     longitude2: "lon2",
     lng2: "lon2",
+    units: "unit",
   });
+  if (typeof aliased === "object" && aliased !== null && !Array.isArray(aliased)) {
+    const rec = { ...(aliased as Record<string, unknown>) };
+    const extractPt = (pt: unknown): [unknown, unknown] | null => {
+      if (Array.isArray(pt) && pt.length >= 2) return [pt[0], pt[1]];
+      if (typeof pt === "object" && pt !== null) {
+        const p = pt as Record<string, unknown>;
+        const lat = p["lat"] ?? p["latitude"];
+        const lon = p["lon"] ?? p["lng"] ?? p["longitude"];
+        if (lat !== undefined || lon !== undefined) return [lat, lon];
+      }
+      return null;
+    };
+    const p1 = extractPt(rec["point1"] ?? rec["from"]);
+    if (p1) {
+      rec["lat1"] ??= p1[0];
+      rec["lon1"] ??= p1[1];
+    }
+    const p2 = extractPt(rec["point2"] ?? rec["to"]);
+    if (p2) {
+      rec["lat2"] ??= p2[0];
+      rec["lon2"] ??= p2[1];
+    }
+    return rec;
+  }
+  return aliased;
 }
 
 /**
@@ -405,6 +406,8 @@ export function resolveGeoTableAliases(params: unknown): unknown {
     lngCol: "lonColumn",
     lngColumn: "lonColumn",
     longitudeColumn: "lonColumn",
+    centerLatitude: "centerLat",
+    centerLongitude: "centerLon",
     centerLng: "centerLon",
     minLatitude: "minLat",
     maxLatitude: "maxLat",
@@ -418,6 +421,7 @@ export function resolveGeoTableAliases(params: unknown): unknown {
     resolution: "gridSize",
     selectColumns: "returnColumns",
     columns: "returnColumns",
+    units: "unit",
   });
   aliased = resolveAliases(aliased, {
     condition: "conditions",
@@ -425,16 +429,10 @@ export function resolveGeoTableAliases(params: unknown): unknown {
     where: "whereClause",
   });
 
-  if (
-    typeof aliased === "object" &&
-    aliased !== null &&
-    !Array.isArray(aliased)
-  ) {
+  if (typeof aliased === "object" && aliased !== null && !Array.isArray(aliased)) {
     const rec = { ...(aliased as Record<string, unknown>) };
     const isColumnName = (v: unknown): boolean =>
-      typeof v === "string" &&
-      v.trim() !== "" &&
-      !DECIMAL_NUMBER_REGEX.test(v.trim());
+      typeof v === "string" && v.trim() !== "" && !DECIMAL_NUMBER_REGEX.test(v.trim());
 
     for (const k of ["lat", "latitude"]) {
       if (rec[k] !== undefined) {
@@ -463,26 +461,16 @@ export function resolveGeoTableAliases(params: unknown): unknown {
       let isJsonObjOrArr = false;
       try {
         const parsed = JSON.parse(rec["conditions"]) as unknown;
-        isJsonObjOrArr =
-          Array.isArray(parsed) ||
-          (typeof parsed === "object" && parsed !== null);
+        isJsonObjOrArr = Array.isArray(parsed) || (typeof parsed === "object" && parsed !== null);
       } catch {
         // Raw SQL WHERE string
       }
       if (!isJsonObjOrArr) {
-        if (rec["whereClause"] === undefined) {
-          rec["whereClause"] = rec["conditions"];
-        }
+        if (rec["whereClause"] === undefined) rec["whereClause"] = rec["conditions"];
         delete rec["conditions"];
       }
-    } else if (
-      rec["whereClause"] !== undefined &&
-      typeof rec["whereClause"] === "object" &&
-      rec["whereClause"] !== null
-    ) {
-      if (rec["conditions"] === undefined) {
-        rec["conditions"] = rec["whereClause"];
-      }
+    } else if (rec["whereClause"] !== undefined && typeof rec["whereClause"] === "object" && rec["whereClause"] !== null) {
+      if (rec["conditions"] === undefined) rec["conditions"] = rec["whereClause"];
       delete rec["whereClause"];
     }
 

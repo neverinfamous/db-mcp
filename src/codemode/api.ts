@@ -3764,24 +3764,36 @@ function normalizeParams(
     (methodName === "distance" ||
       methodName === "dist" ||
       methodName === "geoDistance") &&
-    args.length >= 2 &&
-    Array.isArray(args[0]) &&
-    Array.isArray(args[1]) &&
-    args[0].length >= 2 &&
-    args[1].length >= 2
+    args.length >= 2
   ) {
-    const out: Record<string, unknown> = {
-      lat1: args[0][0],
-      lon1: args[0][1],
-      lat2: args[1][0],
-      lon2: args[1][1],
+    const extractPt = (pt: unknown): [unknown, unknown] | null => {
+      if (Array.isArray(pt) && pt.length >= 2) return [pt[0], pt[1]];
+      if (isRecord(pt)) {
+        const lat = pt["lat"] ?? pt["latitude"];
+        const lon = pt["lon"] ?? pt["lng"] ?? pt["longitude"];
+        if (lat !== undefined || lon !== undefined) return [lat, lon];
+      }
+      return null;
     };
-    if (typeof args[2] === "string") {
-      out["unit"] = args[2];
-    } else if (isRecord(args[2])) {
-      Object.assign(out, args[2]);
+    const pt1 = extractPt(args[0]);
+    const pt2 = extractPt(args[1]);
+    if (pt1 && pt2) {
+      const out: Record<string, unknown> = {
+        lat1: pt1[0],
+        lon1: pt1[1],
+        lat2: pt2[0],
+        lon2: pt2[1],
+      };
+      if (typeof args[2] === "string") {
+        out["unit"] = args[2];
+      } else if (isRecord(args[2])) {
+        Object.assign(out, args[2]);
+      }
+      return out;
     }
-    return out;
+    if (args.length === 2 && isRecord(args[0]) && typeof args[1] === "string") {
+      return { ...args[0], unit: args[1] };
+    }
   }
 
   if (
@@ -3803,11 +3815,23 @@ function normalizeParams(
       "radius",
     ];
     if (args.length > 6) {
+      const isSqlCondStr = (s: string): boolean => {
+        const t = s.trim();
+        return (
+          t.startsWith("{") ||
+          t.startsWith("[") ||
+          /[=<>!()]|\b(?:is|in|like|glob|between|and|or|not)\b/i.test(t)
+        );
+      };
       const dynamicMapping = [...baseNearby];
       const restKeys = ["unit", "limit", "returnColumns", "conditions"];
       for (let i = 6; i < args.length; i++) {
         const arg = args[i];
-        if (typeof arg === "number" && !dynamicMapping.includes("limit")) {
+        if (
+          (typeof arg === "number" ||
+            (typeof arg === "string" && /^\s*[-+]?\d+\s*$/.test(arg))) &&
+          !dynamicMapping.includes("limit")
+        ) {
           dynamicMapping.push("limit");
         } else if (
           Array.isArray(arg) &&
@@ -3816,15 +3840,21 @@ function normalizeParams(
         ) {
           dynamicMapping.push("returnColumns");
         } else if (
-          Array.isArray(arg) &&
+          (Array.isArray(arg) || isRecord(arg)) &&
           !dynamicMapping.includes("conditions")
         ) {
           dynamicMapping.push("conditions");
-        } else if (
-          typeof arg === "string" &&
-          !dynamicMapping.includes("unit")
-        ) {
-          dynamicMapping.push("unit");
+        } else if (typeof arg === "string") {
+          if (isSqlCondStr(arg) && !dynamicMapping.includes("conditions")) {
+            dynamicMapping.push("conditions");
+          } else if (!dynamicMapping.includes("unit")) {
+            dynamicMapping.push("unit");
+          } else if (!dynamicMapping.includes("conditions")) {
+            dynamicMapping.push("conditions");
+          } else {
+            const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+            if (fallback !== undefined) dynamicMapping.push(fallback);
+          }
         } else {
           const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
           if (fallback !== undefined) dynamicMapping.push(fallback);
@@ -3865,7 +3895,7 @@ function normalizeParams(
         ) {
           dynamicMapping.push("returnColumns");
         } else if (
-          (Array.isArray(arg) || typeof arg === "string") &&
+          (Array.isArray(arg) || typeof arg === "string" || isRecord(arg)) &&
           !dynamicMapping.includes("conditions")
         ) {
           dynamicMapping.push("conditions");
@@ -3900,6 +3930,7 @@ function normalizeParams(
           }
         } else if (
           (Array.isArray(arg) ||
+            isRecord(arg) ||
             (typeof arg === "string" &&
               (arg.trim() === "" || isNaN(Number(arg.trim()))))) &&
           !dynamicMapping.includes("conditions")
@@ -5340,7 +5371,58 @@ function normalizeParams(
                       "pk",
                       "primaryKey",
                     ])
-                  : new Set([
+                  : groupName === "geo" ||
+                      methodName === "nearby" ||
+                      methodName === "near" ||
+                      methodName === "geoNearby" ||
+                      methodName === "withinRadius" ||
+                      methodName === "boundingBox" ||
+                      methodName === "bbox" ||
+                      methodName === "geoBoundingBox" ||
+                      methodName === "cluster" ||
+                      methodName === "geoCluster"
+                    ? new Set([
+                        "conditions",
+                        "condition",
+                        "filter",
+                        "where",
+                        "whereClause",
+                        "unit",
+                        "units",
+                        "limit",
+                        "returnColumns",
+                        "selectColumns",
+                        "columns",
+                        "gridSize",
+                        "grid",
+                        "cellSize",
+                        "resolution",
+                        "minLat",
+                        "maxLat",
+                        "minLon",
+                        "maxLon",
+                        "minLatitude",
+                        "maxLatitude",
+                        "minLongitude",
+                        "maxLongitude",
+                        "minLng",
+                        "maxLng",
+                        "centerLat",
+                        "centerLon",
+                        "centerLng",
+                        "centerLatitude",
+                        "centerLongitude",
+                        "radius",
+                        "latColumn",
+                        "lonColumn",
+                        "latCol",
+                        "lonCol",
+                        "latitudeColumn",
+                        "longitudeColumn",
+                        "lngCol",
+                        "lngColumn",
+                      ])
+                    : new Set([
                     "conditions",
                     "condition",
                     "filter",

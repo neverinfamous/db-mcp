@@ -2235,6 +2235,139 @@ describe("codemode api", () => {
         expect.any(Object),
       );
     });
+
+    it("should disambiguate positional arguments and condition maps for geo.distance and geo.nearby", async () => {
+      const distTool: ToolDefinition = {
+        name: "sqlite_geo_distance",
+        description: "Geo distance",
+        group: "geo",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const nearbyTool: ToolDefinition = {
+        name: "sqlite_geo_nearby",
+        description: "Geo nearby",
+        group: "geo",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const api = createSqliteApi([distTool, nearbyTool]);
+      const geoApi = api.geo as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      // distance with two point objects + unit
+      await geoApi["distance"]?.(
+        { lat: 40.7128, lon: -74.006 },
+        { latitude: 34.0522, longitude: -118.2437 },
+        "miles",
+      );
+      expect(distTool.handler).toHaveBeenCalledWith(
+        {
+          lat1: 40.7128,
+          lon1: -74.006,
+          lat2: 34.0522,
+          lon2: -118.2437,
+          unit: "miles",
+        },
+        expect.any(Object),
+      );
+
+      // nearby with positional condition map containing 'type' column (should not be dropped as tool option)
+      await geoApi["nearby"]?.(
+        "test_locations",
+        "latitude",
+        "longitude",
+        48.8566,
+        2.3522,
+        10,
+        { type: "museum" },
+      );
+      expect(nearbyTool.handler).toHaveBeenCalledWith(
+        {
+          table: "test_locations",
+          latColumn: "latitude",
+          lonColumn: "longitude",
+          centerLat: 48.8566,
+          centerLon: 2.3522,
+          radius: 10,
+          conditions: [{ column: "type", operator: "=", value: "museum" }],
+        },
+        expect.any(Object),
+      );
+
+      // nearby with positional SQL whereClause string at 7th arg
+      await geoApi["nearby"]?.(
+        "test_locations",
+        "latitude",
+        "longitude",
+        48.8566,
+        2.3522,
+        10,
+        "type = 'museum'",
+      );
+      expect(nearbyTool.handler).toHaveBeenCalledWith(
+        {
+          table: "test_locations",
+          latColumn: "latitude",
+          lonColumn: "longitude",
+          centerLat: 48.8566,
+          centerLon: 2.3522,
+          radius: 10,
+          whereClause: "type = 'museum'",
+        },
+        expect.any(Object),
+      );
+
+      // nearby with positional unit + SQL whereClause string at 8th arg
+      await geoApi["nearby"]?.(
+        "test_locations",
+        "latitude",
+        "longitude",
+        48.8566,
+        2.3522,
+        10,
+        "km",
+        "type = 'museum'",
+      );
+      expect(nearbyTool.handler).toHaveBeenCalledWith(
+        {
+          table: "test_locations",
+          latColumn: "latitude",
+          lonColumn: "longitude",
+          centerLat: 48.8566,
+          centerLon: 2.3522,
+          radius: 10,
+          unit: "km",
+          whereClause: "type = 'museum'",
+        },
+        expect.any(Object),
+      );
+
+      // nearby with trailing options object { unit: "miles", limit: 5 }
+      await geoApi["nearby"]?.(
+        "test_locations",
+        "latitude",
+        "longitude",
+        48.8566,
+        2.3522,
+        10,
+        { unit: "miles", limit: 5 },
+      );
+      expect(nearbyTool.handler).toHaveBeenCalledWith(
+        {
+          table: "test_locations",
+          latColumn: "latitude",
+          lonColumn: "longitude",
+          centerLat: 48.8566,
+          centerLon: 2.3522,
+          radius: 10,
+          unit: "miles",
+          limit: 5,
+        },
+        expect.any(Object),
+      );
+    });
   });
 
   describe("getGroupMethods", () => {

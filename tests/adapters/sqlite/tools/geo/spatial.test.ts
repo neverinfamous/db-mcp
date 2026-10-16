@@ -380,5 +380,96 @@ describe("Geo Tools - Spatial", () => {
       expect(trailingRes.success).toBe(false);
       expect(trailingRes.code).toBe("INVALID_IDENTIFIER");
     });
+
+    it("should support implicit rowid, _rowid_, and oid in returnColumns and conditions", async () => {
+      const res = (await getTool().handler(
+        {
+          table: "locations",
+          latColumn: "latitude",
+          lonColumn: "longitude",
+          centerLat: 40.758,
+          centerLon: -73.985,
+          radius: 10,
+          returnColumns: ["rowid", "name"],
+          conditions: [{ column: "rowid", operator: "=", value: 1 }],
+        },
+        mockContext,
+      )) as { success: boolean; rowCount: number; results: Record<string, unknown>[] };
+      expect(res.success).toBe(true);
+      expect(res.rowCount).toBe(1);
+      expect(res.results[0]).toEqual({ rowid: 1, name: "Times Square", distance: 0 });
+
+      const wildcardRowidRes = (await getTool().handler(
+        {
+          table: "locations",
+          latColumn: "latitude",
+          lonColumn: "longitude",
+          centerLat: 40.758,
+          centerLon: -73.985,
+          radius: 1,
+          returnColumns: ["*", "rowid"],
+        },
+        mockContext,
+      )) as { success: boolean; results: Record<string, unknown>[] };
+      expect(wildcardRowidRes.success).toBe(true);
+      expect(wildcardRowidRes.results[0]).toHaveProperty("rowid", 1);
+      expect(wildcardRowidRes.results[0]).toHaveProperty("name", "Times Square");
+    });
+
+    it("should reject implicit rowid on WITHOUT ROWID tables", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE wr_geo (id INTEGER PRIMARY KEY, lat REAL, lon REAL) WITHOUT ROWID",
+      );
+      await adapter.executeWriteQuery("INSERT INTO wr_geo (id, lat, lon) VALUES (1, 40.758, -73.985)");
+
+      const res = (await getTool().handler(
+        {
+          table: "wr_geo",
+          latColumn: "lat",
+          lonColumn: "lon",
+          centerLat: 40.758,
+          centerLon: -73.985,
+          radius: 5,
+          returnColumns: ["rowid", "id"],
+        },
+        mockContext,
+      )) as { success: boolean; code: string };
+      expect(res.success).toBe(false);
+      expect(res.code).toBe("COLUMN_NOT_FOUND");
+    });
+
+    it("should resolve unquoted table-qualified columns on dotted table names", async () => {
+      await adapter.executeWriteQuery('CREATE TABLE "dot.qual" (id INTEGER PRIMARY KEY, lat REAL, lon REAL)');
+      await adapter.executeWriteQuery('INSERT INTO "dot.qual" (id, lat, lon) VALUES (1, 40.758, -73.985)');
+
+      const res = (await getTool().handler(
+        {
+          table: "dot.qual",
+          latColumn: "dot.qual.lat",
+          lonColumn: "dot.qual.lon",
+          centerLat: 40.758,
+          centerLon: -73.985,
+          radius: 5,
+          returnColumns: ["dot.qual.id"],
+        },
+        mockContext,
+      )) as { success: boolean; rowCount: number; results: Record<string, unknown>[] };
+      expect(res.success).toBe(true);
+      expect(res.rowCount).toBe(1);
+      expect(res.results[0]).toEqual({ id: 1, distance: 0 });
+    });
+
+    it("should support point1/point2 and from/to object aliases on sqlite_geo_distance", async () => {
+      const distTool = tools.find((t) => t.name === "sqlite_geo_distance");
+      if (!distTool) throw new Error("Tool sqlite_geo_distance not found");
+      const res = (await distTool.handler(
+        { from: { lat: 40.758, lon: -73.985 }, to: [40.785, -73.968], units: "miles" },
+        mockContext,
+      )) as { success: boolean; distance: number; unit: string };
+      expect(res.success).toBe(true);
+      expect(res.unit).toBe("miles");
+      expect(res.distance).toBeGreaterThan(1.5);
+    });
   });
 });
+
