@@ -344,6 +344,73 @@ describe("Admin Tools", () => {
       expect(names).toContain("idx_valid");
       expect(names).not.toContain("idx_spatial_ref_sys_test");
     });
+
+    it("should isolate cross-schema tables and indexes with identical names and support parameter aliases", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE shadow_tbl (a INTEGER, b TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        "CREATE INDEX same_idx ON shadow_tbl(a)",
+      );
+      await adapter.executeWriteQuery(
+        "CREATE TEMP TABLE shadow_tbl (x TEXT, y INTEGER)",
+      );
+      await adapter.executeWriteQuery(
+        "CREATE UNIQUE INDEX temp.same_idx ON shadow_tbl(x) WHERE y > 0",
+      );
+
+      // Query main shadow_tbl via tableName alias and schema="main"
+      const mainRes = (await tools.get("sqlite_index_stats")?.({
+        tableName: "shadow_tbl",
+        schema: "main",
+      })) as {
+        success: boolean;
+        indexes: {
+          name: string;
+          table: string;
+          unique: boolean;
+          partial: boolean;
+          columns: { name: string }[];
+        }[];
+      };
+      expect(mainRes.success).toBe(true);
+      expect(mainRes.indexes).toHaveLength(1);
+      expect(mainRes.indexes[0]?.unique).toBe(false);
+      expect(mainRes.indexes[0]?.partial).toBe(false);
+      expect(mainRes.indexes[0]?.columns.map((c) => c.name)).toEqual(["a"]);
+
+      // Query temp shadow_tbl via target alias and database="temp"
+      const tempRes = (await tools.get("sqlite_index_stats")?.({
+        target: "shadow_tbl",
+        database: "temp",
+      })) as {
+        success: boolean;
+        indexes: {
+          name: string;
+          table: string;
+          unique: boolean;
+          partial: boolean;
+          columns: { name: string }[];
+        }[];
+      };
+      expect(tempRes.success).toBe(true);
+      expect(tempRes.indexes).toHaveLength(1);
+      expect(tempRes.indexes[0]?.unique).toBe(true);
+      expect(tempRes.indexes[0]?.partial).toBe(true);
+      expect(tempRes.indexes[0]?.columns.map((c) => c.name)).toEqual(["x"]);
+
+      // Unknown schema returns DATABASE_NOT_FOUND
+      const badSchemaRes = (await tools.get("sqlite_index_stats")?.({
+        schema: "no_such_schema",
+      })) as {
+        success: boolean;
+        code?: string;
+        details?: { resourceName?: string };
+      };
+      expect(badSchemaRes.success).toBe(false);
+      expect(badSchemaRes.code).toBe("DATABASE_NOT_FOUND");
+      expect(badSchemaRes.details?.resourceName).toBe("no_such_schema");
+    });
   });
 
   describe("sqlite_pragma_compile_options", () => {

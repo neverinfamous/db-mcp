@@ -90,31 +90,43 @@ export const IntegrityCheckSchema = z.preprocess(
     .strict(),
 );
 
-export const IndexStatsSchema = z.object({
-  table: z
-    .string()
-    .trim()
-    .min(1, "Table name cannot be empty")
-    .max(100, "Table name exceeds maximum allowed length of 100 characters")
-    .optional()
-    .describe("Filter indexes by table name (default: all tables)"),
-  tableName: z
-    .string()
-    .trim()
-    .min(1, "Table name cannot be empty")
-    .max(100, "Table name exceeds maximum allowed length of 100 characters")
-    .optional()
-    .describe("Alias for table"),
-  excludeSystemIndexes: z.preprocess(
-    coerceBoolean,
-    z
-      .boolean()
-      .optional()
-      .default(true)
-  ).describe(
-    "Exclude system indexes including SpatiaLite and SQLite autoindexes (default: true). Set to false to include all indexes.",
-  ),
-}).strict();
+export const IndexStatsSchema = z.preprocess(
+  (val) =>
+    resolveAliases(val, {
+      tableName: "table",
+      target: "table",
+      name: "table",
+      database: "schema",
+      excludeSystem: "excludeSystemIndexes",
+    }),
+  z
+    .object({
+      table: integrityTableField
+        .optional()
+        .describe("Filter indexes by table name (default: all tables)"),
+      tableName: integrityTableField.optional().describe("Alias for table"),
+      target: integrityTableField.optional().describe("Alias for table"),
+      name: integrityTableField.optional().describe("Alias for table"),
+      schema: integritySchemaField
+        .optional()
+        .describe(
+          "Specific schema to query index statistics from (e.g., 'main', 'temp', or an attached database name).",
+        ),
+      database: integritySchemaField.optional().describe("Alias for schema"),
+      excludeSystemIndexes: z
+        .preprocess(
+          coerceBoolean,
+          z.boolean().optional().default(true),
+        )
+        .describe(
+          "Exclude system indexes including SpatiaLite and SQLite autoindexes (default: true). Set to false to include all indexes.",
+        ),
+      excludeSystem: z
+        .preprocess(coerceBoolean, z.boolean().optional())
+        .describe("Alias for excludeSystemIndexes"),
+    })
+    .strict(),
+);
 
 export const IntegrityCheckOutputSchema = z
   .object({

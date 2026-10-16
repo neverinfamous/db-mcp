@@ -430,6 +430,20 @@ describe("codemode api", () => {
         { table: "test_users", excludeSystemIndexes: false },
         expect.any(Object),
       );
+
+      // multi-arg -> (excludeSystemIndexes, table, schema)
+      await api.admin.indexStats(false, "test_users", "temp");
+      expect(indexStatsTool.handler).toHaveBeenCalledWith(
+        { excludeSystemIndexes: false, table: "test_users", schema: "temp" },
+        expect.any(Object),
+      );
+
+      // multi-arg -> (table, schema, excludeSystemIndexes)
+      await api.admin.indexStats("test_users", "temp", false);
+      expect(indexStatsTool.handler).toHaveBeenCalledWith(
+        { table: "test_users", schema: "temp", excludeSystemIndexes: false },
+        expect.any(Object),
+      );
     });
 
     it("should handle json.diff positional arguments", async () => {
@@ -522,6 +536,13 @@ describe("codemode api", () => {
       const res1 = await api.core.unsupportedTool("value");
       expect(res1.success).toBe(false);
       expect((res1 as any).error).toContain(
+        "Positional arguments are not supported for method: unsupportedTool",
+      );
+
+      // Should resolve with error for null positional argument
+      const resNull = await api.core.unsupportedTool(null);
+      expect(resNull.success).toBe(false);
+      expect((resNull as any).error).toContain(
         "Positional arguments are not supported for method: unsupportedTool",
       );
 

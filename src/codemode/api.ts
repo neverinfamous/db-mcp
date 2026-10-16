@@ -248,6 +248,9 @@ function normalizeParams(
       if (Array.isArray(paramMapping) && paramMapping[0] !== undefined) {
         return { [paramMapping[0]]: arg };
       }
+      throw new ValidationError(
+        `Positional arguments are not supported for method: ${methodName}. Please use an options object.`,
+      );
     }
 
     // Object arg — pass through and normalize keys
@@ -702,6 +705,21 @@ function normalizeParams(
     typeof args[0] === "boolean"
   ) {
     effectiveParamMapping = ["excludeSystemIndexes", "table"];
+  }
+  if (methodName === "indexStats" || scopedKey === "admin.indexStats") {
+    if (typeof args[0] === "boolean") {
+      effectiveParamMapping = ["excludeSystemIndexes", "table", "schema"];
+    } else if (typeof args[0] === "string" && typeof args[1] === "string") {
+      const lower1 = args[1].trim().toLowerCase();
+      if (
+        lower1 !== "true" &&
+        lower1 !== "false" &&
+        lower1 !== "1" &&
+        lower1 !== "0"
+      ) {
+        effectiveParamMapping = ["table", "schema", "excludeSystemIndexes"];
+      }
+    }
   }
   if (isCreateIndex) {
     const baseMapping =

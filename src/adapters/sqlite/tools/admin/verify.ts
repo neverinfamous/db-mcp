@@ -16,14 +16,19 @@ import {
   validateSameDirPath,
   assertSafeIoPath,
   quoteSingleIdentifier,
+  unquoteIdentifier,
 } from "../../../../utils/index.js";
 import {
   formatHandlerError,
   ValidationError,
   PermissionError,
+  ResourceNotFoundError,
 } from "../../../../utils/errors/index.js";
 import { rowNumber, rowString } from "../../../../utils/row-accessors.js";
-import { isSpatialiteSystemIndex } from "../core/index.js";
+import {
+  isSpatialiteSystemIndex,
+  isSpatialiteSystemTable,
+} from "../core/index.js";
 import { validateTableExists } from "../column-validation.js";
 import {
   VerifyBackupOutputSchema,
@@ -32,6 +37,7 @@ import {
   IndexStatsSchema,
 } from "../../schemas/admin.js";
 import { assertNoActiveTransaction } from "./backup/restore-helpers.js";
+import { getAttachedDatabaseNames, resolveAdminTarget } from "./helpers.js";
 
 export function createVerifyBackupTool(adapter: SqliteAdapter): ToolDefinition {
   return {
@@ -267,15 +273,73 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         const queryParams: unknown[] = [];
         const input = IndexStatsSchema.parse(params);
-        const targetTable = input.table ?? input.tableName;
+        const targetTable =
+          input.table ?? input.tableName ?? input.target ?? input.name;
+        const targetSchema = input.schema ?? input.database;
+
+        let validatedSchema: string | undefined;
+        if (targetSchema !== undefined) {
+          const rawSchema = unquoteIdentifier(targetSchema).trim();
+          if (rawSchema === "") {
+            quoteSingleIdentifier("");
+          }
+          quoteSingleIdentifier(rawSchema);
+          const dbNames = await getAttachedDatabaseNames(adapter);
+          const matchedDb = dbNames.find(
+            (n) => n.toLowerCase() === rawSchema.toLowerCase(),
+          );
+          if (!matchedDb) {
+            throw new ResourceNotFoundError(
+              `Database schema '${rawSchema}' does not exist`,
+              "DATABASE_NOT_FOUND",
+              {
+                suggestion:
+                  "Run sqlite_pragma_database_list to see attached databases.",
+                resourceType: "database",
+                resourceName: rawSchema,
+              },
+            );
+          }
+          validatedSchema = matchedDb;
+        }
 
         let schemas = ["main"];
         let tableNameStr: string | undefined = targetTable;
 
         if (targetTable !== undefined) {
-          const resolved = await validateTableExists(adapter, targetTable);
-          schemas = [resolved.schema];
-          tableNameStr = resolved.table;
+          if (validatedSchema !== undefined) {
+            const { actualTarget, displayTarget } = await resolveAdminTarget(
+              adapter,
+              targetTable,
+              validatedSchema,
+            );
+            const qualifiedLookup = `${quoteSingleIdentifier(validatedSchema)}.${quoteSingleIdentifier(actualTarget)}`;
+            try {
+              const resolved = await validateTableExists(
+                adapter,
+                qualifiedLookup,
+              );
+              schemas = [resolved.schema];
+              tableNameStr = resolved.table;
+            } catch {
+              throw new ResourceNotFoundError(
+                `Table '${displayTarget}' does not exist`,
+                "TABLE_NOT_FOUND",
+                {
+                  suggestion:
+                    "Table not found. Run sqlite_list_tables to see available tables.",
+                  resourceType: "table",
+                  resourceName: displayTarget,
+                },
+              );
+            }
+          } else {
+            const resolved = await validateTableExists(adapter, targetTable);
+            schemas = [resolved.schema];
+            tableNameStr = resolved.table;
+          }
+        } else if (validatedSchema !== undefined) {
+          schemas = [validatedSchema];
         } else {
           const dbsResult = await adapter.executeQuery("pragma database_list");
           schemas = (dbsResult.rows ?? []).map((row) => rowString(row, "name"));
@@ -318,12 +382,22 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
         const rawIndexes = result.rows ?? [];
         const columnsByIndex = new Map<string, { name: string; seqno: number }[]>();
         const BATCH_SIZE = 50;
-        
+        const toIndexKey = (schema: string, name: string): string =>
+          JSON.stringify([schema.toLowerCase(), name.toLowerCase()]);
+
         // Filter out system indexes first to avoid unnecessary queries
         const validIndexes = [];
         for (const row of rawIndexes) {
           const indexName = rowString(row, "name");
-          if (input.excludeSystemIndexes && (isSpatialiteSystemIndex(indexName) || indexName.toLowerCase().startsWith("sqlite_autoindex_"))) {
+          const rowTable = rowString(row, "table");
+          if (
+            input.excludeSystemIndexes &&
+            (isSpatialiteSystemIndex(indexName) ||
+              isSpatialiteSystemTable(rowTable) ||
+              indexName.toLowerCase().startsWith("sqlite_autoindex_") ||
+              (targetTable === undefined &&
+                rowTable.toLowerCase().startsWith("_mcp_")))
+          ) {
             continue;
           }
           validIndexes.push(row);
@@ -334,7 +408,8 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
           const queryParts = batch.map((row) => {
             const idxName = rowString(row, "name").replace(/'/g, "''");
             const idxSchema = rowString(row, "schema");
-            return `SELECT '${idxSchema.replace(/'/g, "''")}' as schemaName, '${idxName}' as idxName, seqno, name as colName FROM ${quoteSingleIdentifier(idxSchema)}.pragma_index_info('${idxName}')`;
+            const escapedSchema = idxSchema.replace(/'/g, "''");
+            return `SELECT '${escapedSchema}' as schemaName, '${idxName}' as idxName, seqno, name as colName FROM pragma_index_info('${idxName}', '${escapedSchema}')`;
           });
           
           if (queryParts.length === 0) continue;
@@ -344,7 +419,7 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
             for (const cRow of colResult.rows ?? []) {
               const idxName = rowString(cRow, "idxName");
               const schemaName = rowString(cRow, "schemaName");
-              const key = JSON.stringify([schemaName, idxName]);
+              const key = toIndexKey(schemaName, idxName);
               let cols = columnsByIndex.get(key);
               if (!cols) {
                 cols = [];
@@ -366,7 +441,7 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
                 const infoRes = await adapter.executeQuery(
                   `PRAGMA ${quoteSingleIdentifier(idxSchema)}.index_info(${quoteSingleIdentifier(idxName)})`
                 );
-                const key = JSON.stringify([idxSchema, idxName]);
+                const key = toIndexKey(idxSchema, idxName);
                 const cols = (infoRes.rows ?? []).map((col) => {
                   const cName = col["name"];
                   return {
@@ -386,7 +461,10 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
         for (const row of validIndexes) {
           const tblSchema = rowString(row, "schema");
           const tblName = rowString(row, "table");
-          tablesMap.set(JSON.stringify([tblSchema, tblName]), [tblSchema, tblName]);
+          tablesMap.set(
+            JSON.stringify([tblSchema.toLowerCase(), tblName.toLowerCase()]),
+            [tblSchema, tblName],
+          );
         }
         const tableEntries = Array.from(tablesMap.values());
 
@@ -395,7 +473,8 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
           const batch = tableEntries.slice(i, i + BATCH_SIZE);
           const queryParts = batch.map(([tblSchema, tableName]) => {
             const tName = tableName.replace(/'/g, "''");
-            return `SELECT '${tblSchema.replace(/'/g, "''")}' as schemaName, name, "unique", partial FROM ${quoteSingleIdentifier(tblSchema)}.pragma_index_list('${tName}')`;
+            const escapedSchema = tblSchema.replace(/'/g, "''");
+            return `SELECT '${escapedSchema}' as schemaName, name, "unique", partial FROM pragma_index_list('${tName}', '${escapedSchema}')`;
           });
           
           if (queryParts.length === 0) continue;
@@ -404,7 +483,7 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
             const listResult = await adapter.executeQuery(queryParts.join(" UNION ALL "));
             for (const lRow of listResult.rows ?? []) {
               const schemaName = rowString(lRow, "schemaName");
-              const key = JSON.stringify([schemaName, lRow["name"]]);
+              const key = toIndexKey(schemaName, rowString(lRow, "name"));
               indexMetadata.set(key, {
                 unique: Boolean(lRow["unique"]),
                 partial: Boolean(lRow["partial"])
@@ -416,7 +495,7 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
               try {
                 const res = await adapter.executeQuery(`PRAGMA ${quoteSingleIdentifier(tblSchema)}.index_list(${quoteSingleIdentifier(tableName)})`);
                 for (const lRow of res.rows ?? []) {
-                  const key = JSON.stringify([tblSchema, lRow["name"]]);
+                  const key = toIndexKey(tblSchema, rowString(lRow, "name"));
                   indexMetadata.set(key, {
                     unique: Boolean(lRow["unique"]),
                     partial: Boolean(lRow["partial"])
@@ -433,7 +512,7 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
           const indexName = rowString(row, "name");
           const tableName = rowString(row, "table");
           const schemaName = rowString(row, "schema");
-          const key = JSON.stringify([schemaName, indexName]);
+          const key = toIndexKey(schemaName, indexName);
           
           const meta = indexMetadata.get(key) ?? { unique: false, partial: false };
 
