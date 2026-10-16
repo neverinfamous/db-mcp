@@ -1578,7 +1578,7 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
   optimize: ["table", "reindex", "analyze"],
   reindex: ["target", "schema"],
   wal: ["action", "checkpointMode", "schema"],
-  analyze: "table",
+  analyze: ["table", "schema"],
   backup: "targetPath",
   restore: ["sourcePath", "allowTriggers"],
   verifyBackup: "backupPath",

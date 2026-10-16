@@ -205,6 +205,9 @@ export function formatHandlerError(
       } else if (nodeErr.code === "EISDIR") {
         category = ErrorCategory.VALIDATION;
         code = "IS_DIRECTORY";
+      } else if (nodeErr.code === "EBUSY") {
+        category = ErrorCategory.CONFLICT;
+        code = "RESOURCE_BUSY";
       }
     }
 

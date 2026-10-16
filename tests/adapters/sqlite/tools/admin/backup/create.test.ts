@@ -132,6 +132,41 @@ describe("Admin Tools - Backup Create & Vacuum Into", () => {
         await adapter.rawQuery("ROLLBACK");
       }
     });
+
+    it("should accept outputPath, filePath, filepath, and path parameter aliases", async () => {
+      const res = (await tools.get("sqlite_backup")?.({
+        filePath: backupTarget,
+      })) as { success: boolean; path?: string };
+      expect(res.success).toBe(true);
+      expect(res.path).toBe(backupTarget);
+    });
+
+    it("should reject non-database file extensions (.sql, .csv)", async () => {
+      const sqlTarget = path.resolve(process.cwd(), "tmp", "backup_bad.sql");
+      const res = (await tools.get("sqlite_backup")?.({
+        targetPath: sqlTarget,
+      })) as { success: boolean; code?: string };
+      expect(res.success).toBe(false);
+      expect(res.code).toBe("INVALID_DATABASE_FILE");
+    });
+
+    it("should reject backing up over a currently attached database file", async () => {
+      await tools.get("sqlite_backup")?.({ targetPath: backupTarget });
+      await tools.get("sqlite_attach_database")?.({
+        filepath: backupTarget,
+        alias: "attached_bak",
+      });
+      try {
+        const res = (await tools.get("sqlite_backup")?.({
+          targetPath: backupTarget,
+        })) as { success: boolean; code?: string; error?: string };
+        expect(res.success).toBe(false);
+        expect(res.code).toBe("VALIDATION_ERROR");
+        expect(res.error).toContain("attached database file");
+      } finally {
+        await tools.get("sqlite_detach_database")?.({ alias: "attached_bak" });
+      }
+    });
   });
 
   describe("sqlite_analyze dotted table names", () => {
@@ -144,6 +179,33 @@ describe("Admin Tools - Backup Create & Vacuum Into", () => {
       })) as { success: boolean; message?: string };
       expect(res.success).toBe(true);
       expect(res.message).toBe("Table 'dot.test' analyzed");
+    });
+
+    it("should analyze leading-dot tables, dotted temp tables, and support tableName/target/schema aliases", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TABLE ".lead_analyze" (id INTEGER PRIMARY KEY, val TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        'CREATE TEMP TABLE "dot.temp_analyze" (id INTEGER PRIMARY KEY, val TEXT)',
+      );
+
+      const leadRes = (await tools.get("sqlite_analyze")?.({
+        tableName: ".lead_analyze",
+      })) as { success: boolean; message?: string };
+      expect(leadRes.success).toBe(true);
+      expect(leadRes.message).toBe("Table '.lead_analyze' analyzed");
+
+      const tempDotRes = (await tools.get("sqlite_analyze")?.({
+        target: "dot.temp_analyze",
+      })) as { success: boolean; message?: string };
+      expect(tempDotRes.success).toBe(true);
+      expect(tempDotRes.message).toBe("Table 'dot.temp_analyze' analyzed");
+
+      const schemaOnlyRes = (await tools.get("sqlite_analyze")?.({
+        schema: "main",
+      })) as { success: boolean; message?: string };
+      expect(schemaOnlyRes.success).toBe(true);
+      expect(schemaOnlyRes.message).toBe("Table 'main' analyzed");
     });
 
     it("should include target table in details.resourceName when schema does not exist", async () => {

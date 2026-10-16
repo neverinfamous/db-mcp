@@ -105,6 +105,48 @@ export function createBackupTool(adapter: SqliteAdapter): ToolDefinition {
         };
       }
 
+      if (/\.(sql|csv|tsv)$/i.test(resolvedPath)) {
+        return {
+          ...formatHandlerError(
+            new ValidationError(
+              "Target file must be a SQLite database file (.db, .sqlite, or .sqlite3).",
+              "INVALID_DATABASE_FILE",
+              {
+                suggestion:
+                  "Specify a target path ending in .db, .sqlite, or .sqlite3, or use sqlite_dump for SQL text exports.",
+              },
+            ),
+          ),
+          path: input.targetPath,
+        };
+      }
+
+      try {
+        const dbListResult = await adapter.executeReadQuery("PRAGMA database_list");
+        for (const row of dbListResult.rows ?? []) {
+          const attachedFile = rowString(row, "file");
+          if (attachedFile) {
+            const resolvedAttached = nodePath.resolve(attachedFile);
+            const matchesAttached =
+              process.platform === "win32"
+                ? resolvedPath.toLowerCase() === resolvedAttached.toLowerCase()
+                : resolvedPath === resolvedAttached;
+            if (matchesAttached) {
+              return {
+                ...formatHandlerError(
+                  new ValidationError(
+                    "Cannot backup to a currently attached database file. Detach it first or specify a different target path.",
+                  ),
+                ),
+                path: input.targetPath,
+              };
+            }
+          }
+        }
+      } catch {
+        // Ignore if PRAGMA database_list is unavailable
+      }
+
       try {
         const fs = await import("node:fs/promises");
         

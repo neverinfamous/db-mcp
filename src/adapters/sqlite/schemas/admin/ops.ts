@@ -14,15 +14,47 @@ const coerceBoolean = (val: unknown): unknown => {
   return val;
 };
 
-export const AnalyzeSchema = z.object({
-  table: z
-    .string()
-    .trim()
-    .min(1, "Table name cannot be empty")
-    .max(100, "Table name exceeds maximum allowed length of 100 characters")
-    .optional()
-    .describe("Specific table to analyze (default: all)"),
-}).strict();
+const analyzeTableField = z
+  .string()
+  .trim()
+  .min(1, "Table name cannot be empty")
+  .max(100, "Table name exceeds maximum allowed length of 100 characters");
+
+const analyzeSchemaField = z
+  .string()
+  .trim()
+  .min(1, "Schema cannot be empty")
+  .max(100, "Schema name exceeds maximum allowed length of 100 characters");
+
+export const AnalyzeSchema = z.preprocess(
+  (val) =>
+    resolveAliases(val, {
+      tableName: "table",
+      target: "table",
+      index: "table",
+      indexName: "table",
+      name: "table",
+      database: "schema",
+    }),
+  z
+    .object({
+      table: analyzeTableField
+        .optional()
+        .describe("Specific table or index to analyze (default: all)"),
+      tableName: analyzeTableField.optional().describe("Alias for table"),
+      target: analyzeTableField.optional().describe("Alias for table"),
+      index: analyzeTableField.optional().describe("Alias for table"),
+      indexName: analyzeTableField.optional().describe("Alias for table"),
+      name: analyzeTableField.optional().describe("Alias for table"),
+      schema: analyzeSchemaField
+        .optional()
+        .describe(
+          "Specific schema to analyze within (e.g., 'main', 'temp', or an attached database name).",
+        ),
+      database: analyzeSchemaField.optional().describe("Alias for schema"),
+    })
+    .strict(),
+);
 
 export const OptimizeSchema = z.object({
   table: z.string().trim().min(1, "Table name cannot be empty").max(100, "Table name exceeds maximum allowed length of 100 characters").optional().describe("Specific table to optimize"),

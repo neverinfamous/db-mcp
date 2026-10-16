@@ -2,9 +2,30 @@ import { z } from "zod";
 import { ErrorResponseFields } from "../../../../utils/errors/error-response-fields.js";
 import { resolveAliases } from "../../types.js";
 
-export const BackupSchema = z.object({
-  targetPath: z.string().trim().min(1, "Target path cannot be empty").max(1024, "Path exceeds maximum allowed length of 1024 characters").describe("Path for backup file"),
-}).strict();
+const backupPathField = z
+  .string()
+  .trim()
+  .min(1, "Target path cannot be empty")
+  .max(1024, "Path exceeds maximum allowed length of 1024 characters");
+
+export const BackupSchema = z.preprocess(
+  (val) =>
+    resolveAliases(val, {
+      outputPath: "targetPath",
+      filePath: "targetPath",
+      filepath: "targetPath",
+      path: "targetPath",
+    }),
+  z
+    .object({
+      targetPath: backupPathField.describe("Path for backup file"),
+      outputPath: backupPathField.optional().describe("Alias for targetPath"),
+      filePath: backupPathField.optional().describe("Alias for targetPath"),
+      filepath: backupPathField.optional().describe("Alias for targetPath"),
+      path: backupPathField.optional().describe("Alias for targetPath"),
+    })
+    .strict(),
+);
 
 const coerceBoolean = (val: unknown): unknown => {
   if (typeof val === "string") {
