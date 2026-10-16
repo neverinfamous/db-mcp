@@ -2,6 +2,7 @@ import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import { unquoteIdentifier } from "../../../../utils/identifiers.js";
+import { isRecord } from "../../../../utils/type-guards.js";
 
 const coerceNumber = (val: unknown): unknown => {
   if (typeof val === "string") {
@@ -161,22 +162,46 @@ export const AnalyzeJsonSchemaSchema = z.object({
   ),
 });
 
+const coerceIndexItem = (item: unknown): unknown => {
+  if (typeof item === "string") {
+    return { path: item };
+  }
+  if (isRecord(item)) {
+    const normalized: Record<string, unknown> = { ...item };
+    if (!("path" in normalized) || normalized["path"] === undefined) {
+      const aliasPath =
+        normalized["jsonPath"] ??
+        normalized["field"] ??
+        normalized["expr"] ??
+        normalized["expression"] ??
+        normalized["column"];
+      if (aliasPath !== undefined) {
+        normalized["path"] = aliasPath;
+      }
+    }
+    if (
+      (!("name" in normalized) || normalized["name"] === undefined) &&
+      normalized["indexName"] !== undefined
+    ) {
+      normalized["name"] = normalized["indexName"];
+    }
+    return normalized;
+  }
+  return item;
+};
+
 const coerceCollectionIndexes = (val: unknown): unknown => {
   if (typeof val === "string") {
     return [{ path: val }];
   }
-  if (
-    typeof val === "object" &&
-    val !== null &&
-    !Array.isArray(val) &&
-    "path" in val
-  ) {
-    return [val];
+  if (isRecord(val)) {
+    const coerced = coerceIndexItem(val);
+    if (isRecord(coerced) && "path" in coerced) {
+      return [coerced];
+    }
   }
   if (Array.isArray(val)) {
-    return val.map((item: unknown) =>
-      typeof item === "string" ? { path: item } : item,
-    );
+    return val.map((item: unknown) => coerceIndexItem(item));
   }
   return val;
 };

@@ -226,6 +226,43 @@ describe("JSON Schema Tools", () => {
       expect(hexSample.success).toBe(false);
       expect(hexSample.code).toBe("VALIDATION_ERROR");
     });
+
+    it("should count JSON5 and non-finite numbers (1e999 / Infinity) as errors", async () => {
+      await adapter.executeWriteQuery("DELETE FROM documents");
+      await adapter.executeWriteQuery(
+        `INSERT INTO documents (id, data) VALUES
+         (1, '{unquoted: 1}'),
+         (2, '{"trailing": 1,}'),
+         (3, '{"inf": 1e999}'),
+         (4, 1e999)`,
+      );
+
+      const allInvalid = (await tools.get("sqlite_json_analyze_schema")?.({
+        table: "documents",
+        column: "data",
+      })) as { success: boolean; code: string };
+      expect(allInvalid.success).toBe(false);
+      expect(allInvalid.code).toBe("MALFORMED_JSON");
+
+      await adapter.executeWriteQuery(
+        `INSERT INTO documents (id, data) VALUES (5, '{"ok": true}')`,
+      );
+      const mixedRes = (await tools.get("sqlite_json_analyze_schema")?.({
+        table: "documents",
+        column: "data",
+      })) as {
+        success: boolean;
+        schema: {
+          sampleSize: number;
+          errorCount: number;
+          properties: Record<string, { type: string }>;
+        };
+      };
+      expect(mixedRes.success).toBe(true);
+      expect(mixedRes.schema.sampleSize).toBe(5);
+      expect(mixedRes.schema.errorCount).toBe(4);
+      expect(mixedRes.schema.properties["ok"]?.type).toBe("boolean");
+    });
   });
 
   describe("sqlite_create_json_collection", () => {
@@ -379,6 +416,36 @@ describe("JSON Schema Tools", () => {
       })) as { success: boolean; code: string };
       expect(badBool.success).toBe(false);
       expect(badBool.code).toBe("VALIDATION_ERROR");
+    });
+
+    it("should reject wildcard, negative array, and append index paths, and whitespace-only identifier segments", async () => {
+      for (const badPath of ["$.items[*].name", "$.items[-1]", "$.items[#]"]) {
+        const res = (await tools.get("sqlite_create_json_collection")?.({
+          tableName: "bad_idx_path_col",
+          indexes: [{ path: badPath }],
+        })) as { success: boolean; code: string };
+        expect(res.success).toBe(false);
+        expect(res.code).toBe("INVALID_JSON_PATH");
+      }
+
+      for (const badTable of [".   ", "main.   ", '"   ".tbl']) {
+        const res = (await tools.get("sqlite_create_json_collection")?.({
+          tableName: badTable,
+        })) as { success: boolean; code: string };
+        expect(res.success).toBe(false);
+        expect(res.code).toBe("INVALID_IDENTIFIER");
+      }
+
+      const aliasIdxRes = (await tools.get("sqlite_create_json_collection")?.({
+        tableName: "alias_idx_col",
+        paths: [
+          { jsonPath: "$.type", indexName: "idx_custom_type" },
+          { field: '$."a[*]b"' },
+        ],
+      })) as { success: boolean; indexCount: number; sql: string[] };
+      expect(aliasIdxRes.success).toBe(true);
+      expect(aliasIdxRes.indexCount).toBe(2);
+      expect(aliasIdxRes.sql[1]).toContain('"idx_custom_type"');
     });
   });
 });

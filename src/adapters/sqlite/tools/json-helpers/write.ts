@@ -797,6 +797,11 @@ export function createJsonCollectionTool(
           withTimestamps: "timestamps",
           includeTimestamps: "timestamps",
           index: "indexes",
+          paths: "indexes",
+          indexPaths: "indexes",
+          index_paths: "indexes",
+          path: "indexes",
+          jsonPath: "indexes",
         });
         input = CreateJsonCollectionSchema.parse(aliasedParams);
       } catch (error: unknown) {
@@ -816,11 +821,17 @@ export function createJsonCollectionTool(
 
         const parsed = parseTableReference(input.tableName);
         if (parsed.schema !== undefined) {
+          if (parsed.table.trim() === "") {
+            quoteSingleIdentifier("");
+          }
           quoteSingleIdentifier(parsed.table);
           if (
             parsed.schema !== "" ||
             /^(""|''|``|\[\])\./.test(input.tableName.trim())
           ) {
+            if (parsed.schema.trim() === "") {
+              quoteSingleIdentifier("");
+            }
             quoteSingleIdentifier(parsed.schema);
           }
         }
@@ -901,6 +912,28 @@ export function createJsonCollectionTool(
           const seenPaths = new Set<string>();
           for (const idx of input.indexes) {
             validateJsonPath(idx.path);
+            const unquotedPath = idx.path.replace(
+              /\."(?:[^"\\]|\\.)*"|\.'(?:[^'\\]|\\.)*'/g,
+              "",
+            );
+            if (unquotedPath.includes("[*]")) {
+              throw new ValidationError(
+                "SQLite json_extract index expressions do not support wildcard '[*]' paths. Specify a concrete array index like $[0] or a scalar path.",
+                "INVALID_JSON_PATH",
+              );
+            }
+            if (/\[-\d+\]/.test(unquotedPath)) {
+              throw new ValidationError(
+                "SQLite json_extract index expressions do not support negative array indices like $[-1]. Use $[#-1] to index from the end of an array.",
+                "INVALID_JSON_PATH",
+              );
+            }
+            if (unquotedPath.includes("[#]")) {
+              throw new ValidationError(
+                "SQLite json_extract index expressions do not support '[#]' append paths. Use $[#-1] to reference the last element of an array.",
+                "INVALID_JSON_PATH",
+              );
+            }
             if (seenPaths.has(idx.path)) {
               throw new ValidationError(
                 `Duplicate index path provided: '${idx.path}'`,

@@ -45,6 +45,7 @@ import {
 
 import { Buffer } from "node:buffer";
 import { isRecord } from "../../../../utils/type-guards.js";
+import { findInvalidJsonJsValue } from "../json-operations/helpers.js";
 
 function resolveConditionsPolymorphism(params: unknown): unknown {
   if (!isRecord(params)) return params;
@@ -682,11 +683,15 @@ export function createAnalyzeJsonSchemaTool(
         const aliasedParams = resolveAliases(params, {
           tableName: "table",
           name: "table",
+          collection: "table",
           columnName: "column",
           col: "column",
+          jsonColumn: "column",
+          dataColumn: "column",
           limit: "sampleSize",
           sample: "sampleSize",
           maxRows: "sampleSize",
+          sample_size: "sampleSize",
         });
         input = AnalyzeJsonSchemaSchema.parse(aliasedParams);
       } catch (error: unknown) {
@@ -709,7 +714,9 @@ export function createAnalyzeJsonSchemaTool(
         const safeColumn = quoteTableColumn(input.column, resolvedTarget.table);
         await validateColumnExists(adapter, input.table, input.column);
 
-        const isValidExpr = isJsonbSupported() ? `json_error_position(${safeColumn}) = 0` : `json_valid(${safeColumn}) = 1`;
+        const isValidExpr = isJsonbSupported()
+          ? `json_valid(${safeColumn}, 9) = 1`
+          : `json_valid(${safeColumn}) = 1`;
 
         // Sample rows - safely handle both text JSON and JSONB blobs without aborting on malformed blobs
         const sql = `SELECT CASE WHEN ${isValidExpr} THEN json(${safeColumn}) ELSE NULL END as json_data, ${isValidExpr} as is_valid FROM ${safeTable} LIMIT ${input.sampleSize}`;
@@ -754,6 +761,10 @@ export function createAnalyzeJsonSchemaTool(
 
             if (parsed === null) {
               nullCount++;
+              continue;
+            }
+            if (findInvalidJsonJsValue(parsed) !== null) {
+              errorCount++;
               continue;
             }
 

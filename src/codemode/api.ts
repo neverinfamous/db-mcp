@@ -699,7 +699,7 @@ function normalizeParams(
 
   // Array mapping — map positional args to named params
   const result: Record<string, unknown> = {};
-  const objectParams = new Set(["data", "value", "sets", "otherColumns", "mergeData", "metadata", "json", "filterPaths", "parameters", "params", "additionalData", "conditions", "baseline", "target"]);
+  const objectParams = new Set(["data", "value", "sets", "otherColumns", "mergeData", "metadata", "json", "filterPaths", "parameters", "params", "additionalData", "conditions", "baseline", "target", "indexes"]);
 
   let effectiveParamMapping = paramMapping;
   if (
@@ -4611,6 +4611,31 @@ function normalizeParams(
         !dynamicMapping.includes("indexes")
       ) {
         dynamicMapping.push("indexes");
+      } else if (
+        isRecord(arg) &&
+        ("path" in arg ||
+          "jsonPath" in arg ||
+          "field" in arg ||
+          "expr" in arg ||
+          "expression" in arg) &&
+        !(
+          "tableName" in arg ||
+          "table" in arg ||
+          "collection" in arg ||
+          "idColumn" in arg ||
+          "idCol" in arg ||
+          "dataColumn" in arg ||
+          "dataCol" in arg ||
+          "timestamps" in arg ||
+          "timestamp" in arg ||
+          "withTimestamps" in arg ||
+          "includeTimestamps" in arg ||
+          "indexes" in arg ||
+          "index" in arg
+        ) &&
+        !dynamicMapping.includes("indexes")
+      ) {
+        dynamicMapping.push("indexes");
       } else if (typeof arg === "string") {
         const nextStr = stringKeys.find((k) => !dynamicMapping.includes(k));
         if (nextStr !== undefined) {
@@ -5191,6 +5216,32 @@ function normalizeParams(
       // If the expected parameter is not typically an object, treat this as the options object
       if (key === undefined || !objectParams.has(key)) {
         break; // Stop positional mapping, handle as options
+      }
+      if (key === "indexes") {
+        const isSingleIndexObj =
+          ("path" in arg ||
+            "jsonPath" in arg ||
+            "field" in arg ||
+            "expr" in arg ||
+            "expression" in arg) &&
+          !(
+            "tableName" in arg ||
+            "table" in arg ||
+            "collection" in arg ||
+            "idColumn" in arg ||
+            "idCol" in arg ||
+            "dataColumn" in arg ||
+            "dataCol" in arg ||
+            "timestamps" in arg ||
+            "timestamp" in arg ||
+            "withTimestamps" in arg ||
+            "includeTimestamps" in arg ||
+            "indexes" in arg ||
+            "index" in arg
+          );
+        if (!isSingleIndexObj) {
+          break; // It contains tool options rather than a single index definition
+        }
       }
       if (key === "metadata" && "metadata" in arg) {
         const argKeys = Object.keys(arg);
