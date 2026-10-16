@@ -20,6 +20,8 @@ import { write } from "../../../../utils/annotations.js";
 import {
   validateIdentifier,
   sanitizeIdentifier,
+  parseTableReference,
+  unquoteIdentifier,
 } from "../../../../utils/index.js";
 import {
   CreateSpatialTableSchema,
@@ -36,6 +38,35 @@ import { resolveAliases } from "../../../sqlite/types.js";
 import { rowString, rowNumber, rowNumberOrNull } from "../../../../utils/row-accessors.js";
 
 const RESERVED_SPATIAL_COLUMNS = new Set(["id", "rowid", "_rowid_", "oid"]);
+
+function normalizeSpatialTableName(raw: string): string {
+  const trimmed = raw.trim();
+  const parsedRef = parseTableReference(trimmed);
+  if (parsedRef.schema !== undefined) {
+    if (parsedRef.schema.toLowerCase() === "main") {
+      return parsedRef.table;
+    }
+    return trimmed;
+  }
+  const unquoted = unquoteIdentifier(trimmed);
+  if (unquoted !== trimmed && unquoted.trim() !== "") {
+    return unquoted;
+  }
+  return trimmed;
+}
+
+function normalizeSpatialColumnName(raw: string, tableName: string): string {
+  const trimmed = raw.trim();
+  const parsedRef = parseTableReference(trimmed);
+  if (parsedRef.schema?.toLowerCase() === tableName.toLowerCase()) {
+    return parsedRef.table;
+  }
+  const unquoted = unquoteIdentifier(trimmed);
+  if (unquoted !== trimmed && unquoted.trim() !== "") {
+    return unquoted;
+  }
+  return trimmed;
+}
 
 /**
  * Create spatial table
@@ -69,9 +100,15 @@ export function createSpatialTableTool(
 
         ensureSpatialite(adapter);
 
+        const tableName = normalizeSpatialTableName(input.tableName);
+        const geometryColumn = normalizeSpatialColumnName(
+          input.geometryColumn,
+          tableName,
+        );
+
         // Use canonical identifier validation (CWE-89 remediation)
         try {
-          validateIdentifier(input.tableName);
+          validateIdentifier(tableName);
         } catch (e) {
           return {
             success: false,
@@ -95,7 +132,7 @@ export function createSpatialTableTool(
 
         // Validate geometry column name (CWE-89 remediation — M-1a)
         try {
-          validateIdentifier(input.geometryColumn);
+          validateIdentifier(geometryColumn);
         } catch (e) {
           return {
             success: false,
@@ -106,10 +143,10 @@ export function createSpatialTableTool(
           };
         }
 
-        if (RESERVED_SPATIAL_COLUMNS.has(input.geometryColumn.toLowerCase())) {
+        if (RESERVED_SPATIAL_COLUMNS.has(geometryColumn.toLowerCase())) {
           return {
             success: false,
-            error: `Geometry column cannot be named '${input.geometryColumn}' as it is reserved for the primary key or SQLite rowid.`,
+            error: `Geometry column cannot be named '${geometryColumn}' as it is reserved for the primary key or SQLite rowid.`,
             code: "VALIDATION_ERROR",
             category: "validation" as const,
             recoverable: false,
@@ -136,14 +173,15 @@ export function createSpatialTableTool(
         // Validate and build additional column definitions early
         const columns = ["id INTEGER PRIMARY KEY AUTOINCREMENT"];
         const seenColumns = new Set<string>(RESERVED_SPATIAL_COLUMNS);
-        seenColumns.add(input.geometryColumn.toLowerCase());
+        seenColumns.add(geometryColumn.toLowerCase());
         
         for (const col of input.additionalColumns) {
-          const lowerName = col.name.toLowerCase();
+          const colName = normalizeSpatialColumnName(col.name, tableName);
+          const lowerName = colName.toLowerCase();
           if (seenColumns.has(lowerName)) {
             return {
               success: false,
-              error: `Additional column name '${col.name}' is a duplicate or conflicts with reserved names.`,
+              error: `Additional column name '${colName}' is a duplicate or conflicts with reserved names.`,
               code: "VALIDATION_ERROR",
               category: "validation" as const,
               recoverable: false,
@@ -151,7 +189,7 @@ export function createSpatialTableTool(
           }
           seenColumns.add(lowerName);
           try {
-            validateIdentifier(col.name);
+            validateIdentifier(colName);
           } catch (e) {
             return {
               success: false,
@@ -176,13 +214,13 @@ export function createSpatialTableTool(
             };
           }
           
-          columns.push(`${sanitizeIdentifier(col.name)} ${colTypeRaw}`);
+          columns.push(`${sanitizeIdentifier(colName)} ${colTypeRaw}`);
         }
 
-        // Check if table or view already exists (case-insensitive to match SQLite behavior)
+        // Check if table or view already exists in main schema (case-insensitive to match SQLite behavior)
         const existsCheck = await adapter.executeReadQuery(
           `SELECT name, type FROM sqlite_master WHERE type IN ('table', 'view') AND LOWER(name)=LOWER(?)`,
-          [input.tableName],
+          [tableName],
         );
         const alreadyExists =
           existsCheck.rows != null && existsCheck.rows.length > 0;
@@ -191,7 +229,7 @@ export function createSpatialTableTool(
         if (alreadyExists && existingObjType === "view") {
           return {
             success: false,
-            error: `Cannot create spatial table '${input.tableName}' because a view already exists with that name.`,
+            error: `Cannot create spatial table '${tableName}' because a view already exists with that name.`,
             code: "VIEW_ALREADY_EXISTS",
             category: "resource" as const,
             suggestion: "Drop the existing view first or choose a different table name.",
@@ -202,7 +240,7 @@ export function createSpatialTableTool(
         // Check spatial metadata
         const spatialCheck = await adapter.executeReadQuery(
           `SELECT f_table_name, f_geometry_column, geometry_type, srid FROM geometry_columns WHERE LOWER(f_table_name)=LOWER(?)`,
-          [input.tableName],
+          [tableName],
         );
         const spatialRows = spatialCheck.rows;
 
@@ -215,13 +253,29 @@ export function createSpatialTableTool(
             for (const row of spatialRows) {
               const geomCol = rowString(row, "f_geometry_column");
               existingGeomCols.push(geomCol);
-              if (geomCol.toLowerCase() === input.geometryColumn.toLowerCase()) {
+              if (geomCol.toLowerCase() === geometryColumn.toLowerCase()) {
                 matchedRow = row;
                 break;
               }
             }
             
             if (matchedRow) {
+              // Verify the geometry column ACTUALLY exists on the main table
+              // (If a column was dropped manually without DiscardGeometryColumn, metadata is orphaned)
+              const pragmaCheck = await adapter.executeReadQuery(
+                `SELECT name FROM pragma_table_info(?, 'main') WHERE LOWER(name) = LOWER(?)`,
+                [tableName, geometryColumn]
+              );
+              if (!pragmaCheck.rows || pragmaCheck.rows.length === 0) {
+                return {
+                  success: false,
+                  error: `Table '${tableName}' exists and has orphaned spatial metadata for column '${geometryColumn}'. Please clean up geometry_columns first.`,
+                  code: "VALIDATION_ERROR",
+                  category: "validation" as const,
+                  recoverable: false,
+                };
+              }
+
               const existingSrid = rowNumber(matchedRow, "srid");
               const rawTypeInt = rowNumberOrNull(matchedRow, "geometry_type");
               const typeInt = rawTypeInt ?? 1;
@@ -242,7 +296,7 @@ export function createSpatialTableTool(
               if (existingSrid !== input.srid) {
                 return formatHandlerError(
                   new Error(
-                    `Table '${input.tableName}' already exists with SRID ${existingSrid} for column '${input.geometryColumn}', which differs from requested SRID ${input.srid}.`,
+                    `Table '${tableName}' already exists with SRID ${existingSrid} for column '${geometryColumn}', which differs from requested SRID ${input.srid}.`,
                   ),
                 );
               }
@@ -250,7 +304,7 @@ export function createSpatialTableTool(
               if (rawTypeInt !== null && existingGeomType !== geometryType) {
                 return formatHandlerError(
                   new Error(
-                    `Table '${input.tableName}' already exists with geometry type ${existingGeomType} for column '${input.geometryColumn}', which differs from requested type ${geometryType}.`,
+                    `Table '${tableName}' already exists with geometry type ${existingGeomType} for column '${geometryColumn}', which differs from requested type ${geometryType}.`,
                   ),
                 );
               }
@@ -258,33 +312,17 @@ export function createSpatialTableTool(
               if (rawTypeInt !== null && normalizeDim(existingDim) !== normalizeDim(dimension)) {
                 return formatHandlerError(
                   new Error(
-                    `Table '${input.tableName}' already exists with dimension ${existingDim} for column '${input.geometryColumn}', which differs from requested dimension ${dimension}.`,
+                    `Table '${tableName}' already exists with dimension ${existingDim} for column '${geometryColumn}', which differs from requested dimension ${dimension}.`,
                   ),
                 );
-              }
-              
-              // Verify the geometry column ACTUALLY exists on the table
-              // (If a column was dropped manually without DiscardGeometryColumn, metadata is orphaned)
-              const pragmaCheck = await adapter.executeReadQuery(
-                `SELECT name FROM pragma_table_info(?) WHERE LOWER(name) = LOWER(?)`,
-                [input.tableName, input.geometryColumn]
-              );
-              if (!pragmaCheck.rows || pragmaCheck.rows.length === 0) {
-                return {
-                  success: false,
-                  error: `Table '${input.tableName}' exists and has orphaned spatial metadata for column '${input.geometryColumn}'. Please clean up geometry_columns first.`,
-                  code: "VALIDATION_ERROR",
-                  category: "validation" as const,
-                  recoverable: false,
-                };
               }
 
               return {
                 success: true,
-                message: `Spatial table '${input.tableName}' already exists`,
+                message: `Spatial table '${tableName}' already exists`,
                 alreadyExists: true,
-                tableName: input.tableName,
-                geometryColumn: input.geometryColumn,
+                tableName,
+                geometryColumn,
                 geometryType: rawTypeInt !== null && existingGeomType !== "UNKNOWN" ? existingGeomType : geometryType,
                 dimension: rawTypeInt !== null ? existingDim : dimension,
                 srid: existingSrid,
@@ -292,21 +330,39 @@ export function createSpatialTableTool(
             } else {
               return formatHandlerError(
                 new Error(
-                  `Table '${input.tableName}' already exists with geometry column(s) '${existingGeomCols.join(", ")}', which differs from requested '${input.geometryColumn}'.`,
+                  `Table '${tableName}' already exists with geometry column(s) '${existingGeomCols.join(", ")}', which differs from requested '${geometryColumn}'.`,
                 ),
               );
             }
           } else {
             return formatHandlerError(
-              new Error(`Table '${input.tableName}' already exists but is not a spatial table.`),
+              new Error(`Table '${tableName}' already exists but is not a spatial table.`),
             );
           }
         } else if (spatialRows && spatialRows.length > 0) {
           return {
             success: false,
-            error: `Table '${input.tableName}' does not exist, but orphaned spatial metadata was found in geometry_columns. Please clean up geometry_columns first.`,
+            error: `Table '${tableName}' does not exist, but orphaned spatial metadata was found in geometry_columns. Please clean up geometry_columns first.`,
             code: "VALIDATION_ERROR",
             category: "validation" as const,
+            recoverable: false,
+          };
+        }
+
+        // Guard against temp schema shadowing: SpatiaLite's AddGeometryColumn issues unqualified
+        // ALTER TABLE / CREATE TRIGGER statements which SQLite resolves against temp before main.
+        const tempConflictCheck = await adapter.executeReadQuery(
+          `SELECT name, type FROM sqlite_temp_master WHERE type IN ('table', 'view') AND LOWER(name)=LOWER(?)`,
+          [tableName],
+        );
+        if (tempConflictCheck.rows != null && tempConflictCheck.rows.length > 0) {
+          const tempType = rowString(tempConflictCheck.rows[0], "type", "table");
+          return {
+            success: false,
+            error: `Cannot create spatial table '${tableName}' because a temporary ${tempType} with that name exists in the temp schema and would shadow SpatiaLite DDL operations.`,
+            code: tempType === "view" ? "VIEW_ALREADY_EXISTS" : "TABLE_ALREADY_EXISTS",
+            category: "resource" as const,
+            suggestion: `Drop the temporary ${tempType} 'temp.${tableName}' first or choose a different table name.`,
             recoverable: false,
           };
         }
@@ -348,38 +404,53 @@ export function createSpatialTableTool(
         try {
           // Create base table
           await adapter.executeWriteQuery(
-            `CREATE TABLE ${sanitizeIdentifier(input.tableName)} (${columns.join(", ")})`,
+            `CREATE TABLE ${sanitizeIdentifier(tableName)} (${columns.join(", ")})`,
           );
 
           // Add geometry column using SpatiaLite
           // NOTE: AddGeometryColumn is a SELECT function, must use executeReadQuery
           const addResult = await adapter.executeReadQuery(
             `SELECT AddGeometryColumn(?, ?, CAST(? AS INTEGER), ?, ?) as res`,
-            [input.tableName, input.geometryColumn, input.srid, geometryType, dimension],
+            [tableName, geometryColumn, input.srid, geometryType, dimension],
           );
           
           const successVal = addResult.rows?.[0]?.["res"];
           if (successVal === 0) {
             rollbackAtomic();
+            const sridCheck = await adapter.executeReadQuery(
+              `SELECT 1 FROM spatial_ref_sys WHERE srid = ? LIMIT 1`,
+              [input.srid],
+            );
+            if (!sridCheck.rows || sridCheck.rows.length === 0) {
+              return {
+                success: false,
+                error: `Invalid SRID ${String(input.srid)}: not found in spatial_ref_sys.`,
+                code: "VALIDATION_ERROR",
+                category: "validation" as const,
+                suggestion:
+                  "Use a valid EPSG SRID from spatial_ref_sys (e.g., 4326 for WGS84, 3857 for Web Mercator, or -1 for undefined Cartesian).",
+                recoverable: false,
+              };
+            }
             return {
               success: false,
-              error: `Failed to create geometry column '${input.geometryColumn}'. Table creation rolled back.`,
+              error: `Failed to create geometry column '${geometryColumn}'. Table creation rolled back.`,
               code: "SPATIALITE_CREATE_FAILED",
               category: "internal" as const,
               recoverable: false,
             };
           }
 
-          // Verify the geometry column was created
+          // Verify the geometry column was created on main table
           const verifyResult = await adapter.executeReadQuery(
-            `SELECT name FROM pragma_table_info(?) WHERE LOWER(name) = LOWER(?)`,
-            [input.tableName, input.geometryColumn],
+            `SELECT name FROM pragma_table_info(?, 'main') WHERE LOWER(name) = LOWER(?)`,
+            [tableName, geometryColumn],
           );
           if (!verifyResult.rows || verifyResult.rows.length === 0) {
             rollbackAtomic();
             return {
               success: false,
-              error: `Failed to verify geometry column '${input.geometryColumn}'.`,
+              error: `Failed to verify geometry column '${geometryColumn}'.`,
               code: "SPATIALITE_CREATE_FAILED",
               category: "internal" as const,
               recoverable: false,
@@ -396,11 +467,11 @@ export function createSpatialTableTool(
 
         return {
           success: true,
-          message: `Spatial table '${input.tableName}' created`,
-          tableName: input.tableName,
-          geometryColumn: input.geometryColumn,
-          geometryType: geometryType,
-          dimension: dimension,
+          message: `Spatial table '${tableName}' created`,
+          tableName,
+          geometryColumn,
+          geometryType,
+          dimension,
           srid: input.srid,
         };
       } catch (error: unknown) {

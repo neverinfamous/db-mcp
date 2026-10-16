@@ -83,10 +83,13 @@ const VALID_COLUMN_TYPES = [
   "CHAR",
   "CLOB",
   "BOOLEAN",
+  "BOOL",
   "DATE",
   "DATETIME",
   "TIMESTAMP",
   "JSON",
+  "JSONB",
+  "UUID",
   "ANY",
 ] as const;
 
@@ -115,6 +118,30 @@ export const LoadSpatialiteSchema = z.object({
       .describe("Force reload if already loaded"),
   ),
 });
+
+const AdditionalColumnItemSchema = z.preprocess(
+  (raw: unknown) => {
+    if (typeof raw === "object" && raw !== null && !Array.isArray(raw)) {
+      const record: Record<string, unknown> = { ...raw };
+      if (!("name" in record)) {
+        if ("column" in record) {
+          record["name"] = record["column"];
+        } else if ("col" in record) {
+          record["name"] = record["col"];
+        }
+      }
+      if (!("type" in record) && "dataType" in record) {
+        record["type"] = record["dataType"];
+      }
+      return record;
+    }
+    return raw;
+  },
+  z.object({
+    name: z.string().describe("Column name"),
+    type: z.string().optional().default("TEXT").describe("Column data type"),
+  }),
+);
 
 export const CreateSpatialTableSchema = z.object({
   tableName: z.string().describe("Name of the spatial table to create"),
@@ -145,12 +172,7 @@ export const CreateSpatialTableSchema = z.object({
     .default("XY")
     .describe("Coordinate dimension (XY, XYZ, XYM, XYZM, 2D, 3D)"),
   additionalColumns: z
-    .array(
-      z.object({
-        name: z.string().describe("Column name"),
-        type: z.string().optional().default("TEXT").describe("Column data type"),
-      }),
-    )
+    .array(AdditionalColumnItemSchema)
     .optional()
     .default([])
     .describe("Additional non-spatial columns"),

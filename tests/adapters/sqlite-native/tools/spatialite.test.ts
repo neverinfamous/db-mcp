@@ -186,6 +186,60 @@ describe("SpatiaLite Tools", () => {
       await tools.get("sqlite_transaction_commit")?.({});
       expect(inTxRes.success).toBe(true);
       expect(inTxRes.tableName).toBe("sp_in_tx");
+
+      // 6. Identifier normalization (whitespace, outer quotes, main. prefix, table.column, additionalColumns aliases)
+      const normCreate = (await tools.get("sqlite_spatialite_create_table")?.({
+        tableName: '  "sp_normalized"  ',
+        geometryColumn: 'sp_normalized."geom"',
+        additionalColumns: [
+          { column: ' "col_jsonb" ', dataType: "JSONB" },
+          { col: "col_uuid", type: "UUID" },
+          { name: "col_bool", type: "BOOL" },
+        ],
+      })) as {
+        success: boolean;
+        tableName?: string;
+        geometryColumn?: string;
+      };
+      expect(normCreate.success).toBe(true);
+      expect(normCreate.tableName).toBe("sp_normalized");
+      expect(normCreate.geometryColumn).toBe("geom");
+
+      const normIdempotent = (await tools.get("sqlite_spatialite_create_table")?.({
+        tableName: "main.sp_normalized",
+        geometryColumn: "  geom  ",
+      })) as {
+        success: boolean;
+        alreadyExists?: boolean;
+        tableName?: string;
+      };
+      expect(normIdempotent.success).toBe(true);
+      expect(normIdempotent.alreadyExists).toBe(true);
+      expect(normIdempotent.tableName).toBe("sp_normalized");
+
+      // 7. Temp schema shadowing guard (temp table or view with same name)
+      await adapter.executeWriteQuery("CREATE TEMP VIEW sp_temp_shadow AS SELECT 1 AS a");
+      const tempViewShadow = (await tools.get("sqlite_spatialite_create_table")?.({
+        tableName: "sp_temp_shadow",
+      })) as { success: boolean; code?: string };
+      expect(tempViewShadow.success).toBe(false);
+      expect(tempViewShadow.code).toBe("VIEW_ALREADY_EXISTS");
+
+      await adapter.executeWriteQuery("CREATE TEMP TABLE sp_temp_tbl_shadow (id INTEGER)");
+      const tempTblShadow = (await tools.get("sqlite_spatialite_create_table")?.({
+        tableName: "sp_temp_tbl_shadow",
+      })) as { success: boolean; code?: string };
+      expect(tempTblShadow.success).toBe(false);
+      expect(tempTblShadow.code).toBe("TABLE_ALREADY_EXISTS");
+
+      // 8. Unrecognized SRID not in spatial_ref_sys returns VALIDATION_ERROR
+      const badSrid = (await tools.get("sqlite_spatialite_create_table")?.({
+        tableName: "sp_bad_srid",
+        srid: 999999,
+      })) as { success: boolean; code?: string; category?: string };
+      expect(badSrid.success).toBe(false);
+      expect(badSrid.code).toBe("VALIDATION_ERROR");
+      expect(badSrid.category).toBe("validation");
     });
   });
 

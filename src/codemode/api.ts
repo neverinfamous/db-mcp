@@ -3984,6 +3984,11 @@ function normalizeParams(
       "GEOMETRYCOLLECTION",
     ]);
     const validDims = new Set(["XY", "XYZ", "XYM", "XYZM", "2D", "3D"]);
+    const isNumericLikeString = (s: string): boolean =>
+      /^[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?$/.test(s) ||
+      /^0[xXbBoO][0-9a-fA-F]+$/.test(s) ||
+      /^[+-]?Infinity$/i.test(s) ||
+      /^NaN$/i.test(s);
     const dynamicMapping: string[] = ["tableName"];
     const restKeys = [
       "geometryColumn",
@@ -3998,7 +4003,7 @@ function normalizeParams(
         dynamicMapping.push("additionalColumns");
       } else if (
         (typeof arg === "number" ||
-          (typeof arg === "string" && /^[-+]?\d+$/.test(arg.trim()))) &&
+          (typeof arg === "string" && isNumericLikeString(arg.trim()))) &&
         !dynamicMapping.includes("srid")
       ) {
         dynamicMapping.push("srid");
@@ -4020,10 +4025,21 @@ function normalizeParams(
           (dynamicMapping.includes("geometryColumn") || !nextIsGeomType)
         ) {
           dynamicMapping.push("geometryType");
-        } else if (!dynamicMapping.includes("geometryColumn")) {
+        } else if (
+          !dynamicMapping.includes("geometryColumn") &&
+          !dynamicMapping.includes("geometryType") &&
+          !dynamicMapping.includes("srid") &&
+          !dynamicMapping.includes("dimension")
+        ) {
           dynamicMapping.push("geometryColumn");
-        } else if (!dynamicMapping.includes("geometryType")) {
+        } else if (
+          !dynamicMapping.includes("geometryType") &&
+          !dynamicMapping.includes("srid") &&
+          !dynamicMapping.includes("dimension")
+        ) {
           dynamicMapping.push("geometryType");
+        } else if (!dynamicMapping.includes("dimension")) {
+          dynamicMapping.push("dimension");
         } else {
           const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
           if (fallback !== undefined) dynamicMapping.push(fallback);
