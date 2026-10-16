@@ -112,7 +112,7 @@ export function validateMigrationSql(sql: string): void {
     (match, s1, s2, s3, s4, comment) => {
       if (comment !== undefined) return " ";
       
-      // If it's an identifier (s2, s3, s4), check if it references the tracking table
+      // If it's an identifier (s2, s3, s4), check if it references the tracking table or blocked functions
       if (s2 !== undefined || s3 !== undefined || s4 !== undefined) {
         const identifier = match
           .slice(1, -1)
@@ -125,10 +125,15 @@ export function validateMigrationSql(sql: string): void {
             `Migration validation failed: migration SQL cannot reference the tracking table '${MIGRATIONS_TABLE}'`
           );
         }
-        return "";
+        if (identifier === "LOAD_EXTENSION") {
+          throw new ValidationError(
+            `Migration validation failed: unauthorized command or function call (transaction control and pragmas are not allowed inside migrations)`
+          );
+        }
+        return " ";
       }
       
-      // If it's a string literal (s1), check if it references the tracking table and remove it
+      // If it's a string literal (s1), check if it references the tracking table and replace with space
       if (s1 !== undefined) {
         const literal = match
           .slice(1, -1)
@@ -140,7 +145,7 @@ export function validateMigrationSql(sql: string): void {
             `Migration validation failed: migration SQL cannot reference the tracking table '${MIGRATIONS_TABLE}'`
           );
         }
-        return "";
+        return " ";
       }
       
       return match;

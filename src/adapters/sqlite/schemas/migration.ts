@@ -225,6 +225,8 @@ function normalizeMigrationRecordInput(val: unknown): unknown {
     applied_by: "appliedBy",
     author: "appliedBy",
     applied_at: "appliedAt",
+    upSql: "sql",
+    up_sql: "sql",
     query: "sql",
     ddl: "sql",
     statement: "sql",

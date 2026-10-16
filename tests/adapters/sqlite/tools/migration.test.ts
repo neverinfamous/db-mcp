@@ -127,6 +127,29 @@ describe("Migration Tools", () => {
 
       expect(result.success).toBe(false);
     });
+
+    it("should allow triggers with adjacent quoted identifiers and block quote-adjacent ATTACH or quoted load_extension", async () => {
+      await tools.get("sqlite_migration_init")?.({});
+      const trig = (await tools.get("sqlite_migration_record")?.({
+        version: "1.0.0",
+        upSql: 'CREATE TRIGGER"tr1"AFTER INSERT ON"users"BEGIN SELECT 1; END;',
+      })) as { success: boolean };
+      expect(trig.success).toBe(true);
+
+      const attachBypass = (await tools.get("sqlite_migration_record")?.({
+        version: "1.0.1",
+        sql: `ATTACH'test.db'AS"my_db";`,
+      })) as { success: boolean; code: string };
+      expect(attachBypass.success).toBe(false);
+      expect(attachBypass.code).toBe("VALIDATION_ERROR");
+
+      const loadExtBypass = (await tools.get("sqlite_migration_record")?.({
+        version: "1.0.2",
+        sql: `SELECT "load_extension"('evil');`,
+      })) as { success: boolean; code: string };
+      expect(loadExtBypass.success).toBe(false);
+      expect(loadExtBypass.code).toBe("VALIDATION_ERROR");
+    });
   });
 
   // ===========================================================================
