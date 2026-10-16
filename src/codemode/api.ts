@@ -323,6 +323,12 @@ function normalizeParams(
         ) {
           return { maxErrors: arg };
         }
+        if (
+          (methodName === "optimize" || scopedKey === "admin.optimize") &&
+          typeof arg === "boolean"
+        ) {
+          return { reindex: arg };
+        }
         if (methodName === "dbstat") {
           if (typeof arg === "boolean") {
             return { summarize: arg };
@@ -1032,6 +1038,47 @@ function normalizeParams(
     !["main", "temp"].includes(args[1].trim().toLowerCase())
   ) {
     effectiveParamMapping = ["schema", "target"];
+  }
+  if (
+    methodName === "integrityCheck" ||
+    methodName === "check" ||
+    scopedKey === "admin.integrityCheck" ||
+    scopedKey === "admin.check"
+  ) {
+    if (args.length >= 2 && typeof args[0] === "number" && typeof args[1] === "string") {
+      effectiveParamMapping = ["maxErrors", "tableName", "schema"];
+    } else if (
+      args.length >= 2 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string"
+    ) {
+      if (
+        ["main", "temp"].includes(args[0].trim().toLowerCase()) &&
+        !["main", "temp"].includes(args[1].trim().toLowerCase())
+      ) {
+        effectiveParamMapping = ["schema", "tableName", "maxErrors"];
+      } else {
+        effectiveParamMapping = ["tableName", "schema", "maxErrors"];
+      }
+    }
+  }
+  if (methodName === "optimize" || scopedKey === "admin.optimize") {
+    if (typeof args[0] === "boolean") {
+      effectiveParamMapping = ["reindex", "analyze", "table", "schema"];
+    } else if (
+      args.length >= 2 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string"
+    ) {
+      if (
+        ["main", "temp"].includes(args[0].trim().toLowerCase()) &&
+        !["main", "temp"].includes(args[1].trim().toLowerCase())
+      ) {
+        effectiveParamMapping = ["schema", "table", "reindex", "analyze"];
+      } else {
+        effectiveParamMapping = ["table", "schema", "reindex", "analyze"];
+      }
+    }
   }
   if (methodName === "wal" || scopedKey === "admin.wal") {
     const actionArg =

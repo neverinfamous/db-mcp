@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ErrorResponseFields } from "../../../../utils/errors/error-response-fields.js";
+import { resolveAliases } from "../../types.js";
 
 const coerceBoolean = (val: unknown): unknown => {
   if (typeof val === "string") {
@@ -16,8 +17,10 @@ const coerceBoolean = (val: unknown): unknown => {
 
 const coerceNumber = (val: unknown): unknown => {
   if (typeof val === "string") {
-    if (val.trim() === "") return undefined;
-    const num = Number(val);
+    const trimmed = val.trim();
+    if (trimmed === "") return undefined;
+    if (/^0[xbo]/i.test(trimmed)) return val;
+    const num = Number(trimmed);
     return isNaN(num) ? val : num;
   }
   return val;
@@ -36,32 +39,56 @@ const IndexStatsEntrySchema = z.object({
   partial: z.boolean(),
   columns: z.array(IndexColumnSchema),
 });
-export const IntegrityCheckSchema = z.object({
-  tableName: z
-    .string()
-    .trim()
-    .min(1, "Table name cannot be empty")
-    .max(100, "Table name exceeds maximum allowed length of 100 characters")
-    .optional()
-    .describe("Specific table to check (default: all tables)"),
-  table: z
-    .string()
-    .trim()
-    .min(1, "Table name cannot be empty")
-    .max(100, "Table name exceeds maximum allowed length of 100 characters")
-    .optional()
-    .describe("Alias for tableName"),
-  maxErrors: z.preprocess(
-    coerceNumber,
-    z
-      .number()
-      .int()
-      .min(1)
-      .max(2147483647)
-      .optional()
-      .default(100)
-  ).describe("Maximum errors to report"),
-}).strict();
+
+const integrityTableField = z
+  .string()
+  .trim()
+  .min(1, "Table name cannot be empty")
+  .max(100, "Table name exceeds maximum allowed length of 100 characters");
+
+const integritySchemaField = z
+  .string()
+  .trim()
+  .min(1, "Schema cannot be empty")
+  .max(100, "Schema name exceeds maximum allowed length of 100 characters");
+
+export const IntegrityCheckSchema = z.preprocess(
+  (val) =>
+    resolveAliases(val, {
+      table: "tableName",
+      target: "tableName",
+      name: "tableName",
+      database: "schema",
+    }),
+  z
+    .object({
+      tableName: integrityTableField
+        .optional()
+        .describe("Specific table to check (default: all tables)"),
+      table: integrityTableField.optional().describe("Alias for tableName"),
+      target: integrityTableField.optional().describe("Alias for tableName"),
+      name: integrityTableField.optional().describe("Alias for tableName"),
+      schema: integritySchemaField
+        .optional()
+        .describe(
+          "Specific schema to check within (e.g., 'main', 'temp', or an attached database name).",
+        ),
+      database: integritySchemaField.optional().describe("Alias for schema"),
+      maxErrors: z
+        .preprocess(
+          coerceNumber,
+          z
+            .number()
+            .int()
+            .min(1)
+            .max(2147483647)
+            .optional()
+            .default(100),
+        )
+        .describe("Maximum errors to report"),
+    })
+    .strict(),
+);
 
 export const IndexStatsSchema = z.object({
   table: z

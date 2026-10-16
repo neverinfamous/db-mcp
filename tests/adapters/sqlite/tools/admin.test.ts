@@ -103,6 +103,49 @@ describe("Admin Tools", () => {
       expect(result.success).toBe(true);
       expect(result.integrity).toBe("ok");
     });
+
+    it("should support leading-dot and temp dotted table names, aliases, and reject hex maxErrors", async () => {
+      await adapter.executeWriteQuery('CREATE TABLE ".lead_ic" (id INTEGER)');
+      await adapter.executeWriteQuery(
+        'CREATE TEMP TABLE "temp_dot.ic" (id INTEGER)',
+      );
+
+      const leadRes = (await tools.get("sqlite_integrity_check")?.({
+        target: ".lead_ic",
+      })) as { success: boolean; integrity?: string };
+      expect(leadRes.success).toBe(true);
+      expect(leadRes.integrity).toBe("ok");
+
+      const tempDotRes = (await tools.get("sqlite_integrity_check")?.({
+        name: "temp_dot.ic",
+      })) as { success: boolean; integrity?: string };
+      expect(tempDotRes.success).toBe(true);
+      expect(tempDotRes.integrity).toBe("ok");
+
+      const schemaRes = (await tools.get("sqlite_integrity_check")?.({
+        database: "main",
+        maxErrors: 5,
+      })) as { success: boolean; integrity?: string };
+      expect(schemaRes.success).toBe(true);
+      expect(schemaRes.integrity).toBe("ok");
+
+      const hexRes = (await tools.get("sqlite_integrity_check")?.({
+        maxErrors: "0x10",
+      })) as { success: boolean; code?: string };
+      expect(hexRes.success).toBe(false);
+      expect(hexRes.code).toBe("VALIDATION_ERROR");
+
+      const badDbRes = (await tools.get("sqlite_integrity_check")?.({
+        table: "no_such_db.users",
+      })) as {
+        success: boolean;
+        code?: string;
+        details?: { resourceName?: string };
+      };
+      expect(badDbRes.success).toBe(false);
+      expect(badDbRes.code).toBe("DATABASE_NOT_FOUND");
+      expect(badDbRes.details?.resourceName).toBe("no_such_db");
+    });
   });
 
   describe("sqlite_optimize", () => {
@@ -175,6 +218,51 @@ describe("Admin Tools", () => {
       expect(result.success).toBe(true);
       expect(result.operations).toHaveLength(0);
       expect(result.message).toContain("no operations performed");
+    });
+
+    it("should support leading-dot and temp dotted tables, schema param, and accurate DATABASE_NOT_FOUND errors", async () => {
+      await adapter.executeWriteQuery('CREATE TABLE ".lead_opt" (id INTEGER)');
+      await adapter.executeWriteQuery(
+        'CREATE TEMP TABLE "temp_dot.opt" (id INTEGER)',
+      );
+      await adapter.executeWriteQuery(
+        "CREATE TEMP TABLE temp_plain_opt (id INTEGER)",
+      );
+
+      const leadRes = (await tools.get("sqlite_optimize")?.({
+        target: ".lead_opt",
+        reindex: true,
+        analyze: true,
+      })) as { success: boolean; operations: string[] };
+      expect(leadRes.success).toBe(true);
+      expect(leadRes.operations).toContain("reindexed .lead_opt");
+
+      const tempDotRes = (await tools.get("sqlite_optimize")?.({
+        name: "temp_dot.opt",
+        reindex: false,
+        analyze: false,
+      })) as { success: boolean; operations: string[] };
+      expect(tempDotRes.success).toBe(true);
+
+      const tempPlainNoOp = (await tools.get("sqlite_optimize")?.({
+        table: "temp_plain_opt",
+        reindex: false,
+        analyze: false,
+      })) as { success: boolean; operations: string[] };
+      expect(tempPlainNoOp.success).toBe(true);
+
+      const badDbNoOp = (await tools.get("sqlite_optimize")?.({
+        table: "no_such_db.users",
+        reindex: false,
+        analyze: false,
+      })) as {
+        success: boolean;
+        code?: string;
+        details?: { resourceName?: string };
+      };
+      expect(badDbNoOp.success).toBe(false);
+      expect(badDbNoOp.code).toBe("DATABASE_NOT_FOUND");
+      expect(badDbNoOp.details?.resourceName).toBe("no_such_db");
     });
   });
 

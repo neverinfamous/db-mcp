@@ -16,10 +16,15 @@ import {
 import { OptimizeOutputSchema } from "../../schemas/admin.js";
 import { OptimizeSchema } from "../../schemas/admin.js";
 import {
-  parseTableReference,
   unquoteIdentifier,
 } from "../../../../utils/identifiers.js";
-
+import {
+  buildAdminSchemaSearchOrder,
+  checkAdminObjectExistsInDb,
+  enrichAdminResourceError,
+  getAttachedDatabaseNames,
+  resolveAdminTarget,
+} from "./helpers.js";
 
 /**
  * Optimize database
@@ -36,7 +41,7 @@ export function createOptimizeTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, context: RequestContext) => {
       const operations: string[] = [];
       const start = Date.now();
-      
+
       try {
         const input = OptimizeSchema.parse(params);
         const targetTable = input.table ?? input.tableName;
@@ -54,64 +59,110 @@ export function createOptimizeTool(adapter: SqliteAdapter): ToolDefinition {
         );
 
         let targetSql = "";
+        let displayTarget = targetTable;
+        let resolvedSchemaOnly: string | undefined;
+
         if (targetTable) {
-          let parsed = parseTableReference(targetTable);
-          if (
-            parsed.schema &&
-            parsed.schema.toLowerCase() !== "main" &&
-            parsed.schema.toLowerCase() !== "temp"
-          ) {
-            try {
-              const unquoted = unquoteIdentifier(targetTable);
-              const mainCheck = await adapter.executeReadQuery(
-                "SELECT 1 FROM sqlite_master WHERE type IN ('table', 'index', 'view') AND name = ? COLLATE NOCASE",
-                [unquoted],
-              );
-              if ((mainCheck.rows?.length ?? 0) > 0) {
-                parsed = { table: unquoted };
-              }
-            } catch {
-              // ignore
-            }
-          }
-          const { schema, table } = parsed;
-          if (schema) {
-            targetSql = ` ${quoteSingleIdentifier(schema)}.${quoteSingleIdentifier(table)}`;
+          const { targetSchema, actualTarget, displayTarget: resolvedDisplay, dbNames } =
+            await resolveAdminTarget(adapter, targetTable, input.schema);
+          displayTarget = resolvedDisplay;
+          if (targetSchema) {
+            targetSql = ` ${quoteSingleIdentifier(targetSchema)}.${quoteSingleIdentifier(actualTarget)}`;
           } else {
-            targetSql = ` ${quoteSingleIdentifier(table)}`;
+            targetSql = ` ${quoteSingleIdentifier(actualTarget)}`;
           }
 
           if (!input.reindex && !input.analyze) {
-            const masterTable =
-              schema?.toLowerCase() === "temp"
-                ? "sqlite_temp_master"
-                : schema
-                  ? `${quoteSingleIdentifier(schema)}.sqlite_master`
-                  : "sqlite_master";
-            const checkRes = await adapter.executeReadQuery(
-              `SELECT 1 FROM ${masterTable} WHERE type IN ('table', 'index', 'view') AND name = ? COLLATE NOCASE`,
-              [table],
-            );
-            if ((checkRes.rows?.length ?? 0) === 0) {
-              throw new ResourceNotFoundError(
-                `Table '${targetTable}' not found`,
-                "TABLE_NOT_FOUND",
-                {
-                  resourceType: "table",
-                  resourceName: targetTable,
-                  suggestion:
-                    "Table not found. Run sqlite_list_tables to see available tables.",
-                },
+            if (targetSchema !== undefined) {
+              const matchedDb = dbNames.find(
+                (n) => n.toLowerCase() === targetSchema.toLowerCase(),
               );
+              if (matchedDb === undefined) {
+                throw new ResourceNotFoundError(
+                  `Unknown database "${targetSchema}"`,
+                  "DATABASE_NOT_FOUND",
+                  {
+                    resourceType: "database",
+                    resourceName: targetSchema,
+                    suggestion:
+                      "Database alias not found. Check if the database was attached or if the alias is correct.",
+                  },
+                );
+              }
+              const exists = await checkAdminObjectExistsInDb(
+                adapter,
+                matchedDb,
+                actualTarget,
+              );
+              if (!exists) {
+                throw new ResourceNotFoundError(
+                  `Table '${displayTarget}' not found`,
+                  "TABLE_NOT_FOUND",
+                  {
+                    resourceType: "table",
+                    resourceName: displayTarget,
+                    suggestion:
+                      "Table not found. Run sqlite_list_tables to see available tables.",
+                  },
+                );
+              }
+            } else {
+              const searchOrder = buildAdminSchemaSearchOrder(dbNames);
+              let exists = false;
+              for (const schemaName of searchOrder) {
+                if (
+                  await checkAdminObjectExistsInDb(
+                    adapter,
+                    schemaName,
+                    actualTarget,
+                  )
+                ) {
+                  exists = true;
+                  break;
+                }
+              }
+              if (!exists) {
+                throw new ResourceNotFoundError(
+                  `Table '${displayTarget}' not found`,
+                  "TABLE_NOT_FOUND",
+                  {
+                    resourceType: "table",
+                    resourceName: displayTarget,
+                    suggestion:
+                      "Table not found. Run sqlite_list_tables to see available tables.",
+                  },
+                );
+              }
             }
           }
+        } else if (input.schema !== undefined) {
+          const requestedSchema = unquoteIdentifier(input.schema).trim();
+          quoteSingleIdentifier(requestedSchema);
+          const dbNames = await getAttachedDatabaseNames(adapter);
+          const matchedDb = dbNames.find(
+            (n) => n.toLowerCase() === requestedSchema.toLowerCase(),
+          );
+          if (matchedDb === undefined) {
+            throw new ResourceNotFoundError(
+              `Unknown database "${requestedSchema}"`,
+              "DATABASE_NOT_FOUND",
+              {
+                resourceType: "database",
+                resourceName: requestedSchema,
+                suggestion:
+                  "Database alias not found. Check if the database was attached or if the alias is correct.",
+              },
+            );
+          }
+          resolvedSchemaOnly = matchedDb;
+          displayTarget = requestedSchema;
         }
 
         if (input.reindex) {
           await sendProgress(progress, ++step, totalSteps, "Reindexing...");
-          if (targetTable) {
+          if (targetTable && displayTarget) {
             await adapter.executeQuery(`REINDEX${targetSql}`);
-            operations.push(`reindexed ${targetTable}`);
+            operations.push(`reindexed ${displayTarget}`);
           } else {
             await adapter.executeQuery("REINDEX");
             operations.push("reindexed all");
@@ -120,9 +171,14 @@ export function createOptimizeTool(adapter: SqliteAdapter): ToolDefinition {
 
         if (input.analyze) {
           await sendProgress(progress, ++step, totalSteps, "Analyzing...");
-          if (targetTable) {
+          if (targetTable && displayTarget) {
             await adapter.executeQuery(`ANALYZE${targetSql}`);
-            operations.push(`analyzed ${targetTable}`);
+            operations.push(`analyzed ${displayTarget}`);
+          } else if (resolvedSchemaOnly !== undefined && displayTarget) {
+            await adapter.executeQuery(
+              `ANALYZE ${quoteSingleIdentifier(resolvedSchemaOnly)}`,
+            );
+            operations.push(`analyzed ${displayTarget}`);
           } else {
             await adapter.executeQuery("ANALYZE");
             operations.push("analyzed all");
@@ -146,22 +202,7 @@ export function createOptimizeTool(adapter: SqliteAdapter): ToolDefinition {
         };
       } catch (error: unknown) {
         const response = formatHandlerError(error);
-        
-        const target =
-          typeof params === "object" && params !== null
-            ? "table" in params && typeof params.table === "string"
-              ? params.table
-              : "tableName" in params && typeof params.tableName === "string"
-                ? params.tableName
-                : undefined
-            : undefined;
-          
-        if (response.category === "resource" && target !== undefined) {
-          response.details = {
-            ...response.details,
-            resourceName: target
-          };
-        }
+        enrichAdminResourceError(response, params);
 
         return {
           ...response,

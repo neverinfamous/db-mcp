@@ -4,7 +4,17 @@
  * Shared utilities and validation helpers for SQLite admin tools.
  */
 
-import { ValidationError } from "../../../../utils/errors/index.js";
+import type { SqliteAdapter } from "../../sqlite-adapter.js";
+import {
+  ValidationError,
+  type ErrorResponse,
+} from "../../../../utils/errors/index.js";
+import {
+  parseTableReference,
+  quoteSingleIdentifier,
+  unquoteIdentifier,
+} from "../../../../utils/identifiers.js";
+import { rowString } from "../../../../utils/row-accessors.js";
 
 export const ALLOWED_WRITE_PRAGMAS = new Set([
   "journal_mode",
@@ -244,5 +254,246 @@ export function validateAndFormatPragmaValue(
       }
       return numVal;
     }
+  }
+}
+
+/**
+ * Retrieve attached database names via PRAGMA database_list on the writer connection,
+ * always ensuring "temp" and "main" are included.
+ */
+export async function getAttachedDatabaseNames(
+  adapter: SqliteAdapter,
+): Promise<string[]> {
+  let dbNames: string[] = ["main", "temp"];
+  try {
+    const dbsResult = await adapter.executeQuery("PRAGMA database_list");
+    const names = dbsResult.rows
+      ? dbsResult.rows
+          .map((r: Record<string, unknown>) => rowString(r, "name"))
+          .filter(Boolean)
+      : [];
+    if (names.length > 0) {
+      if (!names.some((n) => n.toLowerCase() === "temp")) {
+        names.push("temp");
+      }
+      dbNames = names;
+    }
+  } catch {
+    // fallback to ["main", "temp"]
+  }
+  return dbNames;
+}
+
+/**
+ * Check if a table, index, or view literally exists in the specified database schema.
+ */
+export async function checkAdminObjectExistsInDb(
+  adapter: SqliteAdapter,
+  dbName: string,
+  objectName: string,
+): Promise<boolean> {
+  try {
+    const masterTable =
+      dbName.toLowerCase() === "temp"
+        ? "sqlite_temp_master"
+        : dbName.toLowerCase() === "main"
+          ? "sqlite_master"
+          : `${quoteSingleIdentifier(dbName)}.sqlite_master`;
+    const check = await adapter.executeQuery(
+      `SELECT 1 FROM ${masterTable} WHERE type IN ('table', 'index', 'view') AND name = ? COLLATE NOCASE`,
+      [objectName],
+    );
+    return (check.rows?.length ?? 0) > 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Build the schema search order ("temp", "main", then attached databases).
+ */
+export function buildAdminSchemaSearchOrder(dbNames: string[]): string[] {
+  const searchOrder: string[] = [];
+  if (dbNames.some((n) => n.toLowerCase() === "temp")) {
+    searchOrder.push("temp");
+  }
+  if (dbNames.some((n) => n.toLowerCase() === "main")) {
+    searchOrder.push("main");
+  }
+  for (const name of dbNames) {
+    if (name.toLowerCase() !== "temp" && name.toLowerCase() !== "main") {
+      searchOrder.push(name);
+    }
+  }
+  return searchOrder;
+}
+
+/**
+ * Resolve a target table/index/view name and optional schema across main, temp,
+ * and attached databases, supporting unquoted dotted and leading-dot identifiers.
+ */
+export async function resolveAdminTarget(
+  adapter: SqliteAdapter,
+  targetInput: string,
+  schemaInput?: string,
+): Promise<{
+  targetSchema: string | undefined;
+  actualTarget: string;
+  displayTarget: string;
+  dbNames: string[];
+}> {
+  const rawUnquotedTarget = unquoteIdentifier(targetInput);
+  quoteSingleIdentifier(rawUnquotedTarget);
+  const parsed = parseTableReference(targetInput);
+  if (parsed.schema !== undefined) {
+    quoteSingleIdentifier(parsed.table);
+    if (
+      parsed.schema !== "" ||
+      /^(""|''|``|\[\])\./.test(targetInput.trim())
+    ) {
+      quoteSingleIdentifier(parsed.schema);
+    }
+  }
+
+  const dbNames = await getAttachedDatabaseNames(adapter);
+  let targetSchema: string | undefined;
+  let actualTarget: string;
+  let displayTarget = targetInput;
+
+  if (schemaInput !== undefined) {
+    const requestedSchema = unquoteIdentifier(schemaInput).trim();
+    quoteSingleIdentifier(requestedSchema);
+    const matchedDb = dbNames.find(
+      (n) => n.toLowerCase() === requestedSchema.toLowerCase(),
+    );
+    targetSchema = matchedDb ?? requestedSchema;
+    if (parsed.schema?.toLowerCase() === requestedSchema.toLowerCase()) {
+      const literalExists =
+        matchedDb !== undefined &&
+        (await checkAdminObjectExistsInDb(
+          adapter,
+          matchedDb,
+          rawUnquotedTarget,
+        ));
+      actualTarget = literalExists ? rawUnquotedTarget : parsed.table;
+    } else {
+      actualTarget = rawUnquotedTarget;
+      displayTarget = `${requestedSchema}.${targetInput}`;
+    }
+  } else if (parsed.schema !== undefined && parsed.schema !== "") {
+    const matchedDb = dbNames.find(
+      (n) => n.toLowerCase() === parsed.schema?.toLowerCase(),
+    );
+    if (matchedDb !== undefined) {
+      const splitExists = await checkAdminObjectExistsInDb(
+        adapter,
+        matchedDb,
+        parsed.table,
+      );
+      if (
+        !splitExists &&
+        (await checkAdminObjectExistsInDb(
+          adapter,
+          matchedDb,
+          rawUnquotedTarget,
+        ))
+      ) {
+        targetSchema =
+          matchedDb.toLowerCase() === "main" ? undefined : matchedDb;
+        actualTarget = rawUnquotedTarget;
+      } else {
+        targetSchema = matchedDb;
+        actualTarget = parsed.table;
+      }
+    } else {
+      const searchOrder = buildAdminSchemaSearchOrder(dbNames);
+      let foundSchema: string | undefined;
+      for (const schemaName of searchOrder) {
+        if (
+          await checkAdminObjectExistsInDb(
+            adapter,
+            schemaName,
+            rawUnquotedTarget,
+          )
+        ) {
+          foundSchema = schemaName;
+          break;
+        }
+      }
+
+      if (foundSchema !== undefined) {
+        targetSchema =
+          foundSchema.toLowerCase() === "main" ? undefined : foundSchema;
+        actualTarget = rawUnquotedTarget;
+      } else {
+        targetSchema = parsed.schema;
+        actualTarget = parsed.table;
+      }
+    }
+  } else {
+    targetSchema = undefined;
+    actualTarget =
+      parsed.schema === "" ? rawUnquotedTarget : parsed.table;
+  }
+
+  quoteSingleIdentifier(actualTarget);
+
+  return {
+    targetSchema,
+    actualTarget,
+    displayTarget,
+    dbNames,
+  };
+}
+
+/**
+ * Enrich resource error details with the appropriate database or table resourceName.
+ */
+export function enrichAdminResourceError(
+  response: ErrorResponse,
+  params: unknown,
+): void {
+  if (response.category !== "resource") return;
+
+  const target =
+    typeof params === "object" && params !== null
+      ? "tableName" in params && typeof params.tableName === "string"
+        ? params.tableName
+        : "table" in params && typeof params.table === "string"
+          ? params.table
+          : "target" in params && typeof params.target === "string"
+            ? params.target
+            : "name" in params && typeof params.name === "string"
+              ? params.name
+              : undefined
+      : undefined;
+
+  const schemaParam =
+    typeof params === "object" && params !== null
+      ? "schema" in params && typeof params.schema === "string"
+        ? params.schema
+        : "database" in params && typeof params.database === "string"
+          ? params.database
+          : undefined
+      : undefined;
+
+  if (response.code === "DATABASE_NOT_FOUND") {
+    const dbResource =
+      schemaParam !== undefined
+        ? unquoteIdentifier(schemaParam).trim()
+        : target !== undefined
+          ? parseTableReference(target).schema
+          : undefined;
+    if (dbResource !== undefined && dbResource !== "") {
+      response.details = {
+        ...response.details,
+        resourceName: dbResource,
+      };
+    }
+  } else if (target !== undefined) {
+    response.details = {
+      ...response.details,
+      resourceName: target,
+    };
   }
 }

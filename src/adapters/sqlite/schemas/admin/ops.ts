@@ -56,12 +56,37 @@ export const AnalyzeSchema = z.preprocess(
     .strict(),
 );
 
-export const OptimizeSchema = z.object({
-  table: z.string().trim().min(1, "Table name cannot be empty").max(100, "Table name exceeds maximum allowed length of 100 characters").optional().describe("Specific table to optimize"),
-  tableName: z.string().trim().min(1, "Table name cannot be empty").max(100, "Table name exceeds maximum allowed length of 100 characters").optional().describe("Alias for table"),
-  reindex: z.preprocess(coerceBoolean, z.boolean().optional().default(false)).describe("Whether to reindex the database or table"),
-  analyze: z.preprocess(coerceBoolean, z.boolean().optional().default(true)).describe("Whether to run ANALYZE"),
-}).strict();
+export const OptimizeSchema = z.preprocess(
+  (val) =>
+    resolveAliases(val, {
+      tableName: "table",
+      target: "table",
+      name: "table",
+      database: "schema",
+    }),
+  z
+    .object({
+      table: analyzeTableField
+        .optional()
+        .describe("Specific table to optimize"),
+      tableName: analyzeTableField.optional().describe("Alias for table"),
+      target: analyzeTableField.optional().describe("Alias for table"),
+      name: analyzeTableField.optional().describe("Alias for table"),
+      schema: analyzeSchemaField
+        .optional()
+        .describe(
+          "Specific schema to optimize within (e.g., 'main', 'temp', or an attached database name).",
+        ),
+      database: analyzeSchemaField.optional().describe("Alias for schema"),
+      reindex: z
+        .preprocess(coerceBoolean, z.boolean().optional().default(false))
+        .describe("Whether to reindex the database or table"),
+      analyze: z
+        .preprocess(coerceBoolean, z.boolean().optional().default(true))
+        .describe("Whether to run ANALYZE"),
+    })
+    .strict(),
+);
 
 export const VacuumSchema = z.object({
   schema: z.string().trim().min(1, "Schema cannot be empty").max(100, "Schema name exceeds maximum allowed length of 100 characters").optional().describe("Specific schema to vacuum (e.g., 'main' or an attached database name). Defaults to main."),
