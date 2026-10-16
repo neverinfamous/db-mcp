@@ -4,8 +4,10 @@ import { resolveAliases } from "../../types.js";
 
 const coerceNumber = (val: unknown): unknown => {
   if (typeof val === "string") {
-    if (val.trim() === "") return undefined;
-    const num = Number(val);
+    const trimmed = val.trim();
+    if (trimmed === "") return undefined;
+    if (/^0[xbo]/i.test(trimmed)) return val;
+    const num = Number(trimmed);
     return isNaN(num) ? val : num;
   }
   return val;
@@ -55,32 +57,40 @@ export const PragmaSettingsSchema = z.object({
     .describe("Alias for value"),
 }).strict();
 
+const pragmaTableField = z
+  .string()
+  .trim()
+  .min(1, "Table name cannot be empty")
+  .max(100, "Table name exceeds maximum allowed length of 100 characters");
+
+const pragmaSchemaField = z
+  .string()
+  .trim()
+  .min(1, "Schema cannot be empty")
+  .max(100, "Schema name exceeds maximum allowed length of 100 characters");
+
 export const PragmaTableInfoSchema = z.preprocess(
-  (val) => resolveAliases(val, { tableName: "table" }),
+  (val) =>
+    resolveAliases(val, {
+      tableName: "table",
+      target: "table",
+      name: "table",
+      database: "schema",
+    }),
   z
     .object({
-      table: z
-        .string()
-        .trim()
-        .min(1, "Table name cannot be empty")
-        .max(100, "Table name exceeds maximum allowed length of 100 characters")
-        .describe("Table name to get column information for"),
-      tableName: z
-        .string()
-        .trim()
-        .min(1, "Table name cannot be empty")
-        .max(100, "Table name exceeds maximum allowed length of 100 characters")
-        .optional()
-        .describe("Alias for table"),
-      schema: z
-        .string()
-        .trim()
-        .min(1, "Schema cannot be empty")
-        .max(100, "Schema name exceeds maximum allowed length of 100 characters")
+      table: pragmaTableField.describe(
+        "Table name to get column information for",
+      ),
+      tableName: pragmaTableField.optional().describe("Alias for table"),
+      target: pragmaTableField.optional().describe("Alias for table"),
+      name: pragmaTableField.optional().describe("Alias for table"),
+      schema: pragmaSchemaField
         .optional()
         .describe(
           "Optional database schema name (e.g., 'main', 'temp', or attached database alias)",
         ),
+      database: pragmaSchemaField.optional().describe("Alias for schema"),
     })
     .strict(),
 );

@@ -299,6 +299,69 @@ describe("Virtual Table Tools", () => {
           table: "nonexistent_schema.items",
         }),
       ).rejects.toThrow("Table 'nonexistent_schema.items' not found");
+
+      await expect(
+        tools.get("sqlite_dbstat")?.({
+          schema: "nonexistent_schema",
+          excludeSystemTables: false,
+        }),
+      ).rejects.toThrow("sqlite_master");
+    });
+
+    it("should support leading-dot and temp dotted tables, case-insensitive main schema lookup, aliases, and reject hex limit or empty quoted schema", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TEMP TABLE "temp.dot.stat" (id INTEGER PRIMARY KEY, val TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        'INSERT INTO "temp.dot.stat" VALUES (1, \'x\')',
+      );
+      await adapter.executeWriteQuery(
+        'CREATE TEMP TABLE ".lead_temp_stat" (id INTEGER PRIMARY KEY, val TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        'INSERT INTO ".lead_temp_stat" VALUES (1, \'y\')',
+      );
+
+      const tempDotRes = (await tools.get("sqlite_dbstat")?.({
+        target: "temp.dot.stat",
+      })) as {
+        success: boolean;
+        objects?: { name: string; pageCount: number }[];
+      };
+      expect(tempDotRes.success).toBe(true);
+      expect(tempDotRes.objects?.[0]?.name).toBe("temp.dot.stat");
+
+      const leadTempRes = (await tools.get("sqlite_dbstat")?.({
+        name: ".lead_temp_stat",
+      })) as {
+        success: boolean;
+        objects?: { name: string; pageCount: number }[];
+      };
+      expect(leadTempRes.success).toBe(true);
+      expect(leadTempRes.objects?.[0]?.name).toBe(".lead_temp_stat");
+
+      const mainUpperRes = (await tools.get("sqlite_dbstat")?.({
+        database: '"main"',
+        table: "main.ITEMS",
+        excludeSystem: true,
+      })) as {
+        success: boolean;
+        objects?: { name: string; pageCount: number }[];
+      };
+      expect(mainUpperRes.success).toBe(true);
+      expect(mainUpperRes.objects?.[0]?.name).toBe("items");
+
+      const hexLimitRes = (await tools.get("sqlite_dbstat")?.({
+        limit: "0x10",
+      })) as { success: boolean; code?: string };
+      expect(hexLimitRes.success).toBe(false);
+      expect(hexLimitRes.code).toBe("VALIDATION_ERROR");
+
+      const emptySchemaRes = (await tools.get("sqlite_dbstat")?.({
+        schema: '""',
+      })) as { success: boolean; code?: string };
+      expect(emptySchemaRes.success).toBe(false);
+      expect(emptySchemaRes.code).toBe("INVALID_IDENTIFIER");
     });
   });
 

@@ -622,6 +622,41 @@ describe("Admin Tools", () => {
       expect(res.code).toBe("INVALID_IDENTIFIER");
       expect(res.category).toBe("validation");
     });
+
+    it("should support leading-dot tables, temp dotted tables, target/name/database aliases, quoted schemas, and redundant schema prefixes", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TABLE ".lead_ti" (id INTEGER PRIMARY KEY, label TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        'CREATE TEMP TABLE "temp.dot.ti" (id INTEGER PRIMARY KEY, val TEXT)',
+      );
+
+      const leadRes = (await tools.get("sqlite_pragma_table_info")?.({
+        target: ".lead_ti",
+      })) as { success: boolean; columns: { name: string }[] };
+      expect(leadRes.success).toBe(true);
+      expect(leadRes.columns.map((c) => c.name)).toEqual(["id", "label"]);
+
+      const tempDotRes = (await tools.get("sqlite_pragma_table_info")?.({
+        name: "temp.dot.ti",
+      })) as { success: boolean; columns: { name: string }[] };
+      expect(tempDotRes.success).toBe(true);
+      expect(tempDotRes.columns.map((c) => c.name)).toEqual(["id", "val"]);
+
+      const quotedSchemaRes = (await tools.get("sqlite_pragma_table_info")?.({
+        table: "main..lead_ti",
+        database: '"main"',
+      })) as { success: boolean; columns: { name: string }[] };
+      expect(quotedSchemaRes.success).toBe(true);
+      expect(quotedSchemaRes.columns.map((c) => c.name)).toEqual(["id", "label"]);
+
+      const emptySchemaRes = (await tools.get("sqlite_pragma_table_info")?.({
+        table: ".lead_ti",
+        schema: '""',
+      })) as { success: boolean; code?: string };
+      expect(emptySchemaRes.success).toBe(false);
+      expect(emptySchemaRes.code).toBe("INVALID_IDENTIFIER");
+    });
   });
 
   describe("sqlite_backup", () => {

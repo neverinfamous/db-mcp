@@ -332,12 +332,18 @@ function normalizeParams(
         ) {
           return { reindex: arg };
         }
-        if (methodName === "dbstat") {
+        if (methodName === "dbstat" || scopedKey === "admin.dbstat") {
           if (typeof arg === "boolean") {
             return { summarize: arg };
           }
           if (typeof arg === "number") {
             return { limit: arg };
+          }
+          if (
+            typeof arg === "string" &&
+            ["main", "temp"].includes(arg.trim().toLowerCase())
+          ) {
+            return { schema: arg };
           }
         }
         if (
@@ -842,8 +848,49 @@ function normalizeParams(
       "offset",
     ];
   }
-  if (methodName === "dbstat" && typeof args[0] === "boolean") {
-    effectiveParamMapping = ["summarize", "limit"];
+  if (methodName === "dbstat" || scopedKey === "admin.dbstat") {
+    const dynamicMapping: string[] = [];
+    const boolKeys = ["summarize", "excludeSystemTables"];
+    const stringArgs = args.filter((a): a is string => typeof a === "string");
+    const firstStrIsSchema =
+      stringArgs.length >= 2 &&
+      stringArgs[0] !== undefined &&
+      stringArgs[1] !== undefined &&
+      ["main", "temp"].includes(stringArgs[0].trim().toLowerCase()) &&
+      !["main", "temp"].includes(stringArgs[1].trim().toLowerCase());
+    const singleStrIsSchema =
+      stringArgs.length === 1 &&
+      stringArgs[0] !== undefined &&
+      ["main", "temp"].includes(stringArgs[0].trim().toLowerCase());
+    for (const arg of args) {
+      if (typeof arg === "boolean") {
+        const nextBool = boolKeys.find((k) => !dynamicMapping.includes(k));
+        if (nextBool !== undefined) {
+          dynamicMapping.push(nextBool);
+        }
+      } else if (typeof arg === "number" && !dynamicMapping.includes("limit")) {
+        dynamicMapping.push("limit");
+      } else if (typeof arg === "string") {
+        if (singleStrIsSchema && !dynamicMapping.includes("schema")) {
+          dynamicMapping.push("schema");
+        } else if (firstStrIsSchema) {
+          if (!dynamicMapping.includes("schema")) {
+            dynamicMapping.push("schema");
+          } else if (!dynamicMapping.includes("table")) {
+            dynamicMapping.push("table");
+          }
+        } else {
+          if (!dynamicMapping.includes("table")) {
+            dynamicMapping.push("table");
+          } else if (!dynamicMapping.includes("schema")) {
+            dynamicMapping.push("schema");
+          }
+        }
+      }
+    }
+    if (dynamicMapping.length > 0) {
+      effectiveParamMapping = dynamicMapping;
+    }
   }
   if (
     (methodName === "schemaSnapshot" || methodName === "snapshot") &&
@@ -1056,6 +1103,19 @@ function normalizeParams(
     !["main", "temp"].includes(args[1].trim().toLowerCase())
   ) {
     effectiveParamMapping = ["schema", "target"];
+  }
+  if (
+    (methodName === "pragmaTableInfo" ||
+      methodName === "tableInfo" ||
+      scopedKey === "admin.pragmaTableInfo" ||
+      scopedKey === "admin.tableInfo") &&
+    args.length >= 2 &&
+    typeof args[0] === "string" &&
+    typeof args[1] === "string" &&
+    ["main", "temp"].includes(args[0].trim().toLowerCase()) &&
+    !["main", "temp"].includes(args[1].trim().toLowerCase())
+  ) {
+    effectiveParamMapping = ["schema", "table"];
   }
   if (
     methodName === "integrityCheck" ||

@@ -12,7 +12,6 @@ import type {
 } from "../../../../types/index.js";
 import { readOnly, admin } from "../../../../utils/annotations.js";
 import {
-  quoteIdentifier,
   quoteSingleIdentifier,
   unquoteIdentifier,
   parseTableReference,
@@ -41,39 +40,108 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Database Stats"),
     handler: async (params: unknown, _context: RequestContext) => {
       let input: DbStatInput;
+      let normalizedSchema: string | undefined;
 
       try {
         input = DbStatSchema.parse(params);
-        if (input.table) {
-          quoteSingleIdentifier(unquoteIdentifier(input.table));
-          quoteIdentifier(input.table);
+        if (input.table !== undefined) {
+          const rawUnquoted = unquoteIdentifier(input.table);
+          quoteSingleIdentifier(rawUnquoted);
+          const parsed = parseTableReference(input.table);
+          if (parsed.schema !== undefined) {
+            quoteSingleIdentifier(parsed.table);
+            if (
+              parsed.schema !== "" ||
+              /^(""|''|``|\[\])\./.test(input.table.trim())
+            ) {
+              quoteSingleIdentifier(parsed.schema);
+            }
+          }
         }
-        if (input.schema) {
-          quoteSingleIdentifier(input.schema);
+        if (input.schema !== undefined) {
+          normalizedSchema = unquoteIdentifier(input.schema).trim();
+          quoteSingleIdentifier(normalizedSchema);
         }
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
 
-      let dbName = input.schema ?? "main";
+      const normalizeDbName = (name: string): string => {
+        const lower = name.toLowerCase();
+        if (lower === "main") return "main";
+        if (lower === "temp") return "temp";
+        return name;
+      };
+
+      let dbName =
+        normalizedSchema !== undefined
+          ? normalizeDbName(normalizedSchema)
+          : "main";
       let tableName = input.table;
 
       if (typeof input.table === "string") {
         const unquotedRaw = unquoteIdentifier(input.table);
-        if (input.schema !== undefined) {
-          tableName = unquotedRaw;
+        const parsed = parseTableReference(input.table);
+        let resolvedFromExactCheck = false;
+
+        if (normalizedSchema !== undefined) {
+          if (
+            parsed.schema !== undefined &&
+            parsed.schema !== "" &&
+            parsed.schema.toLowerCase() === dbName.toLowerCase()
+          ) {
+            const schemaPrefix =
+              dbName === "main" ? "" : `${quoteSingleIdentifier(dbName)}.`;
+            try {
+              const literalCheck = await adapter.executeReadQuery(
+                `SELECT name FROM ${schemaPrefix}sqlite_master WHERE type IN ('table', 'index', 'view') AND name='${unquotedRaw.replace(/'/g, "''")}' COLLATE NOCASE`,
+              );
+              if (literalCheck?.rows && literalCheck.rows.length > 0) {
+                tableName = rowString(literalCheck.rows[0], "name", unquotedRaw);
+                resolvedFromExactCheck = true;
+              } else {
+                tableName = parsed.table;
+              }
+            } catch {
+              tableName = parsed.table;
+            }
+          } else {
+            tableName = unquotedRaw;
+          }
         } else {
           const exactCheck = await adapter.executeReadQuery(
             `SELECT name FROM sqlite_master WHERE type IN ('table', 'index', 'view') AND name='${unquotedRaw.replace(/'/g, "''")}' COLLATE NOCASE`
           );
           if (exactCheck?.rows && exactCheck.rows.length > 0) {
             tableName = rowString(exactCheck.rows[0], "name", unquotedRaw);
+            resolvedFromExactCheck = true;
           } else {
-            const parsed = parseTableReference(input.table);
-            if (parsed.schema) {
-              dbName = parsed.schema;
+            let foundInTemp = false;
+            try {
+              const exactTempCheck = await adapter.executeReadQuery(
+                `SELECT name FROM sqlite_temp_master WHERE type IN ('table', 'index', 'view') AND name='${unquotedRaw.replace(/'/g, "''")}' COLLATE NOCASE`
+              );
+              if (exactTempCheck?.rows && exactTempCheck.rows.length > 0) {
+                dbName = "temp";
+                tableName = rowString(
+                  exactTempCheck.rows[0],
+                  "name",
+                  unquotedRaw,
+                );
+                foundInTemp = true;
+                resolvedFromExactCheck = true;
+              }
+            } catch {
+              // Ignore
             }
-            tableName = parsed.table;
+            if (!foundInTemp) {
+              if (parsed.schema !== undefined && parsed.schema !== "") {
+                dbName = normalizeDbName(parsed.schema);
+                tableName = parsed.table;
+              } else {
+                tableName = unquotedRaw;
+              }
+            }
           }
         }
 
@@ -83,7 +151,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
             lowerTable === "sqlite_temp_master" ||
             lowerTable === "sqlite_temp_schema"
           ) {
-            if (input.schema === undefined && dbName === "main") {
+            if (normalizedSchema === undefined && dbName === "main") {
               dbName = "temp";
             }
             tableName = lowerTable;
@@ -92,10 +160,12 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
             lowerTable === "sqlite_schema"
           ) {
             tableName = lowerTable;
-          } else if (dbName !== "main") {
+          } else if (!resolvedFromExactCheck) {
+            const schemaPrefix =
+              dbName === "main" ? "" : `${quoteSingleIdentifier(dbName)}.`;
             try {
               const schemaCheck = await adapter.executeReadQuery(
-                `SELECT name FROM ${quoteSingleIdentifier(dbName)}.sqlite_master WHERE type IN ('table', 'index', 'view') AND name='${tableName.replace(/'/g, "''")}' COLLATE NOCASE`
+                `SELECT name FROM ${schemaPrefix}sqlite_master WHERE type IN ('table', 'index', 'view') AND name='${tableName.replace(/'/g, "''")}' COLLATE NOCASE`
               );
               if (schemaCheck?.rows && schemaCheck.rows.length > 0) {
                 tableName = rowString(schemaCheck.rows[0], "name", tableName);
@@ -103,25 +173,18 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
             } catch {
               // Schema may not exist; handled below
             }
-          } else if (input.schema === undefined && !input.table.includes(".")) {
-            try {
-              const tempCheck = await adapter.executeReadQuery(
-                `SELECT name FROM sqlite_temp_master WHERE type IN ('table', 'index', 'view') AND name='${tableName.replace(/'/g, "''")}' COLLATE NOCASE`
-              );
-              if (tempCheck?.rows && tempCheck.rows.length > 0) {
-                dbName = "temp";
-                tableName = rowString(tempCheck.rows[0], "name", tableName);
-              }
-            } catch {
-              // Ignore
-            }
           }
         }
       }
       const dbNameEscaped = typeof dbName === "string" ? dbName.replace(/'/g, "''") : "main";
+      const parsedInputTable =
+        input.table !== undefined ? parseTableReference(input.table) : undefined;
       const displayTable =
-        input.schema !== undefined && input.table !== undefined
-          ? `${input.schema}.${input.table}`
+        normalizedSchema !== undefined && input.table !== undefined
+          ? parsedInputTable?.schema?.toLowerCase() ===
+            normalizedSchema.toLowerCase()
+            ? input.table
+            : `${normalizedSchema}.${input.table}`
           : (input.table ?? "unknown");
 
       try {
@@ -189,6 +252,10 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
           } else {
             allowedTablesSql = ` WHERE 1=0`;
           }
+        } else if (!input.table && dbName !== "main" && dbName !== "temp") {
+          await adapter.executeQuery(
+            `SELECT 1 FROM ${quoteSingleIdentifier(dbName)}.sqlite_master LIMIT 1`,
+          );
         }
 
         // Summarize mode: aggregate per-table stats

@@ -4,8 +4,9 @@ import { resolveAliases } from "../types.js";
 
 const coerceNumber = (val: unknown): unknown => {
   if (typeof val === "string") {
-    if (val.trim() === "") return undefined;
-    const num = Number(val);
+    const trimmed = val.trim();
+    if (trimmed === "" || /^0[xXbBoO]/i.test(trimmed)) return val;
+    const num = Number(trimmed);
     return isNaN(num) ? val : num;
   }
   return val;
@@ -143,7 +144,14 @@ export const CreateSeriesTableOutputSchema = z
 
 
 export const DbStatSchema = z.preprocess(
-  (val) => resolveAliases(val, { tableName: "table" }),
+  (val) =>
+    resolveAliases(val, {
+      tableName: "table",
+      target: "table",
+      name: "table",
+      database: "schema",
+      excludeSystem: "excludeSystemTables",
+    }),
   z
     .object({
       table: z
@@ -160,6 +168,20 @@ export const DbStatSchema = z.preprocess(
         .max(100, "Table name exceeds maximum allowed length of 100 characters")
         .optional()
         .describe("Alias for table"),
+      target: z
+        .string()
+        .trim()
+        .min(1, "Table name cannot be empty")
+        .max(100, "Table name exceeds maximum allowed length of 100 characters")
+        .optional()
+        .describe("Alias for table"),
+      name: z
+        .string()
+        .trim()
+        .min(1, "Table name cannot be empty")
+        .max(100, "Table name exceeds maximum allowed length of 100 characters")
+        .optional()
+        .describe("Alias for table"),
       schema: z
         .string()
         .trim()
@@ -169,6 +191,13 @@ export const DbStatSchema = z.preprocess(
         .describe(
           "Optional database schema name (e.g., 'main', 'temp', or attached database alias)",
         ),
+      database: z
+        .string()
+        .trim()
+        .min(1, "Schema name cannot be empty")
+        .max(100, "Schema name exceeds maximum allowed length of 100 characters")
+        .optional()
+        .describe("Alias for schema"),
       summarize: z.preprocess(
         coerceBoolean,
         z
@@ -199,6 +228,13 @@ export const DbStatSchema = z.preprocess(
           .describe(
             "Exclude SpatiaLite system tables and indexes from results (default: true). Set to false to include all tables.",
           ),
+      ),
+      excludeSystem: z.preprocess(
+        coerceBoolean,
+        z
+          .boolean()
+          .optional()
+          .describe("Alias for excludeSystemTables"),
       ),
     })
     .strict(),
