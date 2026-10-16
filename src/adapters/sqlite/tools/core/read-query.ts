@@ -7,7 +7,11 @@ import { resolveAliases } from "../../types.js";
 import { buildProgressContext } from "../../../../utils/progress-utils.js";
 import { streamResultRows } from "../../../../utils/stream-utils.js";
 import { stripSqlComments } from "../../../sqlite-helpers.js";
-import { extractMainStatementAfterWith, validateQuery } from "../../../query-validation.js";
+import {
+  extractMainStatementAfterWith,
+  hasBalancedParentheses,
+  validateQuery,
+} from "../../../query-validation.js";
 import { parseLeadingStatement } from "./sql-ast.js";
 
 /**
@@ -265,6 +269,14 @@ export function createReadQueryTool(adapter: SqliteAdapter): ToolDefinition {
         // Pre-validate the unwrapped query so stacked statements (e.g., SELECT 1; VALUES (2))
         // are caught by AST/regex validation before subquery wrapping.
         validateQuery(finalQuery, true);
+
+        if (!hasBalancedParentheses(finalQuery)) {
+          throw new ValidationError(
+            "Invalid query: unbalanced parentheses or unclosed literal in SQL query",
+            "VALIDATION_ERROR",
+            { details: { sql: finalQuery } },
+          );
+        }
 
         let offset = 0;
         if (input.cursor) {

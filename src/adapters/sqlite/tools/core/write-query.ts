@@ -169,11 +169,12 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
         const tables: string[] = [];
         // Match table name, allowing for optional schema prefix and quoting.
         // Group 1 matches the table name with or without quotes.
-        // We use safeQuery here because queryForStructure has stripped the table names if they were quoted!
+        // We use queryWithoutStringLiterals so single-quoted string literals do not trigger false positives,
+        // while quoted identifiers ("...", `...`, [...]) remain intact.
         const tableRegex =
           /\b(?:UPDATE(?:\s+OR\s+(?:ROLLBACK|ABORT|REPLACE|FAIL|IGNORE))?|DELETE\s+FROM|REPLACE\s+INTO)\s+(?:(?:[a-zA-Z_][a-zA-Z0-9_]*|["'`[][^"'`\]]+["'`\]])\.)?([a-zA-Z_][a-zA-Z0-9_]*|["'`[][^"'`\]]+["'`\]])/gi;
         let match;
-        while ((match = tableRegex.exec(safeQuery)) !== null) {
+        while ((match = tableRegex.exec(queryWithoutStringLiterals)) !== null) {
           if (match[1]) {
             // Strip quotes if present
             tables.push(match[1].replace(/^["'`[]|["'`\]]$/g, ""));
@@ -181,7 +182,7 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         if (/\bON\s+CONFLICT\b/i.test(queryForStructure) && /\bDO\s+UPDATE\b/i.test(queryForStructure)) {
-          const insertMatch = /\bINSERT\s+(?:OR\s+(?:ROLLBACK|ABORT|REPLACE|FAIL|IGNORE)\s+)?INTO\s+(?:(?:[a-zA-Z_][a-zA-Z0-9_]*|["'`[][^"'`\]]+["'`\]])\.)?([a-zA-Z_][a-zA-Z0-9_]*|["'`[][^"'`\]]+["'`\]])/i.exec(safeQuery);
+          const insertMatch = /\bINSERT\s+(?:OR\s+(?:ROLLBACK|ABORT|REPLACE|FAIL|IGNORE)\s+)?INTO\s+(?:(?:[a-zA-Z_][a-zA-Z0-9_]*|["'`[][^"'`\]]+["'`\]])\.)?([a-zA-Z_][a-zA-Z0-9_]*|["'`[][^"'`\]]+["'`\]])/i.exec(queryWithoutStringLiterals);
           if (insertMatch?.[1]) {
             tables.push(insertMatch[1].replace(/^["'`[]|["'`\]]$/g, ""));
           }

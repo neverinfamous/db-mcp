@@ -12,8 +12,10 @@ import { unquoteIdentifier } from "../../../utils/identifiers.js";
 
 const coerceNumber = (val: unknown): unknown => {
   if (typeof val === "string") {
-    if (val.trim() === "") return undefined;
-    const num = Number(val);
+    const trimmed = val.trim();
+    if (trimmed === "") return undefined;
+    if (/^[+-]?0[xbo]/i.test(trimmed)) return val;
+    const num = Number(trimmed);
     return isNaN(num) ? val : num;
   }
   return val;
@@ -142,9 +144,23 @@ export const WriteQuerySchema = z.preprocess(
     .describe("Query parameters for prepared statements (array or object)"),
   expectedVersion: z.preprocess(
     coerceNumber,
-    z.number().refine(n => Number.isInteger(n), { message: "Must be an integer" }).optional().describe(
-      "If set and rowsAffected is 0, throws ConflictError instead of returning silently. Use with manual WHERE _version = ? guards.",
-    ),
+    z
+      .number()
+      .refine((n) => Number.isInteger(n), { message: "Must be an integer" })
+      .refine((n) => n >= 1, {
+        message: "expectedVersion must be at least 1",
+      })
+      .refine(
+        (n) => Number.isSafeInteger(n) && n < Number.MAX_SAFE_INTEGER,
+        {
+          message:
+            "expectedVersion must be a safe integer less than MAX_SAFE_INTEGER",
+        },
+      )
+      .optional()
+      .describe(
+        "If set and rowsAffected is 0, throws ConflictError instead of returning silently. Use with manual WHERE _version = ? guards.",
+      ),
   ),
 }));
 
@@ -196,7 +212,20 @@ export const UpsertSchema = z.preprocess(
   ).describe("Columns to return, or true for all columns"),
   expectedVersion: z.preprocess(
     coerceNumber,
-    z.number().refine(n => Number.isInteger(n), { message: "Must be an integer" }).optional(),
+    z
+      .number()
+      .refine((n) => Number.isInteger(n), { message: "Must be an integer" })
+      .refine((n) => n >= 1, {
+        message: "expectedVersion must be at least 1",
+      })
+      .refine(
+        (n) => Number.isSafeInteger(n) && n < Number.MAX_SAFE_INTEGER,
+        {
+          message:
+            "expectedVersion must be a safe integer less than MAX_SAFE_INTEGER",
+        },
+      )
+      .optional(),
   ).describe(
     "Expected _version value for optimistic concurrency control. Requires conflictColumns and a versioned table.",
   ),

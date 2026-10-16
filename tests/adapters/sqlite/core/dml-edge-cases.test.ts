@@ -96,6 +96,33 @@ describe("Core Tools - DML Edge Cases", () => {
       expect(stackedValues.success).toBe(false);
       expect(stackedValues.code).toBe("DB_DANGEROUS_PATTERN");
     });
+
+    it("should reject unbalanced parentheses subquery breakout and hex limit strings", async () => {
+      const breakoutRes = (await tools.get("sqlite_read_query")?.({
+        query: "SELECT 1 AS id) UNION ALL SELECT 2 WHERE (1=1",
+        limit: 1,
+      })) as { success: boolean; code?: string; category?: string };
+      expect(breakoutRes.success).toBe(false);
+      expect(breakoutRes.code).toBe("VALIDATION_ERROR");
+      expect(breakoutRes.category).toBe("validation");
+
+      const hexLimitRes = (await tools.get("sqlite_read_query")?.({
+        query: "SELECT 1",
+        limit: "0x10",
+      })) as { success: boolean; code?: string; category?: string };
+      expect(hexLimitRes.success).toBe(false);
+      expect(hexLimitRes.code).toBe("VALIDATION_ERROR");
+    });
+
+    it("should preserve VALIDATION_ERROR when query parameters contain an invalid Date", async () => {
+      const badDateRes = (await tools.get("sqlite_read_query")?.({
+        query: "SELECT ?",
+        params: [new Date("invalid-date")],
+      })) as { success: boolean; code?: string; category?: string };
+      expect(badDateRes.success).toBe(false);
+      expect(badDateRes.code).toBe("VALIDATION_ERROR");
+      expect(badDateRes.category).toBe("validation");
+    });
   });
 
   describe("sqlite_write_query edge cases", () => {
@@ -127,5 +154,34 @@ describe("Core Tools - DML Edge Cases", () => {
       expect(delRes.success).toBe(true);
       expect(delRes.rowsAffected).toBe(1);
     });
+
+    it("should not trigger false-positive OCC ConflictError when string literal mentions a versioned table", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE ver_target (id INTEGER PRIMARY KEY, val TEXT, _version INTEGER DEFAULT 1)",
+      );
+      await adapter.executeWriteQuery(
+        "CREATE TABLE unver_log (id INTEGER PRIMARY KEY, msg TEXT)",
+      );
+
+      const logRes = (await tools.get("sqlite_write_query")?.({
+        query:
+          "INSERT INTO unver_log (id, msg) VALUES (1, 'Logged: UPDATE ver_target SET val = 1')",
+      })) as { success: boolean; rowsAffected: number };
+      expect(logRes.success).toBe(true);
+      expect(logRes.rowsAffected).toBe(1);
+    });
+
+    it("should reject non-positive, hex, or unsafe integer expectedVersion in sqlite_write_query", async () => {
+      for (const badVer of [0, -1, "0x10", Number.MAX_SAFE_INTEGER + 10]) {
+        const res = (await tools.get("sqlite_write_query")?.({
+          query: "UPDATE cte_dml_edge SET val = 'x' WHERE id = 1 AND _version = 1",
+          expectedVersion: badVer,
+        })) as { success: boolean; code?: string; category?: string };
+        expect(res.success).toBe(false);
+        expect(res.code).toBe("VALIDATION_ERROR");
+        expect(res.category).toBe("validation");
+      }
+    });
   });
 });
+

@@ -169,6 +169,47 @@ export function extractMainStatementAfterWith(sql: string): string | null {
 }
 
 /**
+ * Verify that parentheses and quoted literals are balanced in a comment-stripped SQL query
+ * so subquery wrapping (`SELECT * FROM (...) LIMIT n`) cannot be broken out of.
+ */
+export function hasBalancedParentheses(sql: string): boolean {
+  let depth = 0;
+  let inQuote = false;
+  let quoteClose = "";
+
+  for (let i = 0; i < sql.length; i++) {
+    const ch = sql[i];
+    if (inQuote) {
+      if (ch === quoteClose) {
+        if (quoteClose !== "]" && sql[i + 1] === quoteClose) {
+          i++;
+        } else {
+          inQuote = false;
+        }
+      }
+      continue;
+    }
+
+    if (ch === "'" || ch === '"' || ch === "`" || ch === "[") {
+      inQuote = true;
+      quoteClose = ch === "[" ? "]" : ch;
+      continue;
+    }
+
+    if (ch === "(") {
+      depth++;
+    } else if (ch === ")") {
+      depth--;
+      if (depth < 0) {
+        return false;
+      }
+    }
+  }
+
+  return depth === 0 && !inQuote;
+}
+
+/**
  * Validate query for safety (SQL injection prevention) using strict structural validation.
  * Strips comments and strings to reliably detect stacked queries and disallowed keywords.
  *

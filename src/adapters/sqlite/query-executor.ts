@@ -8,6 +8,7 @@
 import type { Database } from "sql.js";
 import type { QueryResult, ColumnInfo } from "../../types/index.js";
 import {
+  DbMcpError,
   QueryError,
   ResourceNotFoundError,
   ValidationError,
@@ -33,6 +34,9 @@ export function translateSqliteError(
   operation: string,
   overrideLog?: ModuleLogger,
 ): never {
+  if (error instanceof DbMcpError) {
+    throw error;
+  }
   const message = error instanceof Error ? error.message : String(error);
   const match = findSuggestion(message);
 
