@@ -3660,6 +3660,19 @@ function normalizeParams(
     }
   }
 
+  if (
+    methodName === "disableVersioning" ||
+    scopedKey === "core.disableVersioning"
+  ) {
+    if (
+      args.length >= 2 &&
+      typeof args[0] === "boolean" &&
+      typeof args[1] === "string"
+    ) {
+      effectiveParamMapping = ["ifExists", "table"];
+    }
+  }
+
   if (methodName === "checkVersion" || scopedKey === "core.checkVersion") {
     if (
       args.length >= 2 &&
@@ -3667,6 +3680,14 @@ function normalizeParams(
         (typeof args[1] === "object" && args[1] !== null))
     ) {
       effectiveParamMapping = ["table", "conditions"];
+    } else if (
+      args.length >= 3 &&
+      typeof args[1] === "string" &&
+      args[1].trim() !== "" &&
+      isNaN(Number(args[1].trim())) &&
+      typeof args[2] === "number"
+    ) {
+      effectiveParamMapping = ["table", "idColumn", "rowId"];
     }
   }
 
@@ -3683,7 +3704,46 @@ function normalizeParams(
       (isRecord(v) && ("column" in v || "field" in v) && "operator" in v);
 
     if (args.length >= 4) {
-      if (isNumericVersionArg(args[2])) {
+      if (
+        isNumericVersionArg(args[1]) &&
+        isNumericVersionArg(args[3]) &&
+        isRecord(args[2]) &&
+        !isExplicitCondArg(args[2])
+      ) {
+        effectiveParamMapping = [
+          "table",
+          "rowId",
+          "data",
+          "expectedVersion",
+          "idColumn",
+        ];
+      } else if (
+        isNumericVersionArg(args[1]) &&
+        isNumericVersionArg(args[2]) &&
+        isRecord(args[3]) &&
+        !isExplicitCondArg(args[3])
+      ) {
+        effectiveParamMapping = [
+          "table",
+          "rowId",
+          "expectedVersion",
+          "data",
+          "idColumn",
+        ];
+      } else if (
+        isNumericVersionArg(args[2]) &&
+        isNumericVersionArg(args[3]) &&
+        isRecord(args[1]) &&
+        !isExplicitCondArg(args[1])
+      ) {
+        effectiveParamMapping = [
+          "table",
+          "data",
+          "rowId",
+          "expectedVersion",
+          "idColumn",
+        ];
+      } else if (isNumericVersionArg(args[2])) {
         effectiveParamMapping = isExplicitCondArg(args[3])
           ? ["table", "data", "expectedVersion", "conditions"]
           : ["table", "conditions", "expectedVersion", "data"];

@@ -804,6 +804,188 @@ describe("Core Tools - Versioning", () => {
       expect(posOpts.success).toBe(true);
       expect(posOpts.currentVersion).toBe(7);
     });
+
+    it("should handle keyless shadowed rowid, generated/PK _version columns, case-insensitive _VERSION drop, and positional disambiguation", async () => {
+      // 1. Keyless table with shadowed rowid column
+      await adapter.executeWriteQuery(
+        "CREATE TABLE keyless_shadow (rowid TEXT, val TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO keyless_shadow (rowid, val) VALUES ('not_a_number', 'v1')",
+      );
+      const enKeyless = (await tools.get("sqlite_enable_versioning")?.({
+        table: "keyless_shadow",
+      })) as { success: boolean };
+      expect(enKeyless.success).toBe(true);
+
+      // checkVersion with rowId: 1 (and no idColumn) should resolve unshadowed _rowid_
+      const chkKeyless = (await tools.get("sqlite_check_version")?.({
+        table: "keyless_shadow",
+        rowId: 1,
+      })) as { success: boolean; version?: number };
+      expect(chkKeyless.success).toBe(true);
+      expect(chkKeyless.version).toBe(1);
+
+      // conditionalUpdate with rowId: 1 (and no idColumn) should resolve unshadowed _rowid_
+      const cuKeyless = (await tools.get("sqlite_conditional_update")?.({
+        table: "keyless_shadow",
+        rowId: 1,
+        expectedVersion: 1,
+        data: { val: "v2" },
+      })) as { success: boolean; currentVersion?: number };
+      expect(cuKeyless.success).toBe(true);
+      expect(cuKeyless.currentVersion).toBe(2);
+
+      // 2. Keyless table with all rowid aliases shadowed
+      await adapter.executeWriteQuery(
+        "CREATE TABLE keyless_all_shadow (rowid TEXT, _rowid_ TEXT, oid TEXT, _version INTEGER DEFAULT 1)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO keyless_all_shadow VALUES ('a', 'b', 'c', 1)",
+      );
+      const chkAllShadow = (await tools.get("sqlite_check_version")?.({
+        table: "keyless_all_shadow",
+        rowId: 1,
+      })) as { success: boolean; code?: string };
+      expect(chkAllShadow.success).toBe(false);
+      expect(chkAllShadow.code).toBe("CONFIG_ERROR");
+
+      const cuAllShadow = (await tools.get("sqlite_conditional_update")?.({
+        table: "keyless_all_shadow",
+        rowId: 1,
+        expectedVersion: 1,
+        data: { rowid: "a2" },
+      })) as { success: boolean; code?: string };
+      expect(cuAllShadow.success).toBe(false);
+      expect(cuAllShadow.code).toBe("CONFIG_ERROR");
+
+      // 3. Generated _version column rejected with CONFIG_ERROR
+      await adapter.executeWriteQuery(
+        "CREATE TABLE gen_ver_tbl (id INTEGER PRIMARY KEY, val TEXT, _version INTEGER GENERATED ALWAYS AS (1) VIRTUAL)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO gen_ver_tbl (id, val) VALUES (1, 'a')",
+      );
+      for (const toolName of [
+        "sqlite_disable_versioning",
+        "sqlite_check_version",
+        "sqlite_conditional_update",
+      ]) {
+        const genRes = (await tools.get(toolName)?.({
+          table: "gen_ver_tbl",
+          ifExists: true,
+          rowId: 1,
+          expectedVersion: 1,
+          data: { val: "b" },
+        })) as { success: boolean; code?: string; error?: string };
+        expect(genRes.success).toBe(false);
+        expect(genRes.code).toBe("CONFIG_ERROR");
+        expect(genRes.error).toContain("generated");
+      }
+
+      // 4. Primary-key _version column rejected with CONFIG_ERROR
+      await adapter.executeWriteQuery(
+        "CREATE TABLE pk_ver_tbl (_version INTEGER PRIMARY KEY, val TEXT)",
+      );
+      await adapter.executeWriteQuery("INSERT INTO pk_ver_tbl VALUES (1, 'a')");
+      for (const toolName of [
+        "sqlite_disable_versioning",
+        "sqlite_check_version",
+        "sqlite_conditional_update",
+      ]) {
+        const pkRes = (await tools.get(toolName)?.({
+          table: "pk_ver_tbl",
+          ifExists: true,
+          rowId: 1,
+          expectedVersion: 1,
+          data: { val: "b" },
+        })) as { success: boolean; code?: string; error?: string };
+        expect(pkRes.success).toBe(false);
+        expect(pkRes.code).toBe("CONFIG_ERROR");
+        expect(pkRes.error?.toLowerCase()).toContain("primary key");
+      }
+
+      // 5. Case-exact drop of uppercase _VERSION column + ignoreMissing / "1" coercion
+      await adapter.executeWriteQuery(
+        'CREATE TABLE upper_ver_tbl (id INTEGER PRIMARY KEY, val TEXT, "_VERSION" INTEGER DEFAULT 1)',
+      );
+      const disUpper = (await tools.get("sqlite_disable_versioning")?.({
+        table: "upper_ver_tbl",
+      })) as { success: boolean };
+      expect(disUpper.success).toBe(true);
+
+      const disIgnoreMissing = (await tools.get("sqlite_disable_versioning")?.({
+        table: "upper_ver_tbl",
+        ignoreMissing: "1",
+      })) as { success: boolean };
+      expect(disIgnoreMissing.success).toBe(true);
+
+      // 6. Code Mode positional disambiguation: disableVersioning(true, table) and checkVersion(table, idColumn, rowId)
+      const api = createSqliteApi(adapter.getToolDefinitions(), {
+        timestamp: new Date(),
+        requestId: "test",
+        scopes: ["read", "write", "admin"],
+      } as never);
+
+      const posDis = (await api.core["disableVersioning"]?.(
+        true,
+        "upper_ver_tbl",
+      )) as { success: boolean };
+      expect(posDis.success).toBe(true);
+
+      await adapter.executeWriteQuery(
+        "CREATE TABLE custom_pk_cv (custom_id INTEGER PRIMARY KEY, val TEXT, _version INTEGER DEFAULT 4)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO custom_pk_cv (custom_id, val, _version) VALUES (42, 'x', 4)",
+      );
+      const posCheck3 = (await api.core["checkVersion"]?.(
+        "custom_pk_cv",
+        "custom_id",
+        42,
+      )) as { success: boolean; version?: number };
+      expect(posCheck3.success).toBe(true);
+      expect(posCheck3.version).toBe(4);
+
+      // 7. conditionalUpdate positional rowId + expectedVersion permutations and duplicate column rejection
+      const posCuRow1 = (await api.core["conditionalUpdate"]?.(
+        "custom_pk_cv",
+        42,
+        { val: "x2" },
+        4,
+      )) as { success: boolean; currentVersion?: number };
+      expect(posCuRow1.success).toBe(true);
+      expect(posCuRow1.currentVersion).toBe(5);
+
+      const posCuRow2 = (await api.core["conditionalUpdate"]?.(
+        "custom_pk_cv",
+        42,
+        5,
+        { val: "x3" },
+      )) as { success: boolean; currentVersion?: number };
+      expect(posCuRow2.success).toBe(true);
+      expect(posCuRow2.currentVersion).toBe(6);
+
+      const posCuRow3 = (await api.core["conditionalUpdate"]?.(
+        "custom_pk_cv",
+        { val: "x4" },
+        42,
+        6,
+      )) as { success: boolean; currentVersion?: number };
+      expect(posCuRow3.success).toBe(true);
+      expect(posCuRow3.currentVersion).toBe(7);
+
+      const dupColRes = (await tools.get("sqlite_conditional_update")?.({
+        table: "custom_pk_cv",
+        rowId: 42,
+        expectedVersion: 7,
+        data: { val: "a", '"val"': "b" },
+      })) as { success: boolean; code?: string; error?: string };
+      expect(dupColRes.success).toBe(false);
+      expect(dupColRes.code).toBe("VALIDATION_ERROR");
+      expect(dupColRes.error).toContain("Duplicate column");
+    });
   });
 });
+
 

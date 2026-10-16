@@ -92,8 +92,8 @@ export const DateMathOutputSchema = z
 const coerceBoolean = (val: unknown): unknown => {
   if (typeof val === "string") {
     const lower = val.trim().toLowerCase();
-    if (lower === "true") return true;
-    if (lower === "false") return false;
+    if (lower === "true" || lower === "1") return true;
+    if (lower === "false" || lower === "0") return false;
   }
   return val;
 };
@@ -664,6 +664,7 @@ export const DisableVersioningSchema = z.preprocess(
       tableName: "table",
       name: "table",
       if_exists: "ifExists",
+      ignoreMissing: "ifExists",
     }),
   z.object({
     table: z

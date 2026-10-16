@@ -336,12 +336,37 @@ export function createDisableVersioningTool(
         }
 
         const pragmaCheck = await adapter.executeReadQuery(
-          `SELECT * FROM pragma_table_info(?, ?)`,
+          `SELECT * FROM pragma_table_xinfo(?, ?) WHERE hidden != 1`,
           [table, schema],
         );
-        const hasVersionColumn = (pragmaCheck.rows ?? []).some(
+        const versionCol = (pragmaCheck.rows ?? []).find(
           (col: Record<string, unknown>) => String(col["name"]).toLowerCase() === "_version",
         );
+        const hasVersionColumn = !!versionCol;
+
+        if (hasVersionColumn) {
+          const hiddenFlag = Number(versionCol["hidden"]);
+          if (hiddenFlag === 2 || hiddenFlag === 3) {
+            return {
+              ...formatHandlerError(
+                new ConfigurationError(
+                  `Table '${input.table}' has a generated '_version' column. OCC requires a standard writable integer '_version' column.`,
+                ),
+              ),
+              sql: "",
+            };
+          }
+          if (Number(versionCol["pk"]) > 0) {
+            return {
+              ...formatHandlerError(
+                new ConfigurationError(
+                  `Table '${input.table}' uses '_version' as a primary key column. OCC requires '_version' to be a non-primary-key integer column.`,
+                ),
+              ),
+              sql: "",
+            };
+          }
+        }
 
         if (!hasVersionColumn && !input.ifExists) {
           return {
@@ -394,10 +419,16 @@ export function createDisableVersioningTool(
           );
         }
 
+        const rawVersionColName = versionCol ? String(versionCol["name"]) : "_version";
+        const dropVersionColRef =
+          rawVersionColName === "_version"
+            ? "_version"
+            : quoteSingleIdentifier(rawVersionColName);
+
         if (hasVersionColumn) {
           try {
             await adapter.executeWriteQuery(
-              `ALTER TABLE ${safeTable} DROP COLUMN _version;`,
+              `ALTER TABLE ${safeTable} DROP COLUMN ${dropVersionColRef};`,
             );
           } catch (dropError: unknown) {
             if (typeof savedTriggerSql === "string" && savedTriggerSql !== "") {
@@ -413,7 +444,7 @@ export function createDisableVersioningTool(
         adapter.clearSchemaCache();
 
         const sql = hasVersionColumn
-          ? `DROP TRIGGER IF EXISTS ${safeTriggerName};\nALTER TABLE ${safeTable} DROP COLUMN _version;`
+          ? `DROP TRIGGER IF EXISTS ${safeTriggerName};\nALTER TABLE ${safeTable} DROP COLUMN ${dropVersionColRef};`
           : `DROP TRIGGER IF EXISTS ${safeTriggerName};`;
 
         return {
@@ -483,9 +514,9 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       try {
-        // 1. Verify _version column exists first
+        // 1. Verify _version column exists first (using pragma_table_xinfo to also detect generated columns)
         const pragmaCheck = await adapter.executeReadQuery(
-          `SELECT * FROM pragma_table_info(?, ?)`,
+          `SELECT * FROM pragma_table_xinfo(?, ?) WHERE hidden != 1`,
           [table, schema],
         );
         const pragmaRows = pragmaCheck.rows ?? [];
@@ -497,6 +528,23 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
           return formatHandlerError(
             new ConfigurationError(
               `Table '${input.table}' does not appear to have versioning enabled (missing _version column).`,
+            ),
+          );
+        }
+
+        const hiddenFlag = Number(versionColObj["hidden"]);
+        if (hiddenFlag === 2 || hiddenFlag === 3) {
+          return formatHandlerError(
+            new ConfigurationError(
+              `Table '${input.table}' has a generated '_version' column. OCC requires a standard writable integer '_version' column.`,
+            ),
+          );
+        }
+
+        if (Number(versionColObj["pk"]) > 0) {
+          return formatHandlerError(
+            new ConfigurationError(
+              `Table '${input.table}' uses '_version' as a primary key column. OCC requires '_version' to be a non-primary-key integer column.`,
             ),
           );
         }
@@ -539,7 +587,13 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
           }
           whereSql = clauses.join(" AND ");
         } else {
+          const existingColsLower = new Set(
+            pragmaRows.map((col: Record<string, unknown>) =>
+              String(col["name"]).toLowerCase(),
+            ),
+          );
           let defaultIdColumn = "rowid";
+          let useUnquotedRowidAlias = false;
           if (!input.idColumn) {
             const pkColumns = pragmaRows
               .filter((col: Record<string, unknown>) => Number(col["pk"]) > 0)
@@ -555,9 +609,24 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
             }
             if (pkColumns.length === 1 && pkColumns[0] !== undefined) {
               defaultIdColumn = pkColumns[0];
+            } else {
+              const rowidAlias = ["rowid", "_rowid_", "oid"].find(
+                (alias) => !existingColsLower.has(alias),
+              );
+              if (!rowidAlias) {
+                return formatHandlerError(
+                  new ConfigurationError(
+                    `Cannot check version on table '${input.table}' by rowId because it has no primary key and all SQLite rowid aliases (rowid, _rowid_, oid) are shadowed by user columns. Use 'conditions' instead.`,
+                  ),
+                );
+              }
+              defaultIdColumn = rowidAlias;
+              useUnquotedRowidAlias = true;
             }
           }
-          const idCol = quoteTableColumn(input.idColumn || defaultIdColumn, table);
+          const idCol = useUnquotedRowidAlias
+            ? defaultIdColumn
+            : quoteTableColumn(input.idColumn || defaultIdColumn, table);
           whereSql = `${idCol} = ?`;
           queryParams.push(normalizeValue(input.rowId));
         }
@@ -707,9 +776,9 @@ export function createConditionalUpdateTool(
       }
 
       try {
-        // Check for version column first
+        // Check for version column first (using pragma_table_xinfo to also detect generated columns)
         const pragmaCheck = await adapter.executeReadQuery(
-          `SELECT * FROM pragma_table_info(?, ?)`,
+          `SELECT * FROM pragma_table_xinfo(?, ?) WHERE hidden != 1`,
           [table, schema],
         );
         const pragmaRows = pragmaCheck.rows ?? [];
@@ -722,6 +791,23 @@ export function createConditionalUpdateTool(
           return formatHandlerError(
             new ConfigurationError(
               `Table '${input.table}' does not appear to have versioning enabled (missing _version column).`,
+            ),
+          );
+        }
+
+        const hiddenFlag = Number(versionColObj["hidden"]);
+        if (hiddenFlag === 2 || hiddenFlag === 3) {
+          return formatHandlerError(
+            new ConfigurationError(
+              `Table '${input.table}' has a generated '_version' column. OCC requires a standard writable integer '_version' column.`,
+            ),
+          );
+        }
+
+        if (Number(versionColObj["pk"]) > 0) {
+          return formatHandlerError(
+            new ConfigurationError(
+              `Table '${input.table}' uses '_version' as a primary key column. OCC requires '_version' to be a non-primary-key integer column.`,
             ),
           );
         }
@@ -758,6 +844,19 @@ export function createConditionalUpdateTool(
           );
         }
 
+        const seenColumns = new Set<string>();
+        for (const qc of quotedColumns) {
+          const lower = qc.toLowerCase();
+          if (seenColumns.has(lower)) {
+            return formatHandlerError(
+              new ValidationError(
+                `Duplicate column ${qc} in update data.`,
+              ),
+            );
+          }
+          seenColumns.add(lower);
+        }
+
         const queryParams: unknown[] = [];
         const setClauses =
           quotedColumns.map((qc) => `${qc} = ?`).join(", ") +
@@ -790,7 +889,13 @@ export function createConditionalUpdateTool(
           }
           whereSql = clauses.join(" AND ");
         } else {
+          const existingColsLower = new Set(
+            pragmaRows.map((col: Record<string, unknown>) =>
+              String(col["name"]).toLowerCase(),
+            ),
+          );
           let defaultIdColumn = "rowid";
+          let useUnquotedRowidAlias = false;
           if (!input.idColumn) {
             const pkColumns = pragmaRows
               .filter((col: Record<string, unknown>) => Number(col["pk"]) > 0)
@@ -809,12 +914,24 @@ export function createConditionalUpdateTool(
             }
             if (pkColumns.length === 1 && pkColumns[0] !== undefined) {
               defaultIdColumn = pkColumns[0];
+            } else {
+              const rowidAlias = ["rowid", "_rowid_", "oid"].find(
+                (alias) => !existingColsLower.has(alias),
+              );
+              if (!rowidAlias) {
+                return formatHandlerError(
+                  new ConfigurationError(
+                    `Cannot conditionally update table '${input.table}' by rowId because it has no primary key and all SQLite rowid aliases (rowid, _rowid_, oid) are shadowed by user columns. Use 'conditions' instead.`,
+                  ),
+                );
+              }
+              defaultIdColumn = rowidAlias;
+              useUnquotedRowidAlias = true;
             }
           }
-          const idCol = quoteTableColumn(
-            input.idColumn || defaultIdColumn,
-            table,
-          );
+          const idCol = useUnquotedRowidAlias
+            ? defaultIdColumn
+            : quoteTableColumn(input.idColumn || defaultIdColumn, table);
           whereSql = `${idCol} = ?`;
           normalizedWhereParams.push(normalizeValue(input.rowId));
         }
