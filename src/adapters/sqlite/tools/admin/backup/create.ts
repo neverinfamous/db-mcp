@@ -14,6 +14,7 @@ import {
   validateSameDirPath,
   assertSafeIoPath,
   quoteSingleIdentifier,
+  unquoteIdentifier,
 } from "../../../../../utils/index.js";
 import { BackupOutputSchema } from "../../../schemas/admin.js";
 import { BackupSchema, VacuumIntoCopySchema } from "../../../schemas/admin.js";
@@ -23,6 +24,40 @@ import {
   buildProgressContext,
 } from "../../../../../utils/progress-utils.js";
 import { rowString } from "../../../../../utils/row-accessors.js";
+
+function resolveSafeOutputPath(
+  adapter: SqliteAdapter,
+  targetPath: string,
+): { resolvedPath: string } | { error: ReturnType<typeof formatHandlerError> } {
+  const allowedIoRoots = adapter.getAllowedIoRoots();
+  if (allowedIoRoots !== undefined) {
+    try {
+      assertSafeIoPath(targetPath, allowedIoRoots);
+      return { resolvedPath: nodePath.resolve(targetPath) };
+    } catch (error: unknown) {
+      return {
+        error: formatHandlerError(
+          new PermissionError(
+            error instanceof Error ? error.message : "Security error",
+            "SECURITY_ERROR",
+          ),
+        ),
+      };
+    }
+  }
+  const pathCheck = validateSameDirPath(
+    targetPath,
+    adapter.getConfiguredPath(),
+  );
+  if (!pathCheck.valid) {
+    return {
+      error: formatHandlerError(
+        new PermissionError(pathCheck.error, "SECURITY_ERROR"),
+      ),
+    };
+  }
+  return { resolvedPath: pathCheck.resolvedPath };
+}
 
 /**
  * Backup database
@@ -56,43 +91,14 @@ export function createBackupTool(adapter: SqliteAdapter): ToolDefinition {
         };
       }
 
-
-
-      let resolvedPath: string;
-      const allowedIoRoots = adapter.getAllowedIoRoots();
-
-      if (allowedIoRoots !== undefined) {
-        try {
-          assertSafeIoPath(input.targetPath, allowedIoRoots);
-          resolvedPath = nodePath.resolve(input.targetPath);
-        } catch (error: unknown) {
-          return {
-            ...formatHandlerError(
-              new PermissionError(
-                error instanceof Error ? error.message : "Security error",
-                "SECURITY_ERROR",
-              ),
-            ),
-            path: input.targetPath,
-          };
-        }
-      } else {
-        // Security: validate targetPath is within the same directory as the primary DB
-        const pathCheck = validateSameDirPath(
-          input.targetPath,
-          adapter.getConfiguredPath(),
-        );
-        // Hard reject any path traversal attempts (F04 defense in depth)
-        if (!pathCheck.valid) {
-          return {
-            ...formatHandlerError(
-              new PermissionError(pathCheck.error, "SECURITY_ERROR"),
-            ),
-            path: input.targetPath,
-          };
-        }
-        resolvedPath = pathCheck.resolvedPath;
+      const pathOutcome = resolveSafeOutputPath(adapter, input.targetPath);
+      if ("error" in pathOutcome) {
+        return {
+          ...pathOutcome.error,
+          path: input.targetPath,
+        };
       }
+      const { resolvedPath } = pathOutcome;
       
       const configuredPath = nodePath.resolve(adapter.getConfiguredPath());
       const isSamePath = process.platform === "win32" 
@@ -330,41 +336,14 @@ export function createVacuumIntoTool(adapter: SqliteAdapter): ToolDefinition {
         };
       }
 
-      let resolvedPath: string;
-      const allowedIoRoots = adapter.getAllowedIoRoots();
-
-      if (allowedIoRoots !== undefined) {
-        try {
-          assertSafeIoPath(input.outputPath, allowedIoRoots);
-          resolvedPath = nodePath.resolve(input.outputPath);
-        } catch (error: unknown) {
-          return {
-            ...formatHandlerError(
-              new PermissionError(
-                error instanceof Error ? error.message : "Security error",
-                "SECURITY_ERROR",
-              ),
-            ),
-            outputPath: input.outputPath,
-          };
-        }
-      } else {
-        // Security: validate outputPath is within the same directory as the primary DB
-        const pathCheck = validateSameDirPath(
-          input.outputPath,
-          adapter.getConfiguredPath(),
-        );
-        // Hard reject any path traversal attempts (F04 defense in depth)
-        if (!pathCheck.valid) {
-          return {
-            ...formatHandlerError(
-              new PermissionError(pathCheck.error, "SECURITY_ERROR"),
-            ),
-            outputPath: input.outputPath,
-          };
-        }
-        resolvedPath = pathCheck.resolvedPath;
+      const pathOutcome = resolveSafeOutputPath(adapter, input.outputPath);
+      if ("error" in pathOutcome) {
+        return {
+          ...pathOutcome.error,
+          outputPath: input.outputPath,
+        };
       }
+      const { resolvedPath } = pathOutcome;
 
       const configuredPath = nodePath.resolve(adapter.getConfiguredPath());
       const isSamePath = process.platform === "win32" 
@@ -439,10 +418,37 @@ export function createVacuumIntoTool(adapter: SqliteAdapter): ToolDefinition {
 
 
       const escapedPath = resolvedPath.replace(/'/g, "''");
-      
+
+      let cleanSchema: string | undefined;
+      if (input.schema !== undefined) {
+        cleanSchema = unquoteIdentifier(input.schema).trim();
+        try {
+          quoteSingleIdentifier(cleanSchema);
+        } catch (e: unknown) {
+          return {
+            ...formatHandlerError(
+              e instanceof ValidationError
+                ? e
+                : new ValidationError(
+                    e instanceof Error ? e.message : String(e),
+                    "VALIDATION_ERROR",
+                    {
+                      suggestion:
+                        "Specify a valid schema name (e.g., 'main' or an attached database name).",
+                    },
+                  ),
+            ),
+            outputPath: input.outputPath,
+          };
+        }
+      }
+
       const start = Date.now();
       try {
-        const targetSchema = input.schema ? `${quoteSingleIdentifier(input.schema)} ` : "";
+        const targetSchema =
+          cleanSchema !== undefined
+            ? `${quoteSingleIdentifier(cleanSchema)} `
+            : "";
         const sql = `VACUUM ${targetSchema}INTO '${escapedPath}'`;
         await adapter.rawQuery(sql);
 
@@ -473,10 +479,10 @@ export function createVacuumIntoTool(adapter: SqliteAdapter): ToolDefinition {
           // Ignore if no partial file was created
         }
         const formatted = formatHandlerError(error);
-        if (formatted.category === "resource" && input.schema !== undefined) {
+        if (formatted.category === "resource" && cleanSchema !== undefined) {
           formatted.details = {
             ...formatted.details,
-            resourceName: input.schema,
+            resourceName: cleanSchema,
           };
         }
         return {

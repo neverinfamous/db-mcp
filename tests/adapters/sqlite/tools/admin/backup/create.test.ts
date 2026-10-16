@@ -279,5 +279,54 @@ describe("Admin Tools - Backup Create & Vacuum Into", () => {
       expect(res.code).toBe("DATABASE_NOT_FOUND");
       expect(res.details?.resourceName).toBe("nonexistent_schema");
     });
+
+    it("should accept db alias and unquote outer-quoted schema identifiers", async () => {
+      const res = (await tools.get("sqlite_vacuum_into")?.({
+        path: vacuumTarget,
+        db: '"main"',
+      })) as { success: boolean; outputPath?: string };
+      expect(res.success).toBe(true);
+      expect(fs.existsSync(vacuumTarget)).toBe(true);
+      expect(res.outputPath).toBe(vacuumTarget);
+
+      fs.unlinkSync(vacuumTarget);
+
+      const bracketRes = (await tools.get("sqlite_vacuum_into")?.({
+        filePath: vacuumTarget,
+        alias: "[main]",
+      })) as { success: boolean; outputPath?: string };
+      expect(bracketRes.success).toBe(true);
+      expect(fs.existsSync(vacuumTarget)).toBe(true);
+    });
+
+    it("should unquote outer-quoted nonexistent schema in details.resourceName", async () => {
+      const res = (await tools.get("sqlite_vacuum_into")?.({
+        outputPath: vacuumTarget,
+        schema: '"nonexistent_quoted"',
+      })) as {
+        success: boolean;
+        code?: string;
+        details?: { resourceName?: string };
+      };
+      expect(res.success).toBe(false);
+      expect(res.code).toBe("DATABASE_NOT_FOUND");
+      expect(res.details?.resourceName).toBe("nonexistent_quoted");
+    });
+
+    it("should reject empty-quoted or null-byte schema identifiers with VALIDATION_ERROR", async () => {
+      const emptyQuoted = (await tools.get("sqlite_vacuum_into")?.({
+        outputPath: vacuumTarget,
+        schema: '""',
+      })) as { success: boolean; code?: string };
+      expect(emptyQuoted.success).toBe(false);
+      expect(emptyQuoted.code).toBe("VALIDATION_ERROR");
+
+      const nullByte = (await tools.get("sqlite_vacuum_into")?.({
+        outputPath: vacuumTarget,
+        schema: "bad\x00schema",
+      })) as { success: boolean; code?: string };
+      expect(nullByte.success).toBe(false);
+      expect(nullByte.code).toBe("VALIDATION_ERROR");
+    });
   });
 });

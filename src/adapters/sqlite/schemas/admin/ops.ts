@@ -133,6 +133,7 @@ export const VacuumIntoCopySchema = z.preprocess(
       path: "outputPath",
       database: "schema",
       alias: "schema",
+      db: "schema",
     }),
   z
     .object({
@@ -143,6 +144,7 @@ export const VacuumIntoCopySchema = z.preprocess(
         ),
       database: vacuumSchemaField.optional().describe("Alias for schema"),
       alias: vacuumSchemaField.optional().describe("Alias for schema"),
+      db: vacuumSchemaField.optional().describe("Alias for schema"),
       outputPath: vacuumPathField.describe(
         "Path for the output database file. Creates a compacted copy of the database.",
       ),

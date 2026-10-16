@@ -164,5 +164,32 @@ describe("Admin Tools - Dump", () => {
         `INSERT INTO "wor_tbl" ("k", "v") VALUES ('k1', x'cafe');`,
       );
     });
+
+    it("should exclude generated columns from INSERT statements and handle tables shadowing rowid, _rowid_, and oid", async () => {
+      await adapter.executeWriteQuery(`
+        CREATE TABLE gen_and_shadow (
+          rowid TEXT PRIMARY KEY,
+          _rowid_ TEXT,
+          oid INTEGER,
+          gen_virt TEXT GENERATED ALWAYS AS (rowid || '_' || _rowid_) VIRTUAL,
+          gen_stored TEXT GENERATED ALWAYS AS (upper(rowid)) STORED
+        )
+      `);
+      await adapter.executeWriteQuery(
+        "INSERT INTO gen_and_shadow (rowid, _rowid_, oid) VALUES ('r1', 'sub1', 10)",
+      );
+
+      const res = (await tools.get("sqlite_dump")?.({
+        path: dumpTarget,
+      })) as { success: boolean };
+      expect(res.success).toBe(true);
+
+      const dumpContent = fs.readFileSync(dumpTarget, "utf8");
+      expect(dumpContent).toContain(
+        `INSERT INTO "gen_and_shadow" ("rowid", "_rowid_", "oid") VALUES ('r1', 'sub1', 10);`,
+      );
+      expect(dumpContent).not.toContain(`"gen_virt"`);
+      expect(dumpContent).not.toContain(`"gen_stored"`);
+    });
   });
 });
