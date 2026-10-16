@@ -2065,6 +2065,69 @@ describe("codemode api", () => {
         expect.any(Object),
       );
     });
+
+    it("should disambiguate positional arguments and aliases for admin.virtualTableInfo and admin.dropVirtualTable", async () => {
+      const vtInfoTool: ToolDefinition = {
+        name: "sqlite_virtual_table_info",
+        description: "Virtual table info",
+        group: "admin",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const dropVtTool: ToolDefinition = {
+        name: "sqlite_drop_virtual_table",
+        description: "Drop virtual table",
+        group: "admin",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const api = createSqliteApi([vtInfoTool, dropVtTool]);
+      const adminApi = api.admin as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      // virtualTableInfo("fts_docs", "temp") -> { tableName: "fts_docs", schema: "temp" }
+      await adminApi["virtualTableInfo"]?.("fts_docs", "temp");
+      expect(vtInfoTool.handler).toHaveBeenCalledWith(
+        { tableName: "fts_docs", schema: "temp" },
+        expect.any(Object),
+      );
+
+      // vtableInfo("temp", "fts_docs") -> { schema: "temp", tableName: "fts_docs" }
+      await adminApi["vtableInfo"]?.("temp", "fts_docs");
+      expect(vtInfoTool.handler).toHaveBeenCalledWith(
+        { schema: "temp", tableName: "fts_docs" },
+        expect.any(Object),
+      );
+
+      // dropVirtualTable("fts_docs", true) -> { tableName: "fts_docs", ifExists: true }
+      await adminApi["dropVirtualTable"]?.("fts_docs", true);
+      expect(dropVtTool.handler).toHaveBeenCalledWith(
+        { tableName: "fts_docs", ifExists: true },
+        expect.any(Object),
+      );
+
+      // dropVirtualTable("fts_docs", "temp") -> { tableName: "fts_docs", schema: "temp" }
+      await adminApi["dropVirtualTable"]?.("fts_docs", "temp");
+      expect(dropVtTool.handler).toHaveBeenCalledWith(
+        { tableName: "fts_docs", schema: "temp" },
+        expect.any(Object),
+      );
+
+      // dropVtable("fts_docs", "temp", true) -> { tableName: "fts_docs", schema: "temp", ifExists: true }
+      await adminApi["dropVtable"]?.("fts_docs", "temp", true);
+      expect(dropVtTool.handler).toHaveBeenCalledWith(
+        { tableName: "fts_docs", schema: "temp", ifExists: true },
+        expect.any(Object),
+      );
+
+      // dropVirtualTable("temp", "fts_docs", false) -> { schema: "temp", tableName: "fts_docs", ifExists: false }
+      await adminApi["dropVirtualTable"]?.("temp", "fts_docs", false);
+      expect(dropVtTool.handler).toHaveBeenCalledWith(
+        { schema: "temp", tableName: "fts_docs", ifExists: false },
+        expect.any(Object),
+      );
+    });
   });
 
   describe("getGroupMethods", () => {

@@ -6,6 +6,7 @@
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import {
+  InvalidIdentifierError,
   quoteIdentifier,
   quoteSingleIdentifier,
   unquoteIdentifier,
@@ -32,24 +33,76 @@ export async function lookupVirtualTable(
   adapter: SqliteAdapter,
   input: { tableName: string; schema?: string | undefined },
 ): Promise<VirtualTableLookupResult> {
-  const rawUnquotedTable = unquoteIdentifier(input.tableName);
-  quoteSingleIdentifier(rawUnquotedTable);
-  quoteIdentifier(input.tableName);
-  if (input.schema !== undefined) {
-    quoteSingleIdentifier(unquoteIdentifier(input.schema));
+  const rawName = input.tableName.trim();
+  if (rawName === "" || rawName === "." || rawName.endsWith(".")) {
+    throw new InvalidIdentifierError(
+      input.tableName,
+      "Identifier must be a non-empty string",
+    );
   }
 
-  const parsed = parseTableReference(input.tableName);
-  let schemaPart =
-    input.schema !== undefined
-      ? unquoteIdentifier(input.schema)
-      : (parsed.schema ?? "");
+  const parsed = parseTableReference(rawName);
+  if (parsed.schema !== undefined) {
+    if (
+      /^(""|''|``|\[\])\./.test(rawName) ||
+      (parsed.schema !== "" && parsed.schema.trim() === "")
+    ) {
+      throw new InvalidIdentifierError(
+        input.tableName,
+        "Schema name must be a non-empty string",
+      );
+    }
+    if (parsed.table.trim() === "") {
+      throw new InvalidIdentifierError(
+        input.tableName,
+        "Table name must be a non-empty string",
+      );
+    }
+    quoteSingleIdentifier(parsed.table);
+    if (parsed.schema !== "") {
+      quoteSingleIdentifier(parsed.schema);
+    }
+  }
+
+  const rawUnquotedTable = unquoteIdentifier(rawName);
+  if (rawUnquotedTable.trim() === "") {
+    throw new InvalidIdentifierError(
+      input.tableName,
+      "Identifier must be a non-empty string",
+    );
+  }
+  quoteSingleIdentifier(rawUnquotedTable);
+  quoteIdentifier(rawName);
+
+  let explicitSchema: string | undefined;
+  if (input.schema !== undefined) {
+    explicitSchema = unquoteIdentifier(input.schema).trim();
+    if (explicitSchema === "") {
+      throw new InvalidIdentifierError(
+        input.schema,
+        "Schema name must be a non-empty string",
+      );
+    }
+    quoteSingleIdentifier(explicitSchema);
+  }
+
+  let schemaPart = explicitSchema ?? parsed.schema ?? "";
   let actualTableName =
-    input.schema !== undefined ? rawUnquotedTable : parsed.table;
+    explicitSchema !== undefined || parsed.schema === ""
+      ? rawUnquotedTable
+      : parsed.table;
+
+  const hasMatchingSchemaPrefix =
+    explicitSchema !== undefined &&
+    parsed.schema !== undefined &&
+    parsed.schema !== "" &&
+    parsed.schema.toLowerCase() === explicitSchema.toLowerCase();
 
   const displayTable =
-    input.schema !== undefined
-      ? `${input.schema}.${input.tableName}`
+    explicitSchema !== undefined
+      ? hasMatchingSchemaPrefix
+        ? `${explicitSchema}.${parsed.table}`
+        : `${explicitSchema}.${input.tableName}`
       : input.tableName;
 
   const dbsResult = await adapter.executeReadQuery("PRAGMA database_list");
@@ -72,9 +125,13 @@ export async function lookupVirtualTable(
   let foundSchema = "";
   let schemaNotFound = false;
 
-  if (input.schema !== undefined) {
+  if (explicitSchema !== undefined) {
     const lowerSchema = schemaPart.toLowerCase();
-    const matchedDbName = dbNames.find((n) => n.toLowerCase() === lowerSchema);
+    const matchedDbName =
+      dbNames.find((n) => n.toLowerCase() === lowerSchema) ??
+      (lowerSchema === "main" || lowerSchema === "temp"
+        ? lowerSchema
+        : undefined);
     if (!matchedDbName) {
       schemaNotFound = true;
     } else {
@@ -99,9 +156,11 @@ export async function lookupVirtualTable(
   } else {
     if (schemaPart) {
       const lowerSchema = schemaPart.toLowerCase();
-      const matchedDbName = dbNames.find(
-        (n) => n.toLowerCase() === lowerSchema,
-      );
+      const matchedDbName =
+        dbNames.find((n) => n.toLowerCase() === lowerSchema) ??
+        (lowerSchema === "main" || lowerSchema === "temp"
+          ? lowerSchema
+          : undefined);
       if (matchedDbName) {
         const prefix = quoteSingleIdentifier(matchedDbName) + ".";
         sqlResult = await adapter.executeReadQuery(

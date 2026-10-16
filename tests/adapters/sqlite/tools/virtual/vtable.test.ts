@@ -342,6 +342,54 @@ describe("createVirtualTableInfoTool", () => {
     expect(dollarResult.name).toBe("main.dollar$vt");
     expect(dollarResult.module).toBe("fts5");
   });
+
+  it("should resolve leading-dot table names, support name/vtable/database aliases, and reject empty quoted identifiers", async () => {
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery.mockImplementation((sql: string, params?: unknown[]) => {
+      if (sql.includes("PRAGMA database_list")) {
+        return Promise.resolve({ rows: [{ name: "main" }] });
+      }
+      if (sql.includes("sqlite_master") && params?.[0] === ".lead_vt") {
+        return Promise.resolve({
+          rows: [
+            {
+              name: ".lead_vt",
+              type: "table",
+              sql: 'CREATE VIRTUAL TABLE ".lead_vt" USING rtree(id, minX, maxX)',
+            },
+          ],
+        });
+      }
+      if (sql.includes("table_info")) {
+        return Promise.resolve({ rows: [{ name: "id", type: "INT" }] });
+      }
+      return Promise.resolve({ rows: [] });
+    });
+
+    const tool = createVirtualTableInfoTool(adapter);
+    const leadRes = (await tool.handler(
+      { vtable: ".lead_vt", database: '"main"' },
+      ctx,
+    )) as { success: boolean; name?: string; module?: string };
+    expect(leadRes.success).toBe(true);
+    expect(leadRes.name).toBe("main..lead_vt");
+    expect(leadRes.module).toBe("rtree");
+
+    for (const invalidInput of [
+      { tableName: '""."my_vt"' },
+      { tableName: '"main".""' },
+      { tableName: '"   "' },
+      { tableName: "main." },
+      { tableName: "my_vt", schema: '"   "' },
+    ]) {
+      const errRes = (await tool.handler(invalidInput, ctx)) as {
+        success: boolean;
+        code?: string;
+      };
+      expect(errRes.success).toBe(false);
+      expect(errRes.code).toBe("INVALID_IDENTIFIER");
+    }
+  });
 });
 
 // =============================================================================
@@ -428,6 +476,68 @@ describe("createDropVirtualTableTool", () => {
     const dropResult = (await tool.handler({ table: "dot.vt" }, ctx)) as any;
     expect(dropResult.success).toBe(true);
     expect(dropResult.message).toContain("Dropped virtual table 'dot.vt'");
+  });
+
+  it("should drop leading-dot virtual table, normalize matching schema prefix in displayTable, and reject empty quoted identifiers", async () => {
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery.mockImplementation((sql: string, params?: unknown[]) => {
+      if (sql.includes("PRAGMA database_list")) {
+        return Promise.resolve({ rows: [{ name: "main" }] });
+      }
+      if (sql.includes("sqlite_master") && params?.[0] === ".lead_vt") {
+        return Promise.resolve({
+          rows: [
+            {
+              name: ".lead_vt",
+              type: "table",
+              sql: 'CREATE VIRTUAL TABLE ".lead_vt" USING fts5(content)',
+            },
+          ],
+        });
+      }
+      if (sql.includes("sqlite_master") && params?.[0] === "vtbl") {
+        return Promise.resolve({
+          rows: [
+            {
+              name: "vtbl",
+              type: "table",
+              sql: "CREATE VIRTUAL TABLE vtbl USING fts5(content)",
+            },
+          ],
+        });
+      }
+      return Promise.resolve({ rows: [] });
+    });
+    adapter.executeWriteQuery.mockResolvedValue({ rows: [] });
+
+    const tool = createDropVirtualTableTool(adapter);
+    const leadDrop = (await tool.handler({ name: ".lead_vt" }, ctx)) as {
+      success: boolean;
+      message?: string;
+    };
+    expect(leadDrop.success).toBe(true);
+    expect(leadDrop.message).toBe("Dropped virtual table '.lead_vt'");
+
+    const sameSchemaDrop = (await tool.handler(
+      { virtualTable: "main.vtbl", db: '"main"' },
+      ctx,
+    )) as { success: boolean; message?: string };
+    expect(sameSchemaDrop.success).toBe(true);
+    expect(sameSchemaDrop.message).toBe("Dropped virtual table 'main.vtbl'");
+
+    for (const invalidInput of [
+      { tableName: '""."vtbl"', ifExists: true },
+      { tableName: '"main".""', ifExists: true },
+      { tableName: '"   "', ifExists: true },
+      { tableName: "vtbl", schema: '"   "', ifExists: true },
+    ]) {
+      const errRes = (await tool.handler(invalidInput, ctx)) as {
+        success: boolean;
+        code?: string;
+      };
+      expect(errRes.success).toBe(false);
+      expect(errRes.code).toBe("INVALID_IDENTIFIER");
+    }
   });
 });
 

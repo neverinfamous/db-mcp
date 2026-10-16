@@ -4715,6 +4715,58 @@ function normalizeParams(
     }
   }
 
+  if (
+    (methodName === "virtualTableInfo" ||
+      methodName === "vtableInfo" ||
+      scopedKey === "admin.virtualTableInfo" ||
+      scopedKey === "admin.vtableInfo") &&
+    args.length >= 2 &&
+    typeof args[0] === "string" &&
+    typeof args[1] === "string"
+  ) {
+    const firstLower = args[0]
+      .trim()
+      .replace(/^["'`[]|["'`\]]$/g, "")
+      .toLowerCase();
+    const secondLower = args[1]
+      .trim()
+      .replace(/^["'`[]|["'`\]]$/g, "")
+      .toLowerCase();
+    if (
+      (firstLower === "main" || firstLower === "temp") &&
+      secondLower !== "main" &&
+      secondLower !== "temp"
+    ) {
+      effectiveParamMapping = ["schema", "tableName"];
+    }
+  }
+
+  if (
+    methodName === "dropVirtualTable" ||
+    methodName === "dropVtable" ||
+    scopedKey === "admin.dropVirtualTable" ||
+    scopedKey === "admin.dropVtable"
+  ) {
+    if (typeof args[0] === "string" && typeof args[1] === "string") {
+      const firstLower = args[0]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .toLowerCase();
+      const secondLower = args[1]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .toLowerCase();
+      if (
+        (firstLower === "main" || firstLower === "temp") &&
+        !["true", "false", "1", "0", "main", "temp"].includes(secondLower)
+      ) {
+        effectiveParamMapping = ["schema", "tableName", "ifExists"];
+      } else if (!["true", "false", "1", "0"].includes(secondLower)) {
+        effectiveParamMapping = ["tableName", "schema", "ifExists"];
+      }
+    }
+  }
+
   let posCount = 0;
   for (let i = 0; i < effectiveParamMapping.length && i < args.length; i++) {
     const key = effectiveParamMapping[i];

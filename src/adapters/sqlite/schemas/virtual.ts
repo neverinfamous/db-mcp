@@ -296,62 +296,68 @@ export const ListVirtualTablesSchema = z.preprocess(
     .strict(),
 );
 
+const vtableNameField = z
+  .string()
+  .trim()
+  .min(1, "Table name cannot be empty")
+  .max(100, "Table name exceeds maximum allowed length of 100 characters");
+
 export const VirtualTableInfoSchema = z.preprocess(
-  (val) => resolveAliases(val, { table: "tableName" }),
+  (val) =>
+    resolveAliases(val, {
+      table: "tableName",
+      name: "tableName",
+      vtable: "tableName",
+      virtualTable: "tableName",
+      target: "tableName",
+      database: "schema",
+      db: "schema",
+      alias: "schema",
+    }),
   z
     .object({
-      tableName: z
-        .string()
-        .trim()
-        .min(1, "Table name cannot be empty")
-        .max(100, "Table name exceeds maximum allowed length of 100 characters")
-        .describe("Name of the virtual table"),
-      table: z
-        .string()
-        .trim()
-        .min(1, "Table name cannot be empty")
-        .max(100, "Table name exceeds maximum allowed length of 100 characters")
-        .optional()
-        .describe("Alias for tableName"),
-      schema: z
-        .string()
-        .trim()
-        .min(1, "Schema name cannot be empty")
-        .max(100, "Schema name exceeds maximum allowed length of 100 characters")
-        .optional()
-        .describe(
-          "Optional database schema name (e.g., 'main', 'temp', or attached database alias)",
-        ),
+      tableName: vtableNameField.describe("Name of the virtual table"),
+      table: vtableNameField.optional().describe("Alias for tableName"),
+      name: vtableNameField.optional().describe("Alias for tableName"),
+      vtable: vtableNameField.optional().describe("Alias for tableName"),
+      virtualTable: vtableNameField.optional().describe("Alias for tableName"),
+      target: vtableNameField.optional().describe("Alias for tableName"),
+      schema: listVtableSchemaField.describe(
+        "Optional database schema name (e.g., 'main', 'temp', or attached database alias)",
+      ),
+      database: listVtableSchemaField.describe("Alias for schema"),
+      db: listVtableSchemaField.describe("Alias for schema"),
+      alias: listVtableSchemaField.describe("Alias for schema"),
     })
     .strict(),
 );
 
 export const DropVirtualTableSchema = z.preprocess(
-  (val) => resolveAliases(val, { table: "tableName" }),
+  (val) =>
+    resolveAliases(val, {
+      table: "tableName",
+      name: "tableName",
+      vtable: "tableName",
+      virtualTable: "tableName",
+      target: "tableName",
+      database: "schema",
+      db: "schema",
+      alias: "schema",
+    }),
   z
     .object({
-      tableName: z
-        .string()
-        .trim()
-        .min(1, "Table name cannot be empty")
-        .max(100, "Table name exceeds maximum allowed length of 100 characters")
-        .describe("Name of the virtual table to drop"),
-      table: z
-        .string()
-        .trim()
-        .min(1, "Table name cannot be empty")
-        .max(100, "Table name exceeds maximum allowed length of 100 characters")
-        .optional()
-        .describe("Alias for tableName"),
-      schema: z
-        .string()
-        .trim()
-        .min(1, "Schema name cannot be empty")
-        .max(100, "Schema name exceeds maximum allowed length of 100 characters")
-        .optional()
-        .describe(
-          "Optional database schema name (e.g., 'main', 'temp', or attached database alias)",
-        ),
+      tableName: vtableNameField.describe("Name of the virtual table to drop"),
+      table: vtableNameField.optional().describe("Alias for tableName"),
+      name: vtableNameField.optional().describe("Alias for tableName"),
+      vtable: vtableNameField.optional().describe("Alias for tableName"),
+      virtualTable: vtableNameField.optional().describe("Alias for tableName"),
+      target: vtableNameField.optional().describe("Alias for tableName"),
+      schema: listVtableSchemaField.describe(
+        "Optional database schema name (e.g., 'main', 'temp', or attached database alias)",
+      ),
+      database: listVtableSchemaField.describe("Alias for schema"),
+      db: listVtableSchemaField.describe("Alias for schema"),
+      alias: listVtableSchemaField.describe("Alias for schema"),
       ifExists: z.preprocess(
         coerceBoolean,
         z
