@@ -2654,22 +2654,49 @@ function normalizeParams(
     (methodName === "count" || scopedKey === "core.count") &&
     groupName !== "vector"
   ) {
-    if (args.length === 2 && typeof args[1] === "string") {
-      const trimmed = args[1].trim();
+    const isWhereString = (v: unknown): boolean =>
+      typeof v === "string" &&
+      !/[;]|--|\/\*/.test(v) &&
+      (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
+    const isColumnLike = (v: unknown): boolean => {
+      if (typeof v !== "string") return false;
+      const trimmed = v.trim();
+      if (trimmed === "*" || trimmed === "1") return true;
+      if (isWhereString(trimmed)) return false;
       if (
-        trimmed === "*" ||
-        trimmed === "1" ||
-        (/^[a-zA-Z_][a-zA-Z0-9_.]*$/.test(trimmed) &&
-          !/^(true|false)$/i.test(trimmed))
+        (trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2) ||
+        (trimmed.startsWith("`") && trimmed.endsWith("`") && trimmed.length >= 2) ||
+        (trimmed.startsWith("[") && trimmed.endsWith("]") && trimmed.length >= 2)
       ) {
-        effectiveParamMapping = ["table", "column"];
+        return true;
+      }
+      return (
+        /^[a-zA-Z_][a-zA-Z0-9_.-]*$/.test(trimmed) &&
+        !/^(true|false)$/i.test(trimmed)
+      );
+    };
+    if (args.length === 2 && isColumnLike(args[1])) {
+      effectiveParamMapping = ["table", "column"];
+    } else if (args.length === 2 && typeof args[1] === "boolean") {
+      effectiveParamMapping = ["table", "distinct"];
+    } else if (args.length === 3 && isColumnLike(args[1])) {
+      if (typeof args[2] === "boolean") {
+        effectiveParamMapping = ["table", "column", "distinct"];
+      } else {
+        effectiveParamMapping = ["table", "column", "conditions"];
       }
     } else if (
       args.length === 3 &&
-      typeof args[1] === "string" &&
-      typeof args[2] === "boolean"
+      typeof args[2] === "boolean" &&
+      (Array.isArray(args[1]) || isRecord(args[1]) || isWhereString(args[1]))
     ) {
-      effectiveParamMapping = ["table", "column", "distinct"];
+      effectiveParamMapping = ["table", "conditions", "distinct"];
+    } else if (args.length >= 4 && isColumnLike(args[1])) {
+      if (typeof args[2] === "boolean") {
+        effectiveParamMapping = ["table", "column", "distinct", "conditions"];
+      } else {
+        effectiveParamMapping = ["table", "column", "conditions", "distinct"];
+      }
     }
   }
 
@@ -5226,20 +5253,34 @@ function normalizeParams(
                   "where",
                   "whereClause",
                 ])
-              : methodName === "checkVersion" ||
-                  scopedKey === "core.checkVersion"
+              : (methodName === "count" && groupName !== "vector") ||
+                  scopedKey === "core.count" ||
+                  methodName === "statsCount" ||
+                  scopedKey === "stats.statsCount"
                 ? new Set([
                     "conditions",
                     "condition",
                     "filter",
                     "where",
                     "whereClause",
-                    "rowId",
-                    "idColumn",
-                    "pk",
-                    "primaryKey",
+                    "column",
+                    "columnName",
+                    "distinct",
                   ])
-                : new Set([
+                : methodName === "checkVersion" ||
+                    scopedKey === "core.checkVersion"
+                  ? new Set([
+                      "conditions",
+                      "condition",
+                      "filter",
+                      "where",
+                      "whereClause",
+                      "rowId",
+                      "idColumn",
+                      "pk",
+                      "primaryKey",
+                    ])
+                  : new Set([
                     "conditions",
                     "condition",
                     "filter",

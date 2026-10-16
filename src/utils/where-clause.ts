@@ -272,6 +272,35 @@ export function normalizeForPatternMatching(input: string): string {
   return normalized;
 }
 
+function hasBalancedParentheses(input: string): boolean {
+  let depth = 0;
+  let inQuote: string | null = null;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    if (inQuote !== null) {
+      if (inQuote === "[") {
+        if (ch === "]") inQuote = null;
+      } else if (ch === inQuote) {
+        if (i + 1 < input.length && input[i + 1] === inQuote) {
+          i++;
+        } else {
+          inQuote = null;
+        }
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === "`" || ch === "[") {
+      inQuote = ch;
+    } else if (ch === "(") {
+      depth++;
+    } else if (ch === ")") {
+      depth--;
+      if (depth < 0) return false;
+    }
+  }
+  return depth === 0;
+}
+
 export function sanitizeWhereClause(where: string): string {
   if (!where || typeof where !== "string") {
     throw new UnsafeWhereClauseError("WHERE clause must be a non-empty string");
@@ -291,6 +320,10 @@ export function sanitizeWhereClause(where: string): string {
   // The original input is preserved (passed to SQLite unchanged); only the
   // normalized copy is used for pattern matching.
   const normalized = normalizeForPatternMatching(where);
+
+  if (!hasBalancedParentheses(normalized)) {
+    throw new UnsafeWhereClauseError("contains unbalanced parentheses");
+  }
 
   for (const { pattern, reason } of DANGEROUS_PATTERNS) {
     if (pattern.test(normalized)) {
@@ -355,6 +388,11 @@ export function buildWhereClause(
 
     const serializeParam = (val: unknown): unknown => {
       if (val === null || val === undefined) return null;
+      if (typeof val === "number" && !Number.isFinite(val)) {
+        throw new ValidationError(
+          `Invalid numeric value (${String(val)}): must be a finite number`,
+        );
+      }
       if (typeof val === "object") {
         if (isDateInstance(val)) {
           if (isNaN(val.getTime())) {
@@ -411,7 +449,16 @@ export function buildWhereClause(
             );
           }
         }
-        return JSON.stringify(val);
+        try {
+          return JSON.stringify(val);
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : String(err);
+          throw new ValidationError(
+            msg.toLowerCase().includes("circular")
+              ? "Cannot stringify circular objects to JSON."
+              : msg,
+          );
+        }
       }
       return val;
     };

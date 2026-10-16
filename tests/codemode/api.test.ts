@@ -1186,6 +1186,57 @@ describe("codemode api", () => {
         expect.any(Object),
       );
 
+      // count("test_without_rowid", { data: "nonexistent" }) -> condition map (not stripped as tool options)
+      await coreApi["count"]?.("test_without_rowid", { data: "nonexistent" });
+      expect(countTool.handler).toHaveBeenCalledWith(
+        {
+          table: "test_without_rowid",
+          conditions: [{ column: "data", operator: "=", value: "nonexistent" }],
+        },
+        expect.any(Object),
+      );
+
+      // count("dot.tbl", '"my.col"') -> quoted column identifier
+      await coreApi["count"]?.("dot.tbl", '"my.col"');
+      expect(countTool.handler).toHaveBeenCalledWith(
+        { table: "dot.tbl", column: '"my.col"' },
+        expect.any(Object),
+      );
+
+      // count("test_orders", "status", { user_id: 1 }) -> column + condition map
+      await coreApi["count"]?.("test_orders", "status", { user_id: 1 });
+      expect(countTool.handler).toHaveBeenCalledWith(
+        {
+          table: "test_orders",
+          column: "status",
+          conditions: [{ column: "user_id", operator: "=", value: 1 }],
+        },
+        expect.any(Object),
+      );
+
+      // count("test_orders", "status = 'completed'", false) -> whereClause + distinct
+      await coreApi["count"]?.("test_orders", "status = 'completed'", false);
+      expect(countTool.handler).toHaveBeenCalledWith(
+        {
+          table: "test_orders",
+          whereClause: "status = 'completed'",
+          distinct: false,
+        },
+        expect.any(Object),
+      );
+
+      // count("test_orders", "status", true, { user_id: 1 }) -> column + distinct + conditions
+      await coreApi["count"]?.("test_orders", "status", true, { user_id: 1 });
+      expect(countTool.handler).toHaveBeenCalledWith(
+        {
+          table: "test_orders",
+          column: "status",
+          distinct: true,
+          conditions: [{ column: "user_id", operator: "=", value: 1 }],
+        },
+        expect.any(Object),
+      );
+
       // exists("test_users", { column: "username", operator: "=", value: "alice" }) -> single WhereCondition object
       await coreApi["exists"]?.("test_users", {
         column: "username",

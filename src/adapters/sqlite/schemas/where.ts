@@ -79,7 +79,12 @@ export const WhereConditionSchema = z.preprocess(
         "NOT LIKE",
       ]),
     ).describe("SQL operator to use for the condition"),
-    value: z.unknown().describe("Value to compare against. Use arrays for IN/NOT IN operators"),
+    value: z
+      .unknown()
+      .refine((v): boolean => v !== undefined, {
+        message: "Condition value cannot be undefined (use null for SQL NULL)",
+      })
+      .describe("Value to compare against. Use arrays for IN/NOT IN operators"),
     isExpression: z.boolean().optional().describe("If true, the column is treated as an expression (e.g., json_extract(...)) and is not quoted"),
   }),
 );

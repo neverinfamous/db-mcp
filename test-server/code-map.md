@@ -79,7 +79,7 @@ src/
 │   ├── progress-utils.ts           # MCP progress notification helpers
 │   ├── stream-utils.ts             # MCP streaming result chunks utility
 │   ├── resource-annotations.ts     # MCP resource annotation helpers
-│   ├── where-clause.ts             # WHERE clause builder/validator
+│   ├── where-clause.ts             # WHERE clause builder/validator (balanced-parentheses check, non-finite number & circular JSON rejection)
 │   ├── validate-path.ts            # Path traversal validation (shared by attach_database, vacuum_into, dump)
 │   ├── index.ts                    # Barrel re-export
 │   ├── errors/                     # Error class hierarchy (see § Error Classes below)
@@ -200,7 +200,7 @@ Files that provide shared logic but do **not** register tools:
 
 | File                             | Purpose                                                                                                                                                                    |
 | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `core/convenience.ts`            | Exports `quoteTableColumn()`, `normalizeConvenienceConditions()`, `createCountTool()`, `createExistsTool()`, `createTruncateTool()`, and re-exports `createUpsertTool()` (`core/upsert.ts`) and `createBatchInsertTool()` (`core/batch-insert.ts`) |
+| `core/convenience.ts`            | Exports `quoteTableColumn()`, `normalizeConvenienceConditions()` (with unquoted `rowid`/`_rowid_`/`oid` support), `createCountTool()`, `createExistsTool()`, `createTruncateTool()`, and re-exports `createUpsertTool()` (`core/upsert.ts`) and `createBatchInsertTool()` (`core/batch-insert.ts`) |
 | `core/bind-values.ts`            | Shared parameter-binding normalization (`normalizeBindValue()`) rejecting non-finite numbers (`NaN`/`Infinity`), invalid `Date`s, malformed `Buffer` payloads, and circular objects |
 | `core/tables.ts`                 | Also exports `isSpatialiteSystemTable()`, `isSpatialiteSystemView()`, `isSpatialiteSystemIndex()` — used by core + introspection tools for `excludeSystemTables` filtering |
 | `column-validation.ts`           | `validateColumnExists()`, `validateTableExists()` — used by geo, stats, text, FTS, window, json                                                                            |

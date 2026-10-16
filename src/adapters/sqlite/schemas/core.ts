@@ -342,7 +342,13 @@ const preprocessFilterParams = (
 export const CountSchema = z.preprocess(
   (val) => preprocessFilterParams(val, { columnName: "column" }),
   z.object({
-    table: z.string().min(1, "Table name is required").describe("Table name"),
+    table: z
+      .string()
+      .min(1, "Table name is required")
+      .refine((t) => t.trim().length > 0, {
+        message: "Table name cannot be empty",
+      })
+      .describe("Table name"),
     tableName: z.string().optional().describe("Alias for table"),
   conditions: OptionalWhereConditionsSchema.describe("Optional WHERE conditions"),
   whereClause: z
@@ -370,7 +376,13 @@ export const CountSchema = z.preprocess(
 export const ExistsSchema = z.preprocess(
   (val) => preprocessFilterParams(val),
   z.object({
-    table: z.string().min(1, "Table name is required").describe("Table name"),
+    table: z
+      .string()
+      .min(1, "Table name is required")
+      .refine((t) => t.trim().length > 0, {
+        message: "Table name cannot be empty",
+      })
+      .describe("Table name"),
     tableName: z.string().optional().describe("Alias for table"),
   conditions: OptionalWhereConditionsSchema.describe("Optional WHERE conditions"),
   whereClause: z

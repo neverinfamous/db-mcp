@@ -454,6 +454,89 @@ describe("Core Tools - Convenience", () => {
       })) as { success: boolean; code?: string };
       expect(resNullByte.success).toBe(false);
       expect(resNullByte.code).toBe("INVALID_IDENTIFIER");
+
+      // Outer-quoted and bracketed table-qualified column names
+      const resOuterQuoted = (await tools.get("sqlite_count")?.({
+        table: "dot.count_tbl",
+        column: '"dot.count_tbl.my.col"',
+        distinct: true,
+      })) as { success: boolean; count: number };
+      expect(resOuterQuoted.success).toBe(true);
+      expect(resOuterQuoted.count).toBe(2);
+
+      // rowid on normal table vs WITHOUT ROWID table
+      const resRowid = (await tools.get("sqlite_count")?.({
+        table: "dot.count_tbl",
+        column: "rowid",
+        conditions: [{ column: "rowid", operator: "<=", value: 2 }],
+      })) as { success: boolean; count: number };
+      expect(resRowid.success).toBe(true);
+      expect(resRowid.count).toBe(2);
+
+      await adapter.executeWriteQuery(
+        "CREATE TABLE count_no_rowid (k TEXT PRIMARY KEY, v INT) WITHOUT ROWID",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO count_no_rowid VALUES ('a', 1)",
+      );
+      const resNoRowidCol = (await tools.get("sqlite_count")?.({
+        table: "count_no_rowid",
+        column: "rowid",
+      })) as { success: boolean; code?: string };
+      expect(resNoRowidCol.success).toBe(false);
+      expect(resNoRowidCol.code).toBe("COLUMN_NOT_FOUND");
+
+      const resNoRowidCond = (await tools.get("sqlite_count")?.({
+        table: "count_no_rowid",
+        conditions: [{ column: "rowid", operator: "=", value: 1 }],
+      })) as { success: boolean; code?: string };
+      expect(resNoRowidCond.success).toBe(false);
+      expect(resNoRowidCond.code).toBe("COLUMN_NOT_FOUND");
+
+      // Nonexistent condition column must fail with COLUMN_NOT_FOUND
+      const resBadCondCol = (await tools.get("sqlite_count")?.({
+        table: "dot.count_tbl",
+        conditions: [{ column: "nonexistent_col", operator: "=", value: "a" }],
+      })) as { success: boolean; code?: string };
+      expect(resBadCondCol.success).toBe(false);
+      expect(resBadCondCol.code).toBe("COLUMN_NOT_FOUND");
+
+      // Unbalanced parentheses breakout in whereClause must fail with UNSAFE_WHERE_CLAUSE
+      const resUnbalanced = (await tools.get("sqlite_count")?.({
+        table: "dot.count_tbl",
+        whereClause: "1=1) OR (1=0",
+        conditions: [{ column: "my.col", operator: "=", value: "absent" }],
+      })) as { success: boolean; code?: string };
+      expect(resUnbalanced.success).toBe(false);
+      expect(resUnbalanced.code).toBe("UNSAFE_WHERE_CLAUSE");
+
+      // Non-finite numbers, undefined, and circular objects in conditions must fail with VALIDATION_ERROR
+      const resNaN = (await tools.get("sqlite_count")?.({
+        table: "dot.count_tbl",
+        conditions: [{ column: "id", operator: "=", value: NaN }],
+      })) as { success: boolean; code?: string };
+      expect(resNaN.success).toBe(false);
+      expect(resNaN.code).toBe("VALIDATION_ERROR");
+
+      const resUndef = (await tools.get("sqlite_count")?.({
+        table: "dot.count_tbl",
+        conditions: { "my.col": undefined },
+      })) as { success: boolean; code?: string };
+      expect(resUndef.success).toBe(false);
+      expect(resUndef.code).toBe("VALIDATION_ERROR");
+
+      // Whitespace-only and quoted-whitespace table names
+      const resWsTable = (await tools.get("sqlite_count")?.({
+        table: "   ",
+      })) as { success: boolean; code?: string };
+      expect(resWsTable.success).toBe(false);
+      expect(resWsTable.code).toBe("VALIDATION_ERROR");
+
+      const resQuotedWsTable = (await tools.get("sqlite_count")?.({
+        table: '"   "',
+      })) as { success: boolean; code?: string };
+      expect(resQuotedWsTable.success).toBe(false);
+      expect(resQuotedWsTable.code).toBe("INVALID_IDENTIFIER");
     });
   });
 
@@ -508,6 +591,36 @@ describe("Core Tools - Convenience", () => {
       })) as { success: boolean; code?: string };
       expect(resTrailingDot.success).toBe(false);
       expect(resTrailingDot.code).toBe("INVALID_IDENTIFIER");
+
+      const resBadCondCol = (await tools.get("sqlite_exists")?.({
+        table: ".lead_exists",
+        conditions: [{ column: "nonexistent_col", operator: "=", value: "x" }],
+      })) as { success: boolean; code?: string };
+      expect(resBadCondCol.success).toBe(false);
+      expect(resBadCondCol.code).toBe("COLUMN_NOT_FOUND");
+
+      const resUnbalanced = (await tools.get("sqlite_exists")?.({
+        table: ".lead_exists",
+        whereClause: "1=1) OR (1=0",
+        conditions: [{ column: "my.col", operator: "=", value: "absent" }],
+      })) as { success: boolean; code?: string };
+      expect(resUnbalanced.success).toBe(false);
+      expect(resUnbalanced.code).toBe("UNSAFE_WHERE_CLAUSE");
+
+      const circ: Record<string, unknown> = {};
+      circ["self"] = circ;
+      const resCircular = (await tools.get("sqlite_exists")?.({
+        table: ".lead_exists",
+        conditions: [{ column: "my.col", operator: "=", value: circ }],
+      })) as { success: boolean; code?: string };
+      expect(resCircular.success).toBe(false);
+      expect(resCircular.code).toBe("VALIDATION_ERROR");
+
+      const resWsTable = (await tools.get("sqlite_exists")?.({
+        table: "   ",
+      })) as { success: boolean; code?: string };
+      expect(resWsTable.success).toBe(false);
+      expect(resWsTable.code).toBe("VALIDATION_ERROR");
     });
   });
 

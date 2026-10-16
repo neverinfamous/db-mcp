@@ -126,11 +126,20 @@ export async function validateConvenienceTableExists(
   let parsed: { schema?: string; table: string };
   try {
     rawUnquoted = unquoteIdentifier(tableName);
+    if (rawUnquoted.trim() === "") {
+      quoteSingleIdentifier("");
+    }
     quoteSingleIdentifier(rawUnquoted);
     parsed = parseTableReference(tableName);
     if (parsed.schema !== undefined) {
+      if (parsed.table.trim() === "") {
+        quoteSingleIdentifier("");
+      }
       quoteSingleIdentifier(parsed.table);
       if (parsed.schema !== "" || /^(""|''|``|\[\])\./.test(tableName.trim())) {
+        if (parsed.schema.trim() === "") {
+          quoteSingleIdentifier("");
+        }
         quoteSingleIdentifier(parsed.schema);
       }
     }

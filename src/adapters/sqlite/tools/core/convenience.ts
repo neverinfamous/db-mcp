@@ -32,7 +32,10 @@ import {
   validateConvenienceTableExists,
   preprocessTableParams,
 } from "./convenience-schemas.js";
-import { validateColumnExists } from "../column-validation.js";
+import {
+  validateColumnExists,
+  validateColumnsExist,
+} from "../column-validation.js";
 
 import {
   quoteSingleIdentifier,
@@ -92,9 +95,18 @@ export function normalizeConvenienceConditions<
 >(conditions: T[], resolvedTableName: string): T[] {
   return conditions.map((cond) => {
     if (cond.isExpression) return cond;
+    const quotedCol = quoteTableColumn(cond.column, resolvedTableName);
+    const bareCol = unquoteIdentifier(quotedCol);
+    if (/^(rowid|_rowid_|oid)$/i.test(bareCol)) {
+      return {
+        ...cond,
+        column: bareCol.toLowerCase(),
+        isExpression: true,
+      };
+    }
     return {
       ...cond,
-      column: quoteTableColumn(cond.column, resolvedTableName),
+      column: quotedCol,
     };
   });
 }
@@ -140,15 +152,6 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
       const validationError = await validateConvenienceTableExists(adapter, input.table);
       if (validationError) return validationError;
 
-      if (input.column && input.column !== "*" && input.column !== "1") {
-        try {
-          quoteSingleIdentifier(unquoteIdentifier(input.column));
-          await validateColumnExists(adapter, input.table, input.column);
-        } catch (error: unknown) {
-          return formatHandlerError(error);
-        }
-      }
-
       try {
         const safeTable = await quoteConvenienceTable(adapter, input.table);
         const resolvedTableName = parseTableReference(safeTable).table;
@@ -157,13 +160,14 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
           if (input.column === "1") {
             column = "1";
           } else {
-            const colParsed = parseTableReference(input.column);
-            column =
-              colParsed.schema !== undefined &&
-              colParsed.schema !== "" &&
-              colParsed.schema.toLowerCase() === resolvedTableName.toLowerCase()
-                ? quoteSingleIdentifier(colParsed.table)
-                : quoteSingleIdentifier(unquoteIdentifier(input.column));
+            const quotedCol = quoteTableColumn(input.column, resolvedTableName);
+            const bareCol = unquoteIdentifier(quotedCol);
+            if (/^(rowid|_rowid_|oid)$/i.test(bareCol)) {
+              column = bareCol.toLowerCase();
+            } else {
+              await validateColumnExists(adapter, input.table, input.column);
+              column = quotedCol;
+            }
           }
         }
 
@@ -171,6 +175,22 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
           throw new ValidationError(
             "A specific column must be provided when using distinct = true. COUNT(DISTINCT *) is not supported."
           );
+        }
+
+        if (input.conditions !== undefined && input.conditions.length > 0) {
+          const colsToValidate: string[] = [];
+          for (const cond of input.conditions) {
+            if (!cond.isExpression) {
+              const quotedCondCol = quoteTableColumn(cond.column, resolvedTableName);
+              const bareCondCol = unquoteIdentifier(quotedCondCol);
+              if (!/^(rowid|_rowid_|oid)$/i.test(bareCondCol)) {
+                colsToValidate.push(cond.column);
+              }
+            }
+          }
+          if (colsToValidate.length > 0) {
+            await validateColumnsExist(adapter, input.table, colsToValidate);
+          }
         }
 
         const distinctStr = input.distinct ? "DISTINCT " : "";
@@ -246,6 +266,21 @@ export function createExistsTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         const safeTable = await quoteConvenienceTable(adapter, input.table);
         const resolvedTableName = parseTableReference(safeTable).table;
+        if (input.conditions !== undefined && input.conditions.length > 0) {
+          const colsToValidate: string[] = [];
+          for (const cond of input.conditions) {
+            if (!cond.isExpression) {
+              const quotedCondCol = quoteTableColumn(cond.column, resolvedTableName);
+              const bareCondCol = unquoteIdentifier(quotedCondCol);
+              if (!/^(rowid|_rowid_|oid)$/i.test(bareCondCol)) {
+                colsToValidate.push(cond.column);
+              }
+            }
+          }
+          if (colsToValidate.length > 0) {
+            await validateColumnsExist(adapter, input.table, colsToValidate);
+          }
+        }
         let sql = `SELECT 1 FROM ${safeTable}`;
         const clauses: string[] = [];
         if (input.whereClause && input.whereClause.trim().length > 0) {
