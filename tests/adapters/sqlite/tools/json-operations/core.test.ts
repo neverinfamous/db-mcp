@@ -140,15 +140,26 @@ describe("JSON Operations Tools - Core", () => {
       const emptyObjRes = (await tools.get("sqlite_json_valid")?.({})) as {
         success: boolean;
         code: string;
+        error: string;
+        suggestion?: string;
       };
       expect(emptyObjRes.success).toBe(false);
       expect(emptyObjRes.code).toBe("VALIDATION_ERROR");
+      expect(emptyObjRes.error).toContain("Missing required parameter: json");
+      expect(emptyObjRes.suggestion).toBeDefined();
 
       const aliasRes = (await tools.get("sqlite_json_valid")?.({
         data: '{"ok":1}',
       })) as { success: boolean; valid: boolean };
       expect(aliasRes.success).toBe(true);
       expect(aliasRes.valid).toBe(true);
+
+      const multiKeyWithAlias = (await tools.get("sqlite_json_valid")?.({
+        type: "article",
+        text: "Hello world!",
+      })) as { success: boolean; valid: boolean };
+      expect(multiKeyWithAlias.success).toBe(true);
+      expect(multiKeyWithAlias.valid).toBe(true);
 
       const api = new SqliteApi(adapter.getToolDefinitions());
       const cmNull = (await api.json["valid"]?.(null)) as {
@@ -173,6 +184,16 @@ describe("JSON Operations Tools - Core", () => {
       };
       expect(cmDirectObj.success).toBe(true);
       expect(cmDirectObj.valid).toBe(true);
+
+      const cmMultiKeyAlias = (await api.json["valid"]?.({
+        type: "article",
+        text: "Hello world!",
+      })) as {
+        success: boolean;
+        valid: boolean;
+      };
+      expect(cmMultiKeyAlias.success).toBe(true);
+      expect(cmMultiKeyAlias.valid).toBe(true);
     });
   });
 
@@ -263,6 +284,28 @@ describe("JSON Operations Tools - Core", () => {
       expect(negIdxRes.success).toBe(false);
       expect(negIdxRes.code).toBe("INVALID_JSON_PATH");
 
+      const appendIdxRes = (await tools.get("sqlite_json_extract")?.({
+        table: "json_docs",
+        column: "data",
+        path: "$.tags[#]",
+      })) as { success: boolean; code: string };
+      expect(appendIdxRes.success).toBe(false);
+      expect(appendIdxRes.code).toBe("INVALID_JSON_PATH");
+
+      const rowidCondRes = (await tools.get("sqlite_json_extract")?.({
+        table: "json_docs",
+        column: "data",
+        path: "$.name",
+        conditions: [{ column: "rowid", operator: "=", value: 1 }],
+      })) as {
+        success: boolean;
+        rowCount: number;
+        values: unknown[];
+      };
+      expect(rowidCondRes.success).toBe(true);
+      expect(rowidCondRes.rowCount).toBe(1);
+      expect(rowidCondRes.values).toEqual(["Alice"]);
+
       const hexLimitRes = (await tools.get("sqlite_json_extract")?.({
         table: "json_docs",
         column: "data",
@@ -301,6 +344,21 @@ describe("JSON Operations Tools - Core", () => {
       expect(cmLimitOffset.success).toBe(true);
       expect(cmLimitOffset.rowCount).toBe(2);
       expect(cmLimitOffset.values).toEqual(["Bob", "Charlie"]);
+
+      const cmStrLimitOffset = (await api.json["extract"]?.(
+        "json_docs",
+        "data",
+        "$.name",
+        "2",
+        "1",
+      )) as {
+        success: boolean;
+        rowCount: number;
+        values: unknown[];
+      };
+      expect(cmStrLimitOffset.success).toBe(true);
+      expect(cmStrLimitOffset.rowCount).toBe(2);
+      expect(cmStrLimitOffset.values).toEqual(["Bob", "Charlie"]);
     });
   });
 
@@ -402,6 +460,14 @@ describe("JSON Operations Tools - Core", () => {
       })) as { success: boolean; code: string };
       expect(negIdxRes.success).toBe(false);
       expect(negIdxRes.code).toBe("INVALID_JSON_PATH");
+
+      const appendIdxRes = (await tools.get("sqlite_json_type")?.({
+        table: "json_docs",
+        column: "data",
+        path: "$.tags[#]",
+      })) as { success: boolean; code: string };
+      expect(appendIdxRes.success).toBe(false);
+      expect(appendIdxRes.code).toBe("INVALID_JSON_PATH");
 
       const hexLimitRes = (await tools.get("sqlite_json_type")?.({
         table: "json_docs",

@@ -42,7 +42,7 @@ import {
   JsonArrayAppendSchema,
 } from "../../schemas/json.js";
 
-import { isDateObject, serializeJson } from "../json-helpers/helpers.js";
+import { serializeJson } from "../json-helpers/helpers.js";
 import { resolveAliases } from "../../types.js";
 import {
   resolveConvenienceTableTarget,
@@ -53,105 +53,43 @@ import {
   normalizeConvenienceConditions,
 } from "../core/convenience.js";
 import { isRecord } from "../../../../utils/type-guards.js";
+import {
+  toBinaryOrStringInput,
+  findInvalidJsonJsValue,
+  resolveConditionsPolymorphism,
+  isRowidAlias,
+} from "./helpers.js";
 
 import { Buffer } from "node:buffer";
 
-function resolveConditionsPolymorphism(params: unknown): unknown {
-  if (!isRecord(params)) return params;
-  const target: Record<string, unknown> = { ...params };
-  if (typeof target["conditions"] === "string") {
-    try {
-      const parsed = JSON.parse(target["conditions"]) as unknown;
-      if (!Array.isArray(parsed) && !isRecord(parsed)) {
-        target["whereClause"] = target["conditions"];
-        delete target["conditions"];
-      }
-    } catch {
-      target["whereClause"] = target["conditions"];
-      delete target["conditions"];
-    }
-  } else if (
-    target["whereClause"] !== undefined &&
-    (Array.isArray(target["whereClause"]) || isRecord(target["whereClause"]))
+const JSON_INPUT_OPTION_KEYS = new Set([
+  "json",
+  "data",
+  "value",
+  "text",
+  "str",
+  "input",
+  "doc",
+  "document",
+]);
+
+function normalizeSingleJsonInputParam(params: unknown): unknown {
+  if (
+    isRecord(params) &&
+    toBinaryOrStringInput(params) === undefined &&
+    Object.keys(params).length > 1
   ) {
-    target["conditions"] = target["whereClause"];
-    delete target["whereClause"];
+    return { json: params };
   }
-  return target;
-}
-
-function toBinaryOrStringInput(val: unknown): string | Uint8Array | Buffer | undefined {
-  if (typeof val === "string" || Buffer.isBuffer(val) || val instanceof Uint8Array) {
-    return val;
+  if (
+    isRecord(params) &&
+    toBinaryOrStringInput(params) === undefined &&
+    Object.keys(params).length === 1 &&
+    !Object.keys(params).some((k) => JSON_INPUT_OPTION_KEYS.has(k))
+  ) {
+    return { json: params };
   }
-  if (val instanceof ArrayBuffer) {
-    return new Uint8Array(val);
-  }
-  if (ArrayBuffer.isView(val)) {
-    return new Uint8Array(val.buffer, val.byteOffset, val.byteLength);
-  }
-  if (val !== null && typeof val === "object") {
-    const tag = Object.prototype.toString.call(val);
-    if (tag === "[object ArrayBuffer]" || tag === "[object SharedArrayBuffer]") {
-      return new Uint8Array(val as ArrayBuffer);
-    }
-    if (
-      tag === "[object Uint8Array]" ||
-      tag === "[object DataView]" ||
-      /^\[object (?:Int|Uint|Float)(?:8|16|32|64)(?:Clamped)?Array\]$/.test(tag)
-    ) {
-      const view = val as ArrayBufferView;
-      return new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
-    }
-    if (
-      isRecord(val) &&
-      val["type"] === "Buffer" &&
-      Array.isArray(val["data"]) &&
-      val["data"].every((n) => typeof n === "number")
-    ) {
-      return Buffer.from(val["data"]);
-    }
-  }
-  return undefined;
-}
-
-function findInvalidJsonJsValue(
-  val: unknown,
-  seen = new WeakSet(),
-): string | null {
-  if (typeof val === "number" && !Number.isFinite(val)) {
-    return "Invalid JSON: NaN and Infinity are not valid JSON values";
-  }
-  if (typeof val === "function" || typeof val === "symbol") {
-    return `Invalid JSON: ${typeof val} is not a valid JSON value`;
-  }
-  if (isDateObject(val)) {
-    if (isNaN(val.getTime())) {
-      return "Invalid JSON: Invalid Date is not a valid JSON value";
-    }
-    return null;
-  }
-  if (val !== null && typeof val === "object") {
-    if (toBinaryOrStringInput(val) !== undefined) {
-      return null;
-    }
-    if (seen.has(val)) {
-      return null;
-    }
-    seen.add(val);
-    if (Array.isArray(val)) {
-      for (const item of val) {
-        const err = findInvalidJsonJsValue(item, seen);
-        if (err !== null) return err;
-      }
-    } else if (isRecord(val)) {
-      for (const item of Object.values(val)) {
-        const err = findInvalidJsonJsValue(item, seen);
-        if (err !== null) return err;
-      }
-    }
-  }
-  return null;
+  return params;
 }
 
 /**
@@ -170,17 +108,19 @@ export function createValidateJsonTool(adapter: SqliteAdapter): ToolDefinition {
       let input;
 
       try {
-        const aliasedParams = resolveAliases(params, {
-          data: "json",
-          value: "json",
-          text: "json",
-          str: "json",
-          input: "json",
-          doc: "json",
-          document: "json",
-        });
-        input = ValidateJsonSchema.parse(aliasedParams);
-        if (input.json === undefined) {
+        const aliasedParams = resolveAliases(
+          normalizeSingleJsonInputParam(params),
+          {
+            data: "json",
+            value: "json",
+            text: "json",
+            str: "json",
+            input: "json",
+            doc: "json",
+            document: "json",
+          },
+        );
+        if (!isRecord(aliasedParams) || aliasedParams["json"] === undefined) {
           throw new ValidationError(
             "Missing required parameter: json",
             "VALIDATION_ERROR",
@@ -189,6 +129,7 @@ export function createValidateJsonTool(adapter: SqliteAdapter): ToolDefinition {
             },
           );
         }
+        input = ValidateJsonSchema.parse(aliasedParams);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
@@ -312,23 +253,7 @@ export function createJsonExtractTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       try {
-        validateJsonPath(input.path);
-        const unquotedPath = input.path.replace(
-          /\."(?:[^"\\]|\\.)*"|\.'(?:[^'\\]|\\.)*'/g,
-          "",
-        );
-        if (unquotedPath.includes("[*]")) {
-          throw new ValidationError(
-            "SQLite json_extract does not support wildcard '[*]' paths. Use sqlite_json_each or specify an array index like $[0].",
-            "INVALID_JSON_PATH",
-          );
-        }
-        if (/\[-\d+\]/.test(unquotedPath)) {
-          throw new ValidationError(
-            "SQLite json_extract does not support negative array indices like $[-1]. Use $[#-1] to index from the end of an array.",
-            "INVALID_JSON_PATH",
-          );
-        }
+        validateJsonReadPath(input.path, "json_extract");
 
         const tableError = await validateConvenienceTableExists(
           adapter,
@@ -348,7 +273,9 @@ export function createJsonExtractTool(adapter: SqliteAdapter): ToolDefinition {
           for (const cond of input.conditions) {
             if (!cond.isExpression) {
               quoteTableColumn(cond.column, resolvedTarget.table);
-              await validateColumnExists(adapter, input.table, cond.column);
+              if (!isRowidAlias(cond.column, resolvedTarget.table)) {
+                await validateColumnExists(adapter, input.table, cond.column);
+              }
             }
           }
         }
@@ -556,7 +483,9 @@ export function createJsonSetTool(adapter: SqliteAdapter): ToolDefinition {
           for (const cond of input.conditions) {
             if (!cond.isExpression) {
               quoteTableColumn(cond.column, resolvedTarget.table);
-              await validateColumnExists(adapter, input.table, cond.column);
+              if (!isRowidAlias(cond.column, resolvedTarget.table)) {
+                await validateColumnExists(adapter, input.table, cond.column);
+              }
             }
           }
         }
@@ -776,7 +705,9 @@ export function createJsonRemoveTool(adapter: SqliteAdapter): ToolDefinition {
           for (const cond of input.conditions) {
             if (!cond.isExpression) {
               quoteTableColumn(cond.column, resolvedTarget.table);
-              await validateColumnExists(adapter, input.table, cond.column);
+              if (!isRowidAlias(cond.column, resolvedTarget.table)) {
+                await validateColumnExists(adapter, input.table, cond.column);
+              }
             }
           }
         }
@@ -912,6 +843,12 @@ function validateJsonReadPath(path: string, toolName: string): void {
       "INVALID_JSON_PATH",
     );
   }
+  if (unquotedPath.includes("[#]")) {
+    throw new ValidationError(
+      `SQLite ${toolName} does not support '[#]' append paths. Use $[#-1] to reference the last element of an array.`,
+      "INVALID_JSON_PATH",
+    );
+  }
 }
 
 /**
@@ -987,7 +924,9 @@ export function createJsonTypeTool(adapter: SqliteAdapter): ToolDefinition {
           for (const cond of input.conditions) {
             if (!cond.isExpression) {
               quoteTableColumn(cond.column, resolvedTarget.table);
-              await validateColumnExists(adapter, input.table, cond.column);
+              if (!isRowidAlias(cond.column, resolvedTarget.table)) {
+                await validateColumnExists(adapter, input.table, cond.column);
+              }
             }
           }
         }
@@ -1117,7 +1056,9 @@ export function createJsonArrayLengthTool(
           for (const cond of input.conditions) {
             if (!cond.isExpression) {
               quoteTableColumn(cond.column, resolvedTarget.table);
-              await validateColumnExists(adapter, input.table, cond.column);
+              if (!isRowidAlias(cond.column, resolvedTarget.table)) {
+                await validateColumnExists(adapter, input.table, cond.column);
+              }
             }
           }
         }
@@ -1309,7 +1250,9 @@ export function createJsonArrayAppendTool(
           for (const cond of input.conditions) {
             if (!cond.isExpression) {
               quoteTableColumn(cond.column, resolvedTarget.table);
-              await validateColumnExists(adapter, input.table, cond.column);
+              if (!isRowidAlias(cond.column, resolvedTarget.table)) {
+                await validateColumnExists(adapter, input.table, cond.column);
+              }
             }
           }
         }

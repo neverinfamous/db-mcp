@@ -49,6 +49,7 @@ import {
   toBinaryOrStringInput,
   findInvalidJsonJsValue,
   resolveConditionsPolymorphism,
+  isRowidAlias,
 } from "./helpers.js";
 import {
   resolveConvenienceTableTarget,
@@ -58,6 +59,36 @@ import {
   quoteTableColumn,
   normalizeConvenienceConditions,
 } from "../core/convenience.js";
+
+const JSON_INPUT_OPTION_KEYS = new Set([
+  "json",
+  "data",
+  "value",
+  "text",
+  "str",
+  "input",
+  "doc",
+  "document",
+]);
+
+function normalizeSingleJsonInputParam(params: unknown): unknown {
+  if (
+    isRecord(params) &&
+    toBinaryOrStringInput(params) === undefined &&
+    Object.keys(params).length > 1
+  ) {
+    return { json: params };
+  }
+  if (
+    isRecord(params) &&
+    toBinaryOrStringInput(params) === undefined &&
+    Object.keys(params).length === 1 &&
+    !Object.keys(params).some((k) => JSON_INPUT_OPTION_KEYS.has(k))
+  ) {
+    return { json: params };
+  }
+  return params;
+}
 
 async function hasOccVersionColumn(
   adapter: SqliteAdapter,
@@ -115,17 +146,19 @@ export function createJsonPrettyTool(adapter?: SqliteAdapter): ToolDefinition {
       let input;
 
       try {
-        const aliasedParams = resolveAliases(params, {
-          data: "json",
-          value: "json",
-          text: "json",
-          str: "json",
-          input: "json",
-          doc: "json",
-          document: "json",
-        });
-        input = JsonPrettySchema.parse(aliasedParams);
-        if (input.json === undefined) {
+        const aliasedParams = resolveAliases(
+          normalizeSingleJsonInputParam(params),
+          {
+            data: "json",
+            value: "json",
+            text: "json",
+            str: "json",
+            input: "json",
+            doc: "json",
+            document: "json",
+          },
+        );
+        if (!isRecord(aliasedParams) || aliasedParams["json"] === undefined) {
           throw new ValidationError(
             "Missing required parameter: json",
             "VALIDATION_ERROR",
@@ -134,6 +167,7 @@ export function createJsonPrettyTool(adapter?: SqliteAdapter): ToolDefinition {
             },
           );
         }
+        input = JsonPrettySchema.parse(aliasedParams);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
@@ -342,7 +376,9 @@ export function createJsonbConvertTool(adapter: SqliteAdapter): ToolDefinition {
           for (const cond of input.conditions) {
             if (!cond.isExpression) {
               quoteTableColumn(cond.column, resolvedTarget.table);
-              await validateColumnExists(adapter, input.table, cond.column);
+              if (!isRowidAlias(cond.column, resolvedTarget.table)) {
+                await validateColumnExists(adapter, input.table, cond.column);
+              }
             }
           }
         }
@@ -536,7 +572,9 @@ export function createJsonStorageInfoTool(
           for (const cond of input.conditions) {
             if (!cond.isExpression) {
               quoteTableColumn(cond.column, resolvedTarget.table);
-              await validateColumnExists(adapter, input.table, cond.column);
+              if (!isRowidAlias(cond.column, resolvedTarget.table)) {
+                await validateColumnExists(adapter, input.table, cond.column);
+              }
             }
           }
         }
@@ -745,7 +783,9 @@ export function createJsonNormalizeColumnTool(
           for (const cond of input.conditions) {
             if (!cond.isExpression) {
               quoteTableColumn(cond.column, resolvedTarget.table);
-              await validateColumnExists(adapter, input.table, cond.column);
+              if (!isRowidAlias(cond.column, resolvedTarget.table)) {
+                await validateColumnExists(adapter, input.table, cond.column);
+              }
             }
           }
         }

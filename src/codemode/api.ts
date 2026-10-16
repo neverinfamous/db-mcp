@@ -290,7 +290,10 @@ function normalizeParams(
           "doc",
           "document",
         ]);
-        if (!Object.keys(normalized).some((k) => jsonOptionKeys.has(k))) {
+        if (
+          Object.keys(normalized).length > 1 ||
+          !Object.keys(normalized).some((k) => jsonOptionKeys.has(k))
+        ) {
           return { json: arg };
         }
       }
@@ -4232,7 +4235,10 @@ function normalizeParams(
     const restKeys = ["conditions", "limit", "offset"];
     for (let i = 3; i < args.length; i++) {
       const arg = args[i];
-      if (typeof arg === "number") {
+      if (
+        typeof arg === "number" ||
+        (typeof arg === "string" && /^-?\d+$/.test(arg.trim()))
+      ) {
         if (!dynamicMapping.includes("limit")) {
           dynamicMapping.push("limit");
         } else if (!dynamicMapping.includes("offset")) {
@@ -4262,7 +4268,10 @@ function normalizeParams(
     const restKeys = ["path", "conditions", "limit", "offset"];
     for (let i = 2; i < args.length; i++) {
       const arg = args[i];
-      if (typeof arg === "number") {
+      if (
+        typeof arg === "number" ||
+        (typeof arg === "string" && /^-?\d+$/.test(arg.trim()))
+      ) {
         if (!dynamicMapping.includes("limit")) {
           dynamicMapping.push("limit");
         } else if (!dynamicMapping.includes("offset")) {
