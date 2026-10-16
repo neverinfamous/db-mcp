@@ -227,6 +227,13 @@ function normalizeParams(
     methodName === "createIndex" ||
     scopedKey === "schema.createIndex" ||
     scopedKey === "core.createIndex";
+  const isListTables =
+    methodName === "listTables" ||
+    (methodName === "tables" && groupName !== "admin") ||
+    scopedKey === "schema.listTables" ||
+    scopedKey === "schema.tables" ||
+    scopedKey === "core.listTables" ||
+    scopedKey === "core.tables";
   const isListViews =
     methodName === "listViews" ||
     methodName === "views" ||
@@ -242,6 +249,7 @@ function normalizeParams(
     scopedKey === "admin.vtables";
   const preserveFilter =
     isCreateIndex ||
+    isListTables ||
     isListViews ||
     isListVirtualTables ||
     paramMapping === "filter" ||
@@ -464,11 +472,7 @@ function normalizeParams(
             return { status: arg };
           }
         }
-        if (
-          methodName === "listTables" ||
-          scopedKey === "schema.listTables" ||
-          scopedKey === "schema.tables"
-        ) {
+        if (isListTables) {
           if (typeof arg === "boolean") {
             return { excludeSystemTables: arg };
           }
@@ -707,18 +711,37 @@ function normalizeParams(
   const objectParams = new Set(["data", "value", "sets", "otherColumns", "mergeData", "metadata", "json", "filterPaths", "parameters", "params", "additionalData", "conditions", "baseline", "target", "indexes"]);
 
   let effectiveParamMapping = paramMapping;
-  if (
-    methodName === "listTables" ||
-    scopedKey === "schema.listTables" ||
-    scopedKey === "schema.tables"
-  ) {
-    if (typeof args[0] === "number") {
-      effectiveParamMapping = ["limit", "offset"];
-    } else if (typeof args[0] === "boolean") {
-      effectiveParamMapping = ["excludeSystemTables", "search", "limit", "offset"];
-    } else if (typeof args[0] === "string" && typeof args[1] === "boolean") {
-      effectiveParamMapping = ["search", "excludeSystemTables", "limit", "offset"];
+  if (isListTables) {
+    const dynamicMapping: string[] = [];
+    const defaultKeys = ["search", "limit", "offset", "excludeSystemTables"];
+    for (const arg of args) {
+      if (
+        typeof arg === "boolean" &&
+        !dynamicMapping.includes("excludeSystemTables")
+      ) {
+        dynamicMapping.push("excludeSystemTables");
+      } else if (
+        typeof arg === "string" &&
+        !dynamicMapping.includes("search")
+      ) {
+        dynamicMapping.push("search");
+      } else if (typeof arg === "number") {
+        if (!dynamicMapping.includes("limit")) {
+          dynamicMapping.push("limit");
+        } else if (!dynamicMapping.includes("offset")) {
+          dynamicMapping.push("offset");
+        } else {
+          const fallback =
+            defaultKeys.find((k) => !dynamicMapping.includes(k)) ?? "offset";
+          dynamicMapping.push(fallback);
+        }
+      } else {
+        const fallback =
+          defaultKeys.find((k) => !dynamicMapping.includes(k)) ?? "search";
+        dynamicMapping.push(fallback);
+      }
     }
+    effectiveParamMapping = dynamicMapping;
   }
   if (
     (methodName === "getIndexes" ||

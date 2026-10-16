@@ -149,7 +149,9 @@ export const CreateTableSchema = z.preprocess(
   strict: z.preprocess(coerceBoolean, z.boolean().optional().default(false).describe("Create a STRICT table (SQLite 3.37+). Enforces column type checking instead of dynamic typing.")),
   withoutRowid: z.preprocess(coerceBoolean, z.boolean().optional().default(false).describe("Create a WITHOUT ROWID table")),
 }).refine(data => {
-  const pkColumns = data.columns.filter(c => c.primaryKey);
+  const pkColumns = data.columns.filter(
+    (c) => c.primaryKey || /\bPRIMARY\s+KEY\b/i.test(c.type),
+  );
   const hasTablePk = data.primaryKey && data.primaryKey.length > 0;
   if (hasTablePk && pkColumns.length > 0) return false;
   return pkColumns.length <= 1;
@@ -178,6 +180,17 @@ export const DropTableSchema = z.preprocess(
   })
 );
 
+const coerceDecimalNumber = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (trimmed === "") return val;
+    if (/^[+-]?0[xbo]/i.test(trimmed)) return val;
+    const num = Number(trimmed);
+    return isNaN(num) ? val : num;
+  }
+  return val;
+};
+
 export const ListTablesSchema = z.preprocess(
   (val) =>
     resolveAliases(val, {
@@ -186,28 +199,18 @@ export const ListTablesSchema = z.preprocess(
       like: "search",
       query: "search",
       name: "search",
+      table: "search",
+      tableName: "search",
       excludeSystem: "excludeSystemTables",
     }),
   z.object({
     excludeSystemTables: z.preprocess(coerceBoolean, z.boolean().optional().default(true).describe("Exclude SpatiaLite system tables (geometry_columns, spatial_ref_sys, etc.)")),
     limit: z.preprocess(
-      (val) => {
-        if (typeof val === "string" && val.trim() !== "") {
-          const num = Number(val);
-          if (!isNaN(num)) return num;
-        }
-        return val;
-      },
+      coerceDecimalNumber,
       z.number().int().min(1).max(1000).optional().default(100).describe("Maximum number of tables to return")
     ),
     offset: z.preprocess(
-      (val) => {
-        if (typeof val === "string" && val.trim() !== "") {
-          const num = Number(val);
-          if (!isNaN(num)) return num;
-        }
-        return val;
-      },
+      coerceDecimalNumber,
       z.number().int().min(0).optional().default(0).describe("Offset for pagination")
     ),
     search: z.string().optional().describe("Optional search term to filter table names"),
