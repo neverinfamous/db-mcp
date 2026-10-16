@@ -232,9 +232,18 @@ function normalizeParams(
     methodName === "views" ||
     scopedKey === "schema.listViews" ||
     scopedKey === "schema.views";
+  const isListVirtualTables =
+    methodName === "listVirtualTables" ||
+    methodName === "virtualTables" ||
+    methodName === "vtables" ||
+    scopedKey === "admin.listVirtualTables" ||
+    scopedKey === "admin.tables" ||
+    scopedKey === "admin.virtualTables" ||
+    scopedKey === "admin.vtables";
   const preserveFilter =
     isCreateIndex ||
     isListViews ||
+    isListVirtualTables ||
     paramMapping === "filter" ||
     (Array.isArray(paramMapping) && paramMapping.includes("filter"));
 
@@ -469,6 +478,13 @@ function normalizeParams(
           if (typeof arg === "number") {
             return { limit: arg };
           }
+        }
+        if (
+          isListVirtualTables &&
+          typeof arg === "string" &&
+          ["main", "temp"].includes(arg.trim().toLowerCase())
+        ) {
+          return { schema: arg };
         }
         return { [paramMapping[0]]: arg };
       }
@@ -4671,6 +4687,31 @@ function normalizeParams(
         }
       }
       effectiveParamMapping = dynamicMapping;
+    }
+  }
+
+  if (
+    (methodName === "vacuum" || scopedKey === "admin.vacuum") &&
+    typeof args[0] === "boolean"
+  ) {
+    effectiveParamMapping = ["analyze", "schema"];
+  }
+
+  if (
+    isListVirtualTables &&
+    args.length >= 2 &&
+    typeof args[0] === "string" &&
+    typeof args[1] === "string"
+  ) {
+    const firstLower = args[0].trim().toLowerCase();
+    if (
+      firstLower === "main" ||
+      firstLower === "temp" ||
+      (!args[0].includes("%") &&
+        !args[0].includes("_") &&
+        (args[1].includes("%") || args[1].includes("_")))
+    ) {
+      effectiveParamMapping = ["schema", "pattern"];
     }
   }
 

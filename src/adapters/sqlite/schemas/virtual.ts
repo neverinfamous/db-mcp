@@ -244,9 +244,57 @@ export const VacuumIntoSchema = z.object({
   into: z.string().optional().describe("Optional file path to vacuum into"),
 }).strict();
 
-export const ListVirtualTablesSchema = z.object({
-  pattern: z.string().max(1000, "Pattern is too long").optional().describe("Optional LIKE pattern to filter"),
-}).strict();
+const listVtablePatternField = z
+  .string()
+  .max(1000, "Pattern is too long")
+  .optional();
+
+const listVtableSchemaField = z
+  .string()
+  .trim()
+  .min(1, "Schema name cannot be empty")
+  .max(100, "Schema name exceeds maximum allowed length of 100 characters")
+  .optional();
+
+export const ListVirtualTablesSchema = z.preprocess(
+  (val) =>
+    resolveAliases(val, {
+      filter: "pattern",
+      like: "pattern",
+      query: "pattern",
+      search: "pattern",
+      name: "pattern",
+      tableName: "pattern",
+      table: "pattern",
+      where: "pattern",
+      whereClause: "pattern",
+      database: "schema",
+      db: "schema",
+      alias: "schema",
+    }),
+  z
+    .object({
+      pattern: listVtablePatternField.describe(
+        "Optional LIKE pattern to filter",
+      ),
+      filter: listVtablePatternField.describe("Alias for pattern"),
+      like: listVtablePatternField.describe("Alias for pattern"),
+      query: listVtablePatternField.describe("Alias for pattern"),
+      search: listVtablePatternField.describe("Alias for pattern"),
+      name: listVtablePatternField.describe("Alias for pattern"),
+      tableName: listVtablePatternField.describe("Alias for pattern"),
+      table: listVtablePatternField.describe("Alias for pattern"),
+      where: listVtablePatternField.describe("Alias for pattern"),
+      whereClause: listVtablePatternField.describe("Alias for pattern"),
+      schema: listVtableSchemaField.describe(
+        "Optional database schema name to filter by (e.g., 'main', 'temp', or attached database alias)",
+      ),
+      database: listVtableSchemaField.describe("Alias for schema"),
+      db: listVtableSchemaField.describe("Alias for schema"),
+      alias: listVtableSchemaField.describe("Alias for schema"),
+    })
+    .strict(),
+);
 
 export const VirtualTableInfoSchema = z.preprocess(
   (val) => resolveAliases(val, { table: "tableName" }),

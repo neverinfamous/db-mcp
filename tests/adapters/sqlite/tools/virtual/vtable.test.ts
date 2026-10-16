@@ -132,10 +132,89 @@ describe("createListVirtualTablesTool", () => {
       };
     });
     const tool = createListVirtualTablesTool(adapter);
-    const result = (await tool.handler({}, ctx)) as any;
+    const result = (await tool.handler({}, ctx)) as {
+      success: boolean;
+      count: number;
+      virtualTables: { module: string }[];
+    };
     expect(result.success).toBe(true);
     expect(result.count).toBe(1);
-    expect(result.virtualTables[0].module).toBe("fts5");
+    expect(result.virtualTables[0]?.module).toBe("fts5");
+  });
+
+  it("should support schema and filter aliases, schema-prefixed patterns, and reject null bytes or nonexistent schemas", async () => {
+    const adapter = createMockAdapter();
+    adapter.executeWriteQuery.mockImplementation((sql: string) => {
+      if (sql === "PRAGMA database_list") {
+        return Promise.resolve({
+          rows: [{ name: "main" }, { name: "temp" }],
+        });
+      }
+      if (sql.includes('"temp".sqlite_master')) {
+        return Promise.resolve({
+          rows: [
+            {
+              name: "temp_fts",
+              sql: "CREATE VIRTUAL TABLE temp_fts USING fts5(body)",
+            },
+          ],
+        });
+      }
+      return Promise.resolve({
+        rows: [
+          {
+            name: "main_fts",
+            sql: "CREATE VIRTUAL TABLE main_fts USING fts5(body)",
+          },
+        ],
+      });
+    });
+    const tool = createListVirtualTablesTool(adapter);
+
+    const tempRes = (await tool.handler(
+      { database: '"temp"', filter: "temp.temp_%" },
+      ctx,
+    )) as {
+      success: boolean;
+      count: number;
+      virtualTables: { schema: string; name: string }[];
+    };
+    expect(tempRes.success).toBe(true);
+    expect(tempRes.count).toBe(1);
+    expect(tempRes.virtualTables[0]?.schema).toBe("temp");
+    expect(tempRes.virtualTables[0]?.name).toBe("temp_fts");
+
+    const nullByteRes = (await tool.handler(
+      { pattern: "fts\x00%" },
+      ctx,
+    )) as {
+      success: boolean;
+      code?: string;
+    };
+    expect(nullByteRes.success).toBe(false);
+    expect(nullByteRes.code).toBe("INVALID_IDENTIFIER");
+
+    const emptySchemaRes = (await tool.handler(
+      { schema: '""' },
+      ctx,
+    )) as {
+      success: boolean;
+      code?: string;
+    };
+    expect(emptySchemaRes.success).toBe(false);
+    expect(emptySchemaRes.code).toBe("INVALID_IDENTIFIER");
+
+    const missingSchemaRes = (await tool.handler(
+      { schema: "nonexistent_db" },
+      ctx,
+    )) as {
+      success: boolean;
+      code?: string;
+      details?: { resourceName?: string };
+    };
+    expect(missingSchemaRes.success).toBe(false);
+    expect(missingSchemaRes.code).toBe("DATABASE_NOT_FOUND");
+    expect(missingSchemaRes.details?.resourceName).toBe("nonexistent_db");
   });
 });
 

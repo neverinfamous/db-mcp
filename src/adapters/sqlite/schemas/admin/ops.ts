@@ -88,22 +88,35 @@ export const OptimizeSchema = z.preprocess(
     .strict(),
 );
 
-export const VacuumSchema = z.object({
-  schema: z.string().trim().min(1, "Schema cannot be empty").max(100, "Schema name exceeds maximum allowed length of 100 characters").optional().describe("Specific schema to vacuum (e.g., 'main' or an attached database name). Defaults to main."),
-  analyze: z.preprocess(
-    coerceBoolean,
-    z
-      .boolean()
-      .optional()
-      .default(true)
-  ).describe("Run ANALYZE after VACUUM"),
-}).strict();
-
 const vacuumSchemaField = z
   .string()
   .trim()
   .min(1, "Schema cannot be empty")
   .max(100, "Schema name exceeds maximum allowed length of 100 characters");
+
+export const VacuumSchema = z.preprocess(
+  (val) =>
+    resolveAliases(val, {
+      database: "schema",
+      alias: "schema",
+      db: "schema",
+    }),
+  z
+    .object({
+      schema: vacuumSchemaField
+        .optional()
+        .describe(
+          "Specific schema to vacuum (e.g., 'main' or an attached database name). Defaults to main.",
+        ),
+      database: vacuumSchemaField.optional().describe("Alias for schema"),
+      alias: vacuumSchemaField.optional().describe("Alias for schema"),
+      db: vacuumSchemaField.optional().describe("Alias for schema"),
+      analyze: z
+        .preprocess(coerceBoolean, z.boolean().optional().default(true))
+        .describe("Run ANALYZE after VACUUM"),
+    })
+    .strict(),
+);
 
 const vacuumPathField = z
   .string()

@@ -119,10 +119,49 @@ describe("Analysis Tools", () => {
       expect(nullRes.success).toBe(false);
       expect(nullRes.code).toBe("INVALID_IDENTIFIER");
 
-      const tempRes = (await tool.handler({ schema: '"temp"' }, mockContext)) as any;
+      const tempRes = (await tool.handler({ schema: '"temp"' }, mockContext)) as {
+        success: boolean;
+        code?: string;
+        error?: string;
+      };
       expect(tempRes.success).toBe(false);
       expect(tempRes.code).toBe("VALIDATION_ERROR");
       expect(tempRes.error).toContain("Cannot vacuum the temp database");
+
+      const emptyQuotedRes = (await tool.handler(
+        { schema: '""' },
+        mockContext,
+      )) as {
+        success: boolean;
+        code?: string;
+      };
+      expect(emptyQuotedRes.success).toBe(false);
+      expect(emptyQuotedRes.code).toBe("INVALID_IDENTIFIER");
+
+      const quotedMainRes = (await tool.handler(
+        { database: '"main"', analyze: false },
+        mockContext,
+      )) as {
+        success: boolean;
+        message?: string;
+      };
+      expect(quotedMainRes.success).toBe(true);
+      expect(adapter.executeWriteQuery).toHaveBeenCalledWith('VACUUM "main"');
+
+      vi.mocked(adapter.executeWriteQuery).mockRejectedValueOnce(
+        new Error('Write query failed: unknown database "missing_db"'),
+      );
+      const missingDbRes = (await tool.handler(
+        { schema: '"missing_db"' },
+        mockContext,
+      )) as {
+        success: boolean;
+        code?: string;
+        details?: { resourceName?: string };
+      };
+      expect(missingDbRes.success).toBe(false);
+      expect(missingDbRes.code).toBe("DATABASE_NOT_FOUND");
+      expect(missingDbRes.details?.resourceName).toBe("missing_db");
     });
   });
 });

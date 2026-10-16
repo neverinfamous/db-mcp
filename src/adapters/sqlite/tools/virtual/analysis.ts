@@ -600,41 +600,54 @@ export function createVacuumTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: admin("Vacuum Database"),
     handler: async (params: unknown, context: RequestContext) => {
       let input: VacuumInput;
+      let normalizedSchema: string | undefined;
       try {
         input = VacuumSchema.parse(params);
-        if (input.schema) {
-          quoteSingleIdentifier(input.schema);
+        if (input.schema !== undefined) {
+          normalizedSchema = unquoteIdentifier(input.schema).trim();
+          quoteSingleIdentifier(normalizedSchema);
         }
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
       const progress = buildProgressContext(context);
 
-      if (input.schema && unquoteIdentifier(input.schema).toLowerCase() === "temp") {
-        return formatHandlerError(new ValidationError(
-          "Cannot vacuum the temp database.",
-          "VALIDATION_ERROR",
-          { suggestion: "Vacuum the main database or an attached database instead." }
-        ));
+      if (normalizedSchema?.toLowerCase() === "temp") {
+        return formatHandlerError(
+          new ValidationError(
+            "Cannot vacuum the temp database.",
+            "VALIDATION_ERROR",
+            {
+              suggestion:
+                "Vacuum the main database or an attached database instead.",
+            },
+          ),
+        );
       }
 
       // Phase 1: Starting vacuum
       await sendProgress(progress, 1, 2, "Starting vacuum operation...");
 
-      const escapedSchema = input.schema ? input.schema.replace(/"/g, '""') : "";
-      const targetSchema = escapedSchema ? `"${escapedSchema}"` : "";
-      const sql = escapedSchema ? `VACUUM "${escapedSchema}"` : "VACUUM";
+      const targetSchema =
+        normalizedSchema !== undefined
+          ? quoteSingleIdentifier(normalizedSchema)
+          : "";
+      const sql = targetSchema ? `VACUUM ${targetSchema}` : "VACUUM";
 
       try {
         const start = Date.now();
-        
+
         let before: number | undefined;
         let after: number | undefined;
         let saved: number | undefined;
-        
+
         try {
-          const pageCountQuery = targetSchema ? `PRAGMA ${targetSchema}.page_count` : "PRAGMA page_count";
-          const pageSizeQuery = targetSchema ? `PRAGMA ${targetSchema}.page_size` : "PRAGMA page_size";
+          const pageCountQuery = targetSchema
+            ? `PRAGMA ${targetSchema}.page_count`
+            : "PRAGMA page_count";
+          const pageSizeQuery = targetSchema
+            ? `PRAGMA ${targetSchema}.page_size`
+            : "PRAGMA page_size";
           const pageCountRes1 = await adapter.executeReadQuery(pageCountQuery);
           const pageSizeRes = await adapter.executeReadQuery(pageSizeQuery);
           const pc1 = Number(pageCountRes1?.rows?.[0]?.["page_count"]);
@@ -651,24 +664,29 @@ export function createVacuumTool(adapter: SqliteAdapter): ToolDefinition {
         } else {
           await adapter.executeQuery(sql);
         }
-        
+
         if (input.analyze) {
-          const targetForAnalyze = escapedSchema || "main";
-          const analyzeSql = `ANALYZE "${targetForAnalyze}"`;
+          const targetForAnalyze = targetSchema || '"main"';
+          const analyzeSql = `ANALYZE ${targetForAnalyze}`;
           if (typeof adapter.executeWriteQuery === "function") {
             await adapter.executeWriteQuery(analyzeSql);
           } else {
             await adapter.executeQuery(analyzeSql);
           }
         }
-        
+
         const duration = Date.now() - start;
 
         try {
           if (before !== undefined) {
-            const pageCountQuery2 = targetSchema ? `PRAGMA ${targetSchema}.page_count` : "PRAGMA page_count";
-            const pageSizeQuery2 = targetSchema ? `PRAGMA ${targetSchema}.page_size` : "PRAGMA page_size";
-            const pageCountRes2 = await adapter.executeReadQuery(pageCountQuery2);
+            const pageCountQuery2 = targetSchema
+              ? `PRAGMA ${targetSchema}.page_count`
+              : "PRAGMA page_count";
+            const pageSizeQuery2 = targetSchema
+              ? `PRAGMA ${targetSchema}.page_size`
+              : "PRAGMA page_size";
+            const pageCountRes2 =
+              await adapter.executeReadQuery(pageCountQuery2);
             const pageSizeRes2 = await adapter.executeReadQuery(pageSizeQuery2);
             const pc2 = Number(pageCountRes2?.rows?.[0]?.["page_count"]);
             const ps2 = Number(pageSizeRes2?.rows?.[0]?.["page_size"]);
@@ -686,15 +704,34 @@ export function createVacuumTool(adapter: SqliteAdapter): ToolDefinition {
 
         return {
           success: true,
-          message: input.analyze ? "Database vacuumed and analyzed" : "Database vacuumed",
+          message: input.analyze
+            ? "Database vacuumed and analyzed"
+            : "Database vacuumed",
           durationMs: duration,
-          sizeChange: (before !== undefined && after !== undefined && saved !== undefined) ? {
-            before,
-            after,
-            saved,
-          } : undefined,
+          sizeChange:
+            before !== undefined && after !== undefined && saved !== undefined
+              ? {
+                  before,
+                  after,
+                  saved,
+                }
+              : undefined,
         };
       } catch (error: unknown) {
+        if (
+          normalizedSchema !== undefined &&
+          error instanceof Error &&
+          /unknown database/i.test(error.message)
+        ) {
+          return formatHandlerError(
+            new ResourceNotFoundError(error.message, "DATABASE_NOT_FOUND", {
+              resourceType: "database",
+              resourceName: normalizedSchema,
+              suggestion:
+                "Verify the attached database name exists using PRAGMA database_list.",
+            }),
+          );
+        }
         return formatHandlerError(error);
       }
     },
