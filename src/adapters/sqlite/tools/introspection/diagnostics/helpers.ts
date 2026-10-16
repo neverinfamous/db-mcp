@@ -300,11 +300,11 @@ export function resolveTableAliasFromSql(
         }
       }
 
-      const indexedMatch =
-        /^\s+(?:INDEXED\s+BY\s+(?:"[^"]+"|`[^`]+`|\[[^\]]+\]|[A-Za-z0-9_]+)|NOT\s+INDEXED)\b/i.exec(
-          cleaned.slice(cursor),
-        );
-      if (indexedMatch !== null) cursor += indexedMatch[0].length;
+      const indexedSuffixRe =
+        /^\s+(?:INDEXED\s+BY\s+(?:"[^"]+"|`[^`]+`|\[[^\]]+\]|[A-Za-z0-9_]+)|NOT\s+INDEXED)\b/i;
+
+      const indexedMatchBefore = indexedSuffixRe.exec(cleaned.slice(cursor));
+      if (indexedMatchBefore !== null) cursor += indexedMatchBefore[0].length;
 
       const afterTableWs = skipWsAt(cleaned, cursor);
       if (cleaned[afterTableWs] === "(") cursor = skipParensAt(cleaned, afterTableWs);
@@ -320,6 +320,9 @@ export function resolveTableAliasFromSql(
           cursor = nextIdent.end;
         }
       }
+
+      const indexedMatchAfter = indexedSuffixRe.exec(cleaned.slice(cursor));
+      if (indexedMatchAfter !== null) cursor += indexedMatchAfter[0].length;
 
       if (aliasToken !== null && aliasToken.value.toLowerCase() === tableOrAlias.toLowerCase()) {
         return tableName;

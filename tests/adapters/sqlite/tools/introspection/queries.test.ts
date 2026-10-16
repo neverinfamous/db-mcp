@@ -417,5 +417,24 @@ describe("Introspection Query Tools", () => {
       expect(result.plan.length).toBeGreaterThan(0);
       expect(result.plan.some((p) => p.scanType === "compound")).toBe(true);
     });
+
+    it("should resolve table aliases in comma-joins after post-alias NOT INDEXED / INDEXED BY", async () => {
+      await adapter.executeWriteQuery(
+        `CREATE INDEX idx_emp_dept_comma ON employees(dept_id)`,
+      );
+
+      const result = (await tools.get("sqlite_query_plan")?.({
+        sql: "SELECT * FROM departments d NOT INDEXED, employees e INDEXED BY idx_emp_dept_comma WHERE e.dept_id = d.id",
+      })) as {
+        success: boolean;
+        plan: { detail: string; table?: string }[];
+      };
+
+      expect(result.success).toBe(true);
+      const tables = result.plan.map((p) => p.table).filter(Boolean);
+      expect(tables).toContain("departments");
+      expect(tables).toContain("employees");
+      expect(tables).not.toContain("e");
+    });
   });
 });
