@@ -475,6 +475,32 @@ describe("JSON Operations Tools - Utility", () => {
       })) as { success: boolean; rowsAffected: number };
       expect(validOcc.success).toBe(true);
       expect(validOcc.rowsAffected).toBe(1);
+
+      // Re-running on already-JSONB row with matching expectedVersion (3) should succeed with rowsAffected: 0
+      const idempotentOcc = (await tools.get("sqlite_jsonb_convert")?.({
+        table: "occ_j11",
+        column: "doc",
+        where: { id: 1 },
+        expectedVersion: 3,
+      })) as { success: boolean; rowsAffected: number };
+      expect(idempotentOcc.success).toBe(true);
+      expect(idempotentOcc.rowsAffected).toBe(0);
+
+      // Code Mode positional condition map with "type" column key and numeric string expectedVersion
+      await adapter.executeWriteQuery(
+        `CREATE TABLE occ_type_j11 (id INTEGER PRIMARY KEY, type TEXT, doc BLOB, _version INTEGER DEFAULT 1)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO occ_type_j11 (id, type, doc, _version) VALUES (1, 'article', '{"a":1}', 2), (2, 'note', '{"b":2}', 2)`,
+      );
+      const cmConvertType = (await (
+        api.json as Record<string, (...args: unknown[]) => Promise<unknown>>
+      )["jsonbConvert"]?.("occ_type_j11", "doc", { type: "article" }, "2")) as {
+        success: boolean;
+        rowsAffected: number;
+      };
+      expect(cmConvertType.success).toBe(true);
+      expect(cmConvertType.rowsAffected).toBe(1);
     });
   });
 
@@ -505,10 +531,10 @@ describe("JSON Operations Tools - Utility", () => {
     it("should classify corrupt JSONB blobs as invalid, support dotted identifiers, conditions, and Code Mode positional args", async () => {
       setJsonbSupported(true);
       await adapter.executeWriteQuery(
-        `CREATE TABLE "dot.info_tbl" (id INTEGER PRIMARY KEY, "my.doc" BLOB)`,
+        `CREATE TABLE "dot.info_tbl" (id INTEGER PRIMARY KEY, type TEXT, "my.doc" BLOB)`,
       );
       await adapter.executeWriteQuery(
-        `INSERT INTO "dot.info_tbl" (id, "my.doc") VALUES (1, '{"a":1}'), (2, jsonb('{"b":2}')), (3, X'CC04FFFFFFFF'), (4, 'broken'), (5, 42), (6, NULL)`,
+        `INSERT INTO "dot.info_tbl" (id, type, "my.doc") VALUES (1, 'article', '{"a":1}'), (2, 'note', jsonb('{"b":2}')), (3, 'other', X'CC04FFFFFFFF'), (4, 'other', 'broken'), (5, 'other', 42), (6, 'other', NULL)`,
       );
 
       const infoRes = (await tools.get("sqlite_json_storage_info")?.({
@@ -544,11 +570,11 @@ describe("JSON Operations Tools - Utility", () => {
       expect(hexRes.success).toBe(false);
       expect(hexRes.code).toBe("VALIDATION_ERROR");
 
-      // Code Mode storage alias with positional sampleSize and condition map
+      // Code Mode storage alias with positional sampleSize and condition map (including "type" key)
       const api = new SqliteApi(adapter.getToolDefinitions());
       const cmStorage = (await (
         api.json as Record<string, (...args: unknown[]) => Promise<unknown>>
-      )["storage"]?.("dot.info_tbl", "my.doc", 10, { id: 2 })) as {
+      )["storage"]?.("dot.info_tbl", "my.doc", 10, { type: "note" })) as {
         success: boolean;
         sampleSize: number;
         formats: { jsonb: number };
@@ -556,6 +582,19 @@ describe("JSON Operations Tools - Utility", () => {
       expect(cmStorage.success).toBe(true);
       expect(cmStorage.sampleSize).toBe(1);
       expect(cmStorage.formats.jsonb).toBe(1);
+
+      const cmStorageCondOnly = (await api.json["storageInfo"]?.(
+        "dot.info_tbl",
+        "my.doc",
+        { type: "article" },
+      )) as {
+        success: boolean;
+        sampleSize: number;
+        formats: { text: number };
+      };
+      expect(cmStorageCondOnly.success).toBe(true);
+      expect(cmStorageCondOnly.sampleSize).toBe(1);
+      expect(cmStorageCondOnly.formats.text).toBe(1);
     });
   });
 

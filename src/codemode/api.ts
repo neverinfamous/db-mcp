@@ -4644,7 +4644,10 @@ function normalizeParams(
       ) {
         dynamicMapping.push("outputFormat");
       } else if (
-        typeof arg === "number" &&
+        (typeof arg === "number" ||
+          (typeof arg === "string" &&
+            arg.trim() !== "" &&
+            !isNaN(Number(arg)))) &&
         !dynamicMapping.includes("expectedVersion")
       ) {
         dynamicMapping.push("expectedVersion");
@@ -4671,7 +4674,10 @@ function normalizeParams(
     for (let i = 2; i < args.length; i++) {
       const arg = args[i];
       if (
-        typeof arg === "number" &&
+        (typeof arg === "number" ||
+          (typeof arg === "string" &&
+            arg.trim() !== "" &&
+            !isNaN(Number(arg)))) &&
         !dynamicMapping.includes("expectedVersion")
       ) {
         dynamicMapping.push("expectedVersion");
@@ -5644,7 +5650,13 @@ function normalizeParams(
                       methodName === "push" ||
                       scopedKey === "json.arrayAppend" ||
                       scopedKey === "json.append" ||
-                      scopedKey === "json.push"
+                      scopedKey === "json.push" ||
+                      methodName === "jsonbConvert" ||
+                      scopedKey === "json.jsonbConvert" ||
+                      methodName === "convert" ||
+                      scopedKey === "json.convert" ||
+                      methodName === "toJsonb" ||
+                      scopedKey === "json.toJsonb"
                     ? new Set([
                         "conditions",
                         "condition",
@@ -5654,23 +5666,60 @@ function normalizeParams(
                         "expectedVersion",
                         "version",
                       ])
-                    : methodName === "merge" ||
-                        methodName === "patch" ||
-                        scopedKey === "json.merge" ||
-                        scopedKey === "json.patch"
+                    : methodName === "storageInfo" ||
+                        scopedKey === "json.storageInfo" ||
+                        (groupName === "json" && methodName === "storage") ||
+                        scopedKey === "json.storage" ||
+                        methodName === "securityScan" ||
+                        scopedKey === "json.securityScan" ||
+                        (groupName === "json" && methodName === "scan") ||
+                        scopedKey === "json.scan"
                       ? new Set([
                           "conditions",
                           "condition",
                           "filter",
                           "where",
                           "whereClause",
-                          "expectedVersion",
-                          "version",
-                          "deep",
-                          "deepMerge",
-                          "recursive",
+                          "sampleSize",
+                          "sample",
+                          "limit",
+                          "maxRows",
                         ])
-                      : groupName === "geo" ||
+                      : methodName === "normalizeColumn" ||
+                          scopedKey === "json.normalizeColumn" ||
+                          (groupName === "json" &&
+                            methodName === "normalize") ||
+                          scopedKey === "json.normalize"
+                        ? new Set([
+                            "conditions",
+                            "condition",
+                            "filter",
+                            "where",
+                            "whereClause",
+                            "outputFormat",
+                            "format",
+                            "targetFormat",
+                            "mode",
+                            "expectedVersion",
+                            "version",
+                          ])
+                        : methodName === "merge" ||
+                            methodName === "patch" ||
+                            scopedKey === "json.merge" ||
+                            scopedKey === "json.patch"
+                          ? new Set([
+                              "conditions",
+                              "condition",
+                              "filter",
+                              "where",
+                              "whereClause",
+                              "expectedVersion",
+                              "version",
+                              "deep",
+                              "deepMerge",
+                              "recursive",
+                            ])
+                          : groupName === "geo" ||
                       methodName === "nearby" ||
                       methodName === "near" ||
                       methodName === "geoNearby" ||

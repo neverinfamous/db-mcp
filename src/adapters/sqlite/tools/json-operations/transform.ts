@@ -415,9 +415,9 @@ export function createJsonbConvertTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
 
-        // First, check for invalid JSON to provide a better hint
+        // First, check matching rows and invalid JSON to provide a better hint and accurate OCC detection
         let countSql = `SELECT count(*) as total, sum(CASE WHEN typeof(${column}) IN ('text', 'blob') AND NOT (${isValidExpr}) THEN 1 ELSE 0 END) as invalidCount FROM ${table}`;
-        const countParams: unknown[] = [];
+        const whereParamsList: unknown[] = [];
         let baseWhere = "";
 
         if (normalizedConditions || input.whereClause) {
@@ -427,8 +427,7 @@ export function createJsonbConvertTool(adapter: SqliteAdapter): ToolDefinition {
           );
           if (whereSql !== "") {
             baseWhere = whereSql;
-            countSql += ` WHERE ${whereSql}`;
-            countParams.push(...whereParams);
+            whereParamsList.push(...whereParams);
           }
         }
 
@@ -466,14 +465,35 @@ export function createJsonbConvertTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
 
+        const countWhereParts: string[] = [];
+        const countParams: unknown[] = [...whereParamsList];
+        if (baseWhere !== "") {
+          countWhereParts.push(`(${baseWhere})`);
+        }
+        if (input.expectedVersion !== undefined) {
+          countWhereParts.push(`_version = ?`);
+          countParams.push(input.expectedVersion);
+        }
+        if (countWhereParts.length > 0) {
+          countSql += ` WHERE ${countWhereParts.join(" AND ")}`;
+        }
+
         let invalidCount = 0;
+        let matchedTotal: number | undefined;
         try {
           const countResult = await adapter.executeReadQuery(
             countSql,
             countParams,
           );
-          const rawInvalid = countResult.rows?.[0]?.["invalidCount"];
-          invalidCount = rawInvalid != null ? Number(rawInvalid) : 0;
+          const firstRow = countResult.rows?.[0];
+          if (firstRow !== undefined) {
+            const rawTotal = firstRow["total"];
+            if (rawTotal != null) {
+              matchedTotal = Number(rawTotal);
+            }
+            const rawInvalid = firstRow["invalidCount"];
+            invalidCount = rawInvalid != null ? Number(rawInvalid) : 0;
+          }
         } catch {
           // Ignore count errors, e.g., if column doesn't exist, the update will throw
         }
@@ -481,7 +501,7 @@ export function createJsonbConvertTool(adapter: SqliteAdapter): ToolDefinition {
         const versionUpdate =
           input.expectedVersion !== undefined ? ", _version = _version + 1" : "";
         let sql = `UPDATE ${table} SET ${column} = jsonb(${column})${versionUpdate} WHERE ${textJsonCheck}`;
-        const writeParams: unknown[] = [...countParams];
+        const writeParams: unknown[] = [...whereParamsList];
         if (baseWhere !== "") {
           sql += ` AND (${baseWhere})`;
         }
@@ -492,7 +512,11 @@ export function createJsonbConvertTool(adapter: SqliteAdapter): ToolDefinition {
 
         const result = await adapter.executeWriteQuery(sql, writeParams);
 
-        if (result.rowsAffected === 0 && input.expectedVersion !== undefined) {
+        if (
+          result.rowsAffected === 0 &&
+          input.expectedVersion !== undefined &&
+          (matchedTotal === 0 || matchedTotal === undefined)
+        ) {
           return formatHandlerError(
             new ConflictError(
               `Version conflict or row not found. expectedVersion ${input.expectedVersion} was provided but 0 rows were affected.`,
