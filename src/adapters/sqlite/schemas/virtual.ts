@@ -516,35 +516,142 @@ export const AnalyzeCsvSchemaSchema = z.preprocess(
     .strict(),
 );
 
+const rtreeDimensionsBase = z
+  .number()
+  .int()
+  .min(1, "Dimensions must be at least 1")
+  .max(5, "Dimensions cannot exceed 5");
+
+const vtableColumnField = z
+  .string()
+  .trim()
+  .min(1, "Column name cannot be empty")
+  .max(100, "Column name exceeds maximum allowed length of 100 characters");
+
 export const CreateRtreeTableSchema = z.preprocess(
-  (val) => resolveAliases(val, { table: "tableName" }),
-  z.object({
-    tableName: z.string().trim().min(1, "Table name cannot be empty").max(100, "Table name exceeds maximum allowed length of 100 characters").describe("Name for the R-Tree table"),
-    table: z.string().trim().min(1, "Table name cannot be empty").max(100, "Table name exceeds maximum allowed length of 100 characters").optional().describe("Alias for tableName"),
-    schema: z.string().trim().min(1, "Schema name cannot be empty").max(100, "Schema name exceeds maximum allowed length of 100 characters").optional().describe("Optional database schema name (e.g., 'main', 'temp', or attached database alias)"),
-    dimensions: z.preprocess(
-      coerceNumber,
-      z.number().int().min(1, "Dimensions must be at least 1").max(5, "Dimensions cannot exceed 5").optional().default(2).describe("Number of dimensions (1-5)"),
-    ),
-    idColumn: z.string().trim().min(1, "Column name cannot be empty").max(100, "Column name exceeds maximum allowed length of 100 characters").optional().default("id").describe("ID column name"),
-  }).strict(),
+  (val) =>
+    resolveAliases(val, {
+      table: "tableName",
+      name: "tableName",
+      vtable: "tableName",
+      virtualTable: "tableName",
+      target: "tableName",
+      database: "schema",
+      db: "schema",
+      alias: "schema",
+      dims: "dimensions",
+      dimension: "dimensions",
+      id: "idColumn",
+      pk: "idColumn",
+      primaryKey: "idColumn",
+      column: "idColumn",
+      columnName: "idColumn",
+    }),
+  z
+    .object({
+      tableName: vtableNameField.describe("Name for the R-Tree table"),
+      table: vtableNameField.optional().describe("Alias for tableName"),
+      name: vtableNameField.optional().describe("Alias for tableName"),
+      vtable: vtableNameField.optional().describe("Alias for tableName"),
+      virtualTable: vtableNameField.optional().describe("Alias for tableName"),
+      target: vtableNameField.optional().describe("Alias for tableName"),
+      schema: listVtableSchemaField.describe(
+        "Optional database schema name (e.g., 'main', 'temp', or attached database alias)",
+      ),
+      database: listVtableSchemaField.describe("Alias for schema"),
+      db: listVtableSchemaField.describe("Alias for schema"),
+      alias: listVtableSchemaField.describe("Alias for schema"),
+      dimensions: z.preprocess(
+        coerceNumber,
+        rtreeDimensionsBase
+          .optional()
+          .default(2)
+          .describe("Number of dimensions (1-5)"),
+      ),
+      dims: z.preprocess(
+        coerceNumber,
+        rtreeDimensionsBase.optional().describe("Alias for dimensions"),
+      ),
+      dimension: z.preprocess(
+        coerceNumber,
+        rtreeDimensionsBase.optional().describe("Alias for dimensions"),
+      ),
+      idColumn: vtableColumnField
+        .optional()
+        .default("id")
+        .describe("ID column name"),
+      id: vtableColumnField.optional().describe("Alias for idColumn"),
+      pk: vtableColumnField.optional().describe("Alias for idColumn"),
+      primaryKey: vtableColumnField.optional().describe("Alias for idColumn"),
+      column: vtableColumnField.optional().describe("Alias for idColumn"),
+      columnName: vtableColumnField.optional().describe("Alias for idColumn"),
+    })
+    .strict(),
 );
 
+const seriesStepBase = z
+  .number()
+  .int()
+  .refine((val) => val !== 0, { message: "Step cannot be zero" });
+
 export const CreateSeriesTableSchema = z.preprocess(
-  (val) => resolveAliases(val, { table: "tableName", column: "columnName" }),
-  z.object({
-    tableName: z.string().trim().min(1, "Table name cannot be empty").max(100, "Table name exceeds maximum allowed length of 100 characters").describe("Name for the series table"),
-    table: z.string().trim().min(1, "Table name cannot be empty").max(100, "Table name exceeds maximum allowed length of 100 characters").optional().describe("Alias for tableName"),
-    schema: z.string().trim().min(1, "Schema name cannot be empty").max(100, "Schema name exceeds maximum allowed length of 100 characters").optional().describe("Optional database schema name (e.g., 'main', 'temp', or attached database alias)"),
-    start: z.preprocess(coerceNumber, z.number().int().describe("Start value")),
-    stop: z.preprocess(coerceNumber, z.number().int().describe("Stop value")),
-    step: z.preprocess(
-      coerceNumber,
-      z.number().int().refine(val => val !== 0, { message: "Step cannot be zero" }).optional().default(1).describe("Step value"),
-    ),
-    columnName: z.string().trim().min(1, "Column name cannot be empty").max(100, "Column name exceeds maximum allowed length of 100 characters").optional().default("value").describe("Column name"),
-    column: z.string().trim().min(1, "Column name cannot be empty").max(100, "Column name exceeds maximum allowed length of 100 characters").optional().describe("Alias for columnName"),
-  }).strict(),
+  (val) =>
+    resolveAliases(val, {
+      table: "tableName",
+      name: "tableName",
+      target: "tableName",
+      database: "schema",
+      db: "schema",
+      alias: "schema",
+      from: "start",
+      to: "stop",
+      end: "stop",
+      increment: "step",
+      column: "columnName",
+      col: "columnName",
+    }),
+  z
+    .object({
+      tableName: vtableNameField.describe("Name for the series table"),
+      table: vtableNameField.optional().describe("Alias for tableName"),
+      name: vtableNameField.optional().describe("Alias for tableName"),
+      target: vtableNameField.optional().describe("Alias for tableName"),
+      schema: listVtableSchemaField.describe(
+        "Optional database schema name (e.g., 'main', 'temp', or attached database alias)",
+      ),
+      database: listVtableSchemaField.describe("Alias for schema"),
+      db: listVtableSchemaField.describe("Alias for schema"),
+      alias: listVtableSchemaField.describe("Alias for schema"),
+      start: z.preprocess(coerceNumber, z.number().int().describe("Start value")),
+      from: z.preprocess(
+        coerceNumber,
+        z.number().int().optional().describe("Alias for start"),
+      ),
+      stop: z.preprocess(coerceNumber, z.number().int().describe("Stop value")),
+      to: z.preprocess(
+        coerceNumber,
+        z.number().int().optional().describe("Alias for stop"),
+      ),
+      end: z.preprocess(
+        coerceNumber,
+        z.number().int().optional().describe("Alias for stop"),
+      ),
+      step: z.preprocess(
+        coerceNumber,
+        seriesStepBase.optional().default(1).describe("Step value"),
+      ),
+      increment: z.preprocess(
+        coerceNumber,
+        seriesStepBase.optional().describe("Alias for step"),
+      ),
+      columnName: vtableColumnField
+        .optional()
+        .default("value")
+        .describe("Column name"),
+      column: vtableColumnField.optional().describe("Alias for columnName"),
+      col: vtableColumnField.optional().describe("Alias for columnName"),
+    })
+    .strict(),
 );
 
 // =============================================================================

@@ -11,6 +11,7 @@ import type {
 } from "../../../../types/index.js";
 import { idempotent } from "../../../../utils/annotations.js";
 import {
+  InvalidIdentifierError,
   quoteIdentifier,
   quoteSingleIdentifier,
   unquoteIdentifier,
@@ -32,40 +33,121 @@ import {
   CreateSeriesTableOutputSchema,
 } from "../../schemas/virtual.js";
 
+function validateSingleColumnIdentifier(rawInput: string): {
+  rawColumnName: string;
+  safeColumnName: string;
+} {
+  const trimmed = rawInput.trim();
+  if (
+    trimmed === "" ||
+    trimmed === "." ||
+    trimmed.endsWith(".") ||
+    /^(""|''|``|\[\])\s*\./.test(trimmed) ||
+    /\.\s*(""|''|``|\[\])$/.test(trimmed)
+  ) {
+    throw new InvalidIdentifierError(
+      rawInput,
+      "Column name must be a non-empty string",
+    );
+  }
+  const rawColumnName = unquoteIdentifier(trimmed);
+  if (rawColumnName.trim() === "") {
+    throw new InvalidIdentifierError(
+      rawInput,
+      "Column name must be a non-empty string",
+    );
+  }
+  const safeColumnName = quoteSingleIdentifier(rawColumnName);
+  return { rawColumnName, safeColumnName };
+}
+
 async function resolveTargetTableName(
   adapter: SqliteAdapter,
   input: { tableName: string; schema?: string | undefined },
 ): Promise<{ safeTableName: string; displayTable: string }> {
-  const rawUnquotedTable = unquoteIdentifier(input.tableName);
+  const rawName = input.tableName.trim();
+  if (rawName === "" || rawName === "." || rawName.endsWith(".")) {
+    throw new InvalidIdentifierError(
+      input.tableName,
+      "Identifier must be a non-empty string",
+    );
+  }
+
+  const parsed = parseTableReference(rawName);
+  if (parsed.schema !== undefined) {
+    if (
+      /^(""|''|``|\[\])\s*\./.test(rawName) ||
+      (parsed.schema !== "" &&
+        unquoteIdentifier(parsed.schema.trim()).trim() === "")
+    ) {
+      throw new InvalidIdentifierError(
+        input.tableName,
+        "Schema name must be a non-empty string",
+      );
+    }
+    if (unquoteIdentifier(parsed.table.trim()).trim() === "") {
+      throw new InvalidIdentifierError(
+        input.tableName,
+        "Table name must be a non-empty string",
+      );
+    }
+    quoteSingleIdentifier(parsed.table);
+    if (parsed.schema !== "") {
+      quoteSingleIdentifier(parsed.schema);
+    }
+  }
+
+  const rawUnquotedTable = unquoteIdentifier(rawName);
+  if (rawUnquotedTable.trim() === "") {
+    throw new InvalidIdentifierError(
+      input.tableName,
+      "Identifier must be a non-empty string",
+    );
+  }
   quoteSingleIdentifier(rawUnquotedTable);
-  quoteIdentifier(input.tableName);
+  quoteIdentifier(rawName);
+
+  let requestedSchema: string | undefined;
   if (input.schema !== undefined) {
-    quoteSingleIdentifier(unquoteIdentifier(input.schema));
+    requestedSchema = unquoteIdentifier(input.schema.trim()).trim();
+    if (requestedSchema === "") {
+      throw new InvalidIdentifierError(
+        input.schema,
+        "Schema name must be a non-empty string",
+      );
+    }
+    quoteSingleIdentifier(requestedSchema);
   }
 
-  const parsed = parseTableReference(input.tableName);
-  if (parsed.schema === "" && !input.tableName.trim().startsWith(".")) {
-    quoteSingleIdentifier("");
+  const extractNames = (
+    res: { rows?: Record<string, unknown>[] } | undefined,
+  ): string[] =>
+    res?.rows
+      ? res.rows
+          .map((row: Record<string, unknown>) =>
+            typeof row["name"] === "string" ? row["name"] : "",
+          )
+          .filter(Boolean)
+      : [];
+  const readDbs = await adapter.executeReadQuery("PRAGMA database_list");
+  const rawReadDbNames = extractNames(readDbs);
+  let writeDbNames: string[] = [];
+  try {
+    const writeDbs = await adapter.executeWriteQuery("PRAGMA database_list");
+    writeDbNames = extractNames(writeDbs);
+  } catch {
+    // Fallback if executeWriteQuery is not mocked for PRAGMA database_list
   }
-  if (parsed.table === "" && !input.tableName.trim().endsWith(".")) {
-    quoteSingleIdentifier("");
-  }
-
-  const dbsResult = await adapter.executeReadQuery("PRAGMA database_list");
-  const rawDbNames = dbsResult.rows
-    ? dbsResult.rows
-        .map((row: Record<string, unknown>) =>
-          typeof row["name"] === "string" ? row["name"] : "",
-        )
-        .filter(Boolean)
-    : [];
-  const dbNames = rawDbNames.length > 0 ? rawDbNames : ["main", "temp"];
+  const combinedDbNames = Array.from(
+    new Set([...rawReadDbNames, ...writeDbNames]),
+  );
+  const dbNames =
+    combinedDbNames.length > 0 ? combinedDbNames : ["main", "temp"];
 
   let targetSchema: string | undefined;
   let actualTableName: string;
 
-  if (input.schema !== undefined) {
-    const requestedSchema = unquoteIdentifier(input.schema);
+  if (requestedSchema !== undefined) {
     const matchedDb = dbNames.find(
       (n) => n.toLowerCase() === requestedSchema.toLowerCase(),
     );
@@ -110,9 +192,9 @@ async function resolveTargetTableName(
     : quoteSingleIdentifier(actualTableName);
 
   const displayTable =
-    input.schema !== undefined &&
-    parsed.schema?.toLowerCase() !== unquoteIdentifier(input.schema).toLowerCase()
-      ? `${input.schema}.${input.tableName}`
+    requestedSchema !== undefined &&
+    parsed.schema?.toLowerCase() !== requestedSchema.toLowerCase()
+      ? `${requestedSchema}.${input.tableName}`
       : input.tableName;
 
   return { safeTableName, displayTable };
@@ -133,8 +215,10 @@ export function createRtreeTableTool(adapter: SqliteAdapter): ToolDefinition {
         const input = CreateRtreeTableSchema.parse(params);
 
         // Validate and sanitize identifiers
-        const rawIdColumn = unquoteIdentifier(input.idColumn);
-        const idColumn = quoteSingleIdentifier(rawIdColumn);
+        const {
+          rawColumnName: rawIdColumn,
+          safeColumnName: idColumn,
+        } = validateSingleColumnIdentifier(input.idColumn);
 
         // Build column list based on dimensions and check for duplicate column names
         const sqlColumns = [idColumn];
@@ -212,8 +296,9 @@ export function createSeriesTableTool(adapter: SqliteAdapter): ToolDefinition {
         const input = CreateSeriesTableSchema.parse(params);
 
         // Validate and quote identifiers
-        const rawColumnName = unquoteIdentifier(input.columnName);
-        const columnName = quoteSingleIdentifier(rawColumnName);
+        const { safeColumnName: columnName } = validateSingleColumnIdentifier(
+          input.columnName,
+        );
         const { safeTableName, displayTable } = await resolveTargetTableName(
           adapter,
           input,

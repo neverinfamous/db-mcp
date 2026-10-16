@@ -4820,6 +4820,105 @@ function normalizeParams(
     }
   }
 
+  if (
+    methodName === "createRtreeTable" ||
+    methodName === "createRtree" ||
+    methodName === "rtreeTable" ||
+    methodName === "rtree" ||
+    scopedKey === "admin.createRtreeTable" ||
+    scopedKey === "admin.createRtree" ||
+    scopedKey === "admin.rtreeTable" ||
+    scopedKey === "admin.rtree"
+  ) {
+    const isNonNumericIdentifierArg = (v: unknown): boolean =>
+      typeof v === "string" &&
+      v.trim() !== "" &&
+      !/^0[xbo]/i.test(v.trim()) &&
+      !/^-?(?:Infinity|NaN)$/i.test(v.trim()) &&
+      isNaN(Number(v.trim()));
+
+    if (typeof args[0] === "string" && typeof args[1] === "string") {
+      const firstLower = args[0]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .toLowerCase();
+      const secondLower = args[1]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .toLowerCase();
+      if (
+        (firstLower === "main" || firstLower === "temp") &&
+        isNonNumericIdentifierArg(args[1]) &&
+        secondLower !== "main" &&
+        secondLower !== "temp" &&
+        (args.length >= 3 || typeof args[2] === "number")
+      ) {
+        effectiveParamMapping = [
+          "schema",
+          "tableName",
+          "dimensions",
+          "idColumn",
+        ];
+      } else if (isNonNumericIdentifierArg(args[1])) {
+        effectiveParamMapping = ["tableName", "idColumn", "schema"];
+      }
+    }
+  }
+
+  if (
+    methodName === "createSeriesTable" ||
+    methodName === "createSeries" ||
+    methodName === "seriesTable" ||
+    scopedKey === "admin.createSeriesTable" ||
+    scopedKey === "admin.createSeries" ||
+    scopedKey === "admin.seriesTable"
+  ) {
+    const isNonNumericIdentifierArg = (v: unknown): boolean =>
+      typeof v === "string" &&
+      v.trim() !== "" &&
+      !/^0[xbo]/i.test(v.trim()) &&
+      !/^-?(?:Infinity|NaN)$/i.test(v.trim()) &&
+      isNaN(Number(v.trim()));
+
+    if (
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      isNonNumericIdentifierArg(args[1]) &&
+      args.length >= 4
+    ) {
+      const firstLower = args[0]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .toLowerCase();
+      const secondLower = args[1]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .toLowerCase();
+      if (
+        (firstLower === "main" || firstLower === "temp") &&
+        secondLower !== "main" &&
+        secondLower !== "temp"
+      ) {
+        effectiveParamMapping = [
+          "schema",
+          "tableName",
+          "start",
+          "stop",
+          "step",
+          "columnName",
+        ];
+      }
+    } else if (args.length >= 4 && isNonNumericIdentifierArg(args[3])) {
+      effectiveParamMapping = [
+        "tableName",
+        "start",
+        "stop",
+        "columnName",
+        "schema",
+      ];
+    }
+  }
+
   let posCount = 0;
   for (let i = 0; i < effectiveParamMapping.length && i < args.length; i++) {
     const key = effectiveParamMapping[i];

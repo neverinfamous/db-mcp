@@ -301,5 +301,107 @@ describe("createSeriesTableTool", () => {
     };
     expect(emptyCol.success).toBe(false);
     expect(emptyCol.code).toBe("INVALID_IDENTIFIER");
+
+    const wsCol = (await tool.handler(
+      { tableName: "valid_seq", start: 1, stop: 5, columnName: '"   "' },
+      ctx,
+    )) as {
+      success: boolean;
+      code?: string;
+    };
+    expect(wsCol.success).toBe(false);
+    expect(wsCol.code).toBe("INVALID_IDENTIFIER");
+
+    const wsTable = (await tool.handler(
+      { tableName: '"   "', start: 1, stop: 5 },
+      ctx,
+    )) as {
+      success: boolean;
+      code?: string;
+    };
+    expect(wsTable.success).toBe(false);
+    expect(wsTable.code).toBe("INVALID_IDENTIFIER");
+
+    const spaceQuotedPrefix = (await tool.handler(
+      { tableName: '"" .foo', start: 1, stop: 5 },
+      ctx,
+    )) as {
+      success: boolean;
+      code?: string;
+    };
+    expect(spaceQuotedPrefix.success).toBe(false);
+    expect(spaceQuotedPrefix.code).toBe("INVALID_IDENTIFIER");
+
+    const wsSchema = (await tool.handler(
+      { tableName: "valid_seq", schema: '"   "', start: 1, stop: 5 },
+      ctx,
+    )) as {
+      success: boolean;
+      code?: string;
+    };
+    expect(wsSchema.success).toBe(false);
+    expect(wsSchema.code).toBe("INVALID_IDENTIFIER");
+  });
+
+  it("should support from/to/increment/col/database aliases and writer database_list", async () => {
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("PRAGMA database_list")) {
+        return Promise.resolve({ rows: [{ name: "main" }] });
+      }
+      if (sql.includes("SELECT COUNT(*)")) {
+        return Promise.resolve({ rows: [{ cnt: 3 }] });
+      }
+      return Promise.resolve({ rows: [] });
+    });
+    adapter.executeWriteQuery.mockImplementation((sql: string) => {
+      if (sql.includes("PRAGMA database_list")) {
+        return Promise.resolve({
+          rows: [{ name: "main" }, { name: "ext_db" }],
+        });
+      }
+      return Promise.resolve({ rows: [] });
+    });
+
+    const seriesTool = createSeriesTableTool(adapter);
+    const res = (await seriesTool.handler(
+      {
+        name: "alias_seq",
+        database: "ext_db",
+        from: 2,
+        to: 6,
+        increment: 2,
+        col: "num",
+      },
+      ctx,
+    )) as {
+      success: boolean;
+      rowCount?: number;
+      message?: string;
+    };
+
+    expect(res.success).toBe(true);
+    expect(res.rowCount).toBe(3);
+    expect(res.message).toContain("Created series table 'ext_db.alias_seq'");
+
+    vi.mocked(isModuleAvailable).mockResolvedValue(true);
+    const rtreeTool = createRtreeTableTool(adapter);
+    const rtRes = (await rtreeTool.handler(
+      {
+        vtable: "alias_rt",
+        db: "ext_db",
+        dims: 3,
+        pk: "spatial_id",
+      },
+      ctx,
+    )) as {
+      success: boolean;
+      columns?: string[];
+      sql?: string;
+    };
+    expect(rtRes.success).toBe(true);
+    expect(rtRes.columns?.[0]).toBe("spatial_id");
+    expect(rtRes.columns?.length).toBe(7);
+    expect(rtRes.sql).toContain('"ext_db"."alias_rt"');
   });
 });
