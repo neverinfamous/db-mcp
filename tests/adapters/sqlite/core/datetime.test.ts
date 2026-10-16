@@ -377,6 +377,43 @@ describe("Core Tools - Datetime", () => {
       expect(resPosDiff.rows?.[0]?.["date_diff_result"]).toBe(1);
       expect(resPosDiff.rows?.[0]?.["id"]).toBe(1);
     });
+
+    it("should allow rowid, _rowid_, oid, table-qualified rowid, and quoted rowid in selectColumns and conditions", async () => {
+      const diffRes = (await tools.get("sqlite_date_diff")?.({
+        table: "test_dates",
+        column1: "end_dt",
+        column2: "start_dt",
+        unit: "days",
+        selectColumns: ["rowid", "_rowid_", "test_dates.oid", '"rowid"'],
+        conditions: [
+          { column: "test_dates.rowid", operator: "=", value: 1 },
+          { column: '"_rowid_"', operator: "=", value: 1 },
+        ],
+      })) as {
+        success: boolean;
+        rows?: Record<string, unknown>[];
+      };
+      expect(diffRes.success).toBe(true);
+      expect(diffRes.rows).toHaveLength(1);
+      expect(diffRes.rows?.[0]?.["rowid"]).toBe(1);
+      expect(diffRes.rows?.[0]?.["date_diff_result"]).toBe(1);
+
+      const addRes = (await tools.get("sqlite_date_add")?.({
+        table: "test_dates",
+        column: "start_dt",
+        amount: 1,
+        unit: "days",
+        selectColumns: ["test_dates._rowid_"],
+        conditions: [{ column: "test_dates.oid", operator: "=", value: 1 }],
+      })) as {
+        success: boolean;
+        rows?: Record<string, unknown>[];
+      };
+      expect(addRes.success).toBe(true);
+      expect(addRes.rows).toHaveLength(1);
+      expect(addRes.rows?.[0]?.["rowid"]).toBe(1);
+      expect(addRes.rows?.[0]?.["date_add_result"]).toBe("2023-01-02 12:00:00");
+    });
   });
 });
 

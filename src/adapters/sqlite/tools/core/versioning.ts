@@ -123,9 +123,9 @@ export function createEnableVersioningTool(
           : triggerName;
         const dbTriggerName = `${safeSchema}.${triggerName}`;
 
-        // Check if _version already exists
+        // Check if _version already exists (using pragma_table_xinfo to also detect generated columns)
         const pragmaCheck = await adapter.executeReadQuery(
-          `SELECT * FROM pragma_table_info(?, ?)`,
+          `SELECT * FROM pragma_table_xinfo(?, ?) WHERE hidden != 1`,
           [table, schema],
         );
         const versionCol = (pragmaCheck.rows ?? []).find(
@@ -134,12 +134,46 @@ export function createEnableVersioningTool(
         const hasVersionColumn = !!versionCol;
 
         if (hasVersionColumn) {
+          const hiddenFlag = Number(versionCol["hidden"]);
+          if (hiddenFlag === 2 || hiddenFlag === 3) {
+            return {
+              ...formatHandlerError(
+                new ConfigurationError(
+                  `Table '${input.table}' already has a generated '_version' column. OCC requires a standard writable integer '_version' column.`,
+                ),
+              ),
+              sql: "",
+            };
+          }
+          if (Number(versionCol["pk"]) > 0) {
+            return {
+              ...formatHandlerError(
+                new ConfigurationError(
+                  `Table '${input.table}' uses '_version' as a primary key column. OCC requires '_version' to be a non-primary-key integer column.`,
+                ),
+              ),
+              sql: "",
+            };
+          }
           const colType = String(versionCol["type"]).toUpperCase();
           if (!colType.includes("INT") && colType !== "NUMERIC") {
             return {
               ...formatHandlerError(
                 new ConfigurationError(
                   `Table '${input.table}' already has a '_version' column, but its type is '${colType}' instead of 'INTEGER'. OCC requires an integer version column.`,
+                ),
+              ),
+              sql: "",
+            };
+          }
+          const corruptCheck = await adapter.executeReadQuery(
+            `SELECT 1 FROM ${safeTable} WHERE _version IS NOT NULL AND typeof(_version) != 'integer' LIMIT 1`,
+          );
+          if ((corruptCheck.rows?.length ?? 0) > 0) {
+            return {
+              ...formatHandlerError(
+                new ConfigurationError(
+                  `Table '${input.table}' has a corrupted _version column (expected integer number).`,
                 ),
               ),
               sql: "",
@@ -152,15 +186,35 @@ export function createEnableVersioningTool(
           .sort((a: Record<string, unknown>, b: Record<string, unknown>) => Number(a["pk"]) - Number(b["pk"]))
           .map((col: Record<string, unknown>) => String(col["name"]));
 
-        const whereClause =
-          pkColumns.length > 0
-            ? pkColumns
-                .map(
-                  (col: string) =>
-                    `${quoteSingleIdentifier(col)} = NEW.${quoteSingleIdentifier(col)}`,
-                )
-                .join(" AND ")
-            : `rowid = NEW.rowid`;
+        let whereClause: string;
+        if (pkColumns.length > 0) {
+          whereClause = pkColumns
+            .map(
+              (col: string) =>
+                `${quoteSingleIdentifier(col)} = NEW.${quoteSingleIdentifier(col)}`,
+            )
+            .join(" AND ");
+        } else {
+          const existingColsLower = new Set(
+            (pragmaCheck.rows ?? []).map((col: Record<string, unknown>) =>
+              String(col["name"]).toLowerCase(),
+            ),
+          );
+          const rowidAlias = ["rowid", "_rowid_", "oid"].find(
+            (alias) => !existingColsLower.has(alias),
+          );
+          if (!rowidAlias) {
+            return {
+              ...formatHandlerError(
+                new ConfigurationError(
+                  `Cannot enable versioning on table '${input.table}' because it has no primary key and all SQLite rowid aliases (rowid, _rowid_, oid) are shadowed by user columns.`,
+                ),
+              ),
+              sql: "",
+            };
+          }
+          whereClause = `${rowidAlias} = NEW.${rowidAlias}`;
+        }
 
         if (!hasVersionColumn) {
           await adapter.executeWriteQuery(

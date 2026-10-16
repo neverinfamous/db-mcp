@@ -60,6 +60,81 @@ describe("Core Tools - Versioning", () => {
         triggerInfo.rows?.some((r) => r.name === "_mcp_version_users"),
       ).toBe(true);
     });
+
+    it("should handle shadowed rowid on keyless tables and reject generated, primary-key, or corrupted _version columns", async () => {
+      // 1. Keyless table with user column named "rowid" should fall back to "_rowid_" in trigger
+      await adapter.executeWriteQuery(
+        "CREATE TABLE shadow_rowid_tbl (rowid TEXT, label TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO shadow_rowid_tbl (rowid, label) VALUES ('dup', 'first'), ('dup', 'second'), (NULL, 'null_row')",
+      );
+
+      const enShadow = (await tools.get("sqlite_enable_versioning")?.({
+        table: "shadow_rowid_tbl",
+      })) as { success: boolean; sql?: string };
+      expect(enShadow.success).toBe(true);
+      expect(enShadow.sql).toContain("_rowid_ = NEW._rowid_");
+
+      await adapter.executeWriteQuery(
+        "UPDATE shadow_rowid_tbl SET label = 'first_mod' WHERE label = 'first'",
+      );
+      await adapter.executeWriteQuery(
+        "UPDATE shadow_rowid_tbl SET label = 'null_mod' WHERE label = 'null_row'",
+      );
+
+      const shadowRows = await adapter.executeReadQuery(
+        "SELECT _rowid_ AS internal_id, rowid, label, _version FROM shadow_rowid_tbl ORDER BY _rowid_",
+      );
+      expect(shadowRows.rows).toEqual([
+        { internal_id: 1, rowid: "dup", label: "first_mod", _version: 2 },
+        { internal_id: 2, rowid: "dup", label: "second", _version: 1 },
+        { internal_id: 3, rowid: null, label: "null_mod", _version: 2 },
+      ]);
+
+      // 2. Keyless table with all three rowid aliases shadowed must fail with CONFIG_ERROR
+      await adapter.executeWriteQuery(
+        "CREATE TABLE all_shadowed_tbl (rowid TEXT, _rowid_ TEXT, oid TEXT)",
+      );
+      const enAllShadowed = (await tools.get("sqlite_enable_versioning")?.({
+        table: "all_shadowed_tbl",
+      })) as { success: boolean; code?: string };
+      expect(enAllShadowed.success).toBe(false);
+      expect(enAllShadowed.code).toBe("CONFIG_ERROR");
+
+      // 3. Generated _version column must fail with CONFIG_ERROR
+      await adapter.executeWriteQuery(
+        "CREATE TABLE gen_ver_tbl (id INTEGER PRIMARY KEY, _version INTEGER GENERATED ALWAYS AS (1) STORED)",
+      );
+      const enGenVer = (await tools.get("sqlite_enable_versioning")?.({
+        table: "gen_ver_tbl",
+      })) as { success: boolean; code?: string };
+      expect(enGenVer.success).toBe(false);
+      expect(enGenVer.code).toBe("CONFIG_ERROR");
+
+      // 4. Primary key _version column must fail with CONFIG_ERROR
+      await adapter.executeWriteQuery(
+        "CREATE TABLE pk_ver_tbl (_version INTEGER PRIMARY KEY, name TEXT)",
+      );
+      const enPkVer = (await tools.get("sqlite_enable_versioning")?.({
+        table: "pk_ver_tbl",
+      })) as { success: boolean; code?: string };
+      expect(enPkVer.success).toBe(false);
+      expect(enPkVer.code).toBe("CONFIG_ERROR");
+
+      // 5. Corrupted non-integer values in pre-existing _version column must fail with CONFIG_ERROR
+      await adapter.executeWriteQuery(
+        "CREATE TABLE corrupt_ver_tbl (id INTEGER PRIMARY KEY, _version INTEGER)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO corrupt_ver_tbl VALUES (1, 'bad_str')",
+      );
+      const enCorruptVer = (await tools.get("sqlite_enable_versioning")?.({
+        table: "corrupt_ver_tbl",
+      })) as { success: boolean; code?: string };
+      expect(enCorruptVer.success).toBe(false);
+      expect(enCorruptVer.code).toBe("CONFIG_ERROR");
+    });
   });
 
   describe("sqlite_check_version", () => {

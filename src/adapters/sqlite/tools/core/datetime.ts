@@ -23,6 +23,7 @@ import {
   normalizeConvenienceConditions,
   quoteTableColumn,
 } from "./convenience.js";
+import { unquoteIdentifier } from "../../../../utils/identifiers.js";
 
 function isDateLiteral(val: string): boolean {
   if (!val || val.trim() === "") return false;
@@ -100,23 +101,27 @@ export function createDateAddTool(adapter: SqliteAdapter): ToolDefinition {
           colsToValidate.push(column);
         }
         if (selectColumns && selectColumns.length > 0) {
-          const extraCols = selectColumns.filter((c: string) => c !== "*");
+          const extraCols = selectColumns.filter((c: string) => c.trim() !== "*");
           for (const col of extraCols) {
-            quoteTableColumn(col, target.table);
+            const quotedSelCol = quoteTableColumn(col, target.table);
+            const bareSelCol = unquoteIdentifier(quotedSelCol);
+            if (!/^(rowid|_rowid_|oid)$/i.test(bareSelCol)) {
+              colsToValidate.push(col);
+            }
           }
-          colsToValidate.push(...extraCols);
           selectCols =
             selectColumns
               .map((c: string) =>
-                c === "*" ? "*" : quoteTableColumn(c, target.table),
+                c.trim() === "*" ? "*" : quoteTableColumn(c, target.table),
               )
               .join(", ") + ", ";
         }
         if (input.conditions && input.conditions.length > 0) {
           for (const cond of input.conditions) {
             if (!cond.isExpression) {
-              quoteTableColumn(cond.column, target.table);
-              if (!/^(rowid|_rowid_|oid)$/i.test(cond.column.trim())) {
+              const quotedCondCol = quoteTableColumn(cond.column, target.table);
+              const bareCondCol = unquoteIdentifier(quotedCondCol);
+              if (!/^(rowid|_rowid_|oid)$/i.test(bareCondCol)) {
                 colsToValidate.push(cond.column);
               }
             }
@@ -214,17 +219,21 @@ export function createDateDiffTool(adapter: SqliteAdapter): ToolDefinition {
           colsToValidate.push(column2);
         }
         if (selectColumns && selectColumns.length > 0) {
-          const extraCols = selectColumns.filter((c: string) => c !== "*");
+          const extraCols = selectColumns.filter((c: string) => c.trim() !== "*");
           for (const col of extraCols) {
-            quoteTableColumn(col, target.table);
+            const quotedSelCol = quoteTableColumn(col, target.table);
+            const bareSelCol = unquoteIdentifier(quotedSelCol);
+            if (!/^(rowid|_rowid_|oid)$/i.test(bareSelCol)) {
+              colsToValidate.push(col);
+            }
           }
-          colsToValidate.push(...extraCols);
         }
         if (input.conditions && input.conditions.length > 0) {
           for (const cond of input.conditions) {
             if (!cond.isExpression) {
-              quoteTableColumn(cond.column, target.table);
-              if (!/^(rowid|_rowid_|oid)$/i.test(cond.column.trim())) {
+              const quotedCondCol = quoteTableColumn(cond.column, target.table);
+              const bareCondCol = unquoteIdentifier(quotedCondCol);
+              if (!/^(rowid|_rowid_|oid)$/i.test(bareCondCol)) {
                 colsToValidate.push(cond.column);
               }
             }
@@ -241,7 +250,7 @@ export function createDateDiffTool(adapter: SqliteAdapter): ToolDefinition {
           selectCols =
             selectColumns
               .map((c: string) =>
-                c === "*" ? "*" : quoteTableColumn(c, target.table),
+                c.trim() === "*" ? "*" : quoteTableColumn(c, target.table),
               )
               .join(", ") + ", ";
         }
