@@ -503,6 +503,18 @@ describe("JSON Operations Tools - Core", () => {
       expect(cmCond3.rowCount).toBe(1);
       expect(cmCond3.types).toEqual(["object"]);
 
+      const cmCondStr = (await api.json["type"]?.(
+        "json_docs",
+        "data",
+        "id = 1",
+      )) as {
+        success: boolean;
+        rowCount: number;
+        types: (string | null)[];
+      };
+      expect(cmCondStr.success).toBe(true);
+      expect(cmCondStr.types).toEqual(["object"]);
+
       const cmLimitOffset = (await api.json["type"]?.(
         "json_docs",
         "data",

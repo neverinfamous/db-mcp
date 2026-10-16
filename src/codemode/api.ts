@@ -4281,13 +4281,29 @@ function normalizeParams(
           if (fallback !== undefined) dynamicMapping.push(fallback);
         }
       } else if (
+        typeof arg === "string" &&
+        !arg.trim().startsWith("$") &&
+        (((arg.trim().startsWith("{") && arg.trim().endsWith("}")) ||
+          (arg.trim().startsWith("[") && arg.trim().endsWith("]"))) ||
+          /(?:[=<>!]|(?:\s+(?:IS|IN|LIKE|GLOB|BETWEEN|AND|OR)\s+))/i.test(
+            arg,
+          )) &&
+        !dynamicMapping.includes("conditions")
+      ) {
+        dynamicMapping.push("conditions");
+      } else if (
         (typeof arg === "string" ||
           arg === undefined ||
           (Array.isArray(arg) &&
             arg.length === 1 &&
             typeof arg[0] === "string")) &&
         !dynamicMapping.includes("path") &&
-        !dynamicMapping.includes("conditions")
+        (!dynamicMapping.includes("conditions") ||
+          (typeof arg === "string" && arg.trim().startsWith("$")) ||
+          (Array.isArray(arg) &&
+            arg.length === 1 &&
+            typeof arg[0] === "string" &&
+            arg[0].trim().startsWith("$")))
       ) {
         dynamicMapping.push("path");
       } else if (!dynamicMapping.includes("conditions")) {

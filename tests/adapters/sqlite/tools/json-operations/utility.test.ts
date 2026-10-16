@@ -175,6 +175,17 @@ describe("JSON Operations Tools - Utility", () => {
       expect(cmCond3.rowCount).toBe(1);
       expect(cmCond3.lengths).toEqual([4]);
 
+      const cmCondStr = (await api.json["arrayLength"]?.(
+        ".lead_len",
+        "doc",
+        "id = 1",
+      )) as {
+        success: boolean;
+        lengths: (number | null)[];
+      };
+      expect(cmCondStr.success).toBe(true);
+      expect(cmCondStr.lengths).toEqual([4]);
+
       const cmLimitOffset = (await api.json["arrayLength"]?.(
         "json_docs",
         "data",
