@@ -417,8 +417,12 @@ WITH normalized_points AS (
 ),
 gridded_points AS (
   SELECT _geo_lat, _geo_lon,
-    CASE WHEN _g >= 180.0 OR ROUND(_geo_lat / _g) * _g = 0 THEN 0.0 ELSE ROUND(_geo_lat / _g) * _g END as grid_lat,
+    CASE WHEN _g >= 180.0 OR _geo_lat = 0 THEN 0.0
+      WHEN _g <= 1e-12 THEN _geo_lat
+      WHEN ROUND(_geo_lat / _g) * _g = 0 THEN 0.0
+      ELSE ROUND(_geo_lat / _g) * _g END as grid_lat,
     CASE WHEN _g >= 360.0 THEN 0.0
+      WHEN _g <= 1e-12 THEN (CASE WHEN ABS(_geo_lon) >= 180.0 THEN 180.0 WHEN _geo_lon = 0 THEN 0.0 ELSE _geo_lon END)
       WHEN ABS(_geo_lon) >= 180.0 - (_g / 2.0) OR ROUND(_geo_lon / _g) * _g <= -180.0 OR ROUND(_geo_lon / _g) * _g >= 180.0 THEN 180.0
       WHEN ROUND(_geo_lon / _g) * _g = 0 THEN 0.0
       ELSE ROUND(_geo_lon / _g) * _g END as grid_lon

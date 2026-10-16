@@ -7,6 +7,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { getGeoTools } from "../../../../../src/adapters/sqlite/tools/geo.js";
 import { SqliteAdapter } from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
+import { SqliteApi } from "../../../../../src/codemode/api.js";
 import type {
   RequestContext,
   ToolDefinition,
@@ -235,6 +236,48 @@ describe("Geo Tools - Regions", () => {
 
       expect(result.success).toBe(true);
       expect(result.rowCount).toBe(1);
+    });
+
+    it("should support south/north/west/east aliases and Code Mode positional string limit/returnColumns", async () => {
+      const aliasRes = (await getTool().handler(
+        {
+          table: "locations",
+          latColumn: "latitude",
+          lonColumn: "longitude",
+          south: 40.7,
+          north: 40.8,
+          west: -74.0,
+          east: -73.9,
+        },
+        mockContext,
+      )) as { success: boolean; rowCount: number };
+
+      expect(aliasRes.success).toBe(true);
+      expect(aliasRes.rowCount).toBe(4);
+
+      const api = new SqliteApi(tools, mockContext);
+      const posColsRes = (await api.geo.boundingBox(
+        "locations",
+        "latitude",
+        "longitude",
+        40.7,
+        40.8,
+        -74.0,
+        -73.9,
+        "2",
+        "id, name",
+      )) as {
+        success: boolean;
+        rowCount: number;
+        results: Record<string, unknown>[];
+      };
+
+      expect(posColsRes.success).toBe(true);
+      expect(posColsRes.rowCount).toBe(2);
+      expect(Object.keys(posColsRes.results[0] ?? {}).sort()).toEqual([
+        "id",
+        "name",
+      ]);
     });
   });
 
@@ -483,6 +526,35 @@ describe("Geo Tools - Regions", () => {
       expect(result.clusters[0].center.latitude).toBeCloseTo(40.755, 3);
       expect(result.clusters[0].center.longitude).toBeCloseTo(-73.985, 3);
     });
+
+    it("should not overflow IEEE-754 division on subnormal/tiny gridSize values", async () => {
+      await adapter.executeWriteQuery(`
+        INSERT INTO locations (name, latitude, longitude) VALUES
+          ('Pacific Point', 10.5, 179.95)
+      `);
+
+      const result = (await getTool().handler(
+        {
+          table: "locations",
+          latColumn: "latitude",
+          lonColumn: "longitude",
+          gridSize: Number.MIN_VALUE,
+        },
+        mockContext,
+      )) as {
+        success: boolean;
+        clusters: {
+          pointCount: number;
+          center: { latitude: number; longitude: number };
+        }[];
+      };
+
+      expect(result.success).toBe(true);
+      // 7 distinct points must remain in 7 separate clusters instead of collapsing via Infinity
+      expect(result.clusters).toHaveLength(7);
+      expect(result.clusters.every((c) => c.pointCount === 1)).toBe(true);
+    });
   });
 });
+
 

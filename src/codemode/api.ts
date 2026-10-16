@@ -3882,11 +3882,23 @@ function normalizeParams(
       "maxLon",
     ];
     if (args.length > 7) {
+      const isSqlCondStr = (s: string): boolean => {
+        const t = s.trim();
+        return (
+          t.startsWith("{") ||
+          t.startsWith("[") ||
+          /[=<>!()]|\b(?:is|in|like|glob|between|and|or|not)\b/i.test(t)
+        );
+      };
       const dynamicMapping = [...baseBbox];
       const restKeys = ["limit", "returnColumns", "conditions"];
       for (let i = 7; i < args.length; i++) {
         const arg = args[i];
-        if (typeof arg === "number" && !dynamicMapping.includes("limit")) {
+        if (
+          (typeof arg === "number" ||
+            (typeof arg === "string" && /^\s*[-+]?\d+\s*$/.test(arg))) &&
+          !dynamicMapping.includes("limit")
+        ) {
           dynamicMapping.push("limit");
         } else if (
           Array.isArray(arg) &&
@@ -3895,10 +3907,21 @@ function normalizeParams(
         ) {
           dynamicMapping.push("returnColumns");
         } else if (
-          (Array.isArray(arg) || typeof arg === "string" || isRecord(arg)) &&
+          (Array.isArray(arg) || isRecord(arg)) &&
           !dynamicMapping.includes("conditions")
         ) {
           dynamicMapping.push("conditions");
+        } else if (typeof arg === "string") {
+          if (isSqlCondStr(arg) && !dynamicMapping.includes("conditions")) {
+            dynamicMapping.push("conditions");
+          } else if (!dynamicMapping.includes("returnColumns")) {
+            dynamicMapping.push("returnColumns");
+          } else if (!dynamicMapping.includes("conditions")) {
+            dynamicMapping.push("conditions");
+          } else {
+            const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+            if (fallback !== undefined) dynamicMapping.push(fallback);
+          }
         } else {
           const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
           if (fallback !== undefined) dynamicMapping.push(fallback);
@@ -5396,6 +5419,7 @@ function normalizeParams(
                         "gridSize",
                         "grid",
                         "cellSize",
+                        "size",
                         "resolution",
                         "minLat",
                         "maxLat",
@@ -5407,6 +5431,10 @@ function normalizeParams(
                         "maxLongitude",
                         "minLng",
                         "maxLng",
+                        "south",
+                        "north",
+                        "west",
+                        "east",
                         "centerLat",
                         "centerLon",
                         "centerLng",
