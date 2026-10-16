@@ -370,122 +370,148 @@ export const DropVirtualTableSchema = z.preprocess(
     .strict(),
 );
 
+const csvFilePathField = z
+  .string()
+  .trim()
+  .min(1, "File path cannot be empty");
+
+const csvDelimiterBase = z
+  .string()
+  .length(1, "Delimiter must be exactly one character")
+  .regex(
+    /^[\t\x20\x21\x23-\x26\x28-\x7E]$/,
+    "Delimiter must be a printable ASCII character or tab (excluding single and double quotes)",
+  );
+
+const coerceDelimiter = (val: unknown): unknown => {
+  if (val === "\\t") return "\t";
+  return val;
+};
+
 export const CreateCsvTableSchema = z.preprocess(
   (val) =>
     resolveAliases(val, {
       table: "tableName",
+      name: "tableName",
+      vtable: "tableName",
+      virtualTable: "tableName",
+      target: "tableName",
+      database: "schema",
+      db: "schema",
+      alias: "schema",
       filepath: "filePath",
       path: "filePath",
+      file: "filePath",
+      hasHeader: "header",
+      sep: "delimiter",
+      separator: "delimiter",
     }),
   z
     .object({
-      tableName: z
-        .string()
-        .trim()
-        .min(1, "Table name cannot be empty")
-        .max(100, "Table name exceeds maximum allowed length of 100 characters")
-        .describe("Name for the virtual table"),
-      table: z
-        .string()
-        .trim()
-        .min(1, "Table name cannot be empty")
-        .max(100, "Table name exceeds maximum allowed length of 100 characters")
-        .optional()
-        .describe("Alias for tableName"),
-      schema: z
-        .string()
-        .trim()
-        .min(1, "Schema name cannot be empty")
-        .max(100, "Schema name exceeds maximum allowed length of 100 characters")
-        .optional()
-        .describe(
-          "Optional database schema name (e.g., 'main', 'temp', or attached database alias)",
-        ),
-      filePath: z
-        .string()
-        .trim()
-        .min(1, "File path cannot be empty")
-        .describe("Path to the CSV file"),
-      filepath: z
-        .string()
-        .trim()
-        .min(1, "File path cannot be empty")
-        .optional()
-        .describe("Alias for filePath"),
-      path: z
-        .string()
-        .trim()
-        .min(1, "File path cannot be empty")
-        .optional()
-        .describe("Alias for filePath"),
+      tableName: vtableNameField.describe("Name for the virtual table"),
+      table: vtableNameField.optional().describe("Alias for tableName"),
+      name: vtableNameField.optional().describe("Alias for tableName"),
+      vtable: vtableNameField.optional().describe("Alias for tableName"),
+      virtualTable: vtableNameField.optional().describe("Alias for tableName"),
+      target: vtableNameField.optional().describe("Alias for tableName"),
+      schema: listVtableSchemaField.describe(
+        "Optional database schema name (e.g., 'main', 'temp', or attached database alias)",
+      ),
+      database: listVtableSchemaField.describe("Alias for schema"),
+      db: listVtableSchemaField.describe("Alias for schema"),
+      alias: listVtableSchemaField.describe("Alias for schema"),
+      filePath: csvFilePathField.describe("Path to the CSV file"),
+      filepath: csvFilePathField.optional().describe("Alias for filePath"),
+      path: csvFilePathField.optional().describe("Alias for filePath"),
+      file: csvFilePathField.optional().describe("Alias for filePath"),
       header: z.preprocess(
         coerceBoolean,
         z.boolean().optional().default(true).describe("First row is header"),
       ),
-      delimiter: z
-        .string()
-        .length(1, "Delimiter must be exactly one character")
-        .regex(
-          /^[\t\x20\x21\x23-\x26\x28-\x7E]$/,
-          "Delimiter must be a printable ASCII character or tab (excluding single and double quotes)",
-        )
-        .optional()
-        .default(",")
-        .describe("Column delimiter"),
+      hasHeader: z.preprocess(
+        coerceBoolean,
+        z.boolean().optional().describe("Alias for header"),
+      ),
+      delimiter: z.preprocess(
+        coerceDelimiter,
+        csvDelimiterBase.optional().default(",").describe("Column delimiter"),
+      ),
+      sep: z.preprocess(
+        coerceDelimiter,
+        csvDelimiterBase.optional().describe("Alias for delimiter"),
+      ),
+      separator: z.preprocess(
+        coerceDelimiter,
+        csvDelimiterBase.optional().describe("Alias for delimiter"),
+      ),
     })
     .strict(),
 );
+
+const csvSampleRowsBase = z
+  .number()
+  .int()
+  .min(1, "sampleRows must be at least 1")
+  .max(1000, "sampleRows cannot exceed 1000");
 
 export const AnalyzeCsvSchemaSchema = z.preprocess(
   (val) =>
     resolveAliases(val, {
       filepath: "filePath",
       path: "filePath",
+      file: "filePath",
+      hasHeader: "header",
+      sampleSize: "sampleRows",
+      limit: "sampleRows",
+      maxRows: "sampleRows",
+      sep: "delimiter",
+      separator: "delimiter",
     }),
   z
     .object({
-      filePath: z
-        .string()
-        .trim()
-        .min(1, "File path cannot be empty")
-        .describe("Path to the CSV file"),
-      filepath: z
-        .string()
-        .trim()
-        .min(1, "File path cannot be empty")
-        .optional()
-        .describe("Alias for filePath"),
-      path: z
-        .string()
-        .trim()
-        .min(1, "File path cannot be empty")
-        .optional()
-        .describe("Alias for filePath"),
+      filePath: csvFilePathField.describe("Path to the CSV file"),
+      filepath: csvFilePathField.optional().describe("Alias for filePath"),
+      path: csvFilePathField.optional().describe("Alias for filePath"),
+      file: csvFilePathField.optional().describe("Alias for filePath"),
       header: z.preprocess(
         coerceBoolean,
         z.boolean().optional().default(true).describe("First row is header"),
       ),
+      hasHeader: z.preprocess(
+        coerceBoolean,
+        z.boolean().optional().describe("Alias for header"),
+      ),
       sampleRows: z.preprocess(
         coerceNumber,
-        z
-          .number()
-          .int()
-          .min(1, "sampleRows must be at least 1")
-          .max(1000, "sampleRows cannot exceed 1000")
+        csvSampleRowsBase
           .optional()
           .default(100)
           .describe("Rows to sample (1-1000)"),
       ),
-      delimiter: z
-        .string()
-        .length(1, "Delimiter must be exactly one character")
-        .regex(
-          /^[\t\x20\x21\x23-\x26\x28-\x7E]$/,
-          "Delimiter must be a printable ASCII character or tab (excluding single and double quotes)",
-        )
-        .optional()
-        .default(",")
-        .describe("Column delimiter"),
+      sampleSize: z.preprocess(
+        coerceNumber,
+        csvSampleRowsBase.optional().describe("Alias for sampleRows"),
+      ),
+      limit: z.preprocess(
+        coerceNumber,
+        csvSampleRowsBase.optional().describe("Alias for sampleRows"),
+      ),
+      maxRows: z.preprocess(
+        coerceNumber,
+        csvSampleRowsBase.optional().describe("Alias for sampleRows"),
+      ),
+      delimiter: z.preprocess(
+        coerceDelimiter,
+        csvDelimiterBase.optional().default(",").describe("Column delimiter"),
+      ),
+      sep: z.preprocess(
+        coerceDelimiter,
+        csvDelimiterBase.optional().describe("Alias for delimiter"),
+      ),
+      separator: z.preprocess(
+        coerceDelimiter,
+        csvDelimiterBase.optional().describe("Alias for delimiter"),
+      ),
     })
     .strict(),
 );

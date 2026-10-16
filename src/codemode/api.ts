@@ -1037,19 +1037,37 @@ function normalizeParams(
   ) {
     effectiveParamMapping = ["table", "compact", "excludeSystemTables", "includeEstimatedRows"];
   }
-  if (methodName === "analyzeCsvSchema" || scopedKey === "admin.analyzeCsvSchema") {
+  if (
+    methodName === "analyzeCsvSchema" ||
+    methodName === "analyzeCsv" ||
+    methodName === "csvSchema" ||
+    scopedKey === "admin.analyzeCsvSchema" ||
+    scopedKey === "admin.analyzeCsv" ||
+    scopedKey === "admin.csvSchema"
+  ) {
     const dynamicMapping: string[] = ["filePath"];
     const defaultRest = ["header", "sampleRows", "delimiter"];
     for (let i = 1; i < args.length; i++) {
       const arg = args[i];
-      if (typeof arg === "boolean" && !dynamicMapping.includes("header")) {
+      if (
+        (typeof arg === "boolean" ||
+          (typeof arg === "string" &&
+            ["true", "false"].includes(arg.trim().toLowerCase()))) &&
+        !dynamicMapping.includes("header")
+      ) {
         dynamicMapping.push("header");
-      } else if (typeof arg === "number" && !dynamicMapping.includes("sampleRows")) {
+      } else if (
+        (typeof arg === "number" ||
+          (typeof arg === "string" &&
+            arg.trim() !== "" &&
+            !["0", "1"].includes(arg.trim()) &&
+            /^-?\d+$/.test(arg.trim()))) &&
+        !dynamicMapping.includes("sampleRows")
+      ) {
         dynamicMapping.push("sampleRows");
       } else if (
         typeof arg === "string" &&
-        arg.length === 1 &&
-        !["0", "1"].includes(arg) &&
+        ((arg.length === 1 && !/^\d$/.test(arg)) || arg === "\\t") &&
         !dynamicMapping.includes("delimiter")
       ) {
         dynamicMapping.push("delimiter");
@@ -1060,15 +1078,50 @@ function normalizeParams(
     }
     effectiveParamMapping = dynamicMapping;
   }
-  if (methodName === "createCsvTable" || scopedKey === "admin.createCsvTable") {
-    if (
-      args.length >= 3 &&
-      typeof args[2] === "string" &&
-      args[2].length === 1 &&
-      !["0", "1"].includes(args[2])
-    ) {
-      effectiveParamMapping = ["tableName", "filePath", "delimiter", "header"];
+  if (
+    methodName === "createCsvTable" ||
+    methodName === "createCsv" ||
+    methodName === "csvTable" ||
+    scopedKey === "admin.createCsvTable" ||
+    scopedKey === "admin.createCsv" ||
+    scopedKey === "admin.csvTable"
+  ) {
+    const isLikelyPath = (val: unknown): boolean =>
+      typeof val === "string" &&
+      (/[\\/]/.test(val) || /\.(csv|tsv|txt|dat)$/i.test(val));
+    const dynamicMapping: string[] =
+      args.length >= 2 && isLikelyPath(args[0]) && !isLikelyPath(args[1])
+        ? ["filePath", "tableName"]
+        : ["tableName", "filePath"];
+    const defaultRest = ["header", "delimiter", "schema"];
+    for (let i = 2; i < args.length; i++) {
+      const arg = args[i];
+      if (
+        (typeof arg === "boolean" ||
+          (typeof arg === "string" &&
+            ["true", "false", "0", "1"].includes(arg.trim().toLowerCase()))) &&
+        !dynamicMapping.includes("header")
+      ) {
+        dynamicMapping.push("header");
+      } else if (
+        typeof arg === "string" &&
+        ((arg.length === 1 && !/^\d$/.test(arg)) || arg === "\\t") &&
+        !dynamicMapping.includes("delimiter")
+      ) {
+        dynamicMapping.push("delimiter");
+      } else if (
+        typeof arg === "string" &&
+        arg.length > 1 &&
+        arg !== "\\t" &&
+        !dynamicMapping.includes("schema")
+      ) {
+        dynamicMapping.push("schema");
+      } else {
+        const fallback = defaultRest.find((k) => !dynamicMapping.includes(k));
+        if (fallback) dynamicMapping.push(fallback);
+      }
     }
+    effectiveParamMapping = dynamicMapping;
   }
   if (
     (methodName === "createSeriesTable" ||

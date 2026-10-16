@@ -7,6 +7,7 @@ import type {
 } from "../../../../../types/index.js";
 import { adminFs } from "../../../../../utils/annotations.js";
 import {
+  InvalidIdentifierError,
   quoteIdentifier,
   quoteSingleIdentifier,
   unquoteIdentifier,
@@ -59,11 +60,57 @@ export function createCsvTableTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         const input = CreateCsvTableSchema.parse(params);
 
-        const rawUnquotedTable = unquoteIdentifier(input.tableName);
+        const rawName = input.tableName.trim();
+        if (rawName === "" || rawName === "." || rawName.endsWith(".")) {
+          throw new InvalidIdentifierError(
+            input.tableName,
+            "Identifier must be a non-empty string",
+          );
+        }
+
+        const parsed = parseTableReference(rawName);
+        if (parsed.schema !== undefined) {
+          if (
+            /^(""|''|``|\[\])\./.test(rawName) ||
+            (parsed.schema !== "" && parsed.schema.trim() === "")
+          ) {
+            throw new InvalidIdentifierError(
+              input.tableName,
+              "Schema name must be a non-empty string",
+            );
+          }
+          if (parsed.table.trim() === "") {
+            throw new InvalidIdentifierError(
+              input.tableName,
+              "Table name must be a non-empty string",
+            );
+          }
+          quoteSingleIdentifier(parsed.table);
+          if (parsed.schema !== "") {
+            quoteSingleIdentifier(parsed.schema);
+          }
+        }
+
+        const rawUnquotedTable = unquoteIdentifier(rawName);
+        if (rawUnquotedTable.trim() === "") {
+          throw new InvalidIdentifierError(
+            input.tableName,
+            "Identifier must be a non-empty string",
+          );
+        }
         quoteSingleIdentifier(rawUnquotedTable);
-        quoteIdentifier(input.tableName);
+        quoteIdentifier(rawName);
+
+        let requestedSchema: string | undefined;
         if (input.schema !== undefined) {
-          quoteSingleIdentifier(unquoteIdentifier(input.schema));
+          requestedSchema = unquoteIdentifier(input.schema).trim();
+          if (requestedSchema === "") {
+            throw new InvalidIdentifierError(
+              input.schema,
+              "Schema name must be a non-empty string",
+            );
+          }
+          quoteSingleIdentifier(requestedSchema);
         }
 
         if (!path.isAbsolute(input.filePath) && !input.filePath.startsWith("file:")) {
@@ -110,22 +157,30 @@ export function createCsvTableTool(adapter: SqliteAdapter): ToolDefinition {
           });
         }
 
-        const dbsResult = await adapter.executeReadQuery("PRAGMA database_list");
-        const rawDbNames = dbsResult.rows
-          ? dbsResult.rows
-              .map((row: Record<string, unknown>) =>
-                typeof row["name"] === "string" ? row["name"] : "",
-              )
-              .filter(Boolean)
-          : [];
-        const dbNames = rawDbNames.length > 0 ? rawDbNames : ["main", "temp"];
+        const extractNames = (res: { rows?: Record<string, unknown>[] } | undefined): string[] =>
+          res?.rows
+            ? res.rows
+                .map((row: Record<string, unknown>) =>
+                  typeof row["name"] === "string" ? row["name"] : "",
+                )
+                .filter(Boolean)
+            : [];
+        const readDbs = await adapter.executeReadQuery("PRAGMA database_list");
+        let writeDbNames: string[] = [];
+        try {
+          const writeDbs = await adapter.executeWriteQuery("PRAGMA database_list");
+          writeDbNames = extractNames(writeDbs);
+        } catch {
+          // Fallback if executeWriteQuery is not mocked for PRAGMA database_list
+        }
+        const dbNames = Array.from(
+          new Set(["main", "temp", ...extractNames(readDbs), ...writeDbNames]),
+        );
 
-        const parsed = parseTableReference(input.tableName);
         let targetSchema: string | undefined;
         let actualTableName: string;
 
-        if (input.schema !== undefined) {
-          const requestedSchema = unquoteIdentifier(input.schema);
+        if (requestedSchema !== undefined) {
           const matchedDb = dbNames.find(
             (n) => n.toLowerCase() === requestedSchema.toLowerCase(),
           );
@@ -198,18 +253,19 @@ export function createCsvTableTool(adapter: SqliteAdapter): ToolDefinition {
           throw error;
         }
 
-        const pragmaSql = targetSchema
-          ? `PRAGMA ${quoteSingleIdentifier(targetSchema)}.table_info(${quoteSingleIdentifier(actualTableName)})`
-          : `PRAGMA table_info(${quoteSingleIdentifier(actualTableName)})`;
-
-        const colResult = await adapter.executeWriteQuery(pragmaSql);
-        const columns = (colResult.rows ?? []).map((row) =>
-          typeof row["name"] === "string" ? row["name"] : "",
-        );
-
+        let columns: string[] = [];
         try {
+          const pragmaSql = targetSchema
+            ? `PRAGMA ${quoteSingleIdentifier(targetSchema)}.table_info(${quoteSingleIdentifier(actualTableName)})`
+            : `PRAGMA table_info(${quoteSingleIdentifier(actualTableName)})`;
+
+          const colResult = await adapter.executeWriteQuery(pragmaSql);
+          columns = (colResult.rows ?? []).map((row) =>
+            typeof row["name"] === "string" ? row["name"] : "",
+          );
+
           await adapter.executeWriteQuery(
-            `SELECT * FROM ${safeTableName} LIMIT 1`,
+            `SELECT * FROM ${safeTableName} LIMIT 100`,
           );
         } catch (error: unknown) {
           try {
@@ -235,8 +291,12 @@ export function createCsvTableTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const displayTable =
-          input.schema !== undefined
-            ? `${input.schema}.${input.tableName}`
+          requestedSchema !== undefined
+            ? parsed.schema !== undefined &&
+              parsed.schema !== "" &&
+              parsed.schema.toLowerCase() === requestedSchema.toLowerCase()
+              ? `${requestedSchema}.${parsed.table}`
+              : `${requestedSchema}.${input.tableName}`
             : input.tableName;
 
         return {

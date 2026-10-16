@@ -164,7 +164,17 @@ export function createAnalyzeCsvSchemaTool(
               if (samples.length < 3) samples.push(strVal);
               const trimmed = strVal.trim();
               if (/^[+-]?\d+$/.test(trimmed)) {
-                intCount++;
+                try {
+                  const bigVal = BigInt(trimmed);
+                  if (
+                    bigVal >= -9223372036854775808n &&
+                    bigVal <= 9223372036854775807n
+                  ) {
+                    intCount++;
+                  }
+                } catch {
+                  // Exceeds 64-bit signed integer; keep as TEXT
+                }
               } else if (
                 /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(trimmed) &&
                 Number.isFinite(Number(trimmed))

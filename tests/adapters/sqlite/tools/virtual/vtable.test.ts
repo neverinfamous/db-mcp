@@ -651,31 +651,40 @@ describe("createCsvTableTool", () => {
       {
         table: "dot.csv_tbl",
         path: "/absolute/path.csv",
+        sep: "\\t",
       },
       ctx,
-    )) as any;
+    )) as { success: boolean; sql?: string };
     expect(dotRes.success).toBe(true);
     expect(dotRes.sql).toContain('CREATE VIRTUAL TABLE "dot.csv_tbl"');
 
-    const emptyQuotedRes = (await tool.handler(
+    const dupSchemaRes = (await tool.handler(
       {
-        tableName: '""',
-        filePath: "/absolute/path.csv",
+        name: "temp.dup_csv_tbl",
+        file: "/absolute/path.csv",
+        db: '"temp"',
+        hasHeader: false,
       },
       ctx,
-    )) as any;
-    expect(emptyQuotedRes.success).toBe(false);
-    expect(emptyQuotedRes.code).toBe("INVALID_IDENTIFIER");
+    )) as { success: boolean; message?: string };
+    expect(dupSchemaRes.success).toBe(true);
+    expect(dupSchemaRes.message).toContain("'temp.dup_csv_tbl'");
 
-    const trailingDotRes = (await tool.handler(
-      {
-        tableName: "main.",
-        filePath: "/absolute/path.csv",
-      },
-      ctx,
-    )) as any;
-    expect(trailingDotRes.success).toBe(false);
-    expect(trailingDotRes.code).toBe("INVALID_IDENTIFIER");
+    for (const badInput of [
+      { tableName: '""', filePath: "/absolute/path.csv" },
+      { tableName: "main.", filePath: "/absolute/path.csv" },
+      { tableName: '"".temp_err_csv', filePath: "/absolute/path.csv" },
+      { tableName: 'main.""', filePath: "/absolute/path.csv" },
+      { tableName: '"   "', filePath: "/absolute/path.csv" },
+      { tableName: "valid_tbl", schema: '"   "', filePath: "/absolute/path.csv" },
+    ]) {
+      const errRes = (await tool.handler(badInput, ctx)) as {
+        success: boolean;
+        code?: string;
+      };
+      expect(errRes.success).toBe(false);
+      expect(errRes.code).toBe("INVALID_IDENTIFIER");
+    }
   });
 
   it("should drop broken virtual table and return CSV_PARSE_FAILED when initial row probe fails", async () => {
@@ -791,7 +800,7 @@ describe("createAnalyzeCsvSchemaTool", () => {
     expect(result.rowCount).toBe(100);
   });
 
-  it("should infer INTEGER type and reject Infinity/hex strings as REAL", async () => {
+  it("should infer INTEGER type and reject >64-bit integers and Infinity/hex strings", async () => {
     vi.mocked(isCsvModuleAvailable).mockResolvedValue({
       available: true,
     } as any);
@@ -804,14 +813,27 @@ describe("createAnalyzeCsvSchemaTool", () => {
             { name: "spaced_int", cid: 1 },
             { name: "inf_col", cid: 2 },
             { name: "hex_col", cid: 3 },
+            { name: "overflow_int", cid: 4 },
           ],
         });
       }
       if (sql.includes("SELECT *")) {
         return Promise.resolve({
           rows: [
-            { num: "1", spaced_int: " 10 ", inf_col: "Infinity", hex_col: "0x1A" },
-            { num: "2", spaced_int: " -20 ", inf_col: "-Infinity", hex_col: "0x2B" },
+            {
+              num: "1",
+              spaced_int: " 10 ",
+              inf_col: "Infinity",
+              hex_col: "0x1A",
+              overflow_int: "99999999999999999999",
+            },
+            {
+              num: "2",
+              spaced_int: " -20 ",
+              inf_col: "-Infinity",
+              hex_col: "0x2B",
+              overflow_int: "-99999999999999999999",
+            },
           ],
         });
       }
@@ -825,7 +847,9 @@ describe("createAnalyzeCsvSchemaTool", () => {
     const tool = createAnalyzeCsvSchemaTool(adapter);
     const result = (await tool.handler(
       {
-        path: "/absolute/data.csv",
+        file: "/absolute/data.csv",
+        sampleSize: 2,
+        separator: "\\t",
       },
       ctx,
     )) as any;
@@ -834,6 +858,7 @@ describe("createAnalyzeCsvSchemaTool", () => {
     expect(result.columns[1].inferredType).toBe("INTEGER");
     expect(result.columns[2].inferredType).toBe("TEXT");
     expect(result.columns[3].inferredType).toBe("TEXT");
+    expect(result.columns[4].inferredType).toBe("TEXT");
   });
 
   it("should handle null values in sample", async () => {
