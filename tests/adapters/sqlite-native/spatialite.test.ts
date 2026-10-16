@@ -313,7 +313,7 @@ describe("createSpatialQueryTool", () => {
     expect(breakoutRes.code).toBe("VALIDATION_ERROR");
   });
 
-  it("should support sql, parameters, and maxRows aliases", async () => {
+  it("should support sql, parameters, and maxRows aliases, null params, and reject argument-less mutating PRAGMAs", async () => {
     const adapter = createMockAdapter();
     adapter.executeReadQuery.mockResolvedValue({
       rows: [{ id: 1 }],
@@ -333,6 +333,27 @@ describe("createSpatialQueryTool", () => {
       expect.stringContaining("LIMIT 5"),
       [1],
     );
+
+    const nullParamsRes = (await tool.handler(
+      {
+        query: "SELECT 1 AS id",
+        params: null,
+        limit: 2,
+      },
+      ctx,
+    )) as any;
+    expect(nullParamsRes.success).toBe(true);
+
+    for (const pragmaSql of [
+      "PRAGMA optimize",
+      "PRAGMA wal_checkpoint",
+      "PRAGMA incremental_vacuum",
+      "PRAGMA shrink_memory",
+    ]) {
+      const pragmaRes = (await tool.handler({ query: pragmaSql }, ctx)) as any;
+      expect(pragmaRes.success).toBe(false);
+      expect(pragmaRes.code).toBe("QUERY_NOT_SELECT");
+    }
   });
 });
 
@@ -812,6 +833,50 @@ describe("createSpatialAnalysisTool", () => {
     expect(colErrRes.code).toBe("COLUMN_NOT_FOUND");
     expect(colErrRes.error).not.toContain("s.missing_geom");
     expect(colErrRes.details?.resourceName).toBe("missing_geom");
+
+    // Verify unqualified TEMP WITHOUT ROWID table falls back to pragma_table_info(?, 'temp')
+    const adapterTempWr = createMockAdapter();
+    adapterTempWr.executeReadQuery.mockImplementation(
+      (sql: string, params?: unknown[]) => {
+        if (sql.includes("sqlite_temp_master")) {
+          return Promise.resolve({ rows: [{ name: "temp_wr" }] });
+        }
+        if (sql.includes("s.rowid")) {
+          return Promise.reject(new Error("no such column: s.rowid"));
+        }
+        if (sql.includes("pragma_table_info")) {
+          if (Array.isArray(params) && params[1] === "main") {
+            return Promise.resolve({ rows: [] });
+          }
+          return Promise.resolve({
+            rows: [
+              { name: "id", pk: 1 },
+              { name: "geom", pk: 0 },
+            ],
+          });
+        }
+        return Promise.resolve({
+          rows: [{ source_id: "T1", target_id: "T2", distance: 1.0 }],
+        });
+      },
+    );
+    const toolTempWr = createSpatialAnalysisTool(adapterTempWr);
+    const tempWrRes = (await toolTempWr.handler(
+      {
+        analysisType: "nearest_neighbor",
+        sourceTable: "temp_wr",
+        targetTable: null,
+        geometryColumn: null,
+        targetGeometryColumn: null,
+      },
+      ctx,
+    )) as any;
+    expect(tempWrRes.success).toBe(true);
+    expect(tempWrRes.results[0].source_id).toBe("T1");
+    expect(adapterTempWr.executeReadQuery).toHaveBeenCalledWith(
+      expect.stringContaining('s."id" != t."id"'),
+      [],
+    );
   });
 });
 

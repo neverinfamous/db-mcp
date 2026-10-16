@@ -2367,6 +2367,91 @@ describe("codemode api", () => {
         },
         expect.any(Object),
       );
+
+      // spatialiteAnalyze and spatialiteQuery positional mapping
+      const analyzeTool: ToolDefinition = {
+        name: "sqlite_spatialite_analyze",
+        description: "Spatialite Analyze",
+        group: "geo",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const queryTool: ToolDefinition = {
+        name: "sqlite_spatialite_query",
+        description: "Spatialite Query",
+        group: "geo",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const spApi = createSqliteApi([analyzeTool, queryTool]).geo as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      // point_in_polygon: single boolean maps to includeGeometry
+      await spApi["spatialiteAnalyze"]?.(
+        "point_in_polygon",
+        "pts",
+        "polys",
+        "geom",
+        "poly_geom",
+        10,
+        true,
+      );
+      expect(analyzeTool.handler).toHaveBeenCalledWith(
+        {
+          analysisType: "point_in_polygon",
+          sourceTable: "pts",
+          targetTable: "polys",
+          geometryColumn: "geom",
+          targetGeometryColumn: "poly_geom",
+          limit: 10,
+          includeGeometry: true,
+        },
+        expect.any(Object),
+      );
+
+      // nearest_neighbor with null placeholder for targetTable
+      await spApi["spatialiteAnalyze"]?.(
+        "nearest_neighbor",
+        "pts",
+        null,
+        "geom",
+        5,
+        false,
+        true,
+      );
+      expect(analyzeTool.handler).toHaveBeenCalledWith(
+        {
+          analysisType: "nearest_neighbor",
+          sourceTable: "pts",
+          targetTable: null,
+          geometryColumn: "geom",
+          limit: 5,
+          excludeSelf: false,
+          includeGeometry: true,
+        },
+        expect.any(Object),
+      );
+
+      // spatialiteQuery with trailing { maxRows: 5 } options object
+      await spApi["spatialiteQuery"]?.("SELECT 1", { maxRows: 5 });
+      expect(queryTool.handler).toHaveBeenCalledWith(
+        {
+          query: "SELECT 1",
+          maxRows: 5,
+        },
+        expect.any(Object),
+      );
+
+      // spatialiteQuery with (query, limit, params)
+      await spApi["spatialiteQuery"]?.("SELECT ? AS x", 5, [42]);
+      expect(queryTool.handler).toHaveBeenCalledWith(
+        {
+          query: "SELECT ? AS x",
+          limit: 5,
+          params: [42],
+        },
+        expect.any(Object),
+      );
     });
   });
 

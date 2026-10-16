@@ -27,6 +27,7 @@ export interface ResolvedSpatialTable {
   canonicalKey: string;
   pragmaSchema: string;
   pragmaTable: string;
+  hasExplicitSchema?: boolean;
 }
 
 /**
@@ -139,8 +140,20 @@ export async function resolveSpatialTable(
       canonicalKey: `main.${parsed.unquoted.toLowerCase()}`,
       pragmaSchema: "main",
       pragmaTable: parsed.unquoted,
+      hasExplicitSchema: false,
     };
   }
+
+  const hasMatchingName = (
+    rows: Record<string, unknown>[] | undefined,
+    target: string,
+  ): boolean =>
+    Array.isArray(rows) &&
+    rows.some(
+      (r) =>
+        typeof r["name"] === "string" &&
+        r["name"].toLowerCase() === target.toLowerCase(),
+    );
 
   // Unquoted `prefix.name`: check if a literal table/view `prefix.name` exists in temp or main
   const literalName = parsed.unquoted;
@@ -151,24 +164,26 @@ export async function resolveSpatialTable(
         "SELECT name FROM sqlite_temp_master WHERE type IN ('table', 'view') AND LOWER(name) = LOWER(?)",
         [literalName],
       );
-      if ((tempCheck.rows?.length ?? 0) > 0) {
+      if (hasMatchingName(tempCheck.rows, literalName)) {
         return {
           sqlExpr: `"temp".${quoteSingleIdentifier(literalName)}`,
           canonicalKey: `temp.${literalName.toLowerCase()}`,
           pragmaSchema: "temp",
           pragmaTable: literalName,
+          hasExplicitSchema: false,
         };
       }
       const mainCheck = await adapter.executeReadQuery(
         "SELECT name FROM sqlite_master WHERE type IN ('table', 'view') AND LOWER(name) = LOWER(?)",
         [literalName],
       );
-      if ((mainCheck.rows?.length ?? 0) > 0) {
+      if (hasMatchingName(mainCheck.rows, literalName)) {
         return {
           sqlExpr: quoteSingleIdentifier(literalName),
           canonicalKey: `main.${literalName.toLowerCase()}`,
           pragmaSchema: "main",
           pragmaTable: literalName,
+          hasExplicitSchema: false,
         };
       }
     } catch {
@@ -176,15 +191,13 @@ export async function resolveSpatialTable(
     }
   }
 
-  const sqlExpr =
-    prefixLower === "main"
-      ? quoteSingleIdentifier(parsed.name)
-      : `${quoteSingleIdentifier(parsed.schema)}.${quoteSingleIdentifier(parsed.name)}`;
+  const sqlExpr = `${quoteSingleIdentifier(parsed.schema)}.${quoteSingleIdentifier(parsed.name)}`;
   return {
     sqlExpr,
     canonicalKey: `${prefixLower}.${parsed.name.toLowerCase()}`,
     pragmaSchema: parsed.schema,
     pragmaTable: parsed.name,
+    hasExplicitSchema: true,
   };
 }
 

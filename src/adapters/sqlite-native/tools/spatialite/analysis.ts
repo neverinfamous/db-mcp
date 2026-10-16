@@ -46,7 +46,26 @@ async function resolveFallbackRowIdExpr(
     "SELECT name, pk FROM pragma_table_info(?, ?)",
     [tableInfo.pragmaTable, tableInfo.pragmaSchema],
   );
-  const rows = pragmaRes.rows ?? [];
+  let rows = pragmaRes.rows ?? [];
+  if (
+    rows.length === 0 &&
+    !tableInfo.hasExplicitSchema &&
+    tableInfo.pragmaSchema === "main"
+  ) {
+    try {
+      const tempPragmaRes = await adapter.executeReadQuery(
+        "SELECT name, pk FROM pragma_table_info(?, 'temp')",
+        [tableInfo.pragmaTable],
+      );
+      if ((tempPragmaRes.rows?.length ?? 0) > 0) {
+        rows = tempPragmaRes.rows ?? [];
+        tableInfo.pragmaSchema = "temp";
+        tableInfo.canonicalKey = `temp.${tableInfo.pragmaTable.toLowerCase()}`;
+      }
+    } catch {
+      // Ignore temp fallback failure
+    }
+  }
 
   const colNames: string[] = [];
   const pkCols: { name: string; pk: number }[] = [];
@@ -211,7 +230,40 @@ export function createSpatialAnalysisTool(
         const tgtGeomCol = effectiveTgtGeom.sqlIdent;
         const srcTable = srcTableInfo.sqlExpr;
         const tgtTable = effectiveTgtTable.sqlExpr;
-        const sameTable =
+
+        if (
+          tgtTableInfo !== undefined &&
+          srcTableInfo.pragmaTable.toLowerCase() ===
+            effectiveTgtTable.pragmaTable.toLowerCase() &&
+          Boolean(srcTableInfo.hasExplicitSchema) !==
+            Boolean(effectiveTgtTable.hasExplicitSchema)
+        ) {
+          const unqualifiedInfo = srcTableInfo.hasExplicitSchema
+            ? effectiveTgtTable
+            : srcTableInfo;
+          try {
+            const tempCheck = await adapter.executeReadQuery(
+              "SELECT name FROM sqlite_temp_master WHERE type IN ('table', 'view') AND LOWER(name) = LOWER(?)",
+              [unqualifiedInfo.pragmaTable],
+            );
+            const hasTempMatch =
+              Array.isArray(tempCheck.rows) &&
+              tempCheck.rows.some(
+                (r) =>
+                  typeof r["name"] === "string" &&
+                  r["name"].toLowerCase() ===
+                    unqualifiedInfo.pragmaTable.toLowerCase(),
+              );
+            if (hasTempMatch) {
+              unqualifiedInfo.pragmaSchema = "temp";
+              unqualifiedInfo.canonicalKey = `temp.${unqualifiedInfo.pragmaTable.toLowerCase()}`;
+            }
+          } catch {
+            // Ignore temp catalog check failure
+          }
+        }
+
+        let sameTable =
           srcTableInfo.canonicalKey === effectiveTgtTable.canonicalKey;
 
         const buildQuery = (
@@ -310,6 +362,8 @@ export function createSpatialAnalysisTool(
                   effectiveTgtTable,
                   effectiveTgtGeom.colName,
                 );
+            sameTable =
+              srcTableInfo.canonicalKey === effectiveTgtTable.canonicalKey;
             if (
               sameTable &&
               effectiveTgtGeom.colName.toLowerCase() !==

@@ -14,6 +14,12 @@ import { ValidationError } from "../utils/errors/index.js";
 
 function normalizeSingleParamValue(p: unknown): unknown {
   if (typeof p === "boolean") return p ? 1 : 0;
+  if (typeof p === "number" && !Number.isFinite(p)) {
+    throw new ValidationError(
+      "Invalid numeric value in query parameters: must be a finite number",
+      "VALIDATION_ERROR",
+    );
+  }
   if (
     p instanceof Date ||
     Object.prototype.toString.call(p) === "[object Date]"

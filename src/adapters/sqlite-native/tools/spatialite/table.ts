@@ -417,20 +417,22 @@ export function createSpatialTableTool(
           const successVal = addResult.rows?.[0]?.["res"];
           if (successVal === 0) {
             rollbackAtomic();
-            const sridCheck = await adapter.executeReadQuery(
-              `SELECT 1 FROM spatial_ref_sys WHERE srid = ? LIMIT 1`,
-              [input.srid],
-            );
-            if (!sridCheck.rows || sridCheck.rows.length === 0) {
-              return {
-                success: false,
-                error: `Invalid SRID ${String(input.srid)}: not found in spatial_ref_sys.`,
-                code: "VALIDATION_ERROR",
-                category: "validation" as const,
-                suggestion:
-                  "Use a valid EPSG SRID from spatial_ref_sys (e.g., 4326 for WGS84, 3857 for Web Mercator, or -1 for undefined Cartesian).",
-                recoverable: false,
-              };
+            if (input.srid !== 4326 && input.srid !== -1 && input.srid !== 0) {
+              const sridCheck = await adapter.executeReadQuery(
+                `SELECT 1 FROM spatial_ref_sys WHERE srid = ? LIMIT 1`,
+                [input.srid],
+              );
+              if (!sridCheck.rows || sridCheck.rows.length === 0) {
+                return {
+                  success: false,
+                  error: `Invalid SRID ${String(input.srid)}: not found in spatial_ref_sys.`,
+                  code: "VALIDATION_ERROR",
+                  category: "validation" as const,
+                  suggestion:
+                    "Use a valid EPSG SRID from spatial_ref_sys (e.g., 4326 for WGS84, 3857 for Web Mercator, or -1 for undefined Cartesian).",
+                  recoverable: false,
+                };
+              }
             }
             return {
               success: false,

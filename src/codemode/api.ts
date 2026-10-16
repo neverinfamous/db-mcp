@@ -2636,10 +2636,10 @@ function normalizeParams(
       methodName === "spatialiteQuery" ||
       scopedKey === "geo.spatialiteQuery" ||
       scopedKey === "geo.query") &&
-    args.length === 2 &&
+    args.length >= 2 &&
     typeof args[1] === "number"
   ) {
-    effectiveParamMapping = ["query", "limit"];
+    effectiveParamMapping = ["query", "limit", "params"];
   }
 
   if (
@@ -4060,11 +4060,15 @@ function normalizeParams(
     const analysisArg =
       typeof args[0] === "string" ? args[0].trim().toLowerCase() : "";
     const isExtent = analysisArg === "spatial_extent";
+    const isPip = analysisArg === "point_in_polygon";
     const dynamicMapping: string[] = ["analysisType", "sourceTable"];
     const stringKeys = isExtent
       ? ["geometryColumn"]
       : ["targetTable", "geometryColumn", "targetGeometryColumn"];
-    const boolKeys = ["excludeSelf", "includeGeometry"];
+    const boolKeys =
+      isPip || isExtent
+        ? ["includeGeometry", "excludeSelf"]
+        : ["excludeSelf", "includeGeometry"];
     for (let i = 2; i < args.length; i++) {
       const arg = args[i];
       if (typeof arg === "number" && !dynamicMapping.includes("limit")) {
@@ -4074,10 +4078,14 @@ function normalizeParams(
         if (nextBool !== undefined) {
           dynamicMapping.push(nextBool);
         }
-      } else if (typeof arg === "string") {
+      } else if (typeof arg === "string" || arg === undefined || arg === null) {
         const nextStr = stringKeys.find((k) => !dynamicMapping.includes(k));
         if (nextStr !== undefined) {
           dynamicMapping.push(nextStr);
+        } else {
+          const allRest = [...stringKeys, "limit", ...boolKeys];
+          const fallback = allRest.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
         }
       } else {
         const allRest = [...stringKeys, "limit", ...boolKeys];
@@ -5744,6 +5752,8 @@ function normalizeParams(
         const argKeys = Object.keys(arg);
         const queryOptionKeys = new Set([
           "limit",
+          "maxRows",
+          "max_rows",
           "cursor",
           "stream",
           "chunkSize",

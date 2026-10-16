@@ -359,14 +359,17 @@ export function validateQuery(sql: string, isReadOnly: boolean): void {
       );
     }
     
-    // Block any PRAGMA that assigns a value (contains '=') or calls a function (contains '(')
+    // Block any PRAGMA that assigns a value (contains '=') or calls a function (contains '('),
+    // as well as argument-less mutating PRAGMAs (wal_checkpoint, optimize, incremental_vacuum, shrink_memory)
     const pragmaTargetStringsOnly = effectiveStringsOnly.replace(
       /^\s*EXPLAIN(?:\s+QUERY\s+PLAN)?\b/i,
       "",
     );
-    const isMutatingPragma = /^\s*PRAGMA\s+[^=]+\s*(?:=|\()/i.test(
-      pragmaTargetStringsOnly,
-    );
+    const isMutatingPragma =
+      /^\s*PRAGMA\s+[^=]+\s*(?:=|\()/i.test(pragmaTargetStringsOnly) ||
+      /^\s*PRAGMA\s+(?:(?:["'`[]?[\w_]+["'`\]]?)\s*\.\s*)?["'`[]?(?:wal_checkpoint|optimize|incremental_vacuum|shrink_memory)["'`\]]?(?:\s*;|\s*$)/i.test(
+        pragmaTargetStringsOnly,
+      );
 
     // Exception for read-only PRAGMAs that take arguments like PRAGMA schema.table_info('table')
     const isReadOnlyPragmaFn = /^\s*PRAGMA\s+(?:(?:["'`[]?[\w_]+["'`\]]?)\s*\.\s*)?["'`[]?(?:table_info|table_xinfo|table_list|index_list|index_info|index_xinfo|foreign_key_list|foreign_key_check|integrity_check|quick_check)["'`\]]?\s*\(/i.test(

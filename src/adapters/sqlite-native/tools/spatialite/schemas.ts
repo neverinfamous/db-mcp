@@ -180,10 +180,13 @@ export const CreateSpatialTableSchema = z.object({
 
 export const SpatialQuerySchema = z.object({
   query: z.string().describe("Spatial SQL query using SpatiaLite functions"),
-  params: z
-    .union([z.array(z.unknown()), z.record(z.string(), z.unknown())])
-    .optional()
-    .describe("Query parameters (array or object)"),
+  params: z.preprocess(
+    (val: unknown) => (val === null ? undefined : val),
+    z
+      .union([z.array(z.unknown()), z.record(z.string(), z.unknown())])
+      .optional()
+      .describe("Query parameters (array or object)"),
+  ),
   limit: z.preprocess(
     coerceNumber,
     z.number().int().nonnegative().optional().default(100).describe("Maximum rows to return"),
@@ -197,21 +200,30 @@ export const SpatialAnalysisSchema = z.object({
       "Type of spatial analysis: nearest_neighbor, point_in_polygon, distance_matrix, spatial_extent",
     ),
   sourceTable: z.string().describe("Source table for analysis"),
-  targetTable: z
-    .string()
-    .optional()
-    .describe(
-      "Target table for operations. For point_in_polygon, this should contain POLYGON geometries while sourceTable contains POINTs",
-    ),
-  geometryColumn: z
-    .string()
-    .optional()
-    .default("geom")
-    .describe("Geometry column name for source table"),
-  targetGeometryColumn: z
-    .string()
-    .optional()
-    .describe("Geometry column name for target table (defaults to geometryColumn)"),
+  targetTable: z.preprocess(
+    (val: unknown) => (val === null ? undefined : val),
+    z
+      .string()
+      .optional()
+      .describe(
+        "Target table for operations. For point_in_polygon, this should contain POLYGON geometries while sourceTable contains POINTs",
+      ),
+  ),
+  geometryColumn: z.preprocess(
+    (val: unknown) => (val === null ? undefined : val),
+    z
+      .string()
+      .optional()
+      .default("geom")
+      .describe("Geometry column name for source table"),
+  ),
+  targetGeometryColumn: z.preprocess(
+    (val: unknown) => (val === null ? undefined : val),
+    z
+      .string()
+      .optional()
+      .describe("Geometry column name for target table (defaults to geometryColumn)"),
+  ),
   limit: z.preprocess(
     coerceNumber,
     z.number().int().nonnegative().optional().default(100).describe("Limit results"),
