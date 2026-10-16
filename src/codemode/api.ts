@@ -4455,7 +4455,9 @@ function normalizeParams(
           (item) => isRecord(item) && typeof item["path"] === "string",
         )) ||
         (isRecord(args[2]) &&
-          ((typeof args[2]["path"] === "string" && "value" in args[2]) ||
+          ((typeof args[2]["path"] === "string" &&
+            "value" in args[2] &&
+            Object.keys(args[2]).every((k) => k === "path" || k === "value")) ||
             (Object.keys(args[2]).length > 0 &&
               Object.keys(args[2]).every((k) => k.startsWith("$"))))));
     const dynamicMapping: string[] = isSetsArg
@@ -5417,27 +5419,62 @@ function normalizeParams(
         }
       }
       if (key === "value") {
+        const hasPathAlready = result["path"] !== undefined;
+        const allowedValueOptionKeys = new Set([
+          "value",
+          "newValue",
+          "new_value",
+          "data",
+          "item",
+          "element",
+          "conditions",
+          "condition",
+          "filter",
+          "where",
+          "whereClause",
+          "where_clause",
+          "expectedVersion",
+          "expected_version",
+          "version",
+          ...(hasPathAlready
+            ? []
+            : [
+                "sets",
+                "updates",
+                "entries",
+                "path",
+                "jsonPath",
+                "arrayPath",
+                "targetPath",
+              ]),
+        ]);
+        const argKeys = Object.keys(arg);
+        const allKeysAreOptionKeys =
+          argKeys.length > 0 &&
+          argKeys.every((k) => allowedValueOptionKeys.has(k));
         if (
-          ("sets" in arg && Array.isArray(arg.sets)) ||
-          (("value" in arg ||
-            "newValue" in arg ||
-            "new_value" in arg ||
-            "data" in arg ||
-            "item" in arg ||
-            "element" in arg) &&
-            ("conditions" in arg ||
-              "condition" in arg ||
-              "filter" in arg ||
-              "where" in arg ||
-              "whereClause" in arg ||
-              "where_clause" in arg ||
-              "expectedVersion" in arg ||
-              "expected_version" in arg ||
-              "version" in arg ||
-              "path" in arg ||
-              "jsonPath" in arg ||
-              "arrayPath" in arg ||
-              "targetPath" in arg))
+          allKeysAreOptionKeys &&
+          ((!hasPathAlready && "sets" in arg && Array.isArray(arg.sets)) ||
+            (("value" in arg ||
+              "newValue" in arg ||
+              "new_value" in arg ||
+              "data" in arg ||
+              "item" in arg ||
+              "element" in arg) &&
+              ("conditions" in arg ||
+                "condition" in arg ||
+                "filter" in arg ||
+                "where" in arg ||
+                "whereClause" in arg ||
+                "where_clause" in arg ||
+                "expectedVersion" in arg ||
+                "expected_version" in arg ||
+                "version" in arg ||
+                (!hasPathAlready &&
+                  ("path" in arg ||
+                    "jsonPath" in arg ||
+                    "arrayPath" in arg ||
+                    "targetPath" in arg)))))
         ) {
           break; // It contains tool options rather than the JSON value itself
         }
@@ -5509,7 +5546,48 @@ function normalizeParams(
                       "pk",
                       "primaryKey",
                     ])
-                  : groupName === "geo" ||
+                  : methodName === "set" ||
+                      methodName === "put" ||
+                      scopedKey === "json.set" ||
+                      scopedKey === "json.put" ||
+                      methodName === "remove" ||
+                      scopedKey === "json.remove" ||
+                      (groupName === "json" && methodName === "delete") ||
+                      scopedKey === "json.delete" ||
+                      (groupName === "json" && methodName === "update") ||
+                      scopedKey === "json.update" ||
+                      methodName === "arrayAppend" ||
+                      methodName === "append" ||
+                      methodName === "push" ||
+                      scopedKey === "json.arrayAppend" ||
+                      scopedKey === "json.append" ||
+                      scopedKey === "json.push"
+                    ? new Set([
+                        "conditions",
+                        "condition",
+                        "filter",
+                        "where",
+                        "whereClause",
+                        "expectedVersion",
+                        "version",
+                      ])
+                    : methodName === "merge" ||
+                        methodName === "patch" ||
+                        scopedKey === "json.merge" ||
+                        scopedKey === "json.patch"
+                      ? new Set([
+                          "conditions",
+                          "condition",
+                          "filter",
+                          "where",
+                          "whereClause",
+                          "expectedVersion",
+                          "version",
+                          "deep",
+                          "deepMerge",
+                          "recursive",
+                        ])
+                      : groupName === "geo" ||
                       methodName === "nearby" ||
                       methodName === "near" ||
                       methodName === "geoNearby" ||

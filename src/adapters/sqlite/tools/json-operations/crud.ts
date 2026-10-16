@@ -364,14 +364,22 @@ function validateJsonMutationPath(path: string, toolName: string): void {
     "",
   );
   if (unquotedPath.includes("[*]")) {
+    const indexExample =
+      toolName === "json_remove" ? "$[0] or $[#-1]" : "$[0] or $[#]";
     throw new ValidationError(
-      `SQLite ${toolName} does not support wildcard '[*]' paths. Specify a concrete array index like $[0] or $[#].`,
+      `SQLite ${toolName} does not support wildcard '[*]' paths. Specify a concrete array index like ${indexExample}.`,
       "INVALID_JSON_PATH",
     );
   }
   if (/\[-\d+\]/.test(unquotedPath)) {
     throw new ValidationError(
       `SQLite ${toolName} does not support negative array indices like $[-1]. Use $[#-1] to index from the end of an array.`,
+      "INVALID_JSON_PATH",
+    );
+  }
+  if (toolName === "json_remove" && unquotedPath.includes("[#]")) {
+    throw new ValidationError(
+      `SQLite ${toolName} does not support '[#]' append paths. Use $[#-1] to remove the last element of an array.`,
       "INVALID_JSON_PATH",
     );
   }
@@ -455,6 +463,10 @@ export function createJsonSetTool(adapter: SqliteAdapter): ToolDefinition {
 
         const serializedSets = sets.map((s) => {
           validateJsonMutationPath(s.path, "json_set");
+          const invalidJsMsg = findInvalidJsonJsValue(s.value);
+          if (invalidJsMsg !== null) {
+            throw new ValidationError(invalidJsMsg, "VALIDATION_ERROR");
+          }
           return { path: s.path, jsonValue: serializeJson(s.value) };
         });
 
@@ -565,18 +577,26 @@ export function createJsonSetTool(adapter: SqliteAdapter): ToolDefinition {
             : "";
         let sql: string;
 
-        const placeholders = serializedSets.map(() => "?, json(?)").join(", ");
+        let setExpr = safeCol;
+        let setExprBlob = safeCol;
+        const setParams: unknown[] = [];
+        for (let i = 0; i < serializedSets.length; i += 60) {
+          const chunk = serializedSets.slice(i, i + 60);
+          const placeholders = chunk.map(() => "?, json(?)").join(", ");
+          setExpr = `json_set(${setExpr}, ${placeholders})`;
+          setExprBlob = `jsonb_set(${setExprBlob}, ${placeholders})`;
+          for (const s of chunk) {
+            setParams.push(s.path, s.jsonValue);
+          }
+        }
 
         if (isJsonbSupported()) {
-          sql = `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN COALESCE(${jsonValidCheck}, 0) = 0 THEN ${safeColumn} WHEN typeof(${safeColumn}) = 'blob' AND length(${safeColumn}) > 0 THEN jsonb_set(${safeCol}, ${placeholders}) ELSE json_set(${safeCol}, ${placeholders}) END${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
+          sql = `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN COALESCE(${jsonValidCheck}, 0) = 0 THEN ${safeColumn} WHEN typeof(${safeColumn}) = 'blob' AND length(${safeColumn}) > 0 THEN ${setExprBlob} ELSE ${setExpr} END${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
 
-          serializedSets.forEach((s) => queryParams.push(s.path, s.jsonValue));
-          serializedSets.forEach((s) => queryParams.push(s.path, s.jsonValue));
-          queryParams.push(...whereParams);
+          queryParams.push(...setParams, ...setParams, ...whereParams);
         } else {
-          sql = `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN COALESCE(${jsonValidCheck}, 0) = 0 THEN ${safeColumn} ELSE json_set(${safeCol}, ${placeholders}) END${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
-          serializedSets.forEach((s) => queryParams.push(s.path, s.jsonValue));
-          queryParams.push(...whereParams);
+          sql = `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN COALESCE(${jsonValidCheck}, 0) = 0 THEN ${safeColumn} ELSE ${setExpr} END${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
+          queryParams.push(...setParams, ...whereParams);
         }
 
         const result = await adapter.executeWriteQuery(sql, queryParams);
@@ -782,14 +802,23 @@ export function createJsonRemoveTool(adapter: SqliteAdapter): ToolDefinition {
             : "";
         let sql: string;
 
-        const placeholders = paths.map(() => "?").join(", ");
+        let removeExpr = safeCol;
+        let removeExprBlob = safeCol;
+        const removeParams: unknown[] = [];
+        for (let i = 0; i < paths.length; i += 100) {
+          const chunk = paths.slice(i, i + 100);
+          const placeholders = chunk.map(() => "?").join(", ");
+          removeExpr = `json_remove(${removeExpr}, ${placeholders})`;
+          removeExprBlob = `jsonb_remove(${removeExprBlob}, ${placeholders})`;
+          removeParams.push(...chunk);
+        }
 
         if (isJsonbSupported()) {
-          sql = `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN COALESCE(${jsonValidCheck}, 0) = 0 THEN ${safeColumn} WHEN typeof(${safeColumn}) = 'blob' THEN jsonb_remove(${safeCol}, ${placeholders}) ELSE json_remove(${safeCol}, ${placeholders}) END${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
-          queryParams.push(...paths, ...paths, ...whereParams);
+          sql = `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN COALESCE(${jsonValidCheck}, 0) = 0 THEN ${safeColumn} WHEN typeof(${safeColumn}) = 'blob' THEN ${removeExprBlob} ELSE ${removeExpr} END${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
+          queryParams.push(...removeParams, ...removeParams, ...whereParams);
         } else {
-          sql = `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN COALESCE(${jsonValidCheck}, 0) = 0 THEN ${safeColumn} ELSE json_remove(${safeCol}, ${placeholders}) END${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
-          queryParams.push(...paths, ...whereParams);
+          sql = `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN COALESCE(${jsonValidCheck}, 0) = 0 THEN ${safeColumn} ELSE ${removeExpr} END${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
+          queryParams.push(...removeParams, ...whereParams);
         }
 
         const result = await adapter.executeWriteQuery(sql, queryParams);

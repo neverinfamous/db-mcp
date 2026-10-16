@@ -384,15 +384,16 @@ describe("JSON Operations Tools - Mutations", () => {
       });
     });
 
-    it("should reject wildcard [*] and negative index $[-1] paths and block _version modification", async () => {
+    it("should reject wildcard [*], negative index $[-1], and append [#] paths and block _version modification", async () => {
       const wildRes = (await tools.get("sqlite_json_remove")?.({
         table: "json_docs",
         column: "data",
         path: "$.tags[*]",
         conditions: { id: 999 },
-      })) as { success: boolean; code: string };
+      })) as { success: boolean; code: string; error: string };
       expect(wildRes.success).toBe(false);
       expect(wildRes.code).toBe("INVALID_JSON_PATH");
+      expect(wildRes.error).toContain("$[#-1]");
 
       const negRes = (await tools.get("sqlite_json_remove")?.({
         table: "json_docs",
@@ -402,6 +403,26 @@ describe("JSON Operations Tools - Mutations", () => {
       })) as { success: boolean; code: string };
       expect(negRes.success).toBe(false);
       expect(negRes.code).toBe("INVALID_JSON_PATH");
+
+      const appendHashRes = (await tools.get("sqlite_json_remove")?.({
+        table: "json_docs",
+        column: "data",
+        path: "$.tags[#]",
+        conditions: { id: 1 },
+      })) as { success: boolean; code: string; error: string };
+      expect(appendHashRes.success).toBe(false);
+      expect(appendHashRes.code).toBe("INVALID_JSON_PATH");
+      expect(appendHashRes.error).toContain("$[#-1]");
+
+      // Should allow $[#-1] to remove last array element and quoted "$."a[#]b"
+      const lastElemRes = (await tools.get("sqlite_json_remove")?.({
+        table: "json_docs",
+        column: "data",
+        paths: ["$.tags[#-1]", '$."a[#]b"'],
+        conditions: { id: 1 },
+      })) as { success: boolean; rowsAffected: number };
+      expect(lastElemRes.success).toBe(true);
+      expect(lastElemRes.rowsAffected).toBe(1);
 
       await adapter.executeWriteQuery(`
         CREATE TABLE json_rem_ver (
@@ -420,7 +441,7 @@ describe("JSON Operations Tools - Mutations", () => {
       expect(verColRes.code).toBe("VALIDATION_ERROR");
     });
 
-    it("should support parameter aliases, paths string coercion, and dotted identifiers", async () => {
+    it("should support parameter aliases, paths string coercion, dotted identifiers, and >100 paths chunking", async () => {
       await adapter.executeWriteQuery(`
         CREATE TABLE ".lead_rem" (
           "row.id" INTEGER PRIMARY KEY,
@@ -444,6 +465,35 @@ describe("JSON Operations Tools - Mutations", () => {
         'SELECT "doc.col" as d FROM ".lead_rem" WHERE "row.id" = 1',
       );
       expect(check.rows?.[0]?.d).toBe('{"c":3}');
+
+      // Chunking >60 sets and >100 remove paths
+      const manySets = Array.from({ length: 70 }, (_, i) => ({
+        path: `$.k${i}`,
+        value: i,
+      }));
+      const batchSetRes = (await tools.get("sqlite_json_set")?.({
+        table: ".lead_rem",
+        column: "doc.col",
+        sets: manySets,
+        conditions: { "row.id": 1 },
+      })) as { success: boolean; rowsAffected: number };
+      expect(batchSetRes.success).toBe(true);
+      expect(batchSetRes.rowsAffected).toBe(1);
+
+      const manyPaths = Array.from({ length: 110 }, (_, i) => `$.k${i}`);
+      const batchRemRes = (await tools.get("sqlite_json_remove")?.({
+        table: ".lead_rem",
+        column: "doc.col",
+        paths: manyPaths,
+        conditions: { "row.id": 1 },
+      })) as { success: boolean; rowsAffected: number };
+      expect(batchRemRes.success).toBe(true);
+      expect(batchRemRes.rowsAffected).toBe(1);
+
+      const checkAfterBatch = await adapter.executeReadQuery(
+        'SELECT "doc.col" as d FROM ".lead_rem" WHERE "row.id" = 1',
+      );
+      expect(checkAfterBatch.rows?.[0]?.d).toBe('{"c":3}');
     });
   });
 
@@ -517,6 +567,76 @@ describe("JSON Operations Tools - Mutations", () => {
         { id: 2 },
       );
       expect(delRes.rowsAffected).toBe(1);
+
+      // Condition map with common column names like 'type' or 'mode', 3-arg options object, and 4-arg JSON object values with 'sets' / 'path'
+      await adapter.executeWriteQuery(`
+        CREATE TABLE json_events (
+          id INTEGER PRIMARY KEY,
+          type TEXT,
+          doc TEXT
+        )
+      `);
+      await adapter.executeWriteQuery(`
+        INSERT INTO json_events (id, type, doc) VALUES
+        (1, 'click', '{"a": 1, "b": 2}'),
+        (2, 'view', '{"a": 1, "b": 2}')
+      `);
+
+      // Positional condition map with { type: 'click' } must NOT drop conditions
+      const condTypeSet = await sqlite.json.set(
+        "json_events",
+        "doc",
+        "$.a",
+        100,
+        { type: "click" },
+      );
+      expect(condTypeSet.rowsAffected).toBe(1);
+
+      const condTypeRem = await sqlite.json.remove(
+        "json_events",
+        "doc",
+        "$.b",
+        { type: "click" },
+      );
+      expect(condTypeRem.rowsAffected).toBe(1);
+
+      // 3-arg options object with { path, value, conditions } must preserve conditions
+      const threeArgSet = await sqlite.json.set("json_events", "doc", {
+        path: "$.c",
+        value: 300,
+        conditions: { id: 1 },
+      });
+      expect(threeArgSet.rowsAffected).toBe(1);
+
+      // 4-arg JSON object values containing 'sets' or 'value'+'path' keys must be stored intact
+      await sqlite.json.set(
+        "json_events",
+        "doc",
+        "$.meta",
+        { value: 42, path: "/usr/local" },
+        { id: 1 },
+      );
+      await sqlite.json.set(
+        "json_events",
+        "doc",
+        "$.workout",
+        { sets: [1, 2, 3] },
+        { id: 1 },
+      );
+
+      const checkEvents = await adapter.executeReadQuery(
+        "SELECT id, doc FROM json_events ORDER BY id",
+      );
+      expect(JSON.parse(checkEvents.rows?.[0]?.doc as string)).toEqual({
+        a: 100,
+        c: 300,
+        meta: { value: 42, path: "/usr/local" },
+        workout: { sets: [1, 2, 3] },
+      });
+      expect(JSON.parse(checkEvents.rows?.[1]?.doc as string)).toEqual({
+        a: 1,
+        b: 2,
+      });
     });
   });
 

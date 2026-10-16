@@ -114,7 +114,12 @@ const coercePathsArray = (val: unknown): unknown => {
 
 const coerceSetsArray = (val: unknown): unknown => {
   if (isRecord(val)) {
-    if (typeof val["path"] === "string" && "value" in val) {
+    const keys = Object.keys(val);
+    if (
+      typeof val["path"] === "string" &&
+      "value" in val &&
+      keys.every((k) => k === "path" || k === "value")
+    ) {
       return [val];
     }
     const entries = Object.entries(val);
