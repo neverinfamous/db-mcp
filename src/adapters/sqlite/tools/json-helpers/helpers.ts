@@ -93,6 +93,12 @@ export function serializeJson(data: unknown): string {
       const originalValue: unknown =
         typeof this === "object" && this !== null ? Reflect.get(this, key) : value;
 
+      if (typeof originalValue === "number" && !Number.isFinite(originalValue)) {
+        throw new ValidationError("Cannot serialize NaN or Infinity to JSON", "VALIDATION_ERROR", {
+          suggestion: "Ensure all numeric values are finite numbers before serialization."
+        });
+      }
+
       if (isDateObject(originalValue) && isNaN(originalValue.getTime())) {
         throw new ValidationError("Invalid Date object in JSON", "VALIDATION_ERROR", {
           suggestion: "Ensure all Date objects are valid before serialization."

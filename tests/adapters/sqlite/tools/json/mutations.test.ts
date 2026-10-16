@@ -448,6 +448,60 @@ describe("JSON Mutation Tools", () => {
       })) as { success: boolean; code: string };
       expect(hexVerRes.success).toBe(false);
       expect(hexVerRes.code).toBe("VALIDATION_ERROR");
+
+      const nanRes = (await tools.get("sqlite_json_merge")?.({
+        table: "documents",
+        column: "data",
+        mergeData: { price: Number.NaN },
+      })) as { success: boolean; code: string };
+      expect(nanRes.success).toBe(false);
+      expect(nanRes.code).toBe("VALIDATION_ERROR");
+
+      const infRes = (await tools.get("sqlite_json_merge")?.({
+        table: "documents",
+        column: "data",
+        mergeData: { nested: { val: Number.POSITIVE_INFINITY } },
+        deep: true,
+      })) as { success: boolean; code: string };
+      expect(infRes.success).toBe(false);
+      expect(infRes.code).toBe("VALIDATION_ERROR");
+    });
+
+    it("should support rowid conditions and coalesce empty string or empty blob target values", async () => {
+      await adapter.executeWriteQuery(
+        `INSERT INTO documents (id, data) VALUES (2, ''), (3, X'')`,
+      );
+
+      const shallowEmpty = (await tools.get("sqlite_json_merge")?.({
+        table: "documents",
+        column: "data",
+        mergeData: { initialized: true },
+        conditions: [{ column: "rowid", operator: "=", value: 2 }],
+        deep: false,
+      })) as { success: boolean; rowsAffected: number };
+      expect(shallowEmpty.success).toBe(true);
+      expect(shallowEmpty.rowsAffected).toBe(1);
+
+      const deepEmptyBlob = (await tools.get("sqlite_json_merge")?.({
+        table: "documents",
+        column: "data",
+        mergeData: { deepInit: "yes" },
+        conditions: { _rowid_: 3 },
+        deep: true,
+      })) as { success: boolean; rowsAffected: number };
+      expect(deepEmptyBlob.success).toBe(true);
+      expect(deepEmptyBlob.rowsAffected).toBe(1);
+
+      const check = await adapter.executeReadQuery(
+        "SELECT id, data FROM documents WHERE id IN (2, 3) ORDER BY id",
+      );
+      expect(JSON.parse(check.rows?.[0]?.data as string)).toEqual({
+        initialized: true,
+      });
+      expect(JSON.parse(check.rows?.[1]?.data as string)).toEqual({
+        deepInit: "yes",
+      });
     });
   });
 });
+
