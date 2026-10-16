@@ -229,7 +229,7 @@ export class SchemaManager {
                p.dflt_value,
                p.hidden
              FROM sqlite_master m
-             LEFT JOIN pragma_table_xinfo(m.name) p
+             LEFT JOIN pragma_table_xinfo(m.name, 'main') p
              WHERE m.name IN (${placeholders})
              ORDER BY m.name, p.cid`,
              sBatch
@@ -260,7 +260,7 @@ export class SchemaManager {
           for (const table of sBatch) {
             try {
               const result = await this.executor.executeReadQuery(
-                `PRAGMA table_xinfo(${quoteSingleIdentifier(table)})`,
+                `PRAGMA main.table_xinfo(${quoteSingleIdentifier(table)})`,
               );
               const tableInfo = tableMap.get(table);
               if (tableInfo) {
@@ -302,7 +302,7 @@ export class SchemaManager {
              p.pk, 
              p.dflt_value
            FROM sqlite_master m
-           LEFT JOIN pragma_table_xinfo(m.name) p
+           LEFT JOIN pragma_table_xinfo(m.name, 'main') p
            WHERE m.name IN (${placeholders})
            ORDER BY m.name, p.cid`,
            vBatch
@@ -330,7 +330,7 @@ export class SchemaManager {
         for (const vTable of vBatch) {
           try {
             const vResult = await this.executor.executeReadQuery(
-              `PRAGMA table_xinfo(${quoteIdentifier(vTable)})`,
+              `PRAGMA main.table_xinfo(${quoteSingleIdentifier(vTable)})`,
             );
             const tableInfo = tableMap.get(vTable);
             if (tableInfo) {
@@ -567,7 +567,7 @@ export class SchemaManager {
          m.sql,
          p.name as columnName
        FROM filtered_indexes m
-       LEFT JOIN pragma_index_info(m.name) p
+       LEFT JOIN pragma_index_info(m.name, 'main') p
        ORDER BY m.name, p.seqno`
     );
 

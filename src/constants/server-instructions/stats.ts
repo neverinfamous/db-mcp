@@ -71,7 +71,7 @@ sqlite.performance.detectQueryAnomalies({
 });
 
 // Fragmentation/bloat risk scoring — PRAGMA + dbstat analysis
-sqlite.performance.detectBloatRisk(); // riskiest tables (>0 score), default limit 50
+sqlite.performance.detectBloatRisk(); // riskiest tables (>0 score), default limit 25
 sqlite.performance.detectBloatRisk({ includeZeroRisk: true, limit: 10 }); // include zero risk, top 10
 
 // Schema health risk scoring — FK indexes, PKs, wide tables

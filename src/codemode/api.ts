@@ -409,7 +409,9 @@ function normalizeParams(
             scopedKey === "performance.bloatRisk" ||
             scopedKey === "performance.bloat" ||
             scopedKey === "performance.detectBloat") &&
-          typeof arg === "boolean"
+          (typeof arg === "boolean" ||
+            (typeof arg === "string" &&
+              ["true", "false"].includes(arg.trim().toLowerCase())))
         ) {
           return { includeZeroRisk: arg };
         }
@@ -1089,14 +1091,31 @@ function normalizeParams(
   ) {
     const dynamicMapping: string[] = [];
     const boolKeys = ["includeZeroRisk", "excludeSystemTables"];
+    const defaultRest = ["limit", "includeZeroRisk", "excludeSystemTables"];
     for (const arg of args) {
-      if (typeof arg === "number" && !dynamicMapping.includes("limit")) {
+      const isBoolLike =
+        typeof arg === "boolean" ||
+        (typeof arg === "string" &&
+          ["true", "false"].includes(arg.trim().toLowerCase()));
+      const isNumLike =
+        typeof arg === "number" ||
+        (typeof arg === "string" &&
+          arg.trim() !== "" &&
+          !isBoolLike &&
+          /^-?\d+$/.test(arg.trim()));
+      if (isNumLike && !dynamicMapping.includes("limit")) {
         dynamicMapping.push("limit");
-      } else if (typeof arg === "boolean") {
+      } else if (isBoolLike) {
         const nextBool = boolKeys.find((k) => !dynamicMapping.includes(k));
         if (nextBool !== undefined) {
           dynamicMapping.push(nextBool);
+        } else {
+          const fallback = defaultRest.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
         }
+      } else {
+        const fallback = defaultRest.find((k) => !dynamicMapping.includes(k));
+        if (fallback !== undefined) dynamicMapping.push(fallback);
       }
     }
     if (dynamicMapping.length > 0) {

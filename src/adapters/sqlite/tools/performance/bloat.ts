@@ -26,7 +26,7 @@ async function getPragmaNumber(
   adapter: SqliteAdapter,
   pragma: string,
 ): Promise<number> {
-  const result = await adapter.executeReadQuery(`PRAGMA ${pragma}`);
+  const result = await adapter.executeReadQuery(`PRAGMA main.${pragma}`);
   const row = result.rows?.[0];
   if (!row) return 0;
   const firstValue = Object.values(row)[0];
@@ -38,7 +38,7 @@ async function getPragmaValue(
   adapter: SqliteAdapter,
   pragma: string,
 ): Promise<string> {
-  const result = await adapter.executeReadQuery(`PRAGMA ${pragma}`);
+  const result = await adapter.executeReadQuery(`PRAGMA main.${pragma}`);
   const row = result.rows?.[0];
   if (!row) return "unknown";
   const firstValue = Object.values(row)[0];
@@ -302,7 +302,7 @@ async function batchSafeRowCounts(
     const batch = tables.slice(i, i + BATCH_SIZE);
     const queryParts = batch.map(
       (t) =>
-        `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as cnt FROM ${quoteSingleIdentifier(t)}`,
+        `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as cnt FROM "main".${quoteSingleIdentifier(t)}`,
     );
     const query = queryParts.join(" UNION ALL ");
     try {
@@ -326,7 +326,7 @@ async function safeRowCount(
 ): Promise<number> {
   try {
     const r = await adapter.executeReadQuery(
-      `SELECT COUNT(*) as cnt FROM ${quoteSingleIdentifier(table)}`,
+      `SELECT COUNT(*) as cnt FROM "main".${quoteSingleIdentifier(table)}`,
     );
     return toNum(r.rows?.[0]?.["cnt"]);
   } catch {

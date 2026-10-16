@@ -286,10 +286,89 @@ describe("Performance Part 3 Tools", () => {
         noPkMedium?.recommendations.some((r) => r.includes("1100 rows but no indexes")),
       ).toBe(true);
     });
+
+    it("should not treat an expression-prefixed index as covering a foreign key column", async () => {
+      await adapter.executeWriteQuery(`
+        CREATE TABLE child_expr_prefix (
+          id INTEGER PRIMARY KEY,
+          label TEXT,
+          org_id INTEGER,
+          dept_id INTEGER,
+          FOREIGN KEY (org_id, dept_id) REFERENCES parent_composite(org_id, dept_id)
+        )
+      `);
+      // Expression at seqno 0 shifts org_id, dept_id to seqno 1, 2 -> does NOT cover FK
+      await adapter.executeWriteQuery(
+        "CREATE INDEX idx_expr_first ON child_expr_prefix(lower(label), org_id, dept_id)",
+      );
+
+      await adapter.executeWriteQuery(`
+        CREATE TABLE child_col_prefix (
+          id INTEGER PRIMARY KEY,
+          label TEXT,
+          org_id INTEGER,
+          dept_id INTEGER,
+          FOREIGN KEY (org_id, dept_id) REFERENCES parent_composite(org_id, dept_id)
+        )
+      `);
+      // FK columns at seqno 0, 1 followed by expression at seqno 2 -> DOES cover FK
+      await adapter.executeWriteQuery(
+        "CREATE INDEX idx_col_first ON child_col_prefix(org_id, dept_id, lower(label))",
+      );
+
+      const res = (await tools.get("sqlite_detect_schema_risks")?.({
+        includeZeroRisk: true,
+      })) as SchemaRisksResponse;
+
+      expect(res.success).toBe(true);
+
+      const exprFirst = res.tables.find((t) => t.name === "child_expr_prefix");
+      expect(exprFirst?.unindexedForeignKeys).toEqual(["org_id", "dept_id"]);
+      expect(exprFirst?.riskScore).toBeGreaterThan(0);
+
+      const colFirst = res.tables.find((t) => t.name === "child_col_prefix");
+      expect(colFirst?.unindexedForeignKeys).toEqual([]);
+      expect(colFirst?.riskScore).toBe(0);
+    });
+
+    it("should not allow a temp table with the same name to shadow main table metadata or row counts", async () => {
+      await adapter.executeWriteQuery(`
+        CREATE TABLE shadow_victim (
+          id INTEGER PRIMARY KEY,
+          org_id INTEGER,
+          dept_id INTEGER,
+          FOREIGN KEY (org_id, dept_id) REFERENCES parent_composite(org_id, dept_id)
+        )
+      `);
+      await adapter.executeWriteQuery(
+        "INSERT INTO main.shadow_victim (id, org_id, dept_id) VALUES (1, null, null), (2, null, null)",
+      );
+
+      // Create a shadowing temp table with 1 column, no PK, no FK, and 5 rows
+      await adapter.executeWriteQuery(
+        "CREATE TEMP TABLE shadow_victim (only_col TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO temp.shadow_victim VALUES ('a'), ('b'), ('c'), ('d'), ('e')",
+      );
+
+      const res = (await tools.get("sqlite_detect_schema_risks")?.({
+        includeZeroRisk: true,
+      })) as SchemaRisksResponse;
+
+      expect(res.success).toBe(true);
+      const victim = res.tables.find((t) => t.name === "shadow_victim");
+      expect(victim).toBeDefined();
+      expect(victim?.rowCount).toBe(2);
+      expect(victim?.columnCount).toBe(3);
+      expect(victim?.hasPrimaryKey).toBe(true);
+      expect(victim?.foreignKeyCount).toBe(1);
+      expect(victim?.unindexedForeignKeys).toEqual(["org_id", "dept_id"]);
+    });
   });
 
   describe("sqlite_detect_bloat_risk", () => {
-    it("should not be poisoned by a temp.dbstat table and should exclude _mcp_* tables", async () => {
+    it("should not be poisoned by a temp.dbstat table or temp table row count shadowing and should exclude _mcp_* tables", async () => {
       await adapter.executeWriteQuery(
         "CREATE TABLE _mcp_migrations (id INTEGER PRIMARY KEY, version TEXT)",
       );
@@ -301,6 +380,14 @@ describe("Performance Part 3 Tools", () => {
       );
       await adapter.executeWriteQuery(
         "INSERT INTO bloat_target (payload) VALUES ('hello'), ('world')",
+      );
+
+      // Create a shadowing temp.bloat_target table with 5 rows
+      await adapter.executeWriteQuery(
+        "CREATE TEMP TABLE bloat_target (payload TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO temp.bloat_target VALUES ('1'), ('2'), ('3'), ('4'), ('5')",
       );
 
       // Create a malicious/shadowing temp.dbstat table with bogus schema/values
@@ -330,7 +417,7 @@ describe("Performance Part 3 Tools", () => {
   });
 
   describe("Code Mode positional arguments and aliases", () => {
-    it("should support boolean and number positional arguments for detectSchemaRisks and detectBloatRisk", async () => {
+    it("should support boolean, string-boolean, undefined placeholder, and number positional arguments for detectSchemaRisks and detectBloatRisk", async () => {
       await adapter.executeWriteQuery(
         "CREATE TABLE risky_nopk (a TEXT, b INTEGER)",
       );
@@ -341,6 +428,21 @@ describe("Performance Part 3 Tools", () => {
       )) as SchemaRisksResponse;
       expect(risksBool.success).toBe(true);
       expect(risksBool.tables.some((t) => t.riskScore === 0)).toBe(true);
+
+      // Single string-boolean arg -> { includeZeroRisk: "true" }
+      const risksStrBool = (await api.performance.detectSchemaRisks(
+        "true",
+      )) as SchemaRisksResponse;
+      expect(risksStrBool.success).toBe(true);
+      expect(risksStrBool.tables.some((t) => t.riskScore === 0)).toBe(true);
+
+      // Undefined first positional arg -> { includeZeroRisk: true }
+      const risksUndefBool = (await api.performance.detectSchemaRisks(
+        undefined,
+        true,
+      )) as SchemaRisksResponse;
+      expect(risksUndefBool.success).toBe(true);
+      expect(risksUndefBool.tables.some((t) => t.riskScore === 0)).toBe(true);
 
       // Multi-arg (limit, includeZeroRisk, excludeSystemTables) via alias
       const risksMulti = (await api.performance.schemaRisks(
@@ -355,6 +457,21 @@ describe("Performance Part 3 Tools", () => {
       const bloatBool = (await api.performance.bloat(true)) as BloatResponse;
       expect(bloatBool.success).toBe(true);
       expect(bloatBool.tables.length).toBeGreaterThan(0);
+
+      // Single string-boolean arg for bloat -> { includeZeroRisk: "true" }
+      const bloatStrBool = (await api.performance.detectBloatRisk(
+        "true",
+      )) as BloatResponse;
+      expect(bloatStrBool.success).toBe(true);
+      expect(bloatStrBool.tables.length).toBeGreaterThan(0);
+
+      // Undefined first positional arg for bloat -> { includeZeroRisk: true }
+      const bloatUndefBool = (await api.performance.detectBloatRisk(
+        undefined,
+        true,
+      )) as BloatResponse;
+      expect(bloatUndefBool.success).toBe(true);
+      expect(bloatUndefBool.tables.length).toBeGreaterThan(0);
 
       // Multi-arg (limit, includeZeroRisk, excludeSystemTables) for detectBloatRisk
       const bloatMulti = (await api.performance.detectBloatRisk(
