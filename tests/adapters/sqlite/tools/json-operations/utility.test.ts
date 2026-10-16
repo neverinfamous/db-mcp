@@ -715,7 +715,11 @@ describe("JSON Operations Tools - Utility", () => {
       );
       expect(verCheck.rows?.[0]?.["_version"]).toBe(2);
 
-      // NULL PK row via Code Mode normalize alias with positional outputFormat, conditions, and expectedVersion
+      // Multiple NULL PK rows via Code Mode normalize alias with positional outputFormat, conditions, and expectedVersion
+      await adapter.executeWriteQuery(`
+        INSERT INTO "dot.norm_tbl" ("pk.id", "my.doc", _version) VALUES
+        (NULL, '{"d": 1, "c": 2}', 1)
+      `);
       const api = new SqliteApi(adapter.getToolDefinitions());
       const cmRes = (await (
         api.json as Record<string, (...args: unknown[]) => Promise<unknown>>
@@ -731,8 +735,58 @@ describe("JSON Operations Tools - Utility", () => {
         unchanged: number;
       };
       expect(cmRes.success).toBe(true);
-      expect(cmRes.normalized).toBe(1);
+      expect(cmRes.normalized).toBe(2);
       expect(cmRes.unchanged).toBe(0);
+
+      const nullPkRows = await adapter.executeReadQuery(
+        'SELECT "my.doc" FROM "dot.norm_tbl" WHERE "pk.id" IS NULL ORDER BY _rowid_',
+      );
+      expect(nullPkRows.rows).toEqual([
+        { "my.doc": '{"x":2,"y":1}' },
+        { "my.doc": '{"c":2,"d":1}' },
+      ]);
+
+      // Invalid positional outputFormat string in Code Mode should fail with VALIDATION_ERROR, not COLUMN_NOT_FOUND
+      const cmInvalidFmt = (await api.json["normalizeColumn"]?.(
+        "dot.norm_tbl",
+        "my.doc",
+        "invalid_format",
+      )) as {
+        success: boolean;
+        code?: string;
+      };
+      expect(cmInvalidFmt.success).toBe(false);
+      expect(cmInvalidFmt.code).toBe("VALIDATION_ERROR");
+
+      // Keyless table with shadowed _rowid_ column should use unshadowed rowid alias without overwriting duplicate rows
+      await adapter.executeWriteQuery(`
+        CREATE TABLE shadow_rowid_norm (
+          _rowid_ TEXT,
+          doc TEXT
+        )
+      `);
+      await adapter.executeWriteQuery(`
+        INSERT INTO shadow_rowid_norm (_rowid_, doc) VALUES
+        ('same', '{"b": 1, "a": 2}'),
+        ('same', '{"d": 3, "c": 4}')
+      `);
+      const shadowRes = (await tools.get("sqlite_json_normalize_column")?.({
+        table: "shadow_rowid_norm",
+        column: "doc",
+      })) as {
+        success: boolean;
+        normalized: number;
+      };
+      expect(shadowRes.success).toBe(true);
+      expect(shadowRes.normalized).toBe(2);
+
+      const shadowRows = await adapter.executeReadQuery(
+        "SELECT rowid, doc FROM shadow_rowid_norm ORDER BY rowid",
+      );
+      expect(shadowRows.rows).toEqual([
+        { rowid: 1, doc: '{"a":2,"b":1}' },
+        { rowid: 2, doc: '{"c":4,"d":3}' },
+      ]);
     });
   });
 });

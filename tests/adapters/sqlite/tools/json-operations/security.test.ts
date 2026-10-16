@@ -465,5 +465,62 @@ describe("createJsonSecurityScanTool", () => {
     expect(types).toContain("sql_injection_pattern");
     expect(types).toContain("cmd_injection_pattern");
   });
+
+  it("should allow rowid/_rowid_/oid conditions without failing column validation and validate Code Mode positional sampleSize", async () => {
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery.mockImplementation((sql: string, params?: unknown[]) => {
+      if (sql.includes("pragma_table_list")) {
+        if (params?.includes("dot.scan_tbl")) {
+          return Promise.resolve({
+            rows: [{ schema: "main", name: "dot.scan_tbl" }],
+          });
+        }
+        return Promise.resolve({ rows: [] });
+      }
+      if (sql.includes("pragma_table_info") || sql.includes("pragma_table_xinfo")) {
+        // Only return "my_doc" column, NOT "rowid" or "_rowid_"
+        if (params?.includes("my_doc")) {
+          return Promise.resolve({ rows: [{ 1: 1, name: "my_doc", cid: 0 }] });
+        }
+        return Promise.resolve({ rows: [] });
+      }
+      return Promise.resolve({
+        rows: [{ json_data: '{"name": "Alice"}' }],
+      });
+    });
+
+    const tool = createJsonSecurityScanTool(adapter);
+    const rowidRes = (await tool.handler(
+      {
+        table: "dot.scan_tbl",
+        column: "my_doc",
+        conditions: [
+          { column: "rowid", operator: "=", value: 1 },
+          { column: "dot.scan_tbl._rowid_", operator: "=", value: 1 },
+        ],
+      },
+      ctx,
+    )) as any;
+    expect(rowidRes.success).toBe(true);
+    expect(rowidRes.scannedRows).toBe(1);
+
+    const { SqliteApi } = await import("../../../../../src/codemode/api.js");
+    const api = new SqliteApi([tool]);
+    const invalidSampleRes = (await api.json["securityScan"]?.(
+      "dot.scan_tbl",
+      "my_doc",
+      "abc",
+    )) as any;
+    expect(invalidSampleRes.success).toBe(false);
+    expect(invalidSampleRes.code).toBe("VALIDATION_ERROR");
+
+    const nanSampleRes = (await api.json["securityScan"]?.(
+      "dot.scan_tbl",
+      "my_doc",
+      "NaN",
+    )) as any;
+    expect(nanSampleRes.success).toBe(false);
+    expect(nanSampleRes.code).toBe("VALIDATION_ERROR");
+  });
 });
 

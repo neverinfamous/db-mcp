@@ -794,11 +794,12 @@ export function createJsonNormalizeColumnTool(
         }
 
         const tableTypeInfo = await adapter.executeReadQuery(
-          "SELECT type, schema FROM pragma_table_list WHERE LOWER(name) = LOWER(?) AND LOWER(schema) = LOWER(?)",
+          "SELECT type, schema, wr FROM pragma_table_list WHERE LOWER(name) = LOWER(?) AND LOWER(schema) = LOWER(?)",
           [tableName, schema],
         );
         const resolvedRow = tableTypeInfo.rows?.[0];
         const tableType = resolvedRow?.["type"];
+        const isWithoutRowid = Number(resolvedRow?.["wr"] ?? 0) === 1;
         if (tableType === "view") {
           throw new ValidationError(
             "Cannot normalize columns in a view",
@@ -883,11 +884,21 @@ export function createJsonNormalizeColumnTool(
           }
         }
 
-        // Fetch table info to check for primary keys
+        // Fetch table info to check for primary keys and unshadowed rowid aliases
         const tableInfo = await adapter.executeReadQuery(
           "SELECT * FROM pragma_table_info(?, ?)",
           [tableName, schema],
         );
+        const allColNamesLower = new Set(
+          (tableInfo.rows ?? [])
+            .filter((r) => typeof r["name"] === "string")
+            .map((r) => String(r["name"]).toLowerCase()),
+        );
+        const unshadowedRowid = !isWithoutRowid
+          ? (["_rowid_", "rowid", "oid"] as const).find(
+              (alias) => !allColNamesLower.has(alias),
+            )
+          : undefined;
         const pkColumns = (tableInfo.rows ?? [])
           .filter((r) => Number(r["pk"]) > 0)
           .sort((a, b) => Number(a["pk"]) - Number(b["pk"]))
@@ -895,13 +906,17 @@ export function createJsonNormalizeColumnTool(
 
         const useRowId = pkColumns.length === 0;
         const idColumns = useRowId
-          ? ["_rowid_"]
+          ? [unshadowedRowid ?? "_rowid_"]
           : pkColumns.map((c) => quoteSingleIdentifier(c));
         const selectCols = idColumns
           .map((c, i) => `${c} AS _id_${i}_`)
           .join(", ");
+        const rowidFallbackSelect =
+          !useRowId && unshadowedRowid !== undefined
+            ? `, ${unshadowedRowid} AS _mcp_rowid_`
+            : "";
 
-        let selectSql = `SELECT ${selectCols}, ${column} as raw_data, typeof(${column}) as raw_type, CASE WHEN ${isValidExpr} THEN json(${column}) ELSE NULL END as json_data, CASE WHEN ${isValidExpr} THEN 1 ELSE 0 END as is_valid, CASE WHEN ${isJsonbExpr} THEN 1 ELSE 0 END as is_jsonb FROM ${table}`;
+        let selectSql = `SELECT ${selectCols}${rowidFallbackSelect}, ${column} as raw_data, typeof(${column}) as raw_type, CASE WHEN ${isValidExpr} THEN json(${column}) ELSE NULL END as json_data, CASE WHEN ${isValidExpr} THEN 1 ELSE 0 END as is_valid, CASE WHEN ${isJsonbExpr} THEN 1 ELSE 0 END as is_jsonb FROM ${table}`;
         const whereClauses: string[] = [];
         if (normalizedConditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(
@@ -946,12 +961,21 @@ export function createJsonNormalizeColumnTool(
         let errorCount = 0;
         let firstError: string | undefined;
 
-        const updatesJsonb: { idValues: unknown[]; normalized: string }[] = [];
-        const updatesText: { idValues: unknown[]; normalized: string }[] = [];
+        const updatesJsonb: {
+          idValues: unknown[];
+          rowidFallback: unknown;
+          normalized: string;
+        }[] = [];
+        const updatesText: {
+          idValues: unknown[];
+          rowidFallback: unknown;
+          normalized: string;
+        }[] = [];
 
         // Normalize each row
         for (const row of selectResult.rows ?? []) {
           const idValues = idColumns.map((_, i) => row[`_id_${i}_`]);
+          const rowidFallback = row["_mcp_rowid_"];
           const rawData = row["raw_data"];
           const rawType = row["raw_type"];
           const jsonData = row["json_data"];
@@ -1010,9 +1034,9 @@ export function createJsonNormalizeColumnTool(
 
             if (wasModified || needsFormatChange || isTextButMismatched) {
               if (shouldOutputJsonb) {
-                updatesJsonb.push({ idValues, normalized });
+                updatesJsonb.push({ idValues, rowidFallback, normalized });
               } else {
-                updatesText.push({ idValues, normalized });
+                updatesText.push({ idValues, rowidFallback, normalized });
               }
             } else {
               unchangedCount++;
@@ -1030,7 +1054,11 @@ export function createJsonNormalizeColumnTool(
           input.expectedVersion !== undefined ? ", _version = _version + 1" : "";
 
         const executeBatch = async (
-          batchUpdates: { idValues: unknown[]; normalized: string }[],
+          batchUpdates: {
+            idValues: unknown[];
+            rowidFallback: unknown;
+            normalized: string;
+          }[],
           isJsonb: boolean,
         ): Promise<void> => {
           const BATCH_SIZE = 50;
@@ -1070,15 +1098,26 @@ export function createJsonNormalizeColumnTool(
               try {
                 const whereParts: string[] = [];
                 const whereBindParams: unknown[] = [];
-                idColumns.forEach((c, idx) => {
-                  const val = u.idValues[idx];
-                  if (val === null) {
-                    whereParts.push(`${c} IS NULL`);
-                  } else {
-                    whereParts.push(`${c} = ?`);
-                    whereBindParams.push(val);
-                  }
-                });
+                const rowHasNullId = u.idValues.some((v) => v === null);
+                if (
+                  rowHasNullId &&
+                  unshadowedRowid !== undefined &&
+                  u.rowidFallback !== undefined &&
+                  u.rowidFallback !== null
+                ) {
+                  whereParts.push(`${unshadowedRowid} = ?`);
+                  whereBindParams.push(u.rowidFallback);
+                } else {
+                  idColumns.forEach((c, idx) => {
+                    const val = u.idValues[idx];
+                    if (val === null) {
+                      whereParts.push(`${c} IS NULL`);
+                    } else {
+                      whereParts.push(`${c} = ?`);
+                      whereBindParams.push(val);
+                    }
+                  });
+                }
                 if (input.expectedVersion !== undefined) {
                   whereParts.push(`_version = ?`);
                   whereBindParams.push(input.expectedVersion);

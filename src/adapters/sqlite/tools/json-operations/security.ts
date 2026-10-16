@@ -23,7 +23,7 @@ import { validateColumnExists } from "../column-validation.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import { resolveAliases } from "../../types.js";
-import { resolveConditionsPolymorphism } from "./helpers.js";
+import { resolveConditionsPolymorphism, isRowidAlias } from "./helpers.js";
 import {
   resolveConvenienceTableTarget,
   validateConvenienceTableExists,
@@ -140,7 +140,9 @@ export function createJsonSecurityScanTool(
           for (const cond of input.conditions) {
             if (!cond.isExpression) {
               quoteTableColumn(cond.column, resolvedTarget.table);
-              await validateColumnExists(adapter, input.table, cond.column);
+              if (!isRowidAlias(cond.column, resolvedTarget.table)) {
+                await validateColumnExists(adapter, input.table, cond.column);
+              }
             }
           }
         }

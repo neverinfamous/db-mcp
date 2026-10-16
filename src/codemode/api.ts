@@ -4605,6 +4605,15 @@ function normalizeParams(
     (groupName === "json" && methodName === "scan") ||
     scopedKey === "json.scan"
   ) {
+    const isConditionStr = (s: string): boolean => {
+      const t = s.trim();
+      return (
+        t === "" ||
+        t.startsWith("{") ||
+        t.startsWith("[") ||
+        /[=<>!()]|\b(?:is|in|like|glob|between|and|or|not|null)\b/i.test(t)
+      );
+    };
     const dynamicMapping: string[] = ["table", "column"];
     const restKeys = ["sampleSize", "conditions"];
     for (let i = 2; i < args.length; i++) {
@@ -4612,8 +4621,8 @@ function normalizeParams(
       if (
         (typeof arg === "number" ||
           (typeof arg === "string" &&
-            arg.trim() !== "" &&
-            !isNaN(Number(arg)))) &&
+            (arg.trim() !== "" &&
+              (!isNaN(Number(arg)) || !isConditionStr(arg))))) &&
         !dynamicMapping.includes("sampleSize")
       ) {
         dynamicMapping.push("sampleSize");
@@ -4633,6 +4642,15 @@ function normalizeParams(
     (groupName === "json" && methodName === "normalize") ||
     scopedKey === "json.normalize"
   ) {
+    const isConditionStr = (s: string): boolean => {
+      const t = s.trim();
+      return (
+        t === "" ||
+        t.startsWith("{") ||
+        t.startsWith("[") ||
+        /[=<>!()]|\b(?:is|in|like|glob|between|and|or|not|null)\b/i.test(t)
+      );
+    };
     const dynamicMapping: string[] = ["table", "column"];
     const restKeys = ["outputFormat", "conditions", "expectedVersion"];
     for (let i = 2; i < args.length; i++) {
@@ -4651,6 +4669,12 @@ function normalizeParams(
         !dynamicMapping.includes("expectedVersion")
       ) {
         dynamicMapping.push("expectedVersion");
+      } else if (
+        typeof arg === "string" &&
+        !isConditionStr(arg) &&
+        !dynamicMapping.includes("outputFormat")
+      ) {
+        dynamicMapping.push("outputFormat");
       } else if (!dynamicMapping.includes("conditions")) {
         dynamicMapping.push("conditions");
       } else {
