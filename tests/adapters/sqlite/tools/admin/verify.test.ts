@@ -170,6 +170,30 @@ describe("createVerifyBackupTool", () => {
     expect(result.code).toBe("TRANSACTION_CONFLICT");
     expect(adapter.rawQuery).not.toHaveBeenCalled();
   });
+
+  it("should flag 0-byte empty backup file as invalid without attaching", async () => {
+    vi.mocked(fs.existsSync).mockReturnValue(true);
+    const statSpy = vi.spyOn(fs, "statSync").mockReturnValue({
+      isDirectory: () => false,
+      size: 0,
+    } as any);
+    try {
+      const adapter = createMockAdapter();
+      const tool = createVerifyBackupTool(adapter);
+      const result = (await tool.handler(
+        { sourcePath: "/tmp/empty.db" },
+        ctx,
+      )) as any;
+      expect(result.success).toBe(true);
+      expect(result.valid).toBe(false);
+      expect(result.integrity).toBe("errors_found");
+      expect(result.pageCount).toBe(0);
+      expect(result.messages?.[0]).toContain("empty (0 bytes)");
+      expect(adapter.rawQuery).not.toHaveBeenCalled();
+    } finally {
+      statSpy.mockRestore();
+    }
+  });
 });
 
 // =============================================================================

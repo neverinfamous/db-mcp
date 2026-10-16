@@ -176,10 +176,17 @@ export function resolveRestoreSourcePath(
         "FILE_NOT_FOUND",
       );
     }
-    if (fs.statSync(resolvedPath, { throwIfNoEntry: false })?.isDirectory()) {
+    const stat = fs.statSync(resolvedPath, { throwIfNoEntry: false });
+    if (stat?.isDirectory()) {
       throw new ValidationError(
         `Source path must be a file, not a directory: ${sourcePath}`,
         "FILE_NOT_FOUND",
+      );
+    }
+    if (stat?.size === 0) {
+      throw new ValidationError(
+        `Backup database file is empty (0 bytes): ${sourcePath}`,
+        "CORRUPT_BACKUP",
       );
     }
     return resolvedPath.replace(/'/g, "''");
@@ -210,10 +217,17 @@ export function resolveRestoreSourcePath(
       "FILE_NOT_FOUND",
     );
   }
-  if (fs.statSync(resolvedPath, { throwIfNoEntry: false })?.isDirectory()) {
+  const stat = fs.statSync(resolvedPath, { throwIfNoEntry: false });
+  if (stat?.isDirectory()) {
     throw new ValidationError(
       `Source path must be a file, not a directory: ${sourcePath}`,
       "FILE_NOT_FOUND",
+    );
+  }
+  if (stat?.size === 0) {
+    throw new ValidationError(
+      `Backup database file is empty (0 bytes): ${sourcePath}`,
+      "CORRUPT_BACKUP",
     );
   }
 
@@ -262,7 +276,7 @@ export async function restoreSystemTables(
 }
 
 /**
- * Copy shadow tables directly for contentless FTS5 virtual tables.
+ * Copy shadow tables directly for contentless or external-content FTS5 virtual tables.
  */
 export async function copyContentlessFts5ShadowTables(
   adapter: SqliteAdapter,
@@ -271,11 +285,23 @@ export async function copyContentlessFts5ShadowTables(
 ): Promise<void> {
   for (const suffix of ["data", "idx", "docsize", "config"]) {
     const shadow = quoteSingleIdentifier(`${tableName}_${suffix}`);
-    await adapter.rawQuery(`DELETE FROM main.${shadow}`, undefined);
-    await adapter.rawQuery(
-      `INSERT INTO main.${shadow} SELECT * FROM ${alias}.${shadow}`,
-      undefined,
-    );
+    if (suffix === "docsize") {
+      try {
+        await adapter.rawQuery(`DELETE FROM main.${shadow}`, undefined);
+        await adapter.rawQuery(
+          `INSERT INTO main.${shadow} SELECT * FROM ${alias}.${shadow}`,
+          undefined,
+        );
+      } catch {
+        // FTS5 tables created with columnsize=0 do not have a _docsize shadow table
+      }
+    } else {
+      await adapter.rawQuery(`DELETE FROM main.${shadow}`, undefined);
+      await adapter.rawQuery(
+        `INSERT INTO main.${shadow} SELECT * FROM ${alias}.${shadow}`,
+        undefined,
+      );
+    }
   }
 }
 

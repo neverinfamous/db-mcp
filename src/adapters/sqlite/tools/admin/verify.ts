@@ -69,6 +69,7 @@ export function createVerifyBackupTool(adapter: SqliteAdapter): ToolDefinition {
 
         let escapedPath: string;
         let resolvedPath: string;
+        let fileStat: fs.Stats | undefined;
         const allowedIoRoots = adapter.getAllowedIoRoots();
 
         if (allowedIoRoots !== undefined) {
@@ -86,9 +87,8 @@ export function createVerifyBackupTool(adapter: SqliteAdapter): ToolDefinition {
                 backupPath: input.backupPath,
               };
             }
-            if (
-              fs.statSync(resolvedPath, { throwIfNoEntry: false })?.isDirectory()
-            ) {
+            fileStat = fs.statSync(resolvedPath, { throwIfNoEntry: false });
+            if (fileStat?.isDirectory()) {
               return {
                 ...formatHandlerError(
                   new ValidationError(
@@ -139,9 +139,8 @@ export function createVerifyBackupTool(adapter: SqliteAdapter): ToolDefinition {
             };
           }
 
-          if (
-            fs.statSync(resolvedPath, { throwIfNoEntry: false })?.isDirectory()
-          ) {
+          fileStat = fs.statSync(resolvedPath, { throwIfNoEntry: false });
+          if (fileStat?.isDirectory()) {
             return {
               ...formatHandlerError(
                 new ValidationError(
@@ -169,6 +168,18 @@ export function createVerifyBackupTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         assertNoActiveTransaction(adapter, "verify");
+
+        if (fileStat?.size === 0) {
+          return {
+            success: true,
+            valid: false,
+            pageCount: 0,
+            pageSize: 0,
+            integrity: "errors_found" as const,
+            messages: ["Backup database file is empty (0 bytes)"],
+            backupPath: input.backupPath,
+          };
+        }
 
         const alias = `backup_verify_${crypto.randomUUID().replace(/-/g, "")}`;
         

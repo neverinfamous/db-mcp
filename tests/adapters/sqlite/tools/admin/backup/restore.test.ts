@@ -490,4 +490,64 @@ describe("restore - successful flow", () => {
     expect(adapter.executeScript).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO main."wor" ("id", "commit")'));
     expect(adapter.rawQuery).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO main."fts_cl_data"'), undefined);
   });
+
+  it("should handle empty column names, trailing line comments, path aliases, and FTS5 columnsize=0", async () => {
+    vi.mocked(fs.existsSync).mockReturnValue(true);
+    const adapter = createMockAdapter(true);
+    adapter.rawQuery.mockImplementation((sql: string) => {
+      if (sql.includes("_docsize")) {
+        return Promise.reject(new Error("no such table: main.fts_cs0_docsize"));
+      }
+      return Promise.resolve({ rows: [] });
+    });
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("integrity_check")) return Promise.resolve({ rows: [{ integrity_check: "ok" }] });
+      if (sql.includes("table_xinfo('empty_col_tbl')")) {
+        return Promise.resolve({ rows: [{ name: "id", hidden: 0 }, { name: "", hidden: 0 }] });
+      }
+      if (sql.includes("backup_source") && sql.includes("type='table'") && sql.includes("NOT LIKE")) {
+        return Promise.resolve({
+          rows: [
+            { name: "empty_col_tbl", sql: `CREATE TABLE empty_col_tbl (id INT, "" TEXT) -- table comment` },
+            { name: "fts_cs0", sql: `CREATE VIRTUAL TABLE fts_cs0 USING fts5(body, content='', columnsize=0)` },
+            { name: "fts_ext", sql: `CREATE VIRTUAL TABLE fts_ext USING fts5(body, content='empty_col_tbl', content_rowid='id')` },
+          ],
+        });
+      }
+      return Promise.resolve({ rows: [] });
+    });
+    const tool = createRestoreTool(adapter);
+    const result = (await tool.handler({ backupPath: "/tmp/backup.db" }, ctx)) as any;
+    expect(result.success).toBe(true);
+    expect(result.skippedTables).toBeUndefined();
+    expect(adapter.executeScript).toHaveBeenCalledWith(
+      expect.stringContaining('INSERT INTO main."empty_col_tbl" (rowid, "id", "") SELECT rowid, "id", ""'),
+    );
+    expect(adapter.rawQuery).toHaveBeenCalledWith(
+      expect.stringContaining('INSERT INTO main."fts_cs0_config"'),
+      undefined,
+    );
+    expect(adapter.rawQuery).toHaveBeenCalledWith(
+      expect.stringContaining('INSERT INTO main."fts_ext_data"'),
+      undefined,
+    );
+  });
+
+  it("should reject 0-byte empty backup file with CORRUPT_BACKUP", async () => {
+    vi.mocked(fs.existsSync).mockReturnValue(true);
+    const statSpy = vi.spyOn(fs, "statSync").mockReturnValue({
+      isDirectory: () => false,
+      size: 0,
+    } as any);
+    try {
+      const adapter = createMockAdapter(true);
+      const tool = createRestoreTool(adapter);
+      const result = (await tool.handler({ sourcePath: "/tmp/empty.db" }, ctx)) as any;
+      expect(result.success).toBe(false);
+      expect(result.code).toBe("CORRUPT_BACKUP");
+    } finally {
+      statSpy.mockRestore();
+    }
+  });
 });
+

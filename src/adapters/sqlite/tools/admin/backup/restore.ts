@@ -23,6 +23,8 @@ import {
   resolveRestoreSourcePath,
   restoreSystemTables,
   copyContentlessFts5ShadowTables,
+  quoteColumnIdentifier,
+  hasTrailingLineComment,
 } from "./restore-helpers.js";
 
 /**
@@ -247,11 +249,11 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
 
               // Read-only virtual tables (like csv) do not support or need data insertion
               if (moduleName !== "csv") {
-                const isContentlessFts5 =
+                const isContentFts5 =
                   moduleName === "fts5" &&
-                  /\bcontent\s*=\s*(?:''|"")/i.test(createSql);
+                  /\bcontent\s*=\s*(?:'(?:[^']|'')*'|"[^"]*")/i.test(createSql);
 
-                if (isContentlessFts5) {
+                if (isContentFts5) {
                   await copyContentlessFts5ShadowTables(
                     adapter,
                     alias,
@@ -264,7 +266,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
                   );
                   const validColumns = (xinfoResult.rows ?? [])
                     .filter((col) => col["hidden"] === 0)
-                    .map((col) => quoteSingleIdentifier(rowString(col, "name")));
+                    .map((col) => quoteColumnIdentifier(rowString(col, "name")));
 
                   if (validColumns.length > 0) {
                     const cols = validColumns.join(", ");
@@ -306,8 +308,9 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
               continue;
             }
 
+            const tableTerm = hasTrailingLineComment(createSql) ? "\n;" : ";";
             tablesScript += `DROP TABLE IF EXISTS main.${quotedName};\n`;
-            tablesScript += `${createSql};\n`;
+            tablesScript += `${createSql}${tableTerm}\n`;
 
             const escapedTableName = tableName.replace(/'/g, "''");
             const xinfoResult = await adapter.executeQuery(
@@ -317,7 +320,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
               .filter((col) => col["hidden"] === 0)
               .map((col) => rowString(col, "name"));
             const validColumns = rawColumnNames.map((name) =>
-              quoteSingleIdentifier(name),
+              quoteColumnIdentifier(name),
             );
 
             const cleanSql = stripSqlCommentsAndLiterals(createSql, false);
@@ -365,7 +368,8 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
             if (!createSql) continue;
             try {
               validateDdl(createSql, "index", name);
-              await adapter.executeScript(`${createSql};`);
+              const idxTerm = hasTrailingLineComment(createSql) ? "\n;" : ";";
+              await adapter.executeScript(`${createSql}${idxTerm}`);
             } catch (e: unknown) {
               skippedTables.push(
                 `${name} (Index error: ${e instanceof Error ? e.message : String(e).substring(0, 50)})`,
@@ -391,8 +395,9 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
             const quotedViewName = quoteSingleIdentifier(viewName);
             try {
               validateDdl(createSql, "view", viewName);
+              const viewTerm = hasTrailingLineComment(createSql) ? "\n;" : ";";
               await adapter.executeScript(
-                `DROP VIEW IF EXISTS main.${quotedViewName};\n${createSql};`,
+                `DROP VIEW IF EXISTS main.${quotedViewName};\n${createSql}${viewTerm}`,
               );
             } catch (e: unknown) {
               skippedTables.push(
@@ -416,8 +421,9 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
             try {
               validateDdl(createSql, "trigger", name, input.allowTriggers);
               const quotedTriggerName = quoteSingleIdentifier(name);
+              const trigTerm = hasTrailingLineComment(createSql) ? "\n;" : ";";
               await adapter.executeScript(
-                `DROP TRIGGER IF EXISTS main.${quotedTriggerName};\n${createSql};`,
+                `DROP TRIGGER IF EXISTS main.${quotedTriggerName};\n${createSql}${trigTerm}`,
               );
             } catch (e: unknown) {
               skippedTables.push(

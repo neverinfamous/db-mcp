@@ -40,20 +40,73 @@ const coerceBoolean = (val: unknown): unknown => {
   return val;
 };
 
-export const RestoreSchema = z.object({
-  sourcePath: z.string().trim().min(1, "Source path cannot be empty").max(1024, "Path exceeds maximum allowed length of 1024 characters").describe("Path to backup file to restore from"),
-  allowTriggers: z.preprocess(coerceBoolean, z
-    .boolean()
-    .optional()
-    .default(false)
-    .describe(
-      "If true, allows triggers in the backup file to be restored. This is a security risk if the backup file is untrusted.",
-    )),
-}).strict();
+const restorePathField = z
+  .string()
+  .trim()
+  .min(1, "Source path cannot be empty")
+  .max(1024, "Path exceeds maximum allowed length of 1024 characters");
 
-export const VerifyBackupSchema = z.object({
-  backupPath: z.string().trim().min(1, "Backup path cannot be empty").max(1024, "Path exceeds maximum allowed length of 1024 characters").describe("Path to backup file to verify"),
-}).strict();
+export const RestoreSchema = z.preprocess(
+  (val) =>
+    resolveAliases(val, {
+      backupPath: "sourcePath",
+      targetPath: "sourcePath",
+      outputPath: "sourcePath",
+      filePath: "sourcePath",
+      filepath: "sourcePath",
+      path: "sourcePath",
+    }),
+  z
+    .object({
+      sourcePath: restorePathField.describe("Path to backup file to restore from"),
+      backupPath: restorePathField.optional().describe("Alias for sourcePath"),
+      targetPath: restorePathField.optional().describe("Alias for sourcePath"),
+      outputPath: restorePathField.optional().describe("Alias for sourcePath"),
+      filePath: restorePathField.optional().describe("Alias for sourcePath"),
+      filepath: restorePathField.optional().describe("Alias for sourcePath"),
+      path: restorePathField.optional().describe("Alias for sourcePath"),
+      allowTriggers: z.preprocess(
+        coerceBoolean,
+        z
+          .boolean()
+          .optional()
+          .default(false)
+          .describe(
+            "If true, allows triggers in the backup file to be restored. This is a security risk if the backup file is untrusted.",
+          ),
+      ),
+    })
+    .strict(),
+);
+
+const verifyPathField = z
+  .string()
+  .trim()
+  .min(1, "Backup path cannot be empty")
+  .max(1024, "Path exceeds maximum allowed length of 1024 characters");
+
+export const VerifyBackupSchema = z.preprocess(
+  (val) =>
+    resolveAliases(val, {
+      sourcePath: "backupPath",
+      targetPath: "backupPath",
+      outputPath: "backupPath",
+      filePath: "backupPath",
+      filepath: "backupPath",
+      path: "backupPath",
+    }),
+  z
+    .object({
+      backupPath: verifyPathField.describe("Path to backup file to verify"),
+      sourcePath: verifyPathField.optional().describe("Alias for backupPath"),
+      targetPath: verifyPathField.optional().describe("Alias for backupPath"),
+      outputPath: verifyPathField.optional().describe("Alias for backupPath"),
+      filePath: verifyPathField.optional().describe("Alias for backupPath"),
+      filepath: verifyPathField.optional().describe("Alias for backupPath"),
+      path: verifyPathField.optional().describe("Alias for backupPath"),
+    })
+    .strict(),
+);
 
 const attachedAliasFieldSchema = z
   .string()
