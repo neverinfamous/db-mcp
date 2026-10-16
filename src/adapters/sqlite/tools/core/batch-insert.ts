@@ -7,6 +7,7 @@ import { write } from "../../../../utils/annotations.js";
 import {
   formatHandlerError,
   ValidationError,
+  ConflictError,
 } from "../../../../utils/errors/index.js";
 import { resolveAliases } from "../../types.js";
 
@@ -15,20 +16,14 @@ import {
   WriteQueryOutputSchema,
 } from "../../schemas/core.js";
 import {
-  quoteConvenienceTable,
+  resolveConvenienceTableTarget,
   validateConvenienceTableExists,
 } from "./convenience-schemas.js";
-import {
-  quoteSingleIdentifier,
-  unquoteIdentifier,
-} from "../../../../utils/identifiers.js";
+import { quoteTableColumn } from "./convenience.js";
+import { unquoteIdentifier } from "../../../../utils/identifiers.js";
 import { normalizeBindValue as normalizeValue } from "./bind-values.js";
 
 let batchSavepointCounter = 0;
-
-function quoteColumn(col: string): string {
-  return quoteSingleIdentifier(unquoteIdentifier(col));
-}
 
 /**
  * Execute a batch insert
@@ -45,7 +40,15 @@ export function createBatchInsertTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       let input;
       try {
-        const aliasedParams = resolveAliases(params, { tableName: "table" });
+        const aliasedParams = resolveAliases(params, {
+          tableName: "table",
+          name: "table",
+          data: "rows",
+          values: "rows",
+          items: "rows",
+          records: "rows",
+          conflictAction: "onConflict",
+        });
         const parsed = BatchInsertSchema.parse(aliasedParams);
         input = {
           ...parsed,
@@ -58,6 +61,45 @@ export function createBatchInsertTool(adapter: SqliteAdapter): ToolDefinition {
       const validationError = await validateConvenienceTableExists(adapter, input.table);
       if (validationError) return { ...validationError, rowsAffected: 0 };
 
+      let target: { safeTable: string; schema: string; table: string };
+      try {
+        target = await resolveConvenienceTableTarget(adapter, input.table);
+      } catch (error: unknown) {
+        return { ...formatHandlerError(error), rowsAffected: 0 };
+      }
+      const { safeTable, schema, table } = target;
+
+      if (input.onConflict === "REPLACE") {
+        try {
+          const pragmaCheck = await adapter.executeReadQuery(
+            `SELECT * FROM pragma_table_info(?, ?)`,
+            [table, schema],
+          );
+          const isVersioned = (pragmaCheck.rows ?? []).some(
+            (col: Record<string, unknown>) =>
+              String(col["name"]).toLowerCase() === "_version",
+          );
+          if (isVersioned) {
+            return {
+              ...formatHandlerError(
+                new ConflictError(
+                  `onConflict: 'REPLACE' cannot be used on versioned table '${input.table}' because REPLACE overwrites rows without OCC validation. Use sqlite_upsert with expectedVersion instead.`,
+                  "CONFLICT_ERROR",
+                  {
+                    conflictType: "missing_expected_version",
+                    suggestion:
+                      "Use sqlite_upsert with conflictColumns and expectedVersion to safely update versioned tables.",
+                  },
+                ),
+              ),
+              rowsAffected: 0,
+            };
+          }
+        } catch {
+          // Ignore pragma errors
+        }
+      }
+
       if (input.rows.length === 0) {
         const response: { success: boolean; rowsAffected: number; rows?: Record<string, unknown>[] } = { success: true, rowsAffected: 0 };
         if (input.returning !== undefined && input.returning !== false) {
@@ -66,39 +108,66 @@ export function createBatchInsertTool(adapter: SqliteAdapter): ToolDefinition {
         return response;
       }
 
-      const rowGroups = new Map<string, { columns: string[], rows: Record<string, unknown>[] }>();
+      const rowGroups = new Map<
+        string,
+        {
+          columnsLower: string[];
+          safeColumns: string[];
+          rows: Record<string, unknown>[];
+        }
+      >();
 
-      for (const row of input.rows) {
-        const rowCols: string[] = [];
-        for (const k in row) {
-          if (k.toLowerCase() === "_version") {
-            return {
-              ...formatHandlerError(new ValidationError("Cannot manually insert _version column. It is managed automatically by OCC triggers.")),
-              rowsAffected: 0,
-            };
-          }
-          if (row[k] !== undefined) {
-            rowCols.push(k);
-          }
-        }
-        
-        if (rowCols.length === 0) {
-          return {
-            ...formatHandlerError(new ValidationError("Rows must contain at least one column to insert.")),
-            rowsAffected: 0,
-          };
-        }
+      try {
+        for (const row of input.rows) {
+          const normalizedRow: Record<string, unknown> = {};
+          const colMeta: { lower: string; safeCol: string }[] = [];
+          const seenLower = new Set<string>();
 
-        rowCols.sort();
-        const signature = JSON.stringify(rowCols);
-        
-        if (!rowGroups.has(signature)) {
-          rowGroups.set(signature, { columns: rowCols, rows: [] });
+          for (const k of Object.keys(row)) {
+            const safeCol = quoteTableColumn(k, table);
+            const canonicalLower = unquoteIdentifier(safeCol).toLowerCase();
+            if (canonicalLower === "_version") {
+              throw new ValidationError(
+                "Cannot manually insert _version column. It is managed automatically by OCC triggers.",
+              );
+            }
+            if (seenLower.has(canonicalLower)) {
+              throw new ValidationError(
+                `Duplicate column '${k}' in batch insert row`,
+              );
+            }
+            seenLower.add(canonicalLower);
+            if (row[k] !== undefined) {
+              normalizedRow[canonicalLower] = row[k];
+              colMeta.push({ lower: canonicalLower, safeCol });
+            }
+          }
+
+          if (colMeta.length === 0) {
+            throw new ValidationError(
+              "Rows must contain at least one column to insert.",
+            );
+          }
+
+          colMeta.sort((a, b) => a.lower.localeCompare(b.lower));
+          const columnsLower = colMeta.map((m) => m.lower);
+          const safeColumns = colMeta.map((m) => m.safeCol);
+          const signature = JSON.stringify(columnsLower);
+
+          if (!rowGroups.has(signature)) {
+            rowGroups.set(signature, {
+              columnsLower,
+              safeColumns,
+              rows: [],
+            });
+          }
+          const group = rowGroups.get(signature);
+          if (group) {
+            group.rows.push(normalizedRow);
+          }
         }
-        const group = rowGroups.get(signature);
-        if (group) {
-          group.rows.push(row);
-        }
+      } catch (error: unknown) {
+        return { ...formatHandlerError(error), rowsAffected: 0 };
       }
 
       let totalRowsAffected = 0;
@@ -109,14 +178,17 @@ export function createBatchInsertTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         await adapter.executeWriteQuery(`SAVEPOINT ${savepointName}`);
 
-        const safeTable = await quoteConvenienceTable(adapter, input.table);
+        const conflictClause =
+          input.onConflict !== undefined ? ` OR ${input.onConflict}` : "";
 
         for (const group of rowGroups.values()) {
-          const { columns, rows } = group;
-          const safeColumns = columns.map(quoteColumn);
+          const { columnsLower, safeColumns, rows } = group;
 
           const MAX_VARIABLES = 30000;
-          const chunkSize = Math.max(1, Math.floor(MAX_VARIABLES / columns.length));
+          const chunkSize = Math.max(
+            1,
+            Math.floor(MAX_VARIABLES / columnsLower.length),
+          );
 
           for (let i = 0; i < rows.length; i += chunkSize) {
             const chunk = rows.slice(i, i + chunkSize);
@@ -125,32 +197,34 @@ export function createBatchInsertTool(adapter: SqliteAdapter): ToolDefinition {
 
             for (const row of chunk) {
               const rowValueGroup: string[] = [];
-              for (const col of columns) {
+              for (const colLower of columnsLower) {
                 rowValueGroup.push("?");
-                chunkQueryParams.push(normalizeValue(row[col]));
+                chunkQueryParams.push(normalizeValue(row[colLower]));
               }
               valueGroups.push(`(${rowValueGroup.join(", ")})`);
             }
 
-          let sql = `INSERT INTO ${safeTable} (${safeColumns.join(", ")}) VALUES ${valueGroups.join(", ")}`;
+            let sql = `INSERT${conflictClause} INTO ${safeTable} (${safeColumns.join(", ")}) VALUES ${valueGroups.join(", ")}`;
 
-          if (input.returning !== undefined && input.returning !== false) {
-            if (input.returning === true) {
-              sql += ` RETURNING *`;
-            } else if (
-              Array.isArray(input.returning) &&
-              input.returning.length > 0
-            ) {
-              const safeReturning = input.returning.map(c => c === "*" ? "*" : quoteColumn(c));
-              sql += ` RETURNING ${safeReturning.join(", ")}`;
+            if (input.returning !== undefined && input.returning !== false) {
+              if (input.returning === true) {
+                sql += ` RETURNING *`;
+              } else if (
+                Array.isArray(input.returning) &&
+                input.returning.length > 0
+              ) {
+                const safeReturning = input.returning.map((c) =>
+                  c === "*" ? "*" : quoteTableColumn(c, table),
+                );
+                sql += ` RETURNING ${safeReturning.join(", ")}`;
+              }
             }
-          }
 
-          const result = await adapter.executeWriteQuery(sql, chunkQueryParams);
-          totalRowsAffected += result.rowsAffected ?? 0;
-          if (result.rows) allRows.push(...result.rows);
-          executionTimeMs += result.executionTimeMs ?? 0;
-        }
+            const result = await adapter.executeWriteQuery(sql, chunkQueryParams);
+            totalRowsAffected += result.rowsAffected ?? 0;
+            if (result.rows) allRows.push(...result.rows);
+            executionTimeMs += result.executionTimeMs ?? 0;
+          }
         }
 
         await adapter.executeWriteQuery(`RELEASE SAVEPOINT ${savepointName}`);

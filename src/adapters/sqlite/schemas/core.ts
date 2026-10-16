@@ -174,80 +174,128 @@ export const WriteQuerySchema = z.preprocess(
 export type ReadQueryInput = z.infer<typeof ReadQuerySchema>;
 export type WriteQueryInput = z.infer<typeof WriteQuerySchema>;
 
+const coerceReturning = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    const trimmed = val.trim();
+    const lower = trimmed.toLowerCase();
+    if (lower === "true") return true;
+    if (lower === "false") return false;
+    if (trimmed !== "") return [val];
+  }
+  return coerceBoolean(val);
+};
+
 export const UpsertSchema = z.preprocess(
-  (val) => resolveAliases(val, { tableName: "table", values: "data", conflictColumn: "conflictColumns", updateColumn: "updateColumns" }),
+  (val) =>
+    resolveAliases(val, {
+      tableName: "table",
+      name: "table",
+      values: "data",
+      row: "data",
+      record: "data",
+      item: "data",
+      conflictColumn: "conflictColumns",
+      onConflict: "conflictColumns",
+      updateColumn: "updateColumns",
+      version: "expectedVersion",
+    }),
   z.object({
     table: z.string().min(1, "Table name is required").describe("Table name"),
     tableName: z.string().optional().describe("Alias for table"),
-  data: z
-    .record(z.string(), z.unknown())
-    .describe("Column-value pairs to insert"),
-  values: z
-    .record(z.string(), z.unknown())
-    .optional()
-    .describe("Alias for data"),
-  conflictColumns: z
-    .union([z.array(z.string()), z.string()])
-    .optional()
-    .describe(
-      "Columns that form the unique constraint (ON CONFLICT). If omitted, falls back to INSERT OR REPLACE.",
-    ),
-  conflictColumn: z
-    .union([z.string(), z.array(z.string())])
-    .optional()
-    .describe("Alias for conflictColumns"),
-  updateColumns: z
-    .union([z.array(z.string()), z.string()])
-    .optional()
-    .describe(
-      "Columns to update on conflict (default: all except conflict columns). Only used if conflictColumns is provided.",
-    ),
-  updateColumn: z
-    .union([z.string(), z.array(z.string())])
-    .optional()
-    .describe("Alias for updateColumns"),
-  returning: z.preprocess(
-    coerceBoolean,
-    z.union([z.boolean(), z.array(z.string())]).optional()
-  ).describe("Columns to return, or true for all columns"),
-  expectedVersion: z.preprocess(
-    coerceNumber,
-    z
-      .number()
-      .refine((n) => Number.isInteger(n), { message: "Must be an integer" })
-      .refine((n) => n >= 1, {
-        message: "expectedVersion must be at least 1",
-      })
-      .refine(
-        (n) => Number.isSafeInteger(n) && n < Number.MAX_SAFE_INTEGER,
-        {
-          message:
-            "expectedVersion must be a safe integer less than MAX_SAFE_INTEGER",
-        },
+    data: z
+      .record(z.string(), z.unknown())
+      .describe("Column-value pairs to insert"),
+    values: z
+      .record(z.string(), z.unknown())
+      .optional()
+      .describe("Alias for data"),
+    conflictColumns: z
+      .union([z.array(z.string()), z.string()])
+      .optional()
+      .describe(
+        "Columns that form the unique constraint (ON CONFLICT). If omitted, falls back to INSERT OR REPLACE.",
+      ),
+    conflictColumn: z
+      .union([z.string(), z.array(z.string())])
+      .optional()
+      .describe("Alias for conflictColumns"),
+    updateColumns: z
+      .union([z.array(z.string()), z.string()])
+      .optional()
+      .describe(
+        "Columns to update on conflict (default: all except conflict columns). Only used if conflictColumns is provided.",
+      ),
+    updateColumn: z
+      .union([z.string(), z.array(z.string())])
+      .optional()
+      .describe("Alias for updateColumns"),
+    returning: z
+      .preprocess(
+        coerceReturning,
+        z.union([z.boolean(), z.array(z.string())]).optional(),
       )
-      .optional(),
-  ).describe(
-    "Expected _version value for optimistic concurrency control. Requires conflictColumns and a versioned table.",
-  ),
-}));
+      .describe("Columns to return, or true for all columns"),
+    expectedVersion: z
+      .preprocess(
+        coerceNumber,
+        z
+          .number()
+          .refine((n) => Number.isInteger(n), { message: "Must be an integer" })
+          .refine((n) => n >= 0, {
+            message: "expectedVersion must be at least 0",
+          })
+          .refine(
+            (n) => Number.isSafeInteger(n) && n < Number.MAX_SAFE_INTEGER,
+            {
+              message:
+                "expectedVersion must be a safe integer less than MAX_SAFE_INTEGER",
+            },
+          )
+          .optional(),
+      )
+      .describe(
+        "Expected _version value for optimistic concurrency control (0 expects a new row insert). Requires conflictColumns and a versioned table.",
+      ),
+  }),
+);
 
 // =============================================================================
 // BatchInsert Schema
 // =============================================================================
 
 export const BatchInsertSchema = z.preprocess(
-  (val) => resolveAliases(val, { tableName: "table" }),
+  (val) =>
+    resolveAliases(val, {
+      tableName: "table",
+      name: "table",
+      data: "rows",
+      values: "rows",
+      items: "rows",
+      records: "rows",
+      conflictAction: "onConflict",
+    }),
   z.object({
     table: z.string().min(1, "Table name is required").describe("Table name"),
     tableName: z.string().optional().describe("Alias for table"),
-  rows: z
-    .array(z.record(z.string(), z.unknown()))
-    .describe("Array of row objects to insert"),
-  returning: z.preprocess(
-    coerceBoolean,
-    z.union([z.boolean(), z.array(z.string())]).optional()
-  ).describe("Columns to return, or true for all columns"),
-}));
+    rows: z
+      .array(z.record(z.string(), z.unknown()))
+      .describe("Array of row objects to insert"),
+    onConflict: z
+      .preprocess(
+        (val) => (typeof val === "string" ? val.trim().toUpperCase() : val),
+        z.enum(["ABORT", "FAIL", "IGNORE", "REPLACE", "ROLLBACK"]).optional(),
+      )
+      .describe(
+        "Conflict resolution strategy (ABORT, FAIL, IGNORE, REPLACE, or ROLLBACK)",
+      ),
+    returning: z
+      .preprocess(
+        coerceReturning,
+        z.union([z.boolean(), z.array(z.string())]).optional(),
+      )
+      .describe("Columns to return, or true for all columns"),
+  }),
+);
 
 const preprocessFilterParams = (
   val: unknown,

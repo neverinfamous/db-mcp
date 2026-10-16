@@ -4938,6 +4938,44 @@ function normalizeParams(
         "schema",
       ];
     }
+  } else if (methodName === "batchInsert" || scopedKey === "core.batchInsert") {
+    if (
+      typeof args[2] === "string" &&
+      /^(?:ABORT|FAIL|IGNORE|REPLACE|ROLLBACK)$/i.test(args[2].trim())
+    ) {
+      effectiveParamMapping = ["table", "rows", "onConflict", "returning"];
+    }
+  } else if (methodName === "upsert" || scopedKey === "core.upsert") {
+    if (typeof args[2] === "boolean") {
+      effectiveParamMapping = ["table", "data", "returning", "expectedVersion"];
+    } else if (typeof args[2] === "number") {
+      effectiveParamMapping = ["table", "data", "expectedVersion", "returning"];
+    } else if (typeof args[3] === "boolean") {
+      effectiveParamMapping = [
+        "table",
+        "data",
+        "conflictColumns",
+        "returning",
+        "expectedVersion",
+      ];
+    } else if (typeof args[3] === "number") {
+      effectiveParamMapping = [
+        "table",
+        "data",
+        "conflictColumns",
+        "expectedVersion",
+        "returning",
+      ];
+    } else if (typeof args[4] === "number") {
+      effectiveParamMapping = [
+        "table",
+        "data",
+        "conflictColumns",
+        "updateColumns",
+        "expectedVersion",
+        "returning",
+      ];
+    }
   }
 
   let posCount = 0;
@@ -5030,7 +5068,13 @@ function normalizeParams(
           scopedKey === "core.upsert")
       ) {
         if (
-          ("data" in arg || "values" in arg || "set" in arg || "updates" in arg) &&
+          ("data" in arg ||
+            "values" in arg ||
+            "row" in arg ||
+            "record" in arg ||
+            "item" in arg ||
+            "set" in arg ||
+            "updates" in arg) &&
           ("conditions" in arg ||
             "condition" in arg ||
             "filter" in arg ||
@@ -5042,6 +5086,10 @@ function normalizeParams(
             "conflictColumns" in arg ||
             "conflict_columns" in arg ||
             "conflictColumn" in arg ||
+            "updateColumns" in arg ||
+            "update_columns" in arg ||
+            "updateColumn" in arg ||
+            "returning" in arg ||
             "rowId" in arg ||
             "row_id" in arg)
         ) {

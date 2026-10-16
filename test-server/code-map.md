@@ -200,6 +200,8 @@ Files that provide shared logic but do **not** register tools:
 
 | File                             | Purpose                                                                                                                                                                    |
 | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `core/convenience.ts`            | Exports `quoteTableColumn()`, `normalizeConvenienceConditions()`, `createCountTool()`, `createExistsTool()`, `createTruncateTool()`, and re-exports `createUpsertTool()` (`core/upsert.ts`) and `createBatchInsertTool()` (`core/batch-insert.ts`) |
+| `core/bind-values.ts`            | Shared parameter-binding normalization (`normalizeBindValue()`) rejecting non-finite numbers (`NaN`/`Infinity`), invalid `Date`s, malformed `Buffer` payloads, and circular objects |
 | `core/tables.ts`                 | Also exports `isSpatialiteSystemTable()`, `isSpatialiteSystemView()`, `isSpatialiteSystemIndex()` — used by core + introspection tools for `excludeSystemTables` filtering |
 | `column-validation.ts`           | `validateColumnExists()`, `validateTableExists()` — used by geo, stats, text, FTS, window, json                                                                            |
 | `json-operations/helpers.ts`     | Shared JSON query/aggregation helpers (`resolveConditionsPolymorphism`, `validateJsonKeysPath`, `validateJsonEachPath`, `isRowidAlias`, `resolveAndValidateGroupColumn`) |

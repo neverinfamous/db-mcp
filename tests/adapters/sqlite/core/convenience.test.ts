@@ -73,6 +73,104 @@ describe("Core Tools - Convenience", () => {
       expect(resUnquoted.success).toBe(true);
       expect(resUnquoted.rows?.[0]?.["my-name"]).toBe("B");
     });
+
+    it("should support onConflict strategies, table-qualified columns, aliases, and reject quoted _version, duplicate columns, and non-finite numbers", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE batch_conflict (id INTEGER PRIMARY KEY, name TEXT UNIQUE, val REAL)",
+      );
+
+      // Initial insert using aliases (name, data, returning string)
+      const resInit = (await tools.get("sqlite_batch_insert")?.({
+        name: "batch_conflict",
+        data: [
+          { "batch_conflict.id": 1, "batch_conflict.name": "Alice", val: 10 },
+          { id: 2, name: "Bob", val: 20 },
+        ],
+        returning: "batch_conflict.id",
+      })) as { success: boolean; rowsAffected: number; rows?: Record<string, unknown>[] };
+      expect(resInit.success).toBe(true);
+      expect(resInit.rowsAffected).toBe(2);
+      expect(resInit.rows).toEqual([{ id: 1 }, { id: 2 }]);
+
+      // onConflict: IGNORE skips duplicate id=1 and inserts id=3
+      const resIgnore = (await tools.get("sqlite_batch_insert")?.({
+        table: "batch_conflict",
+        rows: [
+          { id: 1, name: "Alice Dup", val: 99 },
+          { id: 3, name: "Charlie", val: 30 },
+        ],
+        onConflict: "IGNORE",
+        returning: ["id", "name"],
+      })) as { success: boolean; rowsAffected: number; rows?: Record<string, unknown>[] };
+      expect(resIgnore.success).toBe(true);
+      expect(resIgnore.rowsAffected).toBe(1);
+      expect(resIgnore.rows).toEqual([{ id: 3, name: "Charlie" }]);
+
+      // onConflict: REPLACE overwrites id=2 and inserts id=4
+      const resReplace = (await tools.get("sqlite_batch_insert")?.({
+        table: "batch_conflict",
+        rows: [
+          { id: 2, name: "Bob Replaced", val: 22 },
+          { id: 4, name: "Dave", val: 40 },
+        ],
+        onConflict: "replace",
+        returning: ["id", "name", "val"],
+      })) as { success: boolean; rowsAffected: number; rows?: Record<string, unknown>[] };
+      expect(resReplace.success).toBe(true);
+      expect(resReplace.rows).toEqual([
+        { id: 2, name: "Bob Replaced", val: 22 },
+        { id: 4, name: "Dave", val: 40 },
+      ]);
+
+      // onConflict: ABORT / FAIL / ROLLBACK fail on duplicate
+      for (const strategy of ["ABORT", "FAIL", "ROLLBACK"]) {
+        const resFail = (await tools.get("sqlite_batch_insert")?.({
+          table: "batch_conflict",
+          rows: [{ id: 1, name: "Conflict", val: 0 }],
+          onConflict: strategy,
+        })) as { success: boolean; code?: string };
+        expect(resFail.success).toBe(false);
+        expect(resFail.code).toBe("CONSTRAINT_VIOLATION");
+      }
+
+      // Enable versioning and verify REPLACE is blocked on versioned tables
+      await tools.get("sqlite_enable_versioning")?.({ table: "batch_conflict" });
+      const resOccReplace = (await tools.get("sqlite_batch_insert")?.({
+        table: "batch_conflict",
+        rows: [{ id: 1, name: "Overwrite Attempt", val: 100 }],
+        onConflict: "REPLACE",
+      })) as { success: boolean; code?: string };
+      expect(resOccReplace.success).toBe(false);
+      expect(resOccReplace.code).toBe("CONFLICT_ERROR");
+
+      // Quoted / table-qualified _version bypass attempts must be rejected
+      for (const badKey of ["_version", '"_version"', "[_version]", "`_version`", "batch_conflict._version"]) {
+        const resVerBypass = (await tools.get("sqlite_batch_insert")?.({
+          table: "batch_conflict",
+          rows: [{ id: 10, name: "Bypass", [badKey]: 99 }],
+        })) as { success: boolean; code?: string };
+        expect(resVerBypass.success).toBe(false);
+        expect(resVerBypass.code).toBe("VALIDATION_ERROR");
+      }
+
+      // Case-insensitive duplicate columns in a row must be rejected
+      const resDupCol = (await tools.get("sqlite_batch_insert")?.({
+        table: "batch_conflict",
+        rows: [{ id: 11, name: "a", NAME: "b" }],
+      })) as { success: boolean; code?: string };
+      expect(resDupCol.success).toBe(false);
+      expect(resDupCol.code).toBe("VALIDATION_ERROR");
+
+      // Non-finite numbers (NaN / Infinity) must be rejected
+      for (const badNum of [NaN, Infinity, -Infinity]) {
+        const resNonFinite = (await tools.get("sqlite_batch_insert")?.({
+          table: "batch_conflict",
+          rows: [{ id: 12, name: "nf", val: badNum }],
+        })) as { success: boolean; code?: string };
+        expect(resNonFinite.success).toBe(false);
+        expect(resNonFinite.code).toBe("VALIDATION_ERROR");
+      }
+    });
   });
 
   describe("sqlite_upsert", () => {
@@ -168,6 +266,16 @@ describe("Core Tools - Convenience", () => {
       expect(resSpecific.success).toBe(true);
       expect(resSpecific.rows?.[0]).toEqual({ val: "v1" });
 
+      // Attempting expectedVersion: 0 when row already exists must fail with CONFLICT_ERROR
+      const resExistConflict = (await tools.get("sqlite_upsert")?.({
+        table: "upsert_occ_ret",
+        data: { id: 1, val: "v1_dup" },
+        conflictColumns: ["id"],
+        expectedVersion: 0,
+      })) as { success: boolean; code?: string };
+      expect(resExistConflict.success).toBe(false);
+      expect(resExistConflict.code).toBe("CONFLICT_ERROR");
+
       const resEmptyArr = (await tools.get("sqlite_upsert")?.({
         table: "upsert_occ_ret",
         data: { id: 1, val: "v2" },
@@ -178,6 +286,82 @@ describe("Core Tools - Convenience", () => {
 
       expect(resEmptyArr.success).toBe(true);
       expect(resEmptyArr.rows).toEqual([]);
+    });
+
+    it("should support table-qualified columns, aliases, and reject quoted _version, duplicate columns, corrupted _version, and non-finite numbers", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE upsert_adv (id INTEGER PRIMARY KEY, name TEXT, score REAL)",
+      );
+      await tools.get("sqlite_enable_versioning")?.({ table: "upsert_adv" });
+
+      // Table-qualified columns & aliases (name, row, version, string returning)
+      const resQual = (await tools.get("sqlite_upsert")?.({
+        name: "upsert_adv",
+        row: { "upsert_adv.id": 1, "upsert_adv.name": "A", score: 5 },
+        conflictColumns: ["upsert_adv.id"],
+        updateColumns: ["upsert_adv.name"],
+        version: 0,
+        returning: "upsert_adv.name",
+      })) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(resQual.success).toBe(true);
+      expect(resQual.rows).toEqual([{ name: "A" }]);
+
+      // Quoted / table-qualified _version in data or updateColumns must be rejected
+      for (const badKey of ["_version", '"_version"', "[_version]", "upsert_adv._version"]) {
+        const resDataVer = (await tools.get("sqlite_upsert")?.({
+          table: "upsert_adv",
+          data: { id: 1, name: "B", [badKey]: 5 },
+          conflictColumns: ["id"],
+          expectedVersion: 1,
+        })) as { success: boolean; code?: string };
+        expect(resDataVer.success).toBe(false);
+        expect(resDataVer.code).toBe("VALIDATION_ERROR");
+
+        const resUpdVer = (await tools.get("sqlite_upsert")?.({
+          table: "upsert_adv",
+          data: { id: 1, name: "B" },
+          conflictColumns: ["id"],
+          updateColumns: [badKey],
+          expectedVersion: 1,
+        })) as { success: boolean; code?: string };
+        expect(resUpdVer.success).toBe(false);
+        expect(resUpdVer.code).toBe("VALIDATION_ERROR");
+      }
+
+      // Duplicate case-insensitive columns in data must be rejected
+      const resDup = (await tools.get("sqlite_upsert")?.({
+        table: "upsert_adv",
+        data: { id: 2, name: "A", NAME: "B" },
+        conflictColumns: ["id"],
+        expectedVersion: 0,
+      })) as { success: boolean; code?: string };
+      expect(resDup.success).toBe(false);
+      expect(resDup.code).toBe("VALIDATION_ERROR");
+
+      // Non-finite numbers must be rejected
+      for (const badNum of [NaN, Infinity, -Infinity]) {
+        const resNf = (await tools.get("sqlite_upsert")?.({
+          table: "upsert_adv",
+          data: { id: 3, name: "NF", score: badNum },
+          conflictColumns: ["id"],
+          expectedVersion: 0,
+        })) as { success: boolean; code?: string };
+        expect(resNf.success).toBe(false);
+        expect(resNf.code).toBe("VALIDATION_ERROR");
+      }
+
+      // Corrupted _version column type (TEXT) must return CONFIG_ERROR
+      await adapter.executeWriteQuery(
+        "CREATE TABLE upsert_bad_ver (id INTEGER PRIMARY KEY, name TEXT, _version TEXT)",
+      );
+      const resBadVer = (await tools.get("sqlite_upsert")?.({
+        table: "upsert_bad_ver",
+        data: { id: 1, name: "X" },
+        conflictColumns: ["id"],
+        expectedVersion: 1,
+      })) as { success: boolean; code?: string };
+      expect(resBadVer.success).toBe(false);
+      expect(resBadVer.code).toBe("CONFIG_ERROR");
     });
   });
 

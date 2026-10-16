@@ -17,20 +17,14 @@ import {
   WriteQueryOutputSchema,
 } from "../../schemas/core.js";
 import {
-  quoteConvenienceTable,
+  resolveConvenienceTableTarget,
   validateConvenienceTableExists,
 } from "./convenience-schemas.js";
-import {
-  quoteSingleIdentifier,
-  unquoteIdentifier,
-} from "../../../../utils/identifiers.js";
+import { quoteTableColumn } from "./convenience.js";
+import { unquoteIdentifier } from "../../../../utils/identifiers.js";
 import { normalizeBindValue as normalizeValue } from "./bind-values.js";
 
 let upsertSavepointCounter = 0;
-
-function quoteColumn(col: string): string {
-  return quoteSingleIdentifier(unquoteIdentifier(col));
-}
 
 /**
  * Execute an upsert (INSERT ... ON CONFLICT DO UPDATE)
@@ -51,20 +45,18 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         const aliasedParams = resolveAliases(params, {
           tableName: "table",
+          name: "table",
           values: "data",
+          row: "data",
+          record: "data",
+          item: "data",
           conflictColumn: "conflictColumns",
+          onConflict: "conflictColumns",
           updateColumn: "updateColumns",
+          version: "expectedVersion",
         });
         const parsed = UpsertSchema.parse(aliasedParams);
         const rawData = parsed.data ?? parsed.values ?? {};
-        const hasVersionKey = Object.keys(rawData).some(
-          (k) => k.toLowerCase() === "_version",
-        );
-        if (hasVersionKey) {
-          throw new ValidationError(
-            "Cannot manually update _version column. It is managed automatically by OCC triggers.",
-          );
-        }
         const definedData: Record<string, unknown> = {};
         for (const [k, v] of Object.entries(rawData)) {
           if (v !== undefined) {
@@ -91,28 +83,117 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
       const validationError = await validateConvenienceTableExists(adapter, input.table);
       if (validationError) return { ...validationError, rowsAffected: 0 };
 
-      const columns = Object.keys(input.data);
-      const columnsLowerMap = new Map(columns.map((c) => [c.toLowerCase(), c]));
+      let target: { safeTable: string; schema: string; table: string };
+      try {
+        target = await resolveConvenienceTableTarget(adapter, input.table);
+      } catch (error: unknown) {
+        return { ...formatHandlerError(error), rowsAffected: 0 };
+      }
+      const { safeTable, schema, table } = target;
+
+      const rawColumns = Object.keys(input.data);
+      const safeColumns: string[] = [];
+      const columnsLowerMap = new Map<string, string>();
+      const safeColumnByLower = new Map<string, string>();
+
+      try {
+        for (const k of rawColumns) {
+          const safeCol = quoteTableColumn(k, table);
+          const unquotedLower = unquoteIdentifier(safeCol).toLowerCase();
+          if (unquotedLower === "_version") {
+            throw new ValidationError(
+              "Cannot manually update _version column. It is managed automatically by OCC triggers.",
+            );
+          }
+          if (columnsLowerMap.has(unquotedLower)) {
+            throw new ValidationError(
+              `Duplicate column '${k}' in data (conflicts with '${columnsLowerMap.get(unquotedLower) ?? k}')`,
+            );
+          }
+          columnsLowerMap.set(unquotedLower, k);
+          safeColumnByLower.set(unquotedLower, safeCol);
+          safeColumns.push(safeCol);
+        }
+      } catch (error: unknown) {
+        return { ...formatHandlerError(error), rowsAffected: 0 };
+      }
+
       const explicitUpdateCols = input.updateColumns !== undefined
         ? Array.isArray(input.updateColumns)
           ? input.updateColumns
           : [input.updateColumns]
         : undefined;
 
-      const conflictColsLower = input.conflictColumns.map((c: string) => c.toLowerCase());
-      const colsToUpdate =
-        explicitUpdateCols !== undefined
-          ? explicitUpdateCols.map((c) => columnsLowerMap.get(c.toLowerCase()) ?? c)
-          : columns.filter((c) => !conflictColsLower.includes(c.toLowerCase()));
+      const conflictColsSafe: string[] = [];
+      const conflictColsLower = new Set<string>();
+      let colsToUpdateLower: string[] = [];
 
-      const isDoNothing = input.conflictColumns.length > 0 && colsToUpdate.length === 0;
+      try {
+        for (const c of input.conflictColumns) {
+          const safeConflictCol = quoteTableColumn(c, table);
+          const lower = unquoteIdentifier(safeConflictCol).toLowerCase();
+          if (!conflictColsLower.has(lower)) {
+            conflictColsLower.add(lower);
+            conflictColsSafe.push(safeConflictCol);
+          }
+        }
+
+        if (explicitUpdateCols !== undefined) {
+          for (const c of explicitUpdateCols) {
+            const safeUpdCol = quoteTableColumn(c, table);
+            const lower = unquoteIdentifier(safeUpdCol).toLowerCase();
+            if (lower === "_version") {
+              throw new ValidationError(
+                "Cannot manually update _version column. It is managed automatically by OCC triggers.",
+              );
+            }
+            if (!colsToUpdateLower.includes(lower)) {
+              colsToUpdateLower.push(lower);
+            }
+          }
+        } else {
+          colsToUpdateLower = Array.from(columnsLowerMap.keys()).filter(
+            (lower) => !conflictColsLower.has(lower),
+          );
+        }
+      } catch (error: unknown) {
+        return { ...formatHandlerError(error), rowsAffected: 0 };
+      }
+
+      const isDoNothing = input.conflictColumns.length > 0 && colsToUpdateLower.length === 0;
 
       if (!isDoNothing || input.expectedVersion !== undefined) {
         try {
-          const tableInfo = await adapter.describeTable(input.table);
-          const isVersioned = (tableInfo.columns ?? []).some(
-            (col) => col.name.toLowerCase() === "_version",
+          const pragmaCheck = await adapter.executeReadQuery(
+            `SELECT * FROM pragma_table_info(?, ?)`,
+            [table, schema],
           );
+          const pragmaRows = pragmaCheck.rows ?? [];
+          const versionColObj = pragmaRows.find(
+            (col: Record<string, unknown>) =>
+              String(col["name"]).toLowerCase() === "_version",
+          );
+          const isVersioned = versionColObj !== undefined;
+          if (versionColObj) {
+            const colType =
+              typeof versionColObj["type"] === "string"
+                ? versionColObj["type"].toUpperCase()
+                : "";
+            if (
+              colType !== "" &&
+              !colType.includes("INT") &&
+              colType !== "NUMERIC"
+            ) {
+              return {
+                ...formatHandlerError(
+                  new ConfigurationError(
+                    `Table '${input.table}' has a corrupted _version column (type is '${colType}', expected 'INTEGER').`,
+                  ),
+                ),
+                rowsAffected: 0,
+              };
+            }
+          }
           if (isVersioned && input.expectedVersion === undefined && !isDoNothing) {
             return {
               ...formatHandlerError(
@@ -150,7 +231,7 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
       } catch (error: unknown) {
         return { ...formatHandlerError(error), rowsAffected: 0 };
       }
-      const placeholders = columns.map(() => "?").join(", ");
+      const placeholders = rawColumns.map(() => "?").join(", ");
 
       let savepointName = "";
       if (input.expectedVersion !== undefined) {
@@ -163,21 +244,17 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       try {
-        const safeTable = await quoteConvenienceTable(adapter, input.table);
-        const safeColumns = columns.map(quoteColumn);
-
         let sql = `INSERT INTO ${safeTable} (${safeColumns.join(", ")}) VALUES (${placeholders})`;
         queryParams.push(...values);
 
         if (input.conflictColumns.length > 0) {
-          const conflictCols = input.conflictColumns
-            .map(quoteColumn)
-            .join(", ");
+          const conflictCols = conflictColsSafe.join(", ");
 
           if (explicitUpdateCols !== undefined) {
-            const missingCols = explicitUpdateCols.filter(
-              (c) => !columnsLowerMap.has(c.toLowerCase()),
-            );
+            const missingCols = explicitUpdateCols.filter((c) => {
+              const lower = unquoteIdentifier(quoteTableColumn(c, table)).toLowerCase();
+              return !columnsLowerMap.has(lower);
+            });
             if (missingCols.length > 0) {
               if (savepointName) {
                 await adapter.executeWriteQuery(`ROLLBACK TO SAVEPOINT ${savepointName}`);
@@ -194,12 +271,12 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
             }
           }
 
-          if (colsToUpdate.length > 0) {
-            let updateSets = colsToUpdate
-              .map(
-                (c: string) =>
-                  `${quoteColumn(c)} = EXCLUDED.${quoteColumn(c)}`,
-              )
+          if (colsToUpdateLower.length > 0) {
+            let updateSets = colsToUpdateLower
+              .map((lower: string) => {
+                const safeCol = safeColumnByLower.get(lower) ?? quoteTableColumn(lower, table);
+                return `${safeCol} = EXCLUDED.${safeCol}`;
+              })
               .join(", ");
 
             if (input.expectedVersion !== undefined) {
@@ -208,8 +285,11 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
 
             let updateClause = ` ON CONFLICT (${conflictCols}) DO UPDATE SET ${updateSets}`;
             if (input.expectedVersion !== undefined) {
-              // OCC Guard: only update if the existing version matches expectedVersion.
-              updateClause += ` WHERE _version = ${input.expectedVersion}`;
+              // OCC Guard: expectedVersion === 0 expects a new row insert (never update existing row).
+              updateClause +=
+                input.expectedVersion === 0
+                  ? ` WHERE 0`
+                  : ` WHERE _version = ${input.expectedVersion}`;
             }
             sql += updateClause;
           } else {
@@ -272,10 +352,12 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
             input.returning.length > 0
           ) {
             const safeReturning = input.returning.map((c) =>
-              c === "*" ? "*" : quoteColumn(c),
+              c === "*" ? "*" : quoteTableColumn(c, table),
             );
             const hasExplicitVersion = input.returning.some(
-              (c) => c === "*" || unquoteIdentifier(c).toLowerCase() === "_version",
+              (c) =>
+                c === "*" ||
+                unquoteIdentifier(quoteTableColumn(c, table)).toLowerCase() === "_version",
             );
             if (
               input.expectedVersion !== undefined &&

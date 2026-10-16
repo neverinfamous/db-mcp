@@ -70,6 +70,11 @@ function stringifyObject(value: object): string {
  */
 export function normalizeBindValue(v: unknown): unknown {
   if (v === null || v === undefined) return null;
+  if (typeof v === "number" && !Number.isFinite(v)) {
+    throw new ValidationError(
+      `Invalid numeric value (${String(v)}): must be a finite number`,
+    );
+  }
   if (isDate(v)) {
     if (isNaN(v.getTime())) throw new ValidationError("Invalid Date provided to normalizeValue");
     return v.toISOString();
