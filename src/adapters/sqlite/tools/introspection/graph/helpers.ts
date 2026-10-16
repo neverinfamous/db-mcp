@@ -6,6 +6,7 @@
  */
 
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
+import { stripSqlComments } from "../../../../sqlite-helpers.js";
 import { isSpatialiteSystemTable } from "../../schema/tables.js";
 import { extractVirtualTableModule } from "../../virtual/helpers.js";
 import {
@@ -104,24 +105,16 @@ export async function buildForeignKeyGraph(
     const sqlResult = await adapter.executeReadQuery(`SELECT name, sql FROM sqlite_master WHERE type='table'`);
     for (const row of sqlResult.rows ?? []) {
       const sql = rowString(row, "sql");
-      if (sql && /^\s*CREATE\s+VIRTUAL\s+TABLE\b/i.test(sql)) {
+      if (sql && /^\s*CREATE\s+VIRTUAL\s+TABLE\b/i.test(stripSqlComments(sql))) {
         const v = rowString(row, "name");
         virtualTableNames.add(v);
         const moduleName = extractVirtualTableModule(sql).toLowerCase();
-
         if (moduleName.startsWith("fts")) {
-          shadowTables.add(`${v}_data`);
-          shadowTables.add(`${v}_idx`);
-          shadowTables.add(`${v}_content`);
-          shadowTables.add(`${v}_docsize`);
-          shadowTables.add(`${v}_config`);
-          shadowTables.add(`${v}_segments`);
-          shadowTables.add(`${v}_segdir`);
-          shadowTables.add(`${v}_stat`);
+          for (const s of ["_data", "_idx", "_content", "_docsize", "_config", "_segments", "_segdir", "_stat"]) {
+            shadowTables.add(`${v}${s}`);
+          }
         } else if (moduleName === "rtree" || moduleName === "rtree_i32") {
-          shadowTables.add(`${v}_node`);
-          shadowTables.add(`${v}_parent`);
-          shadowTables.add(`${v}_rowid`);
+          for (const s of ["_node", "_parent", "_rowid"]) shadowTables.add(`${v}${s}`);
         }
       }
     }
@@ -138,58 +131,36 @@ export async function buildForeignKeyGraph(
     canonicalNames.set(t.toLowerCase(), t);
   }
 
-  // Get foreign keys in a single batched query to avoid N+1
-  try {
-    const batchedFkResult = await adapter.executeReadQuery(
-      `SELECT 
-         m.name as tableName, 
-         fk.id as fkId,
-         fk.seq as fkSeq,
-         fk."table" as toTable, 
-         fk."from" as fromColumn, 
-         fk."to" as toColumn, 
-         fk.on_delete as onDelete, 
-         fk.on_update as onUpdate
-       FROM sqlite_master m
-       JOIN pragma_foreign_key_list(m.name) fk
-       WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite_%'
-       ORDER BY m.name, fk.id, fk.seq`
-    );
-    
-    const groupedBatchedFks = new Map<string, ForeignKeyInfo>();
-    for (const row of batchedFkResult.rows ?? []) {
-      const tableName = rowString(row, "tableName");
-      if (!validTableSet.has(tableName)) continue;
-      
-      const rawToTable = rowString(row, "toTable");
-      const toTable = canonicalNames.get(rawToTable.toLowerCase()) || rawToTable;
-      const fkId = Number(row["fkId"]) || 0;
-      const key = `${tableName}:${fkId}`;
-      
-      if (!groupedBatchedFks.has(key)) {
-        groupedBatchedFks.set(key, {
-          fromTable: tableName,
-          toTable: toTable,
-          fromColumn: rowString(row, "fromColumn"),
-          toColumn: rowStringOrNull(row, "toColumn") || null,
-          onDelete: rowString(row, "onDelete") || "NO ACTION",
-          onUpdate: rowString(row, "onUpdate") || "NO ACTION",
-        });
-      } else {
-        const existing = groupedBatchedFks.get(key);
-          if (existing) {
-            existing.fromColumn += `, ${rowString(row, "fromColumn")}`;
-            const rowToCol = rowStringOrNull(row, "toColumn") || null;
-            if (existing.toColumn && rowToCol) {
-              existing.toColumn += `, ${rowToCol}`;
-            } else if (!existing.toColumn && rowToCol) {
-              existing.toColumn = rowToCol;
-            }
-          }
-      }
+  const appendFkRow = (
+    map: Map<string, ForeignKeyInfo>,
+    key: string,
+    fromTable: string,
+    rawToTable: string,
+    fromCol: string,
+    toCol: string | null,
+    onDelete: string,
+    onUpdate: string,
+  ): void => {
+    const toTable = canonicalNames.get(rawToTable.toLowerCase()) || rawToTable;
+    const existing = map.get(key);
+    if (!existing) {
+      map.set(key, {
+        fromTable,
+        toTable,
+        fromColumn: fromCol,
+        toColumn: toCol,
+        onDelete: onDelete || "NO ACTION",
+        onUpdate: onUpdate || "NO ACTION",
+      });
+    } else {
+      existing.fromColumn += `, ${fromCol}`;
+      if (existing.toColumn && toCol) existing.toColumn += `, ${toCol}`;
+      else if (!existing.toColumn && toCol) existing.toColumn = toCol;
     }
+  };
 
-    for (const info of groupedBatchedFks.values()) {
+  const pushGroupedFks = (map: Map<string, ForeignKeyInfo>): void => {
+    for (const info of map.values()) {
       fkInfo.push(info);
       edges.push({
         from: info.fromTable,
@@ -200,65 +171,64 @@ export async function buildForeignKeyGraph(
         onUpdate: info.onUpdate,
       });
     }
+  };
+
+  // Get foreign keys in a single batched query to avoid N+1
+  try {
+    const batchedFkResult = await adapter.executeReadQuery(
+      `SELECT m.name as tableName, fk.id as fkId, fk.seq as fkSeq, fk."table" as toTable,
+         fk."from" as fromColumn, fk."to" as toColumn, fk.on_delete as onDelete, fk.on_update as onUpdate
+       FROM sqlite_master m
+       JOIN pragma_foreign_key_list(m.name) fk
+       WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite_%'
+       ORDER BY m.name, fk.id, fk.seq`,
+    );
+    const groupedBatchedFks = new Map<string, ForeignKeyInfo>();
+    for (const row of batchedFkResult.rows ?? []) {
+      const tableName = rowString(row, "tableName");
+      if (!validTableSet.has(tableName)) continue;
+      const fkId = Number(row["fkId"]) || 0;
+      appendFkRow(
+        groupedBatchedFks,
+        `${tableName}:${fkId}`,
+        tableName,
+        rowString(row, "toTable"),
+        rowString(row, "fromColumn"),
+        rowStringOrNull(row, "toColumn") || null,
+        rowString(row, "onDelete"),
+        rowString(row, "onUpdate"),
+      );
+    }
+    pushGroupedFks(groupedBatchedFks);
   } catch {
-    // Fallback for older SQLite versions that don't support table-valued functions
-    // or if the JOIN query fails for any reason
     for (const tableName of targetTables) {
       try {
         const fkResult = await adapter.executeReadQuery(
-          `PRAGMA foreign_key_list(${quoteSingleIdentifier(tableName)})`
+          `PRAGMA foreign_key_list(${quoteSingleIdentifier(tableName)})`,
         );
-        
-        const groupedFks = new Map<number, ForeignKeyInfo>();
+        const groupedFks = new Map<string, ForeignKeyInfo>();
         for (const row of fkResult.rows ?? []) {
           const fkId = Number(row["id"]) || 0;
-          const rawToTable = rowString(row, "table");
-          const toTable = canonicalNames.get(rawToTable.toLowerCase()) || rawToTable;
-          
-          if (!groupedFks.has(fkId)) {
-            groupedFks.set(fkId, {
-              fromTable: tableName,
-              toTable: toTable,
-              fromColumn: rowString(row, "from"),
-              toColumn: rowStringOrNull(row, "to") || null,
-              onDelete: rowString(row, "on_delete") || "NO ACTION",
-              onUpdate: rowString(row, "on_update") || "NO ACTION",
-            });
-          } else {
-            const existing = groupedFks.get(fkId);
-            if (existing) {
-              existing.fromColumn += `, ${rowString(row, "from")}`;
-              const rowTo = rowStringOrNull(row, "to") || null;
-              if (existing.toColumn && rowTo) {
-                existing.toColumn += `, ${rowTo}`;
-              } else if (!existing.toColumn && rowTo) {
-                existing.toColumn = rowTo;
-              }
-            }
-          }
+          appendFkRow(
+            groupedFks,
+            String(fkId),
+            tableName,
+            rowString(row, "table"),
+            rowString(row, "from"),
+            rowStringOrNull(row, "to") || null,
+            rowString(row, "on_delete"),
+            rowString(row, "on_update"),
+          );
         }
-        
-        for (const info of groupedFks.values()) {
-          fkInfo.push(info);
-          edges.push({
-            from: info.fromTable,
-            to: info.toTable,
-            fromColumn: info.fromColumn,
-            toColumn: info.toColumn,
-            onDelete: info.onDelete,
-            onUpdate: info.onUpdate,
-          });
-        }
+        pushGroupedFks(groupedFks);
       } catch {
         // Ignore errors for individual tables
       }
     }
   }
 
-  
-  const safeTables = targetTables.filter(t => !virtualTableNames.has(t));
-  const virtualTables = targetTables.filter(t => virtualTableNames.has(t));
-
+  const safeTables = targetTables.filter((t) => !virtualTableNames.has(t));
+  const virtualTables = targetTables.filter((t) => virtualTableNames.has(t));
   for (const tableName of targetTables) {
     nodes.push({ table: tableName, rowCount: 0 });
   }
@@ -442,12 +412,17 @@ export async function resolveGraphTargetTable(
   const trimmed = rawTable.trim();
   const rawUnquoted = unquoteIdentifier(trimmed);
   const parsed = parseTableReference(trimmed);
+  const hasEmptySchemaPrefix =
+    parsed.schema?.trim() === "" && !trimmed.startsWith(".");
 
   if (
     trimmed.includes("\x00") ||
     rawUnquoted.trim() === "" ||
     rawUnquoted.length > 255 ||
-    (Boolean(parsed.schema) && parsed.table.trim() === "")
+    /^\.+$/.test(rawUnquoted.trim()) ||
+    parsed.table.trim() === "" ||
+    /^\.+$/.test(parsed.table.trim()) ||
+    hasEmptySchemaPrefix
   ) {
     const truncated = trimmed.length > 50 ? `${trimmed.substring(0, 50)}...` : trimmed;
     return {
@@ -456,11 +431,28 @@ export async function resolveGraphTargetTable(
     };
   }
 
+  const catalogTables = new Set(["sqlite_master", "sqlite_schema", "sqlite_temp_master", "sqlite_temp_schema"]);
+  if (
+    catalogTables.has(rawUnquoted.toLowerCase()) ||
+    (parsed.schema !== undefined && ["main", "temp"].includes(parsed.schema.toLowerCase()) && catalogTables.has(parsed.table.toLowerCase()))
+  ) {
+    return {
+      ok: false,
+      response: {
+        success: false,
+        error: `Table '${trimmed}' is excluded from results (internal SQLite catalog table). SQLite internal tables are always excluded.`,
+        code: "VALIDATION_ERROR",
+        category: "validation",
+        recoverable: false,
+      },
+    };
+  }
+
   let entityCheck = await adapter.executeReadQuery(
     `SELECT name, type FROM sqlite_master WHERE name=? COLLATE NOCASE`,
     [rawUnquoted],
   );
-  if ((entityCheck.rows?.length ?? 0) === 0 && (!parsed.schema || parsed.schema.toLowerCase() === "main")) {
+  if ((entityCheck.rows?.length ?? 0) === 0 && parsed.schema?.toLowerCase() === "main") {
     entityCheck = await adapter.executeReadQuery(
       `SELECT name, type FROM sqlite_master WHERE name=? COLLATE NOCASE`,
       [parsed.table],
@@ -504,4 +496,3 @@ export async function resolveGraphTargetTable(
 
   return { ok: true, canonicalName: rowString(firstRow, "name") };
 }
-

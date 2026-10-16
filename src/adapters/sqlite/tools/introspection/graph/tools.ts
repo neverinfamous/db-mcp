@@ -48,15 +48,17 @@ export function createDependencyGraphTool(
     handler: async (params: unknown, _context: RequestContext) => {
       try {
         const input = DependencyGraphSchema.parse(
-          mapStrictAliases(params, { tableName: "table" }),
+          mapStrictAliases(params, {
+            tableName: "table",
+            name: "table",
+            target: "table",
+            excludeSystem: "excludeSystemTables",
+            includeRows: "includeRowCounts",
+          }),
         );
 
         if (input.table) {
-          const resolved = await resolveGraphTargetTable(
-            adapter,
-            input.table,
-            "Dependency graph",
-          );
+          const resolved = await resolveGraphTargetTable(adapter, input.table, "Dependency graph");
           if (!resolved.ok) return resolved.response;
           input.table = resolved.canonicalName;
         }
@@ -67,8 +69,7 @@ export function createDependencyGraphTool(
         });
 
         let finalNodes = [...nodes];
-        const validTables = new Set(nodes.map(n => n.table));
-        
+        const validTables = new Set(nodes.map((n) => n.table));
         for (const e of edges) {
           if (validTables.has(e.from) && !validTables.has(e.to)) {
             finalNodes.push({ table: e.to, rowCount: 0 });
@@ -76,7 +77,7 @@ export function createDependencyGraphTool(
           }
         }
 
-        let finalEdges = edges.filter(e => validTables.has(e.from) && validTables.has(e.to));
+        let finalEdges = edges.filter((e) => validTables.has(e.from) && validTables.has(e.to));
 
         if (input.table) {
           const connected = new Set<string>([input.table]);
@@ -94,9 +95,7 @@ export function createDependencyGraphTool(
             }
           }
           finalNodes = finalNodes.filter((n) => connected.has(n.table));
-          finalEdges = finalEdges.filter(
-            (e) => connected.has(e.from) && connected.has(e.to),
-          );
+          finalEdges = finalEdges.filter((e) => connected.has(e.from) && connected.has(e.to));
 
           if (finalNodes.length === 0) {
             return {
@@ -112,45 +111,28 @@ export function createDependencyGraphTool(
         // Fetch row counts efficiently ONLY for the filtered final nodes
         let rowCounts: Map<string, number> | undefined;
         if (includeRowCounts) {
-          rowCounts = await fetchRowCounts(adapter, finalNodes.map(n => n.table), safeTables, virtualTables);
+          rowCounts = await fetchRowCounts(adapter, finalNodes.map((n) => n.table), safeTables, virtualTables);
         }
 
         // Build adjacency for cycle detection
         const adjacency = new Map<string, string[]>();
-        for (const node of finalNodes) {
-          adjacency.set(node.table, []);
-        }
+        for (const node of finalNodes) adjacency.set(node.table, []);
         for (const edge of finalEdges) {
           const neighbors = adjacency.get(edge.from);
-          if (neighbors && !neighbors.includes(edge.to)) {
-            neighbors.push(edge.to);
-          }
+          if (neighbors && !neighbors.includes(edge.to)) neighbors.push(edge.to);
         }
 
-        const cycles = detectCycles(
-          adjacency,
-          finalNodes.map((n) => n.table),
-        );
+        const cycles = detectCycles(adjacency, finalNodes.map((n) => n.table));
 
-        // Identify root tables (referenced by other tables but don't reference other tables)
-        // and leaf tables (reference other tables but aren't referenced by other tables).
         // Self-referencing edges (e.from === e.to) are ignored for root/leaf classification
-        // so hierarchical root/leaf tables are still recognized, while isolated tables
-        // (no inter-table FK relationships) are excluded from both sets.
         const interTableEdges = finalEdges.filter((e) => e.from !== e.to);
         const referencedTables = new Set(interTableEdges.map((e) => e.to));
         const referencingTables = new Set(interTableEdges.map((e) => e.from));
         const rootTables = finalNodes
-          .filter(
-            (n) =>
-              referencedTables.has(n.table) && !referencingTables.has(n.table),
-          )
+          .filter((n) => referencedTables.has(n.table) && !referencingTables.has(n.table))
           .map((n) => n.table);
         const leafTables = finalNodes
-          .filter(
-            (n) =>
-              referencingTables.has(n.table) && !referencedTables.has(n.table),
-          )
+          .filter((n) => referencingTables.has(n.table) && !referencedTables.has(n.table))
           .map((n) => n.table);
 
         const nodesOnly = input.nodesOnly === true;
@@ -190,7 +172,13 @@ export function createTopologicalSortTool(
     annotations: readOnly("Topological Sort"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = TopologicalSortSchema.parse(params);
+        const input = TopologicalSortSchema.parse(
+          mapStrictAliases(params, {
+            excludeSystem: "excludeSystemTables",
+            dir: "direction",
+            order: "direction",
+          }),
+        );
         const direction = input.direction ?? "create";
         const { nodes, edges } = await buildForeignKeyGraph(adapter, {
           excludeSystemTables: input.excludeSystemTables,
@@ -208,11 +196,7 @@ export function createTopologicalSortTool(
         }
 
         for (const edge of edges) {
-          if (!adjacency.has(edge.to)) continue; // ignore edges to excluded/missing nodes
-          if (!adjacency.has(edge.from)) continue; // ignore edges from excluded/missing nodes
-          if (edge.from === edge.to) continue; // Self-referencing FKs do not affect topological ordering
-
-          // from depends on to: from -> to is a dependency (deduplicate parallel FKs between same tables)
+          if (!adjacency.has(edge.to) || !adjacency.has(edge.from) || edge.from === edge.to) continue;
           const fromDeps = deps.get(edge.from);
           if (fromDeps && !fromDeps.includes(edge.to)) {
             fromDeps.push(edge.to);
@@ -227,36 +211,23 @@ export function createTopologicalSortTool(
           if (degree === 0) queue.push(table);
         }
 
-        const sorted: {
-          table: string;
-          level: number;
-          dependencies: string[];
-        }[] = [];
+        const sorted: { table: string; level: number; dependencies: string[] }[] = [];
         let level = 0;
-
-        // Extract nodes map for fast lookup
-        const remainingNodes = new Set(nodes.map(n => n.table));
+        const remainingNodes = new Set(nodes.map((n) => n.table));
 
         while (queue.length > 0 || remainingNodes.size > 0) {
           if (queue.length === 0) {
-            // Cycle detected. To proceed and still topologically sort any non-cyclic
-            // downstream nodes, we artificially break the cycle by picking a node
-            // with the minimum non-zero in-degree that has remaining dependents.
             let bestNode: string | null = null;
             let minDegree = Infinity;
             let bestHasDependents = false;
             for (const node of remainingNodes) {
               const deg = inDegree.get(node) ?? 0;
               if (deg > 0) {
-                const hasDependents = (adjacency.get(node) ?? []).some((n) =>
-                  remainingNodes.has(n),
-                );
+                const hasDependents = (adjacency.get(node) ?? []).some((n) => remainingNodes.has(n));
                 const isBetter =
                   (hasDependents && !bestHasDependents) ||
                   (hasDependents === bestHasDependents &&
-                    (deg < minDegree ||
-                      (deg === minDegree &&
-                        (bestNode === null || node < bestNode))));
+                    (deg < minDegree || (deg === minDegree && (bestNode === null || node < bestNode))));
                 if (isBetter) {
                   minDegree = deg;
                   bestNode = node;
@@ -268,18 +239,14 @@ export function createTopologicalSortTool(
               inDegree.set(bestNode, 0);
               queue.push(bestNode);
             } else {
-              break; // Failsafe
+              break;
             }
           }
 
           const nextQueue: string[] = [];
           for (const table of queue) {
             remainingNodes.delete(table);
-            sorted.push({
-              table,
-              level,
-              dependencies: deps.get(table) ?? [],
-            });
+            sorted.push({ table, level, dependencies: deps.get(table) ?? [] });
             for (const neighbor of adjacency.get(table) ?? []) {
               const newDegree = (inDegree.get(neighbor) ?? 1) - 1;
               inDegree.set(neighbor, newDegree);
@@ -291,12 +258,8 @@ export function createTopologicalSortTool(
           level++;
         }
 
-        const cycles = detectCycles(
-          deps,
-          nodes.map((n) => n.table),
-        );
+        const cycles = detectCycles(deps, nodes.map((n) => n.table));
         const hasCycles = cycles.length > 0;
-
         const result = direction === "drop" ? [...sorted].reverse() : sorted;
 
         return {
@@ -306,9 +269,7 @@ export function createTopologicalSortTool(
           hasCycles,
           ...(hasCycles ? { cycles } : {}),
           ...(hasCycles
-            ? {
-                hint: "Circular dependencies detected. Manual intervention may be required for safe DDL ordering.",
-              }
+            ? { hint: "Circular dependencies detected. Manual intervention may be required for safe DDL ordering." }
             : {}),
         };
       } catch (error: unknown) {
@@ -336,15 +297,18 @@ export function createCascadeSimulatorTool(
           mapStrictAliases(params, {
             tableName: "table",
             sourceTable: "table",
+            name: "table",
+            target: "table",
             action: "operation",
+            type: "operation",
+            mode: "operation",
+            excludeSystem: "excludeSystemTables",
+            includeRows: "includeEstimatedRows",
+            includeRowCounts: "includeEstimatedRows",
           }),
         );
         const operation = input.operation ?? "DELETE";
-        const resolved = await resolveGraphTargetTable(
-          adapter,
-          input.table,
-          "Cascade simulation",
-        );
+        const resolved = await resolveGraphTargetTable(adapter, input.table, "Cascade simulation");
         if (!resolved.ok) return resolved.response;
         input.table = resolved.canonicalName;
 
@@ -366,9 +330,7 @@ export function createCascadeSimulatorTool(
         // Build reverse adjacency: for each table, find what references it
         const reverseAdj = new Map<string, ForeignKeyInfo[]>();
         for (const fk of fkInfo) {
-          if (!reverseAdj.has(fk.toTable)) {
-            reverseAdj.set(fk.toTable, []);
-          }
+          if (!reverseAdj.has(fk.toTable)) reverseAdj.set(fk.toTable, []);
           reverseAdj.get(fk.toTable)?.push(fk);
         }
 
@@ -398,6 +360,8 @@ export function createCascadeSimulatorTool(
           const referencing = reverseAdj.get(current.table) ?? [];
 
           for (const fk of referencing) {
+            // A self-referencing FK never blocks dropping its own table
+            if (operation === "DROP" && fk.fromTable === current.table) continue;
             const fkId = JSON.stringify([fk.fromTable, fk.fromColumn, fk.toTable, fk.toColumn, fk.onDelete, fk.onUpdate]);
             if (visited.has(fkId)) continue;
             visited.add(fkId);

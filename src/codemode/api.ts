@@ -909,10 +909,41 @@ function normalizeParams(
     }
   }
   if (
-    (methodName === "schemaSnapshot" || methodName === "snapshot") &&
-    typeof args[0] === "boolean"
+    methodName === "schemaSnapshot" ||
+    methodName === "snapshot" ||
+    scopedKey === "introspection.schemaSnapshot" ||
+    scopedKey === "introspection.snapshot"
   ) {
-    effectiveParamMapping = ["compact", "excludeSystemTables"];
+    const snapshotResult: Record<string, unknown> = {};
+    const sectionStrings: string[] = [];
+    const boolKeys = ["compact", "excludeSystemTables"];
+    for (let i = 0; i < args.length; i++) {
+      const a = args[i];
+      if (typeof a === "string") {
+        sectionStrings.push(a);
+      } else if (Array.isArray(a) && snapshotResult["sections"] === undefined) {
+        snapshotResult["sections"] = a;
+      } else if (typeof a === "boolean") {
+        const nextBool = boolKeys.find((k) => snapshotResult[k] === undefined);
+        if (nextBool !== undefined) {
+          snapshotResult[nextBool] = a;
+        }
+      } else if (i === args.length - 1 && isRecord(a)) {
+        for (const [k, v] of Object.entries(a)) {
+          const camelKey = k.replace(/_([a-z])/g, (_, letter: string) =>
+            letter.toUpperCase(),
+          );
+          if (snapshotResult[camelKey] === undefined) {
+            snapshotResult[camelKey] = v;
+          }
+        }
+      }
+    }
+    if (sectionStrings.length > 0 && snapshotResult["sections"] === undefined) {
+      snapshotResult["sections"] =
+        sectionStrings.length === 1 ? sectionStrings[0] : sectionStrings;
+    }
+    return snapshotResult;
   }
   if (
     (methodName === "schemaDiff" ||

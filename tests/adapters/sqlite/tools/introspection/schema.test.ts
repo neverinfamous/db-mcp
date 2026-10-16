@@ -363,13 +363,45 @@ describe("Introspection Schema Tools", () => {
       );
       expect(aliased.affectedTables[0]?.path).toBeUndefined();
 
-      for (const badTable of ["   ", '""', "''", "main.", "users\x00"]) {
+      for (const badTable of [
+        "   ",
+        '""',
+        "''",
+        "main.",
+        ".",
+        "..",
+        '""."departments"',
+        '"   "."departments"',
+        "sqlite_master",
+        "main.sqlite_master",
+        "sqlite_schema",
+        "users\x00",
+      ]) {
         const badRes = (await tools.get("sqlite_cascade_simulator")?.({
           table: badTable,
         })) as { success: boolean; code?: string };
         expect(badRes.success).toBe(false);
         expect(badRes.code).toBe("VALIDATION_ERROR");
       }
+
+      // Nonexistent leading-dot table should not falsely fall back to "departments"
+      const dotNotFound = (await tools.get("sqlite_cascade_simulator")?.({
+        table: ".departments",
+      })) as { success: boolean; code?: string };
+      expect(dotNotFound.success).toBe(false);
+      expect(dotNotFound.code).toBe("TABLE_NOT_FOUND");
+
+      // Actual leading-dot table in sqlite_master should resolve via unquoted or quoted name
+      await adapter.executeWriteQuery(
+        `CREATE TABLE ".lead_tbl" (id INTEGER PRIMARY KEY)`,
+      );
+      const leadRes = (await tools.get("sqlite_cascade_simulator")?.({
+        name: ".lead_tbl",
+        type: "delete",
+        includeRows: false,
+      })) as { success: boolean; sourceTable?: string };
+      expect(leadRes.success).toBe(true);
+      expect(leadRes.sourceTable).toBe(".lead_tbl");
 
       await adapter.executeWriteQuery(
         "CREATE TABLE spatial_ref_sys (srid INTEGER PRIMARY KEY)",
@@ -381,11 +413,48 @@ describe("Introspection Schema Tools", () => {
       expect(excludedSys.code).toBe("VALIDATION_ERROR");
 
       const includedSys = (await tools.get("sqlite_cascade_simulator")?.({
-        table: "spatial_ref_sys",
-        excludeSystemTables: false,
+        target: "spatial_ref_sys",
+        excludeSystem: false,
       })) as { success: boolean; sourceTable?: string };
       expect(includedSys.success).toBe(true);
       expect(includedSys.sourceTable).toBe("spatial_ref_sys");
+    });
+
+    it("should not report a self-referencing FK as blocking DROP on its own table", async () => {
+      await adapter.executeWriteQuery(
+        `CREATE TABLE self_tree (
+          id INTEGER PRIMARY KEY,
+          parent_id INTEGER REFERENCES self_tree(id) ON DELETE CASCADE
+        )`,
+      );
+
+      const dropRes = (await tools.get("sqlite_cascade_simulator")?.({
+        table: "self_tree",
+        operation: "DROP",
+      })) as {
+        success: boolean;
+        affectedTables: { table: string; action: string }[];
+        severity: string;
+        stats: { blockingActions: number; totalTablesAffected: number };
+      };
+      expect(dropRes.success).toBe(true);
+      expect(dropRes.affectedTables).toHaveLength(0);
+      expect(dropRes.stats.blockingActions).toBe(0);
+      expect(dropRes.severity).toBe("low");
+
+      // DELETE should still report the self-referencing CASCADE action
+      const delRes = (await tools.get("sqlite_cascade_simulator")?.({
+        table: "self_tree",
+        operation: "DELETE",
+      })) as {
+        success: boolean;
+        affectedTables: { table: string; action: string }[];
+        stats: { cascadeActions: number };
+      };
+      expect(delRes.success).toBe(true);
+      expect(delRes.affectedTables).toHaveLength(1);
+      expect(delRes.affectedTables[0]?.table).toBe("self_tree");
+      expect(delRes.stats.cascadeActions).toBe(1);
     });
   });
 
@@ -481,14 +550,24 @@ describe("Introspection Schema Tools", () => {
       await adapter.executeWriteQuery(
         `CREATE VIEW _mcp_internal_view AS SELECT 1`,
       );
+      await adapter.executeWriteQuery(
+        `CREATE VIEW _MCP_UPPER_VIEW AS SELECT 1`,
+      );
+      await adapter.executeWriteQuery(
+        `CREATE TRIGGER ggi_departments_geom BEFORE INSERT ON departments BEGIN SELECT 1; END`,
+      );
+      await adapter.executeWriteQuery(
+        `CREATE TRIGGER trg_user_departments AFTER INSERT ON departments BEGIN SELECT 1; END`,
+      );
 
       const result = (await tools.get("sqlite_schema_snapshot")?.({
-        section: "INDEXES, VIEWS",
+        section: "INDEXES, VIEWS, TRIGGERS",
       })) as {
         success: boolean;
         snapshot: {
           indexes: { name: string; unique: boolean }[];
           views: { name: string }[];
+          triggers: { name: string }[];
         };
       };
 
@@ -502,8 +581,32 @@ describe("Introspection Schema Tools", () => {
       expect(nonUnique?.unique).toBe(false);
       expect(realUnique?.unique).toBe(true);
       expect(
-        result.snapshot.views.some((v) => v.name === "_mcp_internal_view"),
+        result.snapshot.views.some(
+          (v) => v.name === "_mcp_internal_view" || v.name === "_MCP_UPPER_VIEW",
+        ),
       ).toBe(false);
+      expect(
+        result.snapshot.triggers.some((t) => t.name === "ggi_departments_geom"),
+      ).toBe(false);
+      expect(
+        result.snapshot.triggers.some((t) => t.name === "trg_user_departments"),
+      ).toBe(true);
+
+      const withSystem = (await tools.get("sqlite_schema_snapshot")?.({
+        section: "triggers",
+        excludeSystem: false,
+      })) as {
+        success: boolean;
+        snapshot: {
+          triggers: { name: string }[];
+        };
+      };
+      expect(withSystem.success).toBe(true);
+      expect(
+        withSystem.snapshot.triggers.some(
+          (t) => t.name === "ggi_departments_geom",
+        ),
+      ).toBe(true);
     });
   });
 

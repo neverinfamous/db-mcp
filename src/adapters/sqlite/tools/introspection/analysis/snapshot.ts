@@ -22,7 +22,14 @@ import {
   SchemaSnapshotSchema,
 } from "../../../schemas/introspection.js";
 import { mapStrictAliases } from "../graph/helpers.js";
-import { isSpatialiteSystemTable, isSpatialiteSystemView, isSpatialiteSystemIndex } from "../../schema/tables.js";
+import { isUniqueIndexSql } from "../diagnostics/helpers.js";
+import { stripSqlComments } from "../../../../sqlite-helpers.js";
+import {
+  isSpatialiteSystemTable,
+  isSpatialiteSystemView,
+  isSpatialiteSystemIndex,
+  isSpatialiteSystemTrigger,
+} from "../../schema/system-filters.js";
 import { extractVirtualTableModule } from "../../virtual/helpers.js";
 import { quoteSingleIdentifier } from "../../../../../utils/index.js";
 import { rowString, rowNumber } from "../../../../../utils/row-accessors.js";
@@ -71,44 +78,44 @@ export async function captureSchemaSnapshot(
   const snapshot: Record<string, unknown> = {};
   const stats = { tables: 0, views: 0, indexes: 0, triggers: 0 };
 
-  if (sections.includes("tables")) {
-    const tablesResult = await adapter.executeReadQuery(
-      `SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_mcp_%' ORDER BY name`,
-    );
-    let tablesList = (tablesResult.rows ?? []).map((r) => rowString(r, "name"));
-
-    const shadowTables = new Set<string>();
-    const virtualTableNames = new Set<string>();
+  const shadowTables = new Set<string>();
+  const virtualTableNames = new Set<string>();
+  if (
+    sections.includes("tables") ||
+    sections.includes("indexes") ||
+    sections.includes("triggers")
+  ) {
     try {
-      const sqlQuery = `SELECT name, sql FROM sqlite_master WHERE type='table'`;
-      const sqlResult = await adapter.executeReadQuery(sqlQuery);
+      const sqlResult = await adapter.executeReadQuery(
+        `SELECT name, sql FROM sqlite_master WHERE type='table'`,
+      );
       for (const r of sqlResult.rows ?? []) {
         const sql = rowString(r, "sql");
-        if (sql && /^\s*CREATE\s+VIRTUAL\s+TABLE\b/i.test(sql)) {
+        if (sql && /^\s*CREATE\s+VIRTUAL\s+TABLE\b/i.test(stripSqlComments(sql))) {
           const v = rowString(r, "name");
           virtualTableNames.add(v);
           const moduleName = extractVirtualTableModule(sql).toLowerCase();
           if (moduleName.startsWith("fts")) {
-            shadowTables.add(`${v}_data`);
-            shadowTables.add(`${v}_idx`);
-            shadowTables.add(`${v}_content`);
-            shadowTables.add(`${v}_docsize`);
-            shadowTables.add(`${v}_config`);
-            shadowTables.add(`${v}_segments`);
-            shadowTables.add(`${v}_segdir`);
-            shadowTables.add(`${v}_stat`);
+            for (const s of ["_data", "_idx", "_content", "_docsize", "_config", "_segments", "_segdir", "_stat"]) {
+              shadowTables.add(`${v}${s}`);
+            }
           } else if (moduleName === "rtree" || moduleName === "rtree_i32") {
-            shadowTables.add(`${v}_node`);
-            shadowTables.add(`${v}_parent`);
-            shadowTables.add(`${v}_rowid`);
+            for (const s of ["_node", "_parent", "_rowid"]) shadowTables.add(`${v}${s}`);
           }
         }
       }
     } catch {
       // Ignore
     }
+  }
 
-    // Filter SpatiaLite system tables and FTS shadow tables
+  if (sections.includes("tables")) {
+    const tablesResult = await adapter.executeReadQuery(
+      `SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_mcp_%' ORDER BY name`,
+    );
+    let tablesList = (tablesResult.rows ?? []).map((r) => rowString(r, "name"));
+
+    // Filter SpatiaLite system tables and FTS/R-Tree shadow tables
     tablesList = tablesList.reduce<string[]>((acc, n) => {
       if ((excludeSystem && isSpatialiteSystemTable(n)) || shadowTables.has(n)) return acc;
       acc.push(n);
@@ -243,6 +250,11 @@ export async function captureSchemaSnapshot(
     stats.tables = tables.length;
   }
 
+  const isInternalName = (n: string): boolean => {
+    const lower = n.toLowerCase();
+    return lower.startsWith("sqlite_") || lower.startsWith("_mcp_");
+  };
+
   if (sections.includes("views")) {
     const viewsResult = await adapter.executeReadQuery(
       `SELECT name, sql FROM sqlite_master WHERE type='view' ORDER BY name`,
@@ -250,7 +262,7 @@ export async function captureSchemaSnapshot(
     const views: { name: string; sql: string }[] = [];
     for (const v of viewsResult.rows ?? []) {
       const name = rowString(v, "name");
-      if (name.startsWith("sqlite_") || name.startsWith("_mcp_")) continue;
+      if (isInternalName(name)) continue;
       if (excludeSystem && isSpatialiteSystemView(name)) continue;
       views.push({ name, sql: rowString(v, "sql") });
     }
@@ -266,21 +278,14 @@ export async function captureSchemaSnapshot(
     for (const idx of indexResult.rows ?? []) {
       const name = rowString(idx, "name");
       const table = rowString(idx, "tbl_name");
-      if (
-        name.startsWith("sqlite_") ||
-        name.startsWith("_mcp_") ||
-        table.startsWith("sqlite_") ||
-        table.startsWith("_mcp_")
-      ) {
-        continue;
-      }
+      if (isInternalName(name) || isInternalName(table) || shadowTables.has(table)) continue;
       if (excludeSystem && (isSpatialiteSystemIndex(name) || isSpatialiteSystemTable(table))) continue;
-      
+      const sql = rowString(idx, "sql");
       indexes.push({
         name,
         table,
-        unique: /^\s*CREATE\s+UNIQUE\s+INDEX\b/i.test(rowString(idx, "sql")),
-        sql: rowString(idx, "sql"),
+        unique: isUniqueIndexSql(sql),
+        sql,
       });
     }
     snapshot["indexes"] = indexes;
@@ -295,16 +300,8 @@ export async function captureSchemaSnapshot(
     for (const t of trigResult.rows ?? []) {
       const name = rowString(t, "name");
       const table = rowString(t, "tbl_name");
-      if (
-        name.startsWith("sqlite_") ||
-        name.startsWith("_mcp_") ||
-        table.startsWith("sqlite_") ||
-        table.startsWith("_mcp_")
-      ) {
-        continue;
-      }
-      if (excludeSystem && isSpatialiteSystemTable(table)) continue;
-      
+      if (isInternalName(name) || isInternalName(table) || shadowTables.has(table)) continue;
+      if (excludeSystem && (isSpatialiteSystemTrigger(name) || isSpatialiteSystemTable(table))) continue;
       triggers.push({
         name,
         table,
@@ -337,7 +334,10 @@ export function createSchemaSnapshotTool(
     handler: async (params: unknown, _context: RequestContext) => {
       try {
         const input = SchemaSnapshotSchema.parse(
-          mapStrictAliases(params, { section: "sections" }),
+          mapStrictAliases(params, {
+            section: "sections",
+            excludeSystem: "excludeSystemTables",
+          }),
         );
         const { snapshot, stats } = await captureSchemaSnapshot(adapter, {
           sections: input.sections,
