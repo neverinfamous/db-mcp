@@ -751,7 +751,7 @@ describe("Admin Tools", () => {
       expect(resultMain.error).toContain("reserved schema");
     });
 
-    it("should support parameter aliases and whitespace-trimmed aliases for :memory: attach/detach", async () => {
+    it("should support parameter aliases, whitespace-trimmed, and outer-quoted aliases for :memory: attach/detach", async () => {
       const attachRes = (await tools.get("sqlite_attach_database")?.({
         filePath: ":memory:",
         schema: "  mem_test  ",
@@ -764,6 +764,19 @@ describe("Admin Tools", () => {
       })) as { success: boolean; alias?: string };
       expect(detachRes.success).toBe(true);
       expect(detachRes.alias).toBe("mem_test");
+
+      const quotedAttachRes = (await tools.get("sqlite_attach_database")?.({
+        targetPath: ":memory:",
+        db: '"quoted_mem"',
+      })) as { success: boolean; alias?: string };
+      expect(quotedAttachRes.success).toBe(true);
+      expect(quotedAttachRes.alias).toBe("quoted_mem");
+
+      const quotedDetachRes = (await tools.get("sqlite_detach_database")?.({
+        target: "[quoted_mem]",
+      })) as { success: boolean; alias?: string };
+      expect(quotedDetachRes.success).toBe(true);
+      expect(quotedDetachRes.alias).toBe("quoted_mem");
     });
 
     it("should reject non-database file extensions (.sql, .csv) and non-existent database files", async () => {

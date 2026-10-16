@@ -1142,10 +1142,12 @@ function normalizeParams(
     typeof args[0] === "string" &&
     typeof args[1] === "string" &&
     /^[a-zA-Z_]\w*$/.test(args[0].trim()) &&
-    (args[1].trim() === ":memory:" ||
+    (args[1].trim() === "" ||
+      args[1].trim() === ":memory:" ||
       args[1].includes("/") ||
       args[1].includes("\\") ||
-      /\.(db|sqlite|sqlite3)$/i.test(args[1].trim()))
+      args[1].includes(".") ||
+      args[1].includes(":"))
   ) {
     effectiveParamMapping = ["alias", "filepath"];
   }

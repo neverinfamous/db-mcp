@@ -2128,6 +2128,62 @@ describe("codemode api", () => {
         expect.any(Object),
       );
     });
+
+    it("should disambiguate positional arguments for admin.attachDatabase and admin.detachDatabase", async () => {
+      const attachTool: ToolDefinition = {
+        name: "sqlite_attach_database",
+        description: "Attach database",
+        group: "admin",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const detachTool: ToolDefinition = {
+        name: "sqlite_detach_database",
+        description: "Detach database",
+        group: "admin",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const api = createSqliteApi([attachTool, detachTool]);
+      const adminApi = api.admin as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      // Standard order: (filepath, alias)
+      await adminApi["attachDatabase"]?.(":memory:", "mem_db");
+      expect(attachTool.handler).toHaveBeenCalledWith(
+        { filepath: ":memory:", alias: "mem_db" },
+        expect.any(Object),
+      );
+
+      // Reversed order with :memory:: (alias, filepath)
+      await adminApi["attach"]?.("mem_db", ":memory:");
+      expect(attachTool.handler).toHaveBeenCalledWith(
+        { alias: "mem_db", filepath: ":memory:" },
+        expect.any(Object),
+      );
+
+      // Reversed order with empty string "" (unnamed temp DB): (alias, filepath)
+      await adminApi["attachDatabase"]?.("temp_db", "");
+      expect(attachTool.handler).toHaveBeenCalledWith(
+        { alias: "temp_db", filepath: "" },
+        expect.any(Object),
+      );
+
+      // Reversed order with non-db file extension: (alias, filepath)
+      await adminApi["attachDatabase"]?.("bad_db", "dump.sql");
+      expect(attachTool.handler).toHaveBeenCalledWith(
+        { alias: "bad_db", filepath: "dump.sql" },
+        expect.any(Object),
+      );
+
+      // Single positional for detachDatabase / detach
+      await adminApi["detachDatabase"]?.("mem_db");
+      expect(detachTool.handler).toHaveBeenCalledWith(
+        { alias: "mem_db" },
+        expect.any(Object),
+      );
+    });
   });
 
   describe("getGroupMethods", () => {
