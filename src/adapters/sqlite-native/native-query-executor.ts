@@ -15,10 +15,10 @@ import { ValidationError } from "../../utils/errors/index.js";
 import { isRecord } from "../../utils/type-guards.js";
 
 const READ_ONLY_PRAGMA_FN_PATTERN =
-  /^\s*PRAGMA\s+(?:(?:["'`[]?[\w_]+["'`\]]?)\s*\.\s*)?["'`[]?(?:table_info|table_xinfo|table_list|index_list|index_info|index_xinfo|foreign_key_list|foreign_key_check|integrity_check|quick_check|database_list|compile_options|function_list|module_list|pragma_list|collation_list)["'`\]]?\s*\(/i;
+  /^\s*PRAGMA\s+(?:(?:"(?:[^"]|"")*"|'(?:[^']|'')*'|`(?:[^`]|``)*`|\[[^\]]*\]|[\w_]+)\s*\.\s*)?["'`[]?(?:table_info|table_xinfo|table_list|index_list|index_info|index_xinfo|foreign_key_list|foreign_key_check|integrity_check|quick_check|database_list|compile_options|function_list|module_list|pragma_list|collation_list)["'`\]]?\s*\(/i;
 
 const MUTATING_ARG_LESS_PRAGMA_PATTERN =
-  /^\s*PRAGMA\s+(?:(?:["'`[]?[\w_]+["'`\]]?)\s*\.\s*)?["'`[]?(?:wal_checkpoint|optimize|incremental_vacuum|shrink_memory)["'`\]]?(?:\s*;|\s*$)/i;
+  /^\s*PRAGMA\s+(?:(?:"(?:[^"]|"")*"|'(?:[^']|'')*'|`(?:[^`]|``)*`|\[[^\]]*\]|[\w_]+)\s*\.\s*)?["'`[]?(?:wal_checkpoint|optimize|incremental_vacuum|shrink_memory)["'`\]]?(?:\s*;|\s*$)/i;
 
 /**
  * Determine whether a SQL string is a read-only query (SELECT, EXPLAIN, VALUES,

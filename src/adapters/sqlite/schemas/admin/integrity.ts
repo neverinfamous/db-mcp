@@ -59,6 +59,10 @@ export const IntegrityCheckSchema = z.preprocess(
       target: "tableName",
       name: "tableName",
       database: "schema",
+      db: "schema",
+      alias: "schema",
+      limit: "maxErrors",
+      max: "maxErrors",
     }),
   z
     .object({
@@ -74,6 +78,8 @@ export const IntegrityCheckSchema = z.preprocess(
           "Specific schema to check within (e.g., 'main', 'temp', or an attached database name).",
         ),
       database: integritySchemaField.optional().describe("Alias for schema"),
+      db: integritySchemaField.optional().describe("Alias for schema"),
+      alias: integritySchemaField.optional().describe("Alias for schema"),
       maxErrors: z
         .preprocess(
           coerceNumber,
@@ -86,6 +92,12 @@ export const IntegrityCheckSchema = z.preprocess(
             .default(100),
         )
         .describe("Maximum errors to report"),
+      limit: z
+        .preprocess(coerceNumber, z.number().int().min(1).max(2147483647).optional())
+        .describe("Alias for maxErrors"),
+      max: z
+        .preprocess(coerceNumber, z.number().int().min(1).max(2147483647).optional())
+        .describe("Alias for maxErrors"),
     })
     .strict(),
 );
@@ -97,6 +109,8 @@ export const IndexStatsSchema = z.preprocess(
       target: "table",
       name: "table",
       database: "schema",
+      db: "schema",
+      alias: "schema",
       excludeSystem: "excludeSystemIndexes",
     }),
   z
@@ -113,6 +127,8 @@ export const IndexStatsSchema = z.preprocess(
           "Specific schema to query index statistics from (e.g., 'main', 'temp', or an attached database name).",
         ),
       database: integritySchemaField.optional().describe("Alias for schema"),
+      db: integritySchemaField.optional().describe("Alias for schema"),
+      alias: integritySchemaField.optional().describe("Alias for schema"),
       excludeSystemIndexes: z
         .preprocess(
           coerceBoolean,

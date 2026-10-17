@@ -429,8 +429,17 @@ export async function resolveAdminTarget(
           rawUnquotedTarget,
         )
       ) {
+        const shadowedInTemp =
+          matchedDb.toLowerCase() === "main" &&
+          (await checkAdminObjectExistsInDb(
+            adapter,
+            "temp",
+            rawUnquotedTarget,
+          ));
         targetSchema =
-          matchedDb.toLowerCase() === "main" ? undefined : matchedDb;
+          matchedDb.toLowerCase() === "main" && !shadowedInTemp
+            ? undefined
+            : matchedDb;
         actualTarget = rawUnquotedTarget;
       } else {
         const searchOrder = buildAdminSchemaSearchOrder(dbNames);

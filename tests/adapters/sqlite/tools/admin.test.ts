@@ -145,6 +145,32 @@ describe("Admin Tools", () => {
       expect(badDbRes.success).toBe(false);
       expect(badDbRes.code).toBe("DATABASE_NOT_FOUND");
       expect(badDbRes.details?.resourceName).toBe("no_such_db");
+
+      const dbAliasRes = (await tools.get("sqlite_integrity_check")?.({
+        db: "main",
+        limit: 5,
+      })) as { success: boolean; integrity?: string };
+      expect(dbAliasRes.success).toBe(true);
+      expect(dbAliasRes.integrity).toBe("ok");
+
+      const aliasMaxRes = (await tools.get("sqlite_integrity_check")?.({
+        alias: "temp",
+        max: 3,
+      })) as { success: boolean; integrity?: string };
+      expect(aliasMaxRes.success).toBe(true);
+      expect(aliasMaxRes.integrity).toBe("ok");
+
+      const dotBoundedSchemaRes = (await tools.get("sqlite_integrity_check")?.({
+        schema: "main.",
+      })) as { success: boolean; code?: string };
+      expect(dotBoundedSchemaRes.success).toBe(false);
+      expect(dotBoundedSchemaRes.code).toBe("INVALID_IDENTIFIER");
+
+      const leadDotSchemaRes = (await tools.get("sqlite_integrity_check")?.({
+        schema: ".main",
+      })) as { success: boolean; code?: string };
+      expect(leadDotSchemaRes.success).toBe(false);
+      expect(leadDotSchemaRes.code).toBe("INVALID_IDENTIFIER");
     });
   });
 
@@ -263,6 +289,23 @@ describe("Admin Tools", () => {
       expect(badDbNoOp.success).toBe(false);
       expect(badDbNoOp.code).toBe("DATABASE_NOT_FOUND");
       expect(badDbNoOp.details?.resourceName).toBe("no_such_db");
+
+      const schemaReindexRes = (await tools.get("sqlite_optimize")?.({
+        schema: "temp",
+        reindex: true,
+        analyze: true,
+      })) as { success: boolean; operations: string[] };
+      expect(schemaReindexRes.success).toBe(true);
+      expect(schemaReindexRes.operations).toEqual([
+        "reindexed temp",
+        "analyzed temp",
+      ]);
+
+      const dotBoundedSchemaRes = (await tools.get("sqlite_optimize")?.({
+        schema: "main.",
+      })) as { success: boolean; code?: string };
+      expect(dotBoundedSchemaRes.success).toBe(false);
+      expect(dotBoundedSchemaRes.code).toBe("INVALID_IDENTIFIER");
     });
   });
 

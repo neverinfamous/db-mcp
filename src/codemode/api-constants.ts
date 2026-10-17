@@ -1598,9 +1598,11 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
 
   // Admin
   integrityCheck: ["tableName", "maxErrors", "schema"],
+  "admin.integrityCheck": ["tableName", "maxErrors", "schema"],
   check: ["tableName", "maxErrors", "schema"],
   "admin.check": ["tableName", "maxErrors", "schema"],
   optimize: ["table", "reindex", "analyze", "schema"],
+  "admin.optimize": ["table", "reindex", "analyze", "schema"],
   reindex: ["target", "schema"],
   "admin.reindex": ["target", "schema"],
   wal: ["action", "checkpointMode", "schema"],

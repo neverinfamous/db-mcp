@@ -344,16 +344,43 @@ function normalizeParams(
           return { excludeSystemIndexes: arg };
         }
         if (
-          (methodName === "integrityCheck" || methodName === "check") &&
-          typeof arg === "number"
+          methodName === "integrityCheck" ||
+          methodName === "check" ||
+          scopedKey === "admin.integrityCheck" ||
+          scopedKey === "admin.check"
         ) {
-          return { maxErrors: arg };
+          if (typeof arg === "number") {
+            return { maxErrors: arg };
+          }
+          if (
+            typeof arg === "string" &&
+            ["main", "temp"].includes(
+              arg
+                .trim()
+                .replace(/^["'`[]|["'`\]]$/g, "")
+                .trim()
+                .toLowerCase(),
+            )
+          ) {
+            return { schema: arg };
+          }
         }
-        if (
-          (methodName === "optimize" || scopedKey === "admin.optimize") &&
-          typeof arg === "boolean"
-        ) {
-          return { reindex: arg };
+        if (methodName === "optimize" || scopedKey === "admin.optimize") {
+          if (typeof arg === "boolean") {
+            return { reindex: arg };
+          }
+          if (
+            typeof arg === "string" &&
+            ["main", "temp"].includes(
+              arg
+                .trim()
+                .replace(/^["'`[]|["'`\]]$/g, "")
+                .trim()
+                .toLowerCase(),
+            )
+          ) {
+            return { schema: arg };
+          }
         }
         if (methodName === "dbstat" || scopedKey === "admin.dbstat") {
           if (typeof arg === "boolean") {
@@ -1472,39 +1499,111 @@ function normalizeParams(
     scopedKey === "admin.integrityCheck" ||
     scopedKey === "admin.check"
   ) {
-    if (args.length >= 2 && typeof args[0] === "number" && typeof args[1] === "string") {
-      effectiveParamMapping = ["maxErrors", "tableName", "schema"];
-    } else if (
-      args.length >= 2 &&
-      typeof args[0] === "string" &&
-      typeof args[1] === "string"
-    ) {
+    const stripQuotes = (s: string): string =>
+      s.trim().replace(/^["'`[]|["'`\]]$/g, "").trim();
+    const stringArgs = args.filter(
+      (a): a is string =>
+        typeof a === "string" && !/^-?\d+$/.test(a.trim()),
+    );
+    const cleanStr0 = stringArgs[0] !== undefined ? stripQuotes(stringArgs[0]) : "";
+    const cleanStr1 = stringArgs[1] !== undefined ? stripQuotes(stringArgs[1]) : "";
+    const str0IsSchema = ["main", "temp"].includes(cleanStr0.toLowerCase());
+    const str1IsSchema = ["main", "temp"].includes(cleanStr1.toLowerCase());
+    const singleStrIsSchema = stringArgs.length === 1 && str0IsSchema;
+    const firstStrIsSchema =
+      stringArgs.length >= 2 &&
+      ((str0IsSchema && !str1IsSchema) ||
+        (!str1IsSchema && !cleanStr0.includes(".") && cleanStr1.includes(".")));
+
+    const dynamicMapping: string[] = [];
+    const defaultRest = ["tableName", "maxErrors", "schema"];
+    for (const arg of args) {
       if (
-        ["main", "temp"].includes(args[0].trim().toLowerCase()) &&
-        !["main", "temp"].includes(args[1].trim().toLowerCase())
+        (typeof arg === "number" ||
+          (typeof arg === "string" && /^-?\d+$/.test(arg.trim()))) &&
+        !dynamicMapping.includes("maxErrors")
       ) {
-        effectiveParamMapping = ["schema", "tableName", "maxErrors"];
+        dynamicMapping.push("maxErrors");
+      } else if (typeof arg === "string") {
+        if (singleStrIsSchema && !dynamicMapping.includes("schema")) {
+          dynamicMapping.push("schema");
+        } else if (firstStrIsSchema) {
+          if (!dynamicMapping.includes("schema")) {
+            dynamicMapping.push("schema");
+          } else if (!dynamicMapping.includes("tableName")) {
+            dynamicMapping.push("tableName");
+          }
+        } else {
+          if (!dynamicMapping.includes("tableName")) {
+            dynamicMapping.push("tableName");
+          } else if (!dynamicMapping.includes("schema")) {
+            dynamicMapping.push("schema");
+          }
+        }
       } else {
-        effectiveParamMapping = ["tableName", "schema", "maxErrors"];
+        const fallback = defaultRest.find((k) => !dynamicMapping.includes(k));
+        if (fallback !== undefined) dynamicMapping.push(fallback);
       }
+    }
+    if (dynamicMapping.length > 0) {
+      effectiveParamMapping = dynamicMapping;
     }
   }
   if (methodName === "optimize" || scopedKey === "admin.optimize") {
-    if (typeof args[0] === "boolean") {
-      effectiveParamMapping = ["reindex", "analyze", "table", "schema"];
-    } else if (
-      args.length >= 2 &&
-      typeof args[0] === "string" &&
-      typeof args[1] === "string"
-    ) {
-      if (
-        ["main", "temp"].includes(args[0].trim().toLowerCase()) &&
-        !["main", "temp"].includes(args[1].trim().toLowerCase())
-      ) {
-        effectiveParamMapping = ["schema", "table", "reindex", "analyze"];
+    const stripQuotes = (s: string): string =>
+      s.trim().replace(/^["'`[]|["'`\]]$/g, "").trim();
+    const isBoolLike = (val: unknown): boolean =>
+      typeof val === "boolean" ||
+      (typeof val === "string" &&
+        ["true", "false"].includes(val.trim().toLowerCase()));
+    const stringArgs = args.filter(
+      (a): a is string => typeof a === "string" && !isBoolLike(a),
+    );
+    const cleanStr0 = stringArgs[0] !== undefined ? stripQuotes(stringArgs[0]) : "";
+    const cleanStr1 = stringArgs[1] !== undefined ? stripQuotes(stringArgs[1]) : "";
+    const str0IsSchema = ["main", "temp"].includes(cleanStr0.toLowerCase());
+    const str1IsSchema = ["main", "temp"].includes(cleanStr1.toLowerCase());
+    const singleStrIsSchema = stringArgs.length === 1 && str0IsSchema;
+    const firstStrIsSchema =
+      stringArgs.length >= 2 &&
+      ((str0IsSchema && !str1IsSchema) ||
+        (!str1IsSchema && !cleanStr0.includes(".") && cleanStr1.includes(".")));
+
+    const dynamicMapping: string[] = [];
+    const boolKeys = ["reindex", "analyze"];
+    const defaultRest = ["table", "reindex", "analyze", "schema"];
+    for (const arg of args) {
+      if (isBoolLike(arg)) {
+        const nextBool = boolKeys.find((k) => !dynamicMapping.includes(k));
+        if (nextBool !== undefined) {
+          dynamicMapping.push(nextBool);
+        } else {
+          const fallback = defaultRest.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
+        }
+      } else if (typeof arg === "string") {
+        if (singleStrIsSchema && !dynamicMapping.includes("schema")) {
+          dynamicMapping.push("schema");
+        } else if (firstStrIsSchema) {
+          if (!dynamicMapping.includes("schema")) {
+            dynamicMapping.push("schema");
+          } else if (!dynamicMapping.includes("table")) {
+            dynamicMapping.push("table");
+          }
+        } else {
+          if (!dynamicMapping.includes("table")) {
+            dynamicMapping.push("table");
+          } else if (!dynamicMapping.includes("schema")) {
+            dynamicMapping.push("schema");
+          }
+        }
       } else {
-        effectiveParamMapping = ["table", "schema", "reindex", "analyze"];
+        const fallback = defaultRest.find((k) => !dynamicMapping.includes(k));
+        if (fallback !== undefined) dynamicMapping.push(fallback);
       }
+    }
+    if (dynamicMapping.length > 0) {
+      effectiveParamMapping = dynamicMapping;
     }
   }
   if (methodName === "wal" || scopedKey === "admin.wal") {

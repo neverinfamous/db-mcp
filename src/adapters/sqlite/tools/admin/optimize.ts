@@ -15,15 +15,14 @@ import {
 } from "../../../../utils/errors/index.js";
 import { OptimizeOutputSchema } from "../../schemas/admin.js";
 import { OptimizeSchema } from "../../schemas/admin.js";
-import {
-  unquoteIdentifier,
-} from "../../../../utils/identifiers.js";
+import { rowString } from "../../../../utils/row-accessors.js";
 import {
   buildAdminSchemaSearchOrder,
   checkAdminObjectExistsInDb,
   enrichAdminResourceError,
   getAttachedDatabaseNames,
   resolveAdminTarget,
+  validateAdminSchemaIdentifier,
 } from "./helpers.js";
 
 /**
@@ -136,8 +135,7 @@ export function createOptimizeTool(adapter: SqliteAdapter): ToolDefinition {
             }
           }
         } else if (input.schema !== undefined) {
-          const requestedSchema = unquoteIdentifier(input.schema).trim();
-          quoteSingleIdentifier(requestedSchema);
+          const requestedSchema = validateAdminSchemaIdentifier(input.schema);
           const dbNames = await getAttachedDatabaseNames(adapter);
           const matchedDb = dbNames.find(
             (n) => n.toLowerCase() === requestedSchema.toLowerCase(),
@@ -162,6 +160,26 @@ export function createOptimizeTool(adapter: SqliteAdapter): ToolDefinition {
           await sendProgress(progress, ++step, totalSteps, "Reindexing...");
           if (targetTable && displayTarget) {
             await adapter.executeQuery(`REINDEX${targetSql}`);
+            operations.push(`reindexed ${displayTarget}`);
+          } else if (resolvedSchemaOnly !== undefined && displayTarget) {
+            const masterTable =
+              resolvedSchemaOnly.toLowerCase() === "temp"
+                ? "sqlite_temp_master"
+                : resolvedSchemaOnly.toLowerCase() === "main"
+                  ? "sqlite_master"
+                  : `${quoteSingleIdentifier(resolvedSchemaOnly)}.sqlite_master`;
+            const tblsRes = await adapter.executeQuery(
+              `SELECT name FROM ${masterTable} WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`,
+            );
+            const quotedSchema = quoteSingleIdentifier(resolvedSchemaOnly);
+            for (const row of tblsRes.rows ?? []) {
+              const tblName = rowString(row, "name");
+              if (tblName) {
+                await adapter.executeQuery(
+                  `REINDEX ${quotedSchema}.${quoteSingleIdentifier(tblName)}`,
+                );
+              }
+            }
             operations.push(`reindexed ${displayTarget}`);
           } else {
             await adapter.executeQuery("REINDEX");

@@ -10,11 +10,11 @@ import { IntegrityCheckSchema } from "../../schemas/admin.js";
 
 import {
   quoteSingleIdentifier,
-  unquoteIdentifier,
 } from "../../../../utils/identifiers.js";
 import {
   enrichAdminResourceError,
   resolveAdminTarget,
+  validateAdminSchemaIdentifier,
 } from "./helpers.js";
 
 /**
@@ -50,8 +50,7 @@ export function createIntegrityCheckTool(
             sql = `PRAGMA integrity_check('${actualTarget.replace(/'/g, "''")}')`;
           }
         } else if (input.schema !== undefined) {
-          const requestedSchema = unquoteIdentifier(input.schema).trim();
-          quoteSingleIdentifier(requestedSchema);
+          const requestedSchema = validateAdminSchemaIdentifier(input.schema);
           sql = `PRAGMA ${quoteSingleIdentifier(requestedSchema)}.integrity_check(${input.maxErrors})`;
         }
 
