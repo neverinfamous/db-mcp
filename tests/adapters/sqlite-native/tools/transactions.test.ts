@@ -121,6 +121,8 @@ describe("Transaction Tools", () => {
       tools.find((t) => t.name === "sqlite_transaction_begin")!;
     const getCommitTool = () =>
       tools.find((t) => t.name === "sqlite_transaction_commit")!;
+    const getRollbackTool = () =>
+      tools.find((t) => t.name === "sqlite_transaction_rollback")!;
 
     it("should commit a transaction", async () => {
       await getBeginTool().handler({}, mockContext);
@@ -132,6 +134,70 @@ describe("Transaction Tools", () => {
       expect(result).toMatchObject({
         success: true,
         message: "Transaction committed",
+      });
+    });
+
+    it("should accept undefined parameters and reject null or unexpected keys", async () => {
+      await getBeginTool().handler(undefined, mockContext);
+      const okRes = await getCommitTool().handler(undefined, mockContext);
+      expect(okRes).toMatchObject({
+        success: true,
+        message: "Transaction committed",
+      });
+
+      const nullRes = await getCommitTool().handler(null, mockContext);
+      expect(nullRes).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+        category: "validation",
+      });
+
+      const extraKeyRes = await getCommitTool().handler(
+        { extra: true },
+        mockContext,
+      );
+      expect(extraKeyRes).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+        category: "validation",
+      });
+    });
+
+    it("should return TRANSACTION_NOT_ACTIVE when committing without an active transaction", async () => {
+      const result = await getCommitTool().handler({}, mockContext);
+      expect(result).toMatchObject({
+        success: false,
+        code: "TRANSACTION_NOT_ACTIVE",
+        category: "query",
+      });
+    });
+
+    it("should return CONSTRAINT_VIOLATION and keep transaction active when deferred FK fails at commit", async () => {
+      await adapter.executeWriteQuery("PRAGMA foreign_keys = ON");
+      await adapter.executeWriteQuery(
+        "CREATE TABLE test_fk_parent (id INTEGER PRIMARY KEY) STRICT",
+      );
+      await adapter.executeWriteQuery(
+        "CREATE TABLE test_fk_child (id INTEGER PRIMARY KEY, pid INTEGER NOT NULL REFERENCES test_fk_parent(id) DEFERRABLE INITIALLY DEFERRED) STRICT",
+      );
+
+      await getBeginTool().handler({}, mockContext);
+      await adapter.executeWriteQuery(
+        "INSERT INTO test_fk_child (id, pid) VALUES (1, 999)",
+      );
+
+      const commitRes = await getCommitTool().handler({}, mockContext);
+      expect(commitRes).toMatchObject({
+        success: false,
+        code: "CONSTRAINT_VIOLATION",
+        category: "query",
+      });
+      expect(adapter.getDatabase().inTransaction).toBe(true);
+
+      const rbRes = await getRollbackTool().handler({}, mockContext);
+      expect(rbRes).toMatchObject({
+        success: true,
+        message: "Transaction rolled back",
       });
     });
   });
@@ -159,6 +225,41 @@ describe("Transaction Tools", () => {
         "SELECT COUNT(*) as cnt FROM test_txn",
       );
       expect(check.rows?.[0]?.cnt).toBe(0);
+    });
+
+    it("should accept undefined parameters and reject null or unexpected keys", async () => {
+      await getBeginTool().handler(undefined, mockContext);
+      const okRes = await getRollbackTool().handler(undefined, mockContext);
+      expect(okRes).toMatchObject({
+        success: true,
+        message: "Transaction rolled back",
+      });
+
+      const nullRes = await getRollbackTool().handler(null, mockContext);
+      expect(nullRes).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+        category: "validation",
+      });
+
+      const extraKeyRes = await getRollbackTool().handler(
+        { force: true },
+        mockContext,
+      );
+      expect(extraKeyRes).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+        category: "validation",
+      });
+    });
+
+    it("should return TRANSACTION_NOT_ACTIVE when rolling back without an active transaction", async () => {
+      const result = await getRollbackTool().handler({}, mockContext);
+      expect(result).toMatchObject({
+        success: false,
+        code: "TRANSACTION_NOT_ACTIVE",
+        category: "query",
+      });
     });
   });
 
