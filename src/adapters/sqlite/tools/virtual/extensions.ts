@@ -73,19 +73,28 @@ async function resolveTargetTableName(
     );
   }
 
-  const parsed = parseTableReference(rawName);
+  const parsedRaw = parseTableReference(rawName);
+  const parsed = {
+    schema:
+      parsedRaw.schema !== undefined
+        ? unquoteIdentifier(parsedRaw.schema.trim())
+        : undefined,
+    table: unquoteIdentifier(parsedRaw.table.trim()),
+  };
   if (parsed.schema !== undefined) {
     if (
       /^(""|''|``|\[\])\s*\./.test(rawName) ||
-      (parsed.schema !== "" &&
-        unquoteIdentifier(parsed.schema.trim()).trim() === "")
+      (parsedRaw.schema !== "" && parsed.schema.trim() === "")
     ) {
       throw new InvalidIdentifierError(
         input.tableName,
         "Schema name must be a non-empty string",
       );
     }
-    if (unquoteIdentifier(parsed.table.trim()).trim() === "") {
+    if (
+      /\.\s*(""|''|``|\[\])$/.test(rawName) ||
+      parsed.table.trim() === ""
+    ) {
       throw new InvalidIdentifierError(
         input.tableName,
         "Table name must be a non-empty string",
@@ -109,7 +118,22 @@ async function resolveTargetTableName(
 
   let requestedSchema: string | undefined;
   if (input.schema !== undefined) {
-    requestedSchema = unquoteIdentifier(input.schema.trim()).trim();
+    const rawSchema = input.schema.trim();
+    const isQuotedSchema =
+      (rawSchema.startsWith('"') && rawSchema.endsWith('"')) ||
+      (rawSchema.startsWith("'") && rawSchema.endsWith("'")) ||
+      (rawSchema.startsWith("`") && rawSchema.endsWith("`")) ||
+      (rawSchema.startsWith("[") && rawSchema.endsWith("]"));
+    if (
+      !isQuotedSchema &&
+      (rawSchema.startsWith(".") || rawSchema.endsWith("."))
+    ) {
+      throw new InvalidIdentifierError(
+        input.schema,
+        "Schema name cannot start or end with a dot",
+      );
+    }
+    requestedSchema = unquoteIdentifier(rawSchema).trim();
     if (requestedSchema === "") {
       throw new InvalidIdentifierError(
         input.schema,
@@ -138,11 +162,9 @@ async function resolveTargetTableName(
   } catch {
     // Fallback if executeWriteQuery is not mocked for PRAGMA database_list
   }
-  const combinedDbNames = Array.from(
-    new Set([...rawReadDbNames, ...writeDbNames]),
+  const dbNames = Array.from(
+    new Set(["main", "temp", ...rawReadDbNames, ...writeDbNames]),
   );
-  const dbNames =
-    combinedDbNames.length > 0 ? combinedDbNames : ["main", "temp"];
 
   let targetSchema: string | undefined;
   let actualTableName: string;
@@ -192,9 +214,12 @@ async function resolveTargetTableName(
     : quoteSingleIdentifier(actualTableName);
 
   const displayTable =
-    requestedSchema !== undefined &&
-    parsed.schema?.toLowerCase() !== requestedSchema.toLowerCase()
-      ? `${requestedSchema}.${input.tableName}`
+    requestedSchema !== undefined
+      ? parsed.schema !== undefined &&
+        parsed.schema !== "" &&
+        parsed.schema.toLowerCase() === requestedSchema.toLowerCase()
+        ? `${requestedSchema}.${parsed.table}`
+        : `${requestedSchema}.${input.tableName}`
       : input.tableName;
 
   return { safeTableName, displayTable };

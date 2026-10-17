@@ -144,6 +144,63 @@ describe("createRtreeTableTool", () => {
     };
     expect(dupCol.success).toBe(false);
     expect(dupCol.code).toBe("DUPLICATE_COLUMN");
+
+    const dotSchema = (await tool.handler(
+      { tableName: "valid_rt", schema: ".main" },
+      ctx,
+    )) as {
+      success: boolean;
+      code?: string;
+    };
+    expect(dotSchema.success).toBe(false);
+    expect(dotSchema.code).toBe("INVALID_IDENTIFIER");
+
+    const trailingDotSchema = (await tool.handler(
+      { tableName: "valid_rt", schema: "main." },
+      ctx,
+    )) as {
+      success: boolean;
+      code?: string;
+    };
+    expect(trailingDotSchema.success).toBe(false);
+    expect(trailingDotSchema.code).toBe("INVALID_IDENTIFIER");
+  });
+
+  it("should resolve temp schema even when omitted from PRAGMA database_list and normalize spaced/quoted schema.table references", async () => {
+    vi.mocked(isModuleAvailable).mockResolvedValue(true);
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery.mockResolvedValue({
+      rows: [{ name: "main" }],
+    });
+    adapter.executeWriteQuery.mockResolvedValue({ rows: [] });
+
+    const tool = createRtreeTableTool(adapter);
+
+    const spacedRes = (await tool.handler(
+      { tableName: '"temp" . "spaced_rt"' },
+      ctx,
+    )) as {
+      success: boolean;
+      sql?: string;
+    };
+    expect(spacedRes.success).toBe(true);
+    expect(spacedRes.sql).toBe(
+      'CREATE VIRTUAL TABLE "temp"."spaced_rt" USING rtree("id", minX, maxX, minY, maxY)',
+    );
+
+    const dupPrefRes = (await tool.handler(
+      { tableName: '"temp"."dup_rt"', schema: '"temp"' },
+      ctx,
+    )) as {
+      success: boolean;
+      message?: string;
+      sql?: string;
+    };
+    expect(dupPrefRes.success).toBe(true);
+    expect(dupPrefRes.message).toContain("Created R-Tree table 'temp.dup_rt'");
+    expect(dupPrefRes.sql).toBe(
+      'CREATE VIRTUAL TABLE "temp"."dup_rt" USING rtree("id", minX, maxX, minY, maxY)',
+    );
   });
 
   it("should reject nonexistent schema and unavailable rtree module", async () => {
