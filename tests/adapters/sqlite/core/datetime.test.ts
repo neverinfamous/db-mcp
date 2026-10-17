@@ -474,8 +474,7 @@ describe("Core Tools - Datetime", () => {
 
       const resReturnColsAlias = (await tools.get("sqlite_date_diff")?.({
         table: "test_events_dt",
-        column1: "2024-03-01 00:00:00",
-        column2: "dt",
+         columns: ["2024-03-01 00:00:00", "dt"],
         unit: "days",
         conditions: { id: 1 },
         returnColumns: '["id", "mode"]',
@@ -483,6 +482,34 @@ describe("Core Tools - Datetime", () => {
       expect(resReturnColsAlias.success).toBe(true);
       expect(resReturnColsAlias.rows?.[0]?.["mode"]).toBe("fast");
       expect(resReturnColsAlias.rows?.[0]?.["date_diff_result"]).toBe(2);
+
+      await adapter.executeWriteQuery(
+        'CREATE TABLE pfx_dt (id INTEGER PRIMARY KEY, "pfx_dt.start" TEXT, "pfx_dt.end" TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO pfx_dt VALUES (1, '2026-01-01 00:00:00', '2026-01-04 00:00:00')",
+      );
+      const resPfx = (await tools.get("sqlite_date_diff")?.({
+        table: "pfx_dt",
+        column1: "pfx_dt.end",
+        column2: "pfx_dt.start",
+        unit: "days",
+        selectColumns: ["pfx_dt.start"],
+        conditions: [{ column: "pfx_dt.start", operator: "=", value: "2026-01-01 00:00:00" }],
+      })) as DateMathRes;
+      expect(resPfx.success).toBe(true);
+      expect(resPfx.rows?.[0]?.["pfx_dt.start"]).toBe("2026-01-01 00:00:00");
+      expect(resPfx.rows?.[0]?.["date_diff_result"]).toBe(3);
+
+      const resBigIntOut = (await tools.get("sqlite_date_diff")?.({
+        table: "pfx_dt",
+        column1: "pfx_dt.end",
+        column2: "pfx_dt.start",
+        unit: "days",
+        conditions: [{ column: "id", operator: "=", value: 99999999999999999999n }],
+      })) as { success: boolean; code?: string };
+      expect(resBigIntOut.success).toBe(false);
+      expect(resBigIntOut.code).toBe("VALIDATION_ERROR");
     });
   });
 });

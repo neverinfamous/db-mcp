@@ -113,10 +113,18 @@ export function quoteTableColumn(
  */
 export function normalizeConvenienceConditions<
   T extends { column: string; isExpression?: boolean | undefined },
->(conditions: T[], resolvedTableName: string): T[] {
+>(
+  conditions: T[],
+  resolvedTableName: string,
+  resolvedColumnMap?: ReadonlyMap<string, string>,
+): T[] {
   return conditions.map((cond) => {
     if (cond.isExpression) return cond;
-    const quotedCol = quoteTableColumn(cond.column, resolvedTableName);
+    const mappedCol = resolvedColumnMap?.get(cond.column);
+    const quotedCol =
+      mappedCol !== undefined
+        ? quoteSingleIdentifier(mappedCol)
+        : quoteTableColumn(cond.column, resolvedTableName);
     const bareCol = unquoteIdentifier(quotedCol);
     if (/^(rowid|_rowid_|oid)$/i.test(bareCol)) {
       return {
@@ -186,8 +194,12 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
             if (/^(rowid|_rowid_|oid)$/i.test(bareCol)) {
               column = bareCol.toLowerCase();
             } else {
-              await validateColumnExists(adapter, input.table, input.column);
-              column = quotedCol;
+              const resolvedCol = await validateColumnExists(
+                adapter,
+                input.table,
+                input.column,
+              );
+              column = quoteSingleIdentifier(resolvedCol);
             }
           }
         }
@@ -198,6 +210,7 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
+        const resolvedColMap = new Map<string, string>();
         if (input.conditions !== undefined && input.conditions.length > 0) {
           const colsToValidate: string[] = [];
           for (const cond of input.conditions) {
@@ -210,7 +223,18 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
             }
           }
           if (colsToValidate.length > 0) {
-            await validateColumnsExist(adapter, input.table, colsToValidate);
+            const resolvedCols = await validateColumnsExist(
+              adapter,
+              input.table,
+              colsToValidate,
+            );
+            for (let i = 0; i < colsToValidate.length; i++) {
+              const orig = colsToValidate[i];
+              const resolved = resolvedCols[i];
+              if (orig !== undefined && resolved !== undefined) {
+                resolvedColMap.set(orig, resolved);
+              }
+            }
           }
         }
 
@@ -224,6 +248,7 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
           const normalizedConditions = normalizeConvenienceConditions(
             input.conditions,
             resolvedTableName,
+            resolvedColMap,
           );
           const { sql: whereSql, params: whereParams } = buildWhereClause(
             normalizedConditions,
@@ -287,6 +312,7 @@ export function createExistsTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         const safeTable = await quoteConvenienceTable(adapter, input.table);
         const resolvedTableName = parseTableReference(safeTable).table;
+        const resolvedColMap = new Map<string, string>();
         if (input.conditions !== undefined && input.conditions.length > 0) {
           const colsToValidate: string[] = [];
           for (const cond of input.conditions) {
@@ -299,7 +325,18 @@ export function createExistsTool(adapter: SqliteAdapter): ToolDefinition {
             }
           }
           if (colsToValidate.length > 0) {
-            await validateColumnsExist(adapter, input.table, colsToValidate);
+            const resolvedCols = await validateColumnsExist(
+              adapter,
+              input.table,
+              colsToValidate,
+            );
+            for (let i = 0; i < colsToValidate.length; i++) {
+              const orig = colsToValidate[i];
+              const resolved = resolvedCols[i];
+              if (orig !== undefined && resolved !== undefined) {
+                resolvedColMap.set(orig, resolved);
+              }
+            }
           }
         }
         let sql = `SELECT 1 FROM ${safeTable}`;
@@ -311,6 +348,7 @@ export function createExistsTool(adapter: SqliteAdapter): ToolDefinition {
           const normalizedConditions = normalizeConvenienceConditions(
             input.conditions,
             resolvedTableName,
+            resolvedColMap,
           );
           const { sql: whereSql, params: whereParams } = buildWhereClause(
             normalizedConditions,

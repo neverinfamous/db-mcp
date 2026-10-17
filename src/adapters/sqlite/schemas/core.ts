@@ -527,14 +527,17 @@ export const DateAddSchema = z.preprocess(
     });
     if (!isRecord(resolved)) return resolved;
     const copy = { ...resolved };
+    let consumedColumnsAsOperand = false;
     if (
       copy["column"] === undefined &&
       Array.isArray(copy["columns"]) &&
       copy["columns"].length === 1
     ) {
       copy["column"] = copy["columns"][0];
-    } else if (copy["selectColumns"] === undefined) {
-      if (copy["columns"] !== undefined) {
+      consumedColumnsAsOperand = true;
+    }
+    if (copy["selectColumns"] === undefined) {
+      if (!consumedColumnsAsOperand && copy["columns"] !== undefined) {
         copy["selectColumns"] = copy["columns"];
       } else if (copy["returnColumns"] !== undefined) {
         copy["selectColumns"] = copy["returnColumns"];
@@ -614,6 +617,7 @@ export const DateDiffSchema = z.preprocess(
     });
     if (!isRecord(resolved)) return resolved;
     const copy = { ...resolved };
+    let consumedColumnsAsOperands = false;
     if (
       copy["column1"] === undefined &&
       copy["column2"] === undefined &&
@@ -622,8 +626,10 @@ export const DateDiffSchema = z.preprocess(
     ) {
       copy["column1"] = copy["columns"][0];
       copy["column2"] = copy["columns"][1];
-    } else if (copy["selectColumns"] === undefined) {
-      if (copy["columns"] !== undefined) {
+      consumedColumnsAsOperands = true;
+    }
+    if (copy["selectColumns"] === undefined) {
+      if (!consumedColumnsAsOperands && copy["columns"] !== undefined) {
         copy["selectColumns"] = copy["columns"];
       } else if (copy["returnColumns"] !== undefined) {
         copy["selectColumns"] = copy["returnColumns"];

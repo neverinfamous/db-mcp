@@ -103,16 +103,28 @@ export function createEnableVersioningTool(
         let rawTriggerName = `_mcp_version_${table.replace(/\./g, "_")}`;
 
         // Prevent dotted vs underscored table trigger collision (e.g. "dot.tbl" vs "dot_tbl")
-        const existingTrigCheck = await adapter.executeReadQuery(
-          `SELECT tbl_name FROM ${safeSchema}.sqlite_schema WHERE type = 'trigger' AND LOWER(name) = LOWER(?) LIMIT 1`,
-          [rawTriggerName],
+        // regardless of which table had versioning enabled first.
+        const ownTrigCheck = await adapter.executeReadQuery(
+          `SELECT name FROM ${safeSchema}.sqlite_schema WHERE type = 'trigger' AND LOWER(tbl_name) = LOWER(?) AND LOWER(name) LIKE '_mcp_version_%' LIMIT 1`,
+          [table],
         );
-        const existingTrigOwner = existingTrigCheck.rows?.[0]?.["tbl_name"];
-        if (
-          typeof existingTrigOwner === "string" &&
-          existingTrigOwner.toLowerCase() !== table.toLowerCase()
-        ) {
-          rawTriggerName = `_mcp_version_${table}`;
+        const ownTrigName = ownTrigCheck.rows?.[0]?.["name"];
+        if (typeof ownTrigName === "string" && ownTrigName !== "") {
+          rawTriggerName = ownTrigName;
+        } else {
+          const existingTrigCheck = await adapter.executeReadQuery(
+            `SELECT tbl_name FROM ${safeSchema}.sqlite_schema WHERE type = 'trigger' AND LOWER(name) = LOWER(?) LIMIT 1`,
+            [rawTriggerName],
+          );
+          const existingTrigOwner = existingTrigCheck.rows?.[0]?.["tbl_name"];
+          if (
+            typeof existingTrigOwner === "string" &&
+            existingTrigOwner.toLowerCase() !== table.toLowerCase()
+          ) {
+            rawTriggerName = table.includes(".")
+              ? `_mcp_version_${table}`
+              : `_mcp_version_${table}_tbl`;
+          }
         }
 
         const triggerName = quoteSingleIdentifier(rawTriggerName);

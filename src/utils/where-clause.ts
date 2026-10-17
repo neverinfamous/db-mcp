@@ -393,6 +393,14 @@ export function buildWhereClause(
           `Invalid numeric value (${String(val)}): must be a finite number`,
         );
       }
+      if (typeof val === "bigint") {
+        if (val < -9223372036854775808n || val > 9223372036854775807n) {
+          throw new ValidationError(
+            `BigInt value (${val.toString()}) exceeds SQLite 64-bit signed integer range`,
+          );
+        }
+        return val;
+      }
       if (typeof val === "object") {
         if (isDateInstance(val)) {
           if (isNaN(val.getTime())) {

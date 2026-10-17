@@ -580,6 +580,20 @@ describe("Core Tools - Versioning", () => {
       );
       expect(dotLiteralTrig.rows?.length).toBe(1);
 
+      // Reverse order: enabling versioning on "dot.rev" first and "dot_rev" second must create triggers for both
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "dot.rev" (id INTEGER PRIMARY KEY, val TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "dot_rev" (id INTEGER PRIMARY KEY, val TEXT)',
+      );
+      await tools.get("sqlite_enable_versioning")?.({ table: "dot.rev" });
+      await tools.get("sqlite_enable_versioning")?.({ table: "dot_rev" });
+      const revTrigs = await adapter.executeReadQuery(
+        "SELECT name, tbl_name FROM sqlite_master WHERE type='trigger' AND tbl_name IN ('dot.rev', 'dot_rev')",
+      );
+      expect(revTrigs.rows?.length).toBe(2);
+
       // 4. Restore trigger if ALTER TABLE DROP COLUMN _version fails (e.g. index on _version)
       await adapter.executeWriteQuery(
         "CREATE TABLE idx_guarded (id INTEGER PRIMARY KEY, val TEXT)",

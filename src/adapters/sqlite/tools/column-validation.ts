@@ -212,8 +212,11 @@ export async function validateColumnExists(
   }
 
   let result = await adapter.executeReadQuery(pragmaQuery, params);
-  if ((!result.rows || result.rows.length === 0) && colParsed.schema) {
-    const unquotedCol = unquoteIdentifier(columnName);
+  const unquotedCol = unquoteIdentifier(columnName);
+  if (
+    (!result.rows || result.rows.length === 0) &&
+    (colParsed.schema || unquotedCol.toLowerCase() !== colNameToCheck.toLowerCase())
+  ) {
     const fallbackParams: unknown[] = schema ? [table, schema, unquotedCol] : [table, unquotedCol];
     const fallbackQuery = schema
       ? "SELECT name FROM pragma_table_xinfo(?, ?) WHERE LOWER(name) = LOWER(?) LIMIT 1"

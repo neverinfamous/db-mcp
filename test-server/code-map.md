@@ -79,7 +79,7 @@ src/
 │   ├── progress-utils.ts           # MCP progress notification helpers
 │   ├── stream-utils.ts             # MCP streaming result chunks utility
 │   ├── resource-annotations.ts     # MCP resource annotation helpers
-│   ├── where-clause.ts             # WHERE clause builder/validator (balanced-parentheses check, non-finite number & circular JSON rejection)
+│   ├── where-clause.ts             # WHERE clause builder/validator (balanced-parentheses check, 64-bit BigInt & non-finite number & circular JSON rejection)
 │   ├── validate-path.ts            # Path traversal validation (shared by attach_database, vacuum_into, dump)
 │   ├── index.ts                    # Barrel re-export
 │   ├── errors/                     # Error class hierarchy (see § Error Classes below)
@@ -200,10 +200,10 @@ Files that provide shared logic but do **not** register tools:
 
 | File                             | Purpose                                                                                                                                                                    |
 | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `core/convenience.ts`            | Exports `quoteTableColumn()`, `normalizeConvenienceConditions()` (with unquoted `rowid`/`_rowid_`/`oid` support), `createCountTool()`, `createExistsTool()`, `createTruncateTool()`, and re-exports `createUpsertTool()` (`core/upsert.ts`) and `createBatchInsertTool()` (`core/batch-insert.ts`) |
+| `core/convenience.ts`            | Exports `quoteTableColumn()`, `normalizeConvenienceConditions()` (with resolved column mapping and unquoted `rowid`/`_rowid_`/`oid` support), `createCountTool()`, `createExistsTool()`, `createTruncateTool()`, and re-exports `createUpsertTool()` (`core/upsert.ts`) and `createBatchInsertTool()` (`core/batch-insert.ts`) |
 | `core/convenience-schemas.ts`    | Table existence/target resolution (`resolveConvenienceTableTarget`, `validateConvenienceTableExists`, `quoteConvenienceTable`) and `sqlite_upsert` OCC version inspection/corruption helpers (`inspectUpsertVersionColumn`, `checkUpsertVersionCorruption`) |
-| `core/datetime.ts`               | Date/time arithmetic tools (`createDateAddTool()`, `createDateDiffTool()`) with unquoted/single-quoted ISO-8601 date literal and `rowid`/`_rowid_`/`oid` support in `selectColumns` and `conditions` |
-| `core/versioning.ts`             | Optimistic concurrency control tools (`createEnableVersioningTool()`, `createDisableVersioningTool()`, `createCheckVersionTool()`, `createConditionalUpdateTool()`) with unshadowed `rowid`/`_rowid_`/`oid` resolution across keyless tables and `pragma_table_xinfo` generated/PK/corrupted `_version` guards |
+| `core/datetime.ts`               | Date/time arithmetic tools (`createDateAddTool()`, `createDateDiffTool()`) with unquoted/single-quoted ISO-8601 date literal, resolved literal table-prefixed column preservation, and `rowid`/`_rowid_`/`oid` support in `selectColumns` and `conditions` |
+| `core/versioning.ts`             | Optimistic concurrency control tools (`createEnableVersioningTool()`, `createDisableVersioningTool()`, `createCheckVersionTool()`, `createConditionalUpdateTool()`) with bidirectional dotted/underscored trigger collision prevention, unshadowed `rowid`/`_rowid_`/`oid` resolution across keyless tables, and `pragma_table_xinfo` generated/PK/corrupted `_version` guards |
 | `core/bind-values.ts`            | Shared parameter-binding normalization (`normalizeBindValue()`) rejecting non-finite numbers (`NaN`/`Infinity`), out-of-range 64-bit signed `BigInt`s, invalid `Date`s, malformed `Buffer` payloads, and circular objects |
 | `core/tables.ts`                 | Also exports `isSpatialiteSystemTable()`, `isSpatialiteSystemView()`, `isSpatialiteSystemIndex()` — used by core + introspection tools for `excludeSystemTables` filtering |
 | `schema/system-filters.ts`       | Shared schema/index validation and filtering helpers (`isSpatialiteSystemIndex`, `isSpatialiteSystemTable`, `isSpatialiteSystemView`, `isSpatialiteSystemTrigger`, `validateTargetIdentifier`, `formatIndexColumn`, `getDatabaseSchemas`, `loadIndexTableMetadata`, `resolveExplicitSchema`, `validateExistingIndexTarget`) |

@@ -23,7 +23,10 @@ import {
   normalizeConvenienceConditions,
   quoteTableColumn,
 } from "./convenience.js";
-import { unquoteIdentifier } from "../../../../utils/identifiers.js";
+import {
+  quoteSingleIdentifier,
+  unquoteIdentifier,
+} from "../../../../utils/identifiers.js";
 
 const ISO_DATE_LITERAL_REGEX =
   /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
@@ -50,7 +53,11 @@ function isDateLiteral(val: string): boolean {
   return false;
 }
 
-function formatDateOperand(val: string, resolvedTableName: string): string {
+function formatDateOperand(
+  val: string,
+  resolvedTableName: string,
+  resolvedColMap?: ReadonlyMap<string, string>,
+): string {
   const trimmed = val.trim();
   if (isDateLiteral(val)) {
     if (trimmed.startsWith("'") && trimmed.endsWith("'")) {
@@ -66,6 +73,10 @@ function formatDateOperand(val: string, resolvedTableName: string): string {
     ) {
       return upper;
     }
+  }
+  const resolved = resolvedColMap?.get(val);
+  if (resolved !== undefined) {
+    return quoteSingleIdentifier(resolved);
   }
   return quoteTableColumn(val, resolvedTableName);
 }
@@ -98,6 +109,7 @@ export function createDateAddTool(adapter: SqliteAdapter): ToolDefinition {
       let target: { safeTable: string; schema: string; table: string };
       let formattedColumn: string;
       let selectCols = "";
+      const resolvedColMap = new Map<string, string>();
       try {
         target = await resolveConvenienceTableTarget(adapter, table);
         const colsToValidate: string[] = [];
@@ -114,12 +126,6 @@ export function createDateAddTool(adapter: SqliteAdapter): ToolDefinition {
               colsToValidate.push(col);
             }
           }
-          selectCols =
-            selectColumns
-              .map((c: string) =>
-                c.trim() === "*" ? "*" : quoteTableColumn(c, target.table),
-              )
-              .join(", ") + ", ";
         }
         if (input.conditions && input.conditions.length > 0) {
           for (const cond of input.conditions) {
@@ -133,9 +139,36 @@ export function createDateAddTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
         if (colsToValidate.length > 0) {
-          await validateColumnsExist(adapter, table, colsToValidate);
+          const resolvedCols = await validateColumnsExist(
+            adapter,
+            table,
+            colsToValidate,
+          );
+          for (let i = 0; i < colsToValidate.length; i++) {
+            const orig = colsToValidate[i];
+            const resolved = resolvedCols[i];
+            if (orig !== undefined && resolved !== undefined) {
+              resolvedColMap.set(orig, resolved);
+            }
+          }
         }
-        formattedColumn = formatDateOperand(column, target.table);
+        if (selectColumns && selectColumns.length > 0) {
+          selectCols =
+            selectColumns
+              .map((c: string) => {
+                if (c.trim() === "*") return "*";
+                const resolvedSel = resolvedColMap.get(c);
+                return resolvedSel !== undefined
+                  ? quoteSingleIdentifier(resolvedSel)
+                  : quoteTableColumn(c, target.table);
+              })
+              .join(", ") + ", ";
+        }
+        formattedColumn = formatDateOperand(
+          column,
+          target.table,
+          resolvedColMap,
+        );
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
@@ -149,7 +182,11 @@ export function createDateAddTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         const normalizedConditions =
           input.conditions !== undefined
-            ? normalizeConvenienceConditions(input.conditions, target.table)
+            ? normalizeConvenienceConditions(
+                input.conditions,
+                target.table,
+                resolvedColMap,
+              )
             : undefined;
         const { sql: whereSql, params: whereParams } = buildWhereClause(
           normalizedConditions,
@@ -212,6 +249,7 @@ export function createDateDiffTool(adapter: SqliteAdapter): ToolDefinition {
       let quotedCol1: string;
       let quotedCol2: string;
       let selectCols = "";
+      const resolvedColMap = new Map<string, string>();
       try {
         target = await resolveConvenienceTableTarget(adapter, table);
         const colsToValidate: string[] = [];
@@ -246,17 +284,32 @@ export function createDateDiffTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         if (colsToValidate.length > 0) {
-          await validateColumnsExist(adapter, table, colsToValidate);
+          const resolvedCols = await validateColumnsExist(
+            adapter,
+            table,
+            colsToValidate,
+          );
+          for (let i = 0; i < colsToValidate.length; i++) {
+            const orig = colsToValidate[i];
+            const resolved = resolvedCols[i];
+            if (orig !== undefined && resolved !== undefined) {
+              resolvedColMap.set(orig, resolved);
+            }
+          }
         }
 
-        quotedCol1 = formatDateOperand(column1, target.table);
-        quotedCol2 = formatDateOperand(column2, target.table);
+        quotedCol1 = formatDateOperand(column1, target.table, resolvedColMap);
+        quotedCol2 = formatDateOperand(column2, target.table, resolvedColMap);
         if (selectColumns && selectColumns.length > 0) {
           selectCols =
             selectColumns
-              .map((c: string) =>
-                c.trim() === "*" ? "*" : quoteTableColumn(c, target.table),
-              )
+              .map((c: string) => {
+                if (c.trim() === "*") return "*";
+                const resolvedSel = resolvedColMap.get(c);
+                return resolvedSel !== undefined
+                  ? quoteSingleIdentifier(resolvedSel)
+                  : quoteTableColumn(c, target.table);
+              })
               .join(", ") + ", ";
         }
       } catch (error: unknown) {
@@ -276,7 +329,11 @@ export function createDateDiffTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         const normalizedConditions =
           input.conditions !== undefined
-            ? normalizeConvenienceConditions(input.conditions, target.table)
+            ? normalizeConvenienceConditions(
+                input.conditions,
+                target.table,
+                resolvedColMap,
+              )
             : undefined;
         const { sql: whereSql, params: whereParams } = buildWhereClause(
           normalizedConditions,
