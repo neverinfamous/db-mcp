@@ -746,13 +746,30 @@ describe("createCsvTableTool", () => {
     expect(dupSchemaRes.success).toBe(true);
     expect(dupSchemaRes.message).toContain("'temp.dup_csv_tbl'");
 
+    const spacedQuotedRes = (await tool.handler(
+      {
+        tableName: '"temp" . "spaced_csv_tbl"',
+        filePath: "/absolute/path.csv",
+      },
+      ctx,
+    )) as { success: boolean; sql?: string };
+    expect(spacedQuotedRes.success).toBe(true);
+    expect(spacedQuotedRes.sql).toContain(
+      'CREATE VIRTUAL TABLE "temp"."spaced_csv_tbl"',
+    );
+
     for (const badInput of [
       { tableName: '""', filePath: "/absolute/path.csv" },
       { tableName: "main.", filePath: "/absolute/path.csv" },
       { tableName: '"".temp_err_csv', filePath: "/absolute/path.csv" },
+      { tableName: '"" .temp_err_csv', filePath: "/absolute/path.csv" },
       { tableName: 'main.""', filePath: "/absolute/path.csv" },
+      { tableName: 'main. ""', filePath: "/absolute/path.csv" },
       { tableName: '"   "', filePath: "/absolute/path.csv" },
       { tableName: "valid_tbl", schema: '"   "', filePath: "/absolute/path.csv" },
+      { tableName: "valid_tbl", schema: "main.", filePath: "/absolute/path.csv" },
+      { tableName: "valid_tbl", schema: ".main", filePath: "/absolute/path.csv" },
+      { tableName: "valid_tbl", schema: ".", filePath: "/absolute/path.csv" },
     ]) {
       const errRes = (await tool.handler(badInput, ctx)) as {
         success: boolean;
@@ -760,6 +777,16 @@ describe("createCsvTableTool", () => {
       };
       expect(errRes.success).toBe(false);
       expect(errRes.code).toBe("INVALID_IDENTIFIER");
+    }
+
+    for (const badExtPath of ["/absolute/test.db", "/absolute/dump.sql"]) {
+      const extErr = (await tool.handler(
+        { tableName: "valid_tbl", filePath: badExtPath },
+        ctx,
+      )) as { success: boolean; code?: string; suggestion?: string };
+      expect(extErr.success).toBe(false);
+      expect(extErr.code).toBe("INVALID_CSV_FILE");
+      expect(extErr.suggestion).toBeDefined();
     }
   });
 
@@ -790,6 +817,7 @@ describe("createCsvTableTool", () => {
     )) as any;
     expect(res.success).toBe(false);
     expect(res.code).toBe("CSV_PARSE_FAILED");
+    expect(res.suggestion).toBeDefined();
     expect(adapter.executeWriteQuery).toHaveBeenCalledWith(
       'DROP TABLE IF EXISTS "bad_csv"',
     );
@@ -814,6 +842,20 @@ describe("createAnalyzeCsvSchemaTool", () => {
       ctx,
     )) as any;
     expect(result.success).toBe(false);
+    expect(result.suggestion).toBeDefined();
+  });
+
+  it("should reject non-CSV database and SQL extensions with INVALID_CSV_FILE", async () => {
+    const tool = createAnalyzeCsvSchemaTool(createMockAdapter());
+    for (const badPath of ["/absolute/test.db", "/absolute/dump.sql"]) {
+      const result = (await tool.handler(
+        { filePath: badPath },
+        ctx,
+      )) as { success: boolean; code?: string; suggestion?: string };
+      expect(result.success).toBe(false);
+      expect(result.code).toBe("INVALID_CSV_FILE");
+      expect(result.suggestion).toBeDefined();
+    }
   });
 
   it("should reject when csv unavailable (WASM)", async () => {
@@ -935,6 +977,63 @@ describe("createAnalyzeCsvSchemaTool", () => {
     expect(result.columns[2].inferredType).toBe("TEXT");
     expect(result.columns[3].inferredType).toBe("TEXT");
     expect(result.columns[4].inferredType).toBe("TEXT");
+  });
+
+  it("should handle __proto__ and Object.prototype column names safely without prototype leakage", async () => {
+    vi.mocked(isCsvModuleAvailable).mockResolvedValue({
+      available: true,
+    } as any);
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("table_info")) {
+        return Promise.resolve({
+          rows: [
+            { name: "__proto__", cid: 0 },
+            { name: "toString", cid: 1 },
+          ],
+        });
+      }
+      if (sql.includes("SELECT *")) {
+        return Promise.resolve({
+          rows: [
+            { __mcp_proto_col__: "10", toString: "hello" },
+            { __mcp_proto_col__: "20" }, // missing own 'toString' property
+          ],
+        });
+      }
+      if (sql.includes("COUNT(*)")) {
+        return Promise.resolve({ rows: [{ cnt: 2 }] });
+      }
+      return Promise.resolve({ rows: [] });
+    });
+    adapter.executeWriteQuery.mockResolvedValue({ rows: [] });
+
+    const tool = createAnalyzeCsvSchemaTool(adapter);
+    const result = (await tool.handler(
+      { filePath: "/absolute/data.csv" },
+      ctx,
+    )) as {
+      success: boolean;
+      columns: {
+        name: string;
+        inferredType: string;
+        nullCount: number;
+        sampleValues: string[];
+      }[];
+    };
+    expect(result.success).toBe(true);
+    expect(result.columns[0]).toEqual({
+      name: "__proto__",
+      inferredType: "INTEGER",
+      nullCount: 0,
+      sampleValues: ["10", "20"],
+    });
+    expect(result.columns[1]).toEqual({
+      name: "toString",
+      inferredType: "TEXT",
+      nullCount: 1,
+      sampleValues: ["hello"],
+    });
   });
 
   it("should handle null values in sample", async () => {

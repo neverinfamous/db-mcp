@@ -62,7 +62,10 @@ export function createAnalyzeCsvSchemaTool(
         if (!path.isAbsolute(input.filePath) && !input.filePath.startsWith("file:")) {
           throw new ValidationError(
             `Relative path not supported. Please use an absolute path. Example: ${path.resolve(input.filePath)}`,
-            "VALIDATION_ERROR"
+            "VALIDATION_ERROR",
+            {
+              suggestion: `Provide an absolute file path (e.g., '${path.resolve(input.filePath)}').`,
+            },
           );
         }
 
@@ -81,6 +84,17 @@ export function createAnalyzeCsvSchemaTool(
               "SECURITY_ERROR"
             );
           }
+        }
+
+        const ext = path.extname(input.filePath).toLowerCase();
+        if ([".db", ".sqlite", ".sqlite3", ".sql"].includes(ext)) {
+          throw new ValidationError(
+            "The specified file is not a CSV or TSV file (expected .csv or .tsv).",
+            "INVALID_CSV_FILE",
+            {
+              suggestion: "Specify a file path ending in .csv or .tsv.",
+            },
+          );
         }
 
         tempName = `_csv_analyze_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
@@ -120,12 +134,26 @@ export function createAnalyzeCsvSchemaTool(
           );
         } catch (error: unknown) {
           if (error instanceof Error && error.message.includes("vtable constructor failed")) {
-            throw new ValidationError("Virtual table construction failed. The CSV file is likely completely empty, has duplicate column headers, or is severely malformed.", "VTABLE_CREATION_FAILED", { cause: error });
+            throw new ValidationError(
+              "Virtual table construction failed. The CSV file is likely completely empty, has duplicate column headers, or is severely malformed.",
+              "VTABLE_CREATION_FAILED",
+              {
+                cause: error,
+                suggestion:
+                  "Verify the CSV file is non-empty, has unique column headers (or set header: false), and uses valid CSV formatting.",
+              },
+            );
           }
           throw error;
         }
 
-        const colResult = await adapter.executeWriteQuery(
+        const runAnalyzeRead = async (
+          sql: string,
+        ): Promise<{ rows?: Record<string, unknown>[] }> =>
+          (await adapter.executeReadQuery(sql)) ??
+          (await adapter.executeWriteQuery(sql));
+
+        const colResult = await runAnalyzeRead(
           `PRAGMA temp.table_info("${tempName}")`,
         );
         const columnNames = (colResult.rows ?? []).map((row) => {
@@ -135,14 +163,24 @@ export function createAnalyzeCsvSchemaTool(
           return `col${typeof cid === "number" ? cid : 0}`;
         });
 
+        const sampleSelectSql = columnNames.includes("__proto__")
+          ? `SELECT *, "__proto__" AS "__mcp_proto_col__" FROM temp."${tempName}" LIMIT ${input.sampleRows}`
+          : `SELECT * FROM temp."${tempName}" LIMIT ${input.sampleRows}`;
+
         let sampleResult;
         try {
-          sampleResult = await adapter.executeWriteQuery(
-            `SELECT * FROM temp."${tempName}" LIMIT ${input.sampleRows}`,
-          );
+          sampleResult = await runAnalyzeRead(sampleSelectSql);
         } catch (error: unknown) {
           if (error instanceof Error && (error.message.includes("SQL logic error") || error.message.includes("CSV error") || error.message.includes("invalid UTF8"))) {
-            throw new ValidationError("Failed to parse CSV file: the file may be malformed or use an inconsistent number of columns.", "CSV_PARSE_FAILED", { cause: error });
+            throw new ValidationError(
+              "Failed to parse CSV file: the file may be malformed or use an inconsistent number of columns.",
+              "CSV_PARSE_FAILED",
+              {
+                cause: error,
+                suggestion:
+                  "Ensure all rows match the header column count, quotes are balanced, and the delimiter matches the file.",
+              },
+            );
           }
           throw error;
         }
@@ -152,9 +190,19 @@ export function createAnalyzeCsvSchemaTool(
           let intCount = 0;
           let floatCount = 0;
           const samples: string[] = [];
+          const lookupKey =
+            name === "__proto__" &&
+            Object.prototype.hasOwnProperty.call(
+              sampleResult.rows?.[0] ?? {},
+              "__mcp_proto_col__",
+            )
+              ? "__mcp_proto_col__"
+              : name;
 
           for (const row of sampleResult.rows ?? []) {
-            const val = row[name];
+            const val = Object.prototype.hasOwnProperty.call(row, lookupKey)
+              ? row[lookupKey]
+              : null;
             const strVal =
               typeof val === "string" ? val : JSON.stringify(val ?? "");
 
@@ -203,12 +251,20 @@ export function createAnalyzeCsvSchemaTool(
         if (stats.size <= MAX_SIZE_FOR_COUNT) {
           let countResult;
           try {
-            countResult = await adapter.executeWriteQuery(
+            countResult = await runAnalyzeRead(
               `SELECT COUNT(*) as cnt FROM temp."${tempName}"`,
             );
           } catch (error: unknown) {
             if (error instanceof Error && (error.message.includes("SQL logic error") || error.message.includes("CSV error") || error.message.includes("invalid UTF8"))) {
-              throw new ValidationError("Failed to parse CSV file: the file may be malformed or use an inconsistent number of columns.", "CSV_PARSE_FAILED", { cause: error });
+              throw new ValidationError(
+                "Failed to parse CSV file: the file may be malformed or use an inconsistent number of columns.",
+                "CSV_PARSE_FAILED",
+                {
+                  cause: error,
+                  suggestion:
+                    "Ensure all rows match the header column count, quotes are balanced, and the delimiter matches the file.",
+                },
+              );
             }
             throw error;
           }

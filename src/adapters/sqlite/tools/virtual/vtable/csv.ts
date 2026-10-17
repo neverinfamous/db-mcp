@@ -68,18 +68,28 @@ export function createCsvTableTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
-        const parsed = parseTableReference(rawName);
+        const parsedRaw = parseTableReference(rawName);
+        const parsed = {
+          schema:
+            parsedRaw.schema !== undefined
+              ? unquoteIdentifier(parsedRaw.schema.trim())
+              : undefined,
+          table: unquoteIdentifier(parsedRaw.table.trim()),
+        };
         if (parsed.schema !== undefined) {
           if (
-            /^(""|''|``|\[\])\./.test(rawName) ||
-            (parsed.schema !== "" && parsed.schema.trim() === "")
+            /^(""|''|``|\[\])\s*\./.test(rawName) ||
+            (parsedRaw.schema !== "" && parsed.schema.trim() === "")
           ) {
             throw new InvalidIdentifierError(
               input.tableName,
               "Schema name must be a non-empty string",
             );
           }
-          if (parsed.table.trim() === "") {
+          if (
+            /\.\s*(""|''|``|\[\])$/.test(rawName) ||
+            parsed.table.trim() === ""
+          ) {
             throw new InvalidIdentifierError(
               input.tableName,
               "Table name must be a non-empty string",
@@ -103,7 +113,22 @@ export function createCsvTableTool(adapter: SqliteAdapter): ToolDefinition {
 
         let requestedSchema: string | undefined;
         if (input.schema !== undefined) {
-          requestedSchema = unquoteIdentifier(input.schema).trim();
+          const rawSchema = input.schema.trim();
+          const isQuotedSchema =
+            (rawSchema.startsWith('"') && rawSchema.endsWith('"')) ||
+            (rawSchema.startsWith("'") && rawSchema.endsWith("'")) ||
+            (rawSchema.startsWith("`") && rawSchema.endsWith("`")) ||
+            (rawSchema.startsWith("[") && rawSchema.endsWith("]"));
+          if (
+            !isQuotedSchema &&
+            (rawSchema.startsWith(".") || rawSchema.endsWith("."))
+          ) {
+            throw new InvalidIdentifierError(
+              input.schema,
+              "Schema name cannot start or end with a dot",
+            );
+          }
+          requestedSchema = unquoteIdentifier(rawSchema).trim();
           if (requestedSchema === "") {
             throw new InvalidIdentifierError(
               input.schema,
@@ -116,7 +141,10 @@ export function createCsvTableTool(adapter: SqliteAdapter): ToolDefinition {
         if (!path.isAbsolute(input.filePath) && !input.filePath.startsWith("file:")) {
           throw new ValidationError(
             `Relative path not supported. Please use an absolute path. Example: ${path.resolve(input.filePath)}`,
-            "VALIDATION_ERROR"
+            "VALIDATION_ERROR",
+            {
+              suggestion: `Provide an absolute file path (e.g., '${path.resolve(input.filePath)}').`,
+            },
           );
         }
 
@@ -136,6 +164,17 @@ export function createCsvTableTool(adapter: SqliteAdapter): ToolDefinition {
               "SECURITY_ERROR"
             );
           }
+        }
+
+        const ext = path.extname(input.filePath).toLowerCase();
+        if ([".db", ".sqlite", ".sqlite3", ".sql"].includes(ext)) {
+          throw new ValidationError(
+            "The specified file is not a CSV or TSV file (expected .csv or .tsv).",
+            "INVALID_CSV_FILE",
+            {
+              suggestion: "Specify a file path ending in .csv or .tsv.",
+            },
+          );
         }
 
         const { available: csvAvailable } = await isCsvModuleAvailable(adapter);
@@ -188,7 +227,12 @@ export function createCsvTableTool(adapter: SqliteAdapter): ToolDefinition {
             throw new ResourceNotFoundError(
               `Database schema '${requestedSchema}' not found`,
               "DATABASE_NOT_FOUND",
-              { resourceType: "database", resourceName: requestedSchema },
+              {
+                resourceType: "database",
+                resourceName: requestedSchema,
+                suggestion:
+                  "Verify the attached database schema name via PRAGMA database_list, or use 'main' or 'temp'.",
+              },
             );
           }
           targetSchema = matchedDb;
@@ -247,7 +291,11 @@ export function createCsvTableTool(adapter: SqliteAdapter): ToolDefinition {
             throw new ValidationError(
               "Virtual table construction failed. The CSV file is likely completely empty, has duplicate column headers, or is severely malformed.",
               "VTABLE_CREATION_FAILED",
-              { cause: error },
+              {
+                cause: error,
+                suggestion:
+                  "Verify the CSV file is non-empty, has unique column headers (or set header: false), and uses valid CSV formatting.",
+              },
             );
           }
           throw error;
@@ -259,7 +307,13 @@ export function createCsvTableTool(adapter: SqliteAdapter): ToolDefinition {
             ? `PRAGMA ${quoteSingleIdentifier(targetSchema)}.table_info(${quoteSingleIdentifier(actualTableName)})`
             : `PRAGMA table_info(${quoteSingleIdentifier(actualTableName)})`;
 
-          const colResult = await adapter.executeWriteQuery(pragmaSql);
+          const readColResult = await adapter.executeReadQuery(pragmaSql);
+          const colResult =
+            readColResult?.rows !== undefined &&
+            readColResult.rows.length > 0 &&
+            "cid" in (readColResult.rows[0] ?? {})
+              ? readColResult
+              : await adapter.executeWriteQuery(pragmaSql);
           columns = (colResult.rows ?? []).map((row) =>
             typeof row["name"] === "string" ? row["name"] : "",
           );
@@ -284,7 +338,11 @@ export function createCsvTableTool(adapter: SqliteAdapter): ToolDefinition {
             throw new ValidationError(
               "Failed to parse CSV file: the file may be malformed or use an inconsistent number of columns.",
               "CSV_PARSE_FAILED",
-              { cause: error },
+              {
+                cause: error,
+                suggestion:
+                  "Ensure all rows match the header column count, quotes are balanced, and the delimiter matches the file.",
+              },
             );
           }
           throw error;

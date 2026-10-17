@@ -1443,12 +1443,42 @@ function normalizeParams(
     const isLikelyPath = (val: unknown): boolean =>
       typeof val === "string" &&
       (/[\\/]/.test(val) || /\.(csv|tsv|txt|dat)$/i.test(val));
-    const dynamicMapping: string[] =
-      args.length >= 2 && isLikelyPath(args[0]) && !isLikelyPath(args[1])
-        ? ["filePath", "tableName"]
-        : ["tableName", "filePath"];
+    let dynamicMapping: string[];
+    let startIdx = 2;
+    if (
+      args.length >= 3 &&
+      typeof args[0] === "string" &&
+      !isLikelyPath(args[0]) &&
+      typeof args[1] === "string" &&
+      !isLikelyPath(args[1]) &&
+      isLikelyPath(args[2])
+    ) {
+      dynamicMapping = ["schema", "tableName", "filePath"];
+      startIdx = 3;
+    } else if (
+      args.length >= 3 &&
+      typeof args[0] === "string" &&
+      !isLikelyPath(args[0]) &&
+      isLikelyPath(args[1]) &&
+      typeof args[2] === "string" &&
+      !isLikelyPath(args[2]) &&
+      args[2].length > 1 &&
+      args[2] !== "\\t" &&
+      !["true", "false", "0", "1"].includes(args[2].trim().toLowerCase())
+    ) {
+      dynamicMapping = ["schema", "filePath", "tableName"];
+      startIdx = 3;
+    } else if (
+      args.length >= 2 &&
+      isLikelyPath(args[0]) &&
+      !isLikelyPath(args[1])
+    ) {
+      dynamicMapping = ["filePath", "tableName"];
+    } else {
+      dynamicMapping = ["tableName", "filePath"];
+    }
     const defaultRest = ["header", "delimiter", "schema"];
-    for (let i = 2; i < args.length; i++) {
+    for (let i = startIdx; i < args.length; i++) {
       const arg = args[i];
       if (
         (typeof arg === "boolean" ||
