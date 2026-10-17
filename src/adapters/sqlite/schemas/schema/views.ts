@@ -46,6 +46,9 @@ export const CreateViewSchema = z.preprocess(
       select: "selectQuery",
       temp: "temporary",
       orReplace: "replace",
+      database: "schema",
+      db: "schema",
+      alias: "schema",
     }),
   z.object({
     viewName: z.string().describe("Name of the view"),
@@ -59,6 +62,9 @@ export const CreateViewSchema = z.preprocess(
       .describe(
         "Optional database schema name (e.g., 'main', 'temp', or attached database alias)",
       ),
+    database: z.string().optional().describe("Alias for schema"),
+    db: z.string().optional().describe("Alias for schema"),
+    alias: z.string().optional().describe("Alias for schema"),
     selectQuery: z.string().describe("SELECT query for view definition"),
     query: z.string().optional().describe("Alias for selectQuery"),
     sql: z.string().optional().describe("Alias for selectQuery"),

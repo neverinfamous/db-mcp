@@ -4,8 +4,9 @@ import { resolveAliases } from "../../types.js";
 
 const coerceNumber = (val: unknown): unknown => {
   if (typeof val === "string") {
-    if (val.trim() === "") return undefined;
-    const num = Number(val);
+    const trimmed = val.trim();
+    if (trimmed === "" || /^[+-]?0[xXbBoO]/i.test(trimmed)) return val;
+    const num = Number(trimmed);
     return isNaN(num) ? val : num;
   }
   return val;
@@ -28,6 +29,7 @@ export const GenerateSeriesSchema = z.preprocess(
       from: "start",
       end: "stop",
       to: "stop",
+      increment: "step",
       maxResults: "limit",
       count: "limit",
     }),
@@ -87,6 +89,16 @@ export const GenerateSeriesSchema = z.preprocess(
         .optional()
         .default(1)
         .describe("Step value"),
+    ),
+    increment: z.preprocess(
+      coerceNumber,
+      z
+        .number()
+        .min(Number.MIN_SAFE_INTEGER)
+        .max(Number.MAX_SAFE_INTEGER)
+        .refine((val) => val !== 0, { message: "Step cannot be zero" })
+        .optional()
+        .describe("Alias for step"),
     ),
     limit: z.preprocess(
       coerceNumber,

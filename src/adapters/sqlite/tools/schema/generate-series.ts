@@ -80,8 +80,12 @@ export function createGenerateSeriesTool(
         });
       }
 
-      // Precision check to prevent infinite loops on non-empty ranges
-      if (input.start + input.step === input.start) {
+      // Precision check to prevent infinite loops or lossy rounding on non-empty ranges
+      const firstStepDiff = input.start + input.step - input.start;
+      if (
+        firstStepDiff === 0 ||
+        Math.abs(firstStepDiff - input.step) > Math.abs(input.step) * 1e-3
+      ) {
         return Promise.resolve({
           ...formatHandlerError(
             new ValidationError(
@@ -120,10 +124,17 @@ export function createGenerateSeriesTool(
             : isFloat && decimals > 15
               ? parseFloat(rawValue.toPrecision(15))
               : rawValue;
+        if (values.length > 0 && value === values[values.length - 1]) {
+          break;
+        }
         values.push(value);
 
         // Dynamic precision check
-        if (rawValue + input.step === rawValue) {
+        const nextStepDiff = rawValue + input.step - rawValue;
+        if (
+          nextStepDiff === 0 ||
+          Math.abs(nextStepDiff - input.step) > Math.abs(input.step) * 1e-3
+        ) {
           break;
         }
       }

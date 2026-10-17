@@ -23,6 +23,7 @@ import {
 } from "../../../../utils/errors/index.js";
 import {
   extractMainStatementAfterWith,
+  hasBalancedParentheses,
   validateQuery,
 } from "../../../query-validation.js";
 import {
@@ -74,6 +75,12 @@ function stripSqlComments(sql: string): string {
     if (c === "/" && next === "*") {
       i += 2;
       while (i < sql.length && !(sql[i] === "*" && sql[i + 1] === "/")) i++;
+      if (i >= sql.length) {
+        throw new ValidationError(
+          "Unclosed block comment in view definition",
+          "VALIDATION_ERROR",
+        );
+      }
       i++;
       out += " ";
       continue;
@@ -104,9 +111,6 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
         let viewName: string;
         try {
           validateTargetIdentifier(input.viewName, "View");
-          if (input.schema !== undefined) {
-            validateTargetIdentifier(input.schema, "Schema");
-          }
           viewName = quoteIdentifier(input.viewName);
         } catch (err: unknown) {
           const truncatedName =
@@ -119,24 +123,25 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
+        if (input.schema !== undefined) {
+          try {
+            validateTargetIdentifier(input.schema, "Schema");
+          } catch (err: unknown) {
+            const truncatedSchema =
+              input.schema.substring(0, 50) +
+              (input.schema.length > 50 ? "..." : "");
+            return formatHandlerError(
+              new ValidationError(
+                `Invalid schema name '${truncatedSchema}': ${err instanceof Error ? err.message : String(err)}`,
+              ),
+            );
+          }
+        }
+
         let parsed = parseTableReference(input.viewName);
         if (parsed.schema === "") {
           parsed = { table: rawUnquotedView };
           viewName = quoteSingleIdentifier(rawUnquotedView);
-        }
-
-        if (
-          input.schema !== undefined &&
-          parsed.schema !== undefined &&
-          unquoteIdentifier(input.schema).toLowerCase() !==
-            parsed.schema.toLowerCase()
-        ) {
-          return formatHandlerError(
-            new ValidationError(
-              `Conflicting schema definitions: '${input.schema}' vs '${parsed.schema}'`,
-              "VALIDATION_ERROR",
-            ),
-          );
         }
 
         const dbListRes = await adapter.executeQuery("PRAGMA database_list");
@@ -147,6 +152,25 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
         }
         const dbNamesLower = dbNames.map((n) => n.toLowerCase());
 
+        if (input.schema !== undefined && parsed.schema !== undefined) {
+          if (
+            unquoteIdentifier(input.schema).toLowerCase() !==
+            parsed.schema.toLowerCase()
+          ) {
+            if (dbNamesLower.includes(parsed.schema.toLowerCase())) {
+              return formatHandlerError(
+                new ValidationError(
+                  `Conflicting schema definitions: '${input.schema}' vs '${parsed.schema}'`,
+                  "VALIDATION_ERROR",
+                ),
+              );
+            }
+            const explicitSchema = unquoteIdentifier(input.schema);
+            parsed = { schema: explicitSchema, table: rawUnquotedView };
+            viewName = `${quoteSingleIdentifier(explicitSchema)}.${quoteSingleIdentifier(rawUnquotedView)}`;
+          }
+        }
+
         if (
           input.schema === undefined &&
           parsed.schema !== undefined &&
@@ -155,6 +179,7 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
           const resolvedLiteral = await resolveDottedViewInMaster(
             adapter,
             rawUnquotedView,
+            dbNames,
           );
           if (resolvedLiteral) {
             parsed = resolvedLiteral;
@@ -176,7 +201,9 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
         // Check for SpatiaLite system views or SQLite internal views
         if (
           isSpatialiteSystemView(actualViewName) ||
-          actualViewName.toLowerCase().startsWith("sqlite_")
+          isSpatialiteSystemView(rawUnquotedView) ||
+          actualViewName.toLowerCase().startsWith("sqlite_") ||
+          rawUnquotedView.toLowerCase().startsWith("sqlite_")
         ) {
           return formatHandlerError(
             new ValidationError(
@@ -199,8 +226,25 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
+        if (input.selectQuery.includes("\0")) {
+          return formatHandlerError(
+            new ValidationError(
+              "View definition cannot contain null bytes",
+              "VALIDATION_ERROR",
+            ),
+          );
+        }
+
         // Validate that selectQuery is a SELECT, WITH ... SELECT/VALUES, or VALUES query
         const cleanedQuery = stripSqlComments(input.selectQuery);
+        if (!hasBalancedParentheses(cleanedQuery)) {
+          return formatHandlerError(
+            new ValidationError(
+              "Unbalanced parentheses or quotes in view definition",
+              "VALIDATION_ERROR",
+            ),
+          );
+        }
         const effectiveStmt = /^WITH\b/i.test(cleanedQuery)
           ? extractMainStatementAfterWith(cleanedQuery)
           : cleanedQuery;
@@ -254,7 +298,7 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
             ? "sqlite_temp_master"
             : targetDbLower === "main"
               ? "sqlite_master"
-              : `${quoteIdentifier(targetDb)}.sqlite_master`;
+              : `${quoteSingleIdentifier(targetDb)}.sqlite_master`;
 
         let viewExisted = false;
         try {
@@ -323,13 +367,14 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
                 "CREATE TEMP VIEW",
               );
             } else if (dbNameLower !== "main" && dbNameLower !== "temp") {
+              const escapedDb = dbName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
               const schemaPrefixPattern = new RegExp(
-                `CREATE\\s+VIEW\\s+(?:["'\`\\[]?${dbName}["'\`\\]]?\\.)?`,
+                `CREATE\\s+VIEW\\s+(?:["'\`\\[]?${escapedDb}["'\`\\]]?\\.)?`,
                 "i",
               );
               sqlToRestore = sqlToRestore.replace(
                 schemaPrefixPattern,
-                `CREATE VIEW ${quoteIdentifier(dbName)}.`,
+                () => `CREATE VIEW ${quoteSingleIdentifier(dbName)}.`,
               );
             }
             originalSql = sqlToRestore;
@@ -351,13 +396,17 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
                 )
                 .map((s) => {
                   if (dbNameLower !== "main" && dbNameLower !== "temp") {
+                    const escapedDb = dbName.replace(
+                      /[.*+?^${}()|[\]\\]/g,
+                      "\\$&",
+                    );
                     const triggerPrefixPattern = new RegExp(
-                      `CREATE\\s+TRIGGER\\s+(?:["'\`\\[]?${dbName}["'\`\\]]?\\.)?`,
+                      `CREATE\\s+TRIGGER\\s+(?:["'\`\\[]?${escapedDb}["'\`\\]]?\\.)?`,
                       "i",
                     );
                     return s.replace(
                       triggerPrefixPattern,
-                      `CREATE TRIGGER ${quoteIdentifier(dbName)}.`,
+                      () => `CREATE TRIGGER ${quoteSingleIdentifier(dbName)}.`,
                     );
                   }
                   return s;

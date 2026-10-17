@@ -115,7 +115,7 @@ describe("Generate Series and View Tools Edge Cases", () => {
       const aliased = (await tools.get("sqlite_generate_series")?.({
         from: 2,
         end: 6,
-        step: 2,
+        increment: 2,
         maxResults: 2,
       })) as {
         success: boolean;
@@ -125,6 +125,23 @@ describe("Generate Series and View Tools Edge Cases", () => {
       expect(aliased.success).toBe(true);
       expect(aliased.count).toBe(2);
       expect(aliased.values).toEqual([2, 4]);
+    });
+
+    it("should reject hex/octal/binary string coercion, empty strings, and sub-ULP fractional steps", async () => {
+      for (const badInput of [
+        { start: "0x10", stop: 20 },
+        { start: 1, stop: "0b1010" },
+        { start: 1, stop: 10, step: "0o7" },
+        { start: 1, stop: "" },
+        { start: 9007199254740988, stop: 9007199254740991, step: 0.6 },
+      ]) {
+        const res = (await tools.get("sqlite_generate_series")?.(badInput)) as {
+          success: boolean;
+          code: string;
+        };
+        expect(res.success).toBe(false);
+        expect(res.code).toBe("VALIDATION_ERROR");
+      }
     });
   });
 
@@ -253,6 +270,23 @@ describe("Generate Series and View Tools Edge Cases", () => {
       };
       expect(bareSelect.success).toBe(false);
       expect(bareSelect.code).toBe("VALIDATION_ERROR");
+
+      for (const badQuery of [
+        "SELECT 1 /* unclosed comment",
+        "SELECT 'unclosed string",
+        "SELECT (1 + 2",
+        "SELECT 'a\x00b'",
+      ]) {
+        const badRes = (await tools.get("sqlite_create_view")?.({
+          viewName: "v_malformed_query",
+          selectQuery: badQuery,
+        })) as {
+          success: boolean;
+          code: string;
+        };
+        expect(badRes.success).toBe(false);
+        expect(badRes.code).toBe("VALIDATION_ERROR");
+      }
     });
 
     it("should return VALIDATION_ERROR when view definition contains bind parameters", async () => {
@@ -269,18 +303,18 @@ describe("Generate Series and View Tools Edge Cases", () => {
       expect(bindRes.category).toBe("validation");
     });
 
-    it("should support schema parameter and orReplace alias", async () => {
+    it("should support schema parameter, database alias, dotted viewName with explicit schema, and schema error attribution", async () => {
       const createRes = (await tools.get("sqlite_create_view")?.({
-        table: "v_temp_schema",
+        table: "dot.v_temp_schema",
         query: "SELECT 1 AS a",
-        schema: "temp",
+        database: "temp",
       })) as {
         success: boolean;
       };
       expect(createRes.success).toBe(true);
 
       const replaceRes = (await tools.get("sqlite_create_view")?.({
-        table: "v_temp_schema",
+        table: "dot.v_temp_schema",
         query: "SELECT 2 AS b",
         schema: "temp",
         orReplace: true,
@@ -290,12 +324,23 @@ describe("Generate Series and View Tools Edge Cases", () => {
       expect(replaceRes.success).toBe(true);
 
       const dropRes = (await tools.get("sqlite_drop_view")?.({
-        table: "v_temp_schema",
+        table: "dot.v_temp_schema",
         schema: "temp",
       })) as {
         success: boolean;
       };
       expect(dropRes.success).toBe(true);
+
+      const badSchemaRes = (await tools.get("sqlite_create_view")?.({
+        viewName: "v_ok",
+        schema: "   ",
+        selectQuery: "SELECT 1",
+      })) as {
+        success: boolean;
+        error: string;
+      };
+      expect(badSchemaRes.success).toBe(false);
+      expect(badSchemaRes.error).toContain("Invalid schema name");
     });
   });
 
@@ -408,7 +453,8 @@ describe("Generate Series and View Tools Edge Cases", () => {
       >;
 
       await schemaApi["createView"]?.("cm_view_1", "SELECT 1 AS x");
-      await schemaApi["createView"]?.("cm_view_2", "SELECT 2 AS y", false, false, true);
+      await schemaApi["createView"]?.("cm_view_2", "SELECT 2 AS y", "temp");
+      await schemaApi["createView"]?.("cm_view_2", "SELECT 22 AS y", true, "temp");
 
       const filterRes = (await schemaApi["listViews"]?.({
         filter: "cm_view_1",

@@ -4970,6 +4970,30 @@ function normalizeParams(
     }
   }
 
+  if (methodName === "createView" || scopedKey === "schema.createView") {
+    const boolKeys = ["replace", "ifNotExists", "temporary"];
+    const dynamicMapping: string[] = ["viewName", "selectQuery"];
+    let boolIdx = 0;
+    for (let i = 2; i < args.length; i++) {
+      const arg = args[i];
+      if (
+        typeof arg === "string" &&
+        !["true", "false", "1", "0"].includes(arg.trim().toLowerCase()) &&
+        !dynamicMapping.includes("schema")
+      ) {
+        dynamicMapping.push("schema");
+      } else if (boolIdx < boolKeys.length) {
+        dynamicMapping.push(boolKeys[boolIdx] ?? "replace");
+        boolIdx++;
+      } else if (!dynamicMapping.includes("schema")) {
+        dynamicMapping.push("schema");
+      }
+    }
+    if (args.length > 2) {
+      effectiveParamMapping = dynamicMapping;
+    }
+  }
+
   if (methodName === "dropView" || scopedKey === "schema.dropView") {
     if (
       typeof args[1] === "string" &&

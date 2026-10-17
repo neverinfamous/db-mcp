@@ -323,9 +323,6 @@ export function createDropViewTool(adapter: SqliteAdapter): ToolDefinition {
         let viewName: string;
         try {
           validateTargetIdentifier(input.viewName, "View");
-          if (input.schema !== undefined) {
-            validateTargetIdentifier(input.schema, "Schema");
-          }
           viewName = quoteIdentifier(input.viewName);
         } catch (err: unknown) {
           const truncatedName =
@@ -338,24 +335,25 @@ export function createDropViewTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
+        if (input.schema !== undefined) {
+          try {
+            validateTargetIdentifier(input.schema, "Schema");
+          } catch (err: unknown) {
+            const truncatedSchema =
+              input.schema.substring(0, 50) +
+              (input.schema.length > 50 ? "..." : "");
+            return formatHandlerError(
+              new ValidationError(
+                `Invalid schema name '${truncatedSchema}': ${err instanceof Error ? err.message : String(err)}`,
+              ),
+            );
+          }
+        }
+
         let parsed = parseTableReference(input.viewName);
         if (parsed.schema === "") {
           parsed = { table: rawUnquotedView };
           viewName = quoteSingleIdentifier(rawUnquotedView);
-        }
-
-        if (
-          input.schema !== undefined &&
-          parsed.schema !== undefined &&
-          unquoteIdentifier(input.schema).toLowerCase() !==
-            parsed.schema.toLowerCase()
-        ) {
-          return formatHandlerError(
-            new ValidationError(
-              `Conflicting schema definitions: '${input.schema}' vs '${parsed.schema}'`,
-              "VALIDATION_ERROR",
-            ),
-          );
         }
 
         const dbListRes = await adapter.executeQuery("PRAGMA database_list");
@@ -365,6 +363,25 @@ export function createDropViewTool(adapter: SqliteAdapter): ToolDefinition {
           dbNames.push("temp");
         }
         const dbNamesLower = dbNames.map((n) => n.toLowerCase());
+
+        if (input.schema !== undefined && parsed.schema !== undefined) {
+          if (
+            unquoteIdentifier(input.schema).toLowerCase() !==
+            parsed.schema.toLowerCase()
+          ) {
+            if (dbNamesLower.includes(parsed.schema.toLowerCase())) {
+              return formatHandlerError(
+                new ValidationError(
+                  `Conflicting schema definitions: '${input.schema}' vs '${parsed.schema}'`,
+                  "VALIDATION_ERROR",
+                ),
+              );
+            }
+            const explicitSchema = unquoteIdentifier(input.schema);
+            parsed = { schema: explicitSchema, table: rawUnquotedView };
+            viewName = `${quoteSingleIdentifier(explicitSchema)}.${quoteSingleIdentifier(rawUnquotedView)}`;
+          }
+        }
 
         if (
           input.schema === undefined &&
