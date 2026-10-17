@@ -92,9 +92,9 @@ export async function validateColumnExists(
   adapter: SqliteAdapter,
   tableName: string,
   columnName: string,
-): Promise<void> {
+): Promise<string> {
   try {
-    await baseValidateColumnExists(adapter, tableName, columnName);
+    return await baseValidateColumnExists(adapter, tableName, columnName);
   } catch (err: unknown) {
     const resolved = await validateTableExists(adapter, tableName);
     const bareCol = extractBareColumnName(columnName, resolved.table);
@@ -102,7 +102,7 @@ export async function validateColumnExists(
       ROWID_ALIASES.has(bareCol.toLowerCase()) &&
       (await hasImplicitRowid(adapter, tableName, resolved, bareCol))
     ) {
-      return;
+      return bareCol;
     }
     throw err;
   }
@@ -112,28 +112,43 @@ export async function validateColumnsExist(
   adapter: SqliteAdapter,
   tableName: string,
   columnNames: string[],
-): Promise<void> {
+): Promise<string[]> {
   try {
-    await baseValidateColumnsExist(adapter, tableName, columnNames);
+    return await baseValidateColumnsExist(adapter, tableName, columnNames);
   } catch (err: unknown) {
     const resolved = await validateTableExists(adapter, tableName);
     const nonRowidCols: string[] = [];
-    for (const col of columnNames) {
+    const nonRowidIndices: number[] = [];
+    const finalCols = new Array<string>(columnNames.length).fill("");
+    for (let i = 0; i < columnNames.length; i++) {
+      const col = columnNames[i] ?? "";
       const bareCol = extractBareColumnName(col, resolved.table);
       if (
         ROWID_ALIASES.has(bareCol.toLowerCase()) &&
         (await hasImplicitRowid(adapter, tableName, resolved, bareCol))
       ) {
+        finalCols[i] = bareCol;
         continue;
       }
       nonRowidCols.push(col);
+      nonRowidIndices.push(i);
     }
     if (nonRowidCols.length === 0) {
-      return;
+      return finalCols;
     }
     if (nonRowidCols.length < columnNames.length) {
-      await baseValidateColumnsExist(adapter, tableName, nonRowidCols);
-      return;
+      const resolvedNonRowid = await baseValidateColumnsExist(
+        adapter,
+        tableName,
+        nonRowidCols,
+      );
+      for (let j = 0; j < nonRowidIndices.length; j++) {
+        const idx = nonRowidIndices[j];
+        if (idx !== undefined) {
+          finalCols[idx] = resolvedNonRowid[j] ?? "";
+        }
+      }
+      return finalCols;
     }
     throw err;
   }
@@ -186,11 +201,24 @@ export async function buildStatWhereClause(
     const nonExprCols = input.conditions
       .filter((c) => !c.isExpression)
       .map((c) => c.column);
+    let resolvedCondCols: string[] = [];
     if (nonExprCols.length > 0) {
-      await validateColumnsExist(adapter, rawTableInput, nonExprCols);
+      resolvedCondCols = await validateColumnsExist(
+        adapter,
+        rawTableInput,
+        nonExprCols,
+      );
     }
+    let resolvedIdx = 0;
+    const preResolvedConditions = input.conditions.map((c) => {
+      if (c.isExpression) return c;
+      const resolvedCol = resolvedCondCols[resolvedIdx++];
+      return resolvedCol !== undefined && resolvedCol !== ""
+        ? { ...c, column: quoteSingleIdentifier(resolvedCol) }
+        : c;
+    });
     const normalizedConditions = normalizeConvenienceConditions(
-      input.conditions,
+      preResolvedConditions,
       resolvedTableName,
     );
     const { sql: condSql, params: condParams } =
@@ -292,15 +320,17 @@ export async function validateNumericColumn(
     }
   }
 
+  const colParsed = parseTableReference(columnName);
   const unquotedCol = unquoteIdentifier(columnName).toLowerCase();
   const parsedCol = extractBareColumnName(
     columnName,
     resolved.table,
   ).toLowerCase();
   const colType =
-    columnMap.get(columnName.toLowerCase()) ??
-    columnMap.get(unquotedCol) ??
+    (colParsed.schema === "" ? columnMap.get(unquotedCol) : undefined) ??
     columnMap.get(parsedCol) ??
+    columnMap.get(unquotedCol) ??
+    columnMap.get(columnName.toLowerCase()) ??
     "";
 
   if (!isNumericType(colType)) {

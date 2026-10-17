@@ -170,7 +170,7 @@ export async function validateColumnExists(
   adapter: SqliteAdapter,
   tableName: string,
   columnName: string,
-): Promise<void> {
+): Promise<string> {
   // First check if the table exists
   const resolved = await validateTableExists(adapter, tableName);
   const schema: string | null = resolved.schema;
@@ -201,6 +201,16 @@ export async function validateColumnExists(
     params.push(table, schema, colNameToCheck);
   }
 
+  if (colParsed.schema === "") {
+    const unquotedCol = unquoteIdentifier(columnName);
+    const exactParams: unknown[] = schema ? [table, schema, unquotedCol] : [table, unquotedCol];
+    const exactResult = await adapter.executeReadQuery(pragmaQuery, exactParams);
+    if (exactResult.rows && exactResult.rows.length > 0) {
+      const matchedName = exactResult.rows[0]?.["name"];
+      return typeof matchedName === "string" && matchedName !== "" ? matchedName : unquotedCol;
+    }
+  }
+
   let result = await adapter.executeReadQuery(pragmaQuery, params);
   if ((!result.rows || result.rows.length === 0) && colParsed.schema) {
     const unquotedCol = unquoteIdentifier(columnName);
@@ -214,45 +224,46 @@ export async function validateColumnExists(
     }
   }
 
-  // Fallback to adapter.describeTable if pragma returned nothing
-  if (!result.rows || result.rows.length === 0) {
-    try {
-      const desc = await adapter.describeTable(tableName);
-      const exists = (desc.columns ?? []).some((c) => {
-        const cName = c.name.toLowerCase();
-        return (
-          cName === colNameToCheck.toLowerCase() ||
-          cName === unquoteIdentifier(columnName).toLowerCase() ||
-          cName === columnName.toLowerCase()
-        );
-      });
-      if (exists) {
-        return;
-      }
-    } catch {
-      // Ignore describeTable error and throw the not found below
-    }
+  if (result.rows && result.rows.length > 0) {
+    const matchedName = result.rows[0]?.["name"];
+    return typeof matchedName === "string" && matchedName !== "" ? matchedName : colNameToCheck;
   }
 
-  if (!result.rows || result.rows.length === 0) {
-    const reportedCol =
-      colParsed.schema !== undefined &&
-      colParsed.schema !== "" &&
-      colParsed.schema.toLowerCase() !== table.toLowerCase() &&
-      !unquoteIdentifier(columnName).toLowerCase().startsWith(`${table.toLowerCase()}.`)
-        ? unquoteIdentifier(columnName)
-        : colNameToCheck;
-    throw new ResourceNotFoundError(
-      `Column '${reportedCol}' not found in table '${tableName}'`,
-      "COLUMN_NOT_FOUND",
-      {
-        suggestion:
-          "Column not found. Use sqlite_describe_table to see available columns.",
-        resourceType: "column",
-        resourceName: reportedCol,
-      },
-    );
+  // Fallback to adapter.describeTable if pragma returned nothing
+  try {
+    const desc = await adapter.describeTable(tableName);
+    const matchedCol = (desc.columns ?? []).find((c) => {
+      const cName = c.name.toLowerCase();
+      return (
+        cName === colNameToCheck.toLowerCase() ||
+        cName === unquoteIdentifier(columnName).toLowerCase() ||
+        cName === columnName.toLowerCase()
+      );
+    });
+    if (matchedCol) {
+      return matchedCol.name;
+    }
+  } catch {
+    // Ignore describeTable error and throw the not found below
   }
+
+  const reportedCol =
+    colParsed.schema !== undefined &&
+    colParsed.schema !== "" &&
+    colParsed.schema.toLowerCase() !== table.toLowerCase() &&
+    !unquoteIdentifier(columnName).toLowerCase().startsWith(`${table.toLowerCase()}.`)
+      ? unquoteIdentifier(columnName)
+      : colNameToCheck;
+  throw new ResourceNotFoundError(
+    `Column '${reportedCol}' not found in table '${tableName}'`,
+    "COLUMN_NOT_FOUND",
+    {
+      suggestion:
+        "Column not found. Use sqlite_describe_table to see available columns.",
+      resourceType: "column",
+      resourceName: reportedCol,
+    },
+  );
 }
 
 /**

@@ -461,19 +461,19 @@ describe("Statistics Tools", () => {
       expect(result.percentiles[0].value).toBeNull();
     });
 
-    it("should resolve dotted table and column names, aliases, and single percentile numbers", async () => {
+    it("should resolve dotted table and column names, table-qualified dotted columns, literal table-prefixed columns, and string percentiles", async () => {
       await adapter.executeWriteQuery(
-        'CREATE TABLE "dot.perc" ("my.val" REAL, "tag.col" TEXT)',
+        'CREATE TABLE "dot.perc" ("my.val" REAL, "dot.perc.literal" REAL, "tag.col" TEXT)',
       );
       await adapter.executeWriteQuery(
-        `INSERT INTO "dot.perc" VALUES (10, 'a'), (20, 'a'), (30, 'b')`,
+        `INSERT INTO "dot.perc" VALUES (10, 100, 'a'), (20, 200, 'a'), (30, 300, 'b')`,
       );
 
       const result = (await tools.get("sqlite_stats_percentile")?.({
         name: "dot.perc",
-        col: "my.val",
-        percentile: 50,
-        filter: [{ column: "tag.col", operator: "=", value: "a" }],
+        col: "dot.perc.my.val",
+        percentile: "50, 100",
+        filter: [{ column: "dot.perc.tag.col", operator: "=", value: "a" }],
       })) as {
         success: boolean;
         count: number;
@@ -482,7 +482,23 @@ describe("Statistics Tools", () => {
 
       expect(result.success).toBe(true);
       expect(result.count).toBe(2);
-      expect(result.percentiles).toEqual([{ percentile: 50, value: 10 }]);
+      expect(result.percentiles).toEqual([
+        { percentile: 50, value: 10 },
+        { percentile: 100, value: 20 },
+      ]);
+
+      const litRes = (await tools.get("sqlite_stats_percentile")?.({
+        table: "dot.perc",
+        column: "dot.perc.literal",
+        percentiles: "[50]",
+      })) as {
+        success: boolean;
+        count: number;
+        percentiles: { percentile: number; value: number }[];
+      };
+      expect(litRes.success).toBe(true);
+      expect(litRes.count).toBe(3);
+      expect(litRes.percentiles).toEqual([{ percentile: 50, value: 200 }]);
     });
 
     it("should reject empty percentiles array and hex strings", async () => {
@@ -530,19 +546,19 @@ describe("Statistics Tools", () => {
       expect(typeof result.correlation).toBe("number");
     });
 
-    it("should resolve dotted identifiers, parameter aliases, and columns tuple", async () => {
+    it("should resolve dotted identifiers, table-qualified dotted columns, literal table-prefixed columns, parameter aliases, and columns tuple", async () => {
       await adapter.executeWriteQuery(
-        'CREATE TABLE "dot.corr" ("my.x" REAL, "my.y" REAL, "tag.col" TEXT)',
+        'CREATE TABLE "dot.corr" ("my.x" REAL, "my.y" REAL, "dot.corr.lit_x" REAL, "dot.corr.lit_y" REAL, "tag.col" TEXT)',
       );
       await adapter.executeWriteQuery(
-        `INSERT INTO "dot.corr" VALUES (10, 20, 'a'), (20, 40, 'a'), (30, 60, 'b')`,
+        `INSERT INTO "dot.corr" VALUES (10, 20, 1, 2, 'a'), (20, 40, 2, 4, 'a'), (30, 60, 3, 6, 'b')`,
       );
 
       const res1 = (await tools.get("sqlite_stats_correlation")?.({
         name: "dot.corr",
-        xColumn: "my.x",
-        yColumn: "my.y",
-        filter: [{ column: "tag.col", operator: "=", value: "a" }],
+        xColumn: "dot.corr.my.x",
+        yColumn: '"dot.corr"."my.y"',
+        filter: [{ column: "dot.corr.tag.col", operator: "=", value: "a" }],
       })) as { success: boolean; n: number; correlation: number };
       expect(res1.success).toBe(true);
       expect(res1.n).toBe(2);
@@ -550,7 +566,7 @@ describe("Statistics Tools", () => {
 
       const res2 = (await tools.get("sqlite_stats_correlation")?.({
         table: "dot.corr",
-        columns: ["my.x", "my.y"],
+        columns: ["dot.corr.lit_x", "dot.corr.lit_y"],
       })) as { success: boolean; n: number; correlation: number };
       expect(res2.success).toBe(true);
       expect(res2.n).toBe(3);

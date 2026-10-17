@@ -19,6 +19,20 @@ const coercePercentiles = (val: unknown): unknown => {
   }
   if (typeof val === "string") {
     const trimmed = val.trim();
+    if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) return parsed;
+      } catch {
+        /* ignore */
+      }
+    }
+    if (trimmed.includes(",")) {
+      return trimmed
+        .split(",")
+        .map((s) => s.trim())
+        .filter((s) => s !== "");
+    }
     if (trimmed !== "" && !/^0[xbo]/i.test(trimmed)) {
       const num = Number(trimmed);
       if (Number.isFinite(num)) {

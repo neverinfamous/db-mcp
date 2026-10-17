@@ -15,8 +15,6 @@ import { resolveAliases } from "../../types.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import {
   quoteSingleIdentifier,
-  parseTableReference,
-  unquoteIdentifier,
 } from "../../../../utils/index.js";
 import {
   formatHandlerError,
@@ -57,15 +55,15 @@ export function createPercentileTool(adapter: SqliteAdapter): ToolDefinition {
         const input = PercentileSchema.parse(aliasedParams);
 
         const tableCheck = await validateTableExists(adapter, input.table);
-        await validateColumnExists(adapter, input.table, input.column);
+        const resolvedCol = await validateColumnExists(
+          adapter,
+          input.table,
+          input.column,
+        );
         await validateNumericColumn(adapter, input.table, input.column);
 
         const table = formatStatTable(input.table, tableCheck);
-        const colParsed = parseTableReference(input.column);
-        const column =
-          colParsed.schema?.toLowerCase() === tableCheck.table.toLowerCase()
-            ? quoteSingleIdentifier(colParsed.table)
-            : quoteSingleIdentifier(unquoteIdentifier(input.column));
+        const column = quoteSingleIdentifier(resolvedCol);
 
         const { whereSql, whereParams: queryParams } =
           await buildStatWhereClause(

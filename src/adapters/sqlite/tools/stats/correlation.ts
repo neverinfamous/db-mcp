@@ -4,6 +4,7 @@ import {
   validateTableExists,
   formatStatTable,
   buildStatWhereClause,
+  extractBareColumnName,
 } from "./helpers.js";
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
@@ -15,8 +16,6 @@ import { resolveAliases } from "../../types.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import {
   quoteSingleIdentifier,
-  parseTableReference,
-  unquoteIdentifier,
 } from "../../../../utils/index.js";
 import {
   formatHandlerError,
@@ -93,23 +92,21 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
         const input = CorrelationSchema.parse(aliasedParams);
 
         const tableCheck = await validateTableExists(adapter, input.table);
-        await validateColumnsExist(adapter, input.table, [
-          input.column1,
-          input.column2,
-        ]);
+        const [resolvedCol1, resolvedCol2] = await validateColumnsExist(
+          adapter,
+          input.table,
+          [input.column1, input.column2],
+        );
         await validateNumericColumn(adapter, input.table, input.column1);
         await validateNumericColumn(adapter, input.table, input.column2);
 
         const table = formatStatTable(input.table, tableCheck);
-        const formatCol = (colStr: string): string => {
-          const parsed = parseTableReference(colStr);
-          if (parsed.schema?.toLowerCase() === tableCheck.table.toLowerCase()) {
-            return quoteSingleIdentifier(parsed.table);
-          }
-          return quoteSingleIdentifier(unquoteIdentifier(colStr));
-        };
-        const col1 = formatCol(input.column1);
-        const col2 = formatCol(input.column2);
+        const col1 = quoteSingleIdentifier(
+          resolvedCol1 ?? extractBareColumnName(input.column1, tableCheck.table),
+        );
+        const col2 = quoteSingleIdentifier(
+          resolvedCol2 ?? extractBareColumnName(input.column2, tableCheck.table),
+        );
 
         let baseWhere = `WHERE ${col1} IS NOT NULL AND typeof(${col1}) IN ('integer', 'real') AND ${col1} > -9e999 AND ${col1} < 9e999 
             AND ${col2} IS NOT NULL AND typeof(${col2}) IN ('integer', 'real') AND ${col2} > -9e999 AND ${col2} < 9e999`;
